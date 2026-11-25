@@ -1834,6 +1834,9 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
             _cachedDevices = devices;
             _deviceCacheTime = DateTime.UtcNow;
             await StoreGatewayModelAsync(devices);
+            // Fire and forget: it only labels history, and never throws.
+            if (_serviceProvider.GetService<Monitoring.GatewayPairTracker>() is { } pairs)
+                _ = pairs.ObserveAsync(SiteSlug, devices);
         }
 
         return devices;
