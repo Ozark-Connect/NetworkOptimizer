@@ -811,7 +811,8 @@ h1:focus {
     z-index: 1000;
     justify-content: center;
     align-items: flex-start;
-    padding-top: 6rem;
+    /* About a third down the screen: centred on a tall card it would sit below the fold. */
+    padding-top: clamp(8rem, 35vh, 18rem);
     background: var(--bg-card);
     animation: charts-loading-failsafe 0s linear 12s forwards;
 }
