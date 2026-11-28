@@ -870,9 +870,10 @@ else
             @{ var lastIssue = l.Incidents.Where(i => !i.IsExplained && i.Kind != IncidentKind.DiscardBurst).Select(i => (DateTime?)i.End).Max(); }
             @if (l.Onset is DateTime on)
             {
-                <div class="monitoring-stat-card">
-                    <div class="stat-value lan-health-tile-text">@TimeFormatHelper.FormatLocalDateTime(on, DisplayTime.Zone, DisplayTime.Format)</div>
+                @* Label first: the time reads as the answer to it, and the clean days below as its context. *@
+                <div class="monitoring-stat-card lan-health-tile-label-first">
                     <div class="stat-label">Unhealthy Since</div>
+                    <div class="stat-value lan-health-tile-text">@TimeFormatHelper.FormatLocalDateTime(on, DisplayTime.Zone, DisplayTime.Format)</div>
                     @if (l.CleanDaysBefore is int days) {<div class="lan-health-sub">Clean for @Pluralize(days, "day") before</div>}
                 </div>
             }
