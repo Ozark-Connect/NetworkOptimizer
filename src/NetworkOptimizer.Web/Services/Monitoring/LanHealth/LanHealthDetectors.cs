@@ -26,6 +26,11 @@ public static class LanHealthDetectors
     public const int FlappingDropsAccess = 6;
     /// <summary>Errors on a stable link per day above which it is impaired ("more than a handful per day").</summary>
     public const double ErrorsPerDayFloor = 5;
+    /// <summary>
+    /// Receive errors per million packets below which a cable is an unlikely cause: about a 1e-10 bit error rate, 100x the
+    /// 10GBASE-T limit. Below it the physical layer is within spec, and a device or firmware fault is the better suspect.
+    /// </summary>
+    public const double CableErrorsPerMillion = 1;
     /// <summary>A storm needs both: well above the port's own normal, and above this absolute floor.</summary>
     public const double StormFloorPps = 50;
     public const double StormBaselineFactor = 10;
@@ -316,7 +321,9 @@ public static class LanHealthDetectors
         var body = $"{runErrors:0} receive errors in {text.Range}"
             + (perMillion is double pm ? $" ({pm:0.###} per million packets)" : "")
             + (asym is { } a ? $", all at {a.End}" : "")
-            + ". Check the cable, terminations, and keystones.";
+            + (perMillion is < CableErrorsPerMillion
+                ? $". At this rate the cable is an unlikely cause: a firmware, switching, or attached-device fault on {asym?.End ?? "either device"} is more likely."
+                : ". Check the cable, terminations, and keystones.");
         return new LinkFinding
         {
             Detector = asym != null ? Detectors.ErrorAsymmetry : Detectors.StableLinkErrors,

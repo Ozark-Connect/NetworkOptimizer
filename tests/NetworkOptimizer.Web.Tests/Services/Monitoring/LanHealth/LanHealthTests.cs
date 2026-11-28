@@ -589,6 +589,29 @@ public class LanHealthTests
         f.Onset.Should().Be(now.AddHours(-3));
     }
 
+    [Theory]
+    // 26 errors in 18M packets: about 1.4 per million, a cable-grade rate.
+    [InlineData(18_000_000L, true)]
+    // 26 errors in 900M packets: 0.029 per million, within the 10GBASE-T bit error rate.
+    [InlineData(900_000_000L, false)]
+    public void LinkErrors_PointAtTheCable_OnlyAtACableGradeRate(long packetsPerEnd, bool cable)
+    {
+        var now = new DateTime(2026, 1, 20, 0, 0, 0, DateTimeKind.Utc);
+        var ev = new LinkEvidence
+        {
+            Link = ApLink(), From = now.AddHours(-48), To = now,
+            Upstream = new EndCounters { RxErrors = 26, RxPackets = packetsPerEnd / 2 }, Downstream = new EndCounters { RxErrors = 0, RxPackets = packetsPerEnd / 2 },
+        };
+        var burst = new LinkIncident { Start = now.AddHours(-3), End = now.AddHours(-3).AddMinutes(5), Kind = IncidentKind.ErrorBurst, Count = 26 };
+
+        var body = LanHealthDetectors.StableLinkErrors(ev, [burst], FindingText.Utc)!.Body;
+
+        if (cable)
+            body.Should().EndWith("Check the cable, terminations, and keystones.");
+        else
+            body.Should().Contain("At this rate the cable is an unlikely cause").And.NotContain("keystones");
+    }
+
     [Fact]
     public void LinkDrops_OnsetIsTheCurrentRun_DurationWeightKeepsTheChronicStart()
     {
