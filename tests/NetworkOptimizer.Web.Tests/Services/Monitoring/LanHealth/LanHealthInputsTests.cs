@@ -45,6 +45,28 @@ public class LanHealthInputsTests
         t.Shape.Should().Be("2500|2|ServerToDevice|4|False");
     }
 
+    [Theory]
+    [InlineData(HopType.Tailscale, false)]
+    [InlineData(HopType.Teleport, false)]
+    [InlineData(HopType.Vpn, false)]
+    [InlineData(HopType.Wan, false)]
+    [InlineData(HopType.Client, true)]
+    public void FromResults_DropsExternalTests_TheyRunAtTheTunnelsOrTheWansSpeed(HopType edge, bool external)
+    {
+        // A remote client's or a WAN test crosses LAN links but is limited by the tunnel or the WAN, so it judges none of them.
+        var path = new NetworkPath { Hops = [new() { Order = -1, Type = edge }, new() { Order = 0, Type = HopType.Gateway, DeviceMac = Gw }, new() { Order = 1, Type = HopType.Switch, DeviceMac = Sw }] };
+        var result = new Iperf3Result { Success = true, TestTime = Now, Direction = SpeedTestDirection.BrowserToServer, PathAnalysis = new PathAnalysisResult { Path = path } };
+        LanHealthSpeedTests.FromResults([result]).Should().HaveCount(external ? 1 : 0);
+    }
+
+    [Fact]
+    public void FromResults_DropsAPathMarkedExternal()
+    {
+        var path = new NetworkPath { IsExternalPath = true, Hops = [new() { Order = 0, Type = HopType.Gateway, DeviceMac = Gw }, new() { Order = 1, Type = HopType.Client }] };
+        var result = new Iperf3Result { Success = true, TestTime = Now, Direction = SpeedTestDirection.OpenSpeedTestWan, PathAnalysis = new PathAnalysisResult { Path = path } };
+        LanHealthSpeedTests.FromResults([result]).Should().BeEmpty();
+    }
+
     [Fact]
     public void Norms_NeedThreeTestsOfAShape()
     {

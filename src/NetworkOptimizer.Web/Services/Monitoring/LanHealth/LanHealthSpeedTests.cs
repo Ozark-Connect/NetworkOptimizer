@@ -18,9 +18,13 @@ public static class LanHealthSpeedTests
     public sealed record Test(DateTime At, double DownMbps, double UpMbps, int Retransmits, string Shape, string Kind, bool Routed, IReadOnlyList<string> HopMacs,
         int ResultId = 0, string? Device = null, SpeedTestDirection Direction = SpeedTestDirection.ServerToDevice);
 
-    /// <summary>Tests from stored results; failed tests and tests without a path are dropped.</summary>
+    /// <summary>
+    /// Tests from stored results; failed tests, tests without a path, and external tests are dropped. An external test (a
+    /// remote client through Tailscale, Teleport or a VPN, or any WAN test) runs at the tunnel's or the WAN's speed, so it
+    /// says nothing about the LAN links it crosses.
+    /// </summary>
     public static List<Test> FromResults(IEnumerable<Iperf3Result> results) =>
-        results.Where(r => r.Success && r.PathAnalysis?.Path?.Hops is { Count: > 0 })
+        results.Where(r => r.Success && r.PathAnalysis?.Path?.Hops is { Count: > 0 } && !IsExternal(r.PathAnalysis.Path))
             .Select(r =>
             {
                 var path = r.PathAnalysis!.Path!;
@@ -31,6 +35,12 @@ public static class LanHealthSpeedTests
                     r.Id, string.IsNullOrWhiteSpace(r.DeviceName) ? r.DeviceHost : r.DeviceName, r.Direction);
             })
             .ToList();
+
+    /// <summary>A path that leaves the LAN: marked external, or carrying a WAN or VPN hop.</summary>
+    internal static bool IsExternal(NetworkOptimizer.UniFi.Models.NetworkPath path) =>
+        path.IsExternalPath || path.Hops.Any(h => h.Type is NetworkOptimizer.UniFi.Models.HopType.Wan
+            or NetworkOptimizer.UniFi.Models.HopType.Tailscale or NetworkOptimizer.UniFi.Models.HopType.Teleport
+            or NetworkOptimizer.UniFi.Models.HopType.Vpn);
 
     /// <summary>The median result per shape, from at least three tests.</summary>
     public static Dictionary<string, (double Down, double Up)> Norms(IReadOnlyList<Test> tests) =>
