@@ -484,9 +484,9 @@ public static class LanHealthReportBuilder
     /// An open finding's hourly condition: <see cref="ConditionCost"/> scaled by its points, and decayed by the
     /// time since its latest drop (full for 6 hours, a quarter at 48).
     /// </summary>
-    internal static double Condition(LinkFinding f, DateTime? at)
+    internal static double Condition(LinkFinding f, DateTime? at, FindingSeverity? asSeverity = null)
     {
-        var cost = ConditionCost(f.Severity) * Math.Min(1, Math.Max(0, f.Points) / ConditionFullPoints);
+        var cost = ConditionCost(asSeverity ?? f.Severity) * Math.Min(1, Math.Max(0, f.Points) / ConditionFullPoints);
         if (at is DateTime now && f.LastIncidentAt is DateTime last)
             cost *= IspHealth.ScoreCurve.Interpolate((now - last).TotalHours, (6, 1.0), (48, 0.25));
         return cost;
@@ -505,8 +505,10 @@ public static class LanHealthReportBuilder
         var rowsById = hour.GroupBy(r => r.LinkId).ToDictionary(g => g.Key, g => g.First());
         var condition = (open ?? []).Where(IsUnstable).GroupBy(f => f.LinkId)
             .ToDictionary(g => g.Key, g => g.Max(f => Condition(f, at)));
+        // At the Info rate whatever the finding's severity: a link erroring under the floor still passes traffic, so it
+        // costs well under one that drops.
         var errorCondition = (open ?? []).Where(IsErrorFinding).GroupBy(f => f.LinkId)
-            .ToDictionary(g => g.Key, g => g.Max(f => Condition(f, at)));
+            .ToDictionary(g => g.Key, g => g.Max(f => Condition(f, at, FindingSeverity.Info)));
         var byId = links.ToDictionary(l => l.Id);
         var total = LanHealthScorer.TotalClients(links);
         var floorShare = LanHealthScorer.FloorShare(links);
