@@ -10674,6 +10674,16 @@ h3 > .tooltip-icon-sm {
 
 /* Country flags (lib/twemoji-country-flags, Twemoji art, CC-BY 4.0). Windows has no flag glyphs and
    draws the two letters instead; the unicode-range keeps the font off every other character. */
+/* Barlow at 400, self-hosted under its own family name. Never add 400 to the Google Fonts Barlow load: display-face
+   rules with no weight of their own (chart text, readouts) ask for 400 and render the loaded 500 today. */
+@font-face {
+    font-family: 'Barlow Regular';
+    src: url('../lib/barlow/Barlow-Regular-latin.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+
 @font-face {
     font-family: 'Twemoji Country Flags';
     src: url('../lib/twemoji-country-flags/TwemojiCountryFlags.woff2') format('woff2');
@@ -21178,7 +21188,7 @@ tr.stats-row-filtered {
 .lan-health .lan-health-step ul { margin: 0.25rem 0 0; padding-left: 1.25rem; color: var(--text-secondary); }
 .lan-health .lan-health-ends td:first-child { color: var(--text-secondary); }
 /* Both Ends header: the port after the device name, in regular weight. */
-.lan-health .lan-health-end-port { font-weight: 400; margin-left: 0.3rem; }
+.lan-health .lan-health-end-port { font-family: 'Barlow Regular', var(--font-display); font-weight: 400; margin-left: 0.3rem; }
 /* A link to another tab inside a cell: link color, the link-out mark beside it. */
 .lan-health .lan-health-out-link { display: inline-flex; align-items: center; gap: 0.3rem; }
 .lan-health .lan-health-out-link > svg { flex: none; }
