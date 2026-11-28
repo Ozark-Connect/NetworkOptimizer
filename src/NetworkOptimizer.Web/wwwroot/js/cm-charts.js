@@ -185,7 +185,7 @@ function renderBadges(container) {
     }
 
     // Last: the chip rebuild above wipes the row, so the reset is re-added after it.
-    renderFilterReset(el, isFiltered(visibility), () => { visibility = {}; updateVisibility(); renderBadges(container); renderSpectrumCards(container); renderEventLog(container); });
+    renderFilterReset(el, isFiltered(visibility), () => { visibility = {}; updateVisibility(); renderBadges(container); renderSpectrumCards(container); renderEventLog(container); renderStatsTable(container, false); });
 }
 
 // Downstream, upstream and the two error counts each get their own color per modem, so the four
