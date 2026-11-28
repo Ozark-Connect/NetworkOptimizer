@@ -855,20 +855,28 @@ public sealed class LanHealthEngine
 
     private List<LanHealthSpeedTests.Test>? _tests;
     private DateTime _testsAt = DateTime.MinValue;
+    private int? _testsNewestId;
 
-    /// <summary>LAN speed tests over 90 days (the norms need history), cached a quarter hour.</summary>
+    /// <summary>
+    /// LAN speed tests over 90 days (the norms need history), cached a quarter hour unless a newer result has landed,
+    /// so a test just run shows on its links at once.
+    /// </summary>
     private async Task<List<LanHealthSpeedTests.Test>> SpeedTestsAsync(NetworkOptimizerDbContext db, CancellationToken ct)
     {
-        if (_tests != null && DateTime.UtcNow - _testsAt < RunEvery) return _tests;
+        var newestId = await db.Iperf3Results.AsNoTracking().MaxAsync(r => (int?)r.Id, ct);
+        if (_tests != null && DateTime.UtcNow - _testsAt < RunEvery && newestId == _testsNewestId) return _tests;
         var since = DateTime.UtcNow.AddDays(-90);
         var lan = new[] { SpeedTestDirection.ServerToDevice, SpeedTestDirection.ClientToServer, SpeedTestDirection.BrowserToServer };
-        var rows = await db.Iperf3Results.AsNoTracking()
-            .Where(r => r.Success && r.TestTime >= since && r.PathAnalysisJson != null && lan.Contains(r.Direction))
-            .OrderByDescending(r => r.TestTime).Take(5000).ToListAsync(ct);
+        // Without the raw iperf3 JSON: nothing here reads it, and it is most of each row.
+        var rows = await NetworkOptimizer.Storage.Helpers.Iperf3ResultQueries.WithoutRawJson(db.Iperf3Results.AsNoTracking()
+                .Where(r => r.Success && r.TestTime >= since && r.PathAnalysisJson != null && lan.Contains(r.Direction))
+                .OrderByDescending(r => r.TestTime).Take(5000), db)
+            .ToListAsync(ct);
         _tests = LanHealthSpeedTests.FromResults(rows);
         // The server the LAN Speed Test runs from: its address on the newest test it ran to a device.
         _serverIp = rows.FirstOrDefault(r => r.Direction == SpeedTestDirection.ServerToDevice && !string.IsNullOrEmpty(r.LocalIp))?.LocalIp ?? _serverIp;
         _testsAt = DateTime.UtcNow;
+        _testsNewestId = newestId;
         return _tests;
     }
 
