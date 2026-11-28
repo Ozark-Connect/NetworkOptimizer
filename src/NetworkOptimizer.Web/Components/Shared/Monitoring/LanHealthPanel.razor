@@ -608,8 +608,8 @@ else
 
     /// <summary>Where a Client Speed Test that crosses the link runs from: the side away from the speed test server.</summary>
     private static string ClientTestFrom(LinkRecord link, LanHealthSpeedTests.Suggestion s) => link.IsFabric
-        ? $" from a device {(s.ServerBelow ? "that is not below" : "below")} {link.Downstream.DeviceName} to cross this link."
-        : s.ServerBelow ? $" from a device other than {link.Downstream.DeviceName} to cross this link." : $" from {link.Downstream.DeviceName} to cross this link.";
+        ? $" from a device {(s.ServerBelow ? "that is not below" : "below")} {link.Downstream.DeviceName} to benchmark this link."
+        : s.ServerBelow ? $" from a device other than {link.Downstream.DeviceName} to benchmark this link." : $" from {link.Downstream.DeviceName} to benchmark this link.";
 
     /// <summary>The speed tests that crossed the link in the window: the verdict the Slow Speed Tests finding reads, then the latest five.</summary>
     private RenderFragment SpeedTestsCard(LinkHealth l) => __builder =>
@@ -633,7 +633,7 @@ else
                             else
                             {
                                 <a href="@($"/speedtest?device={Uri.EscapeDataString(s.Ip!)}")">Run a LAN Speed Test to @s.Name</a>
-                                @(" to cross this link.")
+                                @(" to benchmark this link.")
                             }
                         </p>
                     }
