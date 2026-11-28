@@ -590,24 +590,31 @@ else
         </div>
     };
 
-    /// <summary>An end's name as a link with a link icon, to where its icon goes; plain text when it goes nowhere.</summary>
-    private RenderFragment EndNameLink(LinkEnd end, string name, string? clientMac = null, string? clientIp = null) => __builder =>
+    /// <summary>
+    /// An end's name as a link with a link icon, to where its icon goes; plain text when it goes nowhere. The port, when
+    /// the end has one, follows the name in regular weight.
+    /// </summary>
+    private RenderFragment EndNameLink(LinkEnd end, string name, string? clientMac = null, string? clientIp = null, string? port = null) => __builder =>
     {
         var target = EndTarget(end, clientMac, clientIp);
+        RenderFragment text = @<text>@name@if (port != null) {<span class="lan-health-end-port">@port</span>}</text>;
         if (target is { PortStats: true })
         {
             <a class="lan-health-device-link" href="@target.Href" data-tooltip="@target.Tooltip"
-               @onclick="() => OpenPortStatsAsync(end)" @onclick:preventDefault>@name<LinkOutIcon Size="13" /></a>
+               @onclick="() => OpenPortStatsAsync(end)" @onclick:preventDefault>@text<LinkOutIcon Size="13" /></a>
         }
         else if (target != null)
         {
-            <a class="lan-health-device-link" href="@target.Href" data-tooltip="@target.Tooltip">@name<LinkOutIcon Size="13" /></a>
+            <a class="lan-health-device-link" href="@target.Href" data-tooltip="@target.Tooltip">@text<LinkOutIcon Size="13" /></a>
         }
         else
         {
-            @name
+            @text
         }
     };
+
+    /// <summary>"Port 10" for an end on a switch or gateway port; null for a mesh radio or a client.</summary>
+    private static string? EndPort(LinkRecord link, LinkEnd end) => !link.IsMesh && end.IsUniFi && end.PortIdx != null ? end.Label : null;
 
     private sealed record EndLink(string Href, string Tooltip, bool PortStats = false);
 
@@ -920,7 +927,7 @@ else
                 <div class="card-body">
                     <div class="table-responsive">
                         <table class="data-table lan-health-ends">
-                            <thead><tr><th></th><th>@EndNameLink(link.Upstream, link.UpstreamName)</th><th>@EndNameLink(link.Downstream, link.Downstream.DeviceName, link.ClientMac, link.ClientIp)</th></tr></thead>
+                            <thead><tr><th></th><th>@EndNameLink(link.Upstream, link.Upstream.DeviceName, port: EndPort(link, link.Upstream))</th><th>@EndNameLink(link.Downstream, link.Downstream.DeviceName, link.ClientMac, link.ClientIp, EndPort(link, link.Downstream))</th></tr></thead>
                             <tbody>
                                 <tr><td>Link drops recorded</td><td>@DropCount(link.Upstream, l.UpLinkDownCount, null)</td><td>@DropCount(link.Downstream, l.DownLinkDownCount, l.DownCarrierChanges)</td></tr>
                                 <tr><td>Receive errors</td><td>@($"{l.ErrorsUpstreamRx:0}")</td><td>@(link.Downstream.IsUniFi ? $"{l.ErrorsDownstreamRx:0}" : "-")</td></tr>
