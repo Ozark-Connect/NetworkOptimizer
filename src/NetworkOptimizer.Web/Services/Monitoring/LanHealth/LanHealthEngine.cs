@@ -715,13 +715,36 @@ public sealed class LanHealthEngine
     /// a minute across viewers). Findings render times on the viewer's clock; <paramref name="labelZone"/> adds the
     /// zone to each, for alert text, which has no viewer.
     /// </summary>
+    private int? _reportsNewestTestId;
+
+    /// <summary>The newest stored speed test result's id: one indexed MAX, so a reload can tell a test landed.</summary>
+    private async Task<int?> NewestSpeedTestIdAsync(CancellationToken ct)
+    {
+        try
+        {
+            await using var db = await _db(ct);
+            return await db.Iperf3Results.AsNoTracking().MaxAsync(r => (int?)r.Id, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN Health: newest speed test lookup failed for {Site}", _slug);
+            return _reportsNewestTestId;
+        }
+    }
+
     public async Task<LanHealthReport> GetReportAsync(int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct, bool labelZone = false)
     {
         var key = $"{hours}|{zone.Id}|{format}|{labelZone}";
         // A Change Control change since the topology was read drops both caches, so a fixed setting
         // clears its finding on the next reload instead of after the 2-minute console cache.
         var changed = await ConfigChangedSinceTopologyAsync(ct);
-        if (changed) lock (_reports) _reports.Clear();
+        // A speed test that landed since drops the report too, so it shows on its links on the next reload.
+        var newestTest = await NewestSpeedTestIdAsync(ct);
+        if (changed || newestTest != _reportsNewestTestId)
+        {
+            lock (_reports) _reports.Clear();
+            _reportsNewestTestId = newestTest;
+        }
         lock (_reports)
             if (_reports.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.At < LiveCache) return cached.Report;
 
