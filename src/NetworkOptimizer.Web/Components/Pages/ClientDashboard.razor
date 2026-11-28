@@ -2510,7 +2510,7 @@
             .Concat(_pickerTailnet.Peers
                 .Select(p => (Peer: p, Ip: p.Addresses.FirstOrDefault(a => !a.Contains(':')) ?? p.Addresses.FirstOrDefault()))
                 .Where(x => x.Ip != null && !_pickerClients.Any(c => string.Equals(c.Ip, x.Ip, StringComparison.OrdinalIgnoreCase)))
-                .Select(x => new ClientSelector.Item(x.Ip!, x.Peer.Name, null, x.Peer.Online ?? false, x.Ip, Detail: $"Tailscale · {x.Ip}")))
+                .Select(x => new ClientSelector.Item(x.Ip!, x.Peer.Name, null, x.Peer.Online ?? false, x.Ip, Detail: $"Tailscale · {x.Ip}", Tailscale: true)))
             .ToList();
 
     /// <summary>The site's tailnet, for the picker's Tailscale devices; empty when the site does not read one.</summary>
