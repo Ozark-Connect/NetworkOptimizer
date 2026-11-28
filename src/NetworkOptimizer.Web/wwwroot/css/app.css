@@ -20497,7 +20497,8 @@ tr.stats-row-filtered {
 .sfp-port-link > svg { flex: none; margin-left: -0.4rem; color: var(--text-muted); }
 .sfp-port-link:hover, .sfp-port-link:hover .text-muted, .sfp-port-link:hover > svg { color: var(--primary-hover); }
 /* A statistics table row's link out, beside a name that is itself a filter. */
-.stats-row-link { display: inline-flex; vertical-align: middle; margin-left: 0.35rem; color: var(--text-muted); }
+.stats-name-linked { display: inline-flex; align-items: center; gap: 0.35rem; }
+.stats-row-link { display: inline-flex; color: var(--text-muted); }
 .stats-row-link:hover { color: var(--primary-hover); }
 .cadence-select {
     background: var(--bg-secondary);

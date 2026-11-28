@@ -161,7 +161,7 @@ else
                             @foreach (var l in shown)
                             {
                                 <tr class="lan-health-row @(l.Exclusion == ExclusionLevel.ExcludeFromScore ? "lan-health-excluded" : "")" @onclick="() => OpenLink(l.Link.Id)">
-                                    <td><div class="lan-health-row-end">@RowEndIcon(l.Link.Upstream)@l.Link.UpstreamName</div><div class="lan-health-sub lan-health-row-end">@RowEndIcon(l.Link.Downstream, l.Link.ClientMac)to @l.Link.Downstream.DeviceName</div></td>
+                                    <td><div class="lan-health-row-end">@RowEndIcon(l.Link.Upstream)@l.Link.UpstreamName</div><div class="lan-health-sub lan-health-row-end">@RowEndIcon(l.Link.Downstream, l.Link.ClientMac)to @l.Link.Downstream.DeviceName@(l.Link.PortAlias is { } alias ? $" ({alias})" : "")</div></td>
                                     <td>@KindLabel(l.Link.Kind)</td>
                                     <td><div>@SpeedLabel(l.Link)</div>@if (l.Link.Forced) {<div class="lan-health-sub">Forced</div>}</td>
                                     <td class="@ScoreClass(l.Score)">@FormatScore(l.Score)</td>
@@ -542,7 +542,8 @@ else
         }
     };
 
-    private RenderFragment LinkEndView(LinkEnd end, string? clientMac = null, string? clientIp = null) => __builder =>
+    /// <summary>One end in the link page header: its icon, name, and port, or for an access link's clients the port's alias.</summary>
+    private RenderFragment LinkEndView(LinkEnd end, string? clientMac = null, string? clientIp = null, string? alias = null) => __builder =>
     {
         var device = end.IsUniFi && !string.IsNullOrEmpty(end.DeviceMac);
         RenderFragment body = @<text>
@@ -564,6 +565,10 @@ else
             @if (end.PortIdx is int p)
             {
                 <div class="lan-health-sub">Port @p</div>
+            }
+            else if (alias != null)
+            {
+                <div class="lan-health-sub">@alias</div>
             }
         </text>;
         var target = EndTarget(end, clientMac, clientIp);
@@ -879,7 +884,7 @@ else
             <div class="lan-health-link-ends">
                 @LinkEndView(link.Upstream)
                 <div class="lan-health-end-line @(link.Kind is LinkKind.FabricMesh or LinkKind.FabricMeshMlo ? "is-mesh" : null)"></div>
-                @LinkEndView(link.Downstream, link.ClientMac, link.ClientIp)
+                @LinkEndView(link.Downstream, link.ClientMac, link.ClientIp, link.PortAlias)
             </div>
             <div class="lan-health-link-head-right">
                 <span class="status-badge @StatusClass(l.Status)">@StatusLabel(l.Status)</span>

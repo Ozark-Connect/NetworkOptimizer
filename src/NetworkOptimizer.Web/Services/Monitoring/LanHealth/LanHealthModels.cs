@@ -325,6 +325,16 @@ public sealed class LinkRecord
         ? Upstream.DeviceName
         : $"{Upstream.DeviceName} {Upstream.Label}";
 
+    /// <summary>
+    /// An access port's own name ("Project Server"), to show beside the clients on it. Null on a fabric link, for UniFi's
+    /// default name ("Port 10"), and when it only repeats the client's name.
+    /// </summary>
+    public string? PortAlias => Kind == LinkKind.Access
+        && !string.IsNullOrWhiteSpace(Upstream.PortName)
+        && !NetworkOptimizer.UniFi.InterfaceLabelResolver.IsDefaultPortName(Upstream.PortName)
+        && !string.Equals(Upstream.PortName.Trim(), Downstream.DeviceName, StringComparison.OrdinalIgnoreCase)
+            ? Upstream.PortName.Trim() : null;
+
     /// <summary>The end-device side or downstream UniFi device's MAC, used to tie probes and agent events to the link.</summary>
     public string DownstreamMac => Downstream.DeviceMac;
 }

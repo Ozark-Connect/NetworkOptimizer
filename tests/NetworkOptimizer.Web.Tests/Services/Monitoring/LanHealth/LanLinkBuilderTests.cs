@@ -272,6 +272,25 @@ public class LanLinkBuilderTests
         map.Values.Should().NotContain(LanLinkBuilder.MeshId(Ap, Mesh), "a mesh link has no port");
     }
 
+    [Theory]
+    [InlineData("Project Server", "7 clients", "Project Server")]
+    [InlineData("Port 10", "7 clients", null)]
+    [InlineData("SFP+ 2", "7 clients", null)]
+    [InlineData("", "7 clients", null)]
+    [InlineData("  Desk  ", "7 clients", "Desk")]
+    [InlineData("Ooma Telo", "Ooma Telo", null)]
+    public void PortAlias_AnAccessPortsOwnName_NotTheDefaultOrTheClientsName(string portName, string downstream, string? alias)
+    {
+        LinkRecord Link(LinkKind kind) => new()
+        {
+            Id = "a", Kind = kind,
+            Upstream = new LinkEnd { DeviceMac = Sw, PortIdx = 10, PortName = portName },
+            Downstream = new LinkEnd { DeviceName = downstream, IsUniFi = false },
+        };
+        Link(LinkKind.Access).PortAlias.Should().Be(alias);
+        Link(LinkKind.FabricWired).PortAlias.Should().BeNull("a fabric link's port leads to a device, not clients");
+    }
+
     [Fact]
     public void SfpModuleKey_MatchesTheSfpSeriesKey() =>
         LanHealthReportBuilder.SfpModuleKey("AA-BB-CC-00-00-01", "9").Should().Be("aa:bb:cc:00:00:01:9");
