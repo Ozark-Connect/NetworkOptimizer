@@ -624,7 +624,7 @@ else
                     <p class="lan-health-sub">No speed tests crossed this link in @RangeLabel.</p>
                     @if (l.TestSuggestion is { } s)
                     {
-                        <p class="lan-health-sub">
+                        <p class="lan-health-test-suggestion">
                             @if (s.Kind == LanHealthSpeedTests.SuggestionKind.ClientSpeedTest)
                             {
                                 <a href="/client-speedtest">Run a Client Speed Test</a>
