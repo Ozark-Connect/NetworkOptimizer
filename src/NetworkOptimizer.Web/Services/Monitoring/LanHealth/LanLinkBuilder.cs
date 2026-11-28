@@ -22,7 +22,8 @@ public static class LanLinkBuilder
         IReadOnlyList<UniFiDeviceResponse> devices,
         IReadOnlyList<PortClient> clients,
         IReadOnlyDictionary<string, DeviceType>? roles = null,
-        IReadOnlyDictionary<string, string>? offlineNames = null)
+        IReadOnlyDictionary<string, string>? offlineNames = null,
+        IReadOnlyDictionary<string, string>? portProfileNames = null)
     {
         var byMac = devices.Where(d => d.Adopted && !string.IsNullOrEmpty(d.Mac))
             .GroupBy(d => Mac(d.Mac)).ToDictionary(g => g.Key, g => g.First());
@@ -115,8 +116,8 @@ public static class LanLinkBuilder
                 CapabilityMbps = LinkSpeedResolver.Capability(PortSpeedCaps.MaxMbps(upPort?.SpeedCaps), PortSpeedCaps.MaxMbps(downPort?.SpeedCaps)),
                 ClientsBehind = behind,
                 DevicesBehind = subtree.Count,
-                UpstreamPort = Config(upPort),
-                DownstreamPort = downPort != null ? Config(downPort) : null,
+                UpstreamPort = Config(upPort, portProfileNames),
+                DownstreamPort = downPort != null ? Config(downPort, portProfileNames) : null,
                 UplinkDepth = d.UplinkDepth,
             });
         }
@@ -162,7 +163,7 @@ public static class LanLinkBuilder
                     Forced = !port.Autoneg,
                     ClientsBehind = Math.Max(1, occupants.Count),
                     DevicesBehind = 0,
-                    UpstreamPort = Config(port),
+                    UpstreamPort = Config(port, portProfileNames),
                     ClientMac = clientMac.Length > 0 ? clientMac : null,
                     OccupantMacs = occupants.Select(o => Mac(o.Mac)).Where(m => m.Length > 0).ToList(),
                 });
@@ -200,7 +201,7 @@ public static class LanLinkBuilder
     private static string PortLabel(SwitchPort p) => string.IsNullOrWhiteSpace(p.Name) ? $"Port {p.PortIdx}" : p.Name.Trim();
 
     [VendorSpecific("UniFi", "port_table configuration fields")]
-    private static PortConfig Config(SwitchPort? p) => p == null ? new PortConfig() : new PortConfig
+    private static PortConfig Config(SwitchPort? p, IReadOnlyDictionary<string, string>? portProfileNames) => p == null ? new PortConfig() : new PortConfig
     {
         FlowControlRx = p.FlowControlRx,
         FlowControlTx = p.FlowControlTx,
@@ -209,6 +210,7 @@ public static class LanLinkBuilder
         StormControlMulticast = p.StormControlMulticast,
         Autoneg = p.Autoneg,
         PortProfileId = p.PortConfId,
+        PortProfileName = p.PortConfId != null ? portProfileNames?.GetValueOrDefault(p.PortConfId) : null,
         NativeNetworkId = p.NativeNetworkConfId,
         Forward = p.Forward,
         ExcludedNetworkIds = p.ExcludedNetworkConfIds ?? [],

@@ -208,6 +208,8 @@ public sealed class PortConfig
     public bool? StormControlMulticast { get; init; }
     public bool Autoneg { get; init; } = true;
     public string? PortProfileId { get; init; }
+    /// <summary>The port profile's name as UniFi Network shows it, when the profile list was read.</summary>
+    public string? PortProfileName { get; init; }
     public string? NativeNetworkId { get; init; }
     public string? Forward { get; init; }
     public List<string> ExcludedNetworkIds { get; init; } = [];

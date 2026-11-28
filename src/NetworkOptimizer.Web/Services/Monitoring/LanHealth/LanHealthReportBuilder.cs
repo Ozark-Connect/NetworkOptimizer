@@ -101,10 +101,11 @@ public static class LanHealthReportBuilder
     public static List<(string Value, string Label)> ExclusionChoices(LinkRecord link)
     {
         var choices = new List<(string, string)> { ("port", link.IsMesh ? "This link" : "This port") };
-        if (!string.IsNullOrEmpty(link.UpstreamPort.PortProfileId)) choices.Add(("profile", "Its port profile"));
+        if (!string.IsNullOrEmpty(link.UpstreamPort.PortProfileId))
+            choices.Add(("profile", string.IsNullOrWhiteSpace(link.UpstreamPort.PortProfileName) ? "Its port profile" : $"Port profile: {link.UpstreamPort.PortProfileName}"));
         if (link.Upstream.IsUniFi && link.Upstream.DeviceMac.Length > 0) choices.Add(("device-up", link.Upstream.DeviceName));
         if (link.Downstream.IsUniFi && link.Downstream.DeviceMac.Length > 0) choices.Add(("device-down", link.Downstream.DeviceName));
-        if (!link.IsFabric) choices.Add(("access-all", "All access ports"));
+        if (!link.IsFabric) choices.Add(("access-all", "All access ports on this site"));
         return choices;
     }
 

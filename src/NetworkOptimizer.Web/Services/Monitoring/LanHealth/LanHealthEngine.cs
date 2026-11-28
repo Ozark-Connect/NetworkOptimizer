@@ -226,7 +226,8 @@ public sealed class LanHealthEngine
             NetworkOptimizer.UniFi.ClientNames.Choose(displayNames.GetValueOrDefault(c.Mac.ToLowerInvariant()), c.Name, c.UnifiDeviceInfoFromUcore?.Name,
                 c.Hostname, c.IsUniFiDevice) ?? offlineNames.GetValueOrDefault(LanLinkBuilder.Mac(c.Mac)) ?? LanLinkBuilder.Mac(c.Mac),
             c.SwMac, c.SwPort, c.ApMac, c.IsWired)).ToList();
-        var links = LanLinkBuilder.Build(devices, portClients, roles, offlineNames);
+        var links = LanLinkBuilder.Build(devices, portClients, roles, offlineNames,
+            profiles.Where(p => !string.IsNullOrEmpty(p.Id)).GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First().Name ?? ""));
 
         // A server or NAS (a hypervisor's VMs) puts many MACs on one port by design: the audit's own
         // device classification marks those ports, so the unmanaged-switch check leaves them alone.

@@ -1145,7 +1145,20 @@ public class LanHealthTests
         var mesh = MeshLink(1, 1, DeviceType.DeviceBridge);
         LanHealthReportBuilder.ExclusionChoices(mesh).Should().Equal(("port", "This link"), ("device-up", "AP 1"), ("device-down", "Bridge 1"));
         LanHealthReportBuilder.ExclusionChoices(ApLink()).Should().Equal(("port", "This port"), ("device-up", "Gateway A"), ("device-down", "AP 1"));
-        LanHealthReportBuilder.ExclusionChoices(DeskPort()).Should().Equal(("port", "This port"), ("device-up", "Switch A"), ("access-all", "All access ports"));
+        LanHealthReportBuilder.ExclusionChoices(DeskPort()).Should().Equal(("port", "This port"), ("device-up", "Switch A"), ("access-all", "All access ports on this site"));
+    }
+
+    [Fact]
+    public void ExclusionChoices_NameThePortProfile_WhenItsNameIsKnown()
+    {
+        var port = DeskPort();
+        LinkRecord WithProfile(string? name) => new()
+        {
+            Id = port.Id, Kind = port.Kind, Upstream = port.Upstream, Downstream = port.Downstream,
+            UpstreamPort = new PortConfig { PortProfileId = "profile-1", PortProfileName = name },
+        };
+        LanHealthReportBuilder.ExclusionChoices(WithProfile("Cameras")).Should().Contain(("profile", "Port profile: Cameras"));
+        LanHealthReportBuilder.ExclusionChoices(WithProfile(null)).Should().Contain(("profile", "Its port profile"));
     }
 
     [Fact]
