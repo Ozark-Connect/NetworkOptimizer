@@ -1440,9 +1440,14 @@ a.speed-test-row-link:hover {
 }
 
 /* The Tailscale mark in a speed test result row: padded to the 22px width of a client icon so names line up. */
-/* The Teleport mark before a client name: the same spacing as Tailscale's, centred, since its glyph is. */
+/* The Teleport mark before a client name: centred, since its glyph is, and its glyph's own side bearing (about 2.5 px at
+   16 px) taken off the margin, so the gap to the name reads like Tailscale's edge-to-edge dots. */
 .client-teleport-icon {
     vertical-align: middle;
+}
+
+.client-teleport-icon.result-tailscale-icon {
+    margin-right: calc(0.4rem - 2.5px);
 }
 
 .result-tailscale-icon {
