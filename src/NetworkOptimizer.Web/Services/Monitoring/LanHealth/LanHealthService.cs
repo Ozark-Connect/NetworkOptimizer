@@ -28,6 +28,10 @@ public interface ILanHealthService
     [RequireRole(Roles.Viewer)]
     Task<LanHealthTileScore> GetTileAsync(CancellationToken ct = default);
 
+    /// <summary>The link each switch or gateway port is on, keyed "{mac}:{port index}" as SFP Stats keys a module.</summary>
+    [RequireRole(Roles.Viewer)]
+    Task<Dictionary<string, string>> GetPortLinksAsync(CancellationToken ct = default);
+
     /// <summary>The site's exclusions.</summary>
     [RequireRole(Roles.Viewer)]
     Task<List<LanHealthExclusion>> GetExclusionsAsync(CancellationToken ct = default);
@@ -64,6 +68,9 @@ public sealed class LanHealthService : ILanHealthService
     /// <inheritdoc />
     public Task<LanHealthReport> GetReportAsync(int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default) =>
         Engine.GetReportAsync(Math.Clamp(hours, 1, 24 * 30), zone, format, ct);
+
+    /// <inheritdoc />
+    public Task<Dictionary<string, string>> GetPortLinksAsync(CancellationToken ct = default) => Engine.GetPortLinksAsync(ct);
 
     /// <inheritdoc />
     public Task<LinkHealth?> GetLinkAsync(string linkId, int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default) =>

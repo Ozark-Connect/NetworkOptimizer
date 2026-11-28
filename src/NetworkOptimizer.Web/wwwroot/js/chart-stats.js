@@ -3,6 +3,9 @@ import { isFiltered, FILTER_RESET_SVG } from './chart-filter.js?v=6';
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s; return _esc.innerHTML; }
 
+// LinkOutIcon.razor's drawing, for a row that links out (r.href) beside its filter badge.
+const LINK_OUT_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
+
 export function percentile(sorted, p) {
     if (sorted.length === 0) return null;
     const idx = (p / 100) * (sorted.length - 1);
@@ -88,7 +91,7 @@ export function renderStatsTable(el, container, opts) {
             return `<td${colCls}>${filtered ? '-' : columns[i].format(v)}</td>`;
         }).join('');
         return `<tr${cls}>
-            <td data-stat-id="${r.id}"><span class="stat-filter-badge"${r.destIp ? ` data-dest-ip="${escapeHtml(r.destIp)}" data-dest-name="${escapeHtml(r.destName || r.label)}"` : ''}><span class="wan-badge-dot" style="background-color:${r.color}"></span>${escapeHtml(r.label)}</span></td>
+            <td data-stat-id="${r.id}"><span class="stat-filter-badge"${r.destIp ? ` data-dest-ip="${escapeHtml(r.destIp)}" data-dest-name="${escapeHtml(r.destName || r.label)}"` : ''}><span class="wan-badge-dot" style="background-color:${r.color}"></span>${escapeHtml(r.label)}</span>${r.href ? `<a class="stats-row-link" href="${escapeHtml(r.href)}"${r.hrefTip ? ` data-tooltip="${escapeHtml(r.hrefTip)}"` : ''} aria-label="${escapeHtml(r.hrefTip || r.label)}">${LINK_OUT_SVG}</a>` : ''}</td>
             ${cells}
         </tr>`;
     }).join('');
@@ -140,6 +143,8 @@ export function renderStatsTable(el, container, opts) {
                 return;
             }
             if (e.target.closest('th[data-sort-col]')) return;
+            // A row's link out navigates; it is not a click on the filter.
+            if (e.target.closest('.stats-row-link')) return;
             const td = e.target.closest('[data-stat-id]');
             if (!td) return;
             const id = td.dataset.statId;

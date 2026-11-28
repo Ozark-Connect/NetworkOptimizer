@@ -469,8 +469,8 @@ public sealed class LinkHealth
 public enum SfpEndKind { None, Optical, Copper }
 
 /// <summary>
-/// A link end's module now. An optical module carries its receive power and temperature where it reports them, its
-/// SFP Stats key (device MAC and port index), and whether it is marked Monitored there, which is what gives it charts.
+/// A link end's module now: its receive power (optical only) and temperature where it reports them, its SFP Stats key
+/// (device MAC and port index), and whether it is marked Monitored there, which is what gives it charts.
 /// </summary>
 public sealed record SfpEnd(SfpEndKind Kind, double? RxDbm = null, double? TempC = null, string? ModuleKey = null, bool Monitored = false)
 {

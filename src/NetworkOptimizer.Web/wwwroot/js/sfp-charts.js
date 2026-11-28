@@ -2,7 +2,7 @@
 // Same control pattern as latency-charts.js and device-health-charts.js.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=10';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=11';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
 import { renderFilterReset, isFiltered } from './chart-filter.js?v=6';
 import { createMarkLayer } from './chart-event-marks.js?v=14';
@@ -453,6 +453,16 @@ function renderPonDetails(container, withPon) {
     totalsEl.innerHTML = totalsHtml ? `<div class="chart-header"><h3 class="chart-title">PON Error Totals</h3></div>${totalsHtml}` : '';
 }
 
+// Each module's LAN Health link page, by module id ("{mac}:{port}"), set by the page.
+let portLinks = {};
+
+/** Sets the LAN Health link page per module id, and redraws the Statistics table with them. */
+export function setPortLinks(links) {
+    portLinks = links || {};
+    const container = document.getElementById('sfp-charts-container');
+    if (container) renderStatsTable(container);
+}
+
 function renderStatsTable(container, showAll) {
     const el = container.querySelector('.sfp-stats-table');
     if (!el || !lastData?.modules?.length) { if (el) el.innerHTML = ''; return; }
@@ -464,6 +474,7 @@ function renderStatsTable(container, showAll) {
         const temp = computeStats(pts.map(p => p.temp).filter(v => v != null));
         const meta = moduleMeta.find(mm => mm.id === m.id);
         return { id: m.id, label: m.label, color: meta?.color || '#9ca3af',
+            href: portLinks[m.id], hrefTip: 'Open this link on Monitoring - LAN Health',
             visible: meta && visibility[meta.id] !== false,
             values: [rx?.latest, rx?.mean, rx?.min, rx?.max, tx?.latest, tx?.mean, tx?.min, tx?.max,
                      temp?.latest, temp?.mean, temp?.min, temp?.max] };

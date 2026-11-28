@@ -105,7 +105,25 @@ public static class LanHealthReportBuilder
         $"{deviceMac.Replace("-", ":").ToLowerInvariant()}:{portName}";
 
     /// <summary>
-    /// The module at each end of each wired fabric link with one at either end, for the Both Ends card.
+    /// The link each switch or gateway port is on, by <see cref="SfpModuleKey"/>, for SFP Stats' links to LAN Health: both
+    /// ends of a wired fabric link and the port of an access link. A mesh link has no port.
+    /// </summary>
+    public static Dictionary<string, string> PortLinks(IReadOnlyList<LinkRecord> links)
+    {
+        var result = new Dictionary<string, string>();
+        void Add(LinkEnd e, string id)
+        {
+            if (e.PortIdx is int idx && e.DeviceMac.Length > 0)
+                result.TryAdd(SfpModuleKey(e.DeviceMac, idx.ToString(System.Globalization.CultureInfo.InvariantCulture)), id);
+        }
+        // Fabric first: a port that also reads as an access port belongs to its fabric link.
+        foreach (var l in links.Where(l => l.Kind == LinkKind.FabricWired)) { Add(l.Upstream, l.Id); Add(l.Downstream, l.Id); }
+        foreach (var l in links.Where(l => l.Kind == LinkKind.Access)) Add(l.Upstream, l.Id);
+        return result;
+    }
+
+    /// <summary>
+    /// The module at each end of each wired fabric or access link with one at either end, for the Both Ends card.
     /// <paramref name="monitored"/> holds the <see cref="SfpModuleKey"/> of every module marked Monitored on SFP Stats.
     /// </summary>
     public static Dictionary<string, (SfpEnd Up, SfpEnd Down)> SfpEnds(IReadOnlyList<LinkRecord> links,
@@ -115,14 +133,17 @@ public static class LanHealthReportBuilder
         SfpEnd End(LinkEnd e)
         {
             if (e.PortIdx is not int idx || !ports.TryGetValue((e.DeviceMac, idx), out var p)) return SfpEnd.None;
-            if (NetworkOptimizer.Core.Helpers.NetworkFormatHelpers.IsCopperSfp(p.SfpPart, p.SfpCompliance)) return new SfpEnd(SfpEndKind.Copper);
             var key = SfpModuleKey(e.DeviceMac, idx.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            return new SfpEnd(SfpEndKind.Optical, p.SfpRxPower, p.SfpTemperature, key, monitored.Contains(key));
+            // Copper keeps its temperature, never its receive power: there is no light to read.
+            return NetworkOptimizer.Core.Helpers.NetworkFormatHelpers.IsCopperSfp(p.SfpPart, p.SfpCompliance)
+                ? new SfpEnd(SfpEndKind.Copper, null, p.SfpTemperature, key, monitored.Contains(key))
+                : new SfpEnd(SfpEndKind.Optical, p.SfpRxPower, p.SfpTemperature, key, monitored.Contains(key));
         }
         var result = new Dictionary<string, (SfpEnd, SfpEnd)>();
-        foreach (var l in links.Where(l => l.Kind == LinkKind.FabricWired))
+        foreach (var l in links.Where(l => l.Kind is LinkKind.FabricWired or LinkKind.Access))
         {
-            var (up, down) = (End(l.Upstream), End(l.Downstream));
+            // An access link's far end is a client: no port of ours to read.
+            var (up, down) = (End(l.Upstream), l.Kind == LinkKind.Access ? SfpEnd.None : End(l.Downstream));
             if (up.Kind != SfpEndKind.None || down.Kind != SfpEndKind.None) result[l.Id] = (up, down);
         }
         return result;

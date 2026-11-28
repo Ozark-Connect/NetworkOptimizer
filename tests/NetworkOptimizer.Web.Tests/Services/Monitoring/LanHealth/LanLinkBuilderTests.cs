@@ -232,7 +232,7 @@ public class LanLinkBuilderTests
         var copper = new SwitchPort { SfpPart = "SFP-10G-T", SfpCompliance = "10G BASE-SR", SfpRxPower = -4, SfpTemperature = 80 };
         var e = Ends(aoc, copper, $"{Gw}:9").Should().ContainSingle("a link with no module at either end has no SFP row").Which.Value;
         e.Up.Should().Be(new SfpEnd(SfpEndKind.Optical, -0.68, 55.2, $"{Gw}:9", Monitored: true));
-        e.Down.Should().Be(new SfpEnd(SfpEndKind.Copper), "a copper module carries no readings, fake or not");
+        e.Down.Should().Be(new SfpEnd(SfpEndKind.Copper, null, 80, $"{Sw}:25"), "copper keeps its temperature, never its fake receive power");
     }
 
     [Fact]
@@ -245,6 +245,32 @@ public class LanLinkBuilderTests
 
     [Fact]
     public void SfpEnds_NoModuleAnywhere_NoRow() => Ends(null, null).Should().BeEmpty();
+
+    [Fact]
+    public void SfpEnds_AnAccessPortWithADac_IsCopperAtTheSwitch()
+    {
+        // As the main site's Casita - Desk Port 10: a Mellanox DAC to a client.
+        var devices = Site();
+        devices[0].PortTable!.Single(p => p.PortIdx == 3).SfpFound = true;
+        devices[0].PortTable!.Single(p => p.PortIdx == 3).SfpPart = "MC3309130-003";
+        devices[0].PortTable!.Single(p => p.PortIdx == 3).SfpCompliance = "1000BASE-CX";
+        var access = Build().Single(l => l.Id == LanLinkBuilder.AccessId(Gw, 3));
+        var e = LanHealthReportBuilder.SfpEnds([access], devices, new HashSet<string>()).Single().Value;
+        e.Up.Should().Be(new SfpEnd(SfpEndKind.Copper, ModuleKey: $"{Gw}:3"), "a DAC reports no DDM at all");
+        e.Down.Should().Be(SfpEnd.None, "the client end has no port of ours");
+    }
+
+    [Fact]
+    public void PortLinks_BothEndsOfAWiredFabricLink_AndAnAccessPort_NoMesh()
+    {
+        var links = Build();
+        var map = LanHealthReportBuilder.PortLinks(links);
+        var gwSw = LanLinkBuilder.WiredId(Gw, 1, Sw, 24);
+        map[$"{Gw}:1"].Should().Be(gwSw);
+        map[$"{Sw}:24"].Should().Be(gwSw, "the downstream end's uplink port is on the same link");
+        map[$"{Gw}:3"].Should().Be(LanLinkBuilder.AccessId(Gw, 3));
+        map.Values.Should().NotContain(LanLinkBuilder.MeshId(Ap, Mesh), "a mesh link has no port");
+    }
 
     [Fact]
     public void SfpModuleKey_MatchesTheSfpSeriesKey() =>

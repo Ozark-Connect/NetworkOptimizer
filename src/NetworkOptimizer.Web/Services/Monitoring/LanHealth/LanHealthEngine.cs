@@ -1026,6 +1026,10 @@ public sealed class LanHealthEngine
         return report.Links.FirstOrDefault(l => l.Link.Id == linkId);
     }
 
+    /// <summary>The link each port is on, by device MAC and port index; empty until the topology is known.</summary>
+    public async Task<Dictionary<string, string>> GetPortLinksAsync(CancellationToken ct) =>
+        await GetTopologyAsync(ct) is { } topology ? LanHealthReportBuilder.PortLinks(topology.Links) : [];
+
     /// <summary>The first hour LAN Health rolled up (the Site Health cutover), once known; read without waiting.</summary>
     public DateTime? CutoverAt { get; private set; }
 

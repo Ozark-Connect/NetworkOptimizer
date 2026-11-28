@@ -900,7 +900,7 @@
                 }
             </div>
         }
-        <SfpModulesCard AllSfps="_allSfps" Targets="_targets" DeviceIpByMac="_deviceIpByMac" OnSfpChanged="OnSfpChanged"
+        <SfpModulesCard AllSfps="_allSfps" Targets="_targets" DeviceIpByMac="_deviceIpByMac" OnSfpChanged="OnSfpChanged" PortLinks="_sfpPortLinks"
                         ForceExpand="@(string.Equals(ExpandParam, "optical", StringComparison.OrdinalIgnoreCase))" />
 
         @if (_monitoredSfps.Count > 0)
@@ -2246,6 +2246,9 @@
             && _targets.Any(NetworkOptimizer.Web.Services.Monitoring.LocalTargetResolver.IsLocal));
     private bool _wanCountChecked;
     private List<MonitoredSfp> _monitoredSfps = new();
+    /// <summary>The LAN Health link each port is on, loaded when SFP Stats first opens.</summary>
+    private Dictionary<string, string> _sfpPortLinks = new();
+    private bool _sfpPortLinksLoaded;
     private List<MonitoredSfp> _allSfps = new();
     private Dictionary<string, string> _deviceIpByMac = new();
     private string? _gatewayMac;
@@ -3916,6 +3919,10 @@
 
     private bool UsesOntTemperature(MonitoredSfp module) =>
         _temperatureSourceEdits.TryGetValue(module.Id, out var pick) ? pick : module.UseOntTemperature;
+
+    /// <summary>Each module's LAN Health link page, keyed as the SFP charts key a module, as a JS object literal.</summary>
+    private string SfpPortLinksJson() => System.Text.Json.JsonSerializer.Serialize(
+        _sfpPortLinks.ToDictionary(kv => kv.Key, kv => NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(kv.Value)));
 
     private void SetTemperatureSource(int moduleId, bool useOnt)
     {
@@ -6707,6 +6714,22 @@
             catch { }
         }
 
+        // SFP Stats' links to LAN Health: read once, when the tab first opens.
+        if (_activeTab == "sfp" && _monitoringReady && !_sfpPortLinksLoaded)
+        {
+            _sfpPortLinksLoaded = true;
+            try
+            {
+                _sfpPortLinks = await LanHealthService.GetPortLinksAsync();
+                if (_sfpPortLinks.Count > 0)
+                {
+                    StateHasChanged();
+                    if (_sfpChartsMounted) await JS.InvokeVoidAsync("eval", $"window.__sfpCharts?.setPortLinks({SfpPortLinksJson()});");
+                }
+            }
+            catch (Exception ex) { Logger.LogDebug(ex, "SFP Stats: LAN Health links unavailable"); }
+        }
+
         // SFP charts - SFP tab only
         if (_activeTab == "sfp" && _monitoringReady && _monitoredSfps.Count > 0 && !_sfpChartsMounted)
         {
@@ -6727,7 +6750,7 @@
                 }
                 catch { }
                 await JS.InvokeVoidAsync("eval",
-                    $"(async () => {{ {await PonViewSeedJsAsync()} const m = await import('{sfpUrl}'); window.__sfpCharts = m; await m.mount('sfp-charts-container'); {HardwareFrameJs()}{soloJs} m.armReveal(); }})();");
+                    $"(async () => {{ {await PonViewSeedJsAsync()} const m = await import('{sfpUrl}'); window.__sfpCharts = m; m.setPortLinks({SfpPortLinksJson()}); await m.mount('sfp-charts-container'); {HardwareFrameJs()}{soloJs} m.armReveal(); }})();");
             }
             catch (Exception ex) { _sfpChartsMounted = false; Logger.LogDebug(ex, "SFP charts mount failed; will retry on next render"); }
         }

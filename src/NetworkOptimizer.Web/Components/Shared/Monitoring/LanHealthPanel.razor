@@ -1096,29 +1096,26 @@ else
     }
 
     /// <summary>
-    /// A link end's SFP cell: an optical module's receive power and temperature, then a link to its charts on SFP Stats
-    /// when it is marked Monitored, else to the Optical (SFP / ONT) list, whose Monitor button charts it.
+    /// A link end's SFP cell: an optical module's receive power and temperature, or "Copper" and its temperature, then a
+    /// link to its charts on SFP Stats when it is marked Monitored, else to the Optical (SFP / ONT) list, whose Monitor
+    /// button charts it.
     /// </summary>
     private RenderFragment SfpCell(SfpEnd end) => __builder =>
     {
-        if (end.Kind == SfpEndKind.Copper)
-        {
-            @("Copper, no optics")
-            return;
-        }
-        if (end.Kind != SfpEndKind.Optical)
+        if (end.Kind == SfpEndKind.None)
         {
             @("-")
             return;
         }
         var parts = new List<string>();
-        if (end.RxDbm is double rx) parts.Add($"{rx:0.0} dBm");
+        if (end.Kind == SfpEndKind.Copper) parts.Add("Copper");
+        else if (end.RxDbm is double rx) parts.Add($"{rx:0.0} dBm");
         if (end.TempC is double t) parts.Add($"{t:0} °C");
         var href = end.Monitored && end.ModuleKey != null
             ? $"/monitoring?tab=sfp&sfp={Uri.EscapeDataString(end.ModuleKey)}"
             : "/monitoring?tab=sfp&expand=optical";
         var tip = end.Monitored ? "Open this module on Monitoring - SFP Stats" : "Click Monitor on Monitoring - SFP Stats to chart this module";
-        @(parts.Count > 0 ? string.Join(" · ", parts) + " · " : "")<a href="@href" data-tooltip="@tip">SFP Stats</a>
+        @(parts.Count > 0 ? string.Join(" · ", parts) + " · " : "")<a class="lan-health-device-link" href="@href" data-tooltip="@tip">SFP Stats<LinkOutIcon Size="13" /></a>
     };
 
     private static string DropCount(LinkEnd end, double? linkDownCount, double? carrier)

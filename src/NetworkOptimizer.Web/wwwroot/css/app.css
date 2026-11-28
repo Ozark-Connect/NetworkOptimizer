@@ -20482,6 +20482,13 @@ tr.stats-row-filtered {
 .sfp-port-cell .text-muted {
     font-size: 0.85rem;
 }
+/* The whole cell links to the port's LAN Health link, with the link-out mark after the port label. */
+.sfp-port-cell.sfp-port-link { display: inline-flex; color: inherit; text-decoration: none; }
+.sfp-port-link > svg { flex: none; margin-left: -0.4rem; color: var(--text-muted); }
+.sfp-port-link:hover, .sfp-port-link:hover .text-muted, .sfp-port-link:hover > svg { color: var(--primary-hover); }
+/* A statistics table row's link out, beside a name that is itself a filter. */
+.stats-row-link { display: inline-flex; vertical-align: middle; margin-left: 0.35rem; color: var(--text-muted); }
+.stats-row-link:hover { color: var(--primary-hover); }
 .cadence-select {
     background: var(--bg-secondary);
     color: var(--text-primary);
