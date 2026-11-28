@@ -34,6 +34,16 @@ public class NetworkFormatHelpersTests
     [InlineData("SFP-H10GB-CU1M", null, true)]
     [InlineData("sfp-10g-t", null, true)]
     [InlineData("SFP-1000BASE-TX", null, true)]
+    [InlineData("10G-SFP-T80-CSC", null, true)]
+    [InlineData("SFP-10G-T-80", null, true)]
+    [InlineData("10G-SFP-T80-CSC", "10G BASE-SR", true)]
+    [InlineData("SFP+-T", null, true)]
+    [InlineData("SFP-T", null, true)]
+    [InlineData("SFP-TX", null, true)]
+    // "SFP" followed by an optical suffix stays optical.
+    [InlineData("10G-SFP-SR", null, false)]
+    [InlineData("SFP-TR-10G", null, false)]
+    [InlineData("SFP28-25G-SR", null, false)]
     [InlineData("SFP-10GBASE-T", "10G BASE-SR", true)]
     // Optics, including the PON stick and AOCs, which carry real DDM.
     [InlineData("AOC-SFP28-10M", "25G BASE-AOC", false)]
