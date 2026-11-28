@@ -408,6 +408,11 @@
                 </div>
             }
         }
+        else if (IsTailscaleWanResult)
+        {
+            @* Not a failure: whether a tailnet client's WAN test crossed this site is not recorded, so it is never traced. *@
+            <div class="path-notice">WAN speed test traces unavailable for Tailscale clients.</div>
+        }
         else
         {
             <div class="path-error">
@@ -466,6 +471,9 @@
     /// The hop's label: a Tailscale hop takes the device's tailnet name (its path is in the tooltip), a Teleport hop the
     /// name UniFi Network gave the client, else its IP, as the results tables show it.
     /// </summary>
+    private bool IsTailscaleWanResult =>
+        Result is { Direction: SpeedTestDirection.OpenSpeedTestWan } r && SpeedTestClientSource.IsTailscale(r.DeviceHost, _tailnet.IsPeer);
+
     private string HopName(NetworkHop hop) => hop.Type switch
     {
         HopType.Tailscale => _tailnet.NameFor(hop.DeviceIp) ?? hop.DeviceName,

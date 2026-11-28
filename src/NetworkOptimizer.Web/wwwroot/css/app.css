@@ -8555,6 +8555,16 @@ a.path-hop.hop-clickable:hover {
     margin-bottom: 0.75rem;
 }
 
+/* A trace that is not drawn by design: the error box's shape, neutral. */
+.path-analysis .path-notice {
+    padding: 0.75rem;
+    background: var(--bg-tertiary);
+    border-radius: var(--border-radius);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    margin-bottom: 0.75rem;
+}
+
 /* Notes section */
 .path-analysis .path-notes {
     border-top: 1px solid var(--border-color);
