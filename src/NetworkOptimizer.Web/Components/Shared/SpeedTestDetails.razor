@@ -462,9 +462,17 @@
     /// <summary>The site's client icons and device images, for the hop icons. Empty until loaded.</summary>
     private ClientIconMap _clientIcons = ClientIconMap.Empty;
 
-    /// <summary>The hop's label: a Tailscale hop takes the device's tailnet name; its path is in the tooltip.</summary>
-    private string HopName(NetworkHop hop) =>
-        hop.Type == HopType.Tailscale ? _tailnet.NameFor(hop.DeviceIp) ?? hop.DeviceName : hop.DeviceName;
+    /// <summary>
+    /// The hop's label: a Tailscale hop takes the device's tailnet name (its path is in the tooltip), a Teleport hop the
+    /// name UniFi Network gave the client, else its IP, as the results tables show it.
+    /// </summary>
+    private string HopName(NetworkHop hop) => hop.Type switch
+    {
+        HopType.Tailscale => _tailnet.NameFor(hop.DeviceIp) ?? hop.DeviceName,
+        HopType.Teleport => (Result != null ? SpeedTestClientSource.DisplayName(Result, _tailnet) : null)
+            ?? (string.IsNullOrEmpty(hop.DeviceIp) ? hop.DeviceName : hop.DeviceIp),
+        _ => hop.DeviceName,
+    };
 
     // The client access port behind a 10/100 note, and whether it has linked faster with that client.
     private (string ClientMac, string SwitchMac, int Port, int Mbps)? _slowClientPort;
