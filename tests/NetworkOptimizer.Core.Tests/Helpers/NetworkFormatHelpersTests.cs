@@ -40,6 +40,17 @@ public class NetworkFormatHelpersTests
     [InlineData("SFP+-T", null, true)]
     [InlineData("SFP-T", null, true)]
     [InlineData("SFP-TX", null, true)]
+    // Zyxel, TP-Link, and StarTech naming.
+    [InlineData("SFP10G-T", null, true)]
+    [InlineData("TL-SM5310-T", null, true)]
+    [InlineData("TL-SM331T", null, true)]
+    [InlineData("SFP10GBTST", null, true)]
+    [InlineData("SFP10G-SR", null, false)]
+    [InlineData("SFP10G-LR", null, false)]
+    [InlineData("TL-SM5110-SR", null, false)]
+    [InlineData("TL-SM311LS", null, false)]
+    [InlineData("SFP10GSRST", null, false)]
+    [InlineData("SFP10GLRST", null, false)]
     // "SFP" followed by an optical suffix stays optical.
     [InlineData("10G-SFP-SR", null, false)]
     [InlineData("SFP-TR-10G", null, false)]

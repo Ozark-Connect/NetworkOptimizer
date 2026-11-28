@@ -127,9 +127,11 @@ public static class NetworkFormatHelpers
         new(@"BASE(TX?|CR|CX)(?![A-Z])", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     // Copper part numbers: RJ45 / RJ10 (UACC-CM-RJ45-MG, S+RJ10), "-T" after a speed or GE/GLC
-    // (SFP-10G-T, SFP-10GT, SFP-GE-T, GLC-TE) or SFP (10G-SFP-T80-CSC), BASE-T, and DAC / CU direct-attach cables.
+    // (SFP-10G-T, SFP10G-T, SFP-10GT, SFP-GE-T, GLC-TE) or SFP (10G-SFP-T80-CSC), GBT (SFP10GBTST), TP-Link's
+    // TL-SM...T (TL-SM5310-T), BASE-T, and DAC / CU direct-attach cables.
     private static readonly System.Text.RegularExpressions.Regex CopperPart = new(
-        @"RJ-?\d{2}|BASE-?TX?(?![A-Z])|(?<![A-Z0-9])(\d+(\.\d+)?GE?|GE|GLC|GBIC|SFP(\+|28)?)-?T(E|X)?(\d+M?)?(?![A-Z0-9])|(?<![A-Z])DAC(?![A-Z])|-CU\d",
+        @"RJ-?\d{2}|BASE-?TX?(?![A-Z])|(?<![A-Z0-9])(SFP(\+|28)?-?)?(\d+(\.\d+)?GE?|GE|GLC|GBIC|SFP(\+|28)?)-?T(E|X)?(\d+M?)?(?![A-Z0-9])"
+        + @"|(?<![0-9])\d+(\.\d+)?GBT|TL-SM\d+-?T(?![A-Z0-9])|(?<![A-Z])DAC(?![A-Z])|-CU\d",
         System.Text.RegularExpressions.RegexOptions.Compiled);
 
     /// <summary>
