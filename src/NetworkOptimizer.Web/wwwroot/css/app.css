@@ -21177,6 +21177,13 @@ tr.stats-row-filtered {
 .lan-health .lan-health-step-action { color: var(--text-primary); font-weight: 600; }
 .lan-health .lan-health-step ul { margin: 0.25rem 0 0; padding-left: 1.25rem; color: var(--text-secondary); }
 .lan-health .lan-health-ends td:first-child { color: var(--text-secondary); }
+/* A link to another tab inside a cell: link color, the link-out mark beside it. */
+.lan-health .lan-health-out-link { display: inline-flex; align-items: center; gap: 0.3rem; }
+.lan-health .lan-health-out-link > svg { flex: none; }
+/* A Links row: each end's device or client icon before its name. */
+.lan-health .lan-health-row-end { display: flex; align-items: center; gap: 0.5rem; }
+.lan-health .lan-health-row-end > .device-icon, .lan-health .lan-health-row-end > .client-icon { width: 22px; height: 22px; }
+.lan-health .lan-health-row-icon-gap { flex: none; width: 22px; }
 
 @media (max-width: 900px) {
     .lan-health .lan-health-top { grid-template-columns: 1fr; }

@@ -161,7 +161,7 @@ else
                             @foreach (var l in shown)
                             {
                                 <tr class="lan-health-row @(l.Exclusion == ExclusionLevel.ExcludeFromScore ? "lan-health-excluded" : "")" @onclick="() => OpenLink(l.Link.Id)">
-                                    <td><div>@l.Link.UpstreamName</div><div class="lan-health-sub">to @l.Link.Downstream.DeviceName</div></td>
+                                    <td><div class="lan-health-row-end">@RowEndIcon(l.Link.Upstream)@l.Link.UpstreamName</div><div class="lan-health-sub lan-health-row-end">@RowEndIcon(l.Link.Downstream, l.Link.ClientMac)to @l.Link.Downstream.DeviceName</div></td>
                                     <td>@KindLabel(l.Link.Kind)</td>
                                     <td><div>@SpeedLabel(l.Link)</div>@if (l.Link.Forced) {<div class="lan-health-sub">Forced</div>}</td>
                                     <td class="@ScoreClass(l.Score)">@FormatScore(l.Score)</td>
@@ -522,6 +522,26 @@ else
     };
 
     /// <summary>One end of the link: the device's icon with its restart button (a client's UniFi Network icon), its name, and its port.</summary>
+    /// <summary>
+    /// A Links row's icon for one end: the UniFi device's icon, else the one client's icon. A port with several
+    /// clients, or a client with no icon, keeps the space so the names stay aligned.
+    /// </summary>
+    private RenderFragment RowEndIcon(LinkEnd end, string? clientMac = null) => __builder =>
+    {
+        if (end.IsUniFi && !string.IsNullOrEmpty(end.Model))
+        {
+            <DeviceIcon Model="@end.Model" Size="md" />
+        }
+        else if (!end.IsUniFi && clientMac != null && _clientIcons.UrlFor(clientMac) is { } iconUrl)
+        {
+            <ClientIcon Url="@iconUrl" Size="22" />
+        }
+        else
+        {
+            <span class="lan-health-row-icon-gap"></span>
+        }
+    };
+
     private RenderFragment LinkEndView(LinkEnd end, string? clientMac = null, string? clientIp = null) => __builder =>
     {
         var device = end.IsUniFi && !string.IsNullOrEmpty(end.DeviceMac);
@@ -1115,7 +1135,7 @@ else
             ? $"/monitoring?tab=sfp&sfp={Uri.EscapeDataString(end.ModuleKey)}"
             : "/monitoring?tab=sfp&expand=optical";
         var tip = end.Monitored ? "Open this module on Monitoring - SFP Stats" : "Click Monitor on Monitoring - SFP Stats to chart this module";
-        @(parts.Count > 0 ? string.Join(" · ", parts) + " · " : "")<a class="lan-health-device-link" href="@href" data-tooltip="@tip">SFP Stats<LinkOutIcon Size="13" /></a>
+        @(parts.Count > 0 ? string.Join(" · ", parts) + " · " : "")<a class="lan-health-out-link" href="@href" data-tooltip="@tip">SFP Stats<LinkOutIcon Size="13" /></a>
     };
 
     private static string DropCount(LinkEnd end, double? linkDownCount, double? carrier)
