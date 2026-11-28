@@ -85,6 +85,25 @@ public class LanHealthInputsTests
     }
 
     [Fact]
+    public void Attribute_AHairpinTest_IsOneTestOnEachLinkItCrossesTwice()
+    {
+        // A routed test from below the AP to a server below it: AP, switch, gateway, switch, AP.
+        var hairpin = Test(Now.AddHours(-1), 9800, routed: true, hops: [Ap, Sw, Gw, Sw, Ap]);
+        var byLink = LanHealthSpeedTests.Attribute([hairpin], Links, Now.AddHours(-48), Now);
+        byLink["gw-sw"].Should().ContainSingle();
+        byLink["sw-ap"].Should().ContainSingle();
+        LanHealthSpeedTests.Crossed(hairpin, Links).Select(l => l.Id).Should().Equal("sw-ap", "gw-sw");
+    }
+
+    [Fact]
+    public void Attribute_TwoTestsAtTheSameTime_StayTwo()
+    {
+        var a = Test(Now.AddHours(-1), 900, hops: [Gw, Sw]);
+        var b = Test(Now.AddHours(-1), 900, hops: [Gw, Sw]);
+        LanHealthSpeedTests.Attribute([a, b], Links, Now.AddHours(-48), Now)["gw-sw"].Should().HaveCount(2, "only a repeat within one test's path collapses");
+    }
+
+    [Fact]
     public void GatewayForwarding_RoutedTestsAgainstNormsFromBeforeTheWindow()
     {
         var tests = new List<LanHealthSpeedTests.Test>

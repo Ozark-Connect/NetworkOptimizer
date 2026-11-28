@@ -48,15 +48,19 @@ public static class LanHealthSpeedTests
             .ToDictionary(g => g.Key, g => (ChangeControl.SiteHealth.SiteHealthJob.Median(g.Select(t => t.DownMbps)),
                 ChangeControl.SiteHealth.SiteHealthJob.Median(g.Select(t => t.UpMbps))));
 
-    /// <summary>The fabric links a test crossed: each consecutive pair of devices on its path that is a link.</summary>
+    /// <summary>
+    /// The fabric links a test crossed: each consecutive pair of devices on its path that is a link, each once. A
+    /// routed test can hairpin (switch, gateway, the same switch), crossing a link both ways, and it is still one test.
+    /// </summary>
     public static IEnumerable<LinkRecord> Crossed(Test t, IReadOnlyList<LinkRecord> links)
     {
+        var seen = new HashSet<string>();
         for (var i = 0; i + 1 < t.HopMacs.Count; i++)
         {
             var a = t.HopMacs[i];
             var b = t.HopMacs[i + 1];
             var link = links.FirstOrDefault(l => l.IsFabric && LanHealthLinkMatch.Joins(l, a, b));
-            if (link != null) yield return link;
+            if (link != null && seen.Add(link.Id)) yield return link;
         }
     }
 

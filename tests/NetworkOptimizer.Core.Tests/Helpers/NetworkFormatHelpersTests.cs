@@ -7,6 +7,50 @@ namespace NetworkOptimizer.Core.Tests.Helpers;
 public class NetworkFormatHelpersTests
 {
     [Theory]
+    // Copper, from real consoles: an OEM 10GBASE-T module declaring an optical code, Ubiquiti's RJ45 module
+    // with and without a compliance code, and DACs by code alone.
+    [InlineData("SFP-10G-T", "10G BASE-SR", true)]
+    [InlineData("UACC-CM-RJ45-MG", null, true)]
+    [InlineData("UACC-CM-RJ45-MG", "10GBASE-T", true)]
+    [InlineData("DAC-SFP28-0.5M", "25G BASE-CR", true)]
+    [InlineData("DAC-SFP28-0.5M", null, true)]
+    [InlineData("MC3309130-003", "1000BASE-CX", true)]
+    // Copper by compliance code alone, in its spellings.
+    [InlineData(null, "1000BASE-T", true)]
+    [InlineData("", "10GBASE-T", true)]
+    [InlineData("X", "100BASE-TX", true)]
+    [InlineData("X", "25GBASE-CR4", true)]
+    // Copper part numbers from other vendors.
+    [InlineData("SFP-10GT", null, true)]
+    [InlineData("SFP-10GE-T", null, true)]
+    [InlineData("SFP-1G-T", null, true)]
+    [InlineData("SFP-GE-T", null, true)]
+    [InlineData("GLC-T", null, true)]
+    [InlineData("GLC-TE", null, true)]
+    [InlineData("SFP-10G-T30M", null, true)]
+    [InlineData("SFP-10G-T-S", null, true)]
+    [InlineData("S+RJ10", null, true)]
+    [InlineData("UF-RJ45-10G", null, true)]
+    [InlineData("SFP-H10GB-CU1M", null, true)]
+    [InlineData("sfp-10g-t", null, true)]
+    [InlineData("SFP-1000BASE-TX", null, true)]
+    [InlineData("SFP-10GBASE-T", "10G BASE-SR", true)]
+    // Optics, including the PON stick and AOCs, which carry real DDM.
+    [InlineData("AOC-SFP28-10M", "25G BASE-AOC", false)]
+    [InlineData("GPON-LT004-0001_", null, false)]
+    [InlineData("SFP-10G-SR", "10G BASE-SR", false)]
+    [InlineData("SFP-10G-LR", "10G BASE-LR", false)]
+    [InlineData("SFP-10G-LRM", null, false)]
+    [InlineData("UACC-OM-SFP28-SR", "25G BASE-SR", false)]
+    [InlineData("GLC-LH-SMD", "1000BASE-LX", false)]
+    [InlineData("SFP-1G-SX", "1000BASE-SX", false)]
+    [InlineData("WAS-110", "XGS-PON", false)]
+    [InlineData(null, null, false)]
+    [InlineData("", "Unknown", false)]
+    public void IsCopperSfp_ByPartOrComplianceCode(string? part, string? compliance, bool copper)
+        => NetworkFormatHelpers.IsCopperSfp(part, compliance).Should().Be(copper);
+
+    [Theory]
     // Industry suffixes (the storage-time cleaner used by discovery and manual target add).
     [InlineData("Cogent Communications, LLC", "Cogent")]
     [InlineData("Level 3 Parent, LLC", "Level 3")]

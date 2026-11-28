@@ -69,7 +69,8 @@ public static class LanHealthReportBuilder
     /// <summary>
     /// The SFP reading for each link with a module at either end, from the live port tables and each module's best
     /// receive power this week (<paramref name="best"/>, keyed by device MAC and port index). Where both ends have
-    /// one, the end receiving less light.
+    /// one, the end receiving less light. A copper module (RJ45 or DAC) is no reading: it has no optics, and its
+    /// DDM, where it reports any, is not light (an SFP-10G-T read 0 dBm unlinked and -4 dBm linked).
     /// </summary>
     public static Dictionary<string, SfpReading> SfpReadings(IReadOnlyList<LinkRecord> links, IReadOnlyList<NetworkOptimizer.UniFi.Models.UniFiDeviceResponse> devices,
         IReadOnlyDictionary<(string DeviceMac, string Port), double> best)
@@ -83,6 +84,7 @@ public static class LanHealthReportBuilder
             SfpReading? End(LinkEnd e)
             {
                 if (e.PortIdx is not int idx || !ports.TryGetValue((e.DeviceMac, idx), out var p)) return null;
+                if (NetworkOptimizer.Core.Helpers.NetworkFormatHelpers.IsCopperSfp(p.SfpPart, p.SfpCompliance)) return null;
                 var key = (e.DeviceMac, idx.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 return new SfpReading(p.SfpRxPower, best.TryGetValue(key, out var b) ? b : null, p.SfpTemperature);
             }

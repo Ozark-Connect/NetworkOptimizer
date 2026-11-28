@@ -205,6 +205,27 @@ public class LinkDetectorTests
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -6; s.RxBest = -5; s.Temp = 50; })).Should().BeNull();
     }
 
+    [Fact]
+    public void Optics_PartialDdm_JudgesOnlyWhatIsThere()
+    {
+        LanHealthDetectors.Optics(Ev(Fabric())).Should().BeNull("no DDM at all");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.RxBest = -2)).Should().BeNull("a best with no reading now is no drift");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -12)).Should().BeNull("no best to drift from, and not low");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 74.9)).Should().BeNull();
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 75))!.Body.Should().Be("The module runs at 75 °C. Clean the connectors or check the fiber's bends.");
+    }
+
+    [Fact]
+    public void Optics_DriftAndLowAtTheirThresholds()
+    {
+        LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -7.9; s.RxBest = -5; })).Should().BeNull("2.9 dB is inside the 3 dB band");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -8; s.RxBest = -5; })).Should().NotBeNull();
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -24.9)).Should().BeNull();
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -25))!.Body.Should().StartWith("SFP receive power is -25 dBm.");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -28; s.RxBest = -20; s.Temp = 78; }))!.Body
+            .Should().Be("SFP receive power is 8 dB below its best this week (-28 dBm). The module runs at 78 °C. Clean the connectors or check the fiber's bends.");
+    }
+
     // ---- Below capability ----
 
     [Fact]

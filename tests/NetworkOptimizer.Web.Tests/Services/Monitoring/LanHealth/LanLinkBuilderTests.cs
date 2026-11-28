@@ -150,6 +150,73 @@ public class LanLinkBuilderTests
         r.Should().ContainSingle().Which.Value.Should().Be(new LanHealthReportBuilder.SfpReading(-11.2, -6.9, 48));
     }
 
+    private static LinkRecord SfpLink() => new()
+    {
+        Id = "sfp", Kind = LinkKind.FabricWired,
+        Upstream = new LinkEnd { DeviceMac = Gw, PortIdx = 9 }, Downstream = new LinkEnd { DeviceMac = Sw, PortIdx = 25 },
+    };
+
+    private static Dictionary<string, LanHealthReportBuilder.SfpReading> Readings(SwitchPort? up, SwitchPort? down, Dictionary<(string, string), double>? best = null)
+    {
+        var devices = Site();
+        if (up != null) { up.PortIdx = 9; up.SfpFound = true; devices[0].PortTable!.Add(up); }
+        if (down != null) { down.PortIdx = 25; down.SfpFound = true; devices[1].PortTable!.Add(down); }
+        return LanHealthReportBuilder.SfpReadings([SfpLink()], devices, best ?? []);
+    }
+
+    [Fact]
+    public void SfpReadings_SkipACopperModule_ThatReportsFakeDdm()
+    {
+        // As the console reported an OEM SFP-10G-T: an optical compliance code, 0 dBm unlinked, -4 dBm linked.
+        var copper = new SwitchPort { SfpPart = "SFP-10G-T", SfpCompliance = "10G BASE-SR", SfpRxPower = -4, SfpTxPower = -3.01, SfpTemperature = 80, SfpCurrent = 6, SfpVoltage = 3.3 };
+        Readings(null, copper, new() { [(Sw, "25")] = 0 }).Should().BeEmpty("no light to read, and copper modules run hot by design");
+    }
+
+    [Fact]
+    public void SfpReadings_SkipCopperAtBothEnds_AndDacsWithNoDdm()
+    {
+        Readings(new SwitchPort { SfpPart = "UACC-CM-RJ45-MG" }, new SwitchPort { SfpPart = "SFP-10G-T", SfpRxPower = 0 }).Should().BeEmpty();
+        Readings(new SwitchPort { SfpPart = "DAC-SFP28-0.5M", SfpCompliance = "25G BASE-CR" }, new SwitchPort { SfpPart = "DAC-SFP28-0.5M" }).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SfpReadings_ACopperEnd_LeavesTheOpticalEnd()
+    {
+        // A media converter link: the optic's reading stands, the copper end's is no evidence either way.
+        var optic = new SwitchPort { SfpPart = "SFP-10G-SR", SfpCompliance = "10G BASE-SR", SfpRxPower = -3.1, SfpTemperature = 41 };
+        var copper = new SwitchPort { SfpPart = "SFP-10G-T", SfpCompliance = "10G BASE-SR", SfpRxPower = -20, SfpTemperature = 82 };
+        Readings(optic, copper).Should().ContainSingle().Which.Value.Should().Be(new LanHealthReportBuilder.SfpReading(-3.1, null, 41));
+    }
+
+    [Fact]
+    public void SfpReadings_AnAocWithFullDdm_IsRead()
+    {
+        var aoc = new SwitchPort { SfpPart = "AOC-SFP28-10M", SfpCompliance = "25G BASE-AOC", SfpRxPower = -0.68, SfpTxPower = -0.1, SfpTemperature = 55.2, SfpCurrent = 8, SfpVoltage = 3.29 };
+        Readings(aoc, null, new() { [(Gw, "9")] = 0.02 }).Should().ContainSingle().Which.Value
+            .Should().Be(new LanHealthReportBuilder.SfpReading(-0.68, 0.02, 55.2));
+    }
+
+    [Fact]
+    public void SfpReadings_PartialDdm_CarriesWhatTheModuleReports()
+    {
+        // Temperature only (no receive power), receive power only, and a module that reports nothing.
+        Readings(new SwitchPort { SfpPart = "SFP-10G-LR", SfpTemperature = 47 }, null).Single().Value
+            .Should().Be(new LanHealthReportBuilder.SfpReading(null, null, 47));
+        Readings(new SwitchPort { SfpPart = "SFP-10G-LR", SfpRxPower = -8.4 }, null).Single().Value
+            .Should().Be(new LanHealthReportBuilder.SfpReading(-8.4, null, null));
+        Readings(new SwitchPort { SfpPart = "SFP-10G-LR" }, null).Single().Value
+            .Should().Be(new LanHealthReportBuilder.SfpReading(null, null, null));
+    }
+
+    [Fact]
+    public void SfpReadings_AnEndWithNoReceivePower_YieldsToTheEndThatHasIt()
+    {
+        var withRx = new SwitchPort { SfpPart = "SFP-10G-LR", SfpRxPower = -9, SfpTemperature = 40 };
+        var noRx = new SwitchPort { SfpPart = "SFP-10G-LR", SfpTemperature = 45 };
+        Readings(withRx, noRx).Single().Value.RxDbm.Should().Be(-9);
+        Readings(noRx, withRx).Single().Value.RxDbm.Should().Be(-9);
+    }
+
     [Fact]
     public void UsualSpeed_OnAnAccessPort_StartsOverForANewClient()
     {

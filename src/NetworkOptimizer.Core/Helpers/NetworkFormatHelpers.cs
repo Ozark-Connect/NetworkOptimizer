@@ -122,6 +122,29 @@ public static class NetworkFormatHelpers
         return "PON";
     }
 
+    // Copper compliance codes, spaces and dashes removed: BASE-T (RJ45), BASE-CR / BASE-CX (DAC).
+    private static readonly System.Text.RegularExpressions.Regex CopperCompliance =
+        new(@"BASE(TX?|CR|CX)(?![A-Z])", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // Copper part numbers: RJ45 / RJ10 (UACC-CM-RJ45-MG, S+RJ10), "-T" after a speed or GE/GLC
+    // (SFP-10G-T, SFP-10GT, SFP-GE-T, GLC-TE), BASE-T, and DAC / CU direct-attach cables.
+    private static readonly System.Text.RegularExpressions.Regex CopperPart = new(
+        @"RJ-?\d{2}|BASE-?TX?(?![A-Z])|(?<![A-Z0-9])(\d+(\.\d+)?GE?|GE|GLC|GBIC)-?T(E|X)?(\d+M?)?(?![A-Z0-9])|(?<![A-Z])DAC(?![A-Z])|-CU\d",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Whether an SFP module is copper (an RJ45 module or a direct-attach cable), which has no optics, so
+    /// any receive power it reports is not light. Reads the part number as well as the compliance code:
+    /// some 10GBASE-T modules declare an optical code (an OEM SFP-10G-T reports "10G BASE-SR").
+    /// </summary>
+    public static bool IsCopperSfp(string? sfpPart, string? sfpCompliance)
+    {
+        var compliance = (sfpCompliance ?? "").ToUpperInvariant().Replace(" ", "").Replace("-", "");
+        if (CopperCompliance.IsMatch(compliance)) return true;
+        var part = (sfpPart ?? "").Trim().TrimEnd('_').ToUpperInvariant();
+        return part.Length > 0 && CopperPart.IsMatch(part);
+    }
+
     private static readonly string[] OrgSuffixes =
     {
         "Communications", "Telephone", "Telecom", "Telecommunications",
