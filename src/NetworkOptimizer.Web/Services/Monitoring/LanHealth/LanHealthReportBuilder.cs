@@ -471,6 +471,12 @@ public static class LanHealthReportBuilder
     /// </summary>
     internal static bool IsUnstable(LinkFinding f) => f.Detector is Detectors.LinkDrops;
 
+    /// <summary>
+    /// Link Errors findings: their condition stands in for the error rate in an hour whose rate is under the floor (a rare
+    /// burst that still marks a fault), and is never added to it.
+    /// </summary>
+    internal static bool IsErrorFinding(LinkFinding f) => f.Detector is Detectors.StableLinkErrors or Detectors.ErrorAsymmetry;
+
     /// <summary>Points at which a Link Flapping finding carries its full condition cost.</summary>
     internal const double ConditionFullPoints = 20;
 
@@ -499,12 +505,14 @@ public static class LanHealthReportBuilder
         var rowsById = hour.GroupBy(r => r.LinkId).ToDictionary(g => g.Key, g => g.First());
         var condition = (open ?? []).Where(IsUnstable).GroupBy(f => f.LinkId)
             .ToDictionary(g => g.Key, g => g.Max(f => Condition(f, at)));
+        var errorCondition = (open ?? []).Where(IsErrorFinding).GroupBy(f => f.LinkId)
+            .ToDictionary(g => g.Key, g => g.Max(f => Condition(f, at)));
         var byId = links.ToDictionary(l => l.Id);
         var total = LanHealthScorer.TotalClients(links);
         var floorShare = LanHealthScorer.FloorShare(links);
         double sum = 0;
         (string Name, double Part)? worst = null;
-        foreach (var id in rowsById.Keys.Union(condition.Keys))
+        foreach (var id in rowsById.Keys.Union(condition.Keys).Union(errorCondition.Keys))
         {
             if (!byId.TryGetValue(id, out var link)) continue;
             if (ExclusionFor(link, exclusions, scoreFabricOnly) == ExclusionLevel.ExcludeFromScore) continue;
@@ -516,6 +524,8 @@ public static class LanHealthReportBuilder
             var packets = (r?.UpRxPackets ?? 0) + (r?.DownRxPackets ?? 0);
             var errors = r?.ErrorBursts ?? 0;
             var errorPart = packets >= 10_000 ? ChangeControl.SiteHealth.SiteHealthScorer.Ramp(errors / packets, 0.0001, 0.01) : 0;
+            // The larger of the two, never both: an error rate over the floor already prices the fault.
+            errorPart = Math.Max(errorPart, errorCondition.GetValueOrDefault(id));
             var part = Math.Min(1, share) * Math.Clamp(down + errorPart + condition.GetValueOrDefault(id), 0, 1);
             if (part <= 0) continue;
             sum += part;

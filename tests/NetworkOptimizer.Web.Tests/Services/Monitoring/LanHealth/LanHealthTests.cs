@@ -837,12 +837,16 @@ public class LanHealthTests
     [Theory]
     [InlineData(Detectors.StableLinkErrors)]
     [InlineData(Detectors.ErrorAsymmetry)]
-    public void HourImpairment_LinkErrorFindingsCarryNoCondition(int detector)
+    public void HourImpairment_LinkErrorFindingsCostTheirConditionOrTheRate_NeverBoth(int detector)
     {
-        // Errors already cost per hour through the error rate; a condition on top would count them twice.
+        // Under the error-rate floor the open finding's condition prices the fault: Warning 0.15 at full points, share 0.25.
         var link = ApLink();
         var open = new List<LinkFinding> { new() { Detector = detector, LinkId = link.Id, Severity = FindingSeverity.Warning, Points = 40 } };
-        LanHealthReportBuilder.HourImpairment([], QuarterSite(), [], false, open).Impairment.Should().Be(0);
+        LanHealthReportBuilder.HourImpairment([], QuarterSite(), [], false, open).Impairment.Should().BeApproximately(0.25 * 0.15, 1e-9);
+
+        // Over the floor the rate alone prices it: 1 in 100 errors is the ramp's top, 1.0, not 1.15.
+        var rows = new List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> { new() { LinkId = link.Id, ErrorBursts = 1_000, UpRxPackets = 50_000, DownRxPackets = 50_000 } };
+        LanHealthReportBuilder.HourImpairment(rows, QuarterSite(), [], false, open).Impairment.Should().BeApproximately(0.25, 1e-9);
     }
 
     [Theory]
@@ -874,7 +878,7 @@ public class LanHealthTests
     }
 
     [Fact]
-    public void HourImpairment_OneSmallErrorBurstOnAFabricLink_CostsAlmostNothing()
+    public void HourImpairment_OneSmallErrorBurstOnAFabricLink_CostsALittle()
     {
         // A gateway-to-switch link carrying most of the site: 26 receive errors in 18.9M packets, under the
         // error rate floor, with its Link Errors finding open. It used to cost a flat 0.15 x share for 48 h.
@@ -891,7 +895,8 @@ public class LanHealthTests
         };
         var open = new List<LinkFinding> { new() { Detector = Detectors.StableLinkErrors, LinkId = sw.Id, Severity = FindingSeverity.Warning, Points = 3.8 } };
         var (impairment, _) = LanHealthReportBuilder.HourImpairment(rows, links, [], false, open);
-        impairment.Should().BeLessThan(0.001);
+        // 0.15 x 3.8/20 x a share of 30 in 40: about 2 points of Site Health, not the 11 the flat cost took.
+        impairment.Should().BeApproximately(0.15 * 3.8 / 20 * 0.75, 1e-9);
         // A steady error rate still costs: 1 in 1,000 errors on the same link.
         rows[0].ErrorBursts = 18_900;
         LanHealthReportBuilder.HourImpairment(rows, links, [], false, open).Impairment.Should().BeGreaterThan(0.05);

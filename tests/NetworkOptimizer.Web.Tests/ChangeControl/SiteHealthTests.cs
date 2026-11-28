@@ -27,9 +27,10 @@ public class SiteHealthTests
     }
 
     [Fact]
-    public void LanFactor_OneSmallErrorBurst_LeavesTheHourNearFull()
+    public void LanFactor_OneSmallErrorBurst_CostsALittle()
     {
-        // A fabric link's single 26-error burst under the error floor: LAN Health's hour impairment, not a flat condition.
+        // A fabric link's 26-error burst under the error floor, carrying every client here: its open Link Errors finding
+        // costs 0.15 x 3.8/20, about 3 points, where the old flat cost took over 7 and the rate alone took none.
         var sw = new NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkRecord
         {
             Id = "gw|5-sw|1", Kind = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkKind.FabricWired, ClientsBehind = 30, DevicesBehind = 3,
@@ -44,7 +45,7 @@ public class SiteHealthTests
         var (lan, _) = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthReportBuilder.HourImpairment(
             [new LanHealthLinkHour { LinkId = sw.Id, UpRxPackets = 9_400_000, DownRxPackets = 9_500_000 }], [sw], [], false, open, T);
         var h = Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 2, LanHealthImpairment = lan });
-        h.Health.Should().BeGreaterThanOrEqualTo(99.9);
+        h.Health.Should().BeInRange(96.5, 99);
     }
 
     [Fact]

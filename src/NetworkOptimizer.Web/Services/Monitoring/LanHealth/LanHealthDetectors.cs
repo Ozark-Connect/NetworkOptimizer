@@ -335,6 +335,7 @@ public static class LanHealthDetectors
             Chips = ["CRC errors", ImpactChip(ev.Link)],
             Points = ScoreCurve.Interpolate(perDay, (ErrorsPerDayFloor, 0), (50, 20), (500, 45), (5000, 70)),
             Onset = bursts.Count > 0 ? RunOnset(ev, bursts) : null,
+            LastIncidentAt = bursts.Count > 0 ? bursts.Max(i => i.End) : null,
             Status = LinkStatus.Errors,
         };
     }
