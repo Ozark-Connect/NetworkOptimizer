@@ -75,9 +75,7 @@ public static class LanHealthReportBuilder
     public static Dictionary<string, SfpReading> SfpReadings(IReadOnlyList<LinkRecord> links, IReadOnlyList<NetworkOptimizer.UniFi.Models.UniFiDeviceResponse> devices,
         IReadOnlyDictionary<(string DeviceMac, string Port), double> best)
     {
-        var ports = devices.Where(d => !string.IsNullOrEmpty(d.Mac))
-            .SelectMany(d => (d.PortTable ?? []).Where(p => p.SfpFound == true).Select(p => (Mac: LanLinkBuilder.Mac(d.Mac), Port: p)))
-            .GroupBy(x => (x.Mac, x.Port.PortIdx)).ToDictionary(g => g.Key, g => g.First().Port);
+        var ports = SfpPorts(devices);
         var result = new Dictionary<string, SfpReading>();
         foreach (var l in links.Where(l => l.Kind == LinkKind.FabricWired))
         {
@@ -92,6 +90,40 @@ public static class LanHealthReportBuilder
             var down = End(l.Downstream);
             var pick = up == null ? down : down == null ? up : (down.RxDbm ?? 0) < (up.RxDbm ?? 0) ? down : up;
             if (pick != null) result[l.Id] = pick;
+        }
+        return result;
+    }
+
+    /// <summary>Every port holding a module, by device MAC and port index.</summary>
+    private static Dictionary<(string Mac, int PortIdx), NetworkOptimizer.UniFi.Models.SwitchPort> SfpPorts(IReadOnlyList<NetworkOptimizer.UniFi.Models.UniFiDeviceResponse> devices) =>
+        devices.Where(d => !string.IsNullOrEmpty(d.Mac))
+            .SelectMany(d => (d.PortTable ?? []).Where(p => p.SfpFound == true).Select(p => (Mac: LanLinkBuilder.Mac(d.Mac), Port: p)))
+            .GroupBy(x => (x.Mac, x.Port.PortIdx)).ToDictionary(g => g.Key, g => g.First().Port);
+
+    /// <summary>The SFP Stats key for a module: device MAC and port index, as the SFP series names it.</summary>
+    public static string SfpModuleKey(string deviceMac, string portName) =>
+        $"{deviceMac.Replace("-", ":").ToLowerInvariant()}:{portName}";
+
+    /// <summary>
+    /// The module at each end of each wired fabric link with one at either end, for the Both Ends card.
+    /// <paramref name="monitored"/> holds the <see cref="SfpModuleKey"/> of every module marked Monitored on SFP Stats.
+    /// </summary>
+    public static Dictionary<string, (SfpEnd Up, SfpEnd Down)> SfpEnds(IReadOnlyList<LinkRecord> links,
+        IReadOnlyList<NetworkOptimizer.UniFi.Models.UniFiDeviceResponse> devices, IReadOnlySet<string> monitored)
+    {
+        var ports = SfpPorts(devices);
+        SfpEnd End(LinkEnd e)
+        {
+            if (e.PortIdx is not int idx || !ports.TryGetValue((e.DeviceMac, idx), out var p)) return SfpEnd.None;
+            if (NetworkOptimizer.Core.Helpers.NetworkFormatHelpers.IsCopperSfp(p.SfpPart, p.SfpCompliance)) return new SfpEnd(SfpEndKind.Copper);
+            var key = SfpModuleKey(e.DeviceMac, idx.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return new SfpEnd(SfpEndKind.Optical, p.SfpRxPower, p.SfpTemperature, key, monitored.Contains(key));
+        }
+        var result = new Dictionary<string, (SfpEnd, SfpEnd)>();
+        foreach (var l in links.Where(l => l.Kind == LinkKind.FabricWired))
+        {
+            var (up, down) = (End(l.Upstream), End(l.Downstream));
+            if (up.Kind != SfpEndKind.None || down.Kind != SfpEndKind.None) result[l.Id] = (up, down);
         }
         return result;
     }
@@ -349,7 +381,8 @@ public static class LanHealthReportBuilder
         DateTime from, DateTime to,
         IReadOnlyDictionary<string, List<LinkSpeedTest>>? speedTests = null,
         IReadOnlyDictionary<string, SfpReading>? sfp = null,
-        IReadOnlyDictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>? speedHistory = null)
+        IReadOnlyDictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>? speedHistory = null,
+        IReadOnlyDictionary<string, (SfpEnd Up, SfpEnd Down)>? sfpEnds = null)
     {
         var report = new LanHealthReport { From = from, To = to, Ready = rows.Count > 0 };
         var evidence = new Dictionary<string, LinkEvidence>();
@@ -403,6 +436,7 @@ public static class LanHealthReportBuilder
                 MeshWorstSignalRadio = ev.MeshWorstSignalRadio,
                 MeshWorstSignalAtParent = ev.MeshWorstSignalAtParent,
                 SpeedTests = ev.SpeedTests.OrderByDescending(t => t.At).ToList(),
+                Sfp = sfpEnds != null && sfpEnds.TryGetValue(link.Id, out var ends) ? ends : null,
             };
             health.Score = health.Exclusion == ExclusionLevel.ExcludeFromScore ? 100 : LanHealthScorer.LinkScore(findings);
             report.Links.Add(health);

@@ -217,6 +217,39 @@ public class LanLinkBuilderTests
         Readings(noRx, withRx).Single().Value.RxDbm.Should().Be(-9);
     }
 
+    private static Dictionary<string, (SfpEnd Up, SfpEnd Down)> Ends(SwitchPort? up, SwitchPort? down, params string[] monitored)
+    {
+        var devices = Site();
+        if (up != null) { up.PortIdx = 9; up.SfpFound = true; devices[0].PortTable!.Add(up); }
+        if (down != null) { down.PortIdx = 25; down.SfpFound = true; devices[1].PortTable!.Add(down); }
+        return LanHealthReportBuilder.SfpEnds([SfpLink(), Build()[0]], devices, monitored.ToHashSet());
+    }
+
+    [Fact]
+    public void SfpEnds_OpticalCopperAndNone_WithTheModuleKeyAndMonitored()
+    {
+        var aoc = new SwitchPort { SfpPart = "AOC-SFP28-10M", SfpCompliance = "25G BASE-AOC", SfpRxPower = -0.68, SfpTemperature = 55.2 };
+        var copper = new SwitchPort { SfpPart = "SFP-10G-T", SfpCompliance = "10G BASE-SR", SfpRxPower = -4, SfpTemperature = 80 };
+        var e = Ends(aoc, copper, $"{Gw}:9").Should().ContainSingle("a link with no module at either end has no SFP row").Which.Value;
+        e.Up.Should().Be(new SfpEnd(SfpEndKind.Optical, -0.68, 55.2, $"{Gw}:9", Monitored: true));
+        e.Down.Should().Be(new SfpEnd(SfpEndKind.Copper), "a copper module carries no readings, fake or not");
+    }
+
+    [Fact]
+    public void SfpEnds_AnEndWithNoModule_IsNone_AndUnmonitoredStaysUnmonitored()
+    {
+        var e = Ends(null, new SwitchPort { SfpPart = "SFP-10G-LR", SfpTemperature = 41 }).Single().Value;
+        e.Up.Should().Be(SfpEnd.None);
+        e.Down.Should().Be(new SfpEnd(SfpEndKind.Optical, null, 41, $"{Sw}:25", Monitored: false));
+    }
+
+    [Fact]
+    public void SfpEnds_NoModuleAnywhere_NoRow() => Ends(null, null).Should().BeEmpty();
+
+    [Fact]
+    public void SfpModuleKey_MatchesTheSfpSeriesKey() =>
+        LanHealthReportBuilder.SfpModuleKey("AA-BB-CC-00-00-01", "9").Should().Be("aa:bb:cc:00:00:01:9");
+
     [Fact]
     public void UsualSpeed_OnAnAccessPort_StartsOverForANewClient()
     {

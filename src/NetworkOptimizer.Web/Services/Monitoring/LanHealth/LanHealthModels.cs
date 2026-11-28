@@ -460,6 +460,22 @@ public sealed class LinkHealth
     public List<LinkSpeedTest> SpeedTests { get; set; } = [];
     /// <summary>The test that would cross the link, for the Speed Tests card when none did.</summary>
     public LanHealthSpeedTests.Suggestion? TestSuggestion { get; set; }
+
+    /// <summary>The module in each end's port now, for the Both Ends card's SFP row. Null when neither end has one.</summary>
+    public (SfpEnd Up, SfpEnd Down)? Sfp { get; set; }
+}
+
+/// <summary>What a link end's port holds: no module, an optical module, or a copper one (no optics).</summary>
+public enum SfpEndKind { None, Optical, Copper }
+
+/// <summary>
+/// A link end's module now. An optical module carries its receive power and temperature where it reports them, its
+/// SFP Stats key (device MAC and port index), and whether it is marked Monitored there, which is what gives it charts.
+/// </summary>
+public sealed record SfpEnd(SfpEndKind Kind, double? RxDbm = null, double? TempC = null, string? ModuleKey = null, bool Monitored = false)
+{
+    /// <summary>An end with no module.</summary>
+    public static readonly SfpEnd None = new(SfpEndKind.None);
 }
 
 /// <summary>The site's LAN Health over a window: the score card, the findings, and every link.</summary>

@@ -779,7 +779,7 @@ public sealed class LanHealthEngine
         var report = LanHealthReportBuilder.Build(topology.Links, rows, baseline, topology.Exclusions, topology.ScoreFabricOnly,
             (links, evidence) => SiteEvidenceFor(topology, links, evidence, text, hours, forwarding, informFailures, stpBaseline, MacMoves.Since(from)), text, from, to, attributed,
             // Optics reads the modules now: the live report only, since a stored past hour has no reading of its own.
-            await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct));
+            await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct));
         AddTestSuggestions(report, topology, tests);
         await SuggestLinkTestsAsync(report, topology, db, ct);
         try
@@ -848,6 +848,14 @@ public sealed class LanHealthEngine
             }
         }
         return LanHealthReportBuilder.SfpReadings(topology.Links, topology.Devices, _sfpBest!.Value.Best);
+    }
+
+    /// <summary>The module at each link end now, with which ones are marked Monitored on SFP Stats.</summary>
+    private static async Task<Dictionary<string, (SfpEnd Up, SfpEnd Down)>> SfpEndsAsync(NetworkOptimizerDbContext db, Topology topology, CancellationToken ct)
+    {
+        var monitored = (await db.MonitoredSfps.AsNoTracking().Where(s => s.IsMonitoredOnt).Select(s => new { s.DeviceMac, s.PortName }).ToListAsync(ct))
+            .Select(s => LanHealthReportBuilder.SfpModuleKey(s.DeviceMac, s.PortName)).ToHashSet();
+        return LanHealthReportBuilder.SfpEnds(topology.Links, topology.Devices, monitored);
     }
 
     /// <summary>Rows for hours not yet stored, each computed live and cached for LiveCache.</summary>
