@@ -23,7 +23,7 @@ public static class TargetPauseRecord
 
     public static string UnansweredReason(int runs) => $"no answer in {runs} discovery runs";
     public static string OffPathReason(int runs) => $"off your path in {runs} discovery runs";
-    public static string CustomerPremisesReason(int runs) => $"customer premises in {runs} discovery runs";
+    public static string CustomerPremisesReason(int runs) => $"CPE in {runs} discovery runs";
     public const string NetworkLeftPathReason = "its network left your path";
     public const string IspChangeReason = "your ISP changed";
     public const string UncheckedInReviewReason = "unchecked in Upstream Path Discovery";
