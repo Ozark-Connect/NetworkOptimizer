@@ -453,7 +453,8 @@ else if (_compare != null)
         await ShowYamlAsync();
         if (_yamlDiff == null) return;
         var kind = o.Action == ConfigChangeAction.Created ? '+' : '-';
-        _yamlTarget = _yamlDiff.FindIndex(d => d.Item1 == kind && d.Item2.TrimStart() is var t && t.StartsWith("- ", StringComparison.Ordinal)
+        // The name line, which follows an id: line when the name is not unique.
+        _yamlTarget = _yamlDiff.FindIndex(d => d.Item1 == kind && d.Item2.TrimStart(' ', '-') is var t
             && (t.EndsWith($": {o.Name}", StringComparison.Ordinal) || t.EndsWith($": \"{o.Name}\"", StringComparison.Ordinal)));
         StateHasChanged();
         if (_yamlTarget >= 0)
