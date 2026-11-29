@@ -19,6 +19,8 @@ namespace NetworkOptimizer.Web.Services;
 
 public partial class AuditService : IAuditScanService
 {
+    internal const string SwitchAclCoverageGapTitle = "Possible switch ACL enforcement gap";
+
     // Cache keys for IMemoryCache, scoped per site so the app-wide cache never
     // leaks one site's audit state (score, findings, dismissals, running flag)
     // into another when switching sites.
@@ -271,7 +273,8 @@ public partial class AuditService : IAuditScanService
     /// </summary>
     public static string GetIssueKey(AuditIssue issue)
     {
-        var key = $"{issue.Title}|{issue.DeviceName}|{issue.Port}";
+        var device = issue.Title == SwitchAclCoverageGapTitle ? issue.DeviceMac ?? issue.DeviceName : issue.DeviceName;
+        var key = $"{issue.Title}|{device}|{issue.Port}";
         if (!string.IsNullOrEmpty(issue.Port) || !string.IsNullOrEmpty(issue.ClientMac))
             return key;
 
@@ -290,6 +293,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.UpnpPortsExposed or Audit.IssueTypes.UpnpPrivilegedPort or
         Audit.IssueTypes.StaticPortForward or Audit.IssueTypes.StaticPrivilegedPort or
         Audit.IssueTypes.MgmtNoFixedIps or Audit.IssueTypes.DnsDeviceMisconfigured => issue.CurrentNetwork ?? "",
+        Audit.IssueTypes.SwitchAclCoverageGap => GetMetadata(issue, "dismissal_scope"),
+        Audit.IssueTypes.SwitchAclCapabilityLimit => "",
         // One per console; the list of credentials and their ages change between audits
         Audit.IssueTypes.UnusedApiKeys or Audit.IssueTypes.UnusedLocalAdmins => "",
         // One per gateway; the interfaces, policies, and sets named change between audits
@@ -1502,6 +1507,17 @@ public partial class AuditService : IAuditScanService
                 _logger.LogWarning(ex, "Failed to fetch site settings for DNS analysis");
             }
 
+            JsonElement? switchAclRules = null;
+            if (ChangeControl.ConfigCollections.Get("acl_rule") is { } aclCollection)
+            {
+                var (rules, error) = await new ChangeControl.ConfigSnapshotReader(_logger)
+                    .ReadCollectionAsync(new ChangeControl.SiteConfigApi(_connectionService), aclCollection, CancellationToken.None);
+                if (rules != null)
+                    switchAclRules = JsonSerializer.SerializeToElement(rules);
+                else
+                    _logger.LogWarning("Custom switch ACL coverage unavailable: {Error}", error);
+            }
+
             // Fetch firewall groups (port lists and IP lists) for flattening group references in rules
             List<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup>? firewallGroups = null;
             try
@@ -1815,6 +1831,7 @@ public partial class AuditService : IAuditScanService
                 ClientHistory = clientHistory,
                 FingerprintDb = fingerprintDb,
                 SettingsData = settingsData,
+                SwitchAclRules = switchAclRules,
                 FirewallRules = firewallRules,
                 FirewallGroups = firewallGroups,
                 NatRulesData = natRulesData,
@@ -2250,7 +2267,8 @@ public partial class AuditService : IAuditScanService
 
         // Port security issues
         Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" or
-        Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Security",
+        Audit.IssueTypes.PortAutomationTrustedNetwork or Audit.IssueTypes.SwitchAclCapabilityLimit or
+        Audit.IssueTypes.SwitchAclCoverageGap => "Port Security",
 
         // DNS security issues
         Audit.IssueTypes.DnsLeakage or Audit.IssueTypes.DnsSharedServers or Audit.IssueTypes.DnsNoDoh or Audit.IssueTypes.DnsDohAuto or Audit.IssueTypes.DnsNo53Block or
@@ -2344,6 +2362,8 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.PortLock => isInformational ? "Port Lock Available" : "Missing Port Lock",
             Audit.IssueTypes.UnusedPort => "Unused Port Enabled",
             Audit.IssueTypes.PortIsolation => "Missing Port Isolation",
+            Audit.IssueTypes.SwitchAclCapabilityLimit => "Switch ACL coverage limited",
+            Audit.IssueTypes.SwitchAclCoverageGap => SwitchAclCoverageGapTitle,
             Audit.IssueTypes.AccessPortVlan => "Port Issue: Excessive Tagged VLANs",
             "PORT_SECURITY" => "Port Security Issue",
 

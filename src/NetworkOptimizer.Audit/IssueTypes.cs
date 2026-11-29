@@ -49,6 +49,8 @@ public static class IssueTypes
     public const string PortLock = "PORT-LOCK-001";
     public const string UnusedPort = "UNUSED-PORT-001";
     public const string PortIsolation = "PORT-ISOLATION-001";
+    public const string SwitchAclCapabilityLimit = "SWITCH-ACL-CAPABILITY-001";
+    public const string SwitchAclCoverageGap = "SWITCH-ACL-COVERAGE-001";
     public const string AccessPortVlan = "ACCESS-VLAN-001";
     public const string VlanSubnetMismatch = "WIFI-VLAN-SUBNET-001";
     public const string WiredSubnetMismatch = "PORT-SUBNET-001";

@@ -501,9 +501,17 @@ public class PortSecurityAnalyzer
 
         PropagateLagParentMetadata(ports, rawPorts);
 
+        var uplink = device.GetPropertyOrNull("uplink");
         return new SwitchInfo
         {
             Name = name,
+            Id = device.GetStringOrNull("_id"),
+            IsAdopted = device.GetBoolOrDefault("adopted"),
+            IsOnline = UniFiDeviceStateMap.IsOnline(device.GetIntOrDefault("state")),
+            UplinkMac = uplink is { ValueKind: JsonValueKind.Object } link ? link.GetStringOrNull("uplink_mac") : null,
+            UplinkLocalPort = UplinkPort("port_idx"),
+            UplinkRemotePort = UplinkPort("uplink_remote_port"),
+            WiredLldpPeers = ReadWiredLldpPeers(device),
             MacAddress = mac,
             Model = model,
             ModelName = modelName,
@@ -519,6 +527,43 @@ public class PortSecurityAnalyzer
             Capabilities = capabilities,
             Ports = ports
         };
+
+        int? UplinkPort(string field) =>
+            uplink is { ValueKind: JsonValueKind.Object } obj ? ReadPortIndex(obj, field) : null;
+    }
+
+    private static int? ReadPortIndex(JsonElement obj, string field)
+    {
+        return obj.GetPropertyOrNull(field) is { } value ? ReadPortIndex(value) : null;
+    }
+
+    private static int? ReadPortIndex(JsonElement candidate)
+    {
+        var text = candidate.ValueKind switch
+        {
+            JsonValueKind.Number => candidate.ToString(),
+            JsonValueKind.String => candidate.GetString(),
+            _ => null
+        };
+        return int.TryParse(text, System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out var index) && index >= 0 ? index : null;
+    }
+
+    private static IReadOnlyList<(int PortIndex, string PeerMac)> ReadWiredLldpPeers(JsonElement device)
+    {
+        var peers = new List<(int, string)>();
+        foreach (var entry in device.GetArrayOrEmpty("lldp_table"))
+        {
+            if (entry.ValueKind != JsonValueKind.Object || !entry.GetBoolOrDefault("is_wired") ||
+                ReadPortIndex(entry, "local_port_idx") is not int portIndex ||
+                entry.GetStringOrNull("chassis_id") is not { Length: > 0 } peer)
+                continue;
+
+            // Some switches omit the subtype. The topology check still requires a match to the peer's MAC.
+            if (entry.GetStringOrNull("chassis_id_subtype") is null or "mac" or "local")
+                peers.Add((portIndex, peer));
+        }
+        return peers;
     }
 
     /// <summary>
@@ -576,21 +621,19 @@ public class PortSecurityAnalyzer
     /// </summary>
     private SwitchCapabilities ParseSwitchCapabilities(JsonElement device)
     {
-        var dot1xEnabled = device.GetBoolOrDefault("dot1x_portctrl_enabled");
-
-        if (device.TryGetProperty("switch_caps", out var switchCaps))
+        var caps = device.GetPropertyOrNull("switch_caps");
+        return new SwitchCapabilities
         {
-            if (switchCaps.TryGetProperty("max_custom_mac_acls", out var maxAclsProp))
-            {
-                return new SwitchCapabilities
-                {
-                    MaxCustomMacAcls = maxAclsProp.GetInt32(),
-                    Dot1xPortCtrlEnabled = dot1xEnabled
-                };
-            }
-        }
+            ReportedCustomMacAclCapacity = ReadCapacity("max_custom_mac_acls"),
+            MaxCustomIpAcls = ReadCapacity("max_custom_ip_acls"),
+            MaxGlobalAcls = ReadCapacity("max_global_acls"),
+            Dot1xPortCtrlEnabled = device.GetBoolOrDefault("dot1x_portctrl_enabled")
+        };
 
-        return new SwitchCapabilities { Dot1xPortCtrlEnabled = dot1xEnabled };
+        int? ReadCapacity(string field) =>
+            caps is { ValueKind: JsonValueKind.Object } obj &&
+            obj.GetPropertyOrNull(field) is { ValueKind: JsonValueKind.Number } value &&
+            value.TryGetInt32(out var count) && count >= 0 ? count : null;
     }
 
     /// <summary>
@@ -620,8 +663,9 @@ public class PortSecurityAnalyzer
         // Detect LAG child ports - they are assimilated into a parent LAG port
         // and their individual config is irrelevant for most audit rules.
         // A child port has both lag_idx (number) and aggregated_by (number = parent port index).
-        var isLagChild = port.TryGetProperty("lag_idx", out var lagIdx) && lagIdx.ValueKind == JsonValueKind.Number &&
-            port.TryGetProperty("aggregated_by", out var aggregatedBy) && aggregatedBy.ValueKind == JsonValueKind.Number;
+        var lagIdx = ReadPortIndex(port, "lag_idx");
+        var lagParentIndex = ReadPortIndex(port, "aggregated_by");
+        var isLagChild = lagIdx.HasValue && lagParentIndex.HasValue && lagParentIndex != portIdx;
         if (isLagChild)
         {
             _logger.LogDebug("LAG child port {Port} on {Switch} (aggregated by port {Parent}, LAG {LagIdx})",
@@ -629,7 +673,8 @@ public class PortSecurityAnalyzer
         }
 
         var portName = port.GetStringOrDefault("name", $"Port {portIdx}");
-        var forwardMode = port.GetStringOrDefault("forward", "all");
+        var reportedForward = port.GetStringOrNull("forward");
+        var forwardMode = reportedForward ?? "all";
         var taggedVlanMgmt = port.GetStringOrNull("tagged_vlan_mgmt");
 
         // Resolve port profile settings if a profile is assigned
@@ -639,6 +684,10 @@ public class PortSecurityAnalyzer
         List<string>? allowedMacAddresses = port.GetStringArrayOrNull("port_security_mac_address")?.ToList();
         string? nativeNetworkId = port.GetStringOrNull("native_networkconf_id");
         List<string>? excludedNetworkIds = port.GetStringArrayOrNull("excluded_networkconf_ids");
+        if (excludedNetworkIds == null &&
+            port.GetPropertyOrNull("excluded_networkconf_ids") is { ValueKind: JsonValueKind.Array } exclusions &&
+            exclusions.GetArrayLength() == 0)
+            excludedNetworkIds = [];
         bool isolationEnabled = port.GetBoolOrDefault("isolation");
 
         if (!string.IsNullOrEmpty(portconfId) && portProfiles != null && portProfiles.TryGetValue(portconfId, out var profile))
@@ -776,6 +825,8 @@ public class PortSecurityAnalyzer
             Speed = port.GetIntOrDefault("speed"),
             ForwardMode = forwardMode,
             TaggedVlanMgmt = taggedVlanMgmt,
+            StpState = port.GetStringOrNull("stp_state"),
+            HasReportedForwardMode = !string.IsNullOrEmpty(reportedForward) || !string.IsNullOrEmpty(assignedProfile?.Forward),
             OpMode = port.GetStringOrNull("op_mode"),
             IsUplink = port.GetBoolOrDefault("is_uplink"),
             IsWan = isWan,
@@ -802,8 +853,39 @@ public class PortSecurityAnalyzer
             ConnectedDeviceType = connectedDeviceType,
             AssignedPortProfile = assignedProfile,
             PortProfileId = portconfId,
-            IsLagChild = isLagChild
+            IsLagChild = isLagChild,
+            LagParentIndex = isLagChild ? lagParentIndex : null,
+            ActiveLagMembers = ReadActiveLagMembers(port)
         };
+    }
+
+    /// <summary>
+    /// Read negotiated LACP state for every configured member. A member reported inactive is fine;
+    /// a missing or duplicate entry makes the bundle's active membership unknown.
+    /// </summary>
+    private static IReadOnlyList<int>? ReadActiveLagMembers(JsonElement port)
+    {
+        if (port.GetStringOrNull("op_mode") != "aggregate" ||
+            port.GetPropertyOrNull("aggregate_members") is not { ValueKind: JsonValueKind.Array } members ||
+            port.GetPropertyOrNull("lacp_state") is not { ValueKind: JsonValueKind.Array } states)
+            return null;
+
+        var configured = new HashSet<int>();
+        foreach (var member in members.EnumerateArray())
+            if (ReadPortIndex(member) is not int index || !configured.Add(index))
+                return null;
+
+        var active = new List<int>();
+        foreach (var state in states.EnumerateArray())
+        {
+            if (state.ValueKind != JsonValueKind.Object || ReadPortIndex(state, "member_port") is not int index ||
+                !configured.Remove(index) ||
+                state.GetPropertyOrNull("active") is not { ValueKind: JsonValueKind.True or JsonValueKind.False } isActive)
+                return null;
+            if (isActive.GetBoolean())
+                active.Add(index);
+        }
+        return configured.Count == 0 ? active : null;
     }
 
     /// <summary>

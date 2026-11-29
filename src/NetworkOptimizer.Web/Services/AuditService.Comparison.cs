@@ -29,6 +29,10 @@ public sealed class AuditConfigInputs
     [AuditInputCollection("setting")]
     public JsonElement? SettingsData { get; init; }
 
+    /// <summary>Custom switch ACLs from this configuration snapshot; null if the collection is unavailable.</summary>
+    [AuditInputCollection("acl_rule")]
+    public JsonElement? SwitchAclRules { get; init; }
+
     /// <summary>v2 firewall-policies array.</summary>
     [AuditInputCollection("firewall_policy")]
     public JsonElement? FirewallPoliciesData { get; init; }
@@ -137,6 +141,7 @@ public partial class AuditService
                 ClientHistory = config.MapClientIp is { } historyMap ? history?.Select(c => MovedClient(c, historyMap)).ToList() : history,
                 FingerprintDb = fingerprints,
                 SettingsData = config.SettingsData,
+                SwitchAclRules = config.SwitchAclRules,
                 FirewallRules = rules,
                 FirewallGroups = config.FirewallGroups,
                 NatRulesData = config.NatRulesData,

@@ -37,6 +37,12 @@ public class AuditRequest
     public JsonElement? SettingsData { get; init; }
 
     /// <summary>
+    /// Optional: Custom switch ACLs from the UniFi v2 acl-rules API.
+    /// Null means the collection was unavailable; an empty collection means no rules were returned.
+    /// </summary>
+    public JsonElement? SwitchAclRules { get; init; }
+
+    /// <summary>
     /// Optional: Parsed firewall rules (from v2 firewall-policies or v1 firewallrule API).
     /// Both formats are normalized to FirewallRule objects before passing here.
     /// </summary>
