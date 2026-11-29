@@ -8,7 +8,7 @@
 
 @if (AllSfps.Count > 0)
 {
-<div class="card" data-tour="sfp-modules">
+<div class="card">
     <div class="card-header card-header-collapsible monitoring-chart-header" @onclick="ToggleCollapse">
         <h2 class="card-title">Optical (SFP / ONT)</h2>
         <div class="card-header-badges">
@@ -18,7 +18,8 @@
     </div>
     <div class="expand-wrapper @(!_collapsed && _stateLoaded ? "expanded" : "")" style="@(!_stateLoaded ? "display:none" : "")">
         <div class="expand-content">
-    <div class="card-body">
+    @* Inside the collapsible body, so the tour opens the card to show the Monitor buttons. *@
+    <div class="card-body" data-tour="sfp-modules">
         <p class="section-description">
             SFP modules detected on switch / gateway ports. PON modules (GPON / XGS-PON)
             are auto-promoted to monitoring. Active Ethernet (P2P) modules can be promoted
