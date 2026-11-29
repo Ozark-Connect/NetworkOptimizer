@@ -3185,7 +3185,8 @@ public class UpstreamTracerService
             if (transit.Method == DiscoveryMethod.PathProxy)
             {
                 // An automatic commit leaves an enabled path-end that only failed to answer as it is.
-                if (!PausesExistingRow(transit.Unreachable, customerPremises: false, automatic)
+                if (!PausesExistingRow(transit.Unreachable, customerPremises: false, automatic,
+                        CheckboxFromOtherWan(transit.PreservedFromExisting, transit.PreservedRowWan, wanInterface, isUnboundRun))
                     && await HasEnabledOwnedRowAsync(db, transit.HopAddress ?? transit.PathProxyTarget, wanInterface, isUnboundRun, ct))
                     continue;
                 await UpsertTransitTargetAsync(db, transit, wanInterface, wanContextId, ct, enabled: false,
@@ -3317,13 +3318,18 @@ public class UpstreamTracerService
     }
 
     /// <summary>
-    /// Whether committing a candidate left unchecked pauses its existing row. An automatic commit
-    /// never pauses on one run's verdict: not answering, off path (which sets unreachable too), or
-    /// customer premises. The scheduler's counters pause a target only when the verdict holds across
-    /// runs (UpstreamRediscoveryService). An operator's commit pauses on what they saved.
+    /// Whether committing a candidate left unchecked pauses its existing row. An automatic commit never
+    /// pauses on one run's verdict (not answering, off path, which sets unreachable too, or customer
+    /// premises): the scheduler's counters pause only when it holds across runs. Nor on a checkbox the
+    /// review's cross-WAN reconcile copied from another WAN's row, or one WAN's counter would pause the
+    /// host's twin on another WAN with no record. An operator's commit pauses on what they saved.
     /// </summary>
-    internal static bool PausesExistingRow(bool unreachable, bool customerPremises, bool automatic) =>
-        !(automatic && (unreachable || customerPremises));
+    internal static bool PausesExistingRow(bool unreachable, bool customerPremises, bool automatic, bool fromOtherWan) =>
+        !(automatic && (unreachable || customerPremises || fromOtherWan));
+
+    /// <summary>Whether a candidate's checkbox came from a saved row on another WAN (see <see cref="PausesExistingRow"/>).</summary>
+    internal static bool CheckboxFromOtherWan(bool preserved, string? rowWan, string wanInterface, bool isUnboundRun) =>
+        preserved && !OwnsTargetRow(rowWan, wanInterface, isUnboundRun);
 
     /// <summary>Whether this WAN owns an enabled row at the address.</summary>
     internal static async Task<bool> HasEnabledOwnedRowAsync(NetworkOptimizerDbContext db, string? address,
@@ -3358,7 +3364,9 @@ public class UpstreamTracerService
             if (added != null) added.Enabled = false;
             return;
         }
-        if (PausesExistingRow(hop.Unreachable, hop.CustomerPremises, automatic)) existing.Enabled = false;
+        if (PausesExistingRow(hop.Unreachable, hop.CustomerPremises, automatic,
+                CheckboxFromOtherWan(hop.PreservedFromExisting, hop.PreservedRowWan, wanInterface, isUnboundRun)))
+            existing.Enabled = false;
         existing.Name = hop.Label;
         if (!string.IsNullOrEmpty(hop.AsnName)) existing.AsnName = CleanAsnName(hop.AsnName);
     }
@@ -3475,7 +3483,9 @@ public class UpstreamTracerService
         var existing = (await db.MonitoringTargets.Where(t => t.Address == addr).ToListAsync(ct))
             .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
         if (existing == null) return;
-        if (PausesExistingRow(transit.Unreachable, customerPremises: false, automatic)) existing.Enabled = false;
+        if (PausesExistingRow(transit.Unreachable, customerPremises: false, automatic,
+                CheckboxFromOtherWan(transit.PreservedFromExisting, transit.PreservedRowWan, wanInterface, isUnboundRun)))
+            existing.Enabled = false;
         existing.Name = transit.Label ?? transit.AsnName;
         if (!string.IsNullOrEmpty(transit.AsnName)) existing.AsnName = transit.AsnName;
     }

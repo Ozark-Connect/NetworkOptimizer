@@ -378,6 +378,111 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         state.TransitAsns.Count(t => t.Enabled).Should().Be(2, "another WAN's enabled rows are not this metered WAN's to keep");
     }
 
+    // ---- one host saved on the default path and, as its WAN-qualified twin, on a vantage WAN ----
+
+    private const string WitnessId = UpstreamTracerService.TransitWitnessIdPrefix + "as3356-4-2-2-2";
+
+    private async Task<(MonitoringTarget Default, MonitoringTarget Vantage)> SeedTwinsAsync(
+        string baseId, string address, int asn, TargetPauseOrigin? defaultPausedBy)
+    {
+        var def = new MonitoringTarget
+        {
+            TargetId = baseId, Name = "Target " + address, Address = address, TargetType = MonitoringTargetType.Transit,
+            DiscoveryMethod = DiscoveryMethod.DirectRouter, AsnNumber = asn, PtrHostname = Router, Enabled = true,
+            AutoDiscovered = true, WanInterface = "wan",
+        };
+        if (defaultPausedBy is { } origin)
+            def.MarkPaused(origin, origin == TargetPauseOrigin.User ? "alice" : TargetPauseRecord.SystemActor, null, T0);
+        var vantage = new MonitoringTarget
+        {
+            TargetId = UpstreamTracerService.WanQualifiedTargetId(baseId, "wan3"), Name = "Target " + address,
+            Address = address, TargetType = MonitoringTargetType.Transit, DiscoveryMethod = DiscoveryMethod.DirectRouter,
+            AsnNumber = asn, PtrHostname = Router, Enabled = true, AutoDiscovered = true, WanInterface = "wan3",
+            WanContextId = 5,
+        };
+        await using var db = _factory.CreateDbContext();
+        db.MonitoringTargets.AddRange(def, vantage);
+        await db.SaveChangesAsync();
+        return (def, vantage);
+    }
+
+    private static TransitAsnCandidate WitnessCandidate() => new()
+    {
+        AsnNumber = 3356, AsnName = "Level 3", Method = DiscoveryMethod.DirectRouter, TargetId = WitnessId,
+        HopAddress = Witness, VerifiedRttMs = 3, RespondedTo = ProbeMode.Icmp,
+    };
+
+    [Theory]
+    [InlineData(TargetPauseOrigin.OffPath)]
+    [InlineData(TargetPauseOrigin.CustomerPremises)]
+    [InlineData(TargetPauseOrigin.Unanswered)]
+    public async Task A_default_path_counter_pause_does_not_spread_to_the_vantage_twin(TargetPauseOrigin origin)
+    {
+        var (_, twin) = await SeedTwinsAsync("t-" + Old, Old, TransitAsn, origin);
+        var vantage = new Harness(this, vantage: true);
+
+        await vantage.RunAsync(0, OnPath(Old, 5), OnPath(Sibling, 4));
+
+        var row = await vantage.RowAsync(twin);
+        row.Enabled.Should().BeTrue("the vantage WAN's hop answered on its path; only the default path's counter judged its own row");
+        row.PauseOrigin.Should().BeNull();
+        _audit.Paused().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_paused_default_path_witness_does_not_pause_the_vantage_witness()
+    {
+        var (_, twin) = await SeedTwinsAsync(WitnessId, Witness, 3356, TargetPauseOrigin.NetworkLeftPath);
+        var vantage = new Harness(this, vantage: true);
+
+        await vantage.RunAsync(0, WitnessCandidate(), OnPath(Sibling, 4));
+
+        (await vantage.RowAsync(twin)).Enabled.Should().BeTrue();
+        _audit.Paused().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_operators_save_still_carries_a_users_pause_across_wans()
+    {
+        var (_, twin) = await SeedTwinsAsync("t-" + Old, Old, TransitAsn, TargetPauseOrigin.User);
+        var vantage = new Harness(this, vantage: true);
+
+        await vantage.ReviewAndSaveAsync(OnPath(Old, 5), OnPath(Sibling, 4));
+
+        var row = await vantage.RowAsync(twin);
+        row.Enabled.Should().BeFalse("the review proposed it unchecked from the user's pause, and the operator saved");
+        row.PauseOrigin.Should().Be(TargetPauseOrigin.User);
+        row.PausedBy.Should().Be("alice");
+    }
+
+    [Fact]
+    public async Task Across_runs_the_default_path_pauses_and_resumes_and_the_vantage_twin_stays_on()
+    {
+        var (def, twin) = await SeedTwinsAsync("t-" + Old, Old, TransitAsn, defaultPausedBy: null);
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.MonitoringTargets.Add(new MonitoringTarget
+            {
+                TargetId = "t-" + Sibling, Name = "Target " + Sibling, Address = Sibling, TargetType = MonitoringTargetType.Transit,
+                DiscoveryMethod = DiscoveryMethod.DirectRouter, AsnNumber = TransitAsn, PtrHostname = Router, Enabled = true,
+                AutoDiscovered = true, WanInterface = "wan",
+            });
+            await db.SaveChangesAsync();
+        }
+        var primary = new Harness(this, vantage: false);
+        var vantage = new Harness(this, vantage: true);
+
+        foreach (var hours in new[] { 0, 6, 12 }) await primary.RunAsync(hours, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        (await primary.RowAsync(def)).PauseOrigin.Should().Be(TargetPauseOrigin.OffPath, "the default path's drift counter paused its row");
+
+        await vantage.RunAsync(13, OnPath(Old, 5), OnPath(Sibling, 4));
+        (await vantage.RowAsync(twin)).Enabled.Should().BeTrue("the vantage WAN reaches it on its own path");
+
+        await primary.RunAsync(18, OnPath(Old, 5), OnPath(Sibling, 4));
+        (await primary.RowAsync(def)).Enabled.Should().BeTrue("back on the default path's route, its counter resumes it");
+        (await vantage.RowAsync(twin)).Enabled.Should().BeTrue();
+    }
+
     [Theory]
     [InlineData(false, false)]   // every hop of the new network off the path: no change to review
     [InlineData(true, true)]     // one hop on the path: a new network
@@ -628,6 +733,28 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
             (await db.MonitoringTargets.FirstAsync(r => r.Id == row.Id))
                 .MarkPaused(TargetPauseOrigin.User, "alice", null, T0);
             await db.SaveChangesAsync();
+        }
+
+        /// <summary>
+        /// An operator's run and Save on this WAN: the same reconcile as a run, then the review's commit
+        /// with the checkboxes as the run proposed them.
+        /// </summary>
+        public async Task ReviewAndSaveAsync(params TransitAsnCandidate[] transits)
+        {
+            var state = new UpstreamTracerState
+            {
+                WanInterface = Wan,
+                TransitAsns = transits.Select(Copy).ToList(),
+                AccessHops = AccessHop(Access).Select(Copy).ToList(),
+            };
+            await using (var db = _t._factory.CreateDbContext())
+            {
+                var saved = UpstreamTracerService.GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking().ToListAsync());
+                UpstreamTracerService.ReconcileTransitCandidates(state.TransitAsns, saved);
+                foreach (var hop in state.AccessHops) UpstreamTracerService.ReconcileAccessHop(hop, saved);
+            }
+            Tracer.AdoptCompletedRun(state);
+            await Tracer.CommitResultsAsync(automatic: false, CancellationToken.None, "alice");
         }
 
         /// <summary>What Resume in Latency Targets records.</summary>
