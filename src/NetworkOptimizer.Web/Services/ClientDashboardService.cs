@@ -7,7 +7,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
@@ -1940,14 +1939,16 @@ public class ClientDashboardService
         return ifNames;
     }
 
-    /// <summary>The console's negotiated link speed for a port, from the same name maps, cached per port.</summary>
+    /// <summary>The console's negotiated link speed for a port, from its freshest name-map row, cached per port.</summary>
     private async Task<int?> PortLinkSpeedMbpsAsync(string switchMac, int port)
     {
         var mac = switchMac.ToLowerInvariant();
         if (_portLinkSpeeds.TryGetValue((mac, port), out var speed)) return speed;
         await using var db = CreateSiteDb();
+        // A renamed port keeps its old row for history; the freshest row is the port as it is now.
         speed = await db.InterfaceNameMaps.AsNoTracking()
             .Where(m => m.DeviceMac.ToLower() == mac && m.PortNumber == port && m.SpeedMbps > 0)
+            .OrderByDescending(m => m.LastUpdated)
             .Select(m => m.SpeedMbps)
             .FirstOrDefaultAsync();
         _portLinkSpeeds[(mac, port)] = speed;
