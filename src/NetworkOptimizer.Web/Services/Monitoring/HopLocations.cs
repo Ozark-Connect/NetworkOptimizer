@@ -147,7 +147,7 @@ public static class HopLocations
                 var kind = string.Equals(nearAddress, destination, StringComparison.OrdinalIgnoreCase)
                     || AnycastAddresses.Contains(nearAddress) ? "host" : "router";
                 var source = near.Anchor.FromHostname
-                    ? $"{gapText} from {near.Anchor.Label}, a {near.Anchor.City} {kind}{slow}"
+                    ? $"{gapText} from {near.Anchor.Label}, {ArticleFor(near.Anchor.City)} {near.Anchor.City} {kind}{slow}"
                     : $"{gapText} from {near.Anchor.Label}, which GeoLite2 places in {near.Anchor.City}{slow}";
                 // The borrowing hop is near the anchor, not at it: shown at the hub the anchor's suburb belongs to.
                 var hub = Hub(near.Anchor);
@@ -269,6 +269,10 @@ public static class HopLocations
     /// from that anchor for the round-trip gap.
     /// </summary>
     internal const double NeighborGapMs = 3;
+
+    /// <summary>"an" before a city starting with A, E, I, or O ("an Atlanta router"), else "a". U is left as "a" (Utica).</summary>
+    internal static string ArticleFor(string city) =>
+        city.Length > 0 && "AEIOaeio".Contains(city[0]) ? "an" : "a";
 
     /// <summary>
     /// Each hop's round trip, lowered to the lowest of any later hop's: packets to a later hop pass

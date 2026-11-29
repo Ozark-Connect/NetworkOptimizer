@@ -623,6 +623,14 @@ public class HopLocationsTests
         found["198.51.100.9"].Tooltip.Should().StartWith("0.2 ms from edge1, a Dallas host");
     }
 
+    [Theory]
+    [InlineData("Atlanta", "an")]
+    [InlineData("Omaha", "an")]
+    [InlineData("Dallas", "a")]
+    [InlineData("Utica", "a")]
+    public void ArticleFor_PicksAnBeforeAVowel(string city, string article) =>
+        HopLocations.ArticleFor(city).Should().Be(article);
+
     [Fact]
     public void Resolve_AnAnycastHostsHostnameNeverPlacesIt()
     {
