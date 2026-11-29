@@ -58,10 +58,12 @@ public static class HopLocations
     /// <param name="learned">Learned places (<see cref="LearnedHopLocations"/>): one replaces a hop this trace places only
     /// by GeoLite2 or the country, or not at all, when it fits this trace's round trips from every hop placed by hand,
     /// hostname, or a nearby hop. Never this trace's own evidence or an anycast address's, and it anchors nothing.</param>
+    /// <param name="destination">The address the trace was aimed at, when known: a hop placed from it names it a host,
+    /// not a router.</param>
     public static Dictionary<string, HopLocationView> Resolve(
         IEnumerable<(string? Address, string? Hostname, double? MinRttMs)> hops, Func<string, GeoInfo> geo,
         IReadOnlyDictionary<string, HopLocationSetting>? overrides = null,
-        IReadOnlyDictionary<string, LearnedHop>? learned = null)
+        IReadOnlyDictionary<string, LearnedHop>? learned = null, string? destination = null)
     {
         var result = new Dictionary<string, HopLocationView>(StringComparer.OrdinalIgnoreCase);
         var list = hops.Where(h => !string.IsNullOrEmpty(h.Address)).ToList();
@@ -140,8 +142,12 @@ public static class HopLocations
                     ? $"{near.GapMs:0.0} ms"
                     : $"{Math.Abs((h.MinRttMs ?? 0) - (list[near.Index].MinRttMs ?? 0)):0.0} ms";
                 var slow = slowBy > NeighborGapMs ? $" (slow reply: {slowBy:0.0} ms)" : "";
+                // The trace's destination, or an anycast service, is a host; every hop before it forwarded the probe.
+                var nearAddress = list[near.Index].Address;
+                var kind = string.Equals(nearAddress, destination, StringComparison.OrdinalIgnoreCase)
+                    || AnycastAddresses.Contains(nearAddress) ? "host" : "router";
                 var source = near.Anchor.FromHostname
-                    ? $"{gapText} from {near.Anchor.Label}, a {near.Anchor.City} router{slow}"
+                    ? $"{gapText} from {near.Anchor.Label}, a {near.Anchor.City} {kind}{slow}"
                     : $"{gapText} from {near.Anchor.Label}, which GeoLite2 places in {near.Anchor.City}{slow}";
                 // The borrowing hop is near the anchor, not at it: shown at the hub the anchor's suburb belongs to.
                 var hub = Hub(near.Anchor);

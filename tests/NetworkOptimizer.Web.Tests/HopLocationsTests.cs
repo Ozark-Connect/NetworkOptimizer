@@ -611,6 +611,19 @@ public class HopLocationsTests
     }
 
     [Fact]
+    public void Resolve_AHopPlacedFromTheTracesDestinationNamesItAHost()
+    {
+        var found = HopLocations.Resolve(
+        [
+            ("198.51.100.1", null, 1.0),
+            ("198.51.100.9", null, 15.5),
+            ("203.0.113.6", "edge1.dfw1.cdn.example.net", 15.7),
+        ], a => a == "198.51.100.9" ? new GeoInfo { CountryCode = "US" } : new GeoInfo(), destination: "203.0.113.6");
+
+        found["198.51.100.9"].Tooltip.Should().StartWith("0.2 ms from edge1, a Dallas host");
+    }
+
+    [Fact]
     public void Resolve_AnAnycastHostsHostnameNeverPlacesIt()
     {
         // Akamai's anycast loopback names one site (maa = Chennai); at 60 ms from a site with no other
