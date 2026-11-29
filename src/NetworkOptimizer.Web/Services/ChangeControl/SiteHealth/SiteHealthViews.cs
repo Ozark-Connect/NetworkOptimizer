@@ -103,23 +103,25 @@ public static class SiteHealthSeriesBuilder
         var (area, text, cost, at, href) = now != null
             ? (now.Area, now.Text, now.Impairment * 100, latest!.HourStart, now.Href)
             : TopIssue(inRange);
-        var costText = now != null ? $"{Points("costs", cost)} now" : Points("avg", cost);
         // Wi-Fi text is "radio, measure": the card names the radio, the hover gives the measure. Other areas'
         // text is one phrase ("WAN outage, 12 min (ISP)") and is not split.
         var comma = area == "Wi-Fi" && text != null ? text.IndexOf(',') : -1;
         var subject = comma > 0 ? text![..comma] : text;
+        // "Now:" leads, so a long name the row ellipsizes cannot cut off what ties the issue to the score beside it.
+        var lead = now != null ? "Now: " : "";
+        var issue = now != null ? $"{area}: {subject}, {Points("", cost).Trim()}" : $"{area}: {subject} ({Points("avg", cost)})";
         return new SiteHealthSeries
         {
             Points = points,
             Average = Round(average),
             PreviousAverage = previous == null ? null : Round(Mean(previous.Select(h => h.Health))),
             Latest = latest?.Health,
-            TopIssue = text == null ? null : $"{area}: {subject} ({costText})",
+            TopIssue = text == null ? null : lead + issue,
             TopDetail = comma > 0 ? text![(comma + 1)..].Trim() : null,
             TopDetailAt = comma > 0 ? at : null,
             TopArea = area,
             TopItemHref = href,
-            TopShort = text == null ? null : $"{area}: {text.Split(',')[0]}",
+            TopShort = text == null ? null : $"{lead}{area}: {text.Split(',')[0]}",
         };
     }
 

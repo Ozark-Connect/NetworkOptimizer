@@ -535,7 +535,8 @@ public class SiteHealthTests
         var series = SiteHealthSeriesBuilder.Build(DayEndingInALatencyHour(), T, T.AddDays(1), nowUtc: T.AddDays(1));
 
         series.Latest.Should().Be(92.4);
-        series.TopIssue.Should().Be("Internet: latency 5.6 ms vs 2.8 normal (ISP) (costs 7 health points now)");
+        series.TopIssue.Should().Be("Now: Internet: latency 5.6 ms vs 2.8 normal (ISP), 7 health points");
+        series.TopShort.Should().Be("Now: Internet: latency 5.6 ms vs 2.8 normal (ISP)");
         series.TopArea.Should().Be("Internet");
     }
 
