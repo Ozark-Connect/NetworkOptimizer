@@ -10,8 +10,6 @@ Comprehensive security audit engine for UniFi network configurations. Analyzes s
 - **MAC Restrictions**: Detects access ports without MAC address filtering
 - **Unused Ports**: Flags unused ports that aren't disabled
 - **Port Isolation**: Checks for missing isolation on sensitive devices
-
-### Switch ACLs
 - **Switch ACL Coverage**: Flags hardware limits and likely enforcement gaps for Device Isolation, L3 Network Isolation, and custom MAC and IPv4 ACLs on wired paths
 - **Switch ACL Shadowing**: Flags custom ACLs fully covered by one earlier rule on all configured switches
 
