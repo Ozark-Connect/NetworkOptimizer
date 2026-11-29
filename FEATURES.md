@@ -274,6 +274,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Latency Targets** - add, rename, pause, remove, and restore targets; a UniFi device's target takes the device's UniFi Console name and follows a rename there
   - ICMP or TCP probes, per-WAN path, interval from 2 seconds to 5 minutes
   - A paused target shows who paused it and why: a person by name, or Network Optimizer with its reason
+  - Pausing or resuming an Internet host that's also monitored on another WAN asks: **All WANs** or **This WAN only**
 - **Multi-WAN Monitoring - Vantages** - give each WAN an [On-Site Agent](#on-site-agent) or a policy-routed source address
   - Edit, verify, and assign targets per vantage
   - A vantage whose agent is removed, or offline for 15 minutes, moves to the gateway's agent on that WAN's interface, and returns when the agent reconnects

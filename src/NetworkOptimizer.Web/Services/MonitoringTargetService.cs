@@ -222,6 +222,48 @@ public class MonitoringTargetService : IMonitoringTargetService
             return new { field = "Enabled", from = before, to = enabled, resumedOver = enabled ? overridden?.ToString() : null };
         });
 
+    /// <inheritdoc />
+    public async Task<bool> SetEnabledOnAllWansAsync(int id, bool enabled, CancellationToken ct = default)
+    {
+        await using var db = CreateDb();
+        var row = await db.MonitoringTargets.FindAsync(new object?[] { id }, ct);
+        if (row == null)
+        {
+            _audit.SuppressNoChange();
+            return false;
+        }
+
+        var sameHost = PathEndTwins.IsPathEnd(row)
+            ? await db.MonitoringTargets.Where(t => t.Address == row.Address).ToListAsync(ct)
+            : new List<MonitoringTarget>();
+        var rows = SetEnabledOnAllWans(row, sameHost, enabled, CallerName(_caller), DateTime.UtcNow);
+        if (rows.Count == 0)
+        {
+            _audit.SuppressNoChange();
+            return true;
+        }
+        await db.SaveChangesAsync(ct);
+        _audit.SetTarget(row.TargetId, row.Name);
+        _audit.SetDetails(new { field = "Enabled", to = enabled, allWans = true, wans = rows.Select(r => r.WanInterface).ToList() });
+        return true;
+    }
+
+    /// <summary>
+    /// Pauses or resumes the row and the same path-end host's rows on the other WANs, each recorded as
+    /// the person's (so automatic runs never undo it). Returns the rows it changed.
+    /// </summary>
+    internal static List<MonitoringTarget> SetEnabledOnAllWans(MonitoringTarget row, IEnumerable<MonitoringTarget> sameHost,
+        bool enabled, string by, DateTime nowUtc)
+    {
+        var rows = new[] { row }.Concat(PathEndTwins.Of(row, sameHost)).Where(r => r.Enabled != enabled).ToList();
+        foreach (var r in rows)
+        {
+            if (enabled) r.MarkResumed(byUser: true);
+            else r.MarkPaused(TargetPauseOrigin.User, by, reason: null, nowUtc);
+        }
+        return rows;
+    }
+
     /// <summary>The person a pause is recorded against: the caller's name ("local" with auth off), else "a user".</summary>
     internal static string CallerName(Identity.ICallerContext? caller) =>
         caller?.Current is { IsSystem: false, ActorName: { Length: > 0 } name } ? name : "a user";
