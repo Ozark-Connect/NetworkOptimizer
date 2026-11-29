@@ -720,7 +720,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 
 ## Security Audit
 
-- Score out of 100 from Firewall Rules, VLAN Security, Port Security, DNS Security, UPnP Security, Console Access, and Gateway Firewall checks, plus a hardening bonus
+- Score out of 100 from Firewall Rules, VLAN Security, Port Security, Switch ACLs, DNS Security, UPnP Security, Console Access, and Gateway Firewall checks, plus a hardening bonus
 - **Firewall Rules** - any-any, overly broad, orphaned, shadowed, and out-of-order rules
   - Missing or bypassed VLAN isolation and internet blocks; missing management access (cloud, firmware, AFC, NTP, 5G/LTE)
   - Networks that can reach the gateway's SSH and web UI; strict once a Management Access network is set
@@ -742,6 +742,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Cameras and security systems that need the internet (Ring, Nest, LiftMaster, Honeywell alarm panels, and more) go to an IoT VLAN, not a Security VLAN; add vendors in Settings
   - Covers zone-based firewalls, L3 switch-routed VLANs, and IPv4 and IPv6 separately
   - Networks that should be isolated or have no internet; management devices without fixed IPs
+  - WLANs that serve a VLAN with Device Isolation enabled but have AP Client Device Isolation turned off
   - **Fix with zones** on isolation findings opens Set Up Zones in [Change Control](#change-control)
 - **Port Security** - MAC restriction, port lock, unused ports, port isolation, excessive tagged VLANs, subnet mismatches
   - Port Automations that put a device on a trusted network by its vendor or MAC OUI
