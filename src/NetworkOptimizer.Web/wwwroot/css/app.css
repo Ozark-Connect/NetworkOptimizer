@@ -29392,6 +29392,7 @@ body:has(.top-bar-hidden) .btn-fit {
 .change-control .cc-field-table .old { color: var(--danger-color); }
 .change-control .cc-field-table .new { color: var(--success-color); }
 .change-control .cc-field-table .label { color: var(--text-secondary); width: 50%; }
+.change-control .cc-field-table .btn-link { font-size: inherit; }
 
 .change-control .cc-inset {
     background: var(--bg-inset);

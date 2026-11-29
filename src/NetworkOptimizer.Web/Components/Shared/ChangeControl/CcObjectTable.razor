@@ -127,7 +127,7 @@
     private RenderFragment MoreFields(ChangeObjectView o) =>
         @<text>@CcFormat.Plural(o.MoreFields, "more field", "more fields")@if (OnViewYaml.HasDelegate)
         {
-            <text> · </text><button class="cc-link-btn" @onclick="() => OnViewYaml.InvokeAsync(o)" @onclick:stopPropagation="true">View YAML</button>
+            <text> · </text><button type="button" class="btn-link" @onclick="() => OnViewYaml.InvokeAsync(o)" @onclick:stopPropagation="true">View YAML</button>
         }</text>;
 
     private void Toggle(string key)
