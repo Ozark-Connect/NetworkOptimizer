@@ -378,6 +378,24 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         state.TransitAsns.Count(t => t.Enabled).Should().Be(2, "another WAN's enabled rows are not this metered WAN's to keep");
     }
 
+    [Fact]
+    public async Task The_review_diff_leaves_out_what_the_counters_already_did()
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Old);
+        await h.SeedTransitAsync(Sibling);
+        foreach (var hours in new[] { 0, 6 }) await h.RunAsync(hours, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        // A new network on the third run flags a review, so the run's candidates stay for it.
+        await h.RunAsync(12, OffPathOnTrace(Old, 80), OnPath(Sibling, 4), OnPath("198.51.100.30", 6, asn: 64502));
+
+        var state = h.Tracer.State;
+        state.Step.Should().Be(TracerStep.ReviewingResults);
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeTrue();
+        var old = state.TransitAsns.Single(t => t.HopAddress == Old);
+        state.ReviewHasBaseline.Should().BeTrue();
+        UpstreamReviewDiff.For(state, old).Should().Be(ReviewRowChange.None, "the drift counter already paused it; Save changes nothing");
+    }
+
     [Theory]
     [InlineData(TracerStep.Done, true)]       // rehydrated after a restart
     [InlineData(TracerStep.Idle, true)]

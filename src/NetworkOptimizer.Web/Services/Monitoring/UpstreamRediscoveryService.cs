@@ -241,6 +241,8 @@ public class UpstreamRediscoveryService : BackgroundService
 
         await ApplyAutomaticRunCountersAsync(db, tracer, tracer.State.WanInterface ?? "wan",
             isUnboundRun: true, slug, "the primary WAN", ct);
+        // The counters may have paused or resumed rows: the review's diff shows only what Save changes.
+        await tracer.RefreshReviewBaselineAsync(ct);
 
         // The tracer already ran the shared post-run evaluation when the run settled in
         // ReviewingResults - it does the same for manually-started runs, so the absence counters

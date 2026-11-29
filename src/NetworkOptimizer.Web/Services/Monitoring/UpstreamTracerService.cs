@@ -663,6 +663,8 @@ public class UpstreamTracerService
                 }
             }
 
+            await RefreshReviewBaselineAsync(ct);
+
             State.Step = TracerStep.ReviewingResults;
             State.CurrentActivity = "Review the discovered upstream path. Confirm to commit.";
             State.CompletedAt = DateTime.UtcNow;
@@ -3159,11 +3161,7 @@ public class UpstreamTracerService
         foreach (var hop in State.AccessHops.Where(h => !h.Enabled))
             await PauseUnselectedAccessHopAsync(db, hop, wanInterface, isUnboundRun, automatic, ct,
                 wanContextId, probePlan.PollIntervalSeconds);
-        var seenOnTraces = _lastTraces
-            .SelectMany(t => t.Hops)
-            .Where(h => h.Responded && !string.IsNullOrEmpty(h.Address))
-            .Select(h => h.Address!)
-            .ToList();
+        var seenOnTraces = SeenOnTraces();
         var unproposed = await PauseUnproposedAccessRowsAsync(db, State.AccessHops.Select(h => h.Address).ToList(),
             seenOnTraces, wanInterface, isUnboundRun, automatic, ct);
         if (unproposed > 0)
@@ -3361,6 +3359,82 @@ public class UpstreamTracerService
         if (PausesExistingRow(hop.Unreachable, hop.CustomerPremises, automatic)) existing.Enabled = false;
         existing.Name = hop.Label;
         if (!string.IsNullOrEmpty(hop.AsnName)) existing.AsnName = CleanAsnName(hop.AsnName);
+    }
+
+    /// <summary>
+    /// Re-reads the saved targets the review's diff compares against. Runs as the review opens, and
+    /// again after a scheduled run's counters have paused or resumed rows, so the diff shows only
+    /// what Save itself changes.
+    /// </summary>
+    public async Task RefreshReviewBaselineAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var db = await CreateDbAsync(ct);
+            await SnapshotReviewBaselineAsync(db, State, _binding?.WanInterface ?? State.WanInterface ?? "wan",
+                _binding == null, SeenOnTraces(), ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the saved targets for the review's diff; the review shows none");
+            State.ReviewHasBaseline = false;
+        }
+    }
+
+    private List<string> SeenOnTraces() => _lastTraces
+        .SelectMany(t => t.Hops)
+        .Where(h => h.Responded && !string.IsNullOrEmpty(h.Address))
+        .Select(h => h.Address!)
+        .ToList();
+
+    /// <summary>
+    /// Records, for the review's diff, the saved target on this WAN that Save would update for each
+    /// candidate (matched as <see cref="UpsertTargetAsync"/> and <see cref="UpsertTransitTargetAsync"/>
+    /// match), whether this WAN has any saved upstream target, and the access rows Save would pause as
+    /// filed as something else (<see cref="PauseUnproposedAccessRowsAsync"/>).
+    /// </summary>
+    internal static async Task SnapshotReviewBaselineAsync(NetworkOptimizerDbContext db, UpstreamTracerState state,
+        string wanInterface, bool isUnboundRun, IReadOnlyCollection<string> seenAddresses, CancellationToken ct)
+    {
+        var owned = (await db.MonitoringTargets.AsNoTracking()
+                .Where(t => t.TargetType == MonitoringTargetType.AccessIsp || t.TargetType == MonitoringTargetType.Transit
+                    || t.TargetType == MonitoringTargetType.InternetService)
+                .ToListAsync(ct))
+            .Where(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun))
+            .ToList();
+        state.ReviewHasBaseline = owned.Any(t => t.TargetType != MonitoringTargetType.InternetService
+            || t.DiscoveryMethod == DiscoveryMethod.PathProxy);
+
+        foreach (var hop in state.AccessHops)
+        {
+            var twinId = WanQualifiedTargetId(hop.TargetId, wanInterface);
+            var row = owned.FirstOrDefault(t => t.TargetId == hop.TargetId)
+                ?? owned.FirstOrDefault(t => t.TargetId == twinId)
+                ?? owned.FirstOrDefault(t => t.Address == hop.Address && SameAccessProbe(t.ProbeMode, hop.RespondedTo));
+            hop.SavedEnabled = row?.Enabled;
+        }
+        foreach (var transit in state.TransitAsns)
+        {
+            var address = transit.HopAddress ?? transit.PathProxyTarget;
+            var twinId = transit.TargetId is { } id ? WanQualifiedTargetId(id, wanInterface) : null;
+            var row = owned.FirstOrDefault(t => t.TargetId == transit.TargetId)
+                ?? owned.FirstOrDefault(t => t.TargetId == twinId)
+                ?? owned.FirstOrDefault(t => address != null && t.Address == address
+                    && (transit.RespondedTo == null || t.ProbeMode == transit.RespondedTo));
+            transit.SavedEnabled = row?.Enabled;
+        }
+
+        state.ReviewUnproposedAccess.Clear();
+        if (state.AccessHops.Count > 0)
+        {
+            var proposed = state.AccessHops.Select(h => h.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var seen = seenAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            state.ReviewUnproposedAccess.AddRange(owned
+                .Where(t => t.TargetType == MonitoringTargetType.AccessIsp && t.Enabled && t.AutoDiscovered
+                    && !proposed.Contains(t.Address) && seen.Contains(t.Address))
+                .Select(t => string.IsNullOrEmpty(t.Name) ? t.Address : t.Name));
+        }
     }
 
     /// <summary>

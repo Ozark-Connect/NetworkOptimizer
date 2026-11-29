@@ -47,6 +47,12 @@ public class UpstreamTracerState
     /// </summary>
     public List<RemovedTransitAsn> RemovedTransitAsns { get; set; } = new();
 
+    /// <summary>Whether this WAN had saved upstream targets when the review opened; without any, the review shows no diff.</summary>
+    public bool ReviewHasBaseline { get; set; }
+
+    /// <summary>Saved access targets Save will pause because this run saw them and filed them as something else.</summary>
+    public List<string> ReviewUnproposedAccess { get; set; } = new();
+
     /// <summary>
     /// Transit ASNs currently absent from discovery but not yet confirmed removed (consecutive-miss
     /// count below the threshold). Informational only - surfaced read-only in the review so the user
@@ -131,6 +137,8 @@ public class AccessHopCandidate
     public bool PreservedFromExisting { get; set; }
     /// <summary>The WAN of the saved row it matched (reconcile matches across WANs), or null.</summary>
     public string? PreservedRowWan { get; set; }
+    /// <summary>The checkbox of the saved target Save will update for this candidate on this WAN, or null when Save adds one.</summary>
+    public bool? SavedEnabled { get; set; }
 }
 
 /// <summary>
@@ -187,6 +195,8 @@ public class TransitAsnCandidate
 
     /// <summary>The WAN of the saved row it matched (reconcile matches across WANs), or null.</summary>
     public string? PreservedRowWan { get; set; }
+    /// <summary>The checkbox of the saved target Save will update for this candidate on this WAN, or null when Save adds one.</summary>
+    public bool? SavedEnabled { get; set; }
 
     /// <summary>
     /// A new transit router whose ping is far above the other transit routers' (see

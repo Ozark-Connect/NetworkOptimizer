@@ -147,6 +147,44 @@
 
             @if (_state.Step == TracerStep.ReviewingResults)
             {
+                @if (_state.ReviewHasBaseline)
+                {
+                    var changes = UpstreamReviewDiff.ByChange(_state);
+                    var networks = UpstreamReviewDiff.NetworksPausing(_state);
+                    <div class="form-group">
+                        <label class="form-label">Changes on Save</label>
+                        @if (!UpstreamReviewDiff.HasChanges(_state))
+                        {
+                            <p class="section-description">No changes needed</p>
+                        }
+                        else
+                        {
+                            <p class="section-description">What Save will do to your saved targets.</p>
+                            <div class="card-header-badges" style="flex-wrap: wrap; margin-bottom: 0.75rem;">
+                                @foreach (var kind in ChangeOrder.Where(k => ChangeCount(changes, networks, k) > 0))
+                                {
+                                    <span class="status-badge @ChangeBadgeClass(kind)">@ChangeCount(changes, networks, kind) @ChangeLabel(kind)</span>
+                                }
+                            </div>
+                            @foreach (var kind in ChangeOrder.Where(k => changes.ContainsKey(k)))
+                            {
+                                <div style="display: flex; gap: 0.5rem; align-items: baseline; margin-bottom: 0.4rem; font-size: 0.8125rem;"><span class="status-badge @ChangeBadgeClass(kind)" style="white-space: nowrap; flex: none;">@ChangeLabel(kind)</span><span>@string.Join(", ", changes[kind])</span></div>
+                            }
+                            @foreach (var removed in networks)
+                            {
+                                <div style="display: flex; gap: 0.5rem; align-items: baseline; margin-bottom: 0.4rem; font-size: 0.8125rem;"><span class="status-badge @ChangeBadgeClass(ReviewRowChange.Pausing)" style="white-space: nowrap; flex: none;">@ChangeLabel(ReviewRowChange.Pausing)</span><span>@(removed.TargetCount == 1 ? "1 target" : $"{removed.TargetCount} targets") in <code>AS@(removed.AsnNumber)</code> <span class="text-muted">@removed.AsnName</span> (No longer on your path)</span></div>
+                            }
+                            @if (_state.ReviewUnproposedAccess.Count > 0)
+                            {
+                                <div style="display: flex; gap: 0.5rem; align-items: baseline; margin-bottom: 0.4rem; font-size: 0.8125rem;"><span class="status-badge @ChangeBadgeClass(ReviewRowChange.Pausing)" style="white-space: nowrap; flex: none;">@ChangeLabel(ReviewRowChange.Pausing)</span><span>@string.Join(", ", _state.ReviewUnproposedAccess) (this run found @(_state.ReviewUnproposedAccess.Count == 1 ? "it" : "them") as something other than an access hop)</span></div>
+                            }
+                            @if (_state.IspChange is { Confirmed: true } switched)
+                            {
+                                <div style="display: flex; gap: 0.5rem; align-items: baseline; margin-bottom: 0.4rem; font-size: 0.8125rem;"><span class="status-badge @ChangeBadgeClass(ReviewRowChange.Pausing)" style="white-space: nowrap; flex: none;">@ChangeLabel(ReviewRowChange.Pausing)</span><span>@(switched.TargetCount == 1 ? "Your 1 current upstream monitoring target" : $"All {switched.TargetCount} current upstream monitoring targets"), for a fresh baseline</span></div>
+                            }
+                        }
+                    </div>
+                }
                 @if (_state.IspChange != null)
                 {
                     var change = _state.IspChange;
@@ -265,7 +303,8 @@
                                     @foreach (var hop in _state.AccessHops)
                                     {
                                         var hopLocked = hop.Unreachable && !hop.UnansweredWhileBusy;
-                                        <tr class="@(hopLocked || !hop.Enabled ? "row-disabled" : "")">
+                                        var hopChange = UpstreamReviewDiff.For(_state, hop);
+                                        <tr class="@(hopLocked || !hop.Enabled ? "row-disabled" : "") @ChangedRowClass(hopChange)">
                                             <td>
                                                 <input type="checkbox" checked="@hop.Enabled"
                                                        disabled="@hopLocked"
@@ -276,7 +315,7 @@
                                                        @bind="hop.Label" @bind:event="oninput"
                                                        disabled="@hopLocked" />
                                             </td>
-                                            <td><code @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, hop.PtrHostname, threatsLink: false)">@hop.Address</code> @(string.IsNullOrEmpty(hop.PtrHostname) ? "" : $"({hop.PtrHostname})")</td>
+                                            <td><code @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, hop.PtrHostname, threatsLink: false)">@hop.Address</code> @(string.IsNullOrEmpty(hop.PtrHostname) ? "" : $"({hop.PtrHostname})") @ChangeBadge(hopChange)</td>
                                             <td>@(hop.Method == DiscoveryMethod.L2Neighbor ? "L2 neighbor" : hop.Method == DiscoveryMethod.ConfiguredFallback ? "Curated" : $"Hop {hop.HopNumber}")</td>
                                             <td>
                                                 @if (hop.CustomerPremises)
@@ -324,7 +363,8 @@
                                     @foreach (var asn in TransitRouters)
                                     {
                                         var asnLocked = asn.Unreachable && !asn.UnansweredWhileBusy;
-                                        <tr class="@(asnLocked || !asn.Enabled ? "row-disabled" : "")">
+                                        var asnChange = UpstreamReviewDiff.For(_state, asn);
+                                        <tr class="@(asnLocked || !asn.Enabled ? "row-disabled" : "") @ChangedRowClass(asnChange)">
                                             <td>
                                                 <input type="checkbox" checked="@asn.Enabled"
                                                        disabled="@asnLocked"
@@ -335,7 +375,7 @@
                                                        @bind="asn.Label" @bind:event="oninput"
                                                        disabled="@asnLocked" />
                                             </td>
-                                            <td><code @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(asn.HopAddress, null, threatsLink: false)">@asn.HopAddress</code></td>
+                                            <td><code @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(asn.HopAddress, null, threatsLink: false)">@asn.HopAddress</code> @ChangeBadge(asnChange)</td>
                                             <td><code>AS@(asn.AsnNumber)</code> <span class="text-muted">@asn.AsnName</span></td>
                                             @if (asn.OffPath)
                                             {
@@ -443,7 +483,8 @@
                                 <tbody>
                                     @foreach (var host in PathEndHosts)
                                     {
-                                        <tr class="@(host.Enabled ? "" : "row-disabled")">
+                                        var hostChange = UpstreamReviewDiff.For(_state, host);
+                                        <tr class="@(host.Enabled ? "" : "row-disabled") @ChangedRowClass(hostChange)">
                                             <td>
                                                 <input type="checkbox" checked="@host.Enabled"
                                                        @onchange="e => host.Enabled = (bool)e.Value!" />
@@ -452,7 +493,7 @@
                                                 <input type="text" class="form-control form-control-sm"
                                                        @bind="host.Label" @bind:event="oninput" />
                                             </td>
-                                            <td><code @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(host.PathProxyTarget, null, threatsLink: false)">@host.PathProxyTarget</code></td>
+                                            <td><code @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(host.PathProxyTarget, null, threatsLink: false)">@host.PathProxyTarget</code> @ChangeBadge(hostChange)</td>
                                             <td><code>AS@(host.AsnNumber)</code> <span class="text-muted">@host.AsnName</span></td>
                                             <td>
                                                 @if (host.ViaAsnNumber is int viaAsn)
@@ -728,6 +769,47 @@
             .OrderBy(g => g.Min(a => a.VerifiedRttMs ?? double.MaxValue))
             .SelectMany(g => g.OrderBy(a => a.VerifiedRttMs ?? double.MaxValue))
             .ToList();
+    // ---- review diff (see UpstreamReviewDiff) ----
+
+    private static readonly ReviewRowChange[] ChangeOrder =
+        [ReviewRowChange.New, ReviewRowChange.NewPaused, ReviewRowChange.Pausing, ReviewRowChange.Resuming];
+
+    private static string ChangeLabel(ReviewRowChange change) => change switch
+    {
+        ReviewRowChange.New => "New",
+        ReviewRowChange.NewPaused => "New, paused",
+        ReviewRowChange.Pausing => "Pausing",
+        ReviewRowChange.Resuming => "Resuming",
+        _ => "",
+    };
+
+    private static string ChangeBadgeClass(ReviewRowChange change) => change switch
+    {
+        ReviewRowChange.New => "status-info",
+        ReviewRowChange.NewPaused => "badge-muted",
+        ReviewRowChange.Pausing => "status-warning",
+        ReviewRowChange.Resuming => "status-connected",
+        _ => "",
+    };
+
+    private static string ChangedRowClass(ReviewRowChange change) =>
+        change == ReviewRowChange.None ? "" : "ap-recommendation-changed";
+
+    /// <summary>Targets per change: the rows, plus each network Save pauses and the access rows filed as something else.</summary>
+    private int ChangeCount(Dictionary<ReviewRowChange, List<string>> changes, List<RemovedTransitAsn> networks, ReviewRowChange kind) =>
+        (changes.TryGetValue(kind, out var names) ? names.Count : 0)
+        + (kind == ReviewRowChange.Pausing ? networks.Sum(n => n.TargetCount) + _state.ReviewUnproposedAccess.Count : 0);
+
+    private static RenderFragment ChangeBadge(ReviewRowChange change) => builder =>
+    {
+        if (change == ReviewRowChange.None) return;
+        builder.OpenElement(0, "span");
+        builder.AddAttribute(1, "class", $"status-badge {ChangeBadgeClass(change)}");
+        builder.AddAttribute(2, "style", "margin-left: 0.5rem; white-space: nowrap;");
+        builder.AddContent(3, ChangeLabel(change));
+        builder.CloseElement();
+    };
+
     private List<TransitAsnCandidate> PathEndHosts => _state.TransitAsns.Where(a => a.Method == DiscoveryMethod.PathProxy).ToList();
     private bool _collapsed;
     private DateTime _lastReviewCheck = DateTime.MinValue;
