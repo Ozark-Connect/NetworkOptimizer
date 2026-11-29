@@ -73,6 +73,7 @@ public static class ImpactAnalyzer
             DeviceDataJson = OverlayDevices(state, liveDevicesJson, moves),
             MapClientIp = moves is { Count: > 0 } ? ip => MapAddress(ip, moves) : null,
             SettingsData = Element(new JsonObject { ["meta"] = new JsonObject { ["rc"] = "ok" }, ["data"] = Array(state.Get("setting")) }),
+            SwitchAclRules = state.Collections.ContainsKey("acl_rule") ? Element(Array(state.Get("acl_rule"))) : null,
             FirewallPoliciesData = state.Collections.ContainsKey("firewall_policy") ? Element(Array(state.Get("firewall_policy"))) : null,
             LegacyFirewallRulesData = state.Collections.ContainsKey("firewallrule") ? Element(Array(state.Get("firewallrule"))) : null,
             FirewallGroups = FirewallGroups(state, liveGroups, moves),
@@ -312,7 +313,9 @@ public static class ImpactAnalyzer
 
     /// <summary>Issue identity across two runs: title and what it is about.</summary>
     public static string IssueKey(AuditIssue issue) =>
-        $"{issue.Title}|{issue.DeviceMac ?? issue.DeviceName}|{issue.Port}|{issue.CurrentNetwork}|{issue.ClientMac}{WifiNetwork(issue)}";
+        issue.Title == AuditService.SwitchAclCoverageGapTitle && !string.IsNullOrEmpty(issue.DismissalScope)
+            ? $"{issue.Title}|{issue.DeviceMac ?? issue.DeviceName}|{issue.DismissalScope}"
+            : $"{issue.Title}|{issue.DeviceMac ?? issue.DeviceName}|{issue.Port}|{issue.CurrentNetwork}|{issue.ClientMac}{WifiNetwork(issue)}";
 
     /// <summary>The Wi-Fi network a finding is about, by ID: several can share one network, so the title and network do not tell them apart.</summary>
     private static string WifiNetwork(AuditIssue issue) =>
@@ -328,6 +331,8 @@ public static class ImpactAnalyzer
     {
         var device = issue.DeviceMac ?? (string.IsNullOrEmpty(issue.ClientMac) ? issue.DeviceName : null);
         var net = issue.CurrentNetwork;
+        if (issue.Title == AuditService.SwitchAclCoverageGapTitle && !string.IsNullOrEmpty(issue.DismissalScope))
+            return IssueKey(issue);
         if (string.IsNullOrEmpty(net) || !idByName.TryGetValue(net, out var id))
             return $"{issue.Title}|{device}|{issue.Port}|{net}|{issue.ClientMac}{WifiNetwork(issue)}";
         var title = issue.Title.Replace(net, "#" + id, StringComparison.Ordinal);
