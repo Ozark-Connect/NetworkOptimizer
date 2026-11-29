@@ -229,6 +229,10 @@ public static class LanLinkBuilder
         LagIdx = p.LagIdx,
     };
 
+    // These ids are stored in alert context (link_id) and parsed by SfpChartEndpoints.LinkTouches, which
+    // matches a "mac|port" end at either side of the "-". Changing the shape breaks SFP Stats' link marks
+    // and every stored alert's id: SfpChartLinkMarkTests holds the format.
+
     /// <summary>A wired fabric link's id.</summary>
     public static string WiredId(string upMac, int upPort, string downMac, int? downPort) => $"{upMac}|{upPort}-{downMac}|{downPort?.ToString() ?? ""}";
 

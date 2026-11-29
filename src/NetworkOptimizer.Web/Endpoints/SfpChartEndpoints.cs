@@ -470,7 +470,9 @@ public static class SfpChartEndpoints
 
     /// <summary>
     /// Whether a link id (<c>upMac|upPort-downMac|downPort</c>) has the module's port at either end.
-    /// Matched on whole ends, so port 1 never matches a link on port 10.
+    /// Matched on whole ends, so port 1 never matches a link on port 10. The format is
+    /// <see cref="NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanLinkBuilder.WiredId"/>'s; a change there
+    /// breaks this match without an error, so SfpChartLinkMarkTests builds its ids through that builder.
     /// </summary>
     internal static bool LinkTouches(string linkId, string moduleKey, string port)
     {
