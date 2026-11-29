@@ -199,7 +199,13 @@ internal static class SwitchAclAnalyzer
             DeviceMac = src.MacAddress,
             CurrentNetwork = fromNetwork.Name,
             CurrentVlan = fromNetwork.VlanId,
-            Metadata = new() { ["dismissal_scope"] = $"{fromNetwork.Id}|{toNetwork.Id}|{dst.MacAddress}" },
+            Metadata = new()
+            {
+                ["dismissal_scope"] = $"{fromNetwork.Id}|{toNetwork.Id}|{dst.MacAddress}",
+                ["acl_attachments"] = gap.SourcePorts.Select(p => (src.MacAddress!, p, fromNetwork.Id, fromNetwork.VlanId))
+                    .Concat(gap.DestinationPorts.Select(p => (dst.MacAddress!, p, toNetwork.Id, toNetwork.VlanId)))
+                    .Distinct().ToArray()
+            },
             Message = $"{endpointsText}: {string.Join(", ", gap.Policies)} may not protect these wired clients. " +
                 "No eligible switch on the known path is expected to enforce the matching block. " +
                 (sameNetwork ? "" : "Gateway firewall coverage is separate. ") + "Packet enforcement was not tested.",

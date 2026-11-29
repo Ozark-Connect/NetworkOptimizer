@@ -2016,6 +2016,7 @@ public partial class AuditService : IAuditScanService
                 PortName = issue.PortName,
                 CurrentNetwork = issue.CurrentNetwork,
                 CurrentVlan = issue.CurrentVlan,
+                AclAttachments = issue.Metadata?.GetValueOrDefault("acl_attachments") as IReadOnlyList<(string SwitchMac, int Port, string NetworkId, int Vlan)>,
                 RecommendedNetwork = issue.RecommendedNetwork,
                 RecommendedVlan = issue.RecommendedVlan,
                 // Wireless-specific fields
@@ -2228,6 +2229,7 @@ public partial class AuditService : IAuditScanService
             Forward = port.ForwardMode ?? "all",
             IsUplink = port.IsUplink,
             IsWan = port.IsWan,
+            NativeNetworkId = port.NativeNetworkId,
             NativeNetwork = nativeNetwork?.Name,
             NativeVlan = nativeNetwork?.VlanId,
             ExcludedNetworks = excludedNetworks,
@@ -2735,6 +2737,7 @@ public class AuditIssue
     /// Stable identity text for the dismissal key when <see cref="Description"/> carries live counts.
     /// </summary>
     public string? DismissalScope { get; set; }
+    internal IReadOnlyList<(string SwitchMac, int Port, string NetworkId, int Vlan)>? AclAttachments { get; set; }
     public string Recommendation { get; set; } = "";
     public string? DeviceName { get; set; }
     public string? DeviceMac { get; set; }
@@ -2810,6 +2813,7 @@ public class PortReference
     public string Forward { get; set; } = "all";
     public bool IsUplink { get; set; }
     public bool IsWan { get; set; }
+    internal string? NativeNetworkId { get; set; }
     public string? NativeNetwork { get; set; }
     public int? NativeVlan { get; set; }
     public List<string> ExcludedNetworks { get; set; } = new();

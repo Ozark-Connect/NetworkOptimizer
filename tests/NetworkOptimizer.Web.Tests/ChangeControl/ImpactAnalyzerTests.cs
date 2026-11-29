@@ -10,6 +10,44 @@ namespace NetworkOptimizer.Web.Tests.ChangeControl;
 
 public class ImpactAnalyzerTests
 {
+    [Theory]
+    [InlineData("iot", 6, 6, false)]
+    [InlineData("guest", 20, 6, true)]
+    [InlineData("iot", 6, 20, true)]
+    public void Compare_DisappearingAclGap_RequiresUnchangedAttachmentForAFix(
+        string proposedNetwork, int nativeVlan, int configuredVlan, bool unverified)
+    {
+        const string mac = "02:00:00:00:00:01";
+        const string peer = "02:00:00:00:00:02";
+        var before = new AuditResult
+        {
+            Issues = [new AuditIssue
+            {
+                Type = NetworkOptimizer.Audit.IssueTypes.SwitchAclCoverageGap,
+                Title = AuditService.SwitchAclCoverageGapTitle,
+                DeviceMac = mac,
+                Severity = AuditSeverity.Recommended,
+                AclAttachments = [(mac, 3, "core", 2), (peer, 4, "iot", 6)]
+            }]
+        };
+        var after = new AuditResult
+        {
+            Switches =
+            [
+                new SwitchReference { Mac = mac, Ports = [new PortReference { PortIndex = 3, NativeNetworkId = "core", NativeVlan = 2 }] },
+                new SwitchReference { Mac = peer, Ports = [new PortReference { PortIndex = 4, NativeNetworkId = proposedNetwork, NativeVlan = nativeVlan }] }
+            ]
+        };
+        var result = ImpactAnalyzer.Compare(before, after,
+            [new NetworkOptimizer.UniFi.Models.UniFiNetworkConfig { Id = "iot", Vlan = configuredVlan }]);
+
+        result.Regressions.Should().BeEmpty();
+        if (unverified)
+            result.Fixes.Should().BeEmpty();
+        else
+            result.Fixes.Should().ContainSingle();
+    }
+
     [Fact]
     public void Overlay_ReplacesConfig_KeepsTelemetry()
     {

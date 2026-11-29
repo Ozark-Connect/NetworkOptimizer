@@ -327,8 +327,8 @@ public static class ImpactAnalyzer
             .Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
 
-    /// <summary>Regressions (issues added) and fixes (issues removed) between two audit results.</summary>
-    public static ImpactResult Compare(AuditResult before, AuditResult after)
+    /// <summary>Regressions and fixes between two audit results.</summary>
+    public static ImpactResult Compare(AuditResult before, AuditResult after, IReadOnlyList<UniFiNetworkConfig>? plannedNetworks = null)
     {
         // Informational findings are not issues: they are counted and compared nowhere.
         var beforeIssues = before.Issues.Where(i => i.Severity != AuditSeverity.Informational).ToList();
@@ -348,8 +348,33 @@ public static class ImpactAnalyzer
             if (result.WorstRegression == null || issue.Severity > result.WorstRegression) result.WorstRegression = issue.Severity;
         }
         foreach (var issue in beforeIssues.DistinctBy(IssueKey).Where(i => !afterKeys.Contains(MatchKey(i, beforeIds))))
-            result.Fixes.Add(Line(issue, "Fix"));
+        {
+            // A proposed VLAN move can make the old live attachment unusable without fixing the gap.
+            if (!HasChangedAclAttachment(issue, after, plannedNetworks))
+                result.Fixes.Add(Line(issue, "Fix"));
+        }
         return result;
+    }
+
+    private static bool HasChangedAclAttachment(AuditIssue issue, AuditResult after, IReadOnlyList<UniFiNetworkConfig>? plannedNetworks)
+    {
+        if (issue.Type != NetworkOptimizer.Audit.IssueTypes.SwitchAclCoverageGap || issue.AclAttachments == null)
+            return false;
+
+        foreach (var (mac, index, networkId, vlan) in issue.AclAttachments)
+        {
+            var port = after.Switches.FirstOrDefault(s => string.Equals(s.Mac, mac, StringComparison.OrdinalIgnoreCase))
+                ?.Ports.FirstOrDefault(p => p.PortIndex == index);
+            if (port == null)
+                continue;
+            if (!string.Equals(port.NativeNetworkId, networkId, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var planned = plannedNetworks?.FirstOrDefault(n => string.Equals(n.Id, networkId, StringComparison.OrdinalIgnoreCase));
+            if ((planned != null ? planned.Vlan ?? 1 : port.NativeVlan ?? vlan) != vlan)
+                return true;
+        }
+        return false;
     }
 
     private static ImpactLine Line(AuditIssue issue, string kind) => new()
