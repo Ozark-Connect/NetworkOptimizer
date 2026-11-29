@@ -99,6 +99,8 @@ public static class HopLocations
                 pinned[i] = s;
                 continue;
             }
+            // An anycast address's hostname names one of its sites, not the one that answered.
+            if (AnycastAddresses.Contains(list[i].Address)) continue;
             // The vantage hop is never checked against its own GeoLite2 location.
             var from = string.Equals(list[i].Address, nearest.Address, StringComparison.OrdinalIgnoreCase) ? null : vantage;
             named[i] = RouterHostnameLocator.Locate(list[i].Hostname, list[i].MinRttMs, from);

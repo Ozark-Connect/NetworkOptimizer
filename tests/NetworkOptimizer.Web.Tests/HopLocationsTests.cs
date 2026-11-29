@@ -595,6 +595,21 @@ public class HopLocationsTests
     };
 
     [Fact]
+    public void Resolve_AnAnycastHostsHostnameNeverPlacesIt()
+    {
+        // Akamai's anycast loopback names one site (maa = Chennai); at 60 ms from a site with no other
+        // placed hop, nothing else could rule India out.
+        var found = HopLocations.Resolve(
+        [
+            ("100.64.0.1", null, 5.0),
+            ("23.0.0.1", "lo1.bharent-maa3.netarch.akamai.com", 60.2),
+        ], _ => new GeoInfo());
+
+        found.GetValueOrDefault("23.0.0.1")?.City.Should().NotBe("Chennai");
+        found.GetValueOrDefault("23.0.0.1")?.Source.Should().NotBe(HopLocationSource.Hostname);
+    }
+
+    [Fact]
     public void Resolve_AnycastAtTheEnd_DoesNotRuleOutTheHostnameCityBeforeIt()
     {
         var found = HopLocations.Resolve(
