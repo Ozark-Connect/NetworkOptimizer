@@ -36,6 +36,18 @@
       "body": "On a client's **Connection** tab, **Network Path** now pings the client every 5 seconds while you watch and shows the round trip beside **max**.\n\nHover it to see where the ping came from: the Network Optimizer server, or the site's On-Site Agent.",
       "placement": "left",
       "optional": true
+    },
+    {
+      "id": "sfp-alerts-monitor",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/monitoring?tab=sfp",
+      "selector": "[data-tour=\"sfp-modules\"]",
+      "title": "SFP Alerts Follow Monitor",
+      "listLabel": "SFP alerts now come only from the modules you monitor",
+      "body": "SFP alerts now come only from modules marked to monitor in **Optical (SFP / ONT)**. PON modules are monitored automatically, and **Set AE** monitors an Active Ethernet module.\n\nIf you relied on temperature alerts from another module, press **Monitor** on it.",
+      "placement": "bottom",
+      "optional": true
     }
   ]
 }
