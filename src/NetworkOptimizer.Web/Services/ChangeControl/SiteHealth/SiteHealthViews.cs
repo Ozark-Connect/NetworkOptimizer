@@ -71,7 +71,9 @@ public static class SiteHealthSeriesBuilder
     public const double HealthyFloor = 95;
     public const double DegradedFloor = 85;
 
-    public static SiteHealthSeries Build(IReadOnlyList<SiteHealthHour> hours, DateTime from, DateTime to, IReadOnlyList<SiteHealthHour>? previous = null)
+    /// <param name="nowUtc">The present, for naming the current hour's cost; without it, or for a range that ends in the past, the range's top issue stands.</param>
+    public static SiteHealthSeries Build(IReadOnlyList<SiteHealthHour> hours, DateTime from, DateTime to, IReadOnlyList<SiteHealthHour>? previous = null,
+        DateTime? nowUtc = null)
     {
         var inRange = hours.Where(h => h.HourStart >= from && h.HourStart < to).OrderBy(h => h.HourStart).ToList();
         var span = Math.Max(1, (int)Math.Ceiling((to - from).TotalHours / MaxPoints));
@@ -94,7 +96,8 @@ public static class SiteHealthSeriesBuilder
         var latest = inRange.LastOrDefault(h => h.Health != null);
         // The card shows the latest hour's health beside the top issue, so when that hour is clearly worse than the
         // range, its own top cost is the issue: a range leader averaging under a point cannot explain a score of 93.
-        var now = latest?.Health is { } lh && average is { } avg && avg - lh >= NowGapPoints
+        var current = nowUtc is { } n && to >= n.AddMinutes(-5) && latest != null && latest.HourStart >= n.AddHours(-2);
+        var now = current && latest!.Health is { } lh && average is { } avg && avg - lh >= NowGapPoints
             ? SiteHealthScorer.Contributors(latest).OrderByDescending(c => c.Impairment).FirstOrDefault()
             : null;
         var (area, text, cost, at, href) = now != null

@@ -135,11 +135,44 @@ public class SiteHealthTests
     }
 
     [Fact]
-    public void Latency_IsGradedOnTheProfileFloor_NotJustTheBaseline()
+    public void Latency_IsGradedOnAddedMilliseconds_NotAMultipleOfTheBaseline()
     {
-        // A 1.5 ms baseline would flag 3 ms as 2x normal; GPON's normal-high floor (3 ms) does not.
-        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 3, BaselineRttMs = 1.5 }).Health.Should().Be(100);
-        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 12, BaselineRttMs = 1.5 }).Health.Should().BeLessThan(80);
+        // Doubling a 2.8 ms fiber baseline is +2.8 ms: nobody feels it.
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 5.6, BaselineRttMs = 2.8 }).Health.Should().Be(100);
+        // Within the 10 ms fiber allowance it is still free; well past it, it costs.
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 11, BaselineRttMs = 1.5 }).Health.Should().Be(100);
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 40, BaselineRttMs = 1.5 }).Health.Should().BeLessThan(80);
+    }
+
+    [Fact]
+    public void Latency_AllowanceFollowsTheAccessTechnology()
+    {
+        static double? At(AccessTechnology tech, double rtt, double baseline) => SiteHealthScorer.Score(
+            new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = rtt, BaselineRttMs = baseline },
+            IspHealthProfiles.GetProfile(tech)!, T).Health;
+
+        // +25 ms on Starlink is inside its 30 ms allowance; +70 ms is not, where a 3x floor would forgive it.
+        At(AccessTechnology.Satellite, 55, 30).Should().Be(100);
+        At(AccessTechnology.Satellite, 100, 30).Should().BeLessThan(90);
+        At(AccessTechnology.Cellular, 80, 45).Should().Be(100);
+    }
+
+    [Theory]
+    [InlineData(AccessTechnology.Gpon, 10)]
+    [InlineData(AccessTechnology.XgsPon, 10)]
+    [InlineData(AccessTechnology.Docsis, 12)]
+    [InlineData(AccessTechnology.FixedWireless, 24)]
+    [InlineData(AccessTechnology.Satellite, 30)]
+    [InlineData(AccessTechnology.Cellular, 40)]
+    public void LatencyAllowance_IsTwiceThePoorJitter_FlooredAt10Ms(AccessTechnology tech, double expected) =>
+        SiteHealthScorer.LatencyAllowanceMs(IspHealthProfiles.GetProfile(tech)!).Should().Be(expected);
+
+    [Fact]
+    public void Latency_WithoutABaseline_UsesTheProfileBandsAsBefore()
+    {
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 3 }).Health.Should().Be(100);
+        // GPON poor is 8 ms: half the latency impairment.
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 8 }).Health.Should().Be(50);
     }
 
     [Fact]
@@ -499,12 +532,7 @@ public class SiteHealthTests
     [Fact]
     public void Series_ALatestHourWellBelowTheRange_NamesItsOwnCost()
     {
-        var hours = Enumerable.Range(0, 24).Select(i => i < 23
-            ? HealthAt(98.8, Hour(i, ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B")))
-            : HealthAt(92.4, Hour(i, ("Internet", 0.065, "latency 5.6 ms vs 2.8 normal (ISP)"), ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B"))))
-            .ToList();
-
-        var series = SiteHealthSeriesBuilder.Build(hours, T, T.AddDays(1));
+        var series = SiteHealthSeriesBuilder.Build(DayEndingInALatencyHour(), T, T.AddDays(1), nowUtc: T.AddDays(1));
 
         series.Latest.Should().Be(92.4);
         series.TopIssue.Should().Be("Internet: latency 5.6 ms vs 2.8 normal (ISP) (costs 7 health points now)");
@@ -512,11 +540,24 @@ public class SiteHealthTests
     }
 
     [Fact]
+    public void Series_ARangeThatEndedInThePast_KeepsTheRangeIssue()
+    {
+        // Its latest hour is not now, so "now" would be false; the range's own ranking stands.
+        SiteHealthSeriesBuilder.Build(DayEndingInALatencyHour(), T, T.AddDays(1), nowUtc: T.AddDays(3)).TopIssue
+            .Should().Be("LAN: [Switch] A Port 6 to [Switch] B (avg 1 health point)");
+    }
+
+    private static List<SiteHealthHour> DayEndingInALatencyHour() => Enumerable.Range(0, 24).Select(i => i < 23
+        ? HealthAt(98.8, Hour(i, ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B")))
+        : HealthAt(92.4, Hour(i, ("Internet", 0.065, "latency 5.6 ms vs 2.8 normal (ISP)"), ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B"))))
+        .ToList();
+
+    [Fact]
     public void Series_ALatestHourNearTheRange_KeepsTheRangeIssue()
     {
         var hours = Enumerable.Range(0, 24).Select(i => HealthAt(98.8, Hour(i, ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B")))).ToList();
 
-        SiteHealthSeriesBuilder.Build(hours, T, T.AddDays(1)).TopIssue
+        SiteHealthSeriesBuilder.Build(hours, T, T.AddDays(1), nowUtc: T.AddDays(1)).TopIssue
             .Should().Be("LAN: [Switch] A Port 6 to [Switch] B (avg 1 health point)");
     }
 

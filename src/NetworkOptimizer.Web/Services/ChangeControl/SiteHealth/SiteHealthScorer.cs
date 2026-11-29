@@ -149,8 +149,11 @@ public static class SiteHealthScorer
         double latency = 0;
         if (x.IdleRttMs is { } rtt)
         {
-            var lo = Math.Max(profile.IdleRttNormalHighMs, (x.BaselineRttMs ?? 0) * 1.5);
-            var hi = Math.Max(profile.IdleRttPoorMs, (x.BaselineRttMs ?? 0) * 3);
+            // Against a baseline, latency costs only past what a person feels: added milliseconds, not a
+            // multiple, which would score a 3 ms rise on fiber and forgive 60 ms on Starlink.
+            var allowance = LatencyAllowanceMs(profile);
+            var lo = x.BaselineRttMs is { } b ? Math.Max(profile.IdleRttNormalHighMs, b + allowance) : profile.IdleRttNormalHighMs;
+            var hi = x.BaselineRttMs is { } b2 ? Math.Max(profile.IdleRttPoorMs, b2 + 3 * allowance) : profile.IdleRttPoorMs;
             latency = 0.5 * Ramp(rtt, lo, hi) + 0.5 * Ramp(rtt, hi, 2 * hi);
         }
         double bloat = 0;
@@ -297,6 +300,17 @@ public static class SiteHealthScorer
         var ceiling = profile.IdleLossAcceptablePct + t * t * (profile.LoadedLossDownLowPct - profile.IdleLossAcceptablePct);
         return Math.Max(NoticeableLossPct, ceiling);
     }
+
+    /// <summary>Latency allowance floor: no access technology is charged for less added RTT than this.</summary>
+    internal const double MinLatencyAllowanceMs = 10;
+
+    /// <summary>
+    /// Added RTT over the baseline that costs nothing: twice the profile's poor jitter, so the allowance follows the
+    /// medium's own wander (fiber 10 ms, DOCSIS 12, Fixed Wireless 24, Satellite 30, Cellular 40), never under
+    /// <see cref="MinLatencyAllowanceMs"/>.
+    /// </summary>
+    internal static double LatencyAllowanceMs(AccessProfile profile) =>
+        Math.Max(MinLatencyAllowanceMs, 2 * (profile.JitterPoorMs ?? 0));
 
     /// <summary>LAN (Fabric) loss as a share of the hour, by 5-minute window like Internet loss.</summary>
     private static (double Impairment, string? Text) FabricImpairment(HealthHourInputs x)
