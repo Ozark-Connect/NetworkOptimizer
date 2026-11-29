@@ -43,7 +43,7 @@ public class ConfigAuditEngine
         public required List<UniFiClientResponse>? Clients { get; init; }
         public required List<UniFiClientDetailResponse>? ClientHistory { get; init; }
         public required JsonElement? SettingsData { get; init; }
-        public JsonElement? SwitchAclRules { get; init; }
+        public required JsonElement? SwitchAclRules { get; init; }
         public required List<FirewallRule>? FirewallRules { get; init; }
         public required List<UniFiFirewallGroup>? FirewallGroups { get; init; }
         public required JsonElement? NatRulesData { get; init; }

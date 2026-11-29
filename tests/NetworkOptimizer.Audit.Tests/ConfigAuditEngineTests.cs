@@ -1432,7 +1432,7 @@ public class ConfigAuditEngineTests
     [InlineData(false, "native", false, "0", true, true, IssueTypes.SwitchAclCapabilityLimit)]
     [InlineData(true, "all", false, "0", true, true, IssueTypes.SwitchAclCapabilityLimit)]
     [InlineData(true, "native", true, "0", true, true, IssueTypes.SwitchAclCapabilityLimit)]
-    [InlineData(true, "native", false, "null", true, true, null)]
+    [InlineData(true, "native", false, "null", true, true, IssueTypes.SwitchAclCoverageGap)]
     [InlineData(true, "native", false, "128", true, true, null)]
     [InlineData(true, "native", false, "0", false, true, null)]
     [InlineData(true, "native", false, "0", true, false, null)]
@@ -1512,13 +1512,13 @@ public class ConfigAuditEngineTests
     [InlineData("IPV4", "gateway-lag-uplink", 0, 0, true, false)]
     [InlineData("IPV4", "gateway", 128, 0, true, false)]
     [InlineData("IPV4", "gateway", 0, 128, true, false)]
-    [InlineData("IPV4", "gateway", 0, null, true, false)]
+    [InlineData("IPV4", "gateway", 0, null, true, true)]
     [InlineData("IPV4", "gateway", 0, 0, false, false)]
     [InlineData("IPV4", "switch", 0, 0, true, true)]
     [InlineData("IPV4", "unknown", 0, 0, true, false)]
     [InlineData("L3", "gateway", 0, 0, true, true)]
     [InlineData("L3", "gateway", 0, 128, true, false)]
-    [InlineData("L3", "gateway", 0, null, true, false)]
+    [InlineData("L3", "gateway", 0, null, true, true)]
     [InlineData("L3", "gateway", 0, 0, false, false)]
     [InlineData("L3", "switch", 0, 0, true, true)]
     [InlineData("L3-reverse", "gateway", 0, 0, true, true)]
@@ -1724,9 +1724,24 @@ public class ConfigAuditEngineTests
             .Should().ContainSingle().Which.Type.Should().Be(expectedIssue);
     }
 
+    [Theory]
+    [InlineData(1, IssueTypes.SwitchAclCoverageGap)]
+    [InlineData(4, IssueTypes.SwitchAclCapabilityLimit)]
+    public async Task RunAudit_DeviceIsolationCoverage_TreatsAbsentCapabilitiesAsZero(int state, string expectedIssue)
+    {
+        using var settings = JsonDocument.Parse("""[{"key":"global_switch","acl_device_isolation":["net-iot"]}]""");
+        var request = CreateAclAuditRequest(true, "native", false, "null", 0, true, settings.RootElement,
+            state: state, omitCapabilities: true);
+
+        var result = await _engine.RunAuditAsync(request);
+
+        result.Issues.Where(i => i.Type is IssueTypes.SwitchAclCapabilityLimit or IssueTypes.SwitchAclCoverageGap)
+            .Should().ContainSingle().Which.Type.Should().Be(expectedIssue);
+    }
+
     private static AuditRequest CreateAclAuditRequest(bool secondClient, string secondPortMode, bool stale,
         string macCapacity, int ipCapacity, bool adopted, JsonElement? settings = null, JsonElement? rules = null,
-        bool sharedPort = false, bool aggregate = false)
+        bool sharedPort = false, bool aggregate = false, int state = 1, bool omitCapabilities = false)
     {
         const string switchMac = "02:00:00:00:00:01";
         var now = DateTimeOffset.UtcNow;
@@ -1738,12 +1753,16 @@ public class ConfigAuditEngineTests
                 clients[1].SwPort = 3;
         }
 
+        var capabilities = omitCapabilities ? "" :
+            $$"""
+            "switch_caps": { "max_custom_mac_acls": {{macCapacity}}, "max_custom_ip_acls": {{ipCapacity}}, "max_global_acls": 0 },
+            """;
         return new AuditRequest
         {
             DeviceDataJson = $$"""
                 { "data": [{ "_id": "test-switch", "name": "Test switch", "type": "usw",
-                    "mac": "{{switchMac}}", "adopted": {{(adopted ? "true" : "false")}}, "state": 1,
-                    "switch_caps": { "max_custom_mac_acls": {{macCapacity}}, "max_custom_ip_acls": {{ipCapacity}}, "max_global_acls": 0 },
+                    "mac": "{{switchMac}}", "adopted": {{(adopted ? "true" : "false")}}, "state": {{state}},
+                    {{capabilities}}
                     "port_table": [
                         { "port_idx": 3, "up": true, "forward": "native", "native_networkconf_id": "net-iot",
                           "op_mode": "{{(aggregate ? "aggregate" : "switch")}}" },

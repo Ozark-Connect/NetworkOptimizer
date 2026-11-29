@@ -238,7 +238,7 @@ internal static class SwitchAclAnalyzer
         {
             Type = IssueTypes.SwitchAclCapabilityLimit,
             Severity = AuditSeverity.Informational,
-            Message = $"Switches in scope for enabled ACL policies report no relevant ACL capacity: " +
+            Message = $"Switches in scope for enabled ACL policies have no reported capacity for the relevant ACLs: " +
                 $"{string.Join("; ", limits.Order(StringComparer.Ordinal))}. This does not establish an active bypass."
         };
     }
@@ -253,16 +253,19 @@ internal static class SwitchAclAnalyzer
         if (sw.IsGateway)
             return false;
         var caps = sw.Capabilities;
-        // UniFi doesn't document which counter backs built-in isolation. Mixed or missing
-        // counters aren't enough to infer support, even when custom ACL capacity is known.
+        // UniFi can omit unsupported counters. Treat absence as zero, but keep conflicting
+        // counters for built-in isolation unknown.
+        var mac = caps.ReportedCustomMacAclCapacity ?? 0;
+        var ip = caps.MaxCustomIpAcls ?? 0;
+        var global = caps.MaxGlobalAcls ?? 0;
         return kind switch
         {
-            MacAcl when caps.ReportedCustomMacAclCapacity is int mac => mac > 0,
-            IpAcl when caps.MaxCustomIpAcls is int ip => ip > 0,
-            Isolation when caps.ReportedCustomMacAclCapacity == 0 && caps.MaxGlobalAcls == 0 => false,
-            Isolation when caps.ReportedCustomMacAclCapacity > 0 && caps.MaxGlobalAcls > 0 => true,
-            L3Isolation when caps.MaxCustomIpAcls == 0 && caps.MaxGlobalAcls == 0 => false,
-            L3Isolation when caps.MaxCustomIpAcls > 0 && caps.MaxGlobalAcls > 0 => true,
+            MacAcl => mac > 0,
+            IpAcl => ip > 0,
+            Isolation when mac == 0 && global == 0 => false,
+            Isolation when mac > 0 && global > 0 => true,
+            L3Isolation when ip == 0 && global == 0 => false,
+            L3Isolation when ip > 0 && global > 0 => true,
             _ => null
         };
     }
