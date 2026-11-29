@@ -144,8 +144,8 @@ public static class SystemSettingKeys
     // this prefix + WanInterface; the value is a JSON map of address -> {"c":count,"t":utc}, or null.
     public const string UpstreamUnansweredRunsPrefix = "upstream.unanswered_runs.";
 
-    // Legacy: per-WAN targets the unanswered counter paused ("paused"), or that an admin resumed
-    // after it did ("kept"), as a JSON map of address -> mark. Now kept on the target row
+    // Legacy (written by v2.11.x): per-WAN targets the unanswered counter paused ("paused"), or that an
+    // admin resumed after it did ("kept"), as a JSON map of address -> mark. Now kept on the target row
     // (MonitoringTarget.PauseOrigin); the counter folds any value left here into the rows and clears it.
     public const string UpstreamUnansweredPausedPrefix = "upstream.unanswered_paused.";
 
@@ -153,9 +153,6 @@ public static class SystemSettingKeys
     // stayed on it. The full key is this prefix + WanInterface; the value is a JSON map of
     // address -> {"c":count,"t":utc}, or null.
     public const string UpstreamDriftRunsPrefix = "upstream.drift_runs.";
-
-    // Legacy: the drift counter's marks, shaped as UpstreamUnansweredPausedPrefix. Folded into the rows.
-    public const string UpstreamDriftPausedPrefix = "upstream.drift_paused.";
 
     // Per-WAN count of automatic runs each saved access hop was judged customer premises in. The
     // full key is this prefix + WanInterface; the value is a JSON map of address -> {"c":count,"t":utc}.

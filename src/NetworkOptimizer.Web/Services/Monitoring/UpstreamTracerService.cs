@@ -1957,7 +1957,7 @@ public class UpstreamTracerService
             // probe (ping has no UDP mode), as access hops match.
             if (existingByAddress.TryGetValue(addr, out var rows)
                 && (rows.FirstOrDefault(t => t.TargetId == c.TargetId)
-                    ?? rows.FirstOrDefault(t => c.RespondedTo is not { } mode || SameAccessProbe(t.ProbeMode, mode))) is { } existing)
+                    ?? rows.FirstOrDefault(t => c.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode))) is { } existing)
             {
                 c.Enabled = existing.Enabled;
                 c.PreservedFromExisting = true;
@@ -3065,7 +3065,6 @@ public class UpstreamTracerService
         // budget hands the operator a target that is known not to answer - and spends one of the
         // few slots a metered WAN gets doing it. Only reachable candidates are considered, and
         // the rejected ones keep the Enabled=false the gate gave them.
-        // Flipping saved targets here re-enabled rows the user paused and paused rows they had on.
         var buckets = new List<Action<bool>>[]
         {
             state.AccessHops.Where(h => !h.Unreachable && !Kept(h.PreservedFromExisting, h.Enabled, h.PreservedRowWan)).OrderBy(h => h.HopNumber)
@@ -3414,7 +3413,7 @@ public class UpstreamTracerService
             var twinId = WanQualifiedTargetId(hop.TargetId, wanInterface);
             var row = owned.FirstOrDefault(t => t.TargetId == hop.TargetId)
                 ?? owned.FirstOrDefault(t => t.TargetId == twinId)
-                ?? owned.FirstOrDefault(t => t.Address == hop.Address && SameAccessProbe(t.ProbeMode, hop.RespondedTo));
+                ?? owned.FirstOrDefault(t => t.Address == hop.Address && SameHopProbe(t.ProbeMode, hop.RespondedTo));
             hop.SavedEnabled = row?.Enabled;
         }
         foreach (var transit in state.TransitAsns)
@@ -3424,7 +3423,7 @@ public class UpstreamTracerService
             var row = owned.FirstOrDefault(t => t.TargetId == transit.TargetId)
                 ?? owned.FirstOrDefault(t => t.TargetId == twinId)
                 ?? owned.FirstOrDefault(t => address != null && t.Address == address
-                    && (transit.RespondedTo is not { } mode || SameAccessProbe(t.ProbeMode, mode)));
+                    && (transit.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode)));
             transit.SavedEnabled = row?.Enabled;
         }
 
@@ -3716,6 +3715,26 @@ public class UpstreamTracerService
         => $"{baseTargetId}@{NetworkOptimizer.UniFi.GatewayWanHelper.WanInterfaceKeyFromKey(wanInterface)}";
 
     /// <summary>
+    /// How an access or transit hop is pinged. A UDP traceroute surfaces a hop, but ping has no UDP
+    /// mode (every prober falls back to an ICMP echo), so a hop found by UDP is an ICMP Target.
+    /// </summary>
+    internal static ProbeMode HopPingMode(ProbeMode respondedTo) =>
+        respondedTo == ProbeMode.Udp ? ProbeMode.Icmp : respondedTo;
+
+    /// <summary>Whether two probe modes ping a host the same way (ICMP and UDP do).</summary>
+    internal static bool SameHopProbe(ProbeMode a, ProbeMode b) => HopPingMode(a) == HopPingMode(b);
+
+    /// <summary>
+    /// The saved row the review shows a proposed access hop as, so its checkbox carries that row's
+    /// state: the one the commit (<see cref="UpsertTargetAsync"/>) writes to, by target id first,
+    /// then by address and probe. Matching by exact probe mode alone showed a hop found by ICMP as
+    /// new and checked, and the commit then turned the operator's paused UDP row back on.
+    /// </summary>
+    internal static MonitoringTarget? ReviewRowForAccessHop(IReadOnlyList<MonitoringTarget> rowsForAddress, AccessHopCandidate hop) =>
+        rowsForAddress.FirstOrDefault(t => string.Equals(t.TargetId, hop.TargetId, StringComparison.OrdinalIgnoreCase))
+        ?? rowsForAddress.FirstOrDefault(t => SameHopProbe(t.ProbeMode, hop.RespondedTo));
+
+    /// <summary>
     /// Creates or re-validates the monitoring target for a discovered access hop, stamped with
     /// the WAN it was discovered on and - on a context run - the context whose agent probes it.
     /// Test-visible (internal, see InternalsVisibleTo) because the double stamping and the
@@ -3728,26 +3747,6 @@ public class UpstreamTracerService
     /// <param name="ct">Cancellation.</param>
     /// <param name="pollIntervalSeconds">Cadence new rows are created at.</param>
     /// <param name="isUnboundRun">Whether this is the unbound (primary) run - see OwnsTargetRow.</param>
-    /// <summary>
-    /// How an access or transit hop is pinged. A UDP traceroute surfaces a hop, but ping has no UDP
-    /// mode (every prober falls back to an ICMP echo), so a hop found by UDP is an ICMP Target.
-    /// </summary>
-    internal static ProbeMode AccessPingMode(ProbeMode respondedTo) =>
-        respondedTo == ProbeMode.Udp ? ProbeMode.Icmp : respondedTo;
-
-    /// <summary>Whether two probe modes ping a host the same way (ICMP and UDP do).</summary>
-    internal static bool SameAccessProbe(ProbeMode a, ProbeMode b) => AccessPingMode(a) == AccessPingMode(b);
-
-    /// <summary>
-    /// The saved row the review shows a proposed access hop as, so its checkbox carries that row's
-    /// state: the one the commit (<see cref="UpsertTargetAsync"/>) writes to, by target id first,
-    /// then by address and probe. Matching by exact probe mode alone showed a hop found by ICMP as
-    /// new and checked, and the commit then turned the operator's paused UDP row back on.
-    /// </summary>
-    internal static MonitoringTarget? ReviewRowForAccessHop(IReadOnlyList<MonitoringTarget> rowsForAddress, AccessHopCandidate hop) =>
-        rowsForAddress.FirstOrDefault(t => string.Equals(t.TargetId, hop.TargetId, StringComparison.OrdinalIgnoreCase))
-        ?? rowsForAddress.FirstOrDefault(t => SameAccessProbe(t.ProbeMode, hop.RespondedTo));
-
     internal static async Task UpsertTargetAsync(NetworkOptimizerDbContext db, AccessHopCandidate hop, string wanInterface, int? wanContextId, CancellationToken ct, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true, bool automatic = false)
     {
         // UniFi's WAN SLA probe targets (1.1.1.1 / 8.8.8.8) are public DNS resolvers, not
@@ -3775,7 +3774,7 @@ public class UpstreamTracerService
             // Matched on address alone, so the probe has to agree too: a TCP row checks this host a
             // different way, and merging the two rewrites one probe's history as the other's. ICMP
             // and UDP are one probe (see AccessPingMode).
-            ?? rows.FirstOrDefault(t => SameAccessProbe(t.ProbeMode, hop.RespondedTo)
+            ?? rows.FirstOrDefault(t => SameHopProbe(t.ProbeMode, hop.RespondedTo)
                 && OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
         var claimedByOtherWan = existing == null && rows.Count > 0;
         if (existing == null)
@@ -3785,7 +3784,7 @@ public class UpstreamTracerService
                 TargetId = claimedByOtherWan ? twinId : hop.TargetId,
                 Name = hop.Label,
                 Address = hop.Address,
-                ProbeMode = AccessPingMode(hop.RespondedTo),
+                ProbeMode = HopPingMode(hop.RespondedTo),
                 DiscoveredProbeMode = hop.RespondedTo,
                 TargetType = MonitoringTargetType.AccessIsp,
                 AsnNumber = hop.AsnNumber,
@@ -3818,7 +3817,7 @@ public class UpstreamTracerService
             existing.Address = hop.Address;
             // Never the trace mode that found the hop this run: that flipped rows between ICMP and
             // UDP and broke the review's match. A TCP row was set that way on purpose and keeps it.
-            if (existing.ProbeMode != ProbeMode.Tcp) existing.ProbeMode = AccessPingMode(hop.RespondedTo);
+            if (existing.ProbeMode != ProbeMode.Tcp) existing.ProbeMode = HopPingMode(hop.RespondedTo);
             existing.WanInterface = wanInterface;
             // Written, never cleared: a target the user assigned to a context by hand keeps
             // that assignment when the primary run re-verifies it.
@@ -3864,7 +3863,7 @@ public class UpstreamTracerService
             ?? rows.FirstOrDefault(t => t.TargetId == twinId)
             // Same probe agreement as UpsertTargetAsync's address-only match. A trace that never
             // established what it answered on has nothing to disagree with, so it still adopts.
-            ?? rows.FirstOrDefault(t => (transit.RespondedTo is not { } mode || SameAccessProbe(t.ProbeMode, mode))
+            ?? rows.FirstOrDefault(t => (transit.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode))
                 && OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
         var claimedByOtherWan = existing == null && rows.Count > 0;
         if (existing == null)
@@ -3874,7 +3873,7 @@ public class UpstreamTracerService
                 TargetId = claimedByOtherWan ? twinId : transit.TargetId,
                 Name = transit.Label ?? transit.AsnName,
                 Address = transit.HopAddress ?? transit.PathProxyTarget ?? "0.0.0.0",
-                ProbeMode = AccessPingMode(transit.RespondedTo ?? ProbeMode.Icmp),
+                ProbeMode = HopPingMode(transit.RespondedTo ?? ProbeMode.Icmp),
                 DiscoveredProbeMode = transit.RespondedTo,
                 TargetType = targetType,
                 AsnNumber = transit.AsnNumber,
@@ -3904,7 +3903,7 @@ public class UpstreamTracerService
             // Never the trace mode that found the hop this run (it flipped rows between ICMP and UDP and
             // broke the review's match); a TCP row was set that way on purpose and keeps it.
             if (existing.ProbeMode != ProbeMode.Tcp && transit.RespondedTo is { } found)
-                existing.ProbeMode = AccessPingMode(found);
+                existing.ProbeMode = HopPingMode(found);
             if (!string.IsNullOrEmpty(transit.HopHostname)) existing.PtrHostname = transit.HopHostname;
             existing.DiscoveryMethod = transit.Method;
             existing.WanInterface = wanInterface;

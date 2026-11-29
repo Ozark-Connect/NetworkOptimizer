@@ -43,7 +43,7 @@ public enum DiscoveryMethod
 /// </summary>
 public enum TargetPauseOrigin
 {
-    /// <summary>A person: the Pause button, Flaky Monitoring Targets, or a discovery review they saved.</summary>
+    /// <summary>A person: the Pause or Remove button, Flaky Monitoring Targets, or a discovery review they saved.</summary>
     User = 1,
     /// <summary>Discovery's unanswered counter: no answer in several automatic runs.</summary>
     Unanswered = 2,
@@ -234,12 +234,13 @@ public class MonitoringTarget
     public bool IsFarTransit => FarTransitAt != null && TargetType == MonitoringTargetType.Transit;
 
     /// <summary>
-    /// Who or what paused this target, while it is paused. Null on a live target, and on a paused
-    /// one whose pause predates the field: that origin is unknown, and nothing automatic may undo it.
+    /// Who or what paused this target, while it is paused. Null on a paused one whose pause predates
+    /// the field: that origin is unknown, and nothing automatic may undo it. Null on a live target,
+    /// unless a path enabled it without clearing the record: an admin's hold (<see cref="IsHeldAgainst"/>).
     /// </summary>
     public TargetPauseOrigin? PauseOrigin { get; set; }
 
-    /// <summary>The user's name for a <see cref="TargetPauseOrigin.User"/> pause; "Network Optimizer" otherwise.</summary>
+    /// <summary>The person who paused it, or "Network Optimizer" for an automatic pause.</summary>
     [MaxLength(100)]
     public string? PausedBy { get; set; }
 

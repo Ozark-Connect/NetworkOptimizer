@@ -19,7 +19,7 @@ public sealed class UpstreamCommitChanges
 public static class TargetPauseRecord
 {
     /// <summary>What an automatic pause is recorded as having been paused by.</summary>
-    public const string SystemActor = "Network Optimizer";
+    public const string SystemActor = Auditing.AuditEventBuilder.SystemActorName;
 
     public static string UnansweredReason(int runs) => $"no answer in {runs} discovery runs";
     public static string OffPathReason(int runs) => $"off your path in {runs} discovery runs";

@@ -710,14 +710,15 @@
     private const string HiddenTooltip =
         "Removed from the list. Its measurements are kept so charts can still name them.";
 
-    /// <summary>
-    /// Why a target was retired, and what it still offers: the measurements stay readable, which
-    /// is the reason the row is here rather than gone.
-    /// </summary>
+    /// <summary>The paused status's tooltip: who paused it, why, and when, or none when no record exists.</summary>
     private string? PausedTooltip(MonitoringTarget t) =>
         NetworkOptimizer.Web.Services.Monitoring.TargetPauseRecord.Describe(t,
             at => TimeFormatHelper.FormatLocalDateTime(at, DisplayTime.Zone, DisplayTime.Format));
 
+    /// <summary>
+    /// Why a target was retired, and what it still offers: the measurements stay readable, which
+    /// is the reason the row is here rather than gone.
+    /// </summary>
     private static string RetiredTooltip(MonitoringTarget t) =>
         string.IsNullOrWhiteSpace(t.RetiredReason)
             ? "No longer probed. Its measurements are kept."

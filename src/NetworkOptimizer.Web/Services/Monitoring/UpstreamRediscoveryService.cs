@@ -232,7 +232,7 @@ public class UpstreamRediscoveryService : BackgroundService
     internal async Task CompletePrimaryRunAsync(NetworkOptimizerDbContext db, UpstreamTracerService tracer,
         MonitoringSettings settings, string slug, CancellationToken ct)
     {
-        // Left unflagged and Idle, so the next tick retries and the panel shows the committed state.
+        // Left Idle without touching the review flag, so the next tick retries and the panel shows the committed state.
         if (await DiscardsDegradedRunAsync(db, tracer.State, tracer.State.WanInterface ?? "wan", slug, "the primary WAN", ct))
         {
             tracer.ResetToIdle();
@@ -713,12 +713,9 @@ public class UpstreamRediscoveryService : BackgroundService
             var enabled = owned.Where(r => r.Enabled).ToList();
             if (enabled.Count == 0) continue;
 
-            var hadPrior = priorCounts.TryGetValue(address, out var prior);
-            var record = hadPrior && nowUtc - prior.LastIncrementUtc < UnansweredIncrementGate
-                ? prior
-                : new MissRecord((hadPrior ? prior.Count : 0) + 1, nowUtc);
+            var record = NextCount(priorCounts, address, nowUtc);
             outcome.Judgments.Add($"{address}: no answer, run {record.Count} of {UnansweredRunsBeforePause}"
-                + (hadPrior && record == prior ? " (within 6 h of the last count, held)" : ""));
+                + (priorCounts.TryGetValue(address, out var prior) && record == prior ? " (within 6 h of the last count, held)" : ""));
             if (record.Count >= UnansweredRunsBeforePause)
             {
                 foreach (var row in enabled)
@@ -819,10 +816,7 @@ public class UpstreamRediscoveryService : BackgroundService
             var enabled = owned.Where(r => r.Enabled).ToList();
             if (enabled.Count == 0) continue;
 
-            var hadPrior = priorCounts.TryGetValue(hop.Address, out var prior);
-            var record = hadPrior && nowUtc - prior.LastIncrementUtc < UnansweredIncrementGate
-                ? prior
-                : new MissRecord((hadPrior ? prior.Count : 0) + 1, nowUtc);
+            var record = NextCount(priorCounts, hop.Address, nowUtc);
             outcome.Judgments.Add($"{hop.Address}: customer premises, run {record.Count} of {CustomerPremisesRunsBeforePause}");
             if (record.Count >= CustomerPremisesRunsBeforePause)
             {
@@ -852,15 +846,8 @@ public class UpstreamRediscoveryService : BackgroundService
     }
 
     /// <summary>WANs with an unanswered count in flight, which re-check on <see cref="PendingRecheckInterval"/>.</summary>
-    internal static async Task<HashSet<string>> LoadUnansweredPendingWansAsync(NetworkOptimizerDbContext db, CancellationToken ct)
-    {
-        var keys = await db.SystemSettings.AsNoTracking()
-            .Where(s => s.Key.StartsWith(SystemSettingKeys.UpstreamUnansweredRunsPrefix) && s.Value != null)
-            .Select(s => s.Key)
-            .ToListAsync(ct);
-        return keys.Select(k => k[SystemSettingKeys.UpstreamUnansweredRunsPrefix.Length..])
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-    }
+    internal static Task<HashSet<string>> LoadUnansweredPendingWansAsync(NetworkOptimizerDbContext db, CancellationToken ct) =>
+        LoadPendingWansAsync(db, SystemSettingKeys.UpstreamUnansweredRunsPrefix, ct);
 
     private static string UnansweredRunsKey(string wanInterface) =>
         SystemSettingKeys.UpstreamUnansweredRunsPrefix + wanInterface;
@@ -899,22 +886,35 @@ public class UpstreamRediscoveryService : BackgroundService
     }
 
     /// <summary>A legacy per-address mark map (address -> "paused" / "kept") stored under one setting key.</summary>
-    private static async Task<Dictionary<string, string>> LoadAddressMarksAsync(
-        NetworkOptimizerDbContext db, string key, CancellationToken ct)
+    private static Task<Dictionary<string, string>> LoadAddressMarksAsync(
+        NetworkOptimizerDbContext db, string key, CancellationToken ct) => LoadMapAsync<string>(db, key, ct);
+
+    /// <summary>A setting holding a JSON map keyed by address (case-insensitive); empty when unset or unreadable.</summary>
+    private static async Task<Dictionary<string, T>> LoadMapAsync<T>(NetworkOptimizerDbContext db, string key, CancellationToken ct)
     {
         var row = await db.SystemSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == key, ct);
         if (string.IsNullOrEmpty(row?.Value)) return new(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(row.Value);
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, T>>(row.Value);
             return parsed == null
                 ? new(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, string>(parsed, StringComparer.OrdinalIgnoreCase);
+                : new Dictionary<string, T>(parsed, StringComparer.OrdinalIgnoreCase);
         }
         catch
         {
             return new(StringComparer.OrdinalIgnoreCase);
         }
+    }
+
+    /// <summary>
+    /// The next count for an address judged this run: one more, unless its last increment is within
+    /// <see cref="UnansweredIncrementGate"/>, so a count needs runs that far apart.
+    /// </summary>
+    private static MissRecord NextCount(IReadOnlyDictionary<string, MissRecord> prior, string address, DateTime nowUtc)
+    {
+        if (!prior.TryGetValue(address, out var last)) return new MissRecord(1, nowUtc);
+        return nowUtc - last.LastIncrementUtc < UnansweredIncrementGate ? last : new MissRecord(last.Count + 1, nowUtc);
     }
 
     /// <summary>Upserts a SystemSetting value; null clears it. Does not SaveChanges.</summary>
@@ -1100,8 +1100,6 @@ public class UpstreamRediscoveryService : BackgroundService
                 && !t.TargetId.StartsWith(UpstreamTracerService.TransitWitnessIdPrefix, StringComparison.OrdinalIgnoreCase)
                 && UpstreamTracerService.OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun))
             .ToList();
-        await FoldLegacyMarksAsync(db, DriftPausedKey(wanInterface), TargetPauseOrigin.OffPath,
-            TargetPauseRecord.OffPathReason(DriftRunsBeforePause), ownedRows, ct);
         var rows = ownedRows.GroupBy(t => t.Address, StringComparer.OrdinalIgnoreCase).ToList();
 
         var priorCounts = await LoadAddressCountsAsync(db, DriftRunsKey(wanInterface), ct);
@@ -1175,10 +1173,7 @@ public class UpstreamRediscoveryService : BackgroundService
         foreach (var (group, sibling) in drifted)
         {
             var address = group.Key;
-            var hadPrior = priorCounts.TryGetValue(address, out var prior);
-            var record = hadPrior && nowUtc - prior.LastIncrementUtc < UnansweredIncrementGate
-                ? prior
-                : new MissRecord((hadPrior ? prior.Count : 0) + 1, nowUtc);
+            var record = NextCount(priorCounts, address, nowUtc);
             if (record.Count < DriftRunsBeforePause)
             {
                 nextCounts[address] = record;
@@ -1232,23 +1227,8 @@ public class UpstreamRediscoveryService : BackgroundService
     private static string SerializeCounts(Dictionary<string, MissRecord> counts) =>
         JsonSerializer.Serialize(counts.ToDictionary(kv => kv.Key, kv => new { c = kv.Value.Count, t = kv.Value.LastIncrementUtc }));
 
-    private static async Task<Dictionary<string, double>> LoadOnPathRttsAsync(
-        NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct)
-    {
-        var row = await db.SystemSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == OnPathRttKey(wanInterface), ct);
-        if (string.IsNullOrEmpty(row?.Value)) return new(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, double>>(row.Value);
-            return parsed == null
-                ? new(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, double>(parsed, StringComparer.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return new(StringComparer.OrdinalIgnoreCase);
-        }
-    }
+    private static Task<Dictionary<string, double>> LoadOnPathRttsAsync(
+        NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct) => LoadMapAsync<double>(db, OnPathRttKey(wanInterface), ct);
 
     /// <summary>WANs with a drift count in flight, which re-check on <see cref="PendingRecheckInterval"/>.</summary>
     internal static Task<HashSet<string>> LoadDriftPendingWansAsync(NetworkOptimizerDbContext db, CancellationToken ct) =>
@@ -1287,8 +1267,6 @@ public class UpstreamRediscoveryService : BackgroundService
     }
 
     private static string DriftRunsKey(string wanInterface) => SystemSettingKeys.UpstreamDriftRunsPrefix + wanInterface;
-
-    private static string DriftPausedKey(string wanInterface) => SystemSettingKeys.UpstreamDriftPausedPrefix + wanInterface;
 
     private static string OnPathRttKey(string wanInterface) => SystemSettingKeys.UpstreamOnPathRttPrefix + wanInterface;
 
@@ -1707,7 +1685,7 @@ public class UpstreamRediscoveryService : BackgroundService
     /// targets were paused.
     /// </summary>
     internal static async Task<int> ApplyIspChangeResetAsync(
-        NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct, string pausedBy = TargetPauseRecord.SystemActor)
+        NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct, string pausedBy)
     {
         var stale = await LoadIspResetScopeAsync(db, wanInterface, ct);
         foreach (var t in stale) t.MarkPaused(TargetPauseOrigin.IspChange, pausedBy, TargetPauseRecord.IspChangeReason, DateTime.UtcNow);
