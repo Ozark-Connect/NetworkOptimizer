@@ -238,8 +238,7 @@ public static partial class YamlConverter
         {
             // A group's heading survives its skipped fields and prints before its first written one.
             pending = heading ?? pending;
-            if (top && (key is "_id" or "id" or "site_id" || key == ConfigCollections.DeviceMetaField || def.IsReadOnly(o, key) && key is not "key")) continue;
-            if (top && def.HiddenInYaml?.Invoke(o, key) == true) continue;
+            if (top && !WritesTopField(def, o, key)) continue;
             if (ConfigDiffEngine.IsChurnField(key)) continue;
             // Never above the object's first field (the id: line of an ambiguous object does not count).
             if (pending != null && anyField) sb.Append(' ', indent).Append("# ").Append(pending).Append('\n');
@@ -260,6 +259,14 @@ public static partial class YamlConverter
         }
         if (first) { Prefix(); sb.Append("{}\n"); }
     }
+
+    /// <summary>The top-level fields an object's YAML writes, in no particular order.</summary>
+    public static IEnumerable<string> WrittenFields(ConfigCollectionDef def, JsonObject o) =>
+        o.Select(p => p.Key).Where(k => WritesTopField(def, o, k) && !ConfigDiffEngine.IsChurnField(k));
+
+    private static bool WritesTopField(ConfigCollectionDef def, JsonObject o, string key) =>
+        !(key is "_id" or "id" or "site_id" || key == ConfigCollections.DeviceMetaField || def.IsReadOnly(o, key) && key is not "key")
+        && def.HiddenInYaml?.Invoke(o, key) != true;
 
     /// <summary>
     /// An object's fields in YAML order, each with the heading of the group it starts (null inside a

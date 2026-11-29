@@ -12,6 +12,14 @@ public static class DriftCalculator
     /// <summary>Drifted objects as change records (fields: Baseline value to current value).</summary>
     public static List<ConfigChangeObject> Drift(ConfigState baseline, ConfigState current, PlanOptions options)
     {
+        var (objects, beforeNames, afterNames) = DriftObjects(baseline, current, options);
+        return objects.Select(o => ChangeControlSiteEngine.ToRecord(o, beforeNames, afterNames)).ToList();
+    }
+
+    /// <summary>Drifted objects as diffs, with the name contexts that show their references.</summary>
+    public static (List<ObjectDiff> Objects, ConfigIdentityContext BeforeNames, ConfigIdentityContext AfterNames) DriftObjects(
+        ConfigState baseline, ConfigState current, PlanOptions options)
+    {
         // Template: what the template defines, compared with the site's matching objects. Its references
         // (the networks its PPSKs name) match through Compare but are not the template's, so they never drift.
         if (!options.SameSite) baseline = AsAPlanWouldWrite(baseline, current, options);
@@ -28,7 +36,7 @@ public static class DriftCalculator
         // Baseline matches policies across sites by name, so its order is not compared.
         if (options.SameSite)
             objects.AddRange(diff.PolicyOrder.Select(order => ChangeControlSiteEngine.PolicyOrderObject(order, afterNames)));
-        return objects.Select(o => ChangeControlSiteEngine.ToRecord(o, beforeNames, afterNames)).ToList();
+        return (objects, beforeNames, afterNames);
     }
 
     /// <summary>

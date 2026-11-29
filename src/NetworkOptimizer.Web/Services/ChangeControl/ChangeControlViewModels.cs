@@ -46,6 +46,9 @@ public sealed class ChangeObjectView
 
     /// <summary>For a policy order change, the policies that moved; shown in place of the order lists.</summary>
     public List<OrderMove>? OrderMoves { get; init; }
+
+    /// <summary>A created or removed object's fields its YAML writes beyond the key-field rows (<see cref="KeyFields"/>).</summary>
+    public int MoreFields { get; set; }
 }
 
 /// <summary>An incident near a change.</summary>

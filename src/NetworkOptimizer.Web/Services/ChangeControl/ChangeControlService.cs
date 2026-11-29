@@ -545,7 +545,10 @@ public sealed partial class ChangeControlService : IChangeControlService
                     if (l.Change.ActorKind is ConfigChangeActorKind.LikelyUniFi or ConfigChangeActorKind.NoAdminRecorded && ChangeDescriber.IsUpgradeSummary(l.Change.Summary))
                         note = "During a Network app upgrade. No AUDIT event matches.";
                 }
-                objects.Add(new CompareObjectView { Object = ObjectView(record), WhenWho = whenWho, Note = note });
+                var view = ObjectView(record);
+                if (o.Action == ConfigChangeAction.Created) KeyFields.Apply(view, o, afterNames, to.State);
+                else if (o.Action == ConfigChangeAction.Deleted) KeyFields.Apply(view, o, beforeNames, from.State);
+                objects.Add(new CompareObjectView { Object = view, WhenWho = whenWho, Note = note });
             }
             foreach (var order in diff.PolicyOrder)
                 objects.Add(new CompareObjectView { Object = ObjectView(ChangeControlSiteEngine.ToRecord(ChangeControlSiteEngine.PolicyOrderObject(order, afterNames), beforeNames, afterNames)) });
@@ -1087,7 +1090,15 @@ public sealed partial class ChangeControlService : IChangeControlService
         if (baseline is not { } b) return new DriftView();
         var latest = await Repo.UseAsync((r, c) => r.GetLatestSnapshotAsync(c), cancellationToken);
         if (latest == null || await Engine.LoadSnapshotStateAsync(latest.Id, cancellationToken) is not { } current) return new DriftView { HasBaseline = true, BaselineLabel = b.Label };
-        var objects = DriftCalculator.Drift(b.State, current, b.Options);
+        var drift = DriftCalculator.DriftObjects(b.State, current, b.Options);
+        var views = new List<CompareObjectView>();
+        foreach (var o in drift.Objects)
+        {
+            var view = ObjectView(ChangeControlSiteEngine.ToRecord(o, drift.BeforeNames, drift.AfterNames));
+            if (o.Action == ConfigChangeAction.Created) KeyFields.Apply(view, o, drift.AfterNames, current);
+            else if (o.Action == ConfigChangeAction.Deleted) KeyFields.Apply(view, o, drift.BeforeNames, b.State);
+            views.Add(new CompareObjectView { Object = view });
+        }
         var settings = await Repo.UseAsync((r, c) => r.GetSettingsAsync(c), cancellationToken);
         return new DriftView
         {
@@ -1095,7 +1106,7 @@ public sealed partial class ChangeControlService : IChangeControlService
             BaselineLabel = b.Label,
             BaselineSnapshotId = b.SnapshotId,
             BaselineTemplateId = settings.BaselineTemplateId,
-            Objects = objects.Select(o => new CompareObjectView { Object = ObjectView(o) }).ToList(),
+            Objects = views,
         };
     }
 }
