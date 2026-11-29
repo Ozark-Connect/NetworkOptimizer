@@ -474,7 +474,7 @@ function renderStatsTable(container, showAll) {
         const temp = computeStats(pts.map(p => p.temp).filter(v => v != null));
         const meta = moduleMeta.find(mm => mm.id === m.id);
         return { id: m.id, label: m.label, color: meta?.color || '#9ca3af',
-            href: portLinks[m.id], hrefTip: 'Open this link on Monitoring - LAN Health',
+            href: portLinks[m.id], hrefTip: "View this port's link in LAN Health",
             visible: meta && visibility[meta.id] !== false,
             values: [rx?.latest, rx?.mean, rx?.min, rx?.max, tx?.latest, tx?.mean, tx?.min, tx?.max,
                      temp?.latest, temp?.mean, temp?.min, temp?.max] };

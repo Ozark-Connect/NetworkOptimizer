@@ -50,7 +50,7 @@
                             @if (PortLinks.TryGetValue(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthReportBuilder.SfpModuleKey(sfp.DeviceMac, sfp.PortName), out var linkId))
                             {
                                 <a class="sfp-port-cell sfp-port-link" href="@NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(linkId)"
-                                   data-tooltip="Open this link on Monitoring - LAN Health">
+                                   data-tooltip="View this port's link in LAN Health">
                                     <strong>@deviceName</strong>
                                     <span class="text-muted">@portLabel</span>
                                     <LinkOutIcon Size="13" />

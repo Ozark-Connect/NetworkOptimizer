@@ -169,7 +169,7 @@ else
                                     <td>@ErrorsCell(l)</td>
                                     <td>@if (l.ProbeLossPct is double p && ProbeHref(l, _report!.From + (_report.To - _report.From) / 2, _report.To - _report.From) is { } ph)
                                         {
-                                            <a href="@ph" @onclick:stopPropagation="true" data-tooltip="Open this probe on Monitoring - Network Performance">@($"{p:0.##}%")</a>
+                                            <a href="@ph" @onclick:stopPropagation="true" data-tooltip="View Latency Target stats">@($"{p:0.##}%")</a>
                                         }
                                         else
                                         {
@@ -977,7 +977,7 @@ else
                             {
                                 <tr><td>@if (c.Source == LinkSource.FabricProbe && ProbeHref(l, _report!.From + (_report.To - _report.From) / 2, _report.To - _report.From) is { } sh)
                                     {
-                                        <a href="@sh" data-tooltip="Open this probe on Monitoring - Network Performance">@SourceName(c.Source, link)</a>
+                                        <a href="@sh" data-tooltip="View Latency Target stats">@SourceName(c.Source, link)</a>
                                     }
                                     else
                                     {
@@ -1015,7 +1015,7 @@ else
                                     <tr class="@(i.IsExplained ? "lan-health-explained" : "")">
                                         <td>@if (i.SeenBy.Contains(LinkSource.FabricProbe) && _link is { } pl && ProbeHref(pl, i.At, TimeSpan.FromMinutes(15)) is { } th)
                                             {
-                                                <a href="@th" data-tooltip="Open the probe at this time on Monitoring - Network Performance">@TimeFormatHelper.FormatLocalDateTime(i.At, DisplayTime.Zone, DisplayTime.Format)</a>
+                                                <a href="@th" data-tooltip="View the Latency Target at this time">@TimeFormatHelper.FormatLocalDateTime(i.At, DisplayTime.Zone, DisplayTime.Format)</a>
                                             }
                                             else
                                             {
@@ -1146,7 +1146,7 @@ else
         var href = end.Monitored && end.ModuleKey != null
             ? $"/monitoring?tab=sfp&sfp={Uri.EscapeDataString(end.ModuleKey)}"
             : "/monitoring?tab=sfp&expand=optical";
-        var tip = end.Monitored ? "Open this module on Monitoring - SFP Stats" : "Click Monitor on Monitoring - SFP Stats to chart this module";
+        var tip = end.Monitored ? "Show this module's charts and stats" : "Mark this module as Monitored to chart it";
         @(parts.Count > 0 ? string.Join(" · ", parts) + " · " : "")<a class="lan-health-out-link" href="@href" data-tooltip="@tip">SFP Stats<LinkOutIcon Size="13" /></a>
     };
 
