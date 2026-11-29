@@ -176,7 +176,10 @@ public class UpstreamRediscoveryService : BackgroundService
 
         await RunWanContextDiscoveriesAsync(slug, db, shiftDue, ct);
 
-        if (settings.UpstreamDiscoveryNeedsReview) return; // already flagged - waiting for user
+        // A flagged review waits for the operator. Its candidates live only in the tracer's memory, so
+        // after a restart the banner would open a card with nothing to review: run again to rebuild it.
+        var rebuildReview = settings.UpstreamDiscoveryNeedsReview && ReviewIsLost(tracer.State.Step);
+        if (settings.UpstreamDiscoveryNeedsReview && !rebuildReview) return;
         if (!settings.LastUpstreamDiscoveryAt.HasValue) return; // never committed - nothing to re-discover
 
         // While a count is pending, run on the shorter recheck cadence so a genuine removal confirms
@@ -187,11 +190,13 @@ public class UpstreamRediscoveryService : BackgroundService
 
         var sinceLast = DateTime.UtcNow - settings.LastUpstreamDiscoveryAt.Value;
         var shiftEarly = shiftDue.Contains(PathMap.ShiftRediscovery.PrimaryKey);
-        if (sinceLast < threshold && !shiftEarly) return;
+        if (sinceLast < threshold && !shiftEarly && !rebuildReview) return;
 
         if (!await HealthGateAllowsAsync(slug, null, "the primary WAN", ct)) return;
 
-        if (sinceLast < threshold)
+        if (rebuildReview)
+            _logger.LogInformation("Running upstream re-discovery on site {Slug} to rebuild the pending review, which the app lost when it restarted", slug);
+        else if (sinceLast < threshold)
         {
             _logger.LogInformation("Running upstream re-discovery early on site {Slug}: a target's route shifted (last commit {Days:0.0} days ago)", slug, sinceLast.TotalDays);
             await PathMap.ShiftRediscovery.MarkRanAsync(db, PathMap.ShiftRediscovery.PrimaryKey, DateTime.UtcNow, ct);
@@ -212,6 +217,12 @@ public class UpstreamRediscoveryService : BackgroundService
 
         await CompletePrimaryRunAsync(db, tracer, settings, slug, ct);
     }
+
+    /// <summary>
+    /// Whether a flagged review's candidates are gone: the tracer holds no review and is not running
+    /// (a restart rehydrates it as Done, or it is Idle or Failed). A run in progress is left alone.
+    /// </summary>
+    internal static bool ReviewIsLost(TracerStep step) => step is TracerStep.Idle or TracerStep.Done or TracerStep.Failed;
 
     /// <summary>
     /// What a completed scheduled run of the primary WAN does: discard a degraded run, run the shared
@@ -243,6 +254,8 @@ public class UpstreamRediscoveryService : BackgroundService
         {
             _logger.LogInformation("Re-discovery on site {Slug} matched committed ASNs (no actionable change); rolling forward LastUpstreamDiscoveryAt", slug);
             settings.LastUpstreamDiscoveryAt = DateTime.UtcNow;
+            // A review flagged earlier and rebuilt here no longer holds: nothing is left to review.
+            settings.UpstreamDiscoveryNeedsReview = false;
             settings.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             // Don't auto-commit; just reset the tracer state since there's nothing to review.

@@ -378,6 +378,32 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         state.TransitAsns.Count(t => t.Enabled).Should().Be(2, "another WAN's enabled rows are not this metered WAN's to keep");
     }
 
+    [Theory]
+    [InlineData(TracerStep.Done, true)]       // rehydrated after a restart
+    [InlineData(TracerStep.Idle, true)]
+    [InlineData(TracerStep.Failed, true)]
+    [InlineData(TracerStep.ReviewingResults, false)]
+    [InlineData(TracerStep.TracingTransitAsns, false)]
+    public void A_flagged_review_is_rebuilt_only_when_nothing_holds_it(TracerStep step, bool lost) =>
+        UpstreamRediscoveryService.ReviewIsLost(step).Should().Be(lost);
+
+    [Fact]
+    public async Task A_rebuilt_review_that_finds_no_change_clears_the_flag()
+    {
+        var h = new Harness(this, vantage: false) { KeepReviewFlag = true };
+        await h.SeedTransitAsync(Sibling);
+        await h.SeedAccessAsync(Access);
+        await using (var db = _factory.CreateDbContext())
+        {
+            (await db.MonitoringSettings.FirstAsync()).UpstreamDiscoveryNeedsReview = true;
+            await db.SaveChangesAsync();
+        }
+
+        await h.RunAsync(0, OnPath(Sibling, 4));
+
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeFalse("the change the review was about is gone");
+    }
+
     [Fact]
     public async Task One_wans_count_moves_only_that_wans_cadence()
     {
@@ -499,6 +525,9 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         private readonly WanContext _context = new() { Id = 5, Name = "Backup", WanInterface = "wan3" };
 
         public UpstreamTracerService Tracer { get; }
+
+        /// <summary>Leaves a flagged review in place between runs, as when nobody has saved it yet.</summary>
+        public bool KeepReviewFlag { get; set; }
         public string Wan => _vantage ? "wan3" : "wan";
 
         public Harness(UpstreamAutomaticRunFlowTests t, bool vantage)
@@ -615,7 +644,7 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
             else
             {
                 var settings = await tick.MonitoringSettings.FirstAsync();
-                settings.UpstreamDiscoveryNeedsReview = false;   // the operator dealt with any earlier review
+                if (!KeepReviewFlag) settings.UpstreamDiscoveryNeedsReview = false;   // the operator dealt with any earlier review
                 await _scheduler.CompletePrimaryRunAsync(tick, Tracer, settings, "default", CancellationToken.None);
             }
         }
