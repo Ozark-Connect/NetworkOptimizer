@@ -147,6 +147,20 @@ public static class SystemSettingKeys
     // did ("kept"). The full key is this prefix + WanInterface; the value is a JSON map of address -> mark.
     public const string UpstreamUnansweredPausedPrefix = "upstream.unanswered_paused.";
 
+    // Per-WAN count of automatic runs each transit target was judged off the path in while its ASN
+    // stayed on it. The full key is this prefix + WanInterface; the value is a JSON map of
+    // address -> {"c":count,"t":utc}, or null.
+    public const string UpstreamDriftRunsPrefix = "upstream.drift_runs.";
+
+    // Per-WAN transit targets the drift counter paused ("paused"), or that an admin resumed after it
+    // did ("kept"). The full key is this prefix + WanInterface; the value is a JSON map of address -> mark.
+    public const string UpstreamDriftPausedPrefix = "upstream.drift_paused.";
+
+    // Per-WAN RTT each transit target last measured while on the path, the drift counter's reference
+    // when no same-router hop is on the trace. The full key is this prefix + WanInterface; the value
+    // is a JSON map of address -> ms, or null.
+    public const string UpstreamOnPathRttPrefix = "upstream.onpath_rtt.";
+
     // Map / Satellite settings
     public const string MapboxApiKey = "map.mapbox_token";
 

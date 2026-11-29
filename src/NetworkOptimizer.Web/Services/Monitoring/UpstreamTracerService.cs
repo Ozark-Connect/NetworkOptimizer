@@ -2062,6 +2062,34 @@ public class UpstreamTracerService
         _traceExecutor.PingAsync(new ProbeTarget(address, mode, Port: null, SourceInterface: _binding?.Source),
             count: count, perPingTimeout: TimeSpan.FromSeconds(2), ct: ct);
 
+    /// <summary>
+    /// Direct-ping minimum RTT of each address, bound as this run was, or null where it answered fewer
+    /// times than the reachability gate requires. For committed targets the run's trace did not reach.
+    /// </summary>
+    internal async Task<Dictionary<string, double?>> PingCommittedTargetsAsync(
+        IReadOnlyList<(string Address, ProbeMode Mode)> targets, CancellationToken ct)
+    {
+        var minSuccesses = RequiredReachabilitySuccesses(State.AccessTechnology);
+        var results = await Task.WhenAll(targets.Select(async t =>
+            (t.Address, Result: await ProbeReachabilityAsync(t.Address, t.Mode, ct))));
+        var byAddress = new Dictionary<string, double?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (address, result) in results)
+            byAddress[address] = result.Received >= minSuccesses ? result.RttMinMs ?? result.RttAvgMs : null;
+        return byAddress;
+    }
+
+    /// <summary>
+    /// Adds a monitoring target for one of this run's transit candidates, on the run's WAN and context
+    /// at its probe plan's cadence. Does not SaveChanges; the caller's does.
+    /// </summary>
+    internal async Task AddTransitTargetAsync(NetworkOptimizerDbContext db, TransitAsnCandidate candidate, CancellationToken ct)
+    {
+        var wanInterface = _binding?.WanInterface ?? State.WanInterface ?? "wan";
+        var plan = await ResolveProbePlanAsync(db, wanInterface, ct);
+        await UpsertTransitTargetAsync(db, candidate, wanInterface, _binding?.WanContextId, ct,
+            enabled: true, plan.PollIntervalSeconds, isUnboundRun: _binding == null);
+    }
+
     /// <summary>Pings per address when measuring the floors the customer-premises check compares.</summary>
     private const int FloorPingCount = 10;
 

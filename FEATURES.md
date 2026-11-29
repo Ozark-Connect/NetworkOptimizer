@@ -260,6 +260,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Sets the access technology, saves monitoring targets, and re-runs every 7 days
   - Waits for a quiet WAN (no outage, load, or loss above the access technology's idle level); a manual run on a busy WAN warns first, with **Run Anyway**
   - A target that stops answering is paused only after three automatic runs, and resumes when it answers
+  - A transit target that leaves your path while its network stays on it is paused after three automatic runs, and the same router's interface on your path takes its place; it resumes when it is back on the path
   - Detects hops that left the path and asks whether the ISP changed
   - Metered WANs get fewer targets and a slower cadence
   - Proposes ISP gateways (passthrough or router mode) and far-slower transit routers unchecked
