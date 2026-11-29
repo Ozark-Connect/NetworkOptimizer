@@ -1953,8 +1953,11 @@ public class UpstreamTracerService
         {
             var addr = c.HopAddress ?? c.PathProxyTarget;
             if (string.IsNullOrEmpty(addr)) continue;
+            // The row the commit writes: its target id, else the address with ICMP and UDP as one
+            // probe (ping has no UDP mode), as access hops match.
             if (existingByAddress.TryGetValue(addr, out var rows)
-                && rows.FirstOrDefault(t => c.RespondedTo == null || t.ProbeMode == c.RespondedTo) is { } existing)
+                && (rows.FirstOrDefault(t => t.TargetId == c.TargetId)
+                    ?? rows.FirstOrDefault(t => c.RespondedTo is not { } mode || SameAccessProbe(t.ProbeMode, mode))) is { } existing)
             {
                 c.Enabled = existing.Enabled;
                 c.PreservedFromExisting = true;
@@ -3421,7 +3424,7 @@ public class UpstreamTracerService
             var row = owned.FirstOrDefault(t => t.TargetId == transit.TargetId)
                 ?? owned.FirstOrDefault(t => t.TargetId == twinId)
                 ?? owned.FirstOrDefault(t => address != null && t.Address == address
-                    && (transit.RespondedTo == null || t.ProbeMode == transit.RespondedTo));
+                    && (transit.RespondedTo is not { } mode || SameAccessProbe(t.ProbeMode, mode)));
             transit.SavedEnabled = row?.Enabled;
         }
 
@@ -3726,8 +3729,8 @@ public class UpstreamTracerService
     /// <param name="pollIntervalSeconds">Cadence new rows are created at.</param>
     /// <param name="isUnboundRun">Whether this is the unbound (primary) run - see OwnsTargetRow.</param>
     /// <summary>
-    /// How an access hop is pinged. A UDP traceroute surfaces a hop, but ping has no UDP mode (every
-    /// prober falls back to an ICMP echo), so a hop found by UDP is an ICMP Target.
+    /// How an access or transit hop is pinged. A UDP traceroute surfaces a hop, but ping has no UDP
+    /// mode (every prober falls back to an ICMP echo), so a hop found by UDP is an ICMP Target.
     /// </summary>
     internal static ProbeMode AccessPingMode(ProbeMode respondedTo) =>
         respondedTo == ProbeMode.Udp ? ProbeMode.Icmp : respondedTo;
@@ -3861,7 +3864,7 @@ public class UpstreamTracerService
             ?? rows.FirstOrDefault(t => t.TargetId == twinId)
             // Same probe agreement as UpsertTargetAsync's address-only match. A trace that never
             // established what it answered on has nothing to disagree with, so it still adopts.
-            ?? rows.FirstOrDefault(t => (transit.RespondedTo == null || t.ProbeMode == transit.RespondedTo)
+            ?? rows.FirstOrDefault(t => (transit.RespondedTo is not { } mode || SameAccessProbe(t.ProbeMode, mode))
                 && OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
         var claimedByOtherWan = existing == null && rows.Count > 0;
         if (existing == null)
@@ -3871,7 +3874,7 @@ public class UpstreamTracerService
                 TargetId = claimedByOtherWan ? twinId : transit.TargetId,
                 Name = transit.Label ?? transit.AsnName,
                 Address = transit.HopAddress ?? transit.PathProxyTarget ?? "0.0.0.0",
-                ProbeMode = transit.RespondedTo ?? NetworkOptimizer.Core.Enums.ProbeMode.Icmp,
+                ProbeMode = AccessPingMode(transit.RespondedTo ?? ProbeMode.Icmp),
                 DiscoveredProbeMode = transit.RespondedTo,
                 TargetType = targetType,
                 AsnNumber = transit.AsnNumber,
@@ -3898,7 +3901,10 @@ public class UpstreamTracerService
             if (existing.AutoDiscovered) existing.TargetType = targetType;
             existing.Name = transit.Label ?? transit.AsnName;
             existing.Address = transit.HopAddress ?? transit.PathProxyTarget ?? existing.Address;
-            existing.ProbeMode = transit.RespondedTo ?? existing.ProbeMode;
+            // Never the trace mode that found the hop this run (it flipped rows between ICMP and UDP and
+            // broke the review's match); a TCP row was set that way on purpose and keeps it.
+            if (existing.ProbeMode != ProbeMode.Tcp && transit.RespondedTo is { } found)
+                existing.ProbeMode = AccessPingMode(found);
             if (!string.IsNullOrEmpty(transit.HopHostname)) existing.PtrHostname = transit.HopHostname;
             existing.DiscoveryMethod = transit.Method;
             existing.WanInterface = wanInterface;
