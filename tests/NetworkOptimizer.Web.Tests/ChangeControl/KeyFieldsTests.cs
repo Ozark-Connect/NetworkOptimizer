@@ -57,7 +57,7 @@ public class KeyFieldsTests
             ("Enabled", "Off"),
             ("Source", "Internal: 4 clients"),
             ("Destination", "Internal: Any"),
-            ("Protocol", "tcp"),
+            ("Protocol", "TCP"),
             ("Destination Port", "443"),
             ("Schedule", "Every Day"));
     }

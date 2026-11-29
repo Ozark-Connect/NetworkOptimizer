@@ -846,6 +846,15 @@ public class ChangeDetectionTests
         ChangeDescriber.DisplayValue(stored).Should().Be(shown);
 
     [Theory]
+    [InlineData("protocol", "icmp", "ICMP")]
+    [InlineData("protocol", "tcp_udp", "TCP/UDP")]
+    [InlineData("protocol", "all", "All")]
+    [InlineData("protocol_v6", "icmpv6", "ICMPv6")]
+    [InlineData("proto", "udp", "UDP")]
+    public void DisplayValue_ProtocolAsUniFiShowsIt(string field, string stored, string shown) =>
+        ChangeDescriber.DisplayValue(stored, field).Should().Be(shown);
+
+    [Theory]
     [InlineData("loft_ap")]
     [InlineData("auto")]
     [InlineData("desk")]

@@ -94,6 +94,7 @@ public static partial class ChangeDescriber
         ["slaac"] = "SLAAC", ["ra"] = "RA", ["pd"] = "PD", ["pppoe"] = "PPPoE", ["mss"] = "MSS", ["arp"] = "ARP",
         ["tftp"] = "TFTP", ["wins"] = "WINS", ["ptp"] = "PTP", ["dtim"] = "DTIM", ["bss"] = "BSS", ["uapsd"] = "U-APSD",
         ["sae"] = "SAE", ["psk"] = "PSK", ["wpa3"] = "WPA3", ["ssl"] = "SSL",
+        ["icmpv6"] = "ICMPv6", ["esp"] = "ESP", ["ah"] = "AH", ["sctp"] = "SCTP",
     };
 
     // Kept lowercase inside a title ("Lock Port to UniFi Device").
@@ -208,6 +209,9 @@ public static partial class ChangeDescriber
         if (string.IsNullOrEmpty(value)) return value;
         if (path != null && FieldValues.TryGetValue(path.Split('.')[^1], out var options) && options.TryGetValue(value, out var option))
             return option;
+        // A protocol as UniFi Network shows it: TCP, UDP, TCP/UDP, ICMP.
+        if (path != null && path.Split('.')[^1] is "protocol" or "protocol_v6" or "proto" && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            return value.Equals("tcp_udp", StringComparison.OrdinalIgnoreCase) ? "TCP/UDP" : Title(value.Replace('_', ' ').ToLowerInvariant());
         // Text a person typed (a port's name, a note) is shown exactly as written; only an empty one reads None.
         if (path != null && FreeText.Contains(path.Split('.')[^1]))
             return string.Equals(value, "none", StringComparison.Ordinal) ? "None" : value;
