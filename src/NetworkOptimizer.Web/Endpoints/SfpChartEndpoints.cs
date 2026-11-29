@@ -203,7 +203,7 @@ public static class SfpChartEndpoints
                 .Distinct()
                 .ToDictionary(DeviceHealthChartEndpoints.NormalizeMac, mac => (Key: mac, Name: nameMap.TryGetValue(mac, out var hn) ? hn : mac));
             var deviceEvents = await DeviceHealthChartEndpoints.BuildAnnotationsAsync(
-                influx, db, hostsByNormalized, queryFrom, queryTo, ct, HostEventTypesMarkedHere);
+                influx, db, hostsByNormalized, queryFrom, queryTo, ct, HostEventTypesMarkedHere, excludeLinkAlerts: true);
 
             return Results.Ok(new { modules = result, events, deviceEvents });
         });
@@ -419,8 +419,65 @@ public static class SfpChartEndpoints
             }));
         }
 
+        // Link alerts (LAN Health, rollout regressions) name one port pair, so they mark the module
+        // at either end of that link and no other module on the same device.
+        var linkAlerts = await db.AlertHistory.AsNoTracking()
+            .Where(a => a.ContextJson != null && a.ContextJson.Contains("\"link_id\"")
+                && a.TriggeredAt >= from && a.TriggeredAt <= to)
+            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.ContextJson, a.TriggeredAt })
+            .ToListAsync(ct);
+
+        foreach (var alert in linkAlerts)
+        {
+            if (LinkId(alert.ContextJson) is not { } linkId) continue;
+            foreach (var (key, module) in modulesById)
+            {
+                if (!LinkTouches(linkId, key, module.Port)) continue;
+                var triggeredAtUtc = DateTime.SpecifyKind(alert.TriggeredAt, DateTimeKind.Utc);
+                events.Add((triggeredAtUtc, new
+                {
+                    key,
+                    scope = ScopeAll,
+                    device = module.Device,
+                    port = module.Port,
+                    time = triggeredAtUtc.ToString("o"),
+                    kind = "alert",
+                    severity = ChartEventMarks.Severity(alert.Severity),
+                    title = alert.Title,
+                    detail = alert.Message,
+                }));
+            }
+        }
+
         // The mark layer folds by proximity, which assumes time order.
         return events.OrderBy(e => e.At).Select(e => e.Payload).ToList();
+    }
+
+    /// <summary>The <c>link_id</c> a link alert carries in its context, or null.</summary>
+    internal static string? LinkId(string? contextJson)
+    {
+        if (string.IsNullOrEmpty(contextJson)) return null;
+        try
+        {
+            var context = JsonSerializer.Deserialize<Dictionary<string, string>>(contextJson);
+            return context != null && context.TryGetValue("link_id", out var id) && !string.IsNullOrEmpty(id) ? id : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether a link id (<c>upMac|upPort-downMac|downPort</c>) has the module's port at either end.
+    /// Matched on whole ends, so port 1 never matches a link on port 10.
+    /// </summary>
+    internal static bool LinkTouches(string linkId, string moduleKey, string port)
+    {
+        var mac = moduleKey[..^(port.Length + 1)];
+        var end = $"{mac}|{port}";
+        return linkId.StartsWith(end + "-", StringComparison.OrdinalIgnoreCase)
+            || linkId.EndsWith("-" + end, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
