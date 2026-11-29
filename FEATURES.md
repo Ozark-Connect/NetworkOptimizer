@@ -285,7 +285,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ### SFP Stats
 
 - Every SFP module: RX/TX power, temperature, voltage, and bias current
-- Mark a module as PON, Active Ethernet, or regular SFP; monitor or unmonitor it
+- Mark a module as PON, Active Ethernet, or regular SFP; monitor or unmonitor it (SFP alerts come only from monitored modules)
 - **SFP Diagnostics** charts, including PON errors, host link errors, and GEM frames
 - **Connection Check** for every monitored ONT, from the fiber up: Light, Transmit, Registered, Management, Service, Line Errors, Host Link, and Traffic, each read from the best data the device reports
 - PON views (**All**, **Optical**, **Link**, **Traffic**, **Provider**) for odi-oss sticks, and for a Network Optimizer Custom PON endpoint that serves the fields: **Path Loss** against the ODN class the OLT announces, **Laser Bias Current**, **Link Downtime**, **ONT CPU Load**, **PON Downstream Load** for the whole PON and this ONT, **PON Load by Hour**, **Upstream Grants**, and **Provider Activity**
@@ -363,6 +363,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Detects your own device, or pick any client from the client selector
 - Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
 - **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis
+  - A **No reply** from a phone or tablet says why: an iPhone or iPad answers only while unlocked
 - The client's UniFi Network icon (custom icons included) beside its name
 - Live signal gauge, AP TX and RX rates, and live download and upload
 - Wired clients: switch port, link speed, live throughput, and port errors and drops (SNMP)
@@ -424,7 +425,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Internet (outages, loss, latency, bufferbloat on the primary WAN), device availability, Wi-Fi satisfaction, and LAN errors and loss
   - Separates ISP impairment from local causes (gateway reboot, gateway offline, gateway CPU, LAN loss at the same time)
   - Loss is scored in 5-minute windows, so a short burst costs its share of the hour, and loss while the WAN is busy is judged against the access technology's loaded-loss band
-  - Names the top issue in words, with the points it cost and a trend arrow
+  - Latency costs points only past an allowance over the WAN's normal, sized to its access technology
+  - Names the top issue in words, with the points it cost and a trend arrow; when the current hour falls well below the day, names what is costing points now
   - Backfills 90 days from history at first start
 - **Changes** - multi-site timeline of every config change, firmware step, and Network app upgrade, with who made it
   - Source: the admin from UniFi's audit log, Network Optimizer's own writes, or "No admin recorded"
@@ -711,6 +713,7 @@ Requires UniFi OS 6.0 or later on the gateway.
 ### Trusted Sources
 
 - Every site's WAN IPv4 and IPv6 addresses and public IPv6 prefixes, tracked automatically as they change
+  - A replaced address stays trusted for a week; one a WAN held only briefly (while reconnecting) goes as soon as it does
 - Never blocked anywhere, by any site, on any target
 - Published to UniFi Network as Network Lists, kept current through WAN address changes
   - A port forward or firewall policy that admits only your own sites, with no static IPs and no DDNS
