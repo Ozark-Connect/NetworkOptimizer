@@ -129,6 +129,8 @@ public class AccessHopCandidate
     public bool CustomerPremises { get; set; }
     /// <summary>Matched a saved target during reconcile and took its checkbox; the metered budget leaves it as it is.</summary>
     public bool PreservedFromExisting { get; set; }
+    /// <summary>The WAN of the saved row it matched (reconcile matches across WANs), or null.</summary>
+    public string? PreservedRowWan { get; set; }
 }
 
 /// <summary>
@@ -182,6 +184,9 @@ public class TransitAsnCandidate
     /// stored choices.
     /// </summary>
     public bool PreservedFromExisting { get; set; }
+
+    /// <summary>The WAN of the saved row it matched (reconcile matches across WANs), or null.</summary>
+    public string? PreservedRowWan { get; set; }
 
     /// <summary>
     /// A new transit router whose ping is far above the other transit routers' (see

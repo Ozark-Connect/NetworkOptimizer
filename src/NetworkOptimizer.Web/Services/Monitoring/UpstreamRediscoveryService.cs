@@ -408,11 +408,13 @@ public class UpstreamRediscoveryService : BackgroundService
 
     /// <summary>
     /// The counters every accepted automatic run feeds, primary and vantage alike, in one place so
-    /// the two paths cannot drift apart: unanswered, customer premises, then off the path (drift).
+    /// the two paths cannot drift apart: a network back on the path, unanswered, customer premises,
+    /// then off the path (drift).
     /// </summary>
     private async Task ApplyAutomaticRunCountersAsync(NetworkOptimizerDbContext db, UpstreamTracerService tracer,
         string wanInterface, bool isUnboundRun, string slug, string label, CancellationToken ct)
     {
+        await ApplyNetworkBackOnPathAsync(db, tracer.State, wanInterface, isUnboundRun, slug, label, ct);
         await ApplyUnansweredTargetsAsync(db, tracer.State, wanInterface, isUnboundRun, slug, label, ct);
         await ApplyCustomerPremisesAsync(db, tracer.State, wanInterface, isUnboundRun, slug, label, ct);
         await ApplyTransitDriftAsync(db, tracer, wanInterface, isUnboundRun, slug, label, ct);
@@ -959,6 +961,55 @@ public class UpstreamRediscoveryService : BackgroundService
             _logger.LogInformation("Resumed upstream target {Name} ({Address}) for {Label} on site {Slug}: judged the ISP's again",
                 row.Name, row.Address, label, slug);
             AuditTargetChange(row, slug, enabled: true, "judged the ISP's again");
+        }
+    }
+
+    /// <summary>
+    /// Resumes the targets an automatic commit paused because their network left the path
+    /// (<see cref="TargetPauseOrigin.NetworkLeftPath"/>) once this run proposes them again: on the
+    /// path, answering, and not marked off it. Any other pause is left alone. Does not SaveChanges.
+    /// </summary>
+    internal static async Task<List<MonitoringTarget>> RecordNetworkBackOnPathAsync(NetworkOptimizerDbContext db,
+        UpstreamTracerState state, string wanInterface, bool isUnboundRun, CancellationToken ct)
+    {
+        var proposed = state.TransitAsns
+            .Where(t => !t.Unreachable && !t.OffPath && !string.IsNullOrEmpty(t.HopAddress ?? t.PathProxyTarget))
+            .Select(t => t.HopAddress ?? t.PathProxyTarget!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rows = (await db.MonitoringTargets
+                .Where(t => t.TargetType == MonitoringTargetType.Transit && !t.Enabled
+                    && t.PauseOrigin == TargetPauseOrigin.NetworkLeftPath)
+                .ToListAsync(ct))
+            .Where(t => UpstreamTracerService.OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)
+                && proposed.Contains(t.Address))
+            .ToList();
+        foreach (var row in rows)
+        {
+            row.MarkResumed(byUser: false);
+            // The candidate copied the paused row's checkbox; left unchecked, a commit would pause it again.
+            CheckCandidates(state, row.Address);
+        }
+        return rows;
+    }
+
+    private async Task ApplyNetworkBackOnPathAsync(NetworkOptimizerDbContext db, UpstreamTracerState state,
+        string wanInterface, bool isUnboundRun, string slug, string label, CancellationToken ct)
+    {
+        try
+        {
+            var resumed = await RecordNetworkBackOnPathAsync(db, state, wanInterface, isUnboundRun, ct);
+            if (resumed.Count == 0) return;
+            await db.SaveChangesAsync(ct);
+            foreach (var row in resumed)
+            {
+                _logger.LogInformation("Resumed upstream target {Name} ({Address}) for {Label} on site {Slug}: its network is back on the path",
+                    row.Name, row.Address, label, slug);
+                AuditTargetChange(row, slug, enabled: true, "its network is back on the path");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not check paused targets whose network left the path for {Label} on site {Slug}", label, slug);
         }
     }
 

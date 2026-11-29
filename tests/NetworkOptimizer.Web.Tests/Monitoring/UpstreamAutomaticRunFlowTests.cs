@@ -225,6 +225,12 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
             row.PauseOrigin.Should().Be(TargetPauseOrigin.NetworkLeftPath);
             (await h.RowAsync(manual)).Enabled.Should().BeTrue("an automatic commit never pauses a hand-added target");
             _audit.Paused().Should().ContainSingle(e => e.TargetName == row.Name);
+
+            await h.RunAsync(18, OnPath(Sibling, 4), OnPath(Gone, 6, LeavingAsn));
+            var back = await h.RowAsync(gone);
+            back.Enabled.Should().BeTrue("the network is back and the run proposes the target again");
+            back.PauseOrigin.Should().BeNull();
+            _audit.Resumed().Should().ContainSingle(e => e.TargetName == row.Name);
         }
         else
         {
@@ -354,6 +360,25 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
     }
 
     [Fact]
+    public void The_metered_budget_decides_for_candidates_copied_from_another_wans_row()
+    {
+        TransitAsnCandidate FromPrimary(string address)
+        {
+            var c = Saved(OnPath(address, 5), enabled: true);
+            c.PreservedRowWan = "wan";
+            return c;
+        }
+        var state = new UpstreamTracerState
+        {
+            TransitAsns = { FromPrimary("198.51.100.61"), FromPrimary("198.51.100.62"), FromPrimary("198.51.100.63"), FromPrimary("198.51.100.64") },
+        };
+
+        UpstreamTracerService.ApplyAutoEnableBudget(state, 2, "wan3", isUnboundRun: false);
+
+        state.TransitAsns.Count(t => t.Enabled).Should().Be(2, "another WAN's enabled rows are not this metered WAN's to keep");
+    }
+
+    [Fact]
     public async Task One_wans_count_moves_only_that_wans_cadence()
     {
         await using var db = _factory.CreateDbContext();
@@ -369,6 +394,51 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
             .Should().BeFalse("a vantage WAN's count is not the primary's");
         (await UpstreamRediscoveryService.LoadRecheckPendingWansAsync(db, CancellationToken.None))
             .Should().Contain("wan3", "the vantage WAN rechecks its own absent ASN on the short cadence");
+    }
+
+    /// <summary>
+    /// A real week of runs on one WAN (times and verdicts from a test site's log, addresses replaced):
+    /// two exchange-port hops whose ping check flipped between runs. 'X' is a run that marked the hop
+    /// off path. The first is off in three runs 6 h apart once, so it pauses then resumes when back;
+    /// the second never strings three together.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_real_week_of_flipping_verdicts_pauses_only_the_sustained_one(bool vantage)
+    {
+        (string At, char A, char B)[] runs =
+        [
+            ("11-23 01:49", '.', '.'), ("11-23 08:10", '.', '.'), ("11-23 14:30", '.', '.'), ("11-23 20:33", '.', '.'),
+            ("11-24 03:29", '.', '.'), ("11-24 09:33", '.', '.'), ("11-24 15:36", '.', '.'), ("11-24 21:41", 'X', '.'),
+            ("11-25 03:54", '.', '.'), ("11-25 10:42", 'X', '.'), ("11-25 10:51", 'X', 'X'), ("11-25 11:21", 'X', 'X'),
+            ("11-25 11:42", 'X', 'X'), ("11-25 11:54", 'X', '.'), ("11-25 17:59", '.', '.'), ("11-26 00:14", '.', 'X'),
+            ("11-26 06:19", 'X', '.'), ("11-26 12:26", 'X', '.'), ("11-26 18:53", 'X', '.'), ("11-27 00:54", 'X', '.'),
+            ("11-27 06:54", 'X', 'X'), ("11-27 12:55", '.', '.'), ("11-27 18:59", '.', '.'), ("11-28 01:00", '.', '.'),
+            ("11-28 07:01", '.', '.'), ("11-28 13:50", '.', '.'), ("11-28 20:01", '.', '.'),
+        ];
+        const string a = "203.0.113.24", b = "203.0.113.34";
+        var h = new Harness(this, vantage);
+        var rowA = await h.SeedTransitAsync(a, ptr: "eqix.example.net");
+        var rowB = await h.SeedTransitAsync(b, ptr: "peer1.example.net");
+        var start = DateTime.ParseExact(runs[0].At, "MM-dd HH:mm", null);
+
+        var pausedAt = new List<string>();
+        foreach (var (at, va, vb) in runs)
+        {
+            var hours = (DateTime.ParseExact(at, "MM-dd HH:mm", null) - start).TotalHours;
+            await h.RunAsync(hours,
+                va == 'X' ? OffPathOnTrace(a, 26) : OnPath(a, 22),
+                vb == 'X' ? OffPathOnTrace(b, 25) : OnPath(b, 22));
+            if (!(await h.RowAsync(rowA)).Enabled) pausedAt.Add(at);
+            (await h.RowAsync(rowB)).Enabled.Should().BeTrue($"the second hop is never off in three runs 6 h apart ({at})");
+        }
+
+        pausedAt.Should().Equal(["11-26 18:53", "11-27 00:54", "11-27 06:54"],
+            "paused on the third run 6 h apart, and resumed at the next run that found it on the path");
+        _audit.Paused().Should().ContainSingle(e => e.TargetName == rowA.Name);
+        _audit.Resumed().Should().ContainSingle(e => e.TargetName == rowA.Name);
+        (await h.RowAsync(rowA)).PauseOrigin.Should().BeNull();
     }
 
     // ---- candidates, as the trace and verdict steps leave them ----

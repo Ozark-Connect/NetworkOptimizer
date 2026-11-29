@@ -180,8 +180,10 @@ public class MonitoringTargetService : IMonitoringTargetService
             row.HiddenAt = hidden ? DateTime.UtcNow : null;
             // Probing follows the listing, in both directions: removing a target stopped it, so
             // putting it back starts it again rather than leaving a restored row silently paused.
-            // A retired one stays dark regardless - the probe paths gate on RetiredAt.
-            row.Enabled = !hidden;
+            // A retired one stays dark regardless - the probe paths gate on RetiredAt. Recorded as the
+            // user's, so no counter resumes a removed row or reads a stale origin off a restored one.
+            if (hidden) row.MarkPaused(TargetPauseOrigin.User, CallerName(_caller), null, DateTime.UtcNow);
+            else row.MarkResumed(byUser: true);
             return new { field = "HiddenAt", hidden };
         });
 

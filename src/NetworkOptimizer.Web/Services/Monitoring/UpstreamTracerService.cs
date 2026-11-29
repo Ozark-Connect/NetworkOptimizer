@@ -632,7 +632,8 @@ public class UpstreamTracerService
                 await using var planDb = await CreateDbAsync(ct);
                 var reviewPlan = await ResolveProbePlanAsync(
                     planDb, _binding?.WanInterface ?? State.WanInterface ?? "wan", ct);
-                ApplyAutoEnableBudget(State, reviewPlan.MaxAutoEnabled);
+                ApplyAutoEnableBudget(State, reviewPlan.MaxAutoEnabled,
+                    _binding?.WanInterface ?? State.WanInterface ?? "wan", _binding == null);
                 if (reviewPlan.Rung > 0)
                     _logger.LogInformation(
                         "Metered WAN {Wan} (rung {Rung}): {Max} target(s) pre-selected at {Interval}s",
@@ -1955,6 +1956,7 @@ public class UpstreamTracerService
             {
                 c.Enabled = existing.Enabled;
                 c.PreservedFromExisting = true;
+                c.PreservedRowWan = existing.WanInterface;
                 if (!string.IsNullOrEmpty(existing.Name))
                     c.Label = existing.Name;
             }
@@ -1991,6 +1993,7 @@ public class UpstreamTracerService
         if (existing == null) return null;
         hop.Enabled = existing.Enabled;
         hop.PreservedFromExisting = true;
+        hop.PreservedRowWan = existing.WanInterface;
         if (!string.IsNullOrEmpty(existing.Name))
             hop.Label = existing.Name;
         return existing;
@@ -3034,9 +3037,15 @@ public class UpstreamTracerService
     /// to answer for. Nothing is removed and nothing is disabled that the operator ticked - this
     /// only decides what arrives ticked, and the review is still theirs to change.
     /// </summary>
-    internal static void ApplyAutoEnableBudget(UpstreamTracerState state, int? budget)
+    internal static void ApplyAutoEnableBudget(UpstreamTracerState state, int? budget,
+        string wanInterface = "wan", bool isUnboundRun = true)
     {
         if (budget is not int max) return;
+
+        // A saved row keeps its checkbox, and this WAN's enabled rows spend the budget. A candidate
+        // that only copied an enabled row on another WAN competes like a new one: it is not this WAN's yet.
+        bool Kept(bool preserved, bool enabled, string? rowWan) =>
+            preserved && (!enabled || OwnsTargetRow(rowWan, wanInterface, isUnboundRun));
 
         // Three buckets, taken one at a time in rotation. Access hops used to be taken first and
         // in full, which on a first mile that answers with a dozen ECMP addresses spent nearly the
@@ -3051,22 +3060,21 @@ public class UpstreamTracerService
         // budget hands the operator a target that is known not to answer - and spends one of the
         // few slots a metered WAN gets doing it. Only reachable candidates are considered, and
         // the rejected ones keep the Enabled=false the gate gave them.
-        // Saved targets keep their checkbox: flipping them here re-enabled rows the user paused and
-        // paused rows they had on. The enabled ones still spend the budget.
+        // Flipping saved targets here re-enabled rows the user paused and paused rows they had on.
         var buckets = new List<Action<bool>>[]
         {
-            state.AccessHops.Where(h => !h.Unreachable && !h.PreservedFromExisting).OrderBy(h => h.HopNumber)
+            state.AccessHops.Where(h => !h.Unreachable && !Kept(h.PreservedFromExisting, h.Enabled, h.PreservedRowWan)).OrderBy(h => h.HopNumber)
                 .Select(h => (Action<bool>)(on => h.Enabled = on)).ToList(),
-            state.TransitAsns.Where(t => t.Method != DiscoveryMethod.PathProxy && !t.Unreachable && !t.PreservedFromExisting)
+            state.TransitAsns.Where(t => t.Method != DiscoveryMethod.PathProxy && !t.Unreachable && !Kept(t.PreservedFromExisting, t.Enabled, t.PreservedRowWan))
                 .Select(t => (Action<bool>)(on => t.Enabled = on)).ToList(),
-            state.TransitAsns.Where(t => t.Method == DiscoveryMethod.PathProxy && !t.Unreachable && !t.PreservedFromExisting)
+            state.TransitAsns.Where(t => t.Method == DiscoveryMethod.PathProxy && !t.Unreachable && !Kept(t.PreservedFromExisting, t.Enabled, t.PreservedRowWan))
                 .Select(t => (Action<bool>)(on => t.Enabled = on)).ToList(),
         };
 
         var cursors = new int[buckets.Length];
         var remaining = max
-            - state.AccessHops.Count(h => h.PreservedFromExisting && h.Enabled)
-            - state.TransitAsns.Count(t => t.PreservedFromExisting && t.Enabled);
+            - state.AccessHops.Count(h => h.Enabled && Kept(h.PreservedFromExisting, h.Enabled, h.PreservedRowWan))
+            - state.TransitAsns.Count(t => t.Enabled && Kept(t.PreservedFromExisting, t.Enabled, t.PreservedRowWan));
         bool tookAny;
         do
         {
@@ -4489,7 +4497,8 @@ public class UpstreamTracerService
             await using var db = await CreateDbAsync(ct);
             var plan = await ResolveProbePlanAsync(
                 db, _binding?.WanInterface ?? State.WanInterface ?? "wan", ct);
-            ApplyAutoEnableBudget(State, plan.MaxAutoEnabled);
+            ApplyAutoEnableBudget(State, plan.MaxAutoEnabled,
+                _binding?.WanInterface ?? State.WanInterface ?? "wan", _binding == null);
         }
         catch (Exception ex)
         {
