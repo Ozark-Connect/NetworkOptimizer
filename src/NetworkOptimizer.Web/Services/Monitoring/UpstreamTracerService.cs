@@ -572,6 +572,16 @@ public class UpstreamTracerService
         }
     }
 
+    /// <summary>
+    /// Takes a finished run's candidate state as this tracer's, ready for review or commit. A run sets
+    /// its own state; the scheduler flow tests drive the steps after the traces through this.
+    /// </summary>
+    internal void AdoptCompletedRun(UpstreamTracerState state)
+    {
+        state.Step = TracerStep.ReviewingResults;
+        State = state;
+    }
+
     /// <summary>Resets state back to Idle. Used by the re-discovery scheduler when a sweep matched committed targets.</summary>
     public void ResetToIdle()
     {
@@ -1902,35 +1912,12 @@ public class UpstreamTracerService
         // review has to reconcile against the one the commit will actually match - a row checking
         // this host another way is a different target, so pre-checking and renaming the candidate
         // after it would describe a merge that never happens.
-        var existingByAddress = allExisting
-            .Where(t => !string.IsNullOrEmpty(t.Address))
-            .GroupBy(t => t.Address, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-        foreach (var c in candidates)
-        {
-            var addr = c.HopAddress ?? c.PathProxyTarget;
-            if (string.IsNullOrEmpty(addr)) continue;
-            if (existingByAddress.TryGetValue(addr, out var rows)
-                && rows.FirstOrDefault(t => c.RespondedTo == null || t.ProbeMode == c.RespondedTo) is { } existing)
-            {
-                c.Enabled = existing.Enabled;
-                c.PreservedFromExisting = true;
-                if (!string.IsNullOrEmpty(existing.Name))
-                    c.Label = existing.Name;
-            }
-        }
+        var existingByAddress = GroupSavedByAddress(allExisting);
+        ReconcileTransitCandidates(candidates, existingByAddress);
         AssignFallbackNumbers(numbered, allExisting);
         foreach (var hop in State.AccessHops)
         {
-            var existing = existingByAddress.TryGetValue(hop.Address, out var rows)
-                ? ReviewRowForAccessHop(rows, hop)
-                : null;
-            if (existing != null)
-            {
-                hop.Enabled = existing.Enabled;
-                if (!string.IsNullOrEmpty(existing.Name))
-                    hop.Label = existing.Name;
-            }
+            var existing = ReconcileAccessHop(hop, existingByAddress);
             _logger.LogDebug("Review access hop {Address} (found by {Mode}): {Match}",
                 hop.Address, hop.RespondedTo,
                 existing == null ? "no saved row, proposed checked"
@@ -1944,6 +1931,69 @@ public class UpstreamTracerService
         State.CurrentActivity = candidates.Count > 0
             ? $"Discovered {transitCount} transit ASN(s) and {proxyCount} path-end target(s)."
             : "No transit ASNs or path-end targets identified.";
+    }
+
+    /// <summary>Saved targets by address, every row kept: one address can be probed several ways.</summary>
+    internal static Dictionary<string, List<MonitoringTarget>> GroupSavedByAddress(IEnumerable<MonitoringTarget> saved) =>
+        saved.Where(t => !string.IsNullOrEmpty(t.Address))
+            .GroupBy(t => t.Address, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Gives each candidate with a saved row (matched by address and probe mode) that row's checkbox
+    /// and name, and marks it preserved so later selection steps leave it alone.
+    /// </summary>
+    internal static void ReconcileTransitCandidates(IEnumerable<TransitAsnCandidate> candidates,
+        IReadOnlyDictionary<string, List<MonitoringTarget>> existingByAddress)
+    {
+        foreach (var c in candidates)
+        {
+            var addr = c.HopAddress ?? c.PathProxyTarget;
+            if (string.IsNullOrEmpty(addr)) continue;
+            if (existingByAddress.TryGetValue(addr, out var rows)
+                && rows.FirstOrDefault(t => c.RespondedTo == null || t.ProbeMode == c.RespondedTo) is { } existing)
+            {
+                c.Enabled = existing.Enabled;
+                c.PreservedFromExisting = true;
+                if (!string.IsNullOrEmpty(existing.Name))
+                    c.Label = existing.Name;
+            }
+        }
+    }
+
+    /// <summary>Reconciles candidates added after the main reconcile (transit witness, curated access fallback).</summary>
+    internal async Task ReconcileInjectedAsync(List<TransitAsnCandidate> transits, List<AccessHopCandidate> accessHops,
+        CancellationToken ct)
+    {
+        if (transits.Count == 0 && accessHops.Count == 0) return;
+        await using var db = await CreateDbAsync(ct);
+        var addresses = transits.Select(t => t.HopAddress ?? t.PathProxyTarget).Concat(accessHops.Select(h => h.Address))
+            .Where(a => !string.IsNullOrEmpty(a)).ToList();
+        var saved = GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking()
+            .Where(t => addresses.Contains(t.Address)).ToListAsync(ct));
+        ReconcileTransitCandidates(transits, saved);
+        foreach (var hop in accessHops)
+        {
+            var row = ReconcileAccessHop(hop, saved);
+            if (row != null)
+                _logger.LogDebug("Injected {Address} matches saved row {TargetId} ({State})",
+                    hop.Address, row.TargetId, row.Enabled ? "on" : "off");
+        }
+        foreach (var t in transits.Where(t => t.PreservedFromExisting))
+            _logger.LogDebug("Injected {Address} matches a saved row ({State})", t.HopAddress, t.Enabled ? "on" : "off");
+    }
+
+    /// <summary>The access-hop counterpart of <see cref="ReconcileTransitCandidates"/>; returns the matched row.</summary>
+    internal static MonitoringTarget? ReconcileAccessHop(AccessHopCandidate hop,
+        IReadOnlyDictionary<string, List<MonitoringTarget>> existingByAddress)
+    {
+        var existing = existingByAddress.TryGetValue(hop.Address, out var rows) ? ReviewRowForAccessHop(rows, hop) : null;
+        if (existing == null) return null;
+        hop.Enabled = existing.Enabled;
+        hop.PreservedFromExisting = true;
+        if (!string.IsNullOrEmpty(existing.Name))
+            hop.Label = existing.Name;
+        return existing;
     }
 
     /// <summary>RTT clumps monitored per transit ASN (near ingress + far egress).</summary>
@@ -2232,11 +2282,18 @@ public class UpstreamTracerService
         // anycast witness (4.2.2.2) as a transit target - alongside any real routers, not only as a
         // fallback - so ISP Health always has a stable Lumen transit anchor even when the real hops
         // vary POP-to-POP across runs or start deprioritizing ICMP.
+        var transitBefore = State.TransitAsns.Count;
         await InjectTransitWitnessesAsync(minSuccesses, ct);
 
         // If the access ASN is one we have curated endpoints for and none of its first-mile
         // hops cleared the gate, adopt the lowest-RTT reachable curated endpoint as the access target.
+        var accessBefore = State.AccessHops.Count;
         await InjectAccessIspFallbackAsync(minSuccesses, ct);
+
+        // Injected after the reconcile, so they take their saved row's checkbox here: without it a
+        // witness or fallback the user paused came back checked and the commit turned it back on.
+        await ReconcileInjectedAsync(State.TransitAsns.Skip(transitBefore).ToList(),
+            State.AccessHops.Skip(accessBefore).ToList(), ct);
 
         State.CurrentActivity = (unreachable, offPath) switch
         {
@@ -2458,6 +2515,9 @@ public class UpstreamTracerService
     // (nearest edge), hence the "transit witness" label; it hits a more distant POP than the closest
     // real hop, which is why the real hops are kept, never replaced. Extend this table to add
     // witnesses for other transit ASNs (e.g. AS7018 AT&T).
+    /// <summary>TargetId prefix of a curated transit witness row; it is stored as a DirectRouter target.</summary>
+    internal const string TransitWitnessIdPrefix = "transit-witness-";
+
     private static readonly (int Asn, string Address, string Name, string Label)[] TransitWitnesses =
     {
         (3356, "4.2.2.2", "Level 3", "Level 3 DNS (transit witness)")
@@ -2653,7 +2713,7 @@ public class UpstreamTracerService
                 AsnName = name,
                 Label = label,
                 Method = DiscoveryMethod.DirectRouter,
-                TargetId = $"transit-witness-as{asn}-{NormalizeMacForId(address)}",
+                TargetId = $"{TransitWitnessIdPrefix}as{asn}-{NormalizeMacForId(address)}",
                 HopAddress = address,
                 RespondedTo = ProbeMode.Icmp,
                 VerifiedRttMs = result.RttAvgMs,
@@ -2991,18 +3051,22 @@ public class UpstreamTracerService
         // budget hands the operator a target that is known not to answer - and spends one of the
         // few slots a metered WAN gets doing it. Only reachable candidates are considered, and
         // the rejected ones keep the Enabled=false the gate gave them.
+        // Saved targets keep their checkbox: flipping them here re-enabled rows the user paused and
+        // paused rows they had on. The enabled ones still spend the budget.
         var buckets = new List<Action<bool>>[]
         {
-            state.AccessHops.Where(h => !h.Unreachable).OrderBy(h => h.HopNumber)
+            state.AccessHops.Where(h => !h.Unreachable && !h.PreservedFromExisting).OrderBy(h => h.HopNumber)
                 .Select(h => (Action<bool>)(on => h.Enabled = on)).ToList(),
-            state.TransitAsns.Where(t => t.Method != DiscoveryMethod.PathProxy && !t.Unreachable)
+            state.TransitAsns.Where(t => t.Method != DiscoveryMethod.PathProxy && !t.Unreachable && !t.PreservedFromExisting)
                 .Select(t => (Action<bool>)(on => t.Enabled = on)).ToList(),
-            state.TransitAsns.Where(t => t.Method == DiscoveryMethod.PathProxy && !t.Unreachable)
+            state.TransitAsns.Where(t => t.Method == DiscoveryMethod.PathProxy && !t.Unreachable && !t.PreservedFromExisting)
                 .Select(t => (Action<bool>)(on => t.Enabled = on)).ToList(),
         };
 
         var cursors = new int[buckets.Length];
-        var remaining = max;
+        var remaining = max
+            - state.AccessHops.Count(h => h.PreservedFromExisting && h.Enabled)
+            - state.TransitAsns.Count(t => t.PreservedFromExisting && t.Enabled);
         bool tookAny;
         do
         {
@@ -3030,11 +3094,16 @@ public class UpstreamTracerService
     /// <summary>
     /// Commits the reviewed candidates as monitoring targets for this run's WAN.
     /// <paramref name="automatic"/> is true for a commit the app makes with no review: it never pauses
-    /// an existing row on one run's reachability alone.
+    /// an existing row on one run's verdict, never re-enables a paused one, and never pauses a
+    /// hand-added target. Returns the targets it added, paused, and resumed, for the caller's audit.
     /// </summary>
-    public async Task CommitResultsAsync(bool automatic, CancellationToken ct = default)
+    /// <param name="automatic">True for the scheduler's commit; false for an operator's.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <param name="actorName">The operator a non-automatic commit's pauses are recorded against.</param>
+    public async Task<UpstreamCommitChanges> CommitResultsAsync(bool automatic, CancellationToken ct = default, string? actorName = null)
     {
-        if (State.Step != TracerStep.ReviewingResults) return;
+        if (State.Step != TracerStep.ReviewingResults) return new UpstreamCommitChanges();
+        var pausedBy = automatic ? TargetPauseRecord.SystemActor : actorName ?? "a user";
 
         await using var db = await CreateDbAsync(ct);
 
@@ -3062,7 +3131,7 @@ public class UpstreamTracerService
         // ASN so the same change doesn't re-prompt every run.
         if (State.IspChange is { Confirmed: true } confirmedChange)
         {
-            var paused = await UpstreamRediscoveryService.ApplyIspChangeResetAsync(db, wanInterface, ct);
+            var paused = await UpstreamRediscoveryService.ApplyIspChangeResetAsync(db, wanInterface, ct, pausedBy);
             _logger.LogInformation("Commit: ISP change AS{Old} -> AS{New} confirmed; paused {Count} upstream target(s) on {Wan} for a fresh baseline",
                 confirmedChange.OldAsnNumber, confirmedChange.NewAsnNumber, paused, wanInterface);
         }
@@ -3077,7 +3146,7 @@ public class UpstreamTracerService
         {
             _logger.LogDebug("Commit access hop: id={TargetId} label='{Label}' addr={Address} found by {Mode}, checked",
                 hop.TargetId, hop.Label, hop.Address, hop.RespondedTo);
-            await UpsertTargetAsync(db, hop, wanInterface, wanContextId, ct, probePlan.PollIntervalSeconds, isUnboundRun);
+            await UpsertTargetAsync(db, hop, wanInterface, wanContextId, ct, probePlan.PollIntervalSeconds, isUnboundRun, automatic);
         }
         foreach (var hop in State.AccessHops.Where(h => !h.Enabled))
             await PauseUnselectedAccessHopAsync(db, hop, wanInterface, isUnboundRun, automatic, ct,
@@ -3097,7 +3166,7 @@ public class UpstreamTracerService
             _logger.LogDebug("Commit transit: id={TargetId} label='{Label}' addr={Address} method={Method}",
                 transit.TargetId, transit.Label, transit.HopAddress ?? transit.PathProxyTarget, transit.Method);
             await UpsertTransitTargetAsync(db, transit, wanInterface, wanContextId, ct,
-                pollIntervalSeconds: probePlan.PollIntervalSeconds, isUnboundRun: isUnboundRun);
+                pollIntervalSeconds: probePlan.PollIntervalSeconds, isUnboundRun: isUnboundRun, automatic: automatic);
         }
         foreach (var transit in State.TransitAsns.Where(t => !t.Enabled))
         {
@@ -3108,7 +3177,7 @@ public class UpstreamTracerService
             if (transit.Method == DiscoveryMethod.PathProxy)
             {
                 // An automatic commit leaves an enabled path-end that only failed to answer as it is.
-                if (!PausesExistingRow(transit.Unreachable, transit.OffPath, automatic)
+                if (!PausesExistingRow(transit.Unreachable, customerPremises: false, automatic)
                     && await HasEnabledOwnedRowAsync(db, transit.HopAddress ?? transit.PathProxyTarget, wanInterface, isUnboundRun, ct))
                     continue;
                 await UpsertTransitTargetAsync(db, transit, wanInterface, wanContextId, ct, enabled: false,
@@ -3122,6 +3191,7 @@ public class UpstreamTracerService
         // target in the ASN - auto-discovered AND hand-added - since the ISP no longer routes
         // through it, so they're false targets skewing ISP Health. Paused (Enabled=false), never
         // deleted. Auto targets are scoped to this WAN; UserProvided ones are WAN-agnostic.
+        // An automatic commit has nobody confirming, so it leaves hand-added targets on and names them.
         if (State.RemovedTransitAsns.Count > 0)
         {
             foreach (var removed in State.RemovedTransitAsns.Where(r => !r.Keep))
@@ -3131,10 +3201,16 @@ public class UpstreamTracerService
                         && t.AsnNumber == removed.AsnNumber
                         && (t.DiscoveryMethod == DiscoveryMethod.UserProvided || t.WanInterface == wanInterface))
                     .ToListAsync(ct);
-                foreach (var t in stale) t.Enabled = false;
-                if (stale.Count > 0)
-                    _logger.LogInformation("Commit: paused {Count} off-path transit target(s) for AS{Asn} ({Name})",
-                        stale.Count, removed.AsnNumber, removed.AsnName);
+                var handAdded = automatic ? stale.Where(t => t.DiscoveryMethod == DiscoveryMethod.UserProvided).ToList() : [];
+                foreach (var t in stale.Except(handAdded))
+                    t.MarkPaused(automatic ? TargetPauseOrigin.NetworkLeftPath : TargetPauseOrigin.User, pausedBy,
+                        TargetPauseRecord.NetworkLeftPathReason, DateTime.UtcNow);
+                if (stale.Count > handAdded.Count)
+                    _logger.LogInformation("Commit: paused {Count} off-path transit target(s) for AS{Asn} ({Name}) on {Wan}",
+                        stale.Count - handAdded.Count, removed.AsnNumber, removed.AsnName, wanInterface);
+                foreach (var t in handAdded)
+                    _logger.LogInformation("Commit: left hand-added target {Name} ({Address}) on although AS{Asn} left the path of {Wan}; an automatic commit never pauses a hand-added target",
+                        t.Name, t.Address, removed.AsnNumber, wanInterface);
             }
 
             // Clear the surfaced ASNs' miss counters - kept AND paused. A kept ASN would otherwise
@@ -3207,7 +3283,13 @@ public class UpstreamTracerService
                 repaced.Count, candidates.Count, probePlan.PollIntervalSeconds);
         }
 
+        var changes = TargetPauseRecord.StampCommit(db, automatic, pausedBy, DateTime.UtcNow);
+        foreach (var row in changes.Paused.Where(r => r.PauseOrigin == null))
+            _logger.LogInformation("Commit: an automatic commit paused {Name} ({Address}) on {Wan} with no recorded reason",
+                row.Name, row.Address, wanInterface);
         await db.SaveChangesAsync(ct);
+        _logger.LogDebug("Commit on {Wan} ({Kind}): added {Added}, paused {Paused}, resumed {Resumed}",
+            wanInterface, automatic ? "automatic" : $"by {pausedBy}", changes.Added.Count, changes.Paused.Count, changes.Resumed.Count);
 
         // Persist same-path hop ordering so ISP Health can confirm a farther transit
         // cluster routes through a nearer one before assimilating its jitter.
@@ -3223,15 +3305,17 @@ public class UpstreamTracerService
 
         State.Step = TracerStep.Done;
         State.CurrentActivity = "Targets committed. The agent will start probing on the next latency-tier cycle.";
+        return changes;
     }
 
     /// <summary>
     /// Whether committing a candidate left unchecked pauses its existing row. An automatic commit
-    /// skips a candidate whose only reason is that it did not answer: the scheduler's unanswered
-    /// counter pauses a target that stays unanswered across runs (UpstreamRediscoveryService).
+    /// never pauses on one run's verdict: not answering, off path (which sets unreachable too), or
+    /// customer premises. The scheduler's counters pause a target only when the verdict holds across
+    /// runs (UpstreamRediscoveryService). An operator's commit pauses on what they saved.
     /// </summary>
-    internal static bool PausesExistingRow(bool unreachable, bool offPath, bool automatic) =>
-        !(automatic && unreachable && !offPath);
+    internal static bool PausesExistingRow(bool unreachable, bool customerPremises, bool automatic) =>
+        !(automatic && (unreachable || customerPremises));
 
     /// <summary>Whether this WAN owns an enabled row at the address.</summary>
     internal static async Task<bool> HasEnabledOwnedRowAsync(NetworkOptimizerDbContext db, string? address,
@@ -3266,7 +3350,7 @@ public class UpstreamTracerService
             if (added != null) added.Enabled = false;
             return;
         }
-        if (PausesExistingRow(hop.Unreachable, offPath: false, automatic)) existing.Enabled = false;
+        if (PausesExistingRow(hop.Unreachable, hop.CustomerPremises, automatic)) existing.Enabled = false;
         existing.Name = hop.Label;
         if (!string.IsNullOrEmpty(hop.AsnName)) existing.AsnName = CleanAsnName(hop.AsnName);
     }
@@ -3307,7 +3391,7 @@ public class UpstreamTracerService
         var existing = (await db.MonitoringTargets.Where(t => t.Address == addr).ToListAsync(ct))
             .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
         if (existing == null) return;
-        if (PausesExistingRow(transit.Unreachable, transit.OffPath, automatic)) existing.Enabled = false;
+        if (PausesExistingRow(transit.Unreachable, customerPremises: false, automatic)) existing.Enabled = false;
         existing.Name = transit.Label ?? transit.AsnName;
         if (!string.IsNullOrEmpty(transit.AsnName)) existing.AsnName = transit.AsnName;
     }
@@ -3579,7 +3663,7 @@ public class UpstreamTracerService
         rowsForAddress.FirstOrDefault(t => string.Equals(t.TargetId, hop.TargetId, StringComparison.OrdinalIgnoreCase))
         ?? rowsForAddress.FirstOrDefault(t => SameAccessProbe(t.ProbeMode, hop.RespondedTo));
 
-    internal static async Task UpsertTargetAsync(NetworkOptimizerDbContext db, AccessHopCandidate hop, string wanInterface, int? wanContextId, CancellationToken ct, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true)
+    internal static async Task UpsertTargetAsync(NetworkOptimizerDbContext db, AccessHopCandidate hop, string wanInterface, int? wanContextId, CancellationToken ct, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true, bool automatic = false)
     {
         // UniFi's WAN SLA probe targets (1.1.1.1 / 8.8.8.8) are public DNS resolvers, not
         // ISP first-mile infrastructure. They never belong as an Access ISP target; drop any
@@ -3641,7 +3725,8 @@ public class UpstreamTracerService
             // preservation per locked decision 6b). Backfill ASN fields whenever a
             // current run resolves them - rows committed before the GeoLite2 fix
             // landed have nulls and never refreshed without this.
-            existing.Enabled = true;
+            // An automatic commit never re-enables a paused row: only its own counters resume one.
+            if (!automatic) existing.Enabled = true;
             // Retyped in place, never re-created: the target_id, and the history filed under it, stay.
             // A hand-added row keeps the type its owner gave it.
             if (existing.AutoDiscovered) existing.TargetType = MonitoringTargetType.AccessIsp;
@@ -3674,7 +3759,7 @@ public class UpstreamTracerService
     /// <param name="enabled">Whether the target is committed enabled (a declined path-end is saved paused).</param>
     /// <param name="pollIntervalSeconds">Cadence new rows are created at.</param>
     /// <param name="isUnboundRun">Whether this is the unbound (primary) run - see OwnsTargetRow.</param>
-    internal static async Task UpsertTransitTargetAsync(NetworkOptimizerDbContext db, TransitAsnCandidate transit, string wanInterface, int? wanContextId, CancellationToken ct, bool enabled = true, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true)
+    internal static async Task UpsertTransitTargetAsync(NetworkOptimizerDbContext db, TransitAsnCandidate transit, string wanInterface, int? wanContextId, CancellationToken ct, bool enabled = true, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true, bool automatic = false)
     {
         if (transit.Method == DiscoveryMethod.Unresolved || string.IsNullOrEmpty(transit.TargetId)) return;
 
@@ -3724,7 +3809,8 @@ public class UpstreamTracerService
         }
         else
         {
-            existing.Enabled = enabled;
+            // An automatic commit never re-enables a paused row: only its own counters resume one.
+            if (!(automatic && enabled && !existing.Enabled)) existing.Enabled = enabled;
             // Retyped in place, as UpsertTargetAsync does: an earlier run's access row for this host
             // becomes the transit or path-end target it is, with its history.
             if (existing.AutoDiscovered) existing.TargetType = targetType;

@@ -1,0 +1,615 @@
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.Monitoring.Probes;
+using NetworkOptimizer.Storage.Models;
+using NetworkOptimizer.Web.Services.Auditing;
+using NetworkOptimizer.Web.Services.Monitoring;
+using NetworkOptimizer.Web.Services.Monitoring.IspHealth;
+using Xunit;
+
+namespace NetworkOptimizer.Web.Tests.Monitoring;
+
+/// <summary>
+/// Automatic upstream re-discovery end to end, after the traces: the reconcile against saved targets,
+/// the run's verdict marks, the shared counters, the scheduler's completion (review flag on the primary
+/// WAN, automatic commit on a vantage WAN), and the real commit, across runs on a controlled clock.
+/// Every scenario runs on both flavors: the primary (unbound) WAN and a vantage-bound WAN.
+/// </summary>
+public class UpstreamAutomaticRunFlowTests : IDisposable
+{
+    private static readonly DateTime T0 = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private const int AccessAsn = 64496;
+    private const int TransitAsn = 64500;
+    private const int LeavingAsn = 64501;
+    private const string Router = "rtr1-link.example.net";
+    private const string Access = "198.51.100.1";
+    private const string Old = "198.51.100.11";      // transit target under test
+    private const string Sibling = "198.51.100.12";  // same router, on the path
+    private const string Gone = "198.51.100.40";     // auto target in a network that leaves the path
+    private const string Manual = "198.51.100.41";   // hand-added target in that network
+    private const string Witness = "4.2.2.2";
+
+    private readonly DbContextOptions<NetworkOptimizerDbContext> _options;
+    private readonly TestDbFactory _factory;
+    private readonly FakeProbe _probe = new();
+    private readonly FakeAudit _audit = new();
+
+    public UpstreamAutomaticRunFlowTests()
+    {
+        _options = new DbContextOptionsBuilder<NetworkOptimizerDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        _factory = new TestDbFactory(_options);
+        using var db = _factory.CreateDbContext();
+        db.Database.EnsureCreated();
+        db.MonitoringSettings.Add(new MonitoringSettings { Enabled = true, LastUpstreamDiscoveryAt = T0.AddDays(-8) });
+        db.SaveChanges();
+    }
+
+    public void Dispose() { }
+
+    // ---- scenarios ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task One_off_path_mark_pauses_nothing(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var old = await h.SeedTransitAsync(Old);
+        await h.SeedTransitAsync(Sibling);
+
+        await h.RunAsync(0, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        (await h.RowAsync(old)).Enabled.Should().BeTrue("one off-path mark is one run's verdict");
+
+        await h.RunAsync(6, OnPath(Old, 5), OnPath(Sibling, 4));
+        (await h.RowAsync(old)).Enabled.Should().BeTrue();
+        _audit.Paused().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Off_path_in_three_runs_pauses_with_its_origin_and_resumes_when_back(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var old = await h.SeedTransitAsync(Old);
+        await h.SeedTransitAsync(Sibling);
+
+        foreach (var hours in new[] { 0, 6 }) await h.RunAsync(hours, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        (await h.RowAsync(old)).Enabled.Should().BeTrue();
+
+        await h.RunAsync(12, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        var paused = await h.RowAsync(old);
+        paused.Enabled.Should().BeFalse();
+        paused.PauseOrigin.Should().Be(TargetPauseOrigin.OffPath);
+        paused.PausedBy.Should().Be(TargetPauseRecord.SystemActor);
+        paused.PauseReason.Should().Be(TargetPauseRecord.OffPathReason(3));
+        _audit.Paused().Should().ContainSingle(e => e.TargetName == paused.Name);
+
+        await h.RunAsync(18, OnPath(Old, 5), OnPath(Sibling, 4));
+        var back = await h.RowAsync(old);
+        back.Enabled.Should().BeTrue();
+        back.PauseOrigin.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_admin_resume_holds_until_the_target_is_back_on_the_path(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var old = await h.SeedTransitAsync(Old);
+        await h.SeedTransitAsync(Sibling);
+        foreach (var hours in new[] { 0, 6, 12 }) await h.RunAsync(hours, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        await h.UserResumeAsync(old);
+
+        foreach (var hours in new[] { 18, 24, 30 }) await h.RunAsync(hours, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        (await h.RowAsync(old)).Enabled.Should().BeTrue("the admin's resume holds");
+
+        await h.RunAsync(36, OnPath(Old, 5), OnPath(Sibling, 4));
+        foreach (var hours in new[] { 42, 48, 54 }) await h.RunAsync(hours, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        (await h.RowAsync(old)).Enabled.Should().BeFalse("once seen on the path, the hold ends");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_direct_write_resume_still_holds(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var old = await h.SeedTransitAsync(Old);
+        await h.SeedTransitAsync(Sibling);
+        foreach (var hours in new[] { 0, 6, 12 }) await h.RunAsync(hours, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        await using (var db = _factory.CreateDbContext())
+        {
+            (await db.MonitoringTargets.FirstAsync(t => t.Id == old.Id)).Enabled = true;   // a path that skips the record
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var hours in new[] { 18, 24, 30 }) await h.RunAsync(hours, OffPathOnTrace(Old, 80), OnPath(Sibling, 4));
+        (await h.RowAsync(old)).Enabled.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Customer_premises_in_three_runs_pauses_and_resumes_when_judged_the_isps(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var access = await h.SeedAccessAsync(Access);
+
+        await h.RunAsync(0, access: CustomerPremises(Access));
+        (await h.RowAsync(access)).Enabled.Should().BeTrue("one run's customer-premises call is not enough");
+        await h.RunAsync(6, access: CustomerPremises(Access));
+        await h.RunAsync(12, access: CustomerPremises(Access));
+        var paused = await h.RowAsync(access);
+        paused.Enabled.Should().BeFalse();
+        paused.PauseOrigin.Should().Be(TargetPauseOrigin.CustomerPremises);
+
+        await h.RunAsync(18, access: AccessHop(Access));
+        (await h.RowAsync(access)).Enabled.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unanswered_in_three_runs_pauses_and_resumes_when_it_answers(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var access = await h.SeedAccessAsync(Access);
+
+        foreach (var hours in new[] { 0, 6 }) await h.RunAsync(hours, access: Unanswered(Access));
+        (await h.RowAsync(access)).Enabled.Should().BeTrue();
+        await h.RunAsync(12, access: Unanswered(Access));
+        (await h.RowAsync(access)).PauseOrigin.Should().Be(TargetPauseOrigin.Unanswered);
+
+        await h.RunAsync(18, access: AccessHop(Access));
+        (await h.RowAsync(access)).Enabled.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_user_pause_and_an_unknown_pause_are_never_resumed(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var user = await h.SeedTransitAsync(Old);
+        var unknown = await h.SeedTransitAsync(Sibling, enabled: false);
+        await h.UserPauseAsync(user);
+
+        foreach (var hours in new[] { 0, 6, 12 })
+            await h.RunAsync(hours, OnPath(Old, 5), OnPath(Sibling, 4));
+
+        (await h.RowAsync(user)).Enabled.Should().BeFalse();
+        (await h.RowAsync(user)).PauseOrigin.Should().Be(TargetPauseOrigin.User);
+        (await h.RowAsync(unknown)).Enabled.Should().BeFalse();
+        _audit.Resumed().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_transit_witness_is_never_judged_by_the_drift_counter(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var witness = await h.SeedTransitAsync(Witness, targetId: UpstreamTracerService.TransitWitnessIdPrefix + "as64500-4-2-2-2");
+        await h.SeedTransitAsync(Sibling);
+        _probe.Rtt[Witness] = 80;
+
+        await h.RunAsync(0, OnPath(Witness, 5), OnPath(Sibling, 4));
+        foreach (var hours in new[] { 6, 12, 18 }) await h.RunAsync(hours, OnPath(Sibling, 4));
+
+        (await h.RowAsync(witness)).Enabled.Should().BeTrue();
+        _probe.Pinged.Should().NotContain(Witness);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_network_that_left_the_path_pauses_auto_targets_only_on_a_vantage_commit(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        await h.SeedTransitAsync(Sibling);
+        var gone = await h.SeedTransitAsync(Gone, asn: LeavingAsn, ptr: "other.example.net");
+        var manual = await h.SeedTransitAsync(Manual, asn: LeavingAsn, ptr: "other.example.net", method: DiscoveryMethod.UserProvided);
+
+        foreach (var hours in new[] { 0, 6, 12 }) await h.RunAsync(hours, OnPath(Sibling, 4));
+
+        if (vantage)
+        {
+            var row = await h.RowAsync(gone);
+            row.Enabled.Should().BeFalse();
+            row.PauseOrigin.Should().Be(TargetPauseOrigin.NetworkLeftPath);
+            (await h.RowAsync(manual)).Enabled.Should().BeTrue("an automatic commit never pauses a hand-added target");
+            _audit.Paused().Should().ContainSingle(e => e.TargetName == row.Name);
+        }
+        else
+        {
+            // The primary WAN asks: nothing is paused until the operator saves the review.
+            (await h.RowAsync(gone)).Enabled.Should().BeTrue();
+            (await h.RowAsync(manual)).Enabled.Should().BeTrue();
+            (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task An_operators_save_records_their_pause_and_pauses_the_network_that_left()
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Sibling);
+        var gone = await h.SeedTransitAsync(Gone, asn: LeavingAsn, ptr: "other.example.net");
+        var manual = await h.SeedTransitAsync(Manual, asn: LeavingAsn, ptr: "other.example.net", method: DiscoveryMethod.UserProvided);
+        var unchecked_ = await h.SeedTransitAsync(Old);
+        foreach (var hours in new[] { 0, 6, 12 }) await h.RunAsync(hours, OnPath(Sibling, 4), OnPath(Old, 5));
+
+        h.Tracer.State.TransitAsns.Single(t => t.HopAddress == Old).Enabled = false;   // the operator unchecks it
+        var changes = await h.Tracer.CommitResultsAsync(automatic: false, CancellationToken.None, "alice");
+
+        var user = await h.RowAsync(unchecked_);
+        user.PauseOrigin.Should().Be(TargetPauseOrigin.User);
+        user.PausedBy.Should().Be("alice");
+        user.PauseReason.Should().Be(TargetPauseRecord.UncheckedInReviewReason);
+        (await h.RowAsync(gone)).PausedBy.Should().Be("alice");
+        (await h.RowAsync(manual)).Enabled.Should().BeFalse("the operator confirmed the whole network left");
+        changes.Paused.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task A_confirmed_isp_change_records_its_pauses_and_the_fresh_targets_come_back_clean()
+    {
+        var h = new Harness(this, vantage: false);
+        var oldAccess = await h.SeedAccessAsync(Access);
+        await h.SeedTransitAsync(Sibling);
+
+        var newIsp = AccessHop("192.0.2.1");
+        newIsp[0].AsnNumber = 64497;
+        newIsp[0].AsnName = "Other ISP";
+        await h.RunAsync(0, newIsp);
+        h.Tracer.State.IspChange.Should().NotBeNull("the access ASN changed");
+
+        h.Tracer.State.IspChange!.Confirmed = true;
+        await h.Tracer.CommitResultsAsync(automatic: false, CancellationToken.None, "alice");
+
+        var reset = await h.RowAsync(oldAccess);
+        reset.Enabled.Should().BeFalse();
+        reset.PauseOrigin.Should().Be(TargetPauseOrigin.IspChange);
+        reset.PausedBy.Should().Be("alice");
+        await using var db = _factory.CreateDbContext();
+        var fresh = await db.MonitoringTargets.AsNoTracking().SingleAsync(t => t.Address == "192.0.2.1");
+        fresh.Enabled.Should().BeTrue();
+        fresh.PauseOrigin.Should().BeNull();
+        (await db.MonitoringTargets.AsNoTracking().SingleAsync(t => t.Address == Sibling)).PauseOrigin
+            .Should().BeNull("a target the reset paused and the commit put back carries no pause record");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_paused_witness_injected_again_stays_paused(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var witness = await h.SeedTransitAsync(Witness, targetId: UpstreamTracerService.TransitWitnessIdPrefix + "as64500-4-2-2-2");
+        await h.UserPauseAsync(witness);
+
+        // As InjectTransitWitnessesAsync adds it: after the reconcile, checked.
+        var injected = OnPath(Witness, 5);
+        injected.Enabled = true;
+        await h.Tracer.ReconcileInjectedAsync([injected], [], CancellationToken.None);
+
+        injected.Enabled.Should().BeFalse();
+        injected.PreservedFromExisting.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Legacy_marks_are_folded_into_the_rows(bool vantage)
+    {
+        var h = new Harness(this, vantage);
+        var paused = await h.SeedAccessAsync(Access, enabled: false);
+        var kept = await h.SeedAccessAsync("198.51.100.2");
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.SystemSettings.Add(new SystemSetting
+            {
+                Key = SystemSettingKeys.UpstreamUnansweredPausedPrefix + h.Wan,
+                Value = $"{{\"{Access}\":\"paused\",\"198.51.100.2\":\"kept\"}}",
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await h.RunAsync(0, access: [AccessHop(Access)[0], Unanswered("198.51.100.2")[0]]);
+
+        (await h.RowAsync(paused)).Enabled.Should().BeTrue("a legacy counter pause resumes when the target answers");
+        var held = await h.RowAsync(kept);
+        held.Enabled.Should().BeTrue();
+        held.ResumedOverOrigin.Should().Be(TargetPauseOrigin.Unanswered, "a legacy admin resume still holds");
+        await using var check = _factory.CreateDbContext();
+        (await check.SystemSettings.AnyAsync(s => s.Key == SystemSettingKeys.UpstreamUnansweredPausedPrefix + h.Wan && s.Value != null))
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_metered_budget_leaves_saved_targets_as_they_are()
+    {
+        var state = new UpstreamTracerState
+        {
+            TransitAsns =
+            {
+                Saved(OnPath("198.51.100.51", 5), enabled: false),
+                Saved(OnPath("198.51.100.52", 6), enabled: true),
+                OnPath("198.51.100.53", 7),
+                OnPath("198.51.100.54", 8),
+            },
+        };
+
+        UpstreamTracerService.ApplyAutoEnableBudget(state, 2);
+
+        state.TransitAsns[0].Enabled.Should().BeFalse("a paused saved row stays paused");
+        state.TransitAsns[1].Enabled.Should().BeTrue("an enabled saved row stays on, and spends one slot");
+        state.TransitAsns.Skip(2).Count(t => t.Enabled).Should().Be(1, "one slot is left for new candidates");
+    }
+
+    [Fact]
+    public async Task One_wans_count_moves_only_that_wans_cadence()
+    {
+        await using var db = _factory.CreateDbContext();
+        db.WanContexts.Add(new WanContext { Id = 7, Name = "Backup", WanInterface = "wan3" });
+        db.SystemSettings.Add(new SystemSetting
+        {
+            Key = SystemSettingKeys.UpstreamAbsentAsnCountsPrefix + "wan3",
+            Value = "{\"access:as64496\":{\"c\":1,\"t\":\"2026-01-01T00:00:00Z\"}}",
+        });
+        await db.SaveChangesAsync();
+
+        (await UpstreamRediscoveryService.PrimaryHasPendingRecheckAsync(db, CancellationToken.None))
+            .Should().BeFalse("a vantage WAN's count is not the primary's");
+        (await UpstreamRediscoveryService.LoadRecheckPendingWansAsync(db, CancellationToken.None))
+            .Should().Contain("wan3", "the vantage WAN rechecks its own absent ASN on the short cadence");
+    }
+
+    // ---- candidates, as the trace and verdict steps leave them ----
+
+    private static TransitAsnCandidate OnPath(string address, double rtt, int asn = TransitAsn) => new()
+    {
+        AsnNumber = asn, AsnName = "Example Transit", Method = DiscoveryMethod.DirectRouter,
+        TargetId = "t-" + address, HopAddress = address, HopHostname = Router, VerifiedRttMs = rtt,
+        RespondedTo = ProbeMode.Icmp,
+    };
+
+    private static TransitAsnCandidate OffPathOnTrace(string address, double pingRtt)
+    {
+        var c = OnPath(address, pingRtt);
+        c.Unreachable = true;
+        c.OffPath = true;
+        return c;
+    }
+
+    private static TransitAsnCandidate Saved(TransitAsnCandidate c, bool enabled)
+    {
+        c.PreservedFromExisting = true;
+        c.Enabled = enabled;
+        return c;
+    }
+
+    private static AccessHopCandidate[] AccessHop(string address) =>
+    [
+        new AccessHopCandidate
+        {
+            TargetId = "a-" + address, Label = "Access " + address, Address = address, AsnNumber = AccessAsn,
+            AsnName = "Example ISP", RespondedTo = ProbeMode.Icmp, VerifiedRttMs = 2,
+        },
+    ];
+
+    private static AccessHopCandidate[] Unanswered(string address)
+    {
+        var hops = AccessHop(address);
+        hops[0].Unreachable = true;
+        hops[0].VerifiedRttMs = null;
+        return hops;
+    }
+
+    private static AccessHopCandidate[] CustomerPremises(string address)
+    {
+        var hops = AccessHop(address);
+        hops[0].CustomerPremises = true;
+        return hops;
+    }
+
+    // ---- harness ----
+
+    private sealed class Harness
+    {
+        private readonly UpstreamAutomaticRunFlowTests _t;
+        private readonly bool _vantage;
+        private readonly UpstreamRediscoveryService _scheduler;
+        private readonly WanContext _context = new() { Id = 5, Name = "Backup", WanInterface = "wan3" };
+
+        public UpstreamTracerService Tracer { get; }
+        public string Wan => _vantage ? "wan3" : "wan";
+
+        public Harness(UpstreamAutomaticRunFlowTests t, bool vantage)
+        {
+            _t = t;
+            _vantage = vantage;
+            var services = new ServiceCollection().BuildServiceProvider();
+            Tracer = new UpstreamTracerService("default", isDefault: true, null!, null!, null!, new IspHealthRegistry(services),
+                () => t._probe, null!, t._factory, null!, null!, null!, NullLogger<UpstreamTracerService>.Instance,
+                vantage ? new UpstreamTracerService.WanProbeBinding(5, "wan3", null) : null);
+            _scheduler = new UpstreamRediscoveryService(t._factory, null!, null!, null!, null!,
+                NullLogger<UpstreamRediscoveryService>.Instance, audit: t._audit);
+            if (vantage)
+            {
+                using var db = t._factory.CreateDbContext();
+                db.WanContexts.Add(new WanContext { Id = 5, Name = "Backup", WanInterface = "wan3" });
+                db.SaveChanges();
+            }
+        }
+
+        public Task<MonitoringTarget> SeedTransitAsync(string address, bool enabled = true, int asn = TransitAsn,
+            string? ptr = Router, DiscoveryMethod method = DiscoveryMethod.DirectRouter, string? targetId = null) =>
+            SeedAsync(new MonitoringTarget
+            {
+                TargetId = targetId ?? "t-" + address, Name = "Target " + address, Address = address,
+                TargetType = MonitoringTargetType.Transit, DiscoveryMethod = method, AsnNumber = asn,
+                PtrHostname = ptr, Enabled = enabled, AutoDiscovered = method != DiscoveryMethod.UserProvided,
+            });
+
+        public Task<MonitoringTarget> SeedAccessAsync(string address, bool enabled = true) =>
+            SeedAsync(new MonitoringTarget
+            {
+                TargetId = "a-" + address, Name = "Access " + address, Address = address,
+                TargetType = MonitoringTargetType.AccessIsp, DiscoveryMethod = DiscoveryMethod.DirectRouter,
+                AsnNumber = AccessAsn, Enabled = enabled, AutoDiscovered = true,
+            });
+
+        private async Task<MonitoringTarget> SeedAsync(MonitoringTarget row)
+        {
+            row.WanInterface = Wan;
+            row.WanContextId = _vantage ? 5 : null;
+            await using var db = _t._factory.CreateDbContext();
+            db.MonitoringTargets.Add(row);
+            await db.SaveChangesAsync();
+            return row;
+        }
+
+        public async Task<MonitoringTarget> RowAsync(MonitoringTarget row)
+        {
+            await using var db = _t._factory.CreateDbContext();
+            return await db.MonitoringTargets.AsNoTracking().FirstAsync(r => r.Id == row.Id);
+        }
+
+        public async Task<MonitoringSettings> SettingsAsync()
+        {
+            await using var db = _t._factory.CreateDbContext();
+            return await db.MonitoringSettings.AsNoTracking().FirstAsync();
+        }
+
+        /// <summary>What Pause in Latency Targets (and Flaky Monitoring Targets' Disable) records.</summary>
+        public async Task UserPauseAsync(MonitoringTarget row)
+        {
+            await using var db = _t._factory.CreateDbContext();
+            (await db.MonitoringTargets.FirstAsync(r => r.Id == row.Id))
+                .MarkPaused(TargetPauseOrigin.User, "alice", null, T0);
+            await db.SaveChangesAsync();
+        }
+
+        /// <summary>What Resume in Latency Targets records.</summary>
+        public async Task UserResumeAsync(MonitoringTarget row)
+        {
+            await using var db = _t._factory.CreateDbContext();
+            (await db.MonitoringTargets.FirstAsync(r => r.Id == row.Id)).MarkResumed(byUser: true);
+            await db.SaveChangesAsync();
+        }
+
+        /// <summary>
+        /// One accepted automatic run: the reconcile and verdict marks as the tracer applies them, the
+        /// shared post-run evaluation, then the scheduler's completion for this flavor, in a fresh
+        /// database context like each scheduler tick.
+        /// </summary>
+        public async Task RunAsync(double hours, params TransitAsnCandidate[] transits) =>
+            await RunAsync(hours, transits, []);
+
+        public async Task RunAsync(double hours, AccessHopCandidate[] access) =>
+            await RunAsync(hours, [OnPath(Sibling, 4)], access);
+
+        private async Task RunAsync(double hours, TransitAsnCandidate[] transits, AccessHopCandidate[] access)
+        {
+            var state = new UpstreamTracerState
+            {
+                WanInterface = Wan,
+                TransitAsns = transits.Select(Copy).ToList(),
+                AccessHops = (access.Length > 0 ? access : AccessHop(Access)).Select(Copy).ToList(),
+            };
+            await using (var db = _t._factory.CreateDbContext())
+            {
+                var saved = UpstreamTracerService.GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking().ToListAsync());
+                UpstreamTracerService.ReconcileTransitCandidates(state.TransitAsns, saved);
+                foreach (var hop in state.AccessHops) UpstreamTracerService.ReconcileAccessHop(hop, saved);
+            }
+            // The verdicts uncheck their candidate after the reconcile, as VerifyReachabilityAsync does.
+            foreach (var t in state.TransitAsns.Where(t => t.Unreachable)) t.Enabled = false;
+            foreach (var hop in state.AccessHops.Where(h => h.Unreachable || h.CustomerPremises)) hop.Enabled = false;
+            UpstreamTracerService.ApplyTransitClumpSelection(state.TransitAsns);
+            await using (var evalDb = _t._factory.CreateDbContext())
+                await UpstreamRediscoveryService.EvaluateCompletedRunAsync(evalDb, state, T0.AddHours(hours), CancellationToken.None);
+
+            Tracer.AdoptCompletedRun(state);
+            _scheduler.UtcNow = () => T0.AddHours(hours);
+            await using var tick = _t._factory.CreateDbContext();
+            if (_vantage)
+                await _scheduler.CompleteContextRunAsync(tick, Tracer, _context, "default", "WAN context 'Backup' (wan3)", CancellationToken.None);
+            else
+            {
+                var settings = await tick.MonitoringSettings.FirstAsync();
+                settings.UpstreamDiscoveryNeedsReview = false;   // the operator dealt with any earlier review
+                await _scheduler.CompletePrimaryRunAsync(tick, Tracer, settings, "default", CancellationToken.None);
+            }
+        }
+
+        private static TransitAsnCandidate Copy(TransitAsnCandidate c) => new()
+        {
+            AsnNumber = c.AsnNumber, AsnName = c.AsnName, Method = c.Method, TargetId = c.TargetId,
+            HopAddress = c.HopAddress, HopHostname = c.HopHostname, VerifiedRttMs = c.VerifiedRttMs,
+            RespondedTo = c.RespondedTo, Unreachable = c.Unreachable, OffPath = c.OffPath, Enabled = c.Enabled,
+        };
+
+        private static AccessHopCandidate Copy(AccessHopCandidate h) => new()
+        {
+            TargetId = h.TargetId, Label = h.Label, Address = h.Address, AsnNumber = h.AsnNumber, AsnName = h.AsnName,
+            RespondedTo = h.RespondedTo, VerifiedRttMs = h.VerifiedRttMs, Unreachable = h.Unreachable,
+            CustomerPremises = h.CustomerPremises, Enabled = h.Enabled,
+        };
+    }
+
+    private sealed class TestDbFactory(DbContextOptions<NetworkOptimizerDbContext> options) : IDbContextFactory<NetworkOptimizerDbContext>
+    {
+        public NetworkOptimizerDbContext CreateDbContext() => new(options);
+    }
+
+    /// <summary>Direct pings: an address with an RTT answers 3/3 at it; anything else does not answer.</summary>
+    private sealed class FakeProbe : IProbeExecutor
+    {
+        public Dictionary<string, double> Rtt { get; } = new(StringComparer.OrdinalIgnoreCase) { [Old] = 80 };
+        public List<string> Pinged { get; } = new();
+        public ProbeVantage Vantage => ProbeVantage.Server;
+
+        public Task<ProbeCapability> GetCapabilityAsync(CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<PingProbeResult> PingAsync(ProbeTarget target, int count = 10, TimeSpan? perPingTimeout = null, CancellationToken ct = default)
+        {
+            Pinged.Add(target.Address);
+            var answers = Rtt.TryGetValue(target.Address, out var rtt);
+            return Task.FromResult(new PingProbeResult
+            {
+                Target = target, Vantage = Vantage, Timestamp = DateTime.UtcNow, Sent = count,
+                Received = answers ? count : 0, RttMinMs = answers ? rtt : null, RttAvgMs = answers ? rtt : null,
+            });
+        }
+
+        public Task<TcpProbeResult> TcpProbeAsync(ProbeTarget target, TimeSpan? timeout = null, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task<TracerouteResult> TracerouteAsync(ProbeTarget target, int maxHops = 30, TimeSpan? perHopTimeout = null,
+            TimeSpan? totalDeadline = null, int? probesPerHop = null, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeAudit : IAuditLogger
+    {
+        public List<NetworkOptimizer.Storage.Models.Identity.AuditEvent> Events { get; } = new();
+        public void Log(NetworkOptimizer.Storage.Models.Identity.AuditEvent auditEvent) => Events.Add(auditEvent);
+
+        private IEnumerable<NetworkOptimizer.Storage.Models.Identity.AuditEvent> TargetChanges(bool enabled) =>
+            Events.Where(e => e.TargetType == "monitoring_target" && e.DetailsJson != null
+                && e.DetailsJson.Contains($"\"enabled\":{(enabled ? "true" : "false")}"));
+
+        public List<NetworkOptimizer.Storage.Models.Identity.AuditEvent> Paused() => TargetChanges(false).ToList();
+        // An automatic commit's adds are audited enabled too; they are not resumes.
+        public List<NetworkOptimizer.Storage.Models.Identity.AuditEvent> Resumed() =>
+            TargetChanges(true).Where(e => !e.DetailsJson!.Contains("found by")).ToList();
+    }
+}

@@ -37,6 +37,35 @@ public enum DiscoveryMethod
     ConfiguredFallback = 5
 }
 
+/// <summary>
+/// What paused a monitoring target. Stored as an int, so values are append-only. Only the
+/// automatic origins may be undone automatically, and only by the counter that set them.
+/// </summary>
+public enum TargetPauseOrigin
+{
+    /// <summary>A person: the Pause button, Flaky Monitoring Targets, or a discovery review they saved.</summary>
+    User = 1,
+    /// <summary>Discovery's unanswered counter: no answer in several automatic runs.</summary>
+    Unanswered = 2,
+    /// <summary>Discovery's drift counter: off the path in several automatic runs.</summary>
+    OffPath = 3,
+    /// <summary>Discovery judged the hop customer premises in several automatic runs.</summary>
+    CustomerPremises = 4,
+    /// <summary>An automatic commit: the target's whole network left the path.</summary>
+    NetworkLeftPath = 5,
+    /// <summary>A confirmed change of access ISP reset the WAN's upstream targets.</summary>
+    IspChange = 6,
+}
+
+/// <summary>Helpers for <see cref="TargetPauseOrigin"/>.</summary>
+public static class TargetPauseOriginExtensions
+{
+    /// <summary>Whether Network Optimizer set this pause on its own, with no person deciding.</summary>
+    public static bool IsAutomatic(this TargetPauseOrigin origin) =>
+        origin is TargetPauseOrigin.Unanswered or TargetPauseOrigin.OffPath or TargetPauseOrigin.CustomerPremises
+            or TargetPauseOrigin.NetworkLeftPath;
+}
+
 public class MonitoringTarget
 {
     [Key]
@@ -203,6 +232,77 @@ public class MonitoringTarget
 
     /// <summary>Whether this target is a far Transit hop (see <see cref="FarTransitAt"/>).</summary>
     public bool IsFarTransit => FarTransitAt != null && TargetType == MonitoringTargetType.Transit;
+
+    /// <summary>
+    /// Who or what paused this target, while it is paused. Null on a live target, and on a paused
+    /// one whose pause predates the field: that origin is unknown, and nothing automatic may undo it.
+    /// </summary>
+    public TargetPauseOrigin? PauseOrigin { get; set; }
+
+    /// <summary>The user's name for a <see cref="TargetPauseOrigin.User"/> pause; "Network Optimizer" otherwise.</summary>
+    [MaxLength(100)]
+    public string? PausedBy { get; set; }
+
+    /// <summary>When the current pause began. Null on a live target or an unknown pause.</summary>
+    public DateTime? PausedAt { get; set; }
+
+    /// <summary>Why it was paused, in one line, for the Latency Targets tooltip.</summary>
+    [MaxLength(200)]
+    public string? PauseReason { get; set; }
+
+    /// <summary>
+    /// An automatic pause an admin overrode by resuming the target. The counter behind that origin
+    /// leaves the target alone until it sees it healthy once, so it does not re-pause it at once.
+    /// </summary>
+    public TargetPauseOrigin? ResumedOverOrigin { get; set; }
+
+    /// <summary>Whether Network Optimizer paused this target on its own (not a person, not unknown).</summary>
+    public bool IsAutomaticPause => !Enabled && PauseOrigin is { } o && o.IsAutomatic();
+
+    /// <summary>Pauses the target and records who did it. Does not SaveChanges.</summary>
+    public void MarkPaused(TargetPauseOrigin origin, string pausedBy, string? reason, DateTime nowUtc)
+    {
+        Enabled = false;
+        PauseOrigin = origin;
+        PausedBy = pausedBy.Length > 100 ? pausedBy[..100] : pausedBy;
+        PausedAt = nowUtc;
+        PauseReason = reason is { Length: > 200 } ? reason[..200] : reason;
+        ResumedOverOrigin = null;
+    }
+
+    /// <summary>
+    /// Resumes the target and clears its pause record. A person resuming an automatic pause leaves
+    /// <see cref="ResumedOverOrigin"/> set, so that counter holds off until the target is healthy.
+    /// </summary>
+    public void MarkResumed(bool byUser)
+    {
+        var overridden = byUser && PauseOrigin is { } o && o.IsAutomatic() ? o : (TargetPauseOrigin?)null;
+        Enabled = true;
+        PauseOrigin = null;
+        PausedBy = null;
+        PausedAt = null;
+        PauseReason = null;
+        ResumedOverOrigin = overridden;
+    }
+
+    /// <summary>
+    /// Whether an admin overrode an automatic pause by this origin: resumed through the app
+    /// (<see cref="ResumedOverOrigin"/>), or enabled by a path that left the pause record behind.
+    /// </summary>
+    public bool IsHeldAgainst(TargetPauseOrigin origin) => Enabled && (ResumedOverOrigin == origin || PauseOrigin == origin);
+
+    /// <summary>Ends an admin's hold against <paramref name="origin"/> once the target is seen healthy.</summary>
+    public void ReleaseHold(TargetPauseOrigin origin)
+    {
+        if (ResumedOverOrigin == origin) ResumedOverOrigin = null;
+        if (Enabled && PauseOrigin == origin)
+        {
+            PauseOrigin = null;
+            PausedBy = null;
+            PausedAt = null;
+            PauseReason = null;
+        }
+    }
 
     public DateTime? LastVerified { get; set; }
 

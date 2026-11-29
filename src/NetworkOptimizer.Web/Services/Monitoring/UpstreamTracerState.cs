@@ -127,6 +127,8 @@ public class AccessHopCandidate
     /// see UpstreamTracerService.MarkCustomerPremisesAsync). Proposed unchecked; the operator can check it.
     /// </summary>
     public bool CustomerPremises { get; set; }
+    /// <summary>Matched a saved target during reconcile and took its checkbox; the metered budget leaves it as it is.</summary>
+    public bool PreservedFromExisting { get; set; }
 }
 
 /// <summary>
@@ -146,7 +148,8 @@ public class TransitAsnCandidate
     public bool Enabled { get; set; } = true;
     public bool Unreachable { get; set; }
     /// <summary>With <see cref="Unreachable"/>: the hop answers ping, but by a different path than
-    /// the trace that found it (its ping RTT is well above its trace RTT), so it is excluded.</summary>
+    /// the trace that found it (its ping RTT is well above its trace RTT, or a direct trace to it
+    /// crosses a network the discovery traces did not), so it is excluded.</summary>
     public bool OffPath { get; set; }
     /// <summary>With <see cref="Unreachable"/>: already monitored, and failed only during a run started while the WAN was busy, so it stays checked.</summary>
     public bool UnansweredWhileBusy { get; set; }

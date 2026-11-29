@@ -251,7 +251,7 @@ public class UpstreamTransitDriftTests : IDisposable
         foreach (var hours in new[] { 0, 6, 12 }) await RunAsync(State(OnPath(Sibling, 4)), hours, Ping(Old, 80));
 
         var row = await _db.MonitoringTargets.FirstAsync(t => t.Id == old.Id);
-        row.Enabled = true;
+        row.MarkResumed(byUser: true);   // what Resume in Latency Targets does
         await _db.SaveChangesAsync();
 
         foreach (var hours in new[] { 18, 24, 30, 36 })

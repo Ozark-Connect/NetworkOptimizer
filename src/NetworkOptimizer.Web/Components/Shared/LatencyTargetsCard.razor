@@ -7,6 +7,7 @@
 @inject NetworkOptimizer.Web.Services.IMonitoringTargetService TargetService
 @inject Microsoft.JSInterop.IJSRuntime JS
 @inject NetworkOptimizer.Web.Services.Monitoring.MonitoringPathView PathView
+@inject IDisplayTimeZone DisplayTime
 
 <div class="card">
     <div class="card-header card-header-collapsible" @onclick="ToggleCollapse">
@@ -186,7 +187,7 @@
                                 }
                                 else if (!t.Enabled)
                                 {
-                                    <span class="text-muted">paused</span>
+                                    <span class="text-muted" data-tooltip="@PausedTooltip(t)">paused</span>
                                 }
                                 else if (latest != null)
                                 {
@@ -713,6 +714,10 @@
     /// Why a target was retired, and what it still offers: the measurements stay readable, which
     /// is the reason the row is here rather than gone.
     /// </summary>
+    private string? PausedTooltip(MonitoringTarget t) =>
+        NetworkOptimizer.Web.Services.Monitoring.TargetPauseRecord.Describe(t,
+            at => TimeFormatHelper.FormatLocalDateTime(at, DisplayTime.Zone, DisplayTime.Format));
+
     private static string RetiredTooltip(MonitoringTarget t) =>
         string.IsNullOrWhiteSpace(t.RetiredReason)
             ? "No longer probed. Its measurements are kept."

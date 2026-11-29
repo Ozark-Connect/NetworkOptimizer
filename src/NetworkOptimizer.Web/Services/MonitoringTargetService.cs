@@ -22,6 +22,7 @@ public class MonitoringTargetService : IMonitoringTargetService
     private readonly IAuditContext _audit;
     private readonly ILogger<MonitoringTargetService> _logger;
     private readonly SiteVantageDnsResolver? _dnsResolver;
+    private readonly Identity.ICallerContext? _caller;
 
     public MonitoringTargetService(
         SiteDbContextFactory siteDb,
@@ -30,8 +31,10 @@ public class MonitoringTargetService : IMonitoringTargetService
         Monitoring.PathMap.PathRouteRecorder routes,
         IAuditContext audit,
         ILogger<MonitoringTargetService> logger,
-        SiteVantageDnsResolver? dnsResolver = null)
+        SiteVantageDnsResolver? dnsResolver = null,
+        Identity.ICallerContext? caller = null)
     {
+        _caller = caller;
         _siteDb = siteDb;
         _siteContext = siteContext;
         _asnResolution = asnResolution;
@@ -210,9 +213,16 @@ public class MonitoringTargetService : IMonitoringTargetService
         {
             if (row.Enabled == enabled) return null;
             var before = row.Enabled;
-            row.Enabled = enabled;
-            return new { field = "Enabled", from = before, to = enabled };
+            var overridden = row.PauseOrigin;
+            // A person's pause or resume, recorded on the row so automatic runs never undo it.
+            if (enabled) row.MarkResumed(byUser: true);
+            else row.MarkPaused(TargetPauseOrigin.User, CallerName(_caller), reason: null, DateTime.UtcNow);
+            return new { field = "Enabled", from = before, to = enabled, resumedOver = enabled ? overridden?.ToString() : null };
         });
+
+    /// <summary>The person a pause is recorded against: the caller's name ("local" with auth off), else "a user".</summary>
+    internal static string CallerName(Identity.ICallerContext? caller) =>
+        caller?.Current is { IsSystem: false, ActorName: { Length: > 0 } name } ? name : "a user";
 
     /// <inheritdoc />
     public Task<bool> SetPollIntervalAsync(int id, int seconds, CancellationToken ct = default) =>

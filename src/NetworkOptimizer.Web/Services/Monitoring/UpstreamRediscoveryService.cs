@@ -179,20 +179,11 @@ public class UpstreamRediscoveryService : BackgroundService
         if (settings.UpstreamDiscoveryNeedsReview) return; // already flagged - waiting for user
         if (!settings.LastUpstreamDiscoveryAt.HasValue) return; // never committed - nothing to re-discover
 
-        // While a removal counter is pending for any WAN, run on the shorter recheck cadence so a
-        // genuine removal confirms quickly and a transient miss clears, instead of waiting a full
-        // 7-day cycle each time. SaveMissCounts stores null when no ASN is absent, so a non-null
-        // value means a counter is in flight.
-        var pendingRecheck = await db.SystemSettings.AnyAsync(
-            s => s.Key.StartsWith(SystemSettingKeys.UpstreamAbsentAsnCountsPrefix) && s.Value != null, ct);
-        // An unanswered count in flight on a WAN no context owns is the primary run's.
-        if (!pendingRecheck)
-        {
-            var contextWans = (await db.WanContexts.AsNoTracking().Select(c => c.WanInterface).ToListAsync(ct))
-                .Where(w => !string.IsNullOrEmpty(w)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            pendingRecheck = (await LoadRecheckPendingWansAsync(db, ct)).Any(w => !contextWans.Contains(w));
-        }
-        var threshold = pendingRecheck ? PendingRecheckInterval : RediscoveryThreshold;
+        // While a count is pending, run on the shorter recheck cadence so a genuine removal confirms
+        // quickly and a transient miss clears, instead of waiting a full 7-day cycle each time. Each
+        // counter stores null when nothing is in flight. A count on a WAN no context owns is the
+        // primary run's; a vantage WAN's counts move only that WAN's cadence.
+        var threshold = await PrimaryHasPendingRecheckAsync(db, ct) ? PendingRecheckInterval : RediscoveryThreshold;
 
         var sinceLast = DateTime.UtcNow - settings.LastUpstreamDiscoveryAt.Value;
         var shiftEarly = shiftDue.Contains(PathMap.ShiftRediscovery.PrimaryKey);
@@ -219,6 +210,17 @@ public class UpstreamRediscoveryService : BackgroundService
             return;
         }
 
+        await CompletePrimaryRunAsync(db, tracer, settings, slug, ct);
+    }
+
+    /// <summary>
+    /// What a completed scheduled run of the primary WAN does: discard a degraded run, run the shared
+    /// counters, then roll the cadence forward when nothing changed or flag the review when it did.
+    /// It never commits: the primary WAN's changes are the operator's to save.
+    /// </summary>
+    internal async Task CompletePrimaryRunAsync(NetworkOptimizerDbContext db, UpstreamTracerService tracer,
+        MonitoringSettings settings, string slug, CancellationToken ct)
+    {
         // Left unflagged and Idle, so the next tick retries and the panel shows the committed state.
         if (await DiscardsDegradedRunAsync(db, tracer.State, tracer.State.WanInterface ?? "wan", slug, "the primary WAN", ct))
         {
@@ -226,9 +228,7 @@ public class UpstreamRediscoveryService : BackgroundService
             return;
         }
 
-        await ApplyUnansweredTargetsAsync(db, tracer.State, tracer.State.WanInterface ?? "wan",
-            isUnboundRun: true, slug, "the primary WAN", ct);
-        await ApplyTransitDriftAsync(db, tracer, tracer.State.WanInterface ?? "wan",
+        await ApplyAutomaticRunCountersAsync(db, tracer, tracer.State.WanInterface ?? "wan",
             isUnboundRun: true, slug, "the primary WAN", ct);
 
         // The tracer already ran the shared post-run evaluation when the run settled in
@@ -265,15 +265,15 @@ public class UpstreamRediscoveryService : BackgroundService
     /// Discovers the upstream path of every WAN that has a context, one WAN at a time.
     ///
     /// Each run waits for the health gate, and a run that comes back degraded is not committed.
-    /// The commit is automatic, so it never pauses an existing target on one run's reachability
-    /// alone; the unanswered counter pauses one that stays unanswered across runs.
+    /// The commit is automatic, so it never pauses an existing target on one run's verdict; the
+    /// shared counters pause one whose verdict holds across runs, as they do for the primary WAN.
     ///
     /// Each context traces the WAN it names, bound the way its targets are probed, and its
     /// access/transit targets are committed straight away rather than staged for review: the
-    /// review flow is the primary WAN's single global flag, and a secondary WAN's candidates
-    /// have nowhere to be reviewed until per-WAN review lands. Committing is what gives that
-    /// WAN targets to probe and hop ancestry to grade at all - the alternative is discovering
-    /// nothing for it.
+    /// review flag is the primary WAN's alone, and the Upstream Path Discovery panel's per-WAN view
+    /// is an affordance, not a gate (owner-confirmed with Phase 3 of multi-WAN monitoring).
+    /// Committing is what gives that WAN targets to probe and hop ancestry to grade at all - the
+    /// alternative is discovering nothing for it.
     ///
     /// Cadence is per-WAN, off that WAN's own <see cref="WanDiscoveryContext.LastDiscoveryAt"/>,
     /// so the WANs don't all sweep on the same hour and a new context discovers on the next tick.
@@ -337,34 +337,7 @@ public class UpstreamRediscoveryService : BackgroundService
                         context.Name, context.WanInterface, tracer.State.Step, tracer.State.FailureMessage ?? "no candidates");
                     continue;
                 }
-                if (await DiscardsDegradedRunAsync(db, tracer.State, context.WanInterface!, slug, label, ct))
-                {
-                    tracer.ResetToIdle();
-                    continue;
-                }
-
-                await ApplyUnansweredTargetsAsync(db, tracer.State, context.WanInterface!, isUnboundRun: false, slug, label, ct);
-                await ApplyTransitDriftAsync(db, tracer, context.WanInterface!, isUnboundRun: false, slug, label, ct);
-
-                // Counted before the commit, which clears the review lists.
-                var detail = new
-                {
-                    wan = context.WanInterface,
-                    accessHops = tracer.State.AccessHops.Count(h => h.Enabled),
-                    transitAsns = tracer.State.TransitAsns.Count(t => t.Enabled),
-                    unreachable = tracer.State.ReachabilityFailed,
-                    checkedCandidates = tracer.State.ReachabilityChecked,
-                };
-                await tracer.CommitResultsAsync(automatic: true, ct);
-                // Same action as an operator's commit, so both show together in the Audit Log.
-                _audit?.Log(Auditing.AuditEventBuilder.FromSystem(
-                    NetworkOptimizer.Storage.Models.Identity.AuditCategories.Action,
-                    NetworkOptimizer.Storage.Models.Identity.AuditActions.MonitoringSetupChanged,
-                    targetType: "upstream_discovery",
-                    targetId: context.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    targetName: context.Name,
-                    siteSlug: slug,
-                    details: detail));
+                await CompleteContextRunAsync(db, tracer, context, slug, label, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)
@@ -375,6 +348,78 @@ public class UpstreamRediscoveryService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// What a completed run of a vantage WAN does: discard a degraded run, run the shared counters
+    /// (the same ones the primary WAN runs), then commit automatically, since a vantage WAN has no
+    /// review gate (the panel's per-WAN view is an affordance, not a gate). The commit never pauses on
+    /// one run's verdict; each target it adds, pauses, or resumes is logged and audited.
+    /// </summary>
+    internal async Task CompleteContextRunAsync(NetworkOptimizerDbContext db, UpstreamTracerService tracer,
+        WanContext context, string slug, string label, CancellationToken ct)
+    {
+        if (await DiscardsDegradedRunAsync(db, tracer.State, context.WanInterface!, slug, label, ct))
+        {
+            tracer.ResetToIdle();
+            return;
+        }
+
+        await ApplyAutomaticRunCountersAsync(db, tracer, context.WanInterface!, isUnboundRun: false, slug, label, ct);
+
+        // Counted before the commit, which clears the review lists.
+        var detail = new
+        {
+            wan = context.WanInterface,
+            accessHops = tracer.State.AccessHops.Count(h => h.Enabled),
+            transitAsns = tracer.State.TransitAsns.Count(t => t.Enabled),
+            unreachable = tracer.State.ReachabilityFailed,
+            checkedCandidates = tracer.State.ReachabilityChecked,
+        };
+        var changes = await tracer.CommitResultsAsync(automatic: true, ct);
+        // Same action as an operator's commit, so both show together in the Audit Log.
+        _audit?.Log(Auditing.AuditEventBuilder.FromSystem(
+            NetworkOptimizer.Storage.Models.Identity.AuditCategories.Action,
+            NetworkOptimizer.Storage.Models.Identity.AuditActions.MonitoringSetupChanged,
+            targetType: "upstream_discovery",
+            targetId: context.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            targetName: context.Name,
+            siteSlug: slug,
+            details: new { detail.wan, detail.accessHops, detail.transitAsns, detail.unreachable, detail.checkedCandidates,
+                added = changes.Added.Count, paused = changes.Paused.Count, resumed = changes.Resumed.Count }));
+
+        foreach (var row in changes.Added)
+        {
+            _logger.LogInformation("Added upstream target {Name} ({Address}) for {Label} on site {Slug}: found by an automatic discovery run",
+                row.Name, row.Address, label, slug);
+            AuditTargetChange(row, slug, enabled: true, "found by an automatic discovery run");
+        }
+        foreach (var row in changes.Paused)
+        {
+            _logger.LogInformation("Paused upstream target {Name} ({Address}) for {Label} on site {Slug}: {Reason}",
+                row.Name, row.Address, label, slug, row.PauseReason ?? "paused by an automatic discovery commit");
+            AuditTargetChange(row, slug, enabled: false, row.PauseReason ?? "paused by an automatic discovery commit");
+        }
+        foreach (var row in changes.Resumed)
+        {
+            _logger.LogInformation("Resumed upstream target {Name} ({Address}) for {Label} on site {Slug}: resumed by an automatic discovery commit",
+                row.Name, row.Address, label, slug);
+            AuditTargetChange(row, slug, enabled: true, "resumed by an automatic discovery commit");
+        }
+    }
+
+    /// <summary>
+    /// The counters every accepted automatic run feeds, primary and vantage alike, in one place so
+    /// the two paths cannot drift apart: unanswered, customer premises, then off the path (drift).
+    /// </summary>
+    private async Task ApplyAutomaticRunCountersAsync(NetworkOptimizerDbContext db, UpstreamTracerService tracer,
+        string wanInterface, bool isUnboundRun, string slug, string label, CancellationToken ct)
+    {
+        await ApplyUnansweredTargetsAsync(db, tracer.State, wanInterface, isUnboundRun, slug, label, ct);
+        await ApplyCustomerPremisesAsync(db, tracer.State, wanInterface, isUnboundRun, slug, label, ct);
+        await ApplyTransitDriftAsync(db, tracer, wanInterface, isUnboundRun, slug, label, ct);
+    }
+
+    /// <summary>The clock the counters read; tests replace it to cross the 6 h gates.</summary>
+    internal Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
 
     /// <summary>
     /// Whether this context's discovery can actually be bound to its WAN by the agent that would
@@ -572,24 +617,25 @@ public class UpstreamRediscoveryService : BackgroundService
     /// <summary>Minimum time between two counted misses of one target, so hourly retries count once.</summary>
     internal static readonly TimeSpan UnansweredIncrementGate = TimeSpan.FromHours(6);
 
-    internal const string UnansweredPausedMark = "paused";
-    internal const string UnansweredKeptMark = "kept";
+    // The legacy per-WAN marks' "paused" value (FoldLegacyMarksAsync); "kept" is the only other one.
+    internal const string LegacyPausedMark = "paused";
 
-    /// <summary>The rows a run's unanswered counter paused, and the ones it resumed.</summary>
-    internal sealed record UnansweredOutcome(List<MonitoringTarget> Paused, List<MonitoringTarget> Resumed);
+    /// <summary>The rows a run's unanswered counter paused and resumed, and its per-target decisions (for the debug log).</summary>
+    internal sealed record UnansweredOutcome(List<MonitoringTarget> Paused, List<MonitoringTarget> Resumed, List<string> Judgments);
 
     /// <summary>
     /// Counts, per target, the accepted automatic runs it did not answer in, and pauses its enabled
-    /// rows on this WAN once <see cref="UnansweredRunsBeforePause"/> are counted. A target the counter
-    /// paused resumes when a later run reaches it. Hand-added targets are never counted, and an
-    /// admin who resumes a paused target keeps it until it answers once. Off-path candidates are
-    /// left to the off-path counter. A resume also checks the run's candidate, so the commit that
-    /// follows keeps it. Does not SaveChanges; the caller's does.
+    /// rows on this WAN once <see cref="UnansweredRunsBeforePause"/> are counted, recording the pause on
+    /// the row. A target the counter paused resumes when a later run reaches it; a pause with any other
+    /// origin is never undone here. Hand-added targets are never counted, and an admin who resumes a
+    /// paused target keeps it until it answers once. Off-path candidates are left to the drift counter.
+    /// A resume also checks the run's candidate, so the commit that follows keeps it. Does not
+    /// SaveChanges; the caller's does.
     /// </summary>
     internal static async Task<UnansweredOutcome> RecordUnansweredTargetsAsync(NetworkOptimizerDbContext db,
         UpstreamTracerState state, string wanInterface, bool isUnboundRun, DateTime nowUtc, CancellationToken ct)
     {
-        var outcome = new UnansweredOutcome(new(), new());
+        var outcome = new UnansweredOutcome(new(), new(), new());
         // A provider change replaces the whole path; its misses say nothing about one target.
         if (state.IspChange != null) return outcome;
 
@@ -604,78 +650,180 @@ public class UpstreamRediscoveryService : BackgroundService
             See(transit.HopAddress ?? transit.PathProxyTarget, !transit.Unreachable);
 
         var priorCounts = await LoadUnansweredCountsAsync(db, wanInterface, ct);
-        var marks = await LoadUnansweredMarksAsync(db, wanInterface, ct);
         var nextCounts = new Dictionary<string, MissRecord>(StringComparer.OrdinalIgnoreCase);
 
-        if (answeredByAddress.Count > 0)
+        var rows = (await db.MonitoringTargets
+                .Where(t => t.DiscoveryMethod != DiscoveryMethod.UserProvided
+                    && (t.TargetType == MonitoringTargetType.AccessIsp
+                        || t.TargetType == MonitoringTargetType.Transit
+                        || t.TargetType == MonitoringTargetType.InternetService))
+                .ToListAsync(ct))
+            .Where(t => UpstreamTracerService.OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun))
+            .ToList();
+        await FoldLegacyMarksAsync(db, UnansweredPausedKey(wanInterface), TargetPauseOrigin.Unanswered,
+            TargetPauseRecord.UnansweredReason(UnansweredRunsBeforePause), rows, ct);
+
+        foreach (var (address, answered) in answeredByAddress)
         {
-            var addresses = answeredByAddress.Keys.ToList();
-            var rows = (await db.MonitoringTargets
-                    .Where(t => addresses.Contains(t.Address)
-                        && t.DiscoveryMethod != DiscoveryMethod.UserProvided
-                        && (t.TargetType == MonitoringTargetType.AccessIsp
-                            || t.TargetType == MonitoringTargetType.Transit
-                            || t.TargetType == MonitoringTargetType.InternetService))
-                    .ToListAsync(ct))
-                .Where(t => UpstreamTracerService.OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun))
-                .ToList();
+            var owned = rows.Where(r => string.Equals(r.Address, address, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (owned.Count == 0) continue;
 
-            foreach (var (address, answered) in answeredByAddress)
+            var ours = owned.Where(r => !r.Enabled && r.PauseOrigin == TargetPauseOrigin.Unanswered).ToList();
+            if (ours.Count > 0)
             {
-                var owned = rows.Where(r => string.Equals(r.Address, address, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (owned.Count == 0)
+                if (!answered) continue;
+                foreach (var row in ours)
                 {
-                    marks.Remove(address);
-                    continue;
+                    row.MarkResumed(byUser: false);
+                    outcome.Resumed.Add(row);
                 }
-
-                if (marks.TryGetValue(address, out var mark))
-                {
-                    if (answered)
-                    {
-                        if (mark == UnansweredPausedMark)
-                        {
-                            foreach (var row in owned.Where(r => !r.Enabled))
-                            {
-                                row.Enabled = true;
-                                outcome.Resumed.Add(row);
-                            }
-                            // The candidate copied the paused row's checkbox; left unchecked, the
-                            // commit (or the review) would pause the row again.
-                            CheckCandidates(state, address);
-                        }
-                        marks.Remove(address);
-                    }
-                    else if (mark == UnansweredPausedMark && owned.Any(r => r.Enabled))
-                        marks[address] = UnansweredKeptMark;   // an admin resumed it: theirs until it answers
-                    continue;
-                }
-
-                if (answered) continue;
-                var enabled = owned.Where(r => r.Enabled).ToList();
-                if (enabled.Count == 0) continue;
-
-                var hadPrior = priorCounts.TryGetValue(address, out var prior);
-                var record = hadPrior && nowUtc - prior.LastIncrementUtc < UnansweredIncrementGate
-                    ? prior
-                    : new MissRecord((hadPrior ? prior.Count : 0) + 1, nowUtc);
-                if (record.Count >= UnansweredRunsBeforePause)
-                {
-                    foreach (var row in enabled) row.Enabled = false;
-                    outcome.Paused.AddRange(enabled);
-                    marks[address] = UnansweredPausedMark;
-                }
-                else
-                    nextCounts[address] = record;
+                // The candidate copied the paused row's checkbox; left unchecked, the
+                // commit (or the review) would pause the row again.
+                CheckCandidates(state, address);
+                continue;
             }
+
+            // An admin resumed this counter's pause: theirs until it answers once.
+            var kept = owned.Where(r => r.IsHeldAgainst(TargetPauseOrigin.Unanswered)).ToList();
+            if (kept.Count > 0)
+            {
+                if (answered) foreach (var row in kept) row.ReleaseHold(TargetPauseOrigin.Unanswered);
+                else outcome.Judgments.Add($"{address}: no answer, but an admin resumed it; left alone until it answers");
+                continue;
+            }
+
+            if (answered) continue;
+            var enabled = owned.Where(r => r.Enabled).ToList();
+            if (enabled.Count == 0) continue;
+
+            var hadPrior = priorCounts.TryGetValue(address, out var prior);
+            var record = hadPrior && nowUtc - prior.LastIncrementUtc < UnansweredIncrementGate
+                ? prior
+                : new MissRecord((hadPrior ? prior.Count : 0) + 1, nowUtc);
+            outcome.Judgments.Add($"{address}: no answer, run {record.Count} of {UnansweredRunsBeforePause}"
+                + (hadPrior && record == prior ? " (within 6 h of the last count, held)" : ""));
+            if (record.Count >= UnansweredRunsBeforePause)
+            {
+                foreach (var row in enabled)
+                    row.MarkPaused(TargetPauseOrigin.Unanswered, TargetPauseRecord.SystemActor,
+                        TargetPauseRecord.UnansweredReason(UnansweredRunsBeforePause), nowUtc);
+                outcome.Paused.AddRange(enabled);
+            }
+            else
+                nextCounts[address] = record;
         }
 
-        // A target this run's trace did not reach drops its count: the off-path counter owns that
-        // case, and a held count would keep the WAN on the recheck cadence indefinitely.
+        // A target this run's trace did not reach drops its count: the drift and off-path ASN
+        // counters own that case, and a held count would keep the WAN on the recheck cadence indefinitely.
         await SaveSettingAsync(db, UnansweredRunsKey(wanInterface), nextCounts.Count == 0 ? null : SerializeCounts(nextCounts), ct);
-        await SaveSettingAsync(db, UnansweredPausedKey(wanInterface), marks.Count == 0 ? null : JsonSerializer.Serialize(marks), ct);
         return outcome;
     }
+
+    /// <summary>
+    /// Moves a counter's per-WAN "paused" / "kept" marks (the record before pause origins were kept
+    /// on the row) onto the rows it owns, then clears the setting. A no-op once a WAN is converted.
+    /// </summary>
+    internal static async Task FoldLegacyMarksAsync(NetworkOptimizerDbContext db, string key, TargetPauseOrigin origin,
+        string reason, IReadOnlyList<MonitoringTarget> ownedRows, CancellationToken ct)
+    {
+        var marks = await LoadAddressMarksAsync(db, key, ct);
+        if (marks.Count == 0) return;
+        foreach (var (address, mark) in marks)
+            foreach (var row in ownedRows.Where(r => string.Equals(r.Address, address, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (!row.Enabled && row.PauseOrigin == null && mark == LegacyPausedMark)
+                {
+                    row.PauseOrigin = origin;
+                    row.PausedBy = TargetPauseRecord.SystemActor;
+                    row.PauseReason = reason;
+                }
+                else if (row.Enabled && row.ResumedOverOrigin == null)
+                    row.ResumedOverOrigin = origin;   // "kept", or "paused" that someone has since resumed
+            }
+        await SaveSettingAsync(db, key, null, ct);
+    }
+
+    /// <summary>Automatic runs, at least <see cref="UnansweredIncrementGate"/> apart, a saved access hop is judged customer premises in before it is paused.</summary>
+    internal const int CustomerPremisesRunsBeforePause = UnansweredRunsBeforePause;
+
+    /// <summary>The rows the customer-premises counter paused and resumed, and its per-hop decisions (for the debug log).</summary>
+    internal sealed record CustomerPremisesOutcome(List<MonitoringTarget> Paused, List<MonitoringTarget> Resumed, List<string> Judgments);
+
+    /// <summary>
+    /// Counts, per saved auto-discovered access hop, the accepted automatic runs that judged it
+    /// customer premises, and pauses it once <see cref="CustomerPremisesRunsBeforePause"/> are counted,
+    /// the same evidence rule as the other counters. An operator's commit still pauses on one run,
+    /// because they saw the review. A hop this counter paused resumes when a later run reaches it and
+    /// judges it the ISP's; an admin who resumes it keeps it until then. Hand-added hops are never
+    /// counted, and a run that staged a provider change counts nothing. Does not SaveChanges.
+    /// </summary>
+    internal static async Task<CustomerPremisesOutcome> RecordCustomerPremisesAsync(NetworkOptimizerDbContext db,
+        UpstreamTracerState state, string wanInterface, bool isUnboundRun, DateTime nowUtc, CancellationToken ct)
+    {
+        var outcome = new CustomerPremisesOutcome(new(), new(), new());
+        if (state.IspChange != null) return outcome;
+
+        var rows = (await db.MonitoringTargets
+                .Where(t => t.TargetType == MonitoringTargetType.AccessIsp && t.DiscoveryMethod != DiscoveryMethod.UserProvided)
+                .ToListAsync(ct))
+            .Where(t => UpstreamTracerService.OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun))
+            .ToList();
+        var priorCounts = await LoadAddressCountsAsync(db, CustomerPremisesRunsKey(wanInterface), ct);
+        var nextCounts = new Dictionary<string, MissRecord>(StringComparer.OrdinalIgnoreCase);
+
+        // A hop that did not answer has no verdict this run; one judged anything else is the ISP's.
+        foreach (var hop in state.AccessHops.Where(h => !h.Unreachable))
+        {
+            var owned = rows.Where(r => string.Equals(r.Address, hop.Address, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (owned.Count == 0) continue;
+
+            var ours = owned.Where(r => !r.Enabled && r.PauseOrigin == TargetPauseOrigin.CustomerPremises).ToList();
+            if (ours.Count > 0)
+            {
+                if (hop.CustomerPremises) continue;
+                foreach (var row in ours)
+                {
+                    row.MarkResumed(byUser: false);
+                    outcome.Resumed.Add(row);
+                }
+                CheckCandidates(state, hop.Address);
+                continue;
+            }
+
+            var kept = owned.Where(r => r.IsHeldAgainst(TargetPauseOrigin.CustomerPremises)).ToList();
+            if (kept.Count > 0)
+            {
+                if (!hop.CustomerPremises) foreach (var row in kept) row.ReleaseHold(TargetPauseOrigin.CustomerPremises);
+                else outcome.Judgments.Add($"{hop.Address}: customer premises, but an admin resumed it; left alone");
+                continue;
+            }
+
+            if (!hop.CustomerPremises) continue;
+            var enabled = owned.Where(r => r.Enabled).ToList();
+            if (enabled.Count == 0) continue;
+
+            var hadPrior = priorCounts.TryGetValue(hop.Address, out var prior);
+            var record = hadPrior && nowUtc - prior.LastIncrementUtc < UnansweredIncrementGate
+                ? prior
+                : new MissRecord((hadPrior ? prior.Count : 0) + 1, nowUtc);
+            outcome.Judgments.Add($"{hop.Address}: customer premises, run {record.Count} of {CustomerPremisesRunsBeforePause}");
+            if (record.Count >= CustomerPremisesRunsBeforePause)
+            {
+                foreach (var row in enabled)
+                    row.MarkPaused(TargetPauseOrigin.CustomerPremises, TargetPauseRecord.SystemActor,
+                        TargetPauseRecord.CustomerPremisesReason(CustomerPremisesRunsBeforePause), nowUtc);
+                outcome.Paused.AddRange(enabled);
+            }
+            else
+                nextCounts[hop.Address] = record;
+        }
+
+        await SaveSettingAsync(db, CustomerPremisesRunsKey(wanInterface), nextCounts.Count == 0 ? null : SerializeCounts(nextCounts), ct);
+        return outcome;
+    }
+
+    private static string CustomerPremisesRunsKey(string wanInterface) =>
+        SystemSettingKeys.UpstreamCustomerPremisesRunsPrefix + wanInterface;
 
     private static void CheckCandidates(UpstreamTracerState state, string address)
     {
@@ -707,10 +855,6 @@ public class UpstreamRediscoveryService : BackgroundService
         NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct) =>
         LoadAddressCountsAsync(db, UnansweredRunsKey(wanInterface), ct);
 
-    private static Task<Dictionary<string, string>> LoadUnansweredMarksAsync(
-        NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct) =>
-        LoadAddressMarksAsync(db, UnansweredPausedKey(wanInterface), ct);
-
     /// <summary>A per-address count map (address -> {"c":count,"t":utc}) stored under one setting key.</summary>
     private static async Task<Dictionary<string, MissRecord>> LoadAddressCountsAsync(
         NetworkOptimizerDbContext db, string key, CancellationToken ct)
@@ -737,7 +881,7 @@ public class UpstreamRediscoveryService : BackgroundService
         return result;
     }
 
-    /// <summary>A per-address mark map (address -> "paused" / "kept") stored under one setting key.</summary>
+    /// <summary>A legacy per-address mark map (address -> "paused" / "kept") stored under one setting key.</summary>
     private static async Task<Dictionary<string, string>> LoadAddressMarksAsync(
         NetworkOptimizerDbContext db, string key, CancellationToken ct)
     {
@@ -776,20 +920,45 @@ public class UpstreamRediscoveryService : BackgroundService
     private async Task ApplyUnansweredTargetsAsync(NetworkOptimizerDbContext db, UpstreamTracerState state,
         string wanInterface, bool isUnboundRun, string slug, string label, CancellationToken ct)
     {
-        var outcome = await RecordUnansweredTargetsAsync(db, state, wanInterface, isUnboundRun, DateTime.UtcNow, ct);
+        var outcome = await RecordUnansweredTargetsAsync(db, state, wanInterface, isUnboundRun, UtcNow(), ct);
         await db.SaveChangesAsync(ct);
+        foreach (var judgment in outcome.Judgments)
+            _logger.LogDebug("Unanswered check for {Label} on site {Slug}: {Judgment}", label, slug, judgment);
         foreach (var row in outcome.Paused)
         {
             _logger.LogInformation(
                 "Paused upstream target {Name} ({Address}) for {Label} on site {Slug}: it did not answer in {Runs} discovery runs at least {Hours:0} h apart",
                 row.Name, row.Address, label, slug, UnansweredRunsBeforePause, UnansweredIncrementGate.TotalHours);
-            AuditTargetChange(row, slug, enabled: false, $"no answer in {UnansweredRunsBeforePause} discovery runs");
+            AuditTargetChange(row, slug, enabled: false, row.PauseReason ?? TargetPauseRecord.UnansweredReason(UnansweredRunsBeforePause));
         }
         foreach (var row in outcome.Resumed)
         {
             _logger.LogInformation("Resumed upstream target {Name} ({Address}) for {Label} on site {Slug}: it answers again",
                 row.Name, row.Address, label, slug);
             AuditTargetChange(row, slug, enabled: true, "answers again");
+        }
+    }
+
+    /// <summary>Counts the run's customer-premises verdicts, saves, and logs and audits every pause and resume.</summary>
+    private async Task ApplyCustomerPremisesAsync(NetworkOptimizerDbContext db, UpstreamTracerState state,
+        string wanInterface, bool isUnboundRun, string slug, string label, CancellationToken ct)
+    {
+        var outcome = await RecordCustomerPremisesAsync(db, state, wanInterface, isUnboundRun, UtcNow(), ct);
+        await db.SaveChangesAsync(ct);
+        foreach (var judgment in outcome.Judgments)
+            _logger.LogDebug("Customer-premises check for {Label} on site {Slug}: {Judgment}", label, slug, judgment);
+        foreach (var row in outcome.Paused)
+        {
+            _logger.LogInformation(
+                "Paused upstream target {Name} ({Address}) for {Label} on site {Slug}: judged customer premises in {Runs} discovery runs at least {Hours:0} h apart",
+                row.Name, row.Address, label, slug, CustomerPremisesRunsBeforePause, UnansweredIncrementGate.TotalHours);
+            AuditTargetChange(row, slug, enabled: false, row.PauseReason ?? "customer premises");
+        }
+        foreach (var row in outcome.Resumed)
+        {
+            _logger.LogInformation("Resumed upstream target {Name} ({Address}) for {Label} on site {Slug}: judged the ISP's again",
+                row.Name, row.Address, label, slug);
+            AuditTargetChange(row, slug, enabled: true, "judged the ISP's again");
         }
     }
 
@@ -805,6 +974,8 @@ public class UpstreamRediscoveryService : BackgroundService
             {
                 enabled,
                 address = row.Address,
+                wan = row.WanInterface,
+                origin = row.PauseOrigin?.ToString(),
                 reason,
             }));
 
@@ -827,8 +998,9 @@ public class UpstreamRediscoveryService : BackgroundService
     /// same router), else the RTT it last measured on the path. No reference leaves it alone, so a
     /// legitimately distant hop is never judged against a near one.
     /// <para>
-    /// A paused target resumes when a later run finds it on the path; an admin who resumes it keeps it
-    /// until then. Skipped for a run that staged a provider change. Does not SaveChanges.
+    /// A target this counter paused (its row's <see cref="TargetPauseOrigin.OffPath"/>) resumes when a
+    /// later run finds it on the path; an admin who resumes it keeps it until then. The transit witness
+    /// is never judged. Skipped for a run that staged a provider change. Does not SaveChanges.
     /// </para>
     /// </summary>
     /// <param name="ping">Direct-ping minimum RTT per address, null where it did not answer enough.</param>
@@ -853,21 +1025,23 @@ public class UpstreamRediscoveryService : BackgroundService
             .Select(t => t.HopAddress!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var rows = (await db.MonitoringTargets
+        // The curated transit witness is never judged here: it is an anycast anchor, attached while its
+        // network is near transit and retired with that network by the off-path ASN counter.
+        var ownedRows = (await db.MonitoringTargets
                 .Where(t => t.TargetType == MonitoringTargetType.Transit && t.DiscoveryMethod == DiscoveryMethod.DirectRouter)
                 .ToListAsync(ct))
             .Where(t => !string.IsNullOrEmpty(t.Address)
+                && !t.TargetId.StartsWith(UpstreamTracerService.TransitWitnessIdPrefix, StringComparison.OrdinalIgnoreCase)
                 && UpstreamTracerService.OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun))
-            .GroupBy(t => t.Address, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        await FoldLegacyMarksAsync(db, DriftPausedKey(wanInterface), TargetPauseOrigin.OffPath,
+            TargetPauseRecord.OffPathReason(DriftRunsBeforePause), ownedRows, ct);
+        var rows = ownedRows.GroupBy(t => t.Address, StringComparer.OrdinalIgnoreCase).ToList();
 
         var priorCounts = await LoadAddressCountsAsync(db, DriftRunsKey(wanInterface), ct);
-        var marks = await LoadAddressMarksAsync(db, DriftPausedKey(wanInterface), ct);
         var priorRtts = await LoadOnPathRttsAsync(db, wanInterface, ct);
         var nextCounts = new Dictionary<string, MissRecord>(StringComparer.OrdinalIgnoreCase);
         var nextRtts = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        var owned = rows.Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var address in marks.Keys.Where(a => !owned.Contains(a)).ToList()) marks.Remove(address);
 
         var drifted = new List<(IGrouping<string, MonitoringTarget> Rows, TransitAsnCandidate? Sibling)>();
         var toPing = new List<(IGrouping<string, MonitoringTarget> Rows, double ReferenceMs, TransitAsnCandidate? Sibling)>();
@@ -875,29 +1049,27 @@ public class UpstreamRediscoveryService : BackgroundService
         {
             var address = group.Key;
             if (priorRtts.TryGetValue(address, out var lastRtt)) nextRtts[address] = lastRtt;
-            marks.TryGetValue(address, out var mark);
+            var ours = group.Where(r => !r.Enabled && r.PauseOrigin == TargetPauseOrigin.OffPath).ToList();
+            var kept = group.Where(r => r.IsHeldAgainst(TargetPauseOrigin.OffPath)).ToList();
 
             if (onPathByAddress.TryGetValue(address, out var seen))
             {
                 nextRtts[address] = seen.VerifiedRttMs!.Value;
-                if (mark == UnansweredPausedMark)
+                foreach (var row in ours)
                 {
-                    foreach (var row in group.Where(r => !r.Enabled))
-                    {
-                        row.Enabled = true;
-                        outcome.Resumed.Add(row);
-                    }
-                    // The candidate copied the paused row's checkbox; left unchecked, a commit would pause it again.
-                    CheckCandidates(state, address);
+                    row.MarkResumed(byUser: false);
+                    outcome.Resumed.Add(row);
                 }
-                marks.Remove(address);
+                // The candidate copied the paused row's checkbox; left unchecked, a commit would pause it again.
+                if (ours.Count > 0) CheckCandidates(state, address);
+                foreach (var row in kept) row.ReleaseHold(TargetPauseOrigin.OffPath);
                 continue;
             }
 
-            if (mark != null)
+            if (ours.Count > 0) continue;
+            if (kept.Count > 0)
             {
-                if (mark == UnansweredPausedMark && group.Any(r => r.Enabled))
-                    marks[address] = UnansweredKeptMark;   // an admin resumed it: theirs until it is on the path again
+                outcome.Judgments.Add($"{address}: an admin resumed it after an off-path pause; left alone until it is on the path again");
                 continue;
             }
 
@@ -947,9 +1119,10 @@ public class UpstreamRediscoveryService : BackgroundService
                 continue;
             }
             var enabled = group.Where(r => r.Enabled).ToList();
-            foreach (var row in enabled) row.Enabled = false;
+            foreach (var row in enabled)
+                row.MarkPaused(TargetPauseOrigin.OffPath, TargetPauseRecord.SystemActor,
+                    TargetPauseRecord.OffPathReason(DriftRunsBeforePause), nowUtc);
             outcome.Paused.AddRange(enabled);
-            marks[address] = UnansweredPausedMark;
             if (sibling != null
                 && !outcome.Replacements.Any(r => string.Equals(r.HopAddress, sibling.HopAddress, StringComparison.OrdinalIgnoreCase)))
                 outcome.Replacements.Add(sibling);
@@ -967,7 +1140,6 @@ public class UpstreamRediscoveryService : BackgroundService
         }
 
         await SaveSettingAsync(db, DriftRunsKey(wanInterface), nextCounts.Count == 0 ? null : SerializeCounts(nextCounts), ct);
-        await SaveSettingAsync(db, DriftPausedKey(wanInterface), marks.Count == 0 ? null : JsonSerializer.Serialize(marks), ct);
         await SaveSettingAsync(db, OnPathRttKey(wanInterface), nextRtts.Count == 0 ? null : JsonSerializer.Serialize(nextRtts), ct);
         return outcome;
     }
@@ -1013,21 +1185,38 @@ public class UpstreamRediscoveryService : BackgroundService
     }
 
     /// <summary>WANs with a drift count in flight, which re-check on <see cref="PendingRecheckInterval"/>.</summary>
-    internal static async Task<HashSet<string>> LoadDriftPendingWansAsync(NetworkOptimizerDbContext db, CancellationToken ct)
+    internal static Task<HashSet<string>> LoadDriftPendingWansAsync(NetworkOptimizerDbContext db, CancellationToken ct) =>
+        LoadPendingWansAsync(db, SystemSettingKeys.UpstreamDriftRunsPrefix, ct);
+
+    /// <summary>WANs with a non-null value under a per-WAN counter prefix.</summary>
+    private static async Task<HashSet<string>> LoadPendingWansAsync(NetworkOptimizerDbContext db, string prefix, CancellationToken ct)
     {
         var keys = await db.SystemSettings.AsNoTracking()
-            .Where(s => s.Key.StartsWith(SystemSettingKeys.UpstreamDriftRunsPrefix) && s.Value != null)
+            .Where(s => s.Key.StartsWith(prefix) && s.Value != null)
             .Select(s => s.Key)
             .ToListAsync(ct);
-        return keys.Select(k => k[SystemSettingKeys.UpstreamDriftRunsPrefix.Length..])
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return keys.Select(k => k[prefix.Length..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>WANs with any per-target count in flight (unanswered or drift).</summary>
-    private static async Task<HashSet<string>> LoadRecheckPendingWansAsync(NetworkOptimizerDbContext db, CancellationToken ct)
+    /// <summary>Whether a count is in flight on a WAN no vantage context owns: the primary run's.</summary>
+    internal static async Task<bool> PrimaryHasPendingRecheckAsync(NetworkOptimizerDbContext db, CancellationToken ct)
     {
-        var wans = await LoadUnansweredPendingWansAsync(db, ct);
+        var contextWans = (await db.WanContexts.AsNoTracking().Select(c => c.WanInterface).ToListAsync(ct))
+            .Where(w => !string.IsNullOrEmpty(w)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return (await LoadRecheckPendingWansAsync(db, ct)).Any(w => !contextWans.Contains(w));
+    }
+
+    /// <summary>
+    /// WANs with any count in flight (an absent ASN, or a target unanswered, off the path, or judged
+    /// customer premises), each of which re-checks on <see cref="PendingRecheckInterval"/>. Per WAN: one
+    /// WAN's count never moves another WAN's cadence.
+    /// </summary>
+    internal static async Task<HashSet<string>> LoadRecheckPendingWansAsync(NetworkOptimizerDbContext db, CancellationToken ct)
+    {
+        var wans = await LoadPendingWansAsync(db, SystemSettingKeys.UpstreamAbsentAsnCountsPrefix, ct);
+        wans.UnionWith(await LoadUnansweredPendingWansAsync(db, ct));
         wans.UnionWith(await LoadDriftPendingWansAsync(db, ct));
+        wans.UnionWith(await LoadPendingWansAsync(db, SystemSettingKeys.UpstreamCustomerPremisesRunsPrefix, ct));
         return wans;
     }
 
@@ -1046,7 +1235,7 @@ public class UpstreamRediscoveryService : BackgroundService
     {
         try
         {
-            var outcome = await RecordTransitDriftAsync(db, tracer.State, wanInterface, isUnboundRun, DateTime.UtcNow,
+            var outcome = await RecordTransitDriftAsync(db, tracer.State, wanInterface, isUnboundRun, UtcNow(),
                 targets => tracer.PingCommittedTargetsAsync(targets, ct), ct);
             foreach (var judgment in outcome.Judgments)
                 _logger.LogDebug("Transit drift check for {Label} on site {Slug}: {Judgment}", label, slug, judgment);
@@ -1059,7 +1248,7 @@ public class UpstreamRediscoveryService : BackgroundService
                 _logger.LogInformation(
                     "Paused upstream target {Name} ({Address}) for {Label} on site {Slug}: it measured off the path in {Runs} discovery runs at least {Hours:0} h apart while its network stayed on it",
                     row.Name, row.Address, label, slug, DriftRunsBeforePause, UnansweredIncrementGate.TotalHours);
-                AuditTargetChange(row, slug, enabled: false, $"off the path in {DriftRunsBeforePause} discovery runs");
+                AuditTargetChange(row, slug, enabled: false, row.PauseReason ?? TargetPauseRecord.OffPathReason(DriftRunsBeforePause));
             }
             foreach (var row in outcome.Resumed)
             {
@@ -1241,8 +1430,13 @@ public class UpstreamRediscoveryService : BackgroundService
     /// review UI and the scheduler's gate. Removed-detection stays persistence-gated: a single
     /// incomplete/degraded run only bumps a counter that resets the moment the ASN reappears.
     /// </summary>
+    internal static Task EvaluateCompletedRunAsync(
+        NetworkOptimizerDbContext db, UpstreamTracerState state, CancellationToken ct) =>
+        EvaluateCompletedRunAsync(db, state, DateTime.UtcNow, ct);
+
+    /// <inheritdoc cref="EvaluateCompletedRunAsync(NetworkOptimizerDbContext, UpstreamTracerState, CancellationToken)"/>
     internal static async Task EvaluateCompletedRunAsync(
-        NetworkOptimizerDbContext db, UpstreamTracerState state, CancellationToken ct)
+        NetworkOptimizerDbContext db, UpstreamTracerState state, DateTime nowUtc, CancellationToken ct)
     {
         var wanInterface = state.WanInterface ?? "wan";
         var (monitoredAsns, removalEligibleAsns) = await BuildCommittedViewsAsync(db, wanInterface, ct);
@@ -1266,7 +1460,7 @@ public class UpstreamRediscoveryService : BackgroundService
 
         var priorMisses = await LoadMissCountsAsync(db, wanInterface, ct);
         var eval = EvaluateChange(monitoredAsns, removalEligibleAsns, candidate, priorMisses,
-            DateTime.UtcNow, AbsentIncrementGate, RemovalConfirmRuns);
+            nowUtc, AbsentIncrementGate, RemovalConfirmRuns);
 
         var removedToPause = await BuildRemovedTransitAsnsAsync(db, wanInterface, eval.RemovalCandidates, ct);
 
@@ -1444,10 +1638,10 @@ public class UpstreamRediscoveryService : BackgroundService
     /// targets were paused.
     /// </summary>
     internal static async Task<int> ApplyIspChangeResetAsync(
-        NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct)
+        NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct, string pausedBy = TargetPauseRecord.SystemActor)
     {
         var stale = await LoadIspResetScopeAsync(db, wanInterface, ct);
-        foreach (var t in stale) t.Enabled = false;
+        foreach (var t in stale) t.MarkPaused(TargetPauseOrigin.IspChange, pausedBy, TargetPauseRecord.IspChangeReason, DateTime.UtcNow);
 
         await SaveMissCountsAsync(db, wanInterface, new(StringComparer.OrdinalIgnoreCase), ct);
 

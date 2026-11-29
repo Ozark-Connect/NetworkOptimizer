@@ -115,7 +115,8 @@ public static class SystemSettingKeys
     public const string UpstreamDiscoveryResultsReadyDismissed = "ui.upstream_discovery_results_ready_dismissed";
 
     // Per-WAN consecutive-miss counters for upstream re-discovery removed-detection. The full
-    // key is this prefix + WanInterface; the value is a JSON map of ASN identity -> miss count.
+    // key is this prefix + WanInterface; the value is a JSON map of ASN identity -> {"c":count,"t":utc}
+    // (a legacy bare-int count reads as gate-eligible).
     public const string UpstreamAbsentAsnCountsPrefix = "upstream.absent_asn_counts.";
 
     // An early re-discovery a Path Map path shift asked for. The full key is this prefix + the WAN's
@@ -143,8 +144,9 @@ public static class SystemSettingKeys
     // this prefix + WanInterface; the value is a JSON map of address -> {"c":count,"t":utc}, or null.
     public const string UpstreamUnansweredRunsPrefix = "upstream.unanswered_runs.";
 
-    // Per-WAN targets the unanswered counter paused ("paused"), or that an admin resumed after it
-    // did ("kept"). The full key is this prefix + WanInterface; the value is a JSON map of address -> mark.
+    // Legacy: per-WAN targets the unanswered counter paused ("paused"), or that an admin resumed
+    // after it did ("kept"), as a JSON map of address -> mark. Now kept on the target row
+    // (MonitoringTarget.PauseOrigin); the counter folds any value left here into the rows and clears it.
     public const string UpstreamUnansweredPausedPrefix = "upstream.unanswered_paused.";
 
     // Per-WAN count of automatic runs each transit target was judged off the path in while its ASN
@@ -152,9 +154,12 @@ public static class SystemSettingKeys
     // address -> {"c":count,"t":utc}, or null.
     public const string UpstreamDriftRunsPrefix = "upstream.drift_runs.";
 
-    // Per-WAN transit targets the drift counter paused ("paused"), or that an admin resumed after it
-    // did ("kept"). The full key is this prefix + WanInterface; the value is a JSON map of address -> mark.
+    // Legacy: the drift counter's marks, shaped as UpstreamUnansweredPausedPrefix. Folded into the rows.
     public const string UpstreamDriftPausedPrefix = "upstream.drift_paused.";
+
+    // Per-WAN count of automatic runs each saved access hop was judged customer premises in. The
+    // full key is this prefix + WanInterface; the value is a JSON map of address -> {"c":count,"t":utc}.
+    public const string UpstreamCustomerPremisesRunsPrefix = "upstream.cpe_runs.";
 
     // Per-WAN RTT each transit target last measured while on the path, the drift counter's reference
     // when no same-router hop is on the trace. The full key is this prefix + WanInterface; the value
