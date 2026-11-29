@@ -90,7 +90,17 @@ public static class SiteHealthSeriesBuilder
                 Mean(list.Select(h => h.Lan)) ?? 0, worst == null ? null : Tip(worst)));
         }
 
-        var (area, text, cost, at, href) = TopIssue(inRange);
+        var average = Mean(inRange.Select(h => h.Health));
+        var latest = inRange.LastOrDefault(h => h.Health != null);
+        // The card shows the latest hour's health beside the top issue, so when that hour is clearly worse than the
+        // range, its own top cost is the issue: a range leader averaging under a point cannot explain a score of 93.
+        var now = latest?.Health is { } lh && average is { } avg && avg - lh >= NowGapPoints
+            ? SiteHealthScorer.Contributors(latest).OrderByDescending(c => c.Impairment).FirstOrDefault()
+            : null;
+        var (area, text, cost, at, href) = now != null
+            ? (now.Area, now.Text, now.Impairment * 100, latest!.HourStart, now.Href)
+            : TopIssue(inRange);
+        var costText = now != null ? $"{Points("costs", cost)} now" : Points("avg", cost);
         // Wi-Fi text is "radio, measure": the card names the radio, the hover gives the measure. Other areas'
         // text is one phrase ("WAN outage, 12 min (ISP)") and is not split.
         var comma = area == "Wi-Fi" && text != null ? text.IndexOf(',') : -1;
@@ -98,10 +108,10 @@ public static class SiteHealthSeriesBuilder
         return new SiteHealthSeries
         {
             Points = points,
-            Average = Round(Mean(inRange.Select(h => h.Health))),
+            Average = Round(average),
             PreviousAverage = previous == null ? null : Round(Mean(previous.Select(h => h.Health))),
-            Latest = inRange.LastOrDefault(h => h.Health != null)?.Health,
-            TopIssue = text == null ? null : $"{area}: {subject} ({Points("avg", cost)})",
+            Latest = latest?.Health,
+            TopIssue = text == null ? null : $"{area}: {subject} ({costText})",
             TopDetail = comma > 0 ? text![(comma + 1)..].Trim() : null,
             TopDetailAt = comma > 0 ? at : null,
             TopArea = area,
@@ -145,6 +155,9 @@ public static class SiteHealthSeriesBuilder
 
     /// <summary>...or costs this many in any one hour, so a short sharp event (a WAN outage) is not averaged away.</summary>
     private const double IssuePeakHourPoints = 2;
+
+    /// <summary>The latest hour this many points under the range average names its own top cost as the issue.</summary>
+    internal const double NowGapPoints = 2;
 
     /// <summary>
     /// Of the areas that qualify as an issue, the one that cost the most over the range: its latest

@@ -483,6 +483,50 @@ public class SiteHealthTests
     }
 
     [Fact]
+    public void Loss_AlongsideLanLoss_UnderLanHealth_ScoresAsLocalLoss()
+    {
+        // LAN Health does not read Fabric target loss, so the window cannot be left to the LAN factor.
+        var h = Score(new HealthHourInputs
+        {
+            Hour = T, IdleRttMs = 2, LossWindows = QuietHour(new LossWindow(8, 0, true)), LanHealthImpairment = 0,
+        });
+
+        h.Health.Should().BeLessThan(100);
+        h.InternetIsp.Should().Be(0);
+        h.Worst.Should().Be("Internet: loss 8% for 5 min (LAN loss too)");
+    }
+
+    [Fact]
+    public void Series_ALatestHourWellBelowTheRange_NamesItsOwnCost()
+    {
+        var hours = Enumerable.Range(0, 24).Select(i => i < 23
+            ? HealthAt(98.8, Hour(i, ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B")))
+            : HealthAt(92.4, Hour(i, ("Internet", 0.065, "latency 5.6 ms vs 2.8 normal (ISP)"), ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B"))))
+            .ToList();
+
+        var series = SiteHealthSeriesBuilder.Build(hours, T, T.AddDays(1));
+
+        series.Latest.Should().Be(92.4);
+        series.TopIssue.Should().Be("Internet: latency 5.6 ms vs 2.8 normal (ISP) (costs 7 health points now)");
+        series.TopArea.Should().Be("Internet");
+    }
+
+    [Fact]
+    public void Series_ALatestHourNearTheRange_KeepsTheRangeIssue()
+    {
+        var hours = Enumerable.Range(0, 24).Select(i => HealthAt(98.8, Hour(i, ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B")))).ToList();
+
+        SiteHealthSeriesBuilder.Build(hours, T, T.AddDays(1)).TopIssue
+            .Should().Be("LAN: [Switch] A Port 6 to [Switch] B (avg 1 health point)");
+    }
+
+    private static SiteHealthHour HealthAt(double health, SiteHealthHour hour)
+    {
+        hour.Health = health;
+        return hour;
+    }
+
+    [Fact]
     public void FabricTargetWindow_SelectsTheTargetTheWindowAndTheLanScope() =>
         NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.FabricTargetWindow("t 1", 1_000, 900_000, "lan-health")
             .Should().Be("/monitoring?tab=performance&category=Fabric&target=t%201&at=1000&span=900000&wan=lan&via=lan-health");

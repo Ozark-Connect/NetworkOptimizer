@@ -115,7 +115,7 @@ public sealed record HealthContributor(string Area, double Impairment, string Te
 public static class SiteHealthScorer
 {
     /// <summary>Bump when the scoring changes; stored hours at an older version are recomputed.</summary>
-    public const int Version = 13;
+    public const int Version = 14;
 
     /// <summary>Gateway CPU at or above this, averaged over a window or an hour, makes that time's Internet impairment local.</summary>
     public const double GatewayBusyCpuPct = 90;
@@ -160,7 +160,7 @@ public static class SiteHealthScorer
 
         var upstream = Combine(outage, loss, latency);
         var isp = x.LocalCause == null ? upstream : 0;
-        var local = Combine(x.LocalCause == null ? 0 : upstream, bloat, losses.Gateway);
+        var local = Combine(x.LocalCause == null ? 0 : upstream, bloat, losses.Gateway, losses.LanPath);
         var hasInternet = x.LossPct != null || x.LossWindows.Count > 0 || x.IdleRttMs != null || x.OutageMinutes > 0;
         double? internet = hasInternet ? Combine(isp, local) : null;
 
@@ -168,6 +168,7 @@ public static class SiteHealthScorer
         if (outage > 0) contributors.Add(new("Internet", outage, $"{x.OutageText ?? $"WAN outage, {x.OutageMinutes:0} min"}{where}"));
         if (loss > 0) contributors.Add(new("Internet", loss, $"{losses.IspText}{where}"));
         if (losses.Gateway > 0) contributors.Add(new("Internet", losses.Gateway, losses.GatewayText!));
+        if (losses.LanPath > 0) contributors.Add(new("Internet", losses.LanPath, losses.LanPathText!));
         if (latency > 0)
             contributors.Add(new("Internet", latency, $"latency {x.IdleRttMs:0.#} ms{(x.BaselineRttMs is { } b ? $" vs {b:0.#} normal" : "")}{where}"));
         if (bloat > 0) contributors.Add(new("Internet", bloat, $"latency +{delta:0} ms under load (bufferbloat)"));
@@ -232,14 +233,20 @@ public static class SiteHealthScorer
         };
     }
 
-    /// <summary>An hour's loss split by whose it is: the ISP's (unless the hour has a local cause) and the gateway's.</summary>
-    internal readonly record struct LossSplit(double Isp, string? IspText, double Gateway, string? GatewayText);
+    /// <summary>
+    /// An hour's loss split by whose it is: the ISP's (unless the hour has a local cause), the gateway's, and the
+    /// LAN path's (loss the Fabric targets saw too, while LAN Health drives the LAN factor).
+    /// </summary>
+    internal readonly record struct LossSplit(double Isp, string? IspText, double Gateway, string? GatewayText,
+        double LanPath = 0, string? LanPathText = null);
 
     /// <summary>
     /// Loss as a share of the hour. Each 5-minute window ramps over <see cref="LossRampPct"/> from a
     /// ceiling that rises with load, and the windows average by time, so a short burst costs its share
-    /// of the hour. A window where the LAN lost packets too is left to LAN, which scores it; one where
-    /// the gateway was busy is the gateway's. The LAN goes first: it shows the problem is downstream.
+    /// of the hour. A window where the LAN lost packets too is the LAN's: left to the LAN factor when that
+    /// factor scores Fabric loss, and scored here as local loss when LAN Health drives it, since LAN Health
+    /// does not read Fabric target loss. One where the gateway was busy is the gateway's. The LAN goes first:
+    /// it shows the problem is downstream.
     /// </summary>
     internal static LossSplit LossImpairment(HealthHourInputs x, AccessProfile profile)
     {
@@ -253,17 +260,21 @@ public static class SiteHealthScorer
 
         var isp = new List<(LossWindow W, double Impairment)>();
         var gateway = new List<(LossWindow W, double Impairment)>();
+        var lanPath = new List<(LossWindow W, double Impairment)>();
+        var lanFactorScoresIt = x.LanHealthImpairment is null;
         foreach (var w in x.LossWindows)
         {
-            if (w.LanLoss || w.GatewayDown) continue;
+            if (w.GatewayDown || (w.LanLoss && lanFactorScoresIt)) continue;
             var ceiling = LossCeiling(profile, w.Saturation);
             var impairment = Ramp(w.LossPct, ceiling, ceiling + LossRampPct);
             if (impairment <= 0) continue;
-            (w.GatewayBusy ? gateway : isp).Add((w, impairment));
+            (w.LanLoss ? lanPath : w.GatewayBusy ? gateway : isp).Add((w, impairment));
         }
         var n = x.LossWindows.Count;
         string? IspText() => isp.Count == 0 ? null
             : $"loss {isp.Average(h => h.W.LossPct):0.##}% for {isp.Count * WindowMinutes} min{(isp.Average(h => h.W.Saturation) >= 0.5 ? " under load" : "")}";
+        string? LanPathText() => lanPath.Count == 0 ? null
+            : $"loss {lanPath.Average(h => h.W.LossPct):0.##}% for {lanPath.Count * WindowMinutes} min (LAN loss too)";
         string? GatewayText()
         {
             if (gateway.Count == 0) return null;
@@ -271,7 +282,8 @@ public static class SiteHealthScorer
             var at = mbps.Count > 0 ? $" at {mbps.Average():0} Mbps" : "";
             return $"loss {gateway.Average(h => h.W.LossPct):0.##}% for {gateway.Count * WindowMinutes} min{at} (gateway CPU {gateway.Average(h => h.W.GatewayCpuPct!.Value):0}%)";
         }
-        return new LossSplit(isp.Sum(h => h.Impairment) / n, IspText(), gateway.Sum(h => h.Impairment) / n, GatewayText());
+        return new LossSplit(isp.Sum(h => h.Impairment) / n, IspText(), gateway.Sum(h => h.Impairment) / n, GatewayText(),
+            lanPath.Sum(h => h.Impairment) / n, LanPathText());
     }
 
     /// <summary>
