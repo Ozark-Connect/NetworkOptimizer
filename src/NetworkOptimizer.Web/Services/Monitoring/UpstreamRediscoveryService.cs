@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 
@@ -813,10 +813,11 @@ public class UpstreamRediscoveryService : BackgroundService
 
     /// <summary>
     /// The rows a run's drift counter paused and resumed, and the same-router hops it found on the
-    /// path for the paused ones that no target covers yet.
+    /// path for the paused ones that no target covers yet. <see cref="Judgments"/> says, per enabled row
+    /// off this run's path, what the counter decided and why (for the debug log).
     /// </summary>
     internal sealed record TransitDriftOutcome(List<MonitoringTarget> Paused, List<MonitoringTarget> Resumed,
-        List<TransitAsnCandidate> Replacements);
+        List<TransitAsnCandidate> Replacements, List<string> Judgments);
 
     /// <summary>
     /// Counts, per auto-discovered transit target, the accepted automatic runs in which it measured
@@ -836,7 +837,7 @@ public class UpstreamRediscoveryService : BackgroundService
         Func<IReadOnlyList<(string Address, NetworkOptimizer.Core.Enums.ProbeMode Mode)>, Task<Dictionary<string, double?>>> ping,
         CancellationToken ct)
     {
-        var outcome = new TransitDriftOutcome(new(), new(), new());
+        var outcome = new TransitDriftOutcome(new(), new(), new(), new());
         if (state.IspChange != null) return outcome;
 
         var onPath = state.TransitAsns
@@ -905,21 +906,32 @@ public class UpstreamRediscoveryService : BackgroundService
             var sibling = SameRouterOnPath(first, onPath);
             if (offPathOnTrace.Contains(address))
             {
+                outcome.Judgments.Add($"{address}: off the path on the trace");
                 drifted.Add((group, sibling));
                 continue;
             }
-            if (first.AsnNumber is not int asn || !onPathAsns.Contains(asn)) continue;   // the off-path ASN counter owns it
+            if (first.AsnNumber is not int asn || !onPathAsns.Contains(asn))
+            {
+                outcome.Judgments.Add($"{address}: its ASN is off the path (the ASN counter owns it)");
+                continue;
+            }
             double? reference = sibling?.VerifiedRttMs ?? (priorRtts.TryGetValue(address, out var own) ? own : null);
             if (reference is double referenceMs) toPing.Add((group, referenceMs, sibling));
+            else outcome.Judgments.Add($"{address}: no same-PTR hop on the path and no recorded on-path RTT");
         }
 
         if (toPing.Count > 0)
         {
             var pings = await ping(toPing.Select(p => (p.Rows.Key, p.Rows.First(r => r.Enabled).ProbeMode)).ToList());
             foreach (var (group, referenceMs, sibling) in toPing)
-                if (pings.TryGetValue(group.Key, out var ms) && ms is double pingMs
-                    && UpstreamTracerService.IsOffPath(referenceMs, pingMs))
-                    drifted.Add((group, sibling));
+            {
+                var pingMs = pings.TryGetValue(group.Key, out var ms) ? ms : null;
+                var off = pingMs is double measured && UpstreamTracerService.IsOffPath(referenceMs, measured);
+                outcome.Judgments.Add($"{group.Key}: ping {(pingMs is double v ? $"{v:0.0} ms" : "too few replies")} vs " +
+                    $"{(sibling != null ? $"same-PTR hop {sibling.HopAddress}" : "own on-path RTT")} {referenceMs:0.0} ms, " +
+                    (off ? "off the path" : "fine"));
+                if (off) drifted.Add((group, sibling));
+            }
         }
 
         foreach (var (group, sibling) in drifted)
@@ -1036,6 +1048,8 @@ public class UpstreamRediscoveryService : BackgroundService
         {
             var outcome = await RecordTransitDriftAsync(db, tracer.State, wanInterface, isUnboundRun, DateTime.UtcNow,
                 targets => tracer.PingCommittedTargetsAsync(targets, ct), ct);
+            foreach (var judgment in outcome.Judgments)
+                _logger.LogDebug("Transit drift check for {Label} on site {Slug}: {Judgment}", label, slug, judgment);
             foreach (var replacement in outcome.Replacements)
                 await tracer.AddTransitTargetAsync(db, replacement, ct);
             await db.SaveChangesAsync(ct);
