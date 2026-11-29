@@ -4896,7 +4896,17 @@
     private string PathPingText => _pathPing?.RttMs is double ms
         ? NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Rtt(ms) : "No reply";
     // No tooltip until a first ping has said where it came from.
-    private string? PathPingTooltip => _pathPing?.Vantage is { } vantage ? $"Pinged every 5 s from {vantage}" : null;
+    private string? PathPingTooltip => _pathPing?.Vantage is { } vantage
+        ? $"Pinged every 5 s from {vantage}{(_pathPing.RttMs == null ? SleepingPingNote(_client?.MobileOs) : "")}"
+        : null;
+
+    /// <summary>Why a phone or tablet may show "No reply" though it is connected.</summary>
+    private static string SleepingPingNote(MobilePingOs? os) => os switch
+    {
+        MobilePingOs.Apple => ". iPhone and iPad answer ping only while unlocked.",
+        MobilePingOs.Android => ". Android phones can reply late or skip pings while asleep.",
+        _ => "",
+    };
 
     public async ValueTask DisposeAsync()
     {

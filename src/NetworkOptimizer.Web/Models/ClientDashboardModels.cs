@@ -102,6 +102,35 @@ public class ClientDataUsage
     public long LanUploadBytes => Lan.Sum(b => b.UploadBytes);
 }
 
+/// <summary>A mobile OS whose ping behavior a "No reply" needs explained.</summary>
+public enum MobilePingOs
+{
+    /// <summary>iPhone or iPad: answers ping only while unlocked.</summary>
+    Apple,
+
+    /// <summary>An Android phone or tablet: can reply late or skip pings while asleep.</summary>
+    Android,
+}
+
+/// <summary>Tells an iPhone or iPad from an Android device by UniFi Network's fingerprint category and vendor.</summary>
+public static class ClientMobileOs
+{
+    // UniFi Network fingerprint dev_cat ids: the OS-specific ones, then the generic phone and tablet.
+    private const int AppleIosDevice = 29, AndroidDevice = 32, Smartphone = 6, Phone = 26, Tablet = 30;
+
+    /// <summary>
+    /// The OS for a phone or tablet, or null. A generic phone or tablet needs a known vendor: a private (randomized)
+    /// MAC has none, and an iPhone behind one must not be read as Android.
+    /// </summary>
+    public static MobilePingOs? From(int? devCat, string? oui)
+    {
+        if (devCat == AppleIosDevice) return MobilePingOs.Apple;
+        if (devCat == AndroidDevice) return MobilePingOs.Android;
+        if (devCat is not (Smartphone or Phone or Tablet) || string.IsNullOrWhiteSpace(oui)) return null;
+        return oui.Contains("Apple", StringComparison.OrdinalIgnoreCase) ? MobilePingOs.Apple : MobilePingOs.Android;
+    }
+}
+
 public class ClientIdentity
 {
     public string Mac { get; set; } = "";
@@ -157,6 +186,9 @@ public class ClientIdentity
 
     /// <summary>True when identified from client history (device not currently connected)</summary>
     public bool IsOffline { get; set; }
+
+    /// <summary>A phone or tablet whose OS sleeps through pings; null for anything else, or when unknown.</summary>
+    public MobilePingOs? MobileOs { get; set; }
 
     /// <summary>True when signal data was sourced from the WiFiman realtime endpoint</summary>
     public bool HasWiFiManData { get; set; }
