@@ -378,6 +378,22 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         state.TransitAsns.Count(t => t.Enabled).Should().Be(2, "another WAN's enabled rows are not this metered WAN's to keep");
     }
 
+    [Theory]
+    [InlineData(false, false)]   // every hop of the new network off the path: no change to review
+    [InlineData(true, true)]     // one hop on the path: a new network
+    public async Task A_network_seen_only_off_the_path_is_not_new(bool oneOnPath, bool flagged)
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Sibling);
+        await h.SeedAccessAsync(Access);
+
+        await h.RunAsync(0, OnPath(Sibling, 4),
+            OffPathOnTrace("198.51.100.31", 25, LeavingAsn),
+            oneOnPath ? OnPath("198.51.100.32", 6, LeavingAsn) : OffPathOnTrace("198.51.100.32", 25, LeavingAsn));
+
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().Be(flagged);
+    }
+
     [Fact]
     public async Task The_review_diff_leaves_out_what_the_counters_already_did()
     {
@@ -494,9 +510,9 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         RespondedTo = ProbeMode.Icmp,
     };
 
-    private static TransitAsnCandidate OffPathOnTrace(string address, double pingRtt)
+    private static TransitAsnCandidate OffPathOnTrace(string address, double pingRtt, int asn = TransitAsn)
     {
-        var c = OnPath(address, pingRtt);
+        var c = OnPath(address, pingRtt, asn);
         c.Unreachable = true;
         c.OffPath = true;
         return c;

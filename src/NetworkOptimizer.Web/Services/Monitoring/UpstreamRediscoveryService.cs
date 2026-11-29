@@ -1507,6 +1507,9 @@ public class UpstreamRediscoveryService : BackgroundService
         var wanInterface = state.WanInterface ?? "wan";
         var (monitoredAsns, removalEligibleAsns) = await BuildCommittedViewsAsync(db, wanInterface, ct);
         var candidate = BuildCandidateSignature(state);
+        // A network whose every hop this run is off the path is not new on it: Save adds nothing for
+        // it, so counting it would flag a review no Save can clear. It still counts as present.
+        var offPathOnly = OffPathOnlyKeys(state);
 
         // A changed access ISP supersedes per-transit off-path handling: the whole upstream path
         // is replaced at once, so staging N individual transit removals alongside would be noise.
@@ -1518,7 +1521,7 @@ public class UpstreamRediscoveryService : BackgroundService
         state.IspChange = await DetectAccessIspChangeAsync(db, wanInterface, state, ct);
         if (state.IspChange != null)
         {
-            state.DiscoveryAddedAsns = candidate.Except(monitoredAsns).OrderBy(x => x).ToList();
+            state.DiscoveryAddedAsns = candidate.Except(monitoredAsns).Where(k => !offPathOnly.Contains(k)).OrderBy(x => x).ToList();
             state.RemovedTransitAsns = new();
             state.PendingRemovalTransitAsns = new();
             return;
@@ -1568,7 +1571,7 @@ public class UpstreamRediscoveryService : BackgroundService
             .OrderBy(p => p.AsnNumber)
             .ToList();
 
-        state.DiscoveryAddedAsns = eval.Added;
+        state.DiscoveryAddedAsns = eval.Added.Where(k => !offPathOnly.Contains(k)).ToList();
         state.RemovedTransitAsns = removedToPause;
         state.PendingRemovalTransitAsns = pending;
     }
@@ -1834,6 +1837,15 @@ public class UpstreamRediscoveryService : BackgroundService
             row.UpdatedAt = DateTime.UtcNow;
         }
     }
+
+    /// <summary>The signature keys whose every transit hop this run is marked off the path.</summary>
+    internal static HashSet<string> OffPathOnlyKeys(UpstreamTracerState state) =>
+        state.TransitAsns
+            .Where(t => t.Method != DiscoveryMethod.PathProxy)
+            .GroupBy(t => IdentityKey(MonitoringTargetType.Transit, t.AsnNumber, t.HopAddress), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.All(t => t.OffPath))
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     internal static HashSet<string> BuildCandidateSignature(UpstreamTracerState state)
     {
