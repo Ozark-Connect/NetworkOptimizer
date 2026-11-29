@@ -59,6 +59,30 @@ public class TrustedSourcesTests
     }
 
     [Fact]
+    public void Observe_UnsettledAddress_DropsAtTheFirstMiss()
+    {
+        // A lease a WAN held for two reads while reconnecting: likely someone else's next, so not kept for 7 days.
+        var flash = new TrustedAddress { Address = "203.0.113.30", FirstSeen = Now.AddMinutes(-4), LastSeen = Now.AddMinutes(-2) };
+        var result = TrustedAddressBook.Observe([flash, Seen("203.0.113.20", Now.AddMinutes(-2))], ["203.0.113.20"], Now)!;
+        result.Select(a => a.Address).Should().Equal("203.0.113.20");
+    }
+
+    [Fact]
+    public void Observe_UnsettledAddress_IsTrustedWhileReported()
+    {
+        var fresh = new TrustedAddress { Address = "203.0.113.30", FirstSeen = Now.AddMinutes(-2), LastSeen = Now.AddMinutes(-2) };
+        TrustedAddressBook.Observe([fresh], ["203.0.113.30"], Now)!.Should().ContainSingle(a => a.Address == "203.0.113.30");
+    }
+
+    [Fact]
+    public void Observe_SettledAddress_IsKeptReplacedWhenItGoes()
+    {
+        var settled = new TrustedAddress { Address = "203.0.113.10", FirstSeen = Now.AddHours(-2), LastSeen = Now.AddMinutes(-2) };
+        var result = TrustedAddressBook.Observe([settled], ["203.0.113.20"], Now)!;
+        result.Single(a => a.Address == "203.0.113.10").ReplacedAt.Should().Be(Now);
+    }
+
+    [Fact]
     public void Observe_EveryRead_RefreshesLastSeen()
     {
         TrustedAddressBook.Observe([Seen("203.0.113.10", Now.AddMinutes(-10))], ["203.0.113.10"], Now)!
