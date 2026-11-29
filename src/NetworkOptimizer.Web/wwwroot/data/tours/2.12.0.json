@@ -29,7 +29,7 @@
       "id": "client-path-ping",
       "level": "minor",
       "badge": "improved",
-      "url": "/client-dashboard?ip={!client-ip}&tab=connection",
+      "url": "/client-dashboard?ip={!wired-client-ip}&tab=connection",
       "selector": "[data-tour=\"client-path-ping\"]",
       "title": "Live Ping on Network Path",
       "listLabel": "Watch a client's RTT live on its Network Path",
