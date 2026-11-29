@@ -79,9 +79,125 @@ internal static class SwitchAclAnalyzer
         var issues = gaps.Select(entry => CreateGapIssue(entry.Key, entry.Value)).ToList();
         if (CreateCapabilityIssue(switches, activeNetworks, isolationIds, l3Pairs, macRules, ipRules, reported) is { } capabilityIssue)
             issues.Add(capabilityIssue);
+        issues.AddRange(FindShadowedRules(orderedIp));
+        foreach (var group in macRules.Where(g => !string.IsNullOrWhiteSpace(g.Key) && g.Skip(1).Any()))
+            issues.AddRange(FindShadowedRules(InRuleOrder(group, logger)));
         issues.AddRange(FindWlanIsolationAdvisories(wlans, activeNetworks, isolationIds));
         return issues;
     }
+
+    private static IEnumerable<AuditIssue> FindShadowedRules(List<JsonElement>? ordered)
+    {
+        if (ordered is not { Count: > 1 })
+            yield break;
+
+        var earlier = new List<ShadowMatch>();
+        foreach (var rule in ordered)
+        {
+            if (ReadComparableMatch(rule) is not { } later)
+                continue;
+
+            var covering = earlier.FirstOrDefault(e =>
+                CoversValues(e.Switches, later.Switches) &&
+                (e.Protocol == later.Protocol || e.Protocol == "ALL" ||
+                    (e.Protocol == "TCP_UDP" && later.Protocol is "TCP" or "UDP")) &&
+                CoversEndpoint(e.Source, later.Source) && CoversEndpoint(e.Destination, later.Destination));
+            if (covering != null)
+            {
+                var name = RuleName(rule, "Unnamed rule");
+                var prefix = rule.GetStringOrNull("type") == "MAC" ? MacAcl : IpAcl;
+                yield return new AuditIssue
+                {
+                    Type = IssueTypes.SwitchAclShadowed,
+                    Severity = AuditSeverity.Informational,
+                    Message = $"{prefix}: \"{name}\" is fully covered by the earlier rule " +
+                        $"\"{RuleName(covering.Rule, "Unnamed rule")}\" on all its configured switches.",
+                    RecommendedAction = "Review the rule order or remove the later rule if it is redundant.",
+                    Metadata = new() { ["dismissal_scope"] = rule.GetStringOrNull("_id") ?? $"{prefix}|{rule.GetStringOrNull("mac_acl_network_id")}|{name}" }
+                };
+            }
+            earlier.Add(later);
+        }
+    }
+
+    private sealed record ShadowMatch(JsonElement Rule, string[] Switches, string Protocol, ShadowEndpoint Source, ShadowEndpoint Destination);
+    private sealed record ShadowEndpoint(string Type, string[] Values, int[] Ports);
+
+    private static ShadowMatch? ReadComparableMatch(JsonElement rule)
+    {
+        var mac = rule.GetStringOrNull("type") == "MAC";
+        if (rule.GetStringOrNull("action") is not ("ALLOW" or "BLOCK") ||
+            rule.GetPropertyOrNull("ip_acl_protocol") is { ValueKind: not (JsonValueKind.String or JsonValueKind.Null) } ||
+            ReadSelectorValues(rule, "specific_enforcers") is not { } switches || !HasSupportedTransport(rule) ||
+            ReadShadowEndpoint(rule, "traffic_source", mac) is not { } source ||
+            ReadShadowEndpoint(rule, "traffic_destination", mac) is not { } destination)
+            return null;
+
+        var protocol = rule.GetStringOrNull("ip_acl_protocol");
+        protocol = protocol is null or "" or "ANY" ? "ALL" : protocol;
+        return mac && protocol != "ALL" ? null : new ShadowMatch(rule, switches, protocol, source, destination);
+    }
+
+    private static ShadowEndpoint? ReadShadowEndpoint(JsonElement rule, string side, bool mac)
+    {
+        if (rule.GetPropertyOrNull(side) is not { ValueKind: JsonValueKind.Object } filter)
+            return null;
+        var type = filter.GetStringOrNull("type");
+        var field = type switch
+        {
+            "CLIENT_MAC" when mac => "specific_mac_addresses",
+            "IP_OR_SUBNET" when !mac => "ips_or_subnets",
+            "NETWORK" when !mac => "network_ids",
+            "ANY" => "",
+            _ => null
+        };
+        if (field == null)
+            return null;
+
+        // UniFi emits empty lists for unused selector types. Don't infer containment for other match shapes.
+        foreach (var property in filter.EnumerateObject())
+        {
+            if (property.Name is "type" or "ports" || property.Name == field)
+                continue;
+            if (property.Name is not ("specific_mac_addresses" or "ips_or_subnets" or "network_ids") ||
+                property.Value.ValueKind != JsonValueKind.Array || property.Value.GetArrayLength() != 0)
+                return null;
+        }
+
+        var values = field.Length == 0 ? [] : ReadSelectorValues(filter, field);
+        var ports = Ports(rule, side);
+        if (values == null || (mac && ports.Length > 0) ||
+            (type is "NETWORK" or "IP_OR_SUBNET" && values.Length == 0))
+            return null;
+
+        if (type == "IP_OR_SUBNET")
+        {
+            for (var i = 0; i < values.Length; i++)
+            {
+                var cidr = values[i].Contains('/') ? values[i] : $"{values[i]}/32";
+                if (!IPNetwork.TryParse(cidr, out var network) || network.BaseAddress.AddressFamily != AddressFamily.InterNetwork)
+                    return null;
+                values[i] = cidr;
+            }
+        }
+
+        return new ShadowEndpoint(values.Length == 0 ? "ANY" : type!, values, ports);
+    }
+
+    private static string[]? ReadSelectorValues(JsonElement obj, string field) =>
+        obj.GetPropertyOrNull(field) is { ValueKind: JsonValueKind.Array } values &&
+        values.EnumerateArray().All(v => v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()))
+            ? values.EnumerateArray().Select(v => v.GetString()!).ToArray() : null;
+
+    private static bool CoversValues(string[] earlier, string[] later) =>
+        earlier.Length == 0 || (later.Length > 0 && later.All(v => earlier.Contains(v, StringComparer.OrdinalIgnoreCase)));
+
+    private static bool CoversEndpoint(ShadowEndpoint earlier, ShadowEndpoint later) =>
+        (earlier.Ports.Length == 0 || (later.Ports.Length > 0 && later.Ports.All(earlier.Ports.Contains))) &&
+        (earlier.Type == "ANY" || (earlier.Type == later.Type &&
+            (earlier.Type == "IP_OR_SUBNET"
+                ? later.Values.All(v => earlier.Values.Any(e => NetworkUtilities.CidrCoversSubnet(e, v)))
+                : CoversValues(earlier.Values, later.Values))));
 
     private static IEnumerable<AuditIssue> FindWlanIsolationAdvisories(IReadOnlyList<UniFiWlanConfig>? wlans,
         IReadOnlyList<NetworkInfo> networks, IReadOnlyCollection<string>? isolationIds)
@@ -151,13 +267,54 @@ internal static class SwitchAclAnalyzer
             {
                 if (topology.BridgePath(source.Switch, destination.Switch, network.Id) is not { } path)
                     continue;
-                if (isolationEnabled && path.Any(s => s.Type == "usw") && path.All(s => Supports(s, Isolation) == false))
+                if (isolationEnabled && path.Any(s => s.Type == "usw" && !s.IsGateway) && path.All(s => Supports(s, Isolation) == false) &&
+                    !IsAllowedAcrossPath(orderedMac, source, destination, path, AllowsMacTraffic))
                     yield return new PathGap(source, destination, path, Isolation, Isolation);
                 foreach (var policy in MissingBlocks(orderedMac, MacAcl, source, destination, path, [], logger)
                     .Concat(MissingBlocks(orderedMac, MacAcl, destination, source, path, [], logger)))
                     yield return new PathGap(source, destination, path, MacAcl, policy);
             }
         }
+    }
+
+    private static bool IsAllowedAcrossPath(List<JsonElement>? rules, Endpoint source, Endpoint destination,
+        IEnumerable<SwitchInfo> path, Func<List<JsonElement>, Endpoint, Endpoint, SwitchInfo, bool> allows)
+    {
+        // Judge the intended policy as if these switches supported ACLs. If the custom rules
+        // would allow both directions end to end, missing isolation is not a gap for this pair.
+        if (rules is not { Count: > 0 })
+            return false;
+        var switches = path.Where(sw => sw.Type == "usw" && !sw.IsGateway).Distinct().ToList();
+        return switches.Count > 0 &&
+            switches.All(sw => allows(rules, source, destination, sw) && allows(rules, destination, source, sw));
+    }
+
+    private static bool AllowsMacTraffic(List<JsonElement> rules, Endpoint source, Endpoint destination, SwitchInfo sw) =>
+        FirstMatch(rules, source, destination, sw, new Traffic("MAC")).Rule is { } winner &&
+        winner.GetStringOrNull("action") == "ALLOW" && ReadComparableMatch(winner) != null;
+
+    private static bool AllowsAllIpv4Traffic(List<JsonElement> rules, Endpoint source, Endpoint destination, SwitchInfo sw)
+    {
+        foreach (var rule in rules)
+        {
+            var targets = TargetsSwitch(rule, sw);
+            if (targets == false)
+                continue;
+            var matchesSource = Match(rule.GetPropertyOrNull("traffic_source"), source);
+            var matchesDestination = Match(rule.GetPropertyOrNull("traffic_destination"), destination);
+            if (matchesSource == false || matchesDestination == false)
+                continue;
+
+            if (targets != true || matchesSource != true || matchesDestination != true ||
+                rule.GetStringOrNull("action") != "ALLOW" || ReadComparableMatch(rule) is not { } allow)
+                return false;
+
+            // Narrow Allows don't prove full coverage, and a potentially matching earlier Block
+            // prevents a later unrestricted Allow from proving it.
+            if (allow.Protocol == "ALL" && allow.Source.Ports.Length == 0 && allow.Destination.Ports.Length == 0)
+                return true;
+        }
+        return false;
     }
 
     private static IEnumerable<PathGap> FindRoutedGaps(IReadOnlyList<NetworkInfo> networks, List<JsonElement>? orderedIp,
@@ -189,7 +346,8 @@ internal static class SwitchAclAnalyzer
             if (topology.RoutedPath(source.Switch, source.Network, destination.Switch, destination.Network) is not { } legs)
                 continue;
             var path = legs.Before.Concat(legs.After);
-            if (hasL3Isolation && path.All(s => Supports(s, L3Isolation) == false))
+            if (hasL3Isolation && path.All(s => Supports(s, L3Isolation) == false) &&
+                !IsAllowedAcrossPath(orderedIp, source, destination, path, AllowsAllIpv4Traffic))
                 yield return new PathGap(source, destination, path, L3Isolation, L3Isolation);
             if (hasCustomBlocks)
                 foreach (var policy in MissingBlocks(orderedIp, IpAcl, source, destination, legs.Before, legs.After, logger))

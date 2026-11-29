@@ -293,7 +293,7 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.UpnpPortsExposed or Audit.IssueTypes.UpnpPrivilegedPort or
         Audit.IssueTypes.StaticPortForward or Audit.IssueTypes.StaticPrivilegedPort or
         Audit.IssueTypes.MgmtNoFixedIps or Audit.IssueTypes.DnsDeviceMisconfigured => issue.CurrentNetwork ?? "",
-        Audit.IssueTypes.SwitchAclCoverageGap => GetMetadata(issue, "dismissal_scope"),
+        Audit.IssueTypes.SwitchAclCoverageGap or Audit.IssueTypes.SwitchAclShadowed => GetMetadata(issue, "dismissal_scope"),
         Audit.IssueTypes.WlanClientIsolationOff => GetMetadata(issue, "dismissal_scope"),
         Audit.IssueTypes.SwitchAclCapabilityLimit => "",
         // One per console; the list of credentials and their ages change between audits
@@ -2277,8 +2277,9 @@ public partial class AuditService : IAuditScanService
 
         // Port security issues
         Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" or
-        Audit.IssueTypes.PortAutomationTrustedNetwork or Audit.IssueTypes.SwitchAclCapabilityLimit or
-        Audit.IssueTypes.SwitchAclCoverageGap => "Port Security",
+        Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Security",
+
+        Audit.IssueTypes.SwitchAclCapabilityLimit or Audit.IssueTypes.SwitchAclCoverageGap or Audit.IssueTypes.SwitchAclShadowed => "Switch ACLs",
 
         // DNS security issues
         Audit.IssueTypes.DnsLeakage or Audit.IssueTypes.DnsSharedServers or Audit.IssueTypes.DnsNoDoh or Audit.IssueTypes.DnsDohAuto or Audit.IssueTypes.DnsNo53Block or
@@ -2301,7 +2302,7 @@ public partial class AuditService : IAuditScanService
     {
         "Firewall Rules" => options.IncludeFirewallRules,
         "VLAN Security" => options.IncludeVlanSecurity,
-        "Port Security" => options.IncludePortSecurity,
+        "Port Security" or "Switch ACLs" => options.IncludePortSecurity,
         "DNS Security" => options.IncludeDnsSecurity,
         _ => true
     };
@@ -2366,17 +2367,20 @@ public partial class AuditService : IAuditScanService
                         ? (isInformational ? "Security System Possibly on Wrong VLAN" : "Security System on Wrong VLAN")
                         : (isInformational ? "Camera Possibly on Wrong VLAN" : "Camera on Wrong VLAN"),
             Audit.IssueTypes.InfraNotOnMgmt => "Infrastructure Device on Wrong VLAN",
+            Audit.IssueTypes.WlanClientIsolationOff => "WLAN Client Device Isolation off",
 
             // Port security
             Audit.IssueTypes.MacRestriction => "Missing MAC Restriction",
             Audit.IssueTypes.PortLock => isInformational ? "Port Lock Available" : "Missing Port Lock",
             Audit.IssueTypes.UnusedPort => "Unused Port Enabled",
             Audit.IssueTypes.PortIsolation => "Missing Port Isolation",
-            Audit.IssueTypes.SwitchAclCapabilityLimit => "Switch ACL coverage limited",
-            Audit.IssueTypes.WlanClientIsolationOff => "WLAN Client Device Isolation off",
-            Audit.IssueTypes.SwitchAclCoverageGap => SwitchAclCoverageGapTitle,
             Audit.IssueTypes.AccessPortVlan => "Port Issue: Excessive Tagged VLANs",
             "PORT_SECURITY" => "Port Security Issue",
+
+            // Switch ACLs
+            Audit.IssueTypes.SwitchAclCapabilityLimit => "Switch ACL coverage limited",
+            Audit.IssueTypes.SwitchAclCoverageGap => SwitchAclCoverageGapTitle,
+            Audit.IssueTypes.SwitchAclShadowed => "Shadowed switch ACL",
 
             // VLAN subnet mismatch
             Audit.IssueTypes.VlanSubnetMismatch => "VLAN Subnet Mismatch",

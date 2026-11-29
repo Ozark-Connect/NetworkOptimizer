@@ -1503,6 +1503,11 @@ public class ConfigAuditEngineTests
     [InlineData("MAC", "gateway", 0, 0, true, true)]
     [InlineData("MAC", "gateway", 128, 0, true, false)]
     [InlineData("MAC", "gateway", 0, 0, false, false)]
+    [InlineData("MAC-allow-one-way", "gateway", 0, 0, true, true)]
+    [InlineData("MAC-allow-all", "gateway", 0, 0, true, false)]
+    [InlineData("MAC-allow-path", "gateway", 0, 0, true, false)]
+    [InlineData("MAC-allow-partial-path", "gateway", 0, 0, true, true)]
+    [InlineData("MAC-allow-shadowed", "gateway", 0, 0, true, true)]
     [InlineData("IPV4", "gateway", 0, 0, true, true)]
     [InlineData("IPV4", "gateway-direct", 0, 128, true, true)]
     [InlineData("IPV4", "gateway-shared", 0, 0, true, true)]
@@ -1523,6 +1528,12 @@ public class ConfigAuditEngineTests
     [InlineData("L3", "switch", 0, 0, true, true)]
     [InlineData("L3-reverse", "gateway", 0, 0, true, true)]
     [InlineData("L3-reciprocal", "gateway", 0, 0, true, true)]
+    [InlineData("L3-allow-all", "gateway", 0, 0, true, false)]
+    [InlineData("L3-allow-one-way", "gateway", 0, 0, true, true)]
+    [InlineData("L3-allow-partial-path", "gateway", 0, 0, true, true)]
+    [InlineData("L3-allow-protocol", "gateway", 0, 0, true, true)]
+    [InlineData("L3-allow-port", "gateway", 0, 0, true, true)]
+    [InlineData("L3-allow-earlier-block", "gateway", 0, 0, true, true)]
     [InlineData("L3-empty", "gateway", 0, 0, true, false)]
     [InlineData("L3-malformed", "gateway", 0, 0, true, false)]
     public async Task RunAudit_SwitchAclCoverage_UsesOnlyTheKnownForwardingPath(
@@ -1534,8 +1545,10 @@ public class ConfigAuditEngineTests
         const string offPathMac = "02:00:00:00:00:09";
         const string beforeMac = "02:00:00:00:00:10";
         const string afterMac = "02:00:00:00:00:11";
-        var sameVlan = type == "MAC";
+        var sameVlan = type.StartsWith("MAC", StringComparison.Ordinal);
+        var macException = sameVlan && type != "MAC";
         var builtInL3 = type.StartsWith("L3", StringComparison.Ordinal);
+        var l3Exception = type.StartsWith("L3-allow-", StringComparison.Ordinal);
         var destinationNetwork = sameVlan ? "iot" : "core";
         var switchRouter = routerKind == "switch";
         var directToGateway = routerKind == "gateway-direct";
@@ -1552,7 +1565,7 @@ public class ConfigAuditEngineTests
             : """{"type":"NETWORK","network_ids":["core"]}""";
         var isolation = type switch
         {
-            "L3" => """
+            _ when type == "L3" || l3Exception => """
                 [{"source_network":"other","destination_networks":["iot"]},
                  {"source_network":"iot","destination_networks":["missing","core"]}]
                 """,
@@ -1567,7 +1580,52 @@ public class ConfigAuditEngineTests
         using var settings = JsonDocument.Parse($$"""
             {"data":[{"key":"global_switch","acl_device_isolation":["iot"],"acl_l3_isolation":{{isolation}}}]}
             """);
-        using var rules = JsonDocument.Parse(builtInL3 ? "[]" : sameVlan
+        const string sourceMac = "02:00:00:00:00:04";
+        const string destinationMac = "02:00:00:00:00:05";
+        string MacExceptionRules()
+        {
+            var targets = type switch
+            {
+                "MAC-allow-path" => """["left","before","after","right"]""",
+                "MAC-allow-partial-path" => """["before"]""",
+                _ => "[]"
+            };
+            string Rule(int index, string action, string source, string destination) => $$"""
+                {"type":"MAC","enabled":true,"action":"{{action}}","name":"Test transit {{action}}","acl_index":{{index}},
+                 "specific_enforcers":{{targets}},"mac_acl_network_id":"iot",
+                 "traffic_source":{"type":"CLIENT_MAC","specific_mac_addresses":["{{source}}"]},
+                 "traffic_destination":{"type":"CLIENT_MAC","specific_mac_addresses":["{{destination}}"]} }
+                """;
+            var rules = new List<string> { Rule(1, "ALLOW", sourceMac, destinationMac) };
+            if (type != "MAC-allow-one-way")
+                rules.Add(Rule(2, "ALLOW", destinationMac, sourceMac));
+            if (type == "MAC-allow-shadowed")
+                rules.Add(Rule(0, "BLOCK", sourceMac, destinationMac));
+            return $"[{string.Join(",", rules)}]";
+        }
+
+        string Ipv4ExceptionRules()
+        {
+            const string iotIp = "192.0.2.4";
+            const string coreIp = "198.51.100.5";
+            var targets = type == "L3-allow-partial-path" ? """["before"]""" : "[]";
+            var protocol = type == "L3-allow-protocol" ? "TCP" : "ALL";
+            var ports = type == "L3-allow-port" ? "[443]" : "[]";
+            string Rule(int index, string action, string source, string destination, string transport, string destinationPorts) => $$"""
+                {"type":"IPV4","enabled":true,"action":"{{action}}","name":"Test {{action}}","acl_index":{{index}},
+                 "specific_enforcers":{{targets}},"ip_acl_protocol":"{{transport}}",
+                 "traffic_source":{"type":"IP_OR_SUBNET","ips_or_subnets":["{{source}}"]},
+                 "traffic_destination":{"type":"IP_OR_SUBNET","ips_or_subnets":["{{destination}}"],"ports":{{destinationPorts}}} }
+                """;
+            var rules = new List<string> { Rule(1, "ALLOW", iotIp, coreIp, protocol, ports) };
+            if (type != "L3-allow-one-way")
+                rules.Add(Rule(2, "ALLOW", coreIp, iotIp, protocol, ports));
+            if (type == "L3-allow-earlier-block")
+                rules.Add(Rule(0, "BLOCK", iotIp, coreIp, "TCP", "[23]"));
+            return $"[{string.Join(",", rules)}]";
+        }
+
+        using var rules = JsonDocument.Parse(l3Exception ? Ipv4ExceptionRules() : builtInL3 ? "[]" : macException ? MacExceptionRules() : sameVlan
             ? """
               [{"type":"MAC","enabled":true,"action":"BLOCK","name":"Test transit block","acl_index":0,
                 "specific_enforcers":[],"mac_acl_network_id":"iot",
@@ -1581,10 +1639,9 @@ public class ConfigAuditEngineTests
                 "traffic_destination":{{ipv4Destination}}}]
               """);
 
-        const string destinationMac = "02:00:00:00:00:05";
         var clients = new List<UniFiClientResponse>
         {
-            new() { IsWired = true, SwMac = leftMac, SwPort = 3, Mac = "02:00:00:00:00:04", Ip = "192.0.2.4",
+            new() { IsWired = true, SwMac = leftMac, SwPort = 3, Mac = sourceMac, Ip = "192.0.2.4",
                 NetworkId = "iot", Vlan = 6, LastSeen = now }
         };
         if (clientLag || routerKind == "gateway-shared")
@@ -1645,12 +1702,15 @@ public class ConfigAuditEngineTests
         });
 
         var gaps = result.Issues.Where(i => i.Type == IssueTypes.SwitchAclCoverageGap);
+        if (l3Exception)
+            gaps = gaps.Where(i => i.Message.Contains("L3 Network Isolation", StringComparison.Ordinal));
         if (expectGap)
         {
             var gap = gaps.Should().ContainSingle().Which;
             var destinationName = directToGateway ? "Router" : "Destination switch";
-            gap.Message.Should().Contain("Source switch port(s) 3").And.Contain($"{destinationName} port(s) 4")
-                .And.Contain(builtInL3 ? "L3 Network Isolation" : "Test transit block");
+            gap.Message.Should().Contain("Source switch port(s) 3").And.Contain($"{destinationName} port(s) 4");
+            if (!macException)
+                gap.Message.Should().Contain(builtInL3 ? "L3 Network Isolation" : "Test transit block");
             if (builtInL3)
                 gap.Message.Should().Contain($"{destinationName} port(s) 4 ↔ IoT (VLAN 6), Source switch port(s) 3");
             if (sameVlan)
@@ -1664,7 +1724,7 @@ public class ConfigAuditEngineTests
         if (builtInL3)
         {
             var advisories = result.Issues.Where(i => i.Type == IssueTypes.SwitchAclCapabilityLimit);
-            if (type == "L3" && !expectGap)
+            if ((type == "L3" || l3Exception) && !expectGap)
                 advisories.Should().ContainSingle().Which.Message.Should().Contain("L3 Network Isolation");
             else
                 advisories.Should().NotContain(i => i.Message.Contains("L3 Network Isolation", StringComparison.Ordinal));
@@ -1776,6 +1836,64 @@ public class ConfigAuditEngineTests
         findings.Should().HaveCount(2).And.OnlyContain(i => i.Severity == AuditSeverity.Informational && i.ScoreImpact == 0);
         findings.Should().ContainSingle(i => i.Message.Contains("IoT (VLAN 6)") && i.Message.Contains("WLAN \"Direct\""));
         findings.Should().ContainSingle(i => i.Message.Contains("IoT (VLAN 6)") && i.Message.Contains("WLAN \"PPSK\""));
+    }
+
+    [Theory]
+    [InlineData("ipv4", true)]
+    [InlineData("mac", true)]
+    [InlineData("partial-ports", false)]
+    [InlineData("partial-subnet", false)]
+    [InlineData("partial-protocol", false)]
+    [InlineData("partial-switches", false)]
+    [InlineData("different-vlan", false)]
+    [InlineData("different-type", false)]
+    [InlineData("unknown-selector", false)]
+    [InlineData("disabled", false)]
+    [InlineData("ambiguous-priority", false)]
+    public async Task RunAudit_SwitchAclShadowing_RequiresCompleteCoverage(string scenario, bool shadowed)
+    {
+        var earlierMac = scenario is "mac" or "different-vlan" or "different-type";
+        var laterMac = scenario is "mac" or "different-vlan";
+        var earlierSource = earlierMac
+            ? """{"type":"CLIENT_MAC","specific_mac_addresses":[]}"""
+            : $$"""{"type":"IP_OR_SUBNET","ips_or_subnets":["{{(scenario == "partial-subnet" ? "192.0.2.0/25" : "192.0.2.0/24")}}"]}""";
+        var laterSource = laterMac
+            ? """{"type":"CLIENT_MAC","specific_mac_addresses":["02:00:00:00:00:03"]}"""
+            : """{"type":"IP_OR_SUBNET","ips_or_subnets":["192.0.2.99","192.0.2.128/25"]}""";
+        var earlierDestination = earlierMac ? """{"type":"ANY"}""" :
+            """{"type":"NETWORK","network_ids":["core","guest"],"ports":[443,8443]}""";
+        var laterDestination = laterMac ? """{"type":"ANY"}""" : scenario switch
+        {
+            "partial-ports" => """{"type":"NETWORK","network_ids":["core"],"ports":[443,80]}""",
+            "unknown-selector" => """{"type":"NETWORK","network_ids":["core"],"ports":[443],"negated":true}""",
+            _ => """{"type":"NETWORK","network_ids":["core"],"ports":[443]}"""
+        };
+        var earlierTargets = scenario == "partial-switches" ? """["switch-1"]""" : "[]";
+        using var rules = JsonDocument.Parse($$"""
+            [
+              {"name":"Later block","type":"{{(laterMac ? "MAC" : "IPV4")}}","enabled":true,"action":"BLOCK",
+               "acl_index":{{(scenario == "ambiguous-priority" ? 1 : 2)}},"specific_enforcers":["switch-1","switch-2"],
+               "mac_acl_network_id":"iot","ip_acl_protocol":"{{(laterMac ? "ALL" : "TCP")}}",
+               "traffic_source":{{laterSource}},"traffic_destination":{{laterDestination}}},
+              {"name":"Earlier allow","type":"{{(earlierMac ? "MAC" : "IPV4")}}",
+               "enabled":{{(scenario == "disabled" ? "false" : "true")}},"action":"ALLOW",
+               "acl_index":1,"specific_enforcers":{{earlierTargets}},"mac_acl_network_id":"{{(scenario == "different-vlan" ? "core" : "iot")}}",
+               "ip_acl_protocol":"{{(earlierMac ? "ALL" : scenario == "partial-protocol" ? "UDP" : "TCP_UDP")}}",
+               "traffic_source":{{earlierSource}},"traffic_destination":{{earlierDestination}}}
+            ]
+            """);
+
+        var result = await _engine.RunAuditAsync(new AuditRequest { DeviceDataJson = "[]", SwitchAclRules = rules.RootElement });
+        var findings = result.Issues.Where(i => i.Type == IssueTypes.SwitchAclShadowed);
+        if (shadowed)
+        {
+            var finding = findings.Should().ContainSingle().Which;
+            finding.Severity.Should().Be(AuditSeverity.Informational);
+            finding.ScoreImpact.Should().Be(0);
+            finding.Message.Should().Contain("Later block").And.Contain("Earlier allow");
+        }
+        else
+            findings.Should().BeEmpty();
     }
 
     private static AuditRequest CreateAclAuditRequest(bool secondClient, string secondPortMode, bool stale,

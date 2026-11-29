@@ -43,18 +43,21 @@ public static class IssueTypes
     public const string MediaNetworkNotIsolated = "MEDIA_NOT_ISOLATED";
     public const string SecurityNetworkHasInternet = "SECURITY_NETWORK_HAS_INTERNET";
     public const string MgmtNetworkHasInternet = "MGMT_NETWORK_HAS_INTERNET";
+    public const string WlanClientIsolationOff = "WLAN-CLIENT-ISOLATION-001";
 
     // Port Security
     public const string MacRestriction = "MAC-RESTRICT-001";
     public const string PortLock = "PORT-LOCK-001";
     public const string UnusedPort = "UNUSED-PORT-001";
     public const string PortIsolation = "PORT-ISOLATION-001";
-    public const string SwitchAclCapabilityLimit = "SWITCH-ACL-CAPABILITY-001";
-    public const string SwitchAclCoverageGap = "SWITCH-ACL-COVERAGE-001";
-    public const string WlanClientIsolationOff = "WLAN-CLIENT-ISOLATION-001";
     public const string AccessPortVlan = "ACCESS-VLAN-001";
     public const string VlanSubnetMismatch = "WIFI-VLAN-SUBNET-001";
     public const string WiredSubnetMismatch = "PORT-SUBNET-001";
+
+    // Switch ACLs
+    public const string SwitchAclCapabilityLimit = "SWITCH-ACL-CAPABILITY-001";
+    public const string SwitchAclCoverageGap = "SWITCH-ACL-COVERAGE-001";
+    public const string SwitchAclShadowed = "SWITCH-ACL-SHADOWED-001";
 
     // UPnP Security
     public const string UpnpEnabled = "UPNP_ENABLED";
