@@ -371,7 +371,7 @@
                     }
                 </div>
             </div>
-            <div class="identity-row-2">
+            <div class="identity-row-2 @(!_client.IsVpn && _client.IsWired && _portStats != null ? "identity-row-wired" : "")">
                 @if (_client.IsVpn)
                 {
                     @if (_client.Tailnet != null && (_client.Tailnet.Path ?? _tailnetPath) is { } tailnetPath)
@@ -5239,6 +5239,10 @@
     }
     .identity-figures {
         display: contents;
+    }
+    /* A wired row is all text in two font sizes: centering boxes leaves the baselines staggered. */
+    .identity-row-2.identity-row-wired {
+        align-items: baseline;
     }
     /* Under 1400px the Wi-Fi row cannot hold the PHY and throughput figures beside the AP, channel
        and protocol without crowding Start Logging, so they take a line of their own and the button
