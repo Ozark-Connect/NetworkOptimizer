@@ -133,11 +133,16 @@ public static class HopLocations
             else if (anchors[i] == null && NetworkUtilities.IsPublicIpAddress(h.Address!)
                      && Neighbor(bounded, delayed, anchors, i, g) is { } near)
             {
-                // The measured gap, as the table shows it; the bounded one only decides.
-                var shown = Math.Abs((h.MinRttMs ?? 0) - (list[near.Index].MinRttMs ?? 0));
+                // The measured gap, as the table shows it. A slow own reply instead shows the gap that decided
+                // (bounded by later hops) with the delay beside it, so it does not read as a far hop.
+                var slowBy = (h.MinRttMs ?? 0) - (bounded[i].MinRttMs ?? 0);
+                var gapText = slowBy > NeighborGapMs
+                    ? $"{near.GapMs:0.0} ms"
+                    : $"{Math.Abs((h.MinRttMs ?? 0) - (list[near.Index].MinRttMs ?? 0)):0.0} ms";
+                var slow = slowBy > NeighborGapMs ? $" (slow reply: {slowBy:0.0} ms)" : "";
                 var source = near.Anchor.FromHostname
-                    ? $"{shown:0.0} ms from {near.Anchor.Label}, a {near.Anchor.City} router"
-                    : $"{shown:0.0} ms from {near.Anchor.Label}, which GeoLite2 places in {near.Anchor.City}";
+                    ? $"{gapText} from {near.Anchor.Label}, a {near.Anchor.City} router{slow}"
+                    : $"{gapText} from {near.Anchor.Label}, which GeoLite2 places in {near.Anchor.City}{slow}";
                 // The borrowing hop is near the anchor, not at it: shown at the hub the anchor's suburb belongs to.
                 var hub = Hub(near.Anchor);
                 if (hub != null) source += $", near {hub.Name}";

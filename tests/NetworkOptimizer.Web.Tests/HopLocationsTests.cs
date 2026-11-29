@@ -595,6 +595,22 @@ public class HopLocationsTests
     };
 
     [Fact]
+    public void Resolve_ASlowReplyNamesTheGapThatDecidedAndTheDelay()
+    {
+        // Its own reply came back 28 ms late; bounded by the hop after it, it sits 0.3 ms from the Dallas router.
+        var found = HopLocations.Resolve(
+        [
+            ("198.51.100.1", null, 1.0),
+            ("203.0.113.6", "ae1.3511.edge2.Dallas1.net.lumen.tech", 15.7),
+            ("198.51.100.9", null, 44.0),
+            ("198.51.100.10", null, 16.0),
+        ], a => a == "198.51.100.9" ? new GeoInfo { CountryCode = "US" } : new GeoInfo());
+
+        found["198.51.100.9"].City.Should().Be("Dallas");
+        found["198.51.100.9"].Tooltip.Should().StartWith("0.3 ms from ae1, a Dallas router (slow reply: 28.0 ms)");
+    }
+
+    [Fact]
     public void Resolve_AnAnycastHostsHostnameNeverPlacesIt()
     {
         // Akamai's anycast loopback names one site (maa = Chennai); at 60 ms from a site with no other
