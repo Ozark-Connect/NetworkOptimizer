@@ -3349,9 +3349,11 @@ public class UpstreamTracerService
         int? wanContextId = null, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds)
     {
         // With per-WAN twin rows an address can have several rows; pause only the one this
-        // WAN owns (another WAN's row - and its measuring - is that WAN's to manage).
+        // WAN owns (another WAN's row - and its measuring - is that WAN's to manage), for the same
+        // probe: a hand-made TCP target at the address is a different target.
         var existing = (await db.MonitoringTargets.Where(t => t.Address == hop.Address).ToListAsync(ct))
-            .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
+            .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)
+                && SameHopProbe(t.ProbeMode, hop.RespondedTo));
         if (existing == null)
         {
             // A new hop the operator unchecked is saved paused, as path-end hosts are, so the next
@@ -3479,9 +3481,11 @@ public class UpstreamTracerService
     {
         var addr = transit.HopAddress ?? transit.PathProxyTarget;
         if (string.IsNullOrEmpty(addr)) return;
-        // Same per-WAN row selection as the access-hop pause.
+        // This WAN's row for the same probe: a hand-made TCP target at the address is a different
+        // target, and unchecking the ICMP hop must not pause or rename it.
         var existing = (await db.MonitoringTargets.Where(t => t.Address == addr).ToListAsync(ct))
-            .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
+            .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)
+                && (transit.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode)));
         if (existing == null) return;
         if (PausesExistingRow(transit.Unreachable, customerPremises: false, automatic,
                 CheckboxFromOtherWan(transit.PreservedFromExisting, transit.PreservedRowWan, wanInterface, isUnboundRun)))

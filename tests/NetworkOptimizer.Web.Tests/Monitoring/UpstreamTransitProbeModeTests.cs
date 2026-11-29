@@ -74,6 +74,43 @@ public class UpstreamTransitProbeModeTests
         (await check.MonitoringTargets.SingleAsync()).ProbeMode.Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unchecking_a_hop_leaves_a_hand_made_tcp_target_at_its_address_alone(bool automatic)
+    {
+        await using (var db = new NetworkOptimizerDbContext(_options))
+        {
+            var tcp = Row(ProbeMode.Tcp, enabled: true, targetId: "custom-tcp");
+            tcp.Name = "My TCP 443 target";
+            tcp.DiscoveryMethod = DiscoveryMethod.UserProvided;
+            tcp.AutoDiscovered = false;
+            db.MonitoringTargets.Add(tcp);
+            db.MonitoringTargets.Add(new MonitoringTarget
+            {
+                TargetId = "a-custom-tcp", Name = "My TCP access target", Address = "198.51.100.20",
+                TargetType = MonitoringTargetType.AccessIsp, ProbeMode = ProbeMode.Tcp, Port = 443, Enabled = true,
+                DiscoveryMethod = DiscoveryMethod.UserProvided, WanInterface = "wan",
+            });
+            await db.SaveChangesAsync();
+
+            await UpstreamTracerService.PauseUnselectedTransitAsync(db, Candidate(ProbeMode.Icmp, enabled: false),
+                "wan", isUnboundRun: true, automatic, CancellationToken.None);
+            await UpstreamTracerService.PauseUnselectedAccessHopAsync(db, new AccessHopCandidate
+                {
+                    TargetId = "a-198-51-100-20", Label = "Access hop", Address = "198.51.100.20", AsnNumber = 64496,
+                    RespondedTo = ProbeMode.Icmp, VerifiedRttMs = 2, Enabled = false,
+                }, "wan", isUnboundRun: true, automatic, CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+
+        await using var check = new NetworkOptimizerDbContext(_options);
+        var transit = await check.MonitoringTargets.SingleAsync(t => t.TargetId == "custom-tcp");
+        transit.Enabled.Should().BeTrue();
+        transit.Name.Should().Be("My TCP 443 target");
+        (await check.MonitoringTargets.SingleAsync(t => t.TargetId == "a-custom-tcp")).Enabled.Should().BeTrue();
+    }
+
     private async Task CommitAsync(TransitAsnCandidate candidate)
     {
         await using (var db = new NetworkOptimizerDbContext(_options))
