@@ -1720,7 +1720,7 @@ public class ClientDashboardService
             FixedApEnabled = client.FixedApEnabled == true,
             FixedApMac = client.FixedApMac,
             Oui = client.Oui,
-            MobileOs = ClientMobileOs.From(client.DevCat, client.Oui),
+            MobileOs = ClientMobileOs.From(client.DevCat, client.DevFamily, client.OsName, client.OsClass, client.Oui),
             NetworkName = client.Network,
             Essid = client.Essid,
             Satisfaction = client.Satisfaction,
@@ -1774,7 +1774,8 @@ public class ClientDashboardService
             IsWired = client.IsWired
                 || string.Equals(client.Type, "WIRED", StringComparison.OrdinalIgnoreCase),
             Oui = client.Oui,
-            MobileOs = ClientMobileOs.From(client.Fingerprint?.DevCat, client.Oui),
+            MobileOs = ClientMobileOs.From(client.Fingerprint?.DevCat, client.Fingerprint?.DevFamily,
+                client.Fingerprint?.OsName, client.Fingerprint?.OsClass, client.Oui),
             NetworkName = client.NetworkName ?? client.LastConnectionNetworkName,
             IsOffline = string.Equals(client.Status, "offline", StringComparison.OrdinalIgnoreCase),
             FixedApEnabled = client.FixedApEnabled == true,
