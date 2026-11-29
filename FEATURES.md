@@ -612,7 +612,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 
 ## Security Audit
 
-- Score out of 100 from Firewall Rules, VLAN Security, Port Security, Switch ACLs, DNS Security, UPnP Security, Console Access, and Gateway Firewall checks, plus a hardening bonus
+- Score out of 100 from Firewall Rules, VLAN Security, Port Security, DNS Security, UPnP Security, Console Access, and Gateway Firewall checks, plus a hardening bonus
 - **Firewall Rules** - any-any, overly broad, orphaned, shadowed, and out-of-order rules
   - Missing or bypassed VLAN isolation and internet blocks; missing management access (cloud, firmware, AFC, NTP, 5G/LTE)
   - Networks that can reach the gateway's SSH and web UI; strict once a Management Access network is set
@@ -626,7 +626,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - **Fix with zones** on isolation findings opens Set Up Zones in [Change Control](#change-control)
 - **Port Security** - MAC restriction, port lock, unused ports, port isolation, excessive tagged VLANs, subnet mismatches
   - Port Automations that put a device on a trusted network by its vendor or MAC OUI
-- **Switch ACLs** - hardware limits, likely enforcement gaps on wired paths, and fully shadowed custom ACLs
+  - Switch ACL hardware limits, likely enforcement gaps on wired paths, and fully shadowed custom ACLs
 - **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS order, DNAT coverage
   - Third-party DNS detection (Pi-hole, AdGuard Home, Technitium, NextDNS, ControlD), IPv6 DNS bypass
   - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included

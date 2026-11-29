@@ -2277,9 +2277,8 @@ public partial class AuditService : IAuditScanService
 
         // Port security issues
         Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" or
-        Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Security",
-
-        Audit.IssueTypes.SwitchAclCapabilityLimit or Audit.IssueTypes.SwitchAclCoverageGap or Audit.IssueTypes.SwitchAclShadowed => "Switch ACLs",
+        Audit.IssueTypes.PortAutomationTrustedNetwork or Audit.IssueTypes.SwitchAclCapabilityLimit or
+        Audit.IssueTypes.SwitchAclCoverageGap or Audit.IssueTypes.SwitchAclShadowed => "Port Security",
 
         // DNS security issues
         Audit.IssueTypes.DnsLeakage or Audit.IssueTypes.DnsSharedServers or Audit.IssueTypes.DnsNoDoh or Audit.IssueTypes.DnsDohAuto or Audit.IssueTypes.DnsNo53Block or
@@ -2302,7 +2301,7 @@ public partial class AuditService : IAuditScanService
     {
         "Firewall Rules" => options.IncludeFirewallRules,
         "VLAN Security" => options.IncludeVlanSecurity,
-        "Port Security" or "Switch ACLs" => options.IncludePortSecurity,
+        "Port Security" => options.IncludePortSecurity,
         "DNS Security" => options.IncludeDnsSecurity,
         _ => true
     };
