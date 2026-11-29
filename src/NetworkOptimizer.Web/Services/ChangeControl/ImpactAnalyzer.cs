@@ -69,6 +69,7 @@ public static class ImpactAnalyzer
             MapClientIp = moves is { Count: > 0 } ? ip => MapAddress(ip, moves) : null,
             SettingsData = Element(new JsonObject { ["meta"] = new JsonObject { ["rc"] = "ok" }, ["data"] = Array(state.Get("setting")) }),
             SwitchAclRules = state.Collections.ContainsKey("acl_rule") ? Element(Array(state.Get("acl_rule"))) : null,
+            WlanConfigs = Typed<UniFiWlanConfig>(state, "wlanconf"),
             FirewallPoliciesData = state.Collections.ContainsKey("firewall_policy") ? Element(Array(state.Get("firewall_policy"))) : null,
             LegacyFirewallRulesData = state.Collections.ContainsKey("firewallrule") ? Element(Array(state.Get("firewallrule"))) : null,
             FirewallGroups = FirewallGroups(state, liveGroups, moves),

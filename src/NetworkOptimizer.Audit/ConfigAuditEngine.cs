@@ -44,6 +44,7 @@ public class ConfigAuditEngine
         public required List<UniFiClientDetailResponse>? ClientHistory { get; init; }
         public required JsonElement? SettingsData { get; init; }
         public required JsonElement? SwitchAclRules { get; init; }
+        public required IReadOnlyList<UniFiWlanConfig>? WlanConfigs { get; init; }
         public required List<FirewallRule>? FirewallRules { get; init; }
         public required List<UniFiFirewallGroup>? FirewallGroups { get; init; }
         public required JsonElement? NatRulesData { get; init; }
@@ -442,6 +443,7 @@ public class ConfigAuditEngine
             ClientHistory = request.ClientHistory,
             SettingsData = request.SettingsData,
             SwitchAclRules = request.SwitchAclRules,
+            WlanConfigs = request.WlanConfigs,
             FirewallRules = request.FirewallRules,
             FirewallGroups = request.FirewallGroups,
             NatRulesData = request.NatRulesData,
@@ -585,7 +587,7 @@ public class ConfigAuditEngine
         var portIssues = ctx.SecurityEngine.AnalyzePorts(ctx.Switches, ctx.Networks, allNetworks);
         ctx.AllIssues.AddRange(portIssues);
         ctx.AllIssues.AddRange(SwitchAclAnalyzer.Analyze(ctx.Switches, allNetworks,
-            ctx.Clients, ctx.SettingsData, ctx.SwitchAclRules, DateTimeOffset.UtcNow, _logger));
+            ctx.Clients, ctx.SettingsData, ctx.SwitchAclRules, ctx.WlanConfigs, DateTimeOffset.UtcNow, _logger));
         _logger.LogInformation("Found {IssueCount} port security issues", portIssues.Count);
     }
 

@@ -33,6 +33,10 @@ public sealed class AuditConfigInputs
     [AuditInputCollection("acl_rule")]
     public JsonElement? SwitchAclRules { get; init; }
 
+    /// <summary>WLAN configurations from this snapshot, when available.</summary>
+    [AuditInputCollection("wlanconf")]
+    public List<UniFiWlanConfig>? WlanConfigs { get; init; }
+
     /// <summary>v2 firewall-policies array.</summary>
     [AuditInputCollection("firewall_policy")]
     public JsonElement? FirewallPoliciesData { get; init; }
@@ -142,6 +146,7 @@ public partial class AuditService
                 FingerprintDb = fingerprints,
                 SettingsData = config.SettingsData,
                 SwitchAclRules = config.SwitchAclRules,
+                WlanConfigs = config.WlanConfigs,
                 FirewallRules = rules,
                 FirewallGroups = config.FirewallGroups,
                 NatRulesData = config.NatRulesData,

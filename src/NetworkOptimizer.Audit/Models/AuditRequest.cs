@@ -43,6 +43,11 @@ public class AuditRequest
     public JsonElement? SwitchAclRules { get; init; }
 
     /// <summary>
+    /// Optional: WLAN configurations for checking AP Client Device Isolation.
+    /// </summary>
+    public IReadOnlyList<UniFiWlanConfig>? WlanConfigs { get; init; }
+
+    /// <summary>
     /// Optional: Parsed firewall rules (from v2 firewall-policies or v1 firewallrule API).
     /// Both formats are normalized to FirewallRule objects before passing here.
     /// </summary>

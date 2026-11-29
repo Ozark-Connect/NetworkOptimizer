@@ -294,6 +294,7 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.StaticPortForward or Audit.IssueTypes.StaticPrivilegedPort or
         Audit.IssueTypes.MgmtNoFixedIps or Audit.IssueTypes.DnsDeviceMisconfigured => issue.CurrentNetwork ?? "",
         Audit.IssueTypes.SwitchAclCoverageGap => GetMetadata(issue, "dismissal_scope"),
+        Audit.IssueTypes.WlanClientIsolationOff => GetMetadata(issue, "dismissal_scope"),
         Audit.IssueTypes.SwitchAclCapabilityLimit => "",
         // One per console; the list of credentials and their ages change between audits
         Audit.IssueTypes.UnusedApiKeys or Audit.IssueTypes.UnusedLocalAdmins => "",
@@ -1507,6 +1508,11 @@ public partial class AuditService : IAuditScanService
                 _logger.LogWarning(ex, "Failed to fetch site settings for DNS analysis");
             }
 
+            var wlanConfigs = settingsData is { } settings &&
+                NetworkOptimizer.UniFi.Helpers.GlobalSwitchSettings.FromSettingsJson(settings)?.DeviceIsolationNetworkIds is { Count: > 0 }
+                ? await _connectionService.Client.GetWlanConfigurationsAsync()
+                : null;
+
             JsonElement? switchAclRules = null;
             if (ChangeControl.ConfigCollections.Get("acl_rule") is { } aclCollection)
             {
@@ -1832,6 +1838,7 @@ public partial class AuditService : IAuditScanService
                 FingerprintDb = fingerprintDb,
                 SettingsData = settingsData,
                 SwitchAclRules = switchAclRules,
+                WlanConfigs = wlanConfigs,
                 FirewallRules = firewallRules,
                 FirewallGroups = firewallGroups,
                 NatRulesData = natRulesData,
@@ -2259,6 +2266,7 @@ public partial class AuditService : IAuditScanService
         // VLAN security issues (includes device placement - putting devices on correct VLAN)
         "VLAN_VIOLATION" or "INTER_VLAN" or Audit.IssueTypes.RoutingEnabled => "VLAN Security",
         Audit.IssueTypes.MgmtNoFixedIps => "VLAN Security",
+        Audit.IssueTypes.WlanClientIsolationOff => "VLAN Security",
         Audit.IssueTypes.SecurityNetworkNotIsolated or Audit.IssueTypes.MgmtNetworkNotIsolated or Audit.IssueTypes.IotNetworkNotIsolated => "VLAN Security",
         Audit.IssueTypes.SecurityNetworkHasInternet or Audit.IssueTypes.MgmtNetworkHasInternet => "VLAN Security",
         Audit.IssueTypes.MgmtMissingUnifiAccess or Audit.IssueTypes.MgmtMissingAfcAccess or Audit.IssueTypes.MgmtMissingNtpAccess or Audit.IssueTypes.MgmtMissing5gAccess => "Firewall Rules",
@@ -2365,6 +2373,7 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.UnusedPort => "Unused Port Enabled",
             Audit.IssueTypes.PortIsolation => "Missing Port Isolation",
             Audit.IssueTypes.SwitchAclCapabilityLimit => "Switch ACL coverage limited",
+            Audit.IssueTypes.WlanClientIsolationOff => "WLAN Client Device Isolation off",
             Audit.IssueTypes.SwitchAclCoverageGap => SwitchAclCoverageGapTitle,
             Audit.IssueTypes.AccessPortVlan => "Port Issue: Excessive Tagged VLANs",
             "PORT_SECURITY" => "Port Security Issue",

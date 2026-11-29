@@ -1739,6 +1739,45 @@ public class ConfigAuditEngineTests
             .Should().ContainSingle().Which.Type.Should().Be(expectedIssue);
     }
 
+    [Fact]
+    public async Task RunAudit_WlanClientIsolationAdvisory_RequiresExplicitOffAndAnIsolatedVlanMapping()
+    {
+        using var settings = JsonDocument.Parse("""
+            [{"key":"global_switch","acl_device_isolation":["iot"],
+              "acl_l3_isolation":[{"source_network":"core","destination_networks":["iot"]}]}]
+            """);
+        var wlans = JsonSerializer.Deserialize<List<UniFiWlanConfig>>("""
+            [
+              {"_id":"direct","name":"Direct","enabled":true,"networkconf_id":"iot","l2_isolation":false},
+              {"_id":"ppsk","name":"PPSK","enabled":true,"networkconf_id":"core","l2_isolation":false,
+               "private_preshared_keys_enabled":true,"private_preshared_keys":[{"networkconf_id":"core"},{"networkconf_id":"iot"}]},
+              {"_id":"unmapped","name":"Unmapped","enabled":true,"networkconf_id":"iot","l2_isolation":false,
+               "private_preshared_keys_enabled":true,"private_preshared_keys":[{"networkconf_id":"core"}]},
+              {"_id":"unknown","name":"Unknown","enabled":true,"networkconf_id":"iot"},
+              {"_id":"protected","name":"Protected","enabled":true,"networkconf_id":"iot","l2_isolation":true},
+              {"_id":"disabled","name":"Disabled","enabled":false,"networkconf_id":"iot","l2_isolation":false},
+              {"_id":"l3","name":"L3 only","enabled":true,"networkconf_id":"core","l2_isolation":false}
+            ]
+            """);
+
+        var result = await _engine.RunAuditAsync(new AuditRequest
+        {
+            DeviceDataJson = "[]",
+            SettingsData = settings.RootElement,
+            WlanConfigs = wlans,
+            NetworkConfigs =
+            [
+                new() { Id = "iot", Name = "IoT", Vlan = 6, Purpose = "corporate" },
+                new() { Id = "core", Name = "Core", Vlan = 2, Purpose = "corporate" }
+            ]
+        });
+
+        var findings = result.Issues.Where(i => i.Type == IssueTypes.WlanClientIsolationOff).ToList();
+        findings.Should().HaveCount(2).And.OnlyContain(i => i.Severity == AuditSeverity.Informational && i.ScoreImpact == 0);
+        findings.Should().ContainSingle(i => i.Message.Contains("IoT (VLAN 6)") && i.Message.Contains("WLAN \"Direct\""));
+        findings.Should().ContainSingle(i => i.Message.Contains("IoT (VLAN 6)") && i.Message.Contains("WLAN \"PPSK\""));
+    }
+
     private static AuditRequest CreateAclAuditRequest(bool secondClient, string secondPortMode, bool stale,
         string macCapacity, int ipCapacity, bool adopted, JsonElement? settings = null, JsonElement? rules = null,
         bool sharedPort = false, bool aggregate = false, int state = 1, bool omitCapabilities = false)
