@@ -371,7 +371,7 @@
                     }
                 </div>
             </div>
-            <div class="identity-row-2 @(!_client.IsVpn && _client.IsWired && _portStats != null ? "identity-row-wired" : "")">
+            <div class="identity-row-2">
                 @if (_client.IsVpn)
                 {
                     @if (_client.Tailnet != null && (_client.Tailnet.Path ?? _tailnetPath) is { } tailnetPath)
@@ -5175,9 +5175,11 @@
         padding: 2px 8px;
         height: 22px;
     }
+    /* Centered, never baseline: with its negative margin a baseline match drags the whole row down. */
     .logging-toggle-desktop {
         margin-left: auto;
         margin-top: -2rem;
+        align-self: center;
     }
     .logging-toggle-mobile {
         display: none;
@@ -5195,9 +5197,10 @@
         text-transform: uppercase;
         letter-spacing: 0.3px;
     }
+    /* Baseline, not center: the figures use a larger display font, and centered boxes stagger the text. */
     .identity-row-2 {
         display: flex;
-        align-items: center;
+        align-items: baseline;
         flex-wrap: wrap;
         gap: 8px 12px;
         font-size: 0.8125rem;
@@ -5240,10 +5243,6 @@
     .identity-figures {
         display: contents;
     }
-    /* A wired row is all text in two font sizes: centering boxes leaves the baselines staggered. */
-    .identity-row-2.identity-row-wired {
-        align-items: baseline;
-    }
     /* Under 1400px the Wi-Fi row cannot hold the PHY and throughput figures beside the AP, channel
        and protocol without crowding Start Logging, so they take a line of their own and the button
        keeps the right edge of the first. A wired row has the room and no wrapper. */
@@ -5251,7 +5250,7 @@
         .identity-figures {
             display: flex;
             flex-basis: 100%;
-            align-items: center;
+            align-items: baseline;
             gap: 12px;
             order: 1;
         }
