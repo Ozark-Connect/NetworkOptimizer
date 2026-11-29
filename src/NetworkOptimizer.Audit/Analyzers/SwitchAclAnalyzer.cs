@@ -40,7 +40,8 @@ internal static class SwitchAclAnalyzer
     }
 
     internal static List<AuditIssue> Analyze(IReadOnlyList<SwitchInfo> switches, IReadOnlyList<NetworkInfo> networks,
-        IReadOnlyList<UniFiClientResponse>? clients, JsonElement? settings, JsonElement? customRules, DateTimeOffset now, ILogger logger)
+        IReadOnlyList<UniFiClientResponse>? clients, JsonElement? settings, JsonElement? customRules,
+        IReadOnlyList<UniFiWlanConfig>? wlans, DateTimeOffset now, ILogger logger)
     {
         var switchSettings = settings is { } data ? GlobalSwitchSettings.FromSettingsJson(data) : null;
         var isolationIds = switchSettings?.DeviceIsolationNetworkIds;
@@ -78,7 +79,39 @@ internal static class SwitchAclAnalyzer
         var issues = gaps.Select(entry => CreateGapIssue(entry.Key, entry.Value)).ToList();
         if (CreateCapabilityIssue(switches, activeNetworks, isolationIds, l3Pairs, macRules, ipRules, reported) is { } capabilityIssue)
             issues.Add(capabilityIssue);
+        issues.AddRange(FindWlanIsolationAdvisories(wlans, activeNetworks, isolationIds));
         return issues;
+    }
+
+    private static IEnumerable<AuditIssue> FindWlanIsolationAdvisories(IReadOnlyList<UniFiWlanConfig>? wlans,
+        IReadOnlyList<NetworkInfo> networks, IReadOnlyCollection<string>? isolationIds)
+    {
+        if (wlans == null || isolationIds is not { Count: > 0 })
+            yield break;
+
+        foreach (var wlan in wlans.Where(w => w.Enabled && w.L2Isolation == false &&
+            !string.IsNullOrWhiteSpace(w.Id) && !string.IsNullOrWhiteSpace(w.Name)))
+        {
+            // A PPSK WLAN's default VLAN doesn't tell us which VLANs its keys serve.
+            IEnumerable<string?> networkIds = wlan.PrivatePresharedKeysEnabled
+                ? wlan.PrivatePresharedKeys?.Select(key => key.NetworkConfId) ?? []
+                : [wlan.NetworkConfId];
+            var served = networkIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var isolated = networks.Where(n => served.Contains(n.Id) && HasDeviceIsolation(n, isolationIds))
+                .Select(Label).Distinct().Order(StringComparer.Ordinal).ToList();
+            if (isolated.Count == 0)
+                continue;
+
+            yield return new AuditIssue
+            {
+                Type = IssueTypes.WlanClientIsolationOff,
+                Severity = AuditSeverity.Informational,
+                Message = $"Device Isolation (ACL) is enabled for {string.Join(", ", isolated)}, but Client Device Isolation " +
+                    $"is off on WLAN \"{wlan.Name}\". Clients on the same AP may communicate without traversing a switch.",
+                RecommendedAction = "Review whether clients on this WLAN should be isolated. Enabling Client Device Isolation can also affect other VLANs served by the WLAN.",
+                Metadata = new() { ["dismissal_scope"] = wlan.Id }
+            };
+        }
     }
 
     private static ILookup<NetworkInfo, Endpoint> FindEndpoints(IReadOnlyList<SwitchInfo> switches,

@@ -11,6 +11,7 @@ Comprehensive security audit engine for UniFi network configurations. Analyzes s
 - **Unused Ports**: Flags unused ports that aren't disabled
 - **Port Isolation**: Checks for missing isolation on sensitive devices
 - **Switch ACL Coverage**: Flags hardware limits and likely enforcement gaps for Device Isolation, bidirectional L3 Network Isolation, and custom MAC and IPv4 ACLs on wired paths
+- **WLAN Client Isolation**: Notes when a WLAN serves a VLAN with Device Isolation enabled but has AP Client Device Isolation turned off
 
 ### Firewall Rule Analysis
 - **Shadowed Rules**: Detects rules that will never be hit due to earlier rules
