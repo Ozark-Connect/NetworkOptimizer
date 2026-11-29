@@ -1129,25 +1129,29 @@ public class MonitoringCollectionAgent : BackgroundService
                     ? port.PortIdx.ToString()
                     : (port.Name ?? string.Empty);
                 if (string.IsNullOrEmpty(sfpPortName)) continue;
-                var sfpCategory = existingSfps.TryGetValue((sfpMac, sfpPortName), out var sfpRow)
-                    ? sfpRow.Category : SfpCategory.Standard;
-                // The module's chosen sensor; DDM whenever the attached ONT reported none this cycle.
-                var alertTempC = sfpRow?.UseOntTemperature == true
-                    && ponSupplemental.TryGetValue((sfpMac, sfpPortName), out var sfpPon)
-                    && sfpPon.TemperatureC.HasValue
-                        ? sfpPon.TemperatureC
-                        : port.SfpTemperature;
-                try
+                // DDM alerts follow the module's Monitored setting on the SFP Modules card; a new
+                // standard module starts unmonitored, so it alerts only once the user opts it in.
+                if (existingSfps.TryGetValue((sfpMac, sfpPortName), out var sfpRow) && sfpRow.IsMonitoredOnt)
                 {
-                    await _sfpAlertEvaluator.EvaluateAsync(
-                        sfpMac, sfpPortName, device.Name, sfpCategory,
-                        port.SfpRxPower, port.SfpTxPower, alertTempC, sfpThresholds, ct);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "SFP alert evaluation failed for {Mac} port {Port}", sfpMac, sfpPortName);
+                    // The module's chosen sensor; DDM whenever the attached ONT reported none this cycle.
+                    var alertTempC = sfpRow.UseOntTemperature
+                        && ponSupplemental.TryGetValue((sfpMac, sfpPortName), out var sfpPon)
+                        && sfpPon.TemperatureC.HasValue
+                            ? sfpPon.TemperatureC
+                            : port.SfpTemperature;
+                    try
+                    {
+                        await _sfpAlertEvaluator.EvaluateAsync(
+                            sfpMac, sfpPortName, device.Name, sfpRow.Category,
+                            port.SfpRxPower, port.SfpTxPower, alertTempC, sfpThresholds, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "SFP alert evaluation failed for {Mac} port {Port}", sfpMac, sfpPortName);
+                    }
                 }
 
+                // The ONT config's own alert, so it runs whatever the module's Monitored setting.
                 // The module's own DDM RX, never the ONT's fallback: the question is whether the
                 // optics still read light while the ONT's page has stopped answering.
                 foreach (var poll in attachedPolls.Where(p => p.DeviceMac == sfpMac && p.PortName == sfpPortName))
