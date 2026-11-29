@@ -58,10 +58,12 @@ public static class HopLocations
     /// <param name="learned">Learned places (<see cref="LearnedHopLocations"/>): one replaces a hop this trace places only
     /// by GeoLite2 or the country, or not at all, when it fits this trace's round trips from every hop placed by hand,
     /// hostname, or a nearby hop. Never this trace's own evidence or an anycast address's, and it anchors nothing.</param>
+    /// <param name="destination">The address the trace was aimed at, when known: a hop placed from it names it a host,
+    /// not a router.</param>
     public static Dictionary<string, HopLocationView> Resolve(
         IEnumerable<(string? Address, string? Hostname, double? MinRttMs)> hops, Func<string, GeoInfo> geo,
         IReadOnlyDictionary<string, HopLocationSetting>? overrides = null,
-        IReadOnlyDictionary<string, LearnedHop>? learned = null)
+        IReadOnlyDictionary<string, LearnedHop>? learned = null, string? destination = null)
     {
         var result = new Dictionary<string, HopLocationView>(StringComparer.OrdinalIgnoreCase);
         var list = hops.Where(h => !string.IsNullOrEmpty(h.Address)).ToList();
@@ -99,6 +101,8 @@ public static class HopLocations
                 pinned[i] = s;
                 continue;
             }
+            // An anycast address's hostname names one of its sites, not the one that answered.
+            if (AnycastAddresses.Contains(list[i].Address)) continue;
             // The vantage hop is never checked against its own GeoLite2 location.
             var from = string.Equals(list[i].Address, nearest.Address, StringComparison.OrdinalIgnoreCase) ? null : vantage;
             named[i] = RouterHostnameLocator.Locate(list[i].Hostname, list[i].MinRttMs, from);
@@ -131,11 +135,20 @@ public static class HopLocations
             else if (anchors[i] == null && NetworkUtilities.IsPublicIpAddress(h.Address!)
                      && Neighbor(bounded, delayed, anchors, i, g) is { } near)
             {
-                // The measured gap, as the table shows it; the bounded one only decides.
-                var shown = Math.Abs((h.MinRttMs ?? 0) - (list[near.Index].MinRttMs ?? 0));
+                // The measured gap, as the table shows it. A slow own reply instead shows the gap that decided
+                // (bounded by later hops) with the delay beside it, so it does not read as a far hop.
+                var slowBy = (h.MinRttMs ?? 0) - (bounded[i].MinRttMs ?? 0);
+                var gapText = slowBy > NeighborGapMs
+                    ? $"{near.GapMs:0.0} ms"
+                    : $"{Math.Abs((h.MinRttMs ?? 0) - (list[near.Index].MinRttMs ?? 0)):0.0} ms";
+                var slow = slowBy > NeighborGapMs ? $" (slow reply: {slowBy:0.0} ms)" : "";
+                // The trace's destination, or an anycast service, is a host; every hop before it forwarded the probe.
+                var nearAddress = list[near.Index].Address;
+                var kind = string.Equals(nearAddress, destination, StringComparison.OrdinalIgnoreCase)
+                    || AnycastAddresses.Contains(nearAddress) ? "host" : "router";
                 var source = near.Anchor.FromHostname
-                    ? $"{shown:0.0} ms from {near.Anchor.Label}, a {near.Anchor.City} router"
-                    : $"{shown:0.0} ms from {near.Anchor.Label}, which GeoLite2 places in {near.Anchor.City}";
+                    ? $"{gapText} from {near.Anchor.Label}, {ArticleFor(near.Anchor.City)} {near.Anchor.City} {kind}{slow}"
+                    : $"{gapText} from {near.Anchor.Label}, which GeoLite2 places in {near.Anchor.City}{slow}";
                 // The borrowing hop is near the anchor, not at it: shown at the hub the anchor's suburb belongs to.
                 var hub = Hub(near.Anchor);
                 if (hub != null) source += $", near {hub.Name}";
@@ -256,6 +269,10 @@ public static class HopLocations
     /// from that anchor for the round-trip gap.
     /// </summary>
     internal const double NeighborGapMs = 3;
+
+    /// <summary>"an" before a city starting with A, E, I, or O ("an Atlanta router"), else "a". U is left as "a" (Utica).</summary>
+    internal static string ArticleFor(string city) =>
+        city.Length > 0 && "AEIOaeio".Contains(city[0]) ? "an" : "a";
 
     /// <summary>
     /// Each hop's round trip, lowered to the lowest of any later hop's: packets to a later hop pass

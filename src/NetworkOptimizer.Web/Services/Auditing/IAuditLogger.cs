@@ -22,6 +22,9 @@ public interface IAuditLogger
 /// </summary>
 public static class AuditEventBuilder
 {
+    /// <summary>The actor named for what the app does on its own, in the Audit Log and on a target's pause record.</summary>
+    public const string SystemActorName = "Network Optimizer";
+
     /// <summary>Builds an event for the given category/action, filling actor fields from the caller.</summary>
     public static AuditEvent From(
         CallerInfo? caller,
@@ -67,7 +70,7 @@ public static class AuditEventBuilder
         object? details = null)
     {
         var auditEvent = From(null, category, action, outcome, targetType, targetId, targetName, siteSlug, details);
-        auditEvent.ActorName = "Network Optimizer";
+        auditEvent.ActorName = SystemActorName;
         auditEvent.ActorAuthMethod = "system";
         return auditEvent;
     }

@@ -260,16 +260,21 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Sets the access technology, saves monitoring targets, and re-runs every 7 days
   - Waits for a quiet WAN (no outage, load, or loss above the access technology's idle level); a manual run on a busy WAN warns first, with **Run Anyway**
   - A target that stops answering is paused only after three automatic runs, and resumes when it answers
+  - A transit target that leaves your path while its network stays on it is paused after three automatic runs, and the same router's interface on your path takes its place; it resumes when it is back on the path
+  - Automatic runs never pause on one run's verdict: off the path and customer premises are counted over three runs too, on every WAN; they never pause a hand-added target, and only resume what they paused themselves
   - Detects hops that left the path and asks whether the ISP changed
   - Metered WANs get fewer targets and a slower cadence
   - Proposes ISP gateways (passthrough or router mode) and far-slower transit routers unchecked
   - Leaves out a transit router reached by a different route than your traffic takes, checked by ping and a direct traceroute
   - Marks a transit target **Far** when its round trip sits well above your other transit hops: the Transit RTT tiles, the WAN chart, ISP Health, and WAN outage alerts leave it out, and it keeps its own chart line and route
   - Keeps your choices: unchecked or paused targets stay that way on re-runs
+  - The review opens with **Pending Changes**: what Save adds, pauses, and resumes, with each changed row highlighted; a scheduled run's review survives an app restart
   - A re-run and commit corrects earlier mistyped targets, keeping their history
 - **Flaky Monitoring Targets** - targets losing more than their peers, with **Disable** and **Disable all**
 - **Latency Targets** - add, rename, pause, remove, and restore targets; a UniFi device's target takes the device's UniFi Console name and follows a rename there
   - ICMP or TCP probes, per-WAN path, interval from 2 seconds to 5 minutes
+  - A paused target shows who paused it and why: a person by name, or Network Optimizer with its reason
+  - Pausing or resuming an Internet host that's also monitored on another WAN asks: **All WANs** or **This WAN only**
 - **Multi-WAN Monitoring - Vantages** - give each WAN an [On-Site Agent](#on-site-agent) or a policy-routed source address
   - Edit, verify, and assign targets per vantage
   - A vantage whose agent is removed, or offline for 15 minutes, moves to the gateway's agent on that WAN's interface, and returns when the agent reconnects

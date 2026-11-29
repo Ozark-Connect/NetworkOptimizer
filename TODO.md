@@ -753,21 +753,6 @@ Three possible closers, cheapest first, none investigated beyond reading the cod
   `_binding?.Source`, a plain fetch egresses via the OS routing table, so multi-WAN would stamp
   WAN2's targets with WAN1's ASN. Needs a source-bound `HttpClient`.
 
-### Upstream discovery: off-path transit hops with a similar RTT (only if seen)
-
-A ping to a transit hop's own address can route differently from the trace that found it, so its
-latency and loss describe some other path (typical of IX peering-LAN addresses reached through a
-different carrier). The reachability gate now excludes a transit hop whose direct-ping minimum RTT
-sits well above its trace RTT (`IsOffPath`, shown as "Different route").
-
-That catches only a divergent path that is slower. One with a similar RTT (two carriers into the
-same metro) still passes, and its ancestor set claims a routing relationship the ping never
-exercises. No case of it has been observed.
-
-- [ ] **Trace to the candidate and compare ancestry**, only for candidates the RTT check leaves
-  borderline. Needs tolerance for star segments (the hop itself may not answer at the end of its own
-  trace) and ECMP churn, and costs one traceroute per candidate on metered WANs.
-
 ### Monitored device versions: fill in SoftwareVersion / HostVersion for the rest
 
 `CellularModemStats` carries the pair, with the GL.iNet provider populating `SoftwareVersion` from

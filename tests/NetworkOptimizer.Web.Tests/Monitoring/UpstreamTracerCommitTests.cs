@@ -54,16 +54,35 @@ public class UpstreamTracerCommitTests : IDisposable
         Row("203.0.113.1").Enabled.Should().Be(!expectPaused);
     }
 
-    [Fact]
-    public async Task Automatic_commit_still_pauses_an_off_path_transit()
+    // One run's off-path mark is a verdict like any other: the drift counter pauses it once it holds
+    // across runs, so an automatic commit leaves it on. An operator's commit still pauses it.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Off_path_transit_pauses_its_row_only_on_an_operator_commit(bool automatic, bool expectPaused)
     {
         Seed("203.0.113.2", MonitoringTargetType.Transit);
         var transit = TransitHop("203.0.113.2", unreachable: true, offPath: true);
 
-        await UpstreamTracerService.PauseUnselectedTransitAsync(_db, transit, "wan", isUnboundRun: true, automatic: true, CancellationToken.None);
+        await UpstreamTracerService.PauseUnselectedTransitAsync(_db, transit, "wan", isUnboundRun: true, automatic, CancellationToken.None);
         await _db.SaveChangesAsync();
 
-        Row("203.0.113.2").Enabled.Should().BeFalse();
+        Row("203.0.113.2").Enabled.Should().Be(!expectPaused);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Customer_premises_access_hop_pauses_its_row_only_on_an_operator_commit(bool automatic, bool expectPaused)
+    {
+        Seed("198.51.100.7", MonitoringTargetType.AccessIsp);
+        var hop = AccessHop("198.51.100.7", unreachable: false);
+        hop.CustomerPremises = true;
+
+        await UpstreamTracerService.PauseUnselectedAccessHopAsync(_db, hop, "wan", isUnboundRun: true, automatic, CancellationToken.None);
+        await _db.SaveChangesAsync();
+
+        Row("198.51.100.7").Enabled.Should().Be(!expectPaused);
     }
 
     [Fact]
