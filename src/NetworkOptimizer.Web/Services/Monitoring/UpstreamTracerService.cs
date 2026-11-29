@@ -1908,19 +1908,21 @@ public class UpstreamTracerService
             .ToListAsync(ct);
         // Deliberately NOT scoped to this run's WAN. A twin is the same host reached over another
         // WAN, and the chart pairs twins by NAME to draw them in one color - so inheriting the name
-        // across WANs is what keeps that pairing, and the checkbox carries a decision the user has
-        // already made about the host. Never narrow this to the running WAN.
+        // across WANs is what keeps that pairing. Never narrow this to the running WAN. The checkbox is
+        // this WAN's own row's; another WAN's row lends it only for a path-end host a person paused
+        // (see ReconcileTransitCandidates).
         //
         // Grouped, not first-wins: one address can hold several rows probed different ways, and the
         // review has to reconcile against the one the commit will actually match - a row checking
         // this host another way is a different target, so pre-checking and renaming the candidate
         // after it would describe a merge that never happens.
         var existingByAddress = GroupSavedByAddress(allExisting);
-        ReconcileTransitCandidates(candidates, existingByAddress);
+        var reconcileWan = _binding?.WanInterface ?? State.WanInterface ?? "wan";
+        ReconcileTransitCandidates(candidates, existingByAddress, reconcileWan, _binding == null);
         AssignFallbackNumbers(numbered, allExisting);
         foreach (var hop in State.AccessHops)
         {
-            var existing = ReconcileAccessHop(hop, existingByAddress);
+            var existing = ReconcileAccessHop(hop, existingByAddress, reconcileWan, _binding == null);
             _logger.LogDebug("Review access hop {Address} (found by {Mode}): {Match}",
                 hop.Address, hop.RespondedTo,
                 existing == null ? "no saved row, proposed checked"
@@ -1943,30 +1945,42 @@ public class UpstreamTracerService
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Gives each candidate with a saved row (matched by address and probe mode) that row's checkbox
-    /// and name, and marks it preserved so later selection steps leave it alone.
+    /// Gives each candidate with a saved row (matched by target id, then address and probe) that row's
+    /// name and checkbox, and marks it preserved so later selection steps leave it alone. With
+    /// <paramref name="wanInterface"/>, this WAN's own row wins; a row only on another WAN lends its
+    /// name, and its checkbox only for a path-end host a person paused (<see cref="CarriesAcrossWans"/>).
     /// </summary>
     internal static void ReconcileTransitCandidates(IEnumerable<TransitAsnCandidate> candidates,
-        IReadOnlyDictionary<string, List<MonitoringTarget>> existingByAddress)
+        IReadOnlyDictionary<string, List<MonitoringTarget>> existingByAddress, string? wanInterface = null, bool isUnboundRun = true)
     {
         foreach (var c in candidates)
         {
             var addr = c.HopAddress ?? c.PathProxyTarget;
-            if (string.IsNullOrEmpty(addr)) continue;
+            if (string.IsNullOrEmpty(addr) || !existingByAddress.TryGetValue(addr, out var rows)) continue;
             // The row the commit writes: its target id, else the address with ICMP and UDP as one
             // probe (ping has no UDP mode), as access hops match.
-            if (existingByAddress.TryGetValue(addr, out var rows)
-                && (rows.FirstOrDefault(t => t.TargetId == c.TargetId)
-                    ?? rows.FirstOrDefault(t => c.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode))) is { } existing)
-            {
-                c.Enabled = existing.Enabled;
-                c.PreservedFromExisting = true;
-                c.PreservedRowWan = existing.WanInterface;
-                if (!string.IsNullOrEmpty(existing.Name))
-                    c.Label = existing.Name;
-            }
+            MonitoringTarget? Match(IEnumerable<MonitoringTarget> pool) =>
+                pool.FirstOrDefault(t => t.TargetId == c.TargetId)
+                ?? (c.TargetId is { } id && wanInterface != null ? pool.FirstOrDefault(t => t.TargetId == WanQualifiedTargetId(id, wanInterface)) : null)
+                ?? pool.FirstOrDefault(t => c.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode));
+            var own = wanInterface == null ? null : Match(rows.Where(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)));
+            if ((own ?? Match(rows)) is not { } existing) continue;
+            if (!string.IsNullOrEmpty(existing.Name)) c.Label = existing.Name;
+            if (own == null && wanInterface != null && !CarriesAcrossWans(existing)) continue;
+            c.Enabled = existing.Enabled;
+            c.PreservedFromExisting = true;
+            c.PreservedRowWan = existing.WanInterface;
         }
     }
+
+    /// <summary>
+    /// Whether another WAN's row decides this WAN's checkbox when this WAN has no row of its own: only
+    /// a path-end host a person paused (or whose pause predates the record), since people pick the
+    /// hosts that matter to them. A transit or access hop is a router on that WAN's path, and a
+    /// counter's pause is about that path, so neither carries.
+    /// </summary>
+    internal static bool CarriesAcrossWans(MonitoringTarget row) =>
+        PathEndTwins.IsPathEnd(row) && !row.Enabled && row.PauseOrigin is null or TargetPauseOrigin.User;
 
     /// <summary>Reconciles candidates added after the main reconcile (transit witness, curated access fallback).</summary>
     internal async Task ReconcileInjectedAsync(List<TransitAsnCandidate> transits, List<AccessHopCandidate> accessHops,
@@ -1978,10 +1992,11 @@ public class UpstreamTracerService
             .Where(a => !string.IsNullOrEmpty(a)).ToList();
         var saved = GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking()
             .Where(t => addresses.Contains(t.Address)).ToListAsync(ct));
-        ReconcileTransitCandidates(transits, saved);
+        var wan = _binding?.WanInterface ?? State.WanInterface ?? "wan";
+        ReconcileTransitCandidates(transits, saved, wan, _binding == null);
         foreach (var hop in accessHops)
         {
-            var row = ReconcileAccessHop(hop, saved);
+            var row = ReconcileAccessHop(hop, saved, wan, _binding == null);
             if (row != null)
                 _logger.LogDebug("Injected {Address} matches saved row {TargetId} ({State})",
                     hop.Address, row.TargetId, row.Enabled ? "on" : "off");
@@ -1990,12 +2005,23 @@ public class UpstreamTracerService
             _logger.LogDebug("Injected {Address} matches a saved row ({State})", t.HopAddress, t.Enabled ? "on" : "off");
     }
 
-    /// <summary>The access-hop counterpart of <see cref="ReconcileTransitCandidates"/>; returns the matched row.</summary>
+    /// <summary>
+    /// The access-hop counterpart of <see cref="ReconcileTransitCandidates"/>; returns the row whose
+    /// checkbox it took. With <paramref name="wanInterface"/>, only this WAN's own row decides it: an
+    /// access hop is on one WAN's path, so another WAN's row lends only its name.
+    /// </summary>
     internal static MonitoringTarget? ReconcileAccessHop(AccessHopCandidate hop,
-        IReadOnlyDictionary<string, List<MonitoringTarget>> existingByAddress)
+        IReadOnlyDictionary<string, List<MonitoringTarget>> existingByAddress, string? wanInterface = null, bool isUnboundRun = true)
     {
-        var existing = existingByAddress.TryGetValue(hop.Address, out var rows) ? ReviewRowForAccessHop(rows, hop) : null;
-        if (existing == null) return null;
+        if (!existingByAddress.TryGetValue(hop.Address, out var rows)) return null;
+        var existing = wanInterface == null
+            ? ReviewRowForAccessHop(rows, hop)
+            : ReviewRowForAccessHop(rows.Where(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)).ToList(), hop);
+        if (existing == null)
+        {
+            if (wanInterface != null && ReviewRowForAccessHop(rows, hop) is { Name.Length: > 0 } other) hop.Label = other.Name;
+            return null;
+        }
         hop.Enabled = existing.Enabled;
         hop.PreservedFromExisting = true;
         hop.PreservedRowWan = existing.WanInterface;

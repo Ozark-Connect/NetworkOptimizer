@@ -442,17 +442,69 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
     }
 
     [Fact]
-    public async Task An_operators_save_still_carries_a_users_pause_across_wans()
+    public async Task A_wans_own_row_decides_its_review_over_a_pause_on_another_wan()
     {
         var (_, twin) = await SeedTwinsAsync("t-" + Old, Old, TransitAsn, TargetPauseOrigin.User);
         var vantage = new Harness(this, vantage: true);
 
         await vantage.ReviewAndSaveAsync(OnPath(Old, 5), OnPath(Sibling, 4));
 
-        var row = await vantage.RowAsync(twin);
-        row.Enabled.Should().BeFalse("the review proposed it unchecked from the user's pause, and the operator saved");
-        row.PauseOrigin.Should().Be(TargetPauseOrigin.User);
-        row.PausedBy.Should().Be("alice");
+        (await vantage.RowAsync(twin)).Enabled.Should().BeTrue("this WAN's own row is on, so the review proposed it checked");
+    }
+
+    private async Task<MonitoringTarget> SeedPathEndAsync(string address, string wan, TargetPauseOrigin? pausedBy)
+    {
+        var row = new MonitoringTarget
+        {
+            TargetId = "p-" + address, Name = "Host " + address, Address = address, TargetType = MonitoringTargetType.InternetService,
+            DiscoveryMethod = DiscoveryMethod.PathProxy, AsnNumber = 64510, Enabled = true, AutoDiscovered = true, WanInterface = wan,
+        };
+        if (pausedBy is { } origin)
+            row.MarkPaused(origin, origin == TargetPauseOrigin.User ? "alice" : TargetPauseRecord.SystemActor, null, T0);
+        await using var db = _factory.CreateDbContext();
+        db.MonitoringTargets.Add(row);
+        await db.SaveChangesAsync();
+        return row;
+    }
+
+    private static TransitAsnCandidate PathEnd(string address) => new()
+    {
+        AsnNumber = 64510, AsnName = "Example CDN", Method = DiscoveryMethod.PathProxy, TargetId = "p-" + address,
+        PathProxyTarget = address, VerifiedRttMs = 9, RespondedTo = ProbeMode.Icmp, Enabled = true,
+    };
+
+    [Theory]
+    [InlineData(TargetPauseOrigin.User, false)]          // you paused it: a WAN with no row yet proposes it unchecked
+    [InlineData(TargetPauseOrigin.Unanswered, true)]     // a counter paused it on that WAN's path: no carry
+    public async Task A_path_end_pause_carries_to_a_new_wan_only_when_a_person_made_it(TargetPauseOrigin origin, bool proposedChecked)
+    {
+        await SeedPathEndAsync("192.0.2.50", "wan", origin);
+        var vantage = new Harness(this, vantage: true);
+        var state = new UpstreamTracerState { WanInterface = vantage.Wan, TransitAsns = { PathEnd("192.0.2.50") } };
+        await using (var db = _factory.CreateDbContext())
+            UpstreamTracerService.ReconcileTransitCandidates(state.TransitAsns,
+                UpstreamTracerService.GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking().ToListAsync()), "wan3", isUnboundRun: false);
+
+        state.TransitAsns[0].Enabled.Should().Be(proposedChecked);
+        state.TransitAsns[0].Label.Should().Be("Host 192.0.2.50", "the name still carries, so twins chart in one color");
+    }
+
+    [Fact]
+    public async Task A_transit_pause_never_carries_to_a_new_wan()
+    {
+        var (def, _) = await SeedTwinsAsync("t-" + Old, Old, TransitAsn, TargetPauseOrigin.User);
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.MonitoringTargets.RemoveRange(db.MonitoringTargets.Where(t => t.WanInterface == "wan3"));
+            await db.SaveChangesAsync();
+        }
+        var candidate = OnPath(Old, 5);
+        await using (var db = _factory.CreateDbContext())
+            UpstreamTracerService.ReconcileTransitCandidates([candidate],
+                UpstreamTracerService.GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking().ToListAsync()), "wan3", isUnboundRun: false);
+
+        candidate.Enabled.Should().BeTrue("a router on the other WAN's path says nothing about this one");
+        candidate.PreservedFromExisting.Should().BeFalse();
     }
 
     [Fact]
@@ -750,8 +802,8 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
             await using (var db = _t._factory.CreateDbContext())
             {
                 var saved = UpstreamTracerService.GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking().ToListAsync());
-                UpstreamTracerService.ReconcileTransitCandidates(state.TransitAsns, saved);
-                foreach (var hop in state.AccessHops) UpstreamTracerService.ReconcileAccessHop(hop, saved);
+                UpstreamTracerService.ReconcileTransitCandidates(state.TransitAsns, saved, Wan, !_vantage);
+                foreach (var hop in state.AccessHops) UpstreamTracerService.ReconcileAccessHop(hop, saved, Wan, !_vantage);
             }
             Tracer.AdoptCompletedRun(state);
             await Tracer.CommitResultsAsync(automatic: false, CancellationToken.None, "alice");
@@ -787,8 +839,8 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
             await using (var db = _t._factory.CreateDbContext())
             {
                 var saved = UpstreamTracerService.GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking().ToListAsync());
-                UpstreamTracerService.ReconcileTransitCandidates(state.TransitAsns, saved);
-                foreach (var hop in state.AccessHops) UpstreamTracerService.ReconcileAccessHop(hop, saved);
+                UpstreamTracerService.ReconcileTransitCandidates(state.TransitAsns, saved, Wan, !_vantage);
+                foreach (var hop in state.AccessHops) UpstreamTracerService.ReconcileAccessHop(hop, saved, Wan, !_vantage);
             }
             // The verdicts uncheck their candidate after the reconcile, as VerifyReachabilityAsync does.
             foreach (var t in state.TransitAsns.Where(t => t.Unreachable)) t.Enabled = false;
