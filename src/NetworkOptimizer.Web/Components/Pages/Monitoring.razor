@@ -4840,18 +4840,19 @@
                 && string.Equals(c.WanInterface, key, StringComparison.OrdinalIgnoreCase));
             var isPrimary = key == null
                 || string.Equals(key, _primaryWanKey, StringComparison.OrdinalIgnoreCase);
+            // Through SetActiveTab, which records the tab in the URL: set in place, Back skipped Live View.
             if (!isPrimary && wan == null)
             {
-                _activeTab = "performance";
                 _forceExpandWanContexts = true;
                 _scrollToWanContextsPending = true;
+                SetActiveTab("performance");
                 StateHasChanged();
                 return;
             }
-            _activeTab = "performance";
             _discoveryWanKey = isPrimary ? null : key;
             _forceExpandUpstream = true;
             _scrollToDiscoveryPending = true;
+            SetActiveTab("performance");
             StateHasChanged();
         });
     }
@@ -4861,9 +4862,9 @@
     {
         InvokeAsync(() =>
         {
-            _activeTab = "performance";
             _forceExpandUpstream = true;
             _scrollToDiscoveryPending = true;
+            SetActiveTab("performance");
             StateHasChanged();
         });
     }
