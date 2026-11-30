@@ -561,8 +561,11 @@ export class LanFlowMap {
         // conservative parameters keeps device meshes from blowing out while making
         // the particle streams genuinely glow.
         // A multisampled target: the composer's own buffers otherwise drop the renderer's antialiasing.
-        // A stencil buffer for the cables' depth-only passes (_pipeDepthMesh).
-        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: touch ? 2 : 4, stencilBuffer: true }));
+        // A stencil buffer for the cables' depth-only passes (_pipeDepthMesh). Only the color is resolved: no pass reads
+        // this target's depth, and resolving multisampled depth and stencil cost ~25 ms a frame at 1440p (ANGLE, D3D11).
+        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, {
+            type: THREE.HalfFloatType, samples: touch ? 2 : 4, stencilBuffer: true, resolveDepthBuffer: false, resolveStencilBuffer: false,
+        }));
         this.composer.setPixelRatio(this._pixelRatio);
         this.composer.setSize(width, height);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
