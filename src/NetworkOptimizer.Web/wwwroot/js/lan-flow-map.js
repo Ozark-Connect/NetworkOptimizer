@@ -2749,8 +2749,10 @@ export class LanFlowMap {
                 dist = toCam.sub(axis.multiplyScalar(along)).length();
             }
             const z = Math.max(linkMin, Math.min(linkMax, dist / LINK_ZOOM_REF_DIST));
-            pipe.scale.x = z;
-            pipe.scale.z = z;
+            // Times the hover swell: set alone, the zoom undid a swell on the very next frame.
+            pipe.userData.zoom = z;
+            pipe.scale.x = z * (pipe.userData.swell ?? 1);
+            pipe.scale.z = z * (pipe.userData.swell ?? 1);
             down?.setZoom(z);
             up?.setZoom(z);
         }
@@ -5136,12 +5138,14 @@ export class LanFlowMap {
             pipe.userData.swellRaf = requestAnimationFrame(step);
             return;
         }
-        const from = pipe.scale.x, start = performance.now();
+        // The swell is a factor on top of the pipe's zoom (_applyZoomScaling multiplies the two).
+        const from = pipe.userData.swell ?? 1, start = performance.now();
         const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         const step = (now) => {
             const t = reduce ? 1 : Math.min(1, (now - start) / LINK_SWELL_MS);
-            const s = from + (to - from) * t;
-            pipe.scale.set(s, 1, s);
+            pipe.userData.swell = from + (to - from) * t;
+            const s = (pipe.userData.zoom ?? 1) * pipe.userData.swell;
+            pipe.scale.set(s, pipe.scale.y, s);
             if (t < 1) pipe.userData.swellRaf = requestAnimationFrame(step);
         };
         pipe.userData.swellRaf = requestAnimationFrame(step);
