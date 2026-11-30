@@ -101,6 +101,35 @@ public class ConfigTransferServiceFileLockTests : IDisposable
     }
 
     [Fact]
+    public void ReplaceDatabaseFile_DeletesTheOldWalAndShm()
+    {
+        var imported = CreateDb("imported.db", "Imported");
+        var target = CreateDb("live.db", "Live");
+        File.WriteAllText(target + "-wal", "old wal");
+        File.WriteAllText(target + "-shm", "old shm");
+
+        ConfigTransferService.ReplaceDatabaseFile(imported, target);
+
+        File.Exists(target + "-wal").Should().BeFalse();
+        File.Exists(target + "-shm").Should().BeFalse();
+    }
+
+    [Fact]
+    public void ReplaceDatabaseFile_WhenStagingFails_LeavesTheLiveDatabaseAndItsWal()
+    {
+        var target = CreateDb("live.db", "Live");
+        File.WriteAllText(target + "-wal", "live wal");
+        var before = File.ReadAllBytes(target);
+
+        var replace = () => ConfigTransferService.ReplaceDatabaseFile(Path.Combine(_dir, "missing.db"), target);
+
+        replace.Should().Throw<FileNotFoundException>();
+        File.ReadAllText(target + "-wal").Should().Be("live wal");
+        File.ReadAllBytes(target).Should().Equal(before);
+        File.Exists(target + ".importing").Should().BeFalse();
+    }
+
+    [Fact]
     public void UnpooledConnectionString_DisablesPooling_AndHonorsReadOnly()
     {
         var rw = new SqliteConnectionStringBuilder(ConfigTransferService.UnpooledConnectionString("a.db"));
