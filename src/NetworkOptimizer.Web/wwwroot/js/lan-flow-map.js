@@ -705,6 +705,7 @@ export class LanFlowMap {
         this._flyInTargetCam = cam;
         this._flyInTargetLookAt = target;
         this._flyInUntil = performance.now() + 1300;
+        this._flyInWait = null;
     }
 
     _toggleFullscreen() {
@@ -2304,8 +2305,10 @@ export class LanFlowMap {
 
     _startAnimation() {
         // Schedule a one-shot camera fly-in. If the user has a saved camera
-        // position, fly to that instead of the default overview.
-        this._flyInUntil = performance.now() + 1300;
+        // position, fly to that instead of the default overview. Its clock starts once the map draws smoothly
+        // (_flyInWait): started at once, the slow first frames of a heavy scene used most of it up (TJ).
+        this._flyInUntil = Infinity;
+        this._flyInWait = { since: performance.now(), smooth: 0, last: 0 };
         const sc = this._savedCamera;
         if (sc) {
             this._flyInTargetCam = new THREE.Vector3(sc.cx, sc.cy, sc.cz);
@@ -2359,6 +2362,15 @@ export class LanFlowMap {
             // that would settle the effective cap below the target.
             accumulator = accumulator % FRAME_MS;
 
+            // The fly-in waits for two smooth frames in a row (under 50 ms), or 3 s at most; a touch from the viewer
+            // while it waits cancels it, so it never pulls the view away from them.
+            if (this._flyInWait) {
+                const w = this._flyInWait, gap = w.last ? now - w.last : Infinity;
+                w.last = now;
+                w.smooth = gap < 50 ? w.smooth + 1 : 0;
+                if (this._camUser) { this._flyInWait = null; this._flyInUntil = 0; }
+                else if (w.smooth >= 2 || now - w.since > 3000) { this._flyInWait = null; this._flyInUntil = now + 1300; }
+            }
             // The fly-in ends where it was headed, whatever frames were drawn on the way: it runs on the clock, and when
             // the first frames are slow it ran out of time partway and left the camera there (TJ: the saved view did
             // not restore; the camera stopped 75% of the way to it).
@@ -2369,7 +2381,7 @@ export class LanFlowMap {
                 this.camera.lookAt(this.controls.target);
             }
             // Camera fly-in (easeOutCubic) on first ~1.3 s.
-            if (now < this._flyInUntil) {
+            if (!this._flyInWait && now < this._flyInUntil) {
                 const t = 1 - (this._flyInUntil - now) / 1300;
                 const eased = 1 - Math.pow(1 - t, 3);
                 this.camera.position.lerpVectors(this._flyInStartCam, this._flyInTargetCam, eased);
@@ -2556,6 +2568,7 @@ export class LanFlowMap {
         this._flyInTargetCam = p.clone().add(dir.multiplyScalar(dist)).add(new THREE.Vector3(0, dist * 0.25, 0));
         this._flyInTargetLookAt = p.clone();
         this._flyInUntil = performance.now() + 1300;
+        this._flyInWait = null;
     }
 
     // Arrival focus: the focused client's core and halo take the download blue and breathe
