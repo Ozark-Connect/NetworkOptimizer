@@ -5327,6 +5327,11 @@ export class LanFlowMap {
 
         const midA = new THREE.Vector3();
         const midB = new THREE.Vector3();
+        const nearScale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(labelRef) / 11.2);
+        // A WAN link is often short on screen (its globe sits near the gateway, or right above a wired WAN), and a site
+        // has one or two that never crowd: its pill matches the largest and most opaque of the other pills (TJ).
+        const wanPills = [];
+        let topScale = 0, topFade = 0;
         for (const [linkId, { el }] of this._linkLabels) {
             const link = this._linkMeshes.get(linkId);
             if (!link || !el._hasData) { el.classList.remove('is-visible'); continue; }
@@ -5369,6 +5374,9 @@ export class LanFlowMap {
             const ends = [link.link.fromNodeId, this._linkDrawnToId(link.link)].map((id) => this._floatingLabels.get(id)?.crowdScale ?? 1);
             const crowdF = 1 - (1 - Math.min(...ends)) * Math.min(1, Math.max(0, (dist - 25) / 35));
             let scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / 11.2) * crowdF;
+            const x = (tmp.x * halfW) + halfW;
+            const y = -(tmp.y * halfH) + halfH;
+            if (kind === LINK_KIND.Wan || kind === LINK_KIND.Transit) { wanPills.push({ el, scale, fade, dist, x, y }); continue; }
             // A link long on screen (between buildings, out to the WAN) has room for its pill zoomed out: it keeps up
             // to its close-up size, no wider than a share of the link's on-screen length, and stays until that room
             // runs out rather than at the fade distance. Short, crowded links shrink and fade as before.
@@ -5378,27 +5386,31 @@ export class LanFlowMap {
                 const lenPx = Math.hypot((midA.x - midB.x) * halfW, (midA.y - midB.y) * halfH);
                 // A hidden pill (display: none) measures 0, so keep the last width it had on screen.
                 if ((el._wStale || !el._w) && el.classList.contains('is-visible')) { el._w = el.offsetWidth || el._w; el._wStale = false; }
-                const nearScale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(labelRef) / 11.2);
-                // A WAN link is often short on screen (its globe sits near the gateway, or right above a wired WAN), and
-                // a site has one or two that never crowd: its pill keeps its close-up size and stays.
-                const roomScale = kind === LINK_KIND.Wan || kind === LINK_KIND.Transit
-                    ? nearScale
-                    : ROOMY_LINK_LABEL_SHARE * lenPx / (el._w || LINK_LABEL_EST_WIDTH_PX);
+                const roomScale = ROOMY_LINK_LABEL_SHARE * lenPx / (el._w || LINK_LABEL_EST_WIDTH_PX);
                 scale = Math.max(scale, Math.min(nearScale, roomScale));
                 // Fully shown with room for 70% of its close-up size, gone below 40%.
                 fade = Math.max(fade, Math.min(1, Math.max(0, (roomScale / nearScale - 0.4) / 0.3)));
             }
             if (fade <= 0.01) { el.classList.remove('is-visible'); continue; }
-            el.style.opacity = fade.toFixed(3);
-            const x = (tmp.x * halfW) + halfW;
-            const y = -(tmp.y * halfH) + halfH;
-            el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
-            // Nearer pills over farther ones, as the scene's depth has it; the DOM order put a WAN pill over the rest.
-            el.style.zIndex = String(Math.max(1, Math.round(ABOVE_LINK_PILLS_Z - 1 - dist * 10)));
-            el.style.left = `${x}px`;
-            el.style.top = `${y}px`;
-            el.classList.add('is-visible');
+            topScale = Math.max(topScale, scale);
+            topFade = Math.max(topFade, fade);
+            this._placeLinkPill(el, x, y, scale, fade, dist);
         }
+        for (const p of wanPills) {
+            const fade = Math.max(p.fade, topFade);
+            if (fade <= 0.01) { p.el.classList.remove('is-visible'); continue; }
+            this._placeLinkPill(p.el, p.x, p.y, Math.max(p.scale, Math.min(nearScale, topScale)), fade, p.dist);
+        }
+    }
+
+    _placeLinkPill(el, x, y, scale, fade, dist) {
+        el.style.opacity = fade.toFixed(3);
+        el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+        // Nearer pills over farther ones, as the scene's depth has it; the DOM order put a WAN pill over the rest.
+        el.style.zIndex = String(Math.max(1, Math.round(ABOVE_LINK_PILLS_Z - 1 - dist * 10)));
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        el.classList.add('is-visible');
     }
 
     // Resolve a VirtualHub's own throughput. The hub groups several wired clients
