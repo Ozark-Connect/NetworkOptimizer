@@ -1084,15 +1084,24 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
             if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
             // Two parts, the stub and the wall above it, each mapping its share of the full wall's texture so
             // doors, windows and siding line up across the cut.
+            // The faces where the parts meet never draw doubled (TJ: two transparent faces made a seam at the cut):
+            // the upper part has no bottom face, and the stub shows its top only while the wall is cut.
             const stubH = Math.min(wallH, STUB_M * scale * 0.8), frac = stubH / wallH;
+            let stub = null;
             for (const [h, base, from, upper] of [[stubH, 0, 0, false], [wallH - stubH, stubH, frac, true]]) {
                 if (h <= 1e-6) continue;
-                const material = _createWallMaterial(segMat, segLenM, winding, adjacentMat);
+                // An array, one per box face: three.js applies geometry groups (which faces draw) only then.
+                let material = _createWallMaterial(segMat, segLenM, winding, adjacentMat);
+                if (!Array.isArray(material)) material = Array(6).fill(material);
                 _mapPart(material, h / wallH, from);
-                const mesh = new THREE.Mesh(new THREE.BoxGeometry(segLen, h, wallD), material);
+                const geo = new THREE.BoxGeometry(segLen, h, wallD);
+                const capped = geo.groups.slice(), open = geo.groups.filter((g) => g.materialIndex !== (upper ? 3 : 2));
+                geo.groups = open;
+                const mesh = new THREE.Mesh(geo, material);
                 mesh.position.set(mx, floorY + base + h / 2, mz);
                 mesh.rotation.y = -angle;
-                mesh.userData.wall = { x: mx, z: mz, ox, oz, upper, front: false };
+                mesh.userData.wall = { x: mx, z: mz, ox, oz, upper, front: false, stub: upper ? stub : null, capped, open };
+                if (!upper) stub = mesh;
                 parent.add(mesh);
                 walls.push(mesh);
             }
@@ -1129,6 +1138,8 @@ export function updateWallCutaway(group, camera) {
         if (front === w.front) continue;
         w.front = front;
         for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.opacity = front ? CUT_OPACITY : WALL_OPACITY;
+        // The stub's top is the cut wall's visible edge; on a whole wall it would draw a seam.
+        if (w.stub) w.stub.geometry.groups = front ? w.stub.userData.wall.capped : w.stub.userData.wall.open;
     }
 }
 
