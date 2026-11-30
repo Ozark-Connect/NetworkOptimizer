@@ -17,10 +17,12 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // Ambient occlusion that leaves out what should not darken anything: walls cut away on the camera side, label
-// sprites, halos and anything near invisible (GTAOPass alone hides only points and lines).
+// sprites, halos and anything near invisible (GTAOPass alone hides only points and lines), and the groups in
+// `skip`: cables, particles, labels and ISPs, whose AO blurred into a light sheath round every pipe (TJ).
 class MapAOPass extends GTAOPass {
     overrideVisibility() {
         super.overrideVisibility();
+        for (const g of this.skip || []) if (g) g.visible = false;
         this.scene.traverse((o) => {
             if (!o.visible) return;
             const m = Array.isArray(o.material) ? o.material[0] : o.material;
@@ -607,6 +609,7 @@ export class LanFlowMap {
         this.particleGroup = new THREE.Group();
         this.labelGroup = new THREE.Group();
         this.scene.add(this.buildingGroup, this.nodeGroup, this.linkGroup, this.cloudGroup, this.particleGroup, this.labelGroup);
+        if (this.aoPass) this.aoPass.skip = [this.linkGroup, this.particleGroup, this.labelGroup, this.cloudGroup];
     }
 
     _initInteractions() {
