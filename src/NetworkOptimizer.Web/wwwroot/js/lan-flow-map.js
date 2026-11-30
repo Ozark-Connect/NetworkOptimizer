@@ -74,7 +74,10 @@ function isRadioLink(link, radioClouds) {
     return link.kind === LINK_KIND.Wan && !!radioClouds && (radioClouds.has(link.toNodeId) || radioClouds.has(link.fromNodeId));
 }
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
-function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClouds) ? 0.16 : 0.45; }
+function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
+
+// A cable's resting opacity: solid enough to read as a cable (0.45 looked faded, TJ).
+const CABLE_REST_OPACITY = 0.7;
 
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
 const ROAM_FADE_MS = 350;
@@ -2342,7 +2345,7 @@ export class LanFlowMap {
         pipe.material.color.setHex(color);
         pipe.material.emissive.setHex(color);
         pipe.material.emissiveIntensity = 0.25 + u * 0.55;
-        pipe.material.opacity = (pipe.userData?.restOpacity ?? 0.45) + u * 0.35;
+        pipe.material.opacity = Math.min(1, (pipe.userData?.restOpacity ?? CABLE_REST_OPACITY) + u * 0.35);
     }
 
     // ------------------------------------------------------------------------
