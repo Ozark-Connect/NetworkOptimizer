@@ -5123,7 +5123,7 @@ export class LanFlowMap {
         // A saved position can be forgotten, so the layout places the device again. Not an AP's: its
         // position is its place on the Signal Map too.
         if (!isGroup && node.mac && node.kind !== NODE_KIND.AccessPoint && node.placement?.source === PLACEMENT_SOURCE.Anchor) {
-            add('Clear Position', () => this._clearPlacement(node));
+            add('Reset Position', () => this._clearPlacement(node));
         }
         // A client is filtered out of the view. A group node is collapsed: its members are drawn
         // from the device upstream. Switches, APs and the gateway cannot be hidden.

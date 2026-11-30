@@ -136,7 +136,7 @@ public static class LanFlowMapEndpoints
                 return Results.Ok();
             });
 
-        // Clear Position: forgets a device's saved placement, so the map lays it out again. Same gate as
+        // Reset Position: forgets a device's saved placement, so the map lays it out again. Same gate as
         // placing it.
         read.MapDelete("/api/monitoring/lan-flow-map/device-placement",
             async (string mac, IApMapAdminService apMap, LanFlowMapService svc) =>
