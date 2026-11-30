@@ -215,6 +215,9 @@ const ICON_BODY_EMISSIVE = 0.1;
 // At closest zoom a network device body is this many times its real size (TJ, 2026-11-17).
 const ICON_BODY_REAL_FACTOR = 2;
 
+// Cable ends from one device this close together (metres, chained) share one trunk to where they sit.
+const CABLE_CLUSTER_M = 2.5;
+
 // How far below the drawn ceiling a ceiling-mount AP's centre sits, in metres: its body hugs the ceiling.
 const CEILING_AP_DROP_M = 0.1;
 
@@ -2907,7 +2910,7 @@ export class LanFlowMap {
         if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
             const toKey = this._linkDrawnToId(link);
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
-            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, bundle: link.bundle, reversed: false };
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, bundle: this._cableBundle?.get(link.id) ?? link.bundle, reversed: false };
         }
         const roof = this._isRoofWan(link);
         if (!roof && !this._isWiredWan(link)) return null;
@@ -2930,27 +2933,72 @@ export class LanFlowMap {
     }
 
     // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
+    // Cables from one device whose ends sit together (TJ: a media centre, a rack, a hypervisor's VMs)
+    // share one trunk to that spot and branch off there: a hidden hub's members always, and any ends on
+    // one floor chained within CABLE_CLUSTER_M of each other, unless they sit beside the device itself.
     _planCables(snap) {
         if (!this._cableRouter) return;
-        const cables = [], bundles = new Map();
+        this._cableBundle = new Map();
+        const cables = [];
         for (const link of snap.links || []) {
             const a = this._positions.get(link.fromNodeId), b = this._positions.get(this._linkDrawnToId(link));
             if (!a || !b) continue;
             const ends = this._pipeEnds(link, a, b);
             const c = this._cableFor(link, ends.a, ends.b);
-            if (!c) continue;
-            if (!c.bundle) { cables.push(c); continue; }
+            if (c) cables.push(c);
+        }
+        const g = this._cableRouter.graphs, slack = this._cableRouter.slack;
+        const reach = CABLE_CLUSTER_M * this._cableRouter.planMetre;
+        const floorOf = new Map(cables.map((c) => [c, floorAt(g, c.to, slack)]));
+        const bySrc = new Map();
+        for (const c of cables) {
+            if (c.reversed || c.roof) continue;
+            if (!bySrc.has(c.fromKey)) bySrc.set(c.fromKey, []);
+            bySrc.get(c.fromKey).push(c);
+        }
+        for (const [src, group] of bySrc) {
+            const parent = group.map((_, i) => i);
+            const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+            const join = (i, j) => { parent[root(i)] = root(j); };
+            for (let i = 0; i < group.length; i++) {
+                for (let j = i + 1; j < group.length; j++) {
+                    const p = group[i], q = group[j];
+                    if (p.bundle && p.bundle === q.bundle) join(i, j);
+                    else if (floorOf.get(p) === floorOf.get(q) && Math.hypot(p.to.x - q.to.x, p.to.z - q.to.z) <= reach) join(i, j);
+                }
+            }
+            const parts = new Map();
+            group.forEach((c, i) => {
+                const r = root(i);
+                if (!parts.has(r)) parts.set(r, []);
+                parts.get(r).push(c);
+            });
+            let k = 0;
+            for (const members of parts.values()) {
+                const hub = members.find((c) => c.bundle)?.bundle;
+                if (members.length < 2 && !hub) continue;
+                const split = this._bundleSplit(members);
+                const src0 = members[0].from;
+                const beside = floorAt(g, src0, slack) === floorAt(g, split, slack) && Math.hypot(split.x - src0.x, split.z - src0.z) <= reach;
+                if (beside && !hub) continue;
+                const id = hub ?? `cluster:${src}:${k++}`;
+                for (const c of members) { c.bundle = id; this._cableBundle.set(c.id, id); }
+            }
+        }
+        // One trunk cable per bundle is planned to where its members split off.
+        this._bundleSplits = new Map();
+        const planned = [], bundles = new Map();
+        for (const c of cables) {
+            if (!c.bundle) { planned.push(c); continue; }
             if (!bundles.has(c.bundle)) bundles.set(c.bundle, []);
             bundles.get(c.bundle).push(c);
         }
-        // A hidden hub's members split off where they sit: one trunk cable per hub is planned there.
-        this._bundleSplits = new Map();
-        for (const [hub, members] of bundles) {
+        for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
-            this._bundleSplits.set(hub, split);
-            cables.push(this._trunkFor(members[0], split));
+            this._bundleSplits.set(id, split);
+            planned.push(this._trunkFor(members[0], split));
         }
-        this._cableRouter.planStraight(cables);
+        this._cableRouter.planStraight(planned);
     }
     // Whether a point is inside a floor's outline and at least `margin` from its walls.
     _insideOutline(outline, x, z, margin) {
