@@ -3311,7 +3311,7 @@ export class LanFlowMap {
         // switch) splits where it sits, or its trunk ran out to a far wall and back.
         const wall = this._cableRouter.riserFor(floor, at, 0, false);
         if (Math.hypot(wall.x - at.x, wall.z - at.z) > BUNDLE_WALL_REACH_M * this._cableRouter.planMetre) return at;
-        return { x: wall.x, y: at.y, z: wall.z };
+        return { x: wall.x, y: at.y, z: wall.z, onWall: true };
     }
 
     // The cable a hidden hub's members share: from the device upstream to their split point.
@@ -3415,6 +3415,13 @@ export class LanFlowMap {
                     for (const c of members) { c.bundle = undefined; this._cableBundle.set(c.id, null); }
                     continue;
                 }
+                // A cluster bundles only where it can leave a wall: split in the middle of a room, its trunk floated
+                // across the room at the devices' average height (TJ). Each member then takes its own cable. A hidden
+                // hub's members are one physical cable, so they keep their split wherever it is.
+                if (!hub && !split.onWall) {
+                    for (const c of members) { c.bundle = undefined; this._cableBundle.set(c.id, null); }
+                    continue;
+                }
                 const id = hub ?? `cluster:${src}:${k++}`;
                 for (const c of members) { c.bundle = id; this._cableBundle.set(c.id, id); }
             }
@@ -3460,7 +3467,8 @@ export class LanFlowMap {
         this._bundleFans = new Map();
         for (const [id, members] of bundles) {
             const split = this._bundleSplits.get(id);
-            if (!split) continue;
+            // Only from a wall: from a split in the middle of a room, the lanes went to the nearest wall and back (TJ).
+            if (!split?.onWall) continue;
             for (const [mid, pts] of this._cableRouter.fanFromWall(`fan:${id}`, split, members)) this._bundleFans.set(mid, pts);
         }
         // Side by side flat against the wall, never toward it (TJ: a round pack put strands inside the wall), in the
