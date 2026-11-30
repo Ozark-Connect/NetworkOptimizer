@@ -340,6 +340,15 @@ export class CableRouter {
             const key = `${fa ? fa.building : c.fromKey}>${soffit.f.building}`;
             return this.routeSoffit(c, slots.a, slots.b, soffit, this._laneFor(c, key));
         }
+        // The eave device can be the cable's source too (a mesh AP feeding a wired device from its
+        // port): route it from the other end and turn the route round.
+        const back = { ...c, from: c.to, to: c.from, fromKey: c.toKey, toKey: c.fromKey };
+        const soffitFrom = this._soffit(back);
+        if (soffitFrom) {
+            const fb = floorAt(this.graphs, c.to, this.slack);
+            const key = `${fb ? fb.building : c.toKey}>${soffitFrom.f.building}`;
+            return this.routeSoffit(back, slots.b, slots.a, soffitFrom, this._laneFor(c, key)).reverse();
+        }
         const where = this._between(c);
         if (!where) {
             // Two devices in one room (same floor, no wall between, neither on the ceiling, no rack switch at
