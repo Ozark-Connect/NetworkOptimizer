@@ -732,6 +732,7 @@ export class LanFlowMap {
         if (this._onKeyDown) document.removeEventListener('keydown', this._onKeyDown);
         if (this._onKeyUp) document.removeEventListener('keyup', this._onKeyUp);
         this._wheelGate?.dispose();
+        if (this._onOutsidePanelPress) document.removeEventListener('pointerdown', this._onOutsidePanelPress, true);
         if (this._spanLift) {
             document.removeEventListener('pointerup', this._spanLift, true);
             document.removeEventListener('pointercancel', this._spanLift, true);
@@ -3273,6 +3274,20 @@ export class LanFlowMap {
         this._panels.helpBody = helpBody;
         this._renderControlsHelp();
         this._loadControlMode();
+
+        // A press outside an open panel closes it: Controls everywhere, Filter and Overlays on a phone (on a
+        // desktop those two stay open). The Hidden Devices menu Overlays opens counts as inside.
+        this._onOutsidePanelPress = (e) => {
+            const inMenu = this._contextMenuEl?.contains(e.target);
+            if (!help.contains(e.target) && !helpBody.classList.contains('is-collapsed')) {
+                this._togglePanelBody(help, helpBody);
+            }
+            if (!isMobile || inMenu) return;
+            for (const [panel, body] of [[filter, filterBody], [controls, controlsBody]]) {
+                if (!panel.contains(e.target) && !body.classList.contains('is-collapsed')) body.classList.add('is-collapsed');
+            }
+        };
+        document.addEventListener('pointerdown', this._onOutsidePanelPress, true);
 
         // Status / mode indicator (bottom-left)
         const status = this._makePanel('lan-flow-map-status');
