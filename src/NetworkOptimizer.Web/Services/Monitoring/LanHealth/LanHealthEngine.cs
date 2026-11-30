@@ -17,7 +17,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 27;
+    public const int Version = 28;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -327,7 +327,8 @@ public sealed class LanHealthEngine
         var lossTask = influx.QueryFabricLossSamplesAsync(hour, to, ct);
         var probesTask = influx.QueryFabricProbeSummaryAsync(hour, to, ct);
         var devicesTask = influx.QueryLanDeviceFieldsAsync(hour, to, TimeSpan.FromHours(1), LanHealthEvidenceBuilder.DeviceFields, ct);
-        var rebootsTask = influx.QueryDeviceRebootsInRangeAsync(hour.AddMinutes(-10), to, ct);
+        // A day back, so the reboot-loop guard can count a device's earlier boots.
+        var rebootsTask = influx.QueryDeviceRebootsInRangeAsync(hour - RebootLoopWindow, to, ct);
         await Task.WhenAll(portsTask, eventsTask, lossTask, probesTask, devicesTask, rebootsTask);
 
         var explain = await ExplainWindowsAsync(hour, to, topology, eventsTask.Result, rebootsTask.Result, ct);
@@ -364,12 +365,7 @@ public sealed class LanHealthEngine
     private async Task<List<ExplainWindow>> ExplainWindowsAsync(DateTime from, DateTime to, Topology topology,
         IReadOnlyList<MonitoringInfluxClient.LanEventPoint> events, IReadOnlyList<MonitoringInfluxClient.DeviceRebootPoint> reboots, CancellationToken ct)
     {
-        var windows = new List<ExplainWindow>();
-        foreach (var r in reboots)
-            // The detail carries the reboot's cause (RebootCategory), so PoE Power Cycling counts only power losses.
-            windows.Add(new ExplainWindow(r.BootedAt.AddMinutes(-3), r.BootedAt.AddMinutes(3), LanLinkBuilder.Mac(r.DeviceMac), ExplainReason.DeviceRebooted,
-                string.IsNullOrEmpty(r.Category) ? null : r.Category));
-
+        var windows = RebootWindows(reboots, from.AddMinutes(-10)).ToList();
         windows.AddRange(StateWindows(events, to));
         // The AP's own provision re-up explains the relink beside it.
         foreach (var e in events.Where(e => e.EventType == ApAgentLinkEventSink.EventTypes.UplinkReconfigure))
@@ -495,6 +491,46 @@ public sealed class LanHealthEngine
         }
         return windows;
 
+    }
+
+    /// <summary>A device's boot with no known cause stops explaining drops at this many such boots within <see cref="RebootLoopWindow"/>.</summary>
+    internal const int RebootLoopBoots = 3;
+
+    /// <summary>How far back <see cref="RebootLoopBoots"/> counts.</summary>
+    internal static readonly TimeSpan RebootLoopWindow = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// A ±3 minute window per reboot point at or after <paramref name="from"/>, its detail the cause (RebootCategory)
+    /// so PoE Power Cycling counts only power losses. A boot with no known cause explains nothing once it is the
+    /// device's <see cref="RebootLoopBoots"/>th such boot within <see cref="RebootLoopWindow"/>: no alert fires for
+    /// an Unknown reboot, so a device in a reboot loop must still leave its links Flapping.
+    /// </summary>
+    internal static IEnumerable<ExplainWindow> RebootWindows(IEnumerable<MonitoringInfluxClient.DeviceRebootPoint> reboots, DateTime from)
+    {
+        static bool NoCause(string? category) =>
+            string.IsNullOrEmpty(category) || category == nameof(Monitoring.RebootReason.RebootCategory.Unknown);
+
+        foreach (var device in reboots.GroupBy(r => LanLinkBuilder.Mac(r.DeviceMac)))
+        {
+            // One boot can write several points ten minutes apart at most; a boot has no cause only if none of its points name one.
+            var boots = new List<List<MonitoringInfluxClient.DeviceRebootPoint>>();
+            foreach (var r in device.OrderBy(r => r.BootedAt))
+            {
+                if (boots.Count > 0 && (r.BootedAt - boots[^1][^1].BootedAt).TotalMinutes <= 10) boots[^1].Add(r);
+                else boots.Add([r]);
+            }
+            var noCauseAt = boots.Where(b => b.All(p => NoCause(p.Category))).Select(b => b[0].BootedAt).ToList();
+
+            foreach (var boot in boots)
+            {
+                var at = boot[0].BootedAt;
+                if (boot.All(p => NoCause(p.Category)) && noCauseAt.Count(t => t <= at && t > at - RebootLoopWindow) >= RebootLoopBoots)
+                    continue;
+                foreach (var r in boot.Where(r => r.BootedAt >= from))
+                    yield return new ExplainWindow(r.BootedAt.AddMinutes(-3), r.BootedAt.AddMinutes(3), device.Key, ExplainReason.DeviceRebooted,
+                        string.IsNullOrEmpty(r.Category) ? null : r.Category);
+            }
+        }
     }
 
     /// <summary>Device states that explain a relink: the console is changing the device. Offline and error states never do.</summary>

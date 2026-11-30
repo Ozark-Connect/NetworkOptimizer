@@ -105,6 +105,97 @@ public class LanHealthRebootExplainTests
         windows.Single(w => w.DeviceMac == CoreMac).Detail.Should().BeNull("only the downstream device's power loss is the link's");
     }
 
+    // ---- Reboot windows and the reboot-loop guard ----
+
+    /// <summary>A reboot record as Influx returns it: bare MAC, the cause as a RebootCategory name.</summary>
+    private static DeviceRebootPoint Point(string bareMac, DateTime bootedAt, string category = "Unknown") =>
+        new() { DeviceMac = bareMac, BootedAt = bootedAt, Category = category, Summary = "", Source = "DeviceState" };
+
+    /// <summary>The windows the engine builds for the hour, from a day of reboot records.</summary>
+    private static List<ExplainWindow> HourWindows(params DeviceRebootPoint[] points) =>
+        LanHealthEngine.RebootWindows(points, Hour.AddMinutes(-10)).ToList();
+
+    [Fact]
+    public void AnUnknownBoot_ExplainsTheRelinks()
+    {
+        var windows = HourWindows(Point("aabbcc000004", Hour.AddMinutes(39)));
+
+        windows.Should().ContainSingle().Which.Should().Be(
+            new ExplainWindow(Hour.AddMinutes(36), Hour.AddMinutes(42), AccessMac, ExplainReason.DeviceRebooted, "Unknown"));
+        var built = ThreeRelinks([.. windows]);
+        built.Incidents.Single().Explained.Should().Be(ExplainReason.DeviceRebooted);
+        built.Row.DropsExplained.Should().Be(3);
+    }
+
+    [Fact]
+    public void TwoUnknownBootsInADay_BothExplain()
+    {
+        HourWindows(Point("aabbcc000004", Hour.AddHours(-6)), Point("aabbcc000004", Hour.AddMinutes(39)))
+            .Should().ContainSingle(w => w.Start == Hour.AddMinutes(36));
+    }
+
+    [Fact]
+    public void TheThirdUnknownBootInADay_IsARebootLoop_AndExplainsNothing()
+    {
+        var windows = HourWindows(
+            Point("aabbcc000004", Hour.AddHours(-20)), Point("aabbcc000004", Hour.AddHours(-9)), Point("aabbcc000004", Hour.AddMinutes(39)));
+
+        windows.Should().BeEmpty();
+        var built = ThreeRelinks([.. windows]);
+        built.Incidents.Single().Explained.Should().BeNull("a switch rebooting with no reason must leave its link Flapping");
+        built.Row.DropsExplained.Should().Be(0);
+    }
+
+    [Fact]
+    public void UnknownBootsMoreThanADayApart_AreNotALoop()
+    {
+        HourWindows(Point("aabbcc000004", Hour.AddHours(-50)), Point("aabbcc000004", Hour.AddHours(-25)), Point("aabbcc000004", Hour.AddMinutes(39)))
+            .Should().ContainSingle();
+    }
+
+    [Fact]
+    public void BootsWithACause_AlwaysExplain_AndDoNotCountTowardALoop()
+    {
+        // Crashes alert on their own; only boots with no known cause need the guard.
+        HourWindows(Point("aabbcc000004", Hour.AddHours(-20), "Watchdog"), Point("aabbcc000004", Hour.AddHours(-9), "Watchdog"),
+                Point("aabbcc000004", Hour.AddMinutes(39), "Watchdog"))
+            .Should().ContainSingle().Which.Detail.Should().Be("Watchdog");
+        HourWindows(Point("aabbcc000004", Hour.AddHours(-20)), Point("aabbcc000004", Hour.AddHours(-9), "PowerLoss"),
+                Point("aabbcc000004", Hour.AddMinutes(39)))
+            .Should().ContainSingle();
+    }
+
+    [Fact]
+    public void SeveralPointsForOneBoot_CountOnce()
+    {
+        // A re-probe can leave a second point a few minutes from the first.
+        HourWindows(Point("aabbcc000004", Hour.AddHours(-9)), Point("aabbcc000004", Hour.AddHours(-9).AddMinutes(4)),
+                Point("aabbcc000004", Hour.AddMinutes(39)))
+            .Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ABootWithAnyPointNamingACause_IsNotUnknown()
+    {
+        HourWindows(Point("aabbcc000004", Hour.AddHours(-20)), Point("aabbcc000004", Hour.AddHours(-9)),
+                Point("aabbcc000004", Hour.AddMinutes(39)), Point("aabbcc000004", Hour.AddMinutes(41), "PowerLoss"))
+            .Should().HaveCount(2).And.OnlyContain(w => w.DeviceMac == AccessMac);
+    }
+
+    [Fact]
+    public void AnotherDevicesUnknownBoots_DoNotCount()
+    {
+        HourWindows(Point("aabbcc000009", Hour.AddHours(-20)), Point("aabbcc000009", Hour.AddHours(-9)),
+                Point("aabbcc000004", Hour.AddMinutes(39)))
+            .Should().ContainSingle().Which.DeviceMac.Should().Be(AccessMac);
+    }
+
+    [Fact]
+    public void BootsBeforeTheHour_OnlyCount_TheyGetNoWindow()
+    {
+        HourWindows(Point("aabbcc000004", Hour.AddHours(-9), "PowerLoss")).Should().BeEmpty();
+    }
+
     [Fact]
     public void PowerLossOfDownstreamOnly_LeavesOtherReasonsAlone()
     {

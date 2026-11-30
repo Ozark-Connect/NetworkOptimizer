@@ -2761,7 +2761,7 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
     /// against it even if the server restarted in between, which is what lets an upgrade be
     /// recognised from the UniFi device data alone.
     /// </param>
-    public Task WriteDeviceRebootAsync(
+    public virtual Task WriteDeviceRebootAsync(
         string deviceMac,
         string deviceType,
         string category,
@@ -2878,7 +2878,7 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
     /// <param name="from">Window start.</param>
     /// <param name="to">Window end.</param>
     /// <param name="ct">Cancellation token.</param>
-    public async Task<IReadOnlyList<DeviceRebootPoint>> QueryDeviceRebootsInRangeAsync(
+    public virtual async Task<IReadOnlyList<DeviceRebootPoint>> QueryDeviceRebootsInRangeAsync(
         DateTime from,
         DateTime to,
         CancellationToken ct = default)
