@@ -306,6 +306,8 @@ const LINK_LABEL_FADE_END_DIST = 97;
 // them and WAN utilisation stays interesting from farther back.
 const WAN_LINK_LABEL_FADE_START_DIST = 78;
 const WAN_LINK_LABEL_FADE_END_DIST = 121;
+// The widest a throughput pill grows zoomed out, as a share of its link's on-screen length.
+const ROOMY_LINK_LABEL_SHARE = 0.35;
 
 const LINK_KIND = {
     Uplink: 0,
@@ -2667,6 +2669,7 @@ export class LanFlowMap {
             if (el.dataset.capTip && el.getAttribute('data-tooltip') !== el.dataset.capTip) el.setAttribute('data-tooltip', el.dataset.capTip);
             el.innerHTML = `<span class="down">↓ ${formatBps(down)}</span><span class="up">↑ ${formatBps(up)}</span>`;
             if (entry.healthEl) el.appendChild(entry.healthEl);
+            el._w = 0;
             // Don't add is-visible here — _updateFloatingLabels will add it
             // after positioning, so the label never flashes at a stale position.
             el._hasData = true;
@@ -5362,7 +5365,19 @@ export class LanFlowMap {
             // labels at its ends shrink where crowded when zoomed out, and a pill at full size beside them read far larger (TJ).
             const ends = [link.link.fromNodeId, this._linkDrawnToId(link.link)].map((id) => this._floatingLabels.get(id)?.crowdScale ?? 1);
             const crowdF = 1 - (1 - Math.min(...ends)) * Math.min(1, Math.max(0, (dist - 25) / 35));
-            const scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / 11.2) * crowdF;
+            let scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / 11.2) * crowdF;
+            // A link long on screen (between buildings, out to the WAN) has room for its pill zoomed out: it keeps up
+            // to its close-up size, no wider than a share of the link's on-screen length. Short, crowded links shrink as before.
+            midA.set(fromPos.x, fromPos.y, fromPos.z).project(this.camera);
+            midB.set(toPos.x, toPos.y, toPos.z).project(this.camera);
+            if (midA.z < 1 && midB.z < 1) {
+                const lenPx = Math.hypot((midA.x - midB.x) * halfW, (midA.y - midB.y) * halfH);
+                el._w ||= el.offsetWidth;
+                if (el._w > 0) {
+                    const nearScale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(labelRef) / 11.2);
+                    scale = Math.max(scale, Math.min(nearScale, ROOMY_LINK_LABEL_SHARE * lenPx / el._w));
+                }
+            }
             el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
             el.style.left = `${x}px`;
             el.style.top = `${y}px`;
