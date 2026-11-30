@@ -44,6 +44,8 @@ const COLORS = {
 
     // Pipe backdrop (health shift)
     pipeCool: 0x1f4068,
+    // Wi-Fi and mesh links: --primary-color, so a radio link reads apart from a cable.
+    pipeWireless: 0x0550b5,
     pipeWarm: 0xe79613,
     pipeHot: 0xee6368,
 
@@ -62,6 +64,12 @@ function bandBaseColor(band) {
     if (band === '6')   return COLORS.band6;
     return COLORS.pipeCool;
 }
+
+// A radio link (Wi-Fi client, mesh backhaul) rests lighter and more see-through than a cable, so the two
+// read apart; both shift to amber and red, and firm up, under load.
+function isRadioLink(link) { return link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul; }
+function pipeBaseColor(link) { return isRadioLink(link) ? COLORS.pipeWireless : COLORS.pipeCool; }
+function pipeRestOpacity(link) { return isRadioLink(link) ? 0.28 : 0.45; }
 
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
 const ROAM_FADE_MS = 350;
@@ -1672,15 +1680,16 @@ export class LanFlowMap {
         }
         const route = this._cableRoute(link, a, b);
         if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius);
+        const cool = pipeBaseColor(link), restOpacity = pipeRestOpacity(link);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
-            color: COLORS.pipeCool,
-            emissive: COLORS.pipeCool,
+            color: cool,
+            emissive: cool,
             emissiveIntensity: 0.25,
             roughness: 0.8,
             metalness: 0.0,
             transparent: true,
-            opacity: 0.45,
+            opacity: restOpacity,
         });
         const mesh = new THREE.Mesh(geo, mat);
 
@@ -1689,7 +1698,7 @@ export class LanFlowMap {
         const mid = from.clone().add(to).multiplyScalar(0.5);
         mesh.position.copy(mid);
         mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-        mesh.userData = { link, baseRadius };
+        mesh.userData = { link, baseRadius, cool, restOpacity };
         return mesh;
     }
 
@@ -2261,21 +2270,22 @@ export class LanFlowMap {
     _setPipeHealth(pipe, utilization) {
         if (!pipe.material) return;
         const u = Math.max(0, Math.min(1, utilization));
+        const cool = pipe.userData?.cool ?? COLORS.pipeCool;
         // 0 ..  0.7  : cool blue
         // 0.7 .. 0.9 : warm amber
         // 0.9 ..  1  : red
         let color;
         if (u < 0.7) {
-            color = lerpColor(COLORS.pipeCool, COLORS.pipeCool, 0);
+            color = cool;
         } else if (u < 0.9) {
-            color = lerpColor(COLORS.pipeCool, COLORS.pipeWarm, (u - 0.7) / 0.2);
+            color = lerpColor(cool, COLORS.pipeWarm, (u - 0.7) / 0.2);
         } else {
             color = lerpColor(COLORS.pipeWarm, COLORS.pipeHot, (u - 0.9) / 0.1);
         }
         pipe.material.color.setHex(color);
         pipe.material.emissive.setHex(color);
         pipe.material.emissiveIntensity = 0.25 + u * 0.55;
-        pipe.material.opacity = 0.45 + u * 0.35;
+        pipe.material.opacity = (pipe.userData?.restOpacity ?? 0.45) + u * 0.35;
     }
 
     // ------------------------------------------------------------------------
