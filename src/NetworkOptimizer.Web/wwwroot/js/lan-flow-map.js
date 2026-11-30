@@ -259,10 +259,10 @@ const LINK_HOVER_SWELL = 1.8;
 const LINK_SWELL_MS = 150;
 const LINK_HINT_MS = 750;
 const WAN_LABEL_THRESHOLD_BPS = 500_000;
-// Wired cables: their clearance from the face of the wall they run up or down (the router adds half
+// Wired cables: their offset from the face of the wall they run up or down, about a thin pipe's radius so it rests on the wall (the router adds half
 // the drawn wall), the spacing of cables side by side on it, in scene units (wide enough for the
 // thickest pipe at full zoom swell), and how sharply a bend is rounded.
-const CABLE_INSET = 0.35;
+const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
 const CABLE_LANE_STEP = 0.65;
