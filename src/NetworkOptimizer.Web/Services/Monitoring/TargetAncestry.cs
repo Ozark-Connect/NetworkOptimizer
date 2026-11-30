@@ -105,17 +105,22 @@ public static class TargetAncestry
                 existing.IsActive = true;
             }
 
-            var (state, shift) = StoredRoutes.Advance(StoredRoutes.ReadState(existing.RouteJson), route);
-            // The signatures carry each trace's own placement: a hop placed better since is not a route change.
-            if (shift != null && placer != null)
+            var current = StoredRoutes.ReadState(existing.RouteJson);
+            RouteShift? shift = null;
+            if (!IsUnusableFirstRoute(current, reached, route, placed: placer != null))
             {
-                var overrides = await placer.OverridesAsync(siteSlug, ct);
-                if (!RouteChanges.IsReal(await placer.PlaceAsync(shift.From, overrides, ct), await placer.PlaceAsync(shift.To, overrides, ct)))
-                    shift = null;
+                (var state, shift) = StoredRoutes.Advance(current, route);
+                // The signatures carry each trace's own placement: a hop placed better since is not a route change.
+                if (shift != null && placer != null)
+                {
+                    var overrides = await placer.OverridesAsync(siteSlug, ct);
+                    if (!RouteChanges.IsReal(await placer.PlaceAsync(shift.From, overrides, ct), await placer.PlaceAsync(shift.To, overrides, ct)))
+                        shift = null;
+                }
+                existing.RouteJson = StoredRoutes.Write(state);
+                if (shift != null)
+                    existing.RouteShiftsJson = StoredRoutes.Write(StoredRoutes.Append(StoredRoutes.ReadShifts(existing.RouteShiftsJson), shift));
             }
-            existing.RouteJson = StoredRoutes.Write(state);
-            if (shift != null)
-                existing.RouteShiftsJson = StoredRoutes.Write(StoredRoutes.Append(StoredRoutes.ReadShifts(existing.RouteShiftsJson), shift));
 
             await db.SaveChangesAsync(ct);
             return new AncestryTrace(true, route, shift);
@@ -154,6 +159,15 @@ public static class TargetAncestry
         logger?.LogDebug("Ancestry kept for target {TargetId}: {Reason}", targetId, reason);
         return true;
     }
+
+    /// <summary>
+    /// Whether a target's first trace is left unstored. A first trace becomes the confirmed route with
+    /// nothing to check it against, and one cut off inside the local network (no destination, nothing
+    /// placed) would be drawn as the route until another trace confirmed a different one.
+    /// </summary>
+    /// <param name="placed">Whether a placer gave the route its signature; without one, no signature says nothing.</param>
+    internal static bool IsUnusableFirstRoute(StoredRouteState? current, bool reached, StoredRoute route, bool placed) =>
+        current == null && !reached && placed && route.Signature == null;
 
     /// <summary>How long a cut-short trace is refused, counted from the last ancestry write.</summary>
     internal static readonly TimeSpan CutShortGrace = TimeSpan.FromHours(24);
