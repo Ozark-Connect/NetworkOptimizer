@@ -1555,7 +1555,21 @@ export class LanFlowMap {
         const arcStep = siblings.length > 1 ? fanRad / (siblings.length - 1) : 0;
         const arcStart = -fanRad / 2;
 
+        // A globe never sits in or over a building: each floor plan's rectangle covers the building
+        // whatever its shape (L, U, wings). A globe that would land within one, or within a globe of
+        // it, moves further out along its bearing from the gateway until it is clear.
+        const rects = Number.isFinite(s) ? (snap.buildings || []).flatMap((b) => (b.floors || []).map((fl) => ({
+            x0: Math.min(-fl.swX, -fl.neX) * s, x1: Math.max(-fl.swX, -fl.neX) * s,
+            z0: Math.min(fl.swY, fl.neY) * s, z1: Math.max(fl.swY, fl.neY) * s,
+        }))) : [];
+        const clearOf = (x, z, m) => rects.every((r) => x < r.x0 - m || x > r.x1 + m || z < r.z0 - m || z > r.z1 + m);
         const placeCloud = (cloud, x, y, z) => {
+            const m = this._cloudRadius() * 1.5;
+            const dx = x - gwX, dz = z - gwZ, d = Math.hypot(dx, dz) || 1;
+            for (let step = 0; step < 80 && !clearOf(x, z, m); step++) {
+                x += (dx / d) * 2;
+                z += (dz / d) * 2;
+            }
             const pos = { x, y, z, pinned: true };
             this._positions.set(cloud.id, pos);
             return pos;
