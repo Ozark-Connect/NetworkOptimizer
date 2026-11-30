@@ -19,6 +19,39 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // Ambient occlusion that leaves out what should not darken anything: walls cut away on the camera side, label
 // sprites, halos and anything near invisible (GTAOPass alone hides only points and lines), and the groups in
 // `skip`: cables, particles, labels and ISPs, whose AO blurred into a light sheath round every pipe (TJ).
+// A cable's path moved sideways by (a, b) across its direction, as one strand of a bundle: frames carried along the
+// path (parallel transport) so the pack keeps its shape through bends, each corner where the two offset legs meet.
+// The first point stays put, so the strands gather at the device the bundle leaves.
+function offsetPolyline(pts, a, b) {
+    if (!a && !b || pts.length < 2) return pts;
+    const V = THREE.Vector3, P = pts.map((p) => new V(p.x, p.y, p.z)), T = [];
+    for (let i = 0; i < P.length - 1; i++) {
+        const d = P[i + 1].clone().sub(P[i]);
+        T.push(d.lengthSq() > 1e-12 ? d.normalize() : (T[i - 1]?.clone() ?? new V(1, 0, 0)));
+    }
+    let u = new V(0, 1, 0).cross(T[0]);
+    if (u.lengthSq() < 1e-8) u = new V(1, 0, 0);
+    u.normalize();
+    const O = [], q = new THREE.Quaternion();
+    for (let i = 0; i < T.length; i++) {
+        if (i > 0) u.applyQuaternion(q.setFromUnitVectors(T[i - 1], T[i])).normalize();
+        O.push(u.clone().multiplyScalar(a).add(T[i].clone().cross(u).multiplyScalar(b)));
+    }
+    const out = [{ ...pts[0] }];
+    for (let j = 1; j < P.length - 1; j++) {
+        // Where the leg in and the leg out, each offset, come closest.
+        const p1 = P[j].clone().add(O[j - 1]), d1 = T[j - 1], p2 = P[j].clone().add(O[j]), d2 = T[j];
+        const r = p1.clone().sub(p2), bb = d1.dot(d2), den = 1 - bb * bb;
+        let s = 0, t = 0;
+        if (den > 1e-6) { s = (bb * d2.dot(r) - d1.dot(r)) / den; t = (d2.dot(r) - bb * d1.dot(r)) / den; }
+        const m = p1.addScaledVector(d1, s).add(p2.addScaledVector(d2, t)).multiplyScalar(0.5);
+        out.push({ x: m.x, y: m.y, z: m.z });
+    }
+    const last = P[P.length - 1].clone().add(O[O.length - 1]);
+    out.push({ x: last.x, y: last.y, z: last.z });
+    return out;
+}
+
 class MapAOPass extends GTAOPass {
     overrideVisibility() {
         super.overrideVisibility();
@@ -30,7 +63,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=14';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=15';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -3086,12 +3119,13 @@ export class LanFlowMap {
         // straight to the member. The trunks are the same route, so they draw as one tube.
         const split = c.bundle ? this._bundleSplits?.get(c.bundle) : null;
         if (split) {
-            const trunk = this._cableRouter.routeOne(this._trunkFor(c, split));
+            // A real bundle (TJ): every member runs the shared trunk as its own cable, packed beside the others
+            // (its place in _bundleOffsets), then branches off at the split. Side by side they never overlap, so the
+            // see-through tubes do not stack up opaque as they did when every member drew the same trunk.
+            const off = this._bundleOffsets?.get(c.id);
+            const trunk = offsetPolyline(this._cableRouter.routeOne(this._trunkFor(c, split)), off?.a ?? 0, off?.b ?? 0);
             const points = Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
-            // One member draws the shared trunk; the rest draw only their branch. Stacked, the see-through
-            // trunks built up nearly opaque, so every lone cable looked faded beside them.
-            const drawFrom = this._bundlePrimary?.get(c.bundle) === c.id ? 0 : trunk.length - 1;
-            return { points, drawFrom, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
+            return { points, drawFrom: 0, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
         }
         const points = this._cableRouter.routeOne(c);
         return { points: c.reversed ? points.reverse() : points, inside };
@@ -3238,6 +3272,7 @@ export class LanFlowMap {
             bundles.get(c.bundle).push(c);
         }
         this._bundlePrimary = new Map();
+        this._bundleOffsets = new Map();
         for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
             this._bundleSplits.set(id, split);
@@ -3245,6 +3280,13 @@ export class LanFlowMap {
             // trunk drew 100 Mbps thin with a 1 Gbps Apple TV in it).
             const fastest = members.reduce((a, m) => ((m.cap || 0) > (a.cap || 0) ? m : a), members[0]);
             this._bundlePrimary.set(id, fastest.id);
+            // The pack: the fastest cable at the heart, the rest in a ring round it, spaced by their drawn girth.
+            const rad = (m) => this._pipeRadiusForCapacity(m.cap || this._hubPortCapacity?.get(m.fromKey)) * CABLE_GIRTH;
+            const rest = members.filter((m) => m !== fastest).sort((p, q) => (q.cap || 0) - (p.cap || 0));
+            const r0 = rad(fastest), rmax = Math.max(0, ...rest.map(rad)), n = rest.length;
+            const ring = n ? Math.max(r0 + rmax, n > 1 ? rmax / Math.sin(Math.PI / n) : 0) * 1.05 : 0;
+            this._bundleOffsets.set(fastest.id, { a: 0, b: 0 });
+            rest.forEach((m, k) => this._bundleOffsets.set(m.id, { a: Math.cos((2 * Math.PI * k) / n) * ring, b: Math.sin((2 * Math.PI * k) / n) * ring }));
             planned.push(this._trunkFor(fastest, split));
         }
         this._cableRouter.planStraight(planned);

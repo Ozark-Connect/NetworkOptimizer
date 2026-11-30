@@ -1032,8 +1032,19 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks') {
     // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan metres.
     const basement = kind === 'concrete';
     const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
+    // Laid along the building's longest wall, not the map's axes (TJ: planks ran diagonally in a rotated plan).
+    let ang = 0, longest = 0;
+    for (const o of outlines || []) for (let i = 0; i < o.length; i++) {
+        const p = o[i], q = o[(i + 1) % o.length], l = Math.hypot(q.x - p.x, q.z - p.z);
+        if (l > longest) { longest = l; ang = Math.atan2(q.z - p.z, q.x - p.x); }
+    }
+    const ca = Math.cos(-ang), sa = Math.sin(-ang);
     const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
-    for (let i = 0; i < triCount * 3; i++) { uv[i * 2] = verts[i * 3] / tileScene; uv[i * 2 + 1] = verts[i * 3 + 2] / tileScene; }
+    for (let i = 0; i < triCount * 3; i++) {
+        const x = verts[i * 3], z = verts[i * 3 + 2];
+        uv[i * 2] = (x * ca - z * sa) / tileScene;
+        uv[i * 2 + 1] = (x * sa + z * ca) / tileScene;
+    }
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     // The overhead light is painted into the floor itself (a second UV set across the floor's extent), so it
     // falls only where there is floor: never past a wall (TJ: pools bled out through the walls).
