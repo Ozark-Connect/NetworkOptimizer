@@ -397,9 +397,43 @@ export class LanFlowMap {
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
         this.controls.target.set(0, 0, 0);
-        // A pinch zooms toward the point between the fingers (the wheel toward the cursor), and the orbit origin
-        // moves in front of the camera: the next rotate pivots on what the viewer zoomed into.
-        this.controls.zoomToCursor = true;
+        // Touch moves like a phone map: one finger slides the view across the ground, a pinch zooms toward the
+        // fingers, two fingers moving together turn and tilt around the ground point at the view's center.
+        // The mouse keeps left-drag rotate and right-drag pan.
+        this.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+        // Zoom (pinch or wheel) heads for the fingers or cursor and leaves the pivot on the ground plane under
+        // them, never in the air in front of the camera. Ground-plane pans need screenSpacePanning off; a mouse
+        // drag pans in screen space as it always has, so the mode follows the gesture.
+        // Cursor zoom re-places the pivot on every two-finger move, from the camera's last-frame orientation, so a
+        // pure two-finger rotate drifted (8% distance over a half turn). It turns on once the fingers have spread or
+        // closed 8% from where they started. Each finger's move is its own event, so the span is read only once both
+        // have moved: one finger's step alone narrows or widens it for an event.
+        const span = new Map(), moved = new Set();
+        let startSpan = 0;
+        this.stage.addEventListener('pointerdown', (e) => {
+            this.controls.screenSpacePanning = e.pointerType === 'mouse';
+            this.controls.zoomToCursor = false;
+            if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; moved.clear(); }
+        }, true);
+        this.stage.addEventListener('pointermove', (e) => {
+            if (!span.has(e.pointerId)) return;
+            span.set(e.pointerId, e);
+            moved.add(e.pointerId);
+            if (span.size !== 2 || moved.size !== 2) return;
+            moved.clear();
+            const [a, b] = [...span.values()];
+            const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+            if (!startSpan) startSpan = d;
+            if (!this.controls.zoomToCursor && Math.abs(d / startSpan - 1) > 0.08) this.controls.zoomToCursor = true;
+        }, true);
+        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; moved.clear(); } };
+        document.addEventListener('pointerup', spanLift, true);
+        document.addEventListener('pointercancel', spanLift, true);
+        this._spanLift = spanLift;
+        this.stage.addEventListener('wheel', () => {
+            this.controls.screenSpacePanning = false;
+            this.controls.zoomToCursor = true;
+        }, { capture: true, passive: true });
         // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
         // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
         const canvasEl = this.renderer.domElement;
@@ -421,7 +455,7 @@ export class LanFlowMap {
             }
             this._ctlFingers.clear();
         }, true);
-        // The wheel zooms, and one finger orbits, after a rest or a tap on the map (wheel-gate.js); always in fullscreen.
+        // The wheel zooms, and one finger pans, after a rest or a tap on the map (wheel-gate.js); always in fullscreen.
         this._wheelGate = window.WheelGate?.attach(this.stage, {
             onChange: (armed) => { this.controls.enableZoom = armed; },
             exempt: () => this.stage.classList.contains('lan-flow-map-fullscreen'),
@@ -679,6 +713,10 @@ export class LanFlowMap {
         if (this._onKeyDown) document.removeEventListener('keydown', this._onKeyDown);
         if (this._onKeyUp) document.removeEventListener('keyup', this._onKeyUp);
         this._wheelGate?.dispose();
+        if (this._spanLift) {
+            document.removeEventListener('pointerup', this._spanLift, true);
+            document.removeEventListener('pointercancel', this._spanLift, true);
+        }
         this.controls?.dispose();
         this.renderer?.dispose();
         this._disposeScene();
