@@ -92,7 +92,7 @@ export function nearestOutlinePoint(outline, x, z) {
 
 // The wall nearest a point: where it meets the wall, the wall's direction, and the unit normal
 // pointing back toward the point (the room side, where the cable runs).
-function wallAt(g, x, z) {
+export function wallAt(g, x, z) {
     let best = null;
     for (const [i, j] of g.segs) {
         const a = g.nodes[i], b = g.nodes[j];

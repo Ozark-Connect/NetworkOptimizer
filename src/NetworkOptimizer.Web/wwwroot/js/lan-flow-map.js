@@ -20,6 +20,40 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // sprites, halos and anything near invisible (GTAOPass alone hides only points and lines), and the groups in
 // `skip`: cables, particles, labels and ISPs, whose AO blurred into a light sheath round every pipe (TJ).
 
+// A bundle strand's path, moved by s along the wall it runs on: across the path and parallel to the nearest wall's
+// face (wall normal x direction), so a strand never moves toward or into the wall. Off any wall, sideways and level.
+// The side keeps its sign through bends; the first point stays put, so the strands gather at the device.
+function offsetAlongWall(pts, s, normalAt) {
+    if (!s || pts.length < 2) return pts;
+    const V = THREE.Vector3, P = pts.map((p) => new V(p.x, p.y, p.z)), T = [], O = [];
+    let prev = null;
+    for (let i = 0; i < P.length - 1; i++) {
+        const d = P[i + 1].clone().sub(P[i]);
+        const t = d.lengthSq() > 1e-12 ? d.normalize() : (T[i - 1]?.clone() ?? new V(1, 0, 0));
+        T.push(t);
+        const n = normalAt(P[i].clone().add(P[i + 1]).multiplyScalar(0.5));
+        let w = n ? n.clone().cross(t) : new V();
+        if (w.lengthSq() < 1e-6) w = new V(0, 1, 0).cross(t);
+        if (w.lengthSq() < 1e-6) w = prev ? prev.clone() : new V(1, 0, 0);
+        w.normalize();
+        if (prev && w.dot(prev) < 0) w.negate();
+        prev = w;
+        O.push(w.clone().multiplyScalar(s));
+    }
+    const out = [{ ...pts[0] }];
+    for (let j = 1; j < P.length - 1; j++) {
+        const p1 = P[j].clone().add(O[j - 1]), d1 = T[j - 1], p2 = P[j].clone().add(O[j]), d2 = T[j];
+        const rr = p1.clone().sub(p2), bb = d1.dot(d2), den = 1 - bb * bb;
+        let a = 0, b = 0;
+        if (den > 1e-6) { a = (bb * d2.dot(rr) - d1.dot(rr)) / den; b = (d2.dot(rr) - bb * d1.dot(rr)) / den; }
+        const m = p1.addScaledVector(d1, a).add(p2.addScaledVector(d2, b)).multiplyScalar(0.5);
+        out.push({ x: m.x, y: m.y, z: m.z });
+    }
+    const last = P[P.length - 1].clone().add(O[O.length - 1]);
+    out.push({ x: last.x, y: last.y, z: last.z });
+    return out;
+}
+
 // A cable's path moved sideways by (a, b) across its direction, as one strand of a bundle: frames carried along the
 // path (parallel transport) so the pack keeps its shape through bends, each corner where the two offset legs meet.
 // The first point stays put, so the strands gather at the device the bundle leaves.
@@ -73,7 +107,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint } from './lan-flow-cable-route.js?v=33';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=34';
 
 const COLORS = {
     background: 0x1c2128,
@@ -3179,7 +3213,11 @@ export class LanFlowMap {
             // A hidden hub's members are one physical cable to the split (TJ): one pipe, drawn by one member, the
             // rest drawing only their branch.
             const off = this._bundleOffsets?.get(c.id);
-            const trunk = offsetPolyline(this._cableRouter.routeOne(this._trunkFor(c, split)), off?.a ?? 0, off?.b ?? 0);
+            const r = this._cableRouter, normalAt = (p) => {
+                const fl = floorAt(r.graphs, p, r.slack), wl = fl ? wallAt(fl, p.x, p.z) : null;
+                return wl ? new THREE.Vector3(wl.n.x, 0, wl.n.z) : null;
+            };
+            const trunk = offsetAlongWall(r.routeOne(this._trunkFor(c, split)), off?.s ?? 0, normalAt);
             const points = Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
             // One member draws a shared strand; the rest draw only their branch.
             // A shared strand: all its members meet at the split, sharp, and its drawer carries the knuckle there.
@@ -3357,10 +3395,14 @@ export class LanFlowMap {
             reps.sort((p, q) => capOf(q) - capOf(p));
             for (const s of strands.values()) if (s.length > 1) this._strandDrawer.set(s[0].strand, reps.find((r) => s.includes(r)).id);
             const rad = (m) => this._pipeRadiusForCapacity(capOf(m)) * CABLE_GIRTH;
-            const r0 = rad(reps[0]), rest = reps.slice(1), rmax = Math.max(0, ...rest.map(rad)), n = rest.length;
-            const ring = n ? Math.max(r0 + rmax, n > 1 ? rmax / Math.sin(Math.PI / n) : 0) * 1.05 : 0;
-            const place = new Map([[reps[0].strand ?? reps[0].id, { a: 0, b: 0 }]]);
-            rest.forEach((m, k) => place.set(m.strand ?? m.id, { a: Math.cos((2 * Math.PI * k) / n) * ring, b: Math.sin((2 * Math.PI * k) / n) * ring }));
+            // Side by side flat against the wall, never toward it (TJ: a round pack put strands inside the wall):
+            // centred on the cable's lane, the fastest in the middle, the rest alternating either side.
+            const order = [];
+            reps.forEach((m, k) => (k % 2 ? order.unshift(m) : order.push(m)));
+            const widths = order.map((m) => rad(m) * 2 * 1.05), total = widths.reduce((a, b) => a + b, 0);
+            const place = new Map();
+            let at = -total / 2;
+            order.forEach((m, k) => { place.set(m.strand ?? m.id, { s: at + widths[k] / 2 }); at += widths[k]; });
             for (const m of members) this._bundleOffsets.set(m.id, place.get(m.strand ?? m.id));
             planned.push(this._trunkFor(fastest, split));
         }
