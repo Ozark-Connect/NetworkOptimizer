@@ -141,11 +141,10 @@ public class MeshOptimizationService : IMeshOptimizationService
         if (beforeMloLinks.Count > 0)
             before = before with { Rssi = beforeMloLinks.Max(l => l.Rssi) };
 
-        // The firmware's own periodic scan runs on one link only, so it never re-adds a link that
-        // is down: that takes a scan on every link. With every link up, never scan them all: it
-        // sent the roam it triggers dark for two minutes in three of five runs, so that case keeps
-        // the single scan.
-        var (scanOk, _) = downBefore.Count > 0
+        // The firmware's own periodic scan runs on one link only, so it scores a stronger MLO
+        // parent as a single-link candidate and never re-adds a link that is down. Never scan one
+        // link of an MLO backhaul: the AP stays on the weaker parent and reads as already on the best.
+        var (scanOk, _) = mlo
             ? await ScanAllLinksAsync(target, cancellationToken)
             : await Run(target, $"{wc} scan", cancellationToken);
         if (!scanOk)
