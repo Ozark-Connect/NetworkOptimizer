@@ -199,9 +199,10 @@ window.fpEditor = {
             }
 
             if (e.key !== 'Escape') return;
-            // Esc in a field (the AP list's Filter by model) belongs to that field: it clears it, and must
-            // not run on to close the editor's modes or leave fullscreen.
-            if (inField) return;
+            // Esc in a field holding text (the AP list's Filter by model) belongs to that field: it clears it,
+            // and goes no further. A second Esc, the field now empty, carries on: it finishes Place APs or Plan
+            // APs like Done, as an Esc anywhere else does.
+            if (inField && e.target.value) return;
             var m = self._map;
             if (!m) return;
 
