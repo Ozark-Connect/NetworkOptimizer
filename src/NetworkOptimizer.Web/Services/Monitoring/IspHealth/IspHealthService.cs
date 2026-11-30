@@ -706,12 +706,15 @@ public class IspHealthService
                     g => g.Key,
                     g => g.SelectMany(d => (d.AncestorHopIps ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries))
                         .Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+            // Each row's confirmed route, read once for the two maps below.
+            var stableRouteByRow = discoveries.ToDictionary(d => d.Id, d => StoredRoutes.ReadState(d.RouteJson)?.Stable);
+            FillTransitAncestryFromRoutes(ancestorIpsByTargetId, targets, stableRouteByRow.Values.Where(r => r != null).Select(r => r!));
             pathAsnsByTargetId = discoveries
                 .Where(d => targetIdById.ContainsKey(d.MonitoringTargetId!.Value))
                 .GroupBy(d => targetIdById[d.MonitoringTargetId!.Value])
                 .ToDictionary(
                     g => g.Key,
-                    g => g.SelectMany(d => RouteSignature.Asns(StoredRoutes.ReadState(d.RouteJson)?.Stable.Signature))
+                    g => g.SelectMany(d => RouteSignature.Asns(stableRouteByRow[d.Id]?.Signature))
                         .Distinct().ToList());
             // Ancestor data exists when any row carries the (non-null) column - distinguishes
             // "no discovery yet / pre-ancestor data" from "on-path but no upstream ancestors".
@@ -3092,6 +3095,40 @@ public class IspHealthService
             }
         }
         return (grading, allClusters, chartClusters);
+    }
+
+    /// <summary>
+    /// Gives a Transit target with no stored ancestry the monitored hops before it on the confirmed
+    /// routes that cross it. Discovery records ancestry only for a hop that answered in one of its own
+    /// sweep traces, and a router that stayed silent there still answers the hourly route traces. A
+    /// target that has ancestry keeps it.
+    /// </summary>
+    /// <param name="routes">The scored WAN's confirmed routes (<see cref="StoredRouteState.Stable"/>).</param>
+    internal static void FillTransitAncestryFromRoutes(Dictionary<string, List<string>> ancestorIpsByTargetId,
+        IReadOnlyList<MonitoringTarget> targets, IEnumerable<StoredRoute> routes)
+    {
+        var bare = targets.Where(t => t.TargetType == MonitoringTargetType.Transit && !string.IsNullOrEmpty(t.Address)
+            && (!ancestorIpsByTargetId.TryGetValue(t.TargetId, out var have) || have.Count == 0)).ToList();
+        if (bare.Count == 0) return;
+
+        // Ancestry names monitored hops only, as discovery's does.
+        var monitored = targets
+            .Where(t => t.TargetType is MonitoringTargetType.AccessIsp or MonitoringTargetType.Transit && !string.IsNullOrEmpty(t.Address))
+            .Select(t => t.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var paths = routes
+            .Select(r => r.Hops.Where(h => h.Address != null).OrderBy(h => h.Ttl).Select(h => h.Address!).ToList())
+            .ToList();
+        foreach (var target in bare)
+        {
+            var before = new List<string>();
+            foreach (var path in paths)
+            {
+                var at = path.FindIndex(a => string.Equals(a, target.Address, StringComparison.OrdinalIgnoreCase));
+                if (at > 0) before.AddRange(path.Take(at).Where(monitored.Contains));
+            }
+            if (before.Count > 0)
+                ancestorIpsByTargetId[target.TargetId] = before.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
     }
 
     /// <summary>

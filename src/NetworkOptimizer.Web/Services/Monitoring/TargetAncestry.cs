@@ -34,6 +34,8 @@ public static class TargetAncestry
     /// <param name="placer">Places the route for its path-shift signature; without one, no shift is detected.</param>
     /// <param name="witness">An Internet/Custom target, whose ancestry this writes. An ISP or Transit target
     /// keeps the ancestry discovery gave it, and gets its route only when discovery made it a row.</param>
+    /// <param name="ancestryDistrust">Asked after the trace, before ancestry is written: why this trace is not
+    /// the target's measured path (<see cref="DefaultPathTrust"/>), or null. The route is stored either way.</param>
     public static async Task<AncestryTrace> TraceAsync(
         IProbeExecutor executor,
         NetworkOptimizerDbContext db,
@@ -44,7 +46,8 @@ public static class TargetAncestry
         RoutePlacer? placer,
         bool witness,
         ILogger? logger = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<CancellationToken, Task<string?>>? ancestryDistrust = null)
     {
         try
         {
@@ -92,7 +95,8 @@ public static class TargetAncestry
             }
             // A discovery hop's ancestry lists the monitored hops before it, as discovery saw them:
             // its route is stored beside it, and the ancestry is left alone.
-            if (existing.Role == UpstreamRole.PathProxy && ancestors.Count > 0)
+            if (existing.Role == UpstreamRole.PathProxy && ancestors.Count > 0
+                && !await KeepsAncestryAsync(existing, ancestors.Count, reached, ancestryDistrust, logger, targetId, ct))
             {
                 existing.AncestorHopIps = string.Join(" ", ancestors);
                 existing.HopNumber = ancestors.Count + 1;
@@ -122,6 +126,41 @@ public static class TargetAncestry
             return new AncestryTrace(false, null, null);
         }
     }
+
+    /// <summary>
+    /// Whether the stored ancestry stays as it is. An outage cuts a trace short or sends it another way,
+    /// and ISP Health reads the ancestry as the path the target's samples took: a cut-short trace would
+    /// drop every witness for the hops beyond the cut.
+    /// </summary>
+    internal static async Task<bool> KeepsAncestryAsync(UpstreamDiscovery existing, int hops, bool reached,
+        Func<CancellationToken, Task<string?>>? ancestryDistrust, ILogger? logger, int targetId, CancellationToken ct)
+    {
+        // A trace that stopped short of the destination with fewer hops than the stored ancestry is cut off, not
+        // rerouted. Past the grace it is the route: a destination that never answers has no other way to shorten.
+        if (!reached && hops < AncestryHops(existing.AncestorHopIps) && DateTime.UtcNow - existing.LastTracerouteAt < CutShortGrace)
+        {
+            logger?.LogDebug("Ancestry kept for target {TargetId}: the trace stopped short after {Hops} hop(s)", targetId, hops);
+            return true;
+        }
+        if (ancestryDistrust == null) return false;
+        string? reason;
+        try { reason = await ancestryDistrust(ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger?.LogDebug(ex, "Could not check the default path for target {TargetId}; ancestry written", targetId);
+            return false;
+        }
+        if (reason == null) return false;
+        logger?.LogDebug("Ancestry kept for target {TargetId}: {Reason}", targetId, reason);
+        return true;
+    }
+
+    /// <summary>How long a cut-short trace is refused, counted from the last ancestry write.</summary>
+    internal static readonly TimeSpan CutShortGrace = TimeSpan.FromHours(24);
+
+    /// <summary>How many hops a stored ancestry lists.</summary>
+    internal static int AncestryHops(string? ancestorHopIps) =>
+        (ancestorHopIps ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
 
     /// <summary>
     /// The trace as a stored route: hostnames the vantage did not name are looked up from this server,
