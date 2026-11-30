@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint } from './lan-flow-cable-route.js?v=30';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint } from './lan-flow-cable-route.js?v=29';
 
 const COLORS = {
     background: 0x1c2128,
@@ -1379,8 +1379,6 @@ export class LanFlowMap {
         if (isNetworkDevice && this._anchored) {
             const closest = ICON_BODY_REAL_FACTOR * estimateRealSizeM(entry, node.model) * this._anchorScale;
             group.userData.zoomMin = Math.min(DEVICE_ZOOM_MIN, closest / size);
-            // Half the body at closest zoom: cables from above come down just past it (CableRouter._deskAbove).
-            group.userData.cableHalfW = closest / 2;
         }
 
         // A client settles at the server's size for its kind as the camera closes in: small ones
@@ -3063,8 +3061,7 @@ export class LanFlowMap {
             const toKey = this._linkDrawnToId(link);
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
             const fromNet = !!this._netIds?.has(link.fromNodeId), toNet = !!this._netIds?.has(toKey);
-            const halfW = this._nodeMeshes.get(link.fromNodeId)?.userData.cableHalfW;
-            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, fromNet, toNet, halfW, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle, reversed: false };
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, fromNet, toNet, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle, reversed: false };
         }
         const roof = this._isRoofWan(link);
         if (!roof && !this._isWiredWan(link)) return null;

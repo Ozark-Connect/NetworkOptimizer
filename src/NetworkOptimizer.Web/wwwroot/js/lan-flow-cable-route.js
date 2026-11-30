@@ -470,7 +470,6 @@ export class CableRouter {
             const order = g.map((c, k) => k).filter((k) => !g[k].up)
                 .sort((p, q) => Math.abs(along(g[q].to) - port(q)) - Math.abs(along(g[p].to) - port(p)));
             const b = me.to, tb = along(b), pt = port(i);
-            if (above) return this._deskAbove(g, me, s, f, along, ts, edge, step, plane, cornersTo);
             const atSwitch = { x: s.x + t.x * (pt - ts), y: edge, z: s.z + t.z * (pt - ts) };
             if (me.up) {
                 const fb = floorAt(this.graphs, b, this.slack), ceil = this.plenumY(fb ?? f);
@@ -486,35 +485,6 @@ export class CableRouter {
             return tidy(fromDevice.reverse());
         }
         return [{ ...s }, { ...me.to }];
-    }
-
-    /**
-     * A desk group's cables from above (devices higher than the switch, and its ceiling cable) come down beside the
-     * switch, just past its drawn body (`halfW`, the body at closest zoom), and enter its side at mid-height: a top
-     * port on a body drawn larger than life put the drop through its lid (TJ). Per side, the farthest device takes the
-     * highest lane, the drop nearest the body and the highest entry, so the cables nest and never cross; the ceiling
-     * cable counts as the farthest.
-     */
-    _deskAbove(g, me, s, f, along, ts, edge, step, plane, cornersTo) {
-        const half = me.halfW ?? 0.25 * this.planMetre;
-        const sideOf = (c) => (along(c.to) >= ts ? 1 : -1), side = sideOf(me);
-        const reach = (c) => (c.up ? Infinity : Math.abs(along(c.to) - ts));
-        const same = g.filter((c) => sideOf(c) === side).sort((p, q) => reach(q) - reach(p) || (p.id < q.id ? -1 : 1));
-        const r = same.findIndex((c) => c.id === me.id), n = same.length;
-        const gap = 0.05 * this.planMetre, eStep = 0.03 * this.metre;
-        const dropT = ts + side * (half + gap * (r + 1));
-        const e = s.y + ((n - 1) / 2 - r) * eStep;
-        const entry = plane(ts + side * half, e);
-        const b = me.to, tb = along(b);
-        if (me.up) {
-            const fb = floorAt(this.graphs, b, this.slack), ceil = this.plenumY(fb ?? f);
-            return tidy([entry, plane(dropT, e), plane(dropT, ceil), { x: b.x, y: ceil, z: b.z }, { ...b }]);
-        }
-        const lane = edge + (n - r) * step;
-        const flat = b.y > lane
-            ? [plane(tb, b.y), plane(tb, lane), ...cornersTo(tb, lane), plane(dropT, lane), plane(dropT, e)]
-            : [plane(tb, b.y), ...cornersTo(tb, b.y), plane(dropT, b.y), plane(dropT, e)];
-        return tidy([{ ...b }, ...flat, entry].reverse());
     }
 
     /**
