@@ -488,7 +488,8 @@ export class LanFlowMap {
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this.renderer.setSize(width, height, false);
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        this.renderer.toneMappingExposure = 1.15;
+        // 1.0 since the lit scene (environment light, light floors and walls); 1.15 suited the old dark one.
+        this.renderer.toneMappingExposure = 1.0;
         // Soft sun shadows, rendered only when something that casts one changes (_shadowDirty), never per frame.
         this.renderer.shadowMap.enabled = true;
         this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -520,7 +521,9 @@ export class LanFlowMap {
             new THREE.Vector2(width, height),
             0.45,   // strength (0.85 was too intense, 0.21 was too tame, this is the middle)
             0.45,   // radius
-            0.45,   // threshold (between original 0.32 and the over-conservative 0.55)
+            // Only the truly bright glows (particles, a hovered pipe): at 0.45 a white AP and pale walls in the lit
+            // scene glowed too and washed out the AP's logo (TJ).
+            0.85,   // threshold
         );
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(new OutputPass());
