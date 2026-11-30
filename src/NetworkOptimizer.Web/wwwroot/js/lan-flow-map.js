@@ -2003,9 +2003,14 @@ export class LanFlowMap {
             const p = v[i], r = Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2, v[i + 1].distanceTo(p) / 2);
             const p1 = p.clone().add(v[i - 1].clone().sub(p).setLength(r));
             const p2 = p.clone().add(v[i + 1].clone().sub(p).setLength(r));
+            // The furthest back any member's bend can start, so it lies on the straight run of every member alike. The run
+            // is split there, so the tube has a ring exactly at it: the branch otherwise snapped to its own bend's start,
+            // off the strand wherever its bend was tighter (TJ: a gap and a loose ring).
+            if (i === drawFrom) {
+                bendStart = p.clone().add(v[i - 1].clone().sub(p).setLength(Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2)));
+                if (prev.distanceTo(bendStart) > 1e-4 && bendStart.distanceTo(p1) > 1e-4) { path.add(new THREE.LineCurve3(prev, bendStart)); prev = bendStart; }
+            }
             if (prev.distanceTo(p1) > 1e-4) path.add(new THREE.LineCurve3(prev, p1));
-            // The furthest back any member's bend can start, so it lies on the straight run of every member alike.
-            if (i === drawFrom) bendStart = p.clone().add(v[i - 1].clone().sub(p).setLength(Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2)));
             path.add(new THREE.QuadraticBezierCurve3(p1, p, p2));
             prev = p2;
         }
