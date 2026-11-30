@@ -2205,6 +2205,8 @@ export class LanFlowMap {
         // drops off sharply near the bloom threshold: 0.5 keeps a faint one, and the text stays bright.
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, color: new THREE.Color(0.5, 0.5, 0.5) });
         const sprite = new THREE.Sprite(mat);
+        // After the flow dots (renderOrder 1), so a dot never brightens the text.
+        sprite.renderOrder = 2;
         const scaleY = 1.2 * (h / (fontSize + pad * 2));
         const scaleX = scaleY * (w / h);
         sprite.scale.set(scaleX, scaleY, 1);
@@ -6319,6 +6321,9 @@ class ParticleStream {
         this._material = material;
         this._sizes = sizes;
         this.mesh = new THREE.Points(geometry, material);
+        // After every pipe: sorted by object position, a Wi-Fi link's pipe (placed at its midpoint) often drew after
+        // its dots (placed at the origin) and laid its faded tint over them (TJ: Wi-Fi traffic barely visible).
+        this.mesh.renderOrder = 1;
         // Disable frustum culling: parking inactive particles outside the camera
         // far plane (above) means the auto-computed bounding sphere centers at the
         // park position, and Three.js culls the entire mesh as "off-screen" even
