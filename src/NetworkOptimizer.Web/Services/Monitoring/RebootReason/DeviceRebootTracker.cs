@@ -647,7 +647,7 @@ public class DeviceRebootTracker
             if (reason == null)
             {
                 _logger.LogDebug(
-                    "No reboot reason on {Device} ({Mac}), but its uptime confirms the boot at {BootedAt:u}; recording it as Unknown and retrying in {Retry}",
+                    "No reboot reason on {Device} ({Mac}), but its uptime confirms the boot at {BootedAt:u}; it stands as Unknown, retrying in {Retry}",
                     deviceName ?? "unknown", mac, bootedAt, ProbeRetryDelay);
                 reason = DeviceRebootReason.Unknown(RebootReasonSource.DeviceState);
             }
