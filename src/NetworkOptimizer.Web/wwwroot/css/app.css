@@ -19767,7 +19767,7 @@ tr.stats-row-filtered {
     gap: 0.35rem;
 }
 .lan-flow-map-help .lan-flow-map-panel-body:not(.is-collapsed) {
-    max-height: 320px;
+    max-height: 360px;
     min-width: 180px;
 }
 .lan-flow-map-help .lan-flow-map-panel-body {
