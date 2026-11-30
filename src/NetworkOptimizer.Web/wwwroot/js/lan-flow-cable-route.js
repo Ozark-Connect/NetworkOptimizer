@@ -112,9 +112,11 @@ function wallAt(g, x, z) {
  * Distances are in scene units. `metre` converts metres to scene units.
  */
 export class CableRouter {
-    constructor(graphs, { metre = 1, wallHeightM = 2.9, slack = 0, inset = 0.5, laneStep = 0.65 } = {}) {
+    // `metre` is a vertical metre in scene units; `planMetre` a horizontal one (the map squashes height).
+    constructor(graphs, { metre = 1, planMetre = metre, wallHeightM = 2.9, slack = 0, inset = 0.5, laneStep = 0.65 } = {}) {
         this.graphs = graphs;
         this.metre = metre;
+        this.planMetre = planMetre;
         this.wallH = wallHeightM * metre;
         this.slack = slack;
         this.inset = inset;
@@ -169,7 +171,7 @@ export class CableRouter {
 
     // An outdoor device high on the outside of a building (an AP under the eaves), whichever building
     // its cable comes from: the floor it hangs off (the top one below it) and the outline point
-    // nearest it, or null. The nearest building within 2.5 m wins.
+    // nearest it, or null. The nearest building within SOFFIT_REACH_M wins.
     _soffit(c) {
         if (floorAt(this.graphs, c.to, this.slack)) return null;
         let best = null;
@@ -177,7 +179,7 @@ export class CableRouter {
             if (!g.outline || g.baseY > c.to.y) continue;
             if (c.to.y < g.baseY + 0.5 * this.wallH) continue;
             const e = nearestOutlinePoint(g.outline, c.to.x, c.to.z);
-            if (e.d > 2.5 * this.metre) continue;
+            if (e.d > SOFFIT_REACH_M * this.planMetre) continue;
             const nearer = !best || e.d < best.e.d - 0.1 * this.metre;
             const sameBuildingHigher = best && g.building === best.f.building && g.baseY > best.f.baseY;
             if (nearer || sameBuildingHigher) best = { f: g, e };
@@ -435,6 +437,10 @@ export class CableRouter {
         return slotAt(n);
     }
 }
+
+// How far out from a building's wall an eave device can hang and still be fed through its soffit, in
+// metres: a double carport's width (TJ).
+const SOFFIT_REACH_M = 6;
 
 // A same-room cable longer than this, in metres along the walls, goes under the floor instead.
 const ROOM_RUN_MAX = 8;
