@@ -1699,9 +1699,15 @@ export class LanFlowMap {
         };
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
-        // Particles and the nearest-point zoom follow the tube's own curve, rounded bends included,
-        // not the corner points it was built from.
-        const along = path.getSpacedPoints(Math.max(8, Math.ceil(segments / 2)));
+        // Particles and the nearest-point zoom follow the tube's own curve, rounded bends included, not
+        // the corner points it was built from. Each piece is sampled on its own: evenly spaced samples
+        // landed one or none on a bend, so the dots cut straight across every corner, off the tube.
+        const along = [];
+        for (const piece of path.curves) {
+            for (const p of piece.getPoints(piece.isLineCurve3 ? 1 : 8)) {
+                if (!along.length || along[along.length - 1].distanceTo(p) > 1e-4) along.push(p);
+            }
+        }
         mesh.userData = { link, baseRadius, routed: true, path: along, mid: routeMidpoint(points), grow, swell: 1 };
         return mesh;
     }
