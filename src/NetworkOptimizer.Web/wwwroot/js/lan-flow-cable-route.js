@@ -205,6 +205,32 @@ export class CableRouter {
         return tidy([...lead, outer, ...square(outer, b, y), { x: b.x, y, z: b.z }, { ...b }]);
     }
 
+    /**
+     * A satellite WAN (TJ): the dish is on the roof. Up the device's wall into the attic over the top
+     * floor, across to just inside the roof edge facing `c.to` (the ISP globe), up through the roof to
+     * the dish, then straight to the globe: that last leg is the radio link. Null for a device outside
+     * any building, drawn straight instead.
+     */
+    routeRoof(c, slot) {
+        const a = c.from, b = c.to;
+        const fa = floorAt(this.graphs, a, this.slack);
+        if (!fa?.outline) return null;
+        let top = fa;
+        for (const g of this.graphs) if (g.building === fa.building && g.outline && g.baseY > top.baseY) top = g;
+        const attic = this.plenumY(top), roofY = attic + 1.2 * this.metre;
+        const ra = this.riserFor(fa, a, slot, true);
+        // The dish: 1.5 m in from the roof edge nearest the globe, toward the building's middle (at a
+        // corner a step square to one wall would land on the other).
+        const e = nearestOutlinePoint(top.outline, b.x, b.z);
+        const mid = top.outline.reduce((s, p) => ({ x: s.x + p.x / top.outline.length, z: s.z + p.z / top.outline.length }), { x: 0, z: 0 });
+        const toMid = Math.hypot(mid.x - e.x, mid.z - e.z) || 1, step = Math.min(1.5 * this.metre, toMid / 2);
+        const dish = { x: e.x + (mid.x - e.x) / toMid * step, y: attic, z: e.z + (mid.z - e.z) / toMid * step };
+        return tidy([
+            { ...a }, { x: ra.x, y: a.y, z: ra.z }, { x: ra.x, y: attic, z: ra.z },
+            dish, { x: dish.x, y: roofY, z: dish.z }, { ...b },
+        ]);
+    }
+
     // A cable between buildings (or between a building and an outdoor device) takes the underground
     // route (routeBetween); any other takes the under-floor route.
     _between(c) {
@@ -303,6 +329,10 @@ export class CableRouter {
         if (!slots) {
             slots = { a: this._nextSlot(c.fromKey), b: this._nextSlot(c.toKey) };
             this.slots.set(c.id, slots);
+        }
+        if (c.roof) {
+            const roof = this.routeRoof(c, slots.a);
+            if (roof) return roof;
         }
         const soffit = this._soffit(c);
         if (soffit) {

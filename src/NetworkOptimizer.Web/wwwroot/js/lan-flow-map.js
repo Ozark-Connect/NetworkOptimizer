@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=9';
+import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=10';
 
 const COLORS = {
     background: 0x1c2128,
@@ -1510,6 +1510,10 @@ export class LanFlowMap {
         this._wiredAccessClouds = new Set(allClouds
             .filter((c) => c.kind === 0 /* AccessIsp */ && !c.cellularKind && !WIRELESS_ACCESS.has(c.accessTechnology))
             .map((c) => c.id));
+        // Satellite: the dish is on the roof, so the gateway's cable runs up to it (CableRouter.routeRoof).
+        this._roofAccessClouds = new Set(allClouds
+            .filter((c) => c.kind === 0 /* AccessIsp */ && c.accessTechnology === 'Satellite')
+            .map((c) => c.id));
         const accessClouds = allClouds.filter((c) => c.order === 0);
         const siblings = allClouds.filter((c) => c.order > 0);
         const fanRad = Math.min(Math.PI * 1.5, Math.max(Math.PI * 0.5, siblings.length * (Math.PI / 8)));
@@ -2818,18 +2822,24 @@ export class LanFlowMap {
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
             return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, reversed: false };
         }
-        if (!this._isWiredWan(link)) return null;
-        const reversed = this._wiredAccessClouds.has(link.fromNodeId);
+        const roof = this._isRoofWan(link);
+        if (!roof && !this._isWiredWan(link)) return null;
+        const reversed = this._wiredAccessClouds.has(link.fromNodeId) || this._roofAccessClouds.has(link.fromNodeId);
         return {
             id: link.id, from: reversed ? b : a, to: reversed ? a : b,
             fromKey: reversed ? link.toNodeId : link.fromNodeId, toKey: reversed ? link.fromNodeId : link.toNodeId,
-            cap: link.capacityBps || 0, reversed,
+            cap: link.capacityBps || 0, roof, reversed,
         };
     }
 
     _isWiredWan(link) {
         return link.kind === LINK_KIND.Wan && !!this._wiredAccessClouds
             && (this._wiredAccessClouds.has(link.toNodeId) || this._wiredAccessClouds.has(link.fromNodeId));
+    }
+
+    _isRoofWan(link) {
+        return link.kind === LINK_KIND.Wan && !!this._roofAccessClouds
+            && (this._roofAccessClouds.has(link.toNodeId) || this._roofAccessClouds.has(link.fromNodeId));
     }
 
     // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
@@ -5359,7 +5369,7 @@ export class LanFlowMap {
 
             const { a, b } = this._pipeEnds(linkObj.link, fromGroup.position, toGroup.position);
             // A wired cable is re-routed around the walls from where the device is now.
-            if (linkObj.link.kind === LINK_KIND.Uplink || linkObj.link.kind === LINK_KIND.WiredClient || this._isWiredWan(linkObj.link)) {
+            if (linkObj.link.kind === LINK_KIND.Uplink || linkObj.link.kind === LINK_KIND.WiredClient || this._isWiredWan(linkObj.link) || this._isRoofWan(linkObj.link)) {
                 this._rebuildLinkPipe(linkId, fromId, toId, a, b);
                 continue;
             }
