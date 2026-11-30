@@ -2107,7 +2107,8 @@
                     Opacity = f.Opacity, WallsJson = f.WallsJson,
                     HasImage = !string.IsNullOrEmpty(f.ImagePath),
                     HasOverlayImages = f.Images.Count > 0,
-                    FloorMaterial = f.FloorMaterial
+                    FloorMaterial = f.FloorMaterial,
+                    HeightM = f.HeightM
                 }).ToList()
             }).ToList();
         }
@@ -3011,27 +3012,10 @@
             // Shift walls on other floors (current floor already shifted by JS)
             if (floor.Id == _selectedFloorId) continue;
             if (string.IsNullOrEmpty(floor.WallsJson) || floor.WallsJson == "[]") continue;
-            try
-            {
-                var jsonOpts = new System.Text.Json.JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true,
-                    PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
-                };
-                var walls = System.Text.Json.JsonSerializer.Deserialize<List<WallShape>>(floor.WallsJson, jsonOpts);
-                if (walls != null)
-                {
-                    foreach (var w in walls)
-                        foreach (var p in w.Points)
-                        {
-                            p.Lat += dLat;
-                            p.Lng += dLng;
-                        }
-                    await FloorPlanAdmin.UpdateFloorAsync(floor.Id,
-                        wallsJson: System.Text.Json.JsonSerializer.Serialize(walls, jsonOpts));
-                }
-            }
-            catch { }
+            // Shifted in the JSON itself: a typed round trip dropped every field it did not model (spans, colors).
+            var shifted = FloorPlanShift.ShiftPoints(floor.WallsJson, dLat, dLng);
+            if (shifted != floor.WallsJson)
+                await FloorPlanAdmin.UpdateFloorAsync(floor.Id, wallsJson: shifted);
         }
 
         // Shift APs that belong to this building (inside pre-move bounds and not
@@ -3407,7 +3391,13 @@
             MaterialAttenuation.MaterialLabels
                 .Where(m => !m.Key.StartsWith("floor_") && m.Key != "exterior")
                 .ToDictionary(m => m.Key, m => m.Value));
-        await JS.InvokeVoidAsync("fpEditor.updateWalls", wallsJson, colorsJson, labelsJson, !IsReadOnly);
+        // The floor's wall height turns the popup's percent into meters (a span) and back.
+        var heightCfg = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            floorHeightM = _selectedFloor.HeightM ?? WallHeights.StandardWallHeightM,
+            guardrailHeightM = WallHeights.GuardrailHeightM,
+        });
+        await JS.InvokeVoidAsync("fpEditor.updateWalls", wallsJson, colorsJson, labelsJson, !IsReadOnly, heightCfg);
     }
 
     private async Task UpdateBackgroundWalls()
@@ -3526,6 +3516,8 @@
     private void OnWallMaterialPicked()
     {
         if (_selectedBuilding == null) return;
+        // A guardrail is neither the outline nor the interior material: drawing never starts on one by itself.
+        if (_wallMaterial.StartsWith("guardrail_", StringComparison.OrdinalIgnoreCase)) return;
         if (!FloorPlanWallMaterials.HasOutline(_selectedFloor?.WallsJson))
             _outlineMaterialByBuilding[_selectedBuilding.Id] = _wallMaterial;
         else if (!_wallMaterial.StartsWith("exterior", StringComparison.OrdinalIgnoreCase))
@@ -4580,6 +4572,8 @@
         public bool HasImage { get; set; }
         public bool HasOverlayImages { get; set; }
         public string FloorMaterial { get; set; } = "floor_wood";
+        /// <summary>The floor's real ceiling height when an import set it; null = the standard wall height.</summary>
+        public double? HeightM { get; set; }
     }
 
     private class FloorImageDto

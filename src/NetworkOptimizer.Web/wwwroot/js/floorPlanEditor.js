@@ -1847,7 +1847,7 @@ window.fpEditor = {
                 var color = colors[mat] || '#94a3b8';
                 L.polyline(
                     [[wall.points[i].lat, wall.points[i].lng], [wall.points[i + 1].lat, wall.points[i + 1].lng]],
-                    { color: color, weight: 3, opacity: opacity, pane: 'bgWallPane', interactive: false }
+                    L.extend({ color: color, weight: 3, opacity: opacity, pane: 'bgWallPane', interactive: false }, self._segDash(wall, i, true))
                 ).addTo(self._bgWallLayer);
             }
         });
@@ -1893,10 +1893,20 @@ window.fpEditor = {
 
     // ── Wall Rendering ───────────────────────────────────────────────
 
-    updateWalls: function (wallsJson, colorsJson, labelsJson, editable) {
+    // The 2D look of a segment's height: a guardrail dotted, a partial-height wall dashed, anything else solid.
+    _segDash: function (wall, si, bg) {
+        var mat = this._segMaterial(wall, si);
+        if (this._isGuardrail(mat)) return { dashArray: '2 6', weight: bg ? 2 : 3 };
+        if (this._isPartial(wall, si)) return { dashArray: '8 5' };
+        return null;
+    },
+
+    updateWalls: function (wallsJson, colorsJson, labelsJson, editable, heightCfgJson) {
         var m = this._map;
         if (!m) return;
         var self = this;
+        // The second caller passes no height config: keep the last one.
+        if (heightCfgJson) { try { this._heightCfg = JSON.parse(heightCfgJson); } catch (e) { } }
 
         if (!this._wallLayer) this._wallLayer = L.layerGroup().addTo(m);
         this._wallLayer.clearLayers();
@@ -1924,7 +1934,7 @@ window.fpEditor = {
                 var color = colors[mat] || '#94a3b8';
                 var seg = L.polyline(
                     [[wall.points[i].lat, wall.points[i].lng], [wall.points[i + 1].lat, wall.points[i + 1].lng]],
-                    { color: color, weight: 4, opacity: 0.9, pane: 'wallPane', interactive: true }
+                    L.extend({ color: color, weight: 4, opacity: 0.9, pane: 'wallPane', interactive: true }, self._segDash(wall, i, false))
                 ).addTo(self._wallLayer);
                 self._bindSegEvents(seg, wi, i);
 
@@ -2062,10 +2072,15 @@ window.fpEditor = {
             for (var wk in labels) {
                 wallOpts += '<option value="' + wk + '"' + (wk === wall.material ? ' selected' : '') + '>' + labels[wk] + '</option>';
             }
+            var allSegs = [];
+            for (var q = 0; q < wall.points.length - 1; q++) allSegs.push({ wi: wi, si: q });
             var wallHtml = '<div style="text-align:center;min-width:180px;padding-top:14px">' +
                 '<select style="width:100%;padding:3px;margin-bottom:6px;background:#1e293b;color:#e0e0e0;border:1px solid #475569;border-radius:3px" ' +
                 'onchange="fpEditor.changeWallMat(' + wi + ',this.value)">' +
                 wallOpts + '</select><br/>' +
+                (this._wallsEditable ? this._groupExtrasHtml(allSegs, 'fpEditor.changeWallHeight(' + wi + ')', function (key, hex) {
+                    return 'fpEditor.changeWallColor(' + wi + ',\'' + key + '\',' + hex + ')';
+                }) : '') +
                 '<span style="font-size:11px;color:#94a3b8">' + (wall.points.length - 1) + ' segment' + (wall.points.length > 2 ? 's' : '') + '</span><br/>' +
                 '<button onclick="fpEditor.moveWall(' + wi + ')" style="margin-top:4px;padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Move</button>' +
                 '<button onclick="fpEditor.deleteWall(' + wi + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button></div>';
@@ -2099,9 +2114,217 @@ window.fpEditor = {
             '<select style="width:100%;padding:3px;margin-bottom:6px;background:#1e293b;color:#e0e0e0;border:1px solid #475569;border-radius:3px" ' +
             'onchange="fpEditor.changeSegMat(' + wi + ',' + si + ',this.value)">' +
             opts + '</select><br/>' +
+            (this._wallsEditable ? this._segExtrasHtml(wall, wi, si) : '') +
             '<button onclick="fpEditor.splitSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Split</button>' +
             '<button onclick="fpEditor.deleteSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete Seg</button></div>';
         L.popup(this._wallPopupOpts).setLatLng(e.latlng).setContent(html).openOn(m);
+        if (this._wallsEditable && this._isPaintable(segMat) && this._segExtSide(wall, si) === 0) this._drawSideStripes(wall, si);
+    },
+
+    // ── Height and color controls (wall popups) ──────────────────────
+
+    // Presets per material family (D8): paint for drywall, masonry, and siding; stain for wood and wood doors.
+    _paintPresets: ['#e8e0d8', '#d9d2c4', '#c9cfc8', '#b8c4cc', '#a9b7a4', '#d8c3a5', '#8c9aa0', '#5b7a8c', '#6e7f5e', '#7d3b33', '#3d4a57', '#2f3133'],
+    _stainPresets: ['#a67c52', '#7a4a2a', '#5c3a1e', '#3b2a1e', '#8a8f8a'],
+    _presetsFor: function (mat) {
+        return (mat === 'wood' || mat === 'wood_paneling' || mat === 'guardrail_wood' || mat === 'door_wood') ? this._stainPresets : this._paintPresets;
+    },
+
+    _popupInputStyle: 'padding:2px 3px;background:#1e293b;color:#e0e0e0;border:1px solid #475569;border-radius:3px',
+
+    // One height row: a percent and an anchor. `state` is { pct, from } or null for mixed; `commit` is the JS call.
+    _heightRowHtml: function (state, commit) {
+        var st = this._popupInputStyle;
+        var from = state ? state.from : 'floor';
+        return '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px;font-size:12px;color:#cbd5e1">' +
+            '<span>Height</span>' +
+            '<input id="fp-h-pct" type="number" min="5" max="100" step="5" value="' + (state ? state.pct : '') + '"' +
+            (state ? '' : ' placeholder="Mixed"') + ' style="width:58px;' + st + '" onchange="' + commit + '">' +
+            '<span>%</span>' +
+            '<select id="fp-h-from" style="' + st + '" onchange="' + commit + '">' +
+            '<option value="floor"' + (from === 'floor' ? ' selected' : '') + '>from floor</option>' +
+            '<option value="ceiling"' + (from === 'ceiling' ? ' selected' : '') + '>from ceiling</option>' +
+            '</select></div>';
+    },
+
+    // Reads the open popup's height row: { pct, from }, or null when the percent is empty or not a number.
+    _readHeightRow: function () {
+        var p = document.getElementById('fp-h-pct'), f = document.getElementById('fp-h-from');
+        if (!p || !f || p.value === '') return null;
+        var pct = parseFloat(p.value);
+        return isFinite(pct) ? { pct: pct, from: f.value === 'ceiling' ? 'ceiling' : 'floor' } : null;
+    },
+
+    // Two swatch rows, one per side. `sides` = [{ key, label, hex }]; `pick` builds the JS call for (key, hexLiteral).
+    _colorRowsHtml: function (sides, presets, pick) {
+        var self = this, st = this._popupInputStyle;
+        return sides.map(function (s, i) {
+            var id = 'fp-c-pal-' + i;
+            var sw = function (hex, call, title) {
+                return '<button title="' + title + '" onclick="' + call + '" style="width:16px;height:16px;margin:1px;padding:0;border:1px solid #475569;border-radius:3px;cursor:pointer;background:' + hex + '"></button>';
+            };
+            var swatch = s.hex
+                ? 'background:' + s.hex
+                : 'background:repeating-linear-gradient(45deg,#334155 0 3px,#1e293b 3px 6px)';
+            return '<div style="margin-bottom:4px;font-size:12px;color:#cbd5e1">' +
+                '<div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
+                '<span>' + s.label + '</span>' +
+                '<button onclick="var d=document.getElementById(\'' + id + '\');d.style.display=d.style.display===\'none\'?\'block\':\'none\'" ' +
+                'style="width:34px;height:16px;padding:0;border:1px solid #64748b;border-radius:3px;cursor:pointer;' + swatch + '"></button></div>' +
+                '<div id="' + id + '" style="display:none;margin-top:3px">' +
+                '<div style="width:' + (Math.min(6, presets.length) * 20) + 'px;margin:0 auto;line-height:0">' +
+                presets.map(function (h) { return sw(h, pick(s.key, "'" + h + "'"), h); }).join('') + '</div>' +
+                '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-top:3px">' +
+                '<input type="color" value="' + (s.hex || '#d9d2c4') + '" style="width:34px;height:20px;padding:0;' + st + '" onchange="' + pick(s.key, 'this.value') + '">' +
+                '<button onclick="' + pick(s.key, 'null') + '" style="padding:1px 6px;font-size:11px;background:#334155;color:#e0e0e0;border:none;border-radius:3px;cursor:pointer">Default</button>' +
+                '</div></div></div>';
+        }).join('');
+    },
+
+    // The sides of one segment for the color rows, labeled by role on an exterior segment and by side on a partition.
+    _segColorSides: function (wall, si) {
+        var c = this._segColor(wall, si) || {}, ext = this._segExtSide(wall, si);
+        if (ext === 0) return { ext: 0, sides: [{ key: 'a', label: 'Side A', hex: c.a || null }, { key: 'b', label: 'Side B', hex: c.b || null }] };
+        var outKey = ext === 1 ? 'a' : 'b', inKey = ext === 1 ? 'b' : 'a';
+        return { ext: ext, sides: [{ key: outKey, label: 'Exterior', hex: c[outKey] || null }, { key: inKey, label: 'Interior', hex: c[inKey] || null }] };
+    },
+
+    // While a partition's popup is open, a 3 px stripe on each side in that side's color, so Side A and B read on the map.
+    _drawSideStripes: function (wall, si) {
+        var m = this._map, c = this._segColor(wall, si) || {};
+        var a = m.latLngToContainerPoint(L.latLng(wall.points[si].lat, wall.points[si].lng));
+        var b = m.latLngToContainerPoint(L.latLng(wall.points[si + 1].lat, wall.points[si + 1].lng));
+        var len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len < 1) return;
+        // Screen y runs down: the left of travel (side a) is (dy, -dx).
+        var lx = (b.y - a.y) / len, ly = -(b.x - a.x) / len;
+        var line = function (s, hex) {
+            var off = 7 * s;
+            var p = m.containerPointToLatLng(L.point(a.x + lx * off, a.y + ly * off));
+            var q = m.containerPointToLatLng(L.point(b.x + lx * off, b.y + ly * off));
+            L.polyline([p, q], hex
+                ? { color: hex, weight: 3, opacity: 1, interactive: false }
+                : { color: '#94a3b8', weight: 3, opacity: 0.6, dashArray: '3 4', interactive: false }).addTo(this._wallHighlightLayer);
+        }.bind(this);
+        line(1, c.a);
+        line(-1, c.b);
+    },
+
+    // Height and color rows for one segment's popup ('' when neither applies).
+    _segExtrasHtml: function (wall, wi, si) {
+        var html = '', mat = this._segMaterial(wall, si);
+        if (this._wallKind(mat) === 'wall')
+            html += this._heightRowHtml(this._segHeight(wall, si), 'fpEditor.changeSegHeight(' + wi + ',' + si + ')');
+        if (this._isPaintable(mat)) {
+            var cs = this._segColorSides(wall, si);
+            html += this._colorRowsHtml(cs.sides, this._presetsFor(mat), function (key, hex) {
+                return 'fpEditor.changeSegColor(' + wi + ',' + si + ',\'' + key + '\',' + hex + ')';
+            });
+        }
+        return html;
+    },
+
+    // Height and color rows for a group of segments [{ wi, si }]. Height shows when every one is wall kind; colors
+    // show when every one is paintable and exterior, applied by role.
+    _groupExtrasHtml: function (segs, heightCall, colorCall) {
+        var self = this, html = '';
+        var walls = this._allWalls;
+        var mats = segs.map(function (s) { return self._segMaterial(walls[s.wi], s.si); });
+        if (mats.every(function (mm) { return self._wallKind(mm) === 'wall'; })) {
+            var hs = segs.map(function (s) { return self._segHeight(walls[s.wi], s.si); });
+            var same = hs.every(function (h) { return h.pct === hs[0].pct && h.from === hs[0].from; });
+            html += this._heightRowHtml(same ? hs[0] : null, heightCall);
+        }
+        if (mats.every(function (mm) { return self._isPaintable(mm); })) {
+            var exts = segs.map(function (s) { return self._segExtSide(walls[s.wi], s.si); });
+            if (exts.every(function (e) { return e !== 0; })) {
+                var role = function (key) {
+                    var vals = segs.map(function (s, i) {
+                        var c = self._segColor(walls[s.wi], s.si) || {}, outKey = exts[i] === 1 ? 'a' : 'b';
+                        return (key === 'ext' ? c[outKey] : c[outKey === 'a' ? 'b' : 'a']) || null;
+                    });
+                    return vals.every(function (v) { return v === vals[0]; }) ? vals[0] : null;
+                };
+                html += this._colorRowsHtml([{ key: 'ext', label: 'Exterior', hex: role('ext') }, { key: 'int', label: 'Interior', hex: role('int') }],
+                    this._presetsFor(mats[0]), colorCall);
+            }
+        }
+        return html;
+    },
+
+    _saveWallsAndClose: function (touched) {
+        var self = this;
+        (touched || this._allWalls).forEach(function (w) { if (w) self._collapseMaterials(w); });
+        this._map.closePopup();
+        this._wallSelection = { wallIdx: null, segIdx: null };
+        if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
+        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+    },
+
+    changeSegHeight: function (wi, si) {
+        var wall = this._allWalls[wi], h = this._readHeightRow();
+        if (!wall || !h) return;
+        this._setSegHeight(wall, si, h.pct, h.from);
+        this._saveWallsAndClose([wall]);
+    },
+
+    changeWallHeight: function (wi) {
+        var wall = this._allWalls[wi], h = this._readHeightRow();
+        if (!wall || !h) return;
+        for (var si = 0; si < wall.points.length - 1; si++) this._setSegHeight(wall, si, h.pct, h.from);
+        this._saveWallsAndClose([wall]);
+    },
+
+    changeMultiHeight: function () {
+        var self = this, sel = this._multiSel, h = this._readHeightRow();
+        if (!sel || !h) return;
+        var touched = [];
+        sel.forEach(function (s) {
+            var wall = self._allWalls[s.wi];
+            if (!wall) return;
+            self._setSegHeight(wall, s.si, h.pct, h.from);
+            if (touched.indexOf(wall) < 0) touched.push(wall);
+        });
+        this._clearMultiSel();
+        this._saveWallsAndClose(touched);
+    },
+
+    changeSegColor: function (wi, si, side, hex) {
+        var wall = this._allWalls[wi];
+        if (!wall) return;
+        this._setSegColor(wall, si, side, hex ? String(hex).toLowerCase() : null);
+        this._saveWallsAndClose([wall]);
+    },
+
+    // Applies a color by role ('ext' or 'int') to each segment's own exterior or interior side.
+    _applyRoleColor: function (segs, role, hex) {
+        var self = this, touched = [];
+        segs.forEach(function (s) {
+            var wall = self._allWalls[s.wi];
+            if (!wall) return;
+            var ext = self._segExtSide(wall, s.si);
+            if (ext === 0) return;
+            var outKey = ext === 1 ? 'a' : 'b';
+            self._setSegColor(wall, s.si, role === 'ext' ? outKey : (outKey === 'a' ? 'b' : 'a'), hex ? String(hex).toLowerCase() : null);
+            if (touched.indexOf(wall) < 0) touched.push(wall);
+        });
+        return touched;
+    },
+
+    changeWallColor: function (wi, role, hex) {
+        var wall = this._allWalls[wi];
+        if (!wall) return;
+        var segs = [];
+        for (var si = 0; si < wall.points.length - 1; si++) segs.push({ wi: wi, si: si });
+        this._saveWallsAndClose(this._applyRoleColor(segs, role, hex));
+    },
+
+    changeMultiColor: function (role, hex) {
+        var sel = this._multiSel;
+        if (!sel) return;
+        var touched = this._applyRoleColor(sel, role, hex);
+        this._clearMultiSel();
+        this._saveWallsAndClose(touched);
     },
 
     // ── Wall Operations (called from popup onclick) ──────────────────
@@ -2119,8 +2342,8 @@ window.fpEditor = {
     changeWallMat: function (wi, mat) {
         var wall = this._allWalls[wi];
         if (!wall) return;
-        // _keepSpanIfSameKind drops wall.spans once every band is gone, so re-check it each pass.
-        for (var s = 0; wall.spans && s < wall.spans.length; s++) this._keepSpanIfSameKind(wall, s, this._segMaterial(wall, s), mat);
+        // _keepSegExtras drops wall.spans and wall.colors once every entry is gone, so re-check them each pass.
+        for (var s = 0; s < wall.points.length - 1; s++) this._keepSegExtras(wall, s, this._segMaterial(wall, s), mat);
         wall.material = mat;
         if (wall.materials) {
             for (var k = 0; k < wall.materials.length; k++) wall.materials[k] = mat;
@@ -2138,7 +2361,7 @@ window.fpEditor = {
             wall.materials = [];
             for (var k = 0; k < wall.points.length - 1; k++) wall.materials.push(wall.material);
         }
-        this._keepSpanIfSameKind(wall, si, wall.materials[si], mat);
+        this._keepSegExtras(wall, si, wall.materials[si], mat);
         wall.materials[si] = mat;
         var allSame = true;
         for (var k2 = 0; k2 < wall.materials.length; k2++) {
@@ -2160,6 +2383,7 @@ window.fpEditor = {
             wall.materials.splice(si, 0, wall.materials[si]);
         }
         if (wall.spans) wall.spans.splice(si, 0, wall.spans[si] || null);
+        if (wall.colors) wall.colors.splice(si, 0, wall.colors[si] || null);
         this._map.closePopup();
         this._wallSelection = { wallIdx: null, segIdx: null };
         this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
@@ -2176,11 +2400,12 @@ window.fpEditor = {
         // redrawing the gap can rejoin it (see _joinAtEnds) instead of leaving two walls.
         if (n >= 3 && f0.lat === fN.lat && f0.lng === fN.lng) {
             var ring = wall.points.slice(0, n);
-            var mats = [], spans = [];
-            for (var k = 0; k < n; k++) { mats.push(this._segMaterial(wall, k)); spans.push((wall.spans && wall.spans[k]) || null); }
+            var mats = [], spans = [], colors = [];
+            for (var k = 0; k < n; k++) { mats.push(this._segMaterial(wall, k)); spans.push(this._segSpan(wall, k)); colors.push(this._segColor(wall, k)); }
             wall.points = ring.slice(si + 1).concat(ring.slice(0, si + 1));
             wall.materials = mats.slice(si + 1).concat(mats.slice(0, si));
             wall.spans = spans.slice(si + 1).concat(spans.slice(0, si));
+            wall.colors = colors.slice(si + 1).concat(colors.slice(0, si));
             wall.material = wall.materials[0];
             this._collapseMaterials(wall);
         }
@@ -2189,12 +2414,14 @@ window.fpEditor = {
             wall.points.splice(0, 1);
             if (wall.materials) wall.materials.splice(0, 1);
             if (wall.spans) wall.spans.splice(0, 1);
+            if (wall.colors) wall.colors.splice(0, 1);
         }
         // Last segment: remove last point
         else if (si === wall.points.length - 2) {
             wall.points.splice(wall.points.length - 1, 1);
             if (wall.materials) wall.materials.splice(si, 1);
             if (wall.spans) wall.spans.splice(si, 1);
+            if (wall.colors) wall.colors.splice(si, 1);
         }
         // Middle segment: split into two separate walls
         else {
@@ -2208,6 +2435,12 @@ window.fpEditor = {
                 wall1.spans = wall.spans.slice(0, si);
                 wall2.spans = wall.spans.slice(si + 1);
             }
+            if (wall.colors) {
+                wall1.colors = wall.colors.slice(0, si);
+                wall2.colors = wall.colors.slice(si + 1);
+            }
+            this._collapseMaterials(wall1);
+            this._collapseMaterials(wall2);
             this._allWalls.splice(wi, 1, wall1, wall2);
         }
         this._map.closePopup();
@@ -2607,6 +2840,9 @@ window.fpEditor = {
         var html = '<div style="text-align:center;min-width:180px;padding-top:14px">' +
             '<select style="width:100%;padding:3px;margin-bottom:6px;background:#1e293b;color:#e0e0e0;border:1px solid #475569;border-radius:3px" ' +
             'onchange="fpEditor.changeMultiMat(this.value)">' + opts + '</select><br/>' +
+            (this._wallsEditable ? this._groupExtrasHtml(sel, 'fpEditor.changeMultiHeight()', function (key, hex) {
+                return 'fpEditor.changeMultiColor(\'' + key + '\',' + hex + ')';
+            }) : '') +
             '<span style="font-size:11px;color:#94a3b8">' + sel.length + ' segment' + (sel.length !== 1 ? 's' : '') + '</span><br/>' +
             (this._straightRun(sel) ? '<button onclick="fpEditor.mergeMultiSel()" style="margin-top:4px;padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Merge</button>' : '') +
             '<button onclick="fpEditor.deleteMultiSel()" style="margin-top:4px;padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button></div>';
@@ -2631,7 +2867,7 @@ window.fpEditor = {
                 wall.materials = [];
                 for (var k = 0; k < wall.points.length - 1; k++) wall.materials.push(wall.material);
             }
-            self._keepSpanIfSameKind(wall, s.si, wall.materials[s.si], mat);
+            self._keepSegExtras(wall, s.si, wall.materials[s.si], mat);
             wall.materials[s.si] = mat;
         });
         this._allWalls.forEach(function (w) { self._collapseMaterials(w); });
@@ -2639,11 +2875,12 @@ window.fpEditor = {
         this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
     },
 
-    // Drops the per-segment list when every segment shares one material. Spans (an imported
-    // window's sill and head) are per segment too, so the list stays while any span is set.
+    // Drops the per-segment list when every segment shares one material. Spans (a window's sill and head, a wall's
+    // height) and colors are per segment too, so the list stays while any span or color is set.
     _collapseMaterials: function (wall) {
         if (wall.spans && !wall.spans.some(function (s) { return s; })) delete wall.spans;
-        if (wall.spans) return;
+        if (wall.colors && !wall.colors.some(function (c) { return c; })) delete wall.colors;
+        if (wall.spans || wall.colors) return;
         if (!wall.materials || wall.materials.length === 0) return;
         var first = wall.materials[0];
         for (var i = 1; i < wall.materials.length; i++) if (wall.materials[i] !== first) return;
@@ -2651,15 +2888,20 @@ window.fpEditor = {
         delete wall.materials;
     },
 
-    // A wall as a run of points with one material and span per segment, optionally reversed.
+    // A wall as a run of points with one material, span, and color per segment, optionally reversed. Reversed, each
+    // color swaps sides: side a is the left of travel, and travel turns round.
     _asRun: function (wall, reverse) {
-        var pts = wall.points.slice(), mats = [], spans = [];
+        var self = this, pts = wall.points.slice(), mats = [], spans = [], colors = [];
         for (var k = 0; k < pts.length - 1; k++) {
             mats.push(this._segMaterial(wall, k));
-            spans.push((wall.spans && wall.spans[k]) || null);
+            spans.push(this._segSpan(wall, k));
+            colors.push(this._segColor(wall, k));
         }
-        if (reverse) { pts.reverse(); mats.reverse(); spans.reverse(); }
-        return { points: pts, mats: mats, spans: spans };
+        if (reverse) {
+            pts.reverse(); mats.reverse(); spans.reverse();
+            colors = colors.reverse().map(function (c) { return self._swapColor(c); });
+        }
+        return { points: pts, mats: mats, spans: spans, colors: colors };
     },
 
     // A drawn wall whose end lands on the open end of another wall joins it, so an outline opened
@@ -2700,7 +2942,8 @@ window.fpEditor = {
                     points: a.points.concat(b.points.slice(1)),
                     material: a.mats[0],
                     materials: a.mats.concat(b.mats),
-                    spans: a.spans.concat(b.spans)
+                    spans: a.spans.concat(b.spans),
+                    colors: a.colors.concat(b.colors)
                 };
                 this._allWalls = this._allWalls.filter(function (w) { return w !== cur && w !== o; });
                 this._allWalls.push(joined);
@@ -2714,23 +2957,163 @@ window.fpEditor = {
         }
         this._collapseMaterials(cur);
         if (!cur.spans || !cur.spans.some(function (s) { return s; })) delete cur.spans;
+        if (!cur.colors || !cur.colors.some(function (c) { return c; })) delete cur.colors;
     },
 
-    // 'door', 'window', or null for a full-height wall material.
-    _openingKind: function (mat) {
-        if (typeof mat !== 'string') return null;
+    // 'door', 'window', or 'wall'. A guardrail is a wall here: a wall turned guardrail keeps the height it was given.
+    _wallKind: function (mat) {
+        if (typeof mat !== 'string') return 'wall';
         if (mat.indexOf('door_') === 0) return 'door';
         if (mat.indexOf('window_') === 0) return 'window';
-        return null;
+        return 'wall';
     },
 
-    // A segment keeps its height band only while it stays the same kind of opening: a window
-    // re-paned keeps its measured sill and head, but a window turned door or wall loses it.
+    // A segment keeps its height band while it stays the same kind: a window re-paned keeps its measured sill and
+    // head, a wall re-surfaced keeps its height, but a window turned door or wall loses it.
     _keepSpanIfSameKind: function (wall, si, oldMat, newMat) {
         if (!wall.spans) return;
-        var kind = this._openingKind(oldMat);
-        if (kind === null || kind !== this._openingKind(newMat)) wall.spans[si] = null;
+        if (this._wallKind(oldMat) !== this._wallKind(newMat)) wall.spans[si] = null;
         if (!wall.spans.some(function (s) { return s; })) delete wall.spans;
+    },
+
+    // KEEP IN SYNC: MaterialAttenuation.Paintable (C#) and lan-flow-buildings.js PAINTABLE.
+    _paintable: ['drywall', 'drywall_heavy', 'wood', 'wood_paneling', 'brick', 'concrete', 'exterior', 'exterior_residential',
+        'exterior_commercial', 'exterior_shed', 'guardrail_wood', 'door_wood', 'door_metal'],
+
+    _isPaintable: function (mat) { return this._paintable.indexOf(mat) >= 0; },
+
+    // A segment keeps its colors while its new material can take a color.
+    _keepColorIfPaintable: function (wall, si, newMat) {
+        if (!wall.colors) return;
+        if (!this._isPaintable(newMat)) wall.colors[si] = null;
+        if (!wall.colors.some(function (c) { return c; })) delete wall.colors;
+    },
+
+    // Everything a material change keeps or clears on one segment.
+    _keepSegExtras: function (wall, si, oldMat, newMat) {
+        this._keepSpanIfSameKind(wall, si, oldMat, newMat);
+        this._keepColorIfPaintable(wall, si, newMat);
+    },
+
+    _segSpan: function (wall, si) { return (wall.spans && wall.spans[si]) || null; },
+    _segColor: function (wall, si) { return (wall.colors && wall.colors[si]) || null; },
+
+    // A color entry seen from the other direction: side a (left of travel) becomes side b.
+    _swapColor: function (c) { return c ? { a: c.b || null, b: c.a || null } : null; },
+
+    _floorH: function () { var c = this._heightCfg; return (c && c.floorHeightM > 0.5) ? c.floorHeightM : 2.9; },
+    _guardrailH: function () { var c = this._heightCfg; return (c && c.guardrailHeightM) || 0.91; },
+    _isGuardrail: function (mat) { return typeof mat === 'string' && mat.indexOf('guardrail_') === 0; },
+
+    // A wall-kind segment's band as fractions of the wall height. KEEP IN SYNC: WallHeights.Resolve (C#).
+    _segBand: function (wall, si) {
+        var H = this._floorH(), span = this._segSpan(wall, si), mat = this._segMaterial(wall, si);
+        if (span && (span.bottom != null || span.top != null)) {
+            var b = Math.max(0, Math.min(1, (span.bottom || 0) / H));
+            var t = Math.max(0, Math.min(1, (span.top != null ? span.top : H) / H));
+            if (t >= 0.97) t = 1;
+            if (b <= 0.03) b = 0;
+            if (t - b >= 0.02) return { b: b, t: t };
+        }
+        return this._isGuardrail(mat) ? { b: 0, t: Math.min(1, this._guardrailH() / H) } : { b: 0, t: 1 };
+    },
+
+    // True for a wall-kind segment (guardrails included) that does not run floor to ceiling.
+    _isPartial: function (wall, si) {
+        if (this._wallKind(this._segMaterial(wall, si)) !== 'wall') return false;
+        var band = this._segBand(wall, si);
+        return band.b > 0 || band.t < 1;
+    },
+
+    // The editor's view of a segment's height: { pct, from: 'floor' | 'ceiling', explicit }.
+    _segHeight: function (wall, si) {
+        var H = this._floorH(), span = this._segSpan(wall, si);
+        var round = function (v) { return Math.max(5, Math.min(100, Math.round(v * 100))); };
+        if (!span || (span.bottom == null && span.top == null)) {
+            var mat = this._segMaterial(wall, si);
+            return { pct: this._isGuardrail(mat) ? round(this._guardrailH() / H) : 100, from: 'floor', explicit: false };
+        }
+        var b = span.bottom, t = span.top;
+        if ((b == null || b === 0) && t != null) return { pct: round(t / H), from: 'floor', explicit: true };
+        if (b > 0 && t == null) return { pct: round((H - b) / H), from: 'ceiling', explicit: true };
+        return { pct: round((t - b) / H), from: (b <= H - t ? 'floor' : 'ceiling'), explicit: true };
+    },
+
+    // Writes a segment's height as a span: none for a full-height wall, an anchored span otherwise. A guardrail always
+    // gets an explicit span once edited, so 100% on a guardrail means full height rather than its default.
+    _setSegHeight: function (wall, si, pct, from) {
+        var H = this._floorH(), n = wall.points.length - 1, k;
+        var r2 = function (v) { return Math.round(v * 100) / 100; };
+        pct = Math.max(5, Math.min(100, Math.round(pct)));
+        var mat = this._segMaterial(wall, si);
+        var span = null;
+        if (pct >= 100) { if (this._isGuardrail(mat)) span = { bottom: null, top: r2(H) }; }
+        else if (from === 'ceiling') span = { bottom: r2(H * (1 - pct / 100)), top: null };
+        else span = { bottom: null, top: r2(H * pct / 100) };
+        if (!span && !wall.spans) return;
+        if (!wall.materials) { wall.materials = []; for (k = 0; k < n; k++) wall.materials.push(wall.material); }
+        if (!wall.spans) { wall.spans = []; for (k = 0; k < n; k++) wall.spans.push(null); }
+        wall.spans[si] = span;
+    },
+
+    _setSegColor: function (wall, si, side, hex) {
+        var n = wall.points.length - 1, k;
+        if (!wall.colors) {
+            if (!hex) return;
+            wall.colors = []; for (k = 0; k < n; k++) wall.colors.push(null);
+        }
+        if (!wall.materials) { wall.materials = []; for (k = 0; k < n; k++) wall.materials.push(wall.material); }
+        var c = wall.colors[si] || { a: null, b: null };
+        c[side] = hex || null;
+        wall.colors[si] = (c.a || c.b) ? c : null;
+    },
+
+    // Which side of segment si faces out: 1 when side a (left of travel on the map) is outside the floor's exterior
+    // walls, -1 when side b is, 0 for a partition. Shell = the floor's walls whose material starts with "exterior";
+    // without one, the largest closed loop stands in for its own segments.
+    // KEEP IN SYNC: lan-flow-buildings.js _shellSide and its extSign rules.
+    _segExtSide: function (wall, si) {
+        var walls = this._allWalls || [], m = this._map;
+        var o = wall.points[0];
+        var ky = 110540, kx = 111320 * Math.cos(o.lat * Math.PI / 180);
+        var xy = function (p) { return { x: (p.lng - o.lng) * kx, y: (p.lat - o.lat) * ky }; };
+        var segsOf = function (w) {
+            var out = [];
+            for (var i = 0; i < w.points.length - 1; i++) out.push({ a: xy(w.points[i]), b: xy(w.points[i + 1]) });
+            return out;
+        };
+        var side = function (a, b, shell) {
+            var len = Math.hypot(b.x - a.x, b.y - a.y);
+            if (len < 1e-9) return 0;
+            var nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+            var outside = function (s) {
+                var px = (a.x + b.x) / 2 + nx * s * len * 1e-3, py = (a.y + b.y) / 2 + ny * s * len * 1e-3, hits = 0;
+                for (var i = 0; i < shell.length; i++) {
+                    var t = shell[i], ex = t.b.x - t.a.x, ey = t.b.y - t.a.y, den = nx * s * ey - ny * s * ex;
+                    if (Math.abs(den) < 1e-12) continue;
+                    var wx = t.a.x - px, wy = t.a.y - py, r = (wx * ey - wy * ex) / den, u = (wx * ny * s - wy * nx * s) / den;
+                    if (r > 0 && u >= 0 && u < 1) hits++;
+                }
+                return hits % 2 === 0;
+            };
+            var plus = outside(1), minus = outside(-1);
+            return plus === minus ? 0 : (plus ? 1 : -1);
+        };
+        var a = xy(wall.points[si]), b = xy(wall.points[si + 1]);
+        var shell = [];
+        walls.forEach(function (w) { if (typeof w.material === 'string' && w.material.indexOf('exterior') === 0) shell = shell.concat(segsOf(w)); });
+        var s = shell.length ? side(a, b, shell) : 0;
+        if (s !== 0) return s;
+        // The largest closed loop of the floor (four or more points) is its outline when no exterior material marks one.
+        var best = null, bestArea = 0;
+        walls.forEach(function (w) {
+            var p = w.points, n = p.length;
+            if (n < 4 || p[0].lat !== p[n - 1].lat || p[0].lng !== p[n - 1].lng) return;
+            var area = 0, q = p.map(xy);
+            for (var i = 0; i < n - 1; i++) area += q[i].x * q[i + 1].y - q[i + 1].x * q[i].y;
+            if (Math.abs(area) > bestArea) { bestArea = Math.abs(area); best = w; }
+        });
+        return best === wall ? side(a, b, segsOf(best)) : 0;
     },
 
     // Removes the selected segments. Each wall splits into its runs of kept segments; on a closed
@@ -2754,10 +3137,11 @@ window.fpEditor = {
             var runs = [], run = null;
             for (var si = 0; si < n; si++) {
                 if (drop[wi + ':' + si]) { run = null; continue; }
-                if (!run) { run = { points: [wall.points[si]], mats: [], spans: [] }; runs.push(run); }
+                if (!run) { run = { points: [wall.points[si]], mats: [], spans: [], colors: [] }; runs.push(run); }
                 run.points.push(wall.points[si + 1]);
                 run.mats.push(self._segMaterial(wall, si));
-                run.spans.push((wall.spans && wall.spans[si]) || null);
+                run.spans.push(self._segSpan(wall, si));
+                run.colors.push(self._segColor(wall, si));
             }
             if (runs.length === 0) return;
             var first = wall.points[0], last = wall.points[n];
@@ -2765,10 +3149,11 @@ window.fpEditor = {
             if (runs.length === 1 && runs[0].mats.length === n) { result.push(wall); return; }
             if (closed && runs.length > 1 && !drop[wi + ':0'] && !drop[wi + ':' + (n - 1)]) {
                 var head = runs.shift(), tail = runs.pop();
-                runs.push({ points: tail.points.concat(head.points.slice(1)), mats: tail.mats.concat(head.mats), spans: tail.spans.concat(head.spans) });
+                runs.push({ points: tail.points.concat(head.points.slice(1)), mats: tail.mats.concat(head.mats),
+                    spans: tail.spans.concat(head.spans), colors: tail.colors.concat(head.colors) });
             }
             runs.forEach(function (r) {
-                var w = { points: r.points, material: r.mats[0], materials: r.mats, spans: r.spans };
+                var w = { points: r.points, material: r.mats[0], materials: r.mats, spans: r.spans, colors: r.colors };
                 self._collapseMaterials(w);
                 result.push(w);
             });
@@ -2783,7 +3168,7 @@ window.fpEditor = {
         if (!sel || sel.length < 2) return null;
         var segs = sel.map(function (s) {
             var w = self._allWalls[s.wi];
-            return { a: w.points[s.si], b: w.points[s.si + 1], mat: self._segMaterial(w, s.si), span: (w.spans && w.spans[s.si]) || null };
+            return { a: w.points[s.si], b: w.points[s.si + 1], mat: self._segMaterial(w, s.si), span: self._segSpan(w, s.si), color: self._segColor(w, s.si) };
         });
         var mat = segs[0].mat, span = JSON.stringify(segs[0].span);
         if (segs.some(function (g) { return g.mat !== mat; })) return null;
@@ -2819,7 +3204,14 @@ window.fpEditor = {
             reach = Math.max(reach, spans[n][1]);
         }
         if (reach < best - 0.05) return null;
-        return { p: { lat: P.p.lat, lng: P.p.lng }, q: { lat: Q.p.lat, lng: Q.p.lng }, mat: mat, span: sameSpan ? segs[0].span : null };
+        // Colors in the merged direction P to Q: a segment drawn Q to P has its sides the other way round.
+        var flipped = segs.map(function (g) {
+            var along = (xy(g.b).x - xy(g.a).x) * ux + (xy(g.b).y - xy(g.a).y) * uy;
+            return JSON.stringify(along < 0 ? self._swapColor(g.color) : g.color);
+        });
+        var sameColor = flipped.every(function (c) { return c === flipped[0]; });
+        return { p: { lat: P.p.lat, lng: P.p.lng }, q: { lat: Q.p.lat, lng: Q.p.lng }, mat: mat, span: sameSpan ? segs[0].span : null,
+            color: sameColor ? JSON.parse(flipped[0]) : null };
     },
 
     // Merges a straight run of selected segments into one segment, rejoining the walls on either side.
@@ -2830,6 +3222,7 @@ window.fpEditor = {
         this._removeSegments(sel);
         var w = { points: [run.p, run.q], material: run.mat };
         if (run.span) { w.materials = [run.mat]; w.spans = [run.span]; }
+        if (run.color) { w.materials = [run.mat]; w.colors = [run.color]; }
         this._allWalls.push(w);
         this._joinAtEnds(w);
         this._clearMultiSel();
@@ -3760,6 +4153,12 @@ window.fpEditor = {
                         var origSpan = targetWall.spans[targetSi] || null;
                         targetWall.spans.splice(targetSi, 0, origSpan, origSpan);
                         targetWall.spans[targetSi + 1] = null;
+                    }
+                    // The two outer pieces keep the wall's colors; the new middle piece starts with none.
+                    if (targetWall.colors) {
+                        var origColor = targetWall.colors[targetSi] || null;
+                        targetWall.colors.splice(targetSi, 0, origColor, origColor);
+                        targetWall.colors[targetSi + 1] = null;
                     }
                     didSplit = true;
                 }

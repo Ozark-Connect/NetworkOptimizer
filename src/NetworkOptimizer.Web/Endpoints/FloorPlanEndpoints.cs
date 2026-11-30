@@ -68,6 +68,7 @@ public static class FloorPlanEndpoints
                     f.Opacity,
                     f.WallsJson,
                     f.FloorMaterial,
+                    f.HeightM,
                     HasImage = !string.IsNullOrEmpty(f.ImagePath),
                     f.CreatedAt,
                     f.UpdatedAt
@@ -116,6 +117,7 @@ public static class FloorPlanEndpoints
                 f.Opacity,
                 f.WallsJson,
                 f.FloorMaterial,
+                f.HeightM,
                 HasImage = !string.IsNullOrEmpty(f.ImagePath),
                 f.CreatedAt,
                 f.UpdatedAt
