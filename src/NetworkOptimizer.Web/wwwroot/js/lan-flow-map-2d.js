@@ -7,6 +7,8 @@ import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 // KEEP IN SYNC: lan-flow-map.js imports the same module with the same ?v=.
 import * as lanHealth from './lan-health-map.js?v=1';
+// KEEP IN SYNC: lan-flow-map.js imports the same module with the same ?v=.
+import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
 
 function demoMask(text) {
     const dm = window.DemoMask;
@@ -487,6 +489,7 @@ class LanFlowMap2D {
     dispose(){
         cancelAnimationFrame(this._animId);
         this._wheelGate?.dispose();
+        this._disposeOutsidePanelPress?.();
         if(this._healthUnsub){this._healthUnsub();this._healthUnsub=null;}
         this._healthEls=null;
         if(this._unsub)this._unsub();
@@ -567,7 +570,7 @@ class LanFlowMap2D {
                 </div>`;
         if(isMobile)filterBody.classList.add('is-collapsed');
         filter.appendChild(filterBody);
-        if(isMobile)filterTitle.addEventListener('click',()=>{filterBody.classList.toggle('is-collapsed');});
+        if(isMobile)filterTitle.addEventListener('click',()=>togglePanelBody(filter,filterBody));
         filterBody.querySelector('.lan-flow-map-search').addEventListener('input',(e)=>{
             this._filter.text=(e.target.value||'').toLowerCase().trim();
             this._relayout();
@@ -598,7 +601,7 @@ class LanFlowMap2D {
         ctrlBody.className='lan-flow-map-panel-body';
         if(isMobile)ctrlBody.classList.add('is-collapsed');
         controls.appendChild(ctrlBody);
-        if(isMobile)ctrlTitle.addEventListener('click',()=>{ctrlBody.classList.toggle('is-collapsed');});
+        if(isMobile)ctrlTitle.addEventListener('click',()=>togglePanelBody(controls,ctrlBody));
         for(const[key,label]of[['wifiClients','Wi-Fi clients'],['wiredClients','Wired clients'],['clouds','WAN globes']]){
             const row=document.createElement('div');
             row.className=`lan-flow-map-toggle ${this._overlays[key]?'is-on':''}`;
@@ -656,8 +659,11 @@ class LanFlowMap2D {
                 <div class="lan-flow-map-help-row"><span>Open a link's LAN Health</span><span class="kbd">Double-click</span></div>${scrubRows}
                 <div class="lan-flow-map-help-row"><span>Fullscreen</span><span class="kbd">Esc</span> to exit</div>`;
         help.appendChild(helpBody);
-        helpTitle.addEventListener('click',()=>helpBody.classList.toggle('is-collapsed'));
+        helpTitle.addEventListener('click',()=>togglePanelBody(help,helpBody));
         if(!this._hideHelp)this._el.appendChild(help);
+        // A press outside an open panel closes it: Controls everywhere, Filter and Overlays on a phone.
+        this._disposeOutsidePanelPress=closePanelsOnOutsidePress(()=>isMobile
+            ?[[help,helpBody],[filter,filterBody],[controls,ctrlBody]]:[[help,helpBody]]);
 
         // Mode badge (bottom-left, matching 3D style)
         const status=document.createElement('div');

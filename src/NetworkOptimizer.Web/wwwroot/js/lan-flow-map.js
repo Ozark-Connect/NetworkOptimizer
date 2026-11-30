@@ -20,6 +20,8 @@ import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import * as lanHealth from './lan-health-map.js?v=1';
+// KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
+import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
 
 const COLORS = {
     background: 0x1c2128,
@@ -736,7 +738,7 @@ export class LanFlowMap {
         if (this._onKeyDown) document.removeEventListener('keydown', this._onKeyDown);
         if (this._onKeyUp) document.removeEventListener('keyup', this._onKeyUp);
         this._wheelGate?.dispose();
-        if (this._onOutsidePanelPress) document.removeEventListener('pointerdown', this._onOutsidePanelPress, true);
+        this._disposeOutsidePanelPress?.();
         if (this._spanLift) {
             document.removeEventListener('pointerup', this._spanLift, true);
             document.removeEventListener('pointercancel', this._spanLift, true);
@@ -3286,17 +3288,9 @@ export class LanFlowMap {
 
         // A press outside an open panel closes it: Controls everywhere, Filter and Overlays on a phone (on a
         // desktop those two stay open). The Hidden Devices menu Overlays opens counts as inside.
-        this._onOutsidePanelPress = (e) => {
-            const inMenu = this._contextMenuEl?.contains(e.target);
-            if (!help.contains(e.target) && !helpBody.classList.contains('is-collapsed')) {
-                this._togglePanelBody(help, helpBody);
-            }
-            if (!isMobile || inMenu) return;
-            for (const [panel, body] of [[filter, filterBody], [controls, controlsBody]]) {
-                if (!panel.contains(e.target) && !body.classList.contains('is-collapsed')) body.classList.add('is-collapsed');
-            }
-        };
-        document.addEventListener('pointerdown', this._onOutsidePanelPress, true);
+        this._disposeOutsidePanelPress = closePanelsOnOutsidePress(
+            () => isMobile ? [[help, helpBody], [filter, filterBody], [controls, controlsBody]] : [[help, helpBody]],
+            (t) => !!this._contextMenuEl?.contains(t));
 
         // Status / mode indicator (bottom-left)
         const status = this._makePanel('lan-flow-map-status');
@@ -3499,18 +3493,18 @@ export class LanFlowMap {
         return el;
     }
 
+    // A phone's Filter and Overlays: one open at a time, each opening and closing as one animated box.
     _toggleMobilePanel(panelKey) {
-        const panels = { filter: this._panels.filterBody, controls: this._panels.controlsBody };
+        const panels = {
+            filter: [this._panels.filter, this._panels.filterBody],
+            controls: [this._panels.controls, this._panels.controlsBody],
+        };
         const target = panels[panelKey];
-        if (!target) return;
-        const wasCollapsed = target.classList.contains('is-collapsed');
-        for (const [key, body] of Object.entries(panels)) {
-            if (!body) continue;
-            body.classList.add('is-collapsed');
+        if (!target?.[1]) return;
+        for (const [key, [panel, body]] of Object.entries(panels)) {
+            if (key !== panelKey && panel && body && !body.classList.contains('is-collapsed')) this._togglePanelBody(panel, body);
         }
-        if (wasCollapsed) {
-            target.classList.remove('is-collapsed');
-        }
+        this._togglePanelBody(target[0], target[1]);
     }
 
     _applyFilter() {
@@ -3531,57 +3525,8 @@ export class LanFlowMap {
         }
     }
 
-    // Opens or closes a panel's body by animating the panel box itself, width and height together. The body
-    // keeps its open width while the box narrows over it, so the rows slide under the edge instead of
-    // squashing. Sizes are measured both ways first (FLIP): neither "auto" size can be transitioned.
-    _togglePanelBody(panel, body) {
-        const collapsing = !body.classList.contains('is-collapsed');
-        if (panel._toggleEnd) panel._toggleEnd();
-        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            body.classList.toggle('is-collapsed', collapsing);
-            return;
-        }
-        panel.classList.add('is-animating');
-        const open = () => body.classList.remove('is-collapsed');
-        const shut = () => body.classList.add('is-collapsed');
-        const measure = () => { const r = panel.getBoundingClientRect(); return { w: r.width, h: r.height }; };
-        // Open size and the body's open width, then the closed size, each read with the state applied.
-        open();
-        const openSize = measure(), bodyWidth = body.getBoundingClientRect().width;
-        shut();
-        const shutSize = measure();
-        const [from, to] = collapsing ? [openSize, shutSize] : [shutSize, openSize];
-        open();
-        body.style.width = `${bodyWidth}px`;
-        body.style.opacity = collapsing ? '1' : '0';
-        panel.style.overflow = 'hidden';
-        panel.style.width = `${from.w}px`;
-        panel.style.height = `${from.h}px`;
-        void panel.offsetWidth;
-        // Even ease-in-out, not a front-loaded one: the rows stay in view through the motion, fading late on close.
-        const ease = 'cubic-bezier(0.4, 0, 0.2, 1)';
-        panel.style.transition = `width 280ms ${ease}, height 280ms ${ease}`;
-        body.style.transition = collapsing ? 'opacity 140ms ease-in 140ms' : 'opacity 200ms ease-out 60ms';
-        panel.style.width = `${to.w}px`;
-        panel.style.height = `${to.h}px`;
-        body.style.opacity = collapsing ? '0' : '1';
-        const end = () => {
-            clearTimeout(timer);
-            panel.removeEventListener('transitionend', onEnd);
-            panel._toggleEnd = null;
-            if (collapsing) shut();
-            for (const p of ['overflow', 'width', 'height', 'transition']) panel.style[p] = '';
-            for (const p of ['width', 'opacity', 'transition']) body.style[p] = '';
-            // Flush before transitions come back: in one frame, the body's own CSS transition replays the change.
-            void panel.offsetWidth;
-            panel.classList.remove('is-animating');
-        };
-        const onEnd = (e) => { if (e.target === panel && e.propertyName === 'height') end(); };
-        // transitionend never fires when nothing changed size; the timer finishes the toggle anyway.
-        const timer = setTimeout(end, 360);
-        panel.addEventListener('transitionend', onEnd);
-        panel._toggleEnd = end;
-    }
+    // Panels open and close as one animated box (map-panel-toggle.js, shared with the 2D map).
+    _togglePanelBody(panel, body) { togglePanelBody(panel, body); }
 
     // ---- Control mode: how the mouse and fingers move the camera, per user, every site ----
 
