@@ -13,7 +13,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { buildBuildings } from './lan-flow-buildings.js?v=3';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=4';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -2642,6 +2642,7 @@ export class LanFlowMap {
 
             // Camera-distance size compensation for devices, pipes, particles.
             this._applyZoomScaling();
+            updateWallCutaway(this.buildingGroup, this.camera);
 
             // Render through the composer so bloom + tone mapping apply.
             this.composer.render();
