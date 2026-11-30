@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=13';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=13';
 
 const COLORS = {
     background: 0x1c2128,
@@ -2876,6 +2876,23 @@ export class LanFlowMap {
         return { points: c.reversed ? points.reverse() : points };
     }
 
+    // Where a hidden hub's members split off. VMs have no placement of their own and the layout can
+    // scatter some outside, so only members on the upstream device's floor count: their centre when it
+    // is inside that floor, else the member nearest the upstream device. A member elsewhere just gets
+    // its own longer branch.
+    _bundleSplit(members) {
+        const g = this._cableRouter.graphs, slack = this._cableRouter.slack;
+        const src = members[0].from, home = floorAt(g, src, slack);
+        const near = home ? members.filter((c) => floorAt(g, c.to, slack) === home) : [];
+        const pool = near.length ? near : members;
+        const n = pool.length;
+        const mid = pool.reduce((s, c) => ({ x: s.x + c.to.x / n, y: s.y + c.to.y / n, z: s.z + c.to.z / n }), { x: 0, y: 0, z: 0 });
+        if (!home || (home.outline && insideOutline(home.outline, mid.x, mid.z))) return mid;
+        const d = (c) => Math.hypot(c.to.x - src.x, c.to.z - src.z);
+        const best = pool.reduce((p, q) => (d(q) < d(p) ? q : p));
+        return { x: best.to.x, y: best.to.y, z: best.to.z };
+    }
+
     // The cable a hidden hub's members share: from the device upstream to their split point.
     _trunkFor(c, split) {
         return { ...c, id: `trunk:${c.bundle}`, to: split, toKey: c.bundle, bundle: undefined };
@@ -2925,11 +2942,10 @@ export class LanFlowMap {
             if (!bundles.has(c.bundle)) bundles.set(c.bundle, []);
             bundles.get(c.bundle).push(c);
         }
-        // A hidden hub's members split off at their middle: one trunk cable per hub is planned there.
+        // A hidden hub's members split off where they sit: one trunk cable per hub is planned there.
         this._bundleSplits = new Map();
         for (const [hub, members] of bundles) {
-            const n = members.length;
-            const split = members.reduce((s, c) => ({ x: s.x + c.to.x / n, y: s.y + c.to.y / n, z: s.z + c.to.z / n }), { x: 0, y: 0, z: 0 });
+            const split = this._bundleSplit(members);
             this._bundleSplits.set(hub, split);
             cables.push(this._trunkFor(members[0], split));
         }
