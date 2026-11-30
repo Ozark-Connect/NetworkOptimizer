@@ -70,21 +70,6 @@ const INTERIOR_LOOK = {
 
 const _interiorTexCache = new Map();
 
-// Flat surround colors for the wall area around doors/windows. Approximates
-// what the adjacent wall material looks like as a solid fill.
-const SURROUND_COLORS = {
-    exterior_residential: '#707072',
-    exterior:             '#707072',
-    exterior_commercial:  '#686868',
-    wood_paneling:        '#757880',
-    wood:                 '#6B4226',
-    brick:                '#8B4225',
-    concrete:             '#808080',
-    drywall:              '#D8D2C8',
-    drywall_heavy:        '#CCC6BC',
-    metal:                '#888888',
-};
-
 const _texCache = new Map();
 
 export function buildBuildings(snap) {
@@ -868,7 +853,11 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
         const ctx = canvas.getContext('2d');
         // Get the adjacent wall's texture canvas to tile as background
         const bgTex = TEXTURED.has(adjacentMat) ? _getTexCanvas(adjacentMat) : null;
-        const fallback = SURROUND_COLORS[adjacentMat] || '#6E6E72';
+        // The surround is the neighbouring wall itself, in its own colour and lit the same way, so the wall runs on
+        // unbroken round the opening (TJ: a step in shade beside and above a door).
+        const adjHex = REALISTIC_COLORS[adjacentMat] || '#94a3b8';
+        const fallback = adjHex;
+        const plainLook = bgTex ? { roughness: 0.85 } : { roughness: 0.7, emissive: new THREE.Color(adjHex), emissiveIntensity: 0.05 };
         const drawFn = {
             window_1_pane: (c, x) => _drawWindow(c, x, 1, segLenM, WALL_HEIGHT_M, bgTex, fallback),
             window_2_pane: (c, x) => _drawWindow(c, x, 2, segLenM, WALL_HEIGHT_M, bgTex, fallback),
@@ -885,7 +874,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
             transparent: WALL_OPACITY < 1.0,
             opacity: WALL_OPACITY,
             depthWrite: WALL_OPACITY >= 1.0,
-            roughness: 0.85,
+            ...plainLook,
         });
 
         // If the adjacent wall has an interior look, build a second canvas
@@ -895,7 +884,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
             const intCanvas = document.createElement('canvas');
             const intCtx = intCanvas.getContext('2d');
             const intBg = _getInteriorTexCanvas(intKey);
-            const intFallback = SURROUND_COLORS.drywall || '#D8D2C8';
+            const intFallback = REALISTIC_COLORS.drywall;
             if (drawFn === null) return exteriorMat;
             // Re-draw the same door/window but with interior background
             const intDrawFn = {
@@ -921,7 +910,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
             return [exteriorMat, exteriorMat, exteriorMat, exteriorMat, face4, face5];
         }
 
-        exteriorMat.side = THREE.DoubleSide;
+        // FrontSide like every wall: a box has its own back face, and DoubleSide drew its inside too, darker.
         return exteriorMat;
     }
 
