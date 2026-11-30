@@ -106,12 +106,13 @@ export function buildBuildings(snap) {
         // which BoxGeometry face (+Z or -Z) is the exterior.
         const winding = _detectWinding(building, scale);
         const surface = _buildingFloorKind(building);
+        const grain = _buildingGrain(building, scale);
 
         for (const floor of building.floors) {
             if (floor.floorNumber > maxFloorNum) maxFloorNum = floor.floorNumber;
             const floorY = floor.z * scale * 0.8;
 
-            _buildFloorPlane(floor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface);
+            _buildFloorPlane(floor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain);
             _buildWalls(floor, scale, floorY, wallHScene, wallDScene, winding, bGroup, group.userData.walls);
         }
 
@@ -989,7 +990,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
 
 // -- floor plane (convex hull of wall points, not axis-aligned bbox) ----------
 
-function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks') {
+function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0) {
     const pts = [];
     for (const wall of floor.walls) {
         for (const pt of wall.points) {
@@ -1032,13 +1033,8 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks') {
     // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan metres.
     const basement = kind === 'concrete';
     const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
-    // Laid along the building's longest wall, not the map's axes (TJ: planks ran diagonally in a rotated plan).
-    let ang = 0, longest = 0;
-    for (const o of outlines || []) for (let i = 0; i < o.length; i++) {
-        const p = o[i], q = o[(i + 1) % o.length], l = Math.hypot(q.x - p.x, q.z - p.z);
-        if (l > longest) { longest = l; ang = Math.atan2(q.z - p.z, q.x - p.x); }
-    }
-    const ca = Math.cos(-ang), sa = Math.sin(-ang);
+    // Laid along the building's grain (_buildingGrain), not the map's axes (TJ: planks ran diagonally in a rotated plan).
+    const ca = Math.cos(-grain), sa = Math.sin(-grain);
     const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
     for (let i = 0; i < triCount * 3; i++) {
         const x = verts[i * 3], z = verts[i * 3 + 2];
@@ -1155,6 +1151,25 @@ function _osbFloorTexture() {
     tex.colorSpace = THREE.SRGBColorSpace;
     _osbTex = { tex, tileM: 1.2 };
     return _osbTex;
+}
+
+// The direction most of a building's walls run, folded to a quarter turn and weighted by wall length, the same for
+// every floor: one floor's longest edge could be a diagonal wall and tilt its whole floor (TJ).
+function _buildingGrain(building, scale) {
+    const bins = new Float64Array(90);
+    for (const f of building.floors || []) for (const w of f.walls || []) {
+        const pts = (w.points || []).map((p) => toScene(p, scale));
+        for (let i = 1; i < pts.length; i++) {
+            const dx = pts[i].x - pts[i - 1].x, dz = pts[i].z - pts[i - 1].z, l = Math.hypot(dx, dz);
+            if (l < 1e-6) continue;
+            let a = Math.atan2(dz, dx) % (Math.PI / 2);
+            if (a < 0) a += Math.PI / 2;
+            bins[Math.min(89, Math.floor(a / (Math.PI / 2) * 90))] += l;
+        }
+    }
+    let best = 0;
+    for (let i = 1; i < 90; i++) if (bins[i] > bins[best]) best = i;
+    return (best + 0.5) / 90 * (Math.PI / 2);
 }
 
 let _concreteTex = null;
