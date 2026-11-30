@@ -102,6 +102,9 @@ export function buildBuildings(snap) {
         bGroup.name = `building-${building.id}`;
         let maxFloorNum = -Infinity;
 
+        // Determine winding direction from the longest wall loop to decide
+        // which BoxGeometry face (+Z or -Z) is the exterior.
+        const winding = _detectWinding(building, scale);
         const surface = _buildingFloorKind(building);
         const grain = _buildingGrain(building, scale);
 
@@ -110,7 +113,7 @@ export function buildBuildings(snap) {
             const floorY = floor.z * scale * 0.8;
 
             _buildFloorPlane(floor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain);
-            _buildWalls(floor, scale, floorY, wallHScene, wallDScene, bGroup, group.userData.walls);
+            _buildWalls(floor, scale, floorY, wallHScene, wallDScene, winding, bGroup, group.userData.walls);
         }
 
         const topFloor = building.floors.find(f => f.floorNumber === maxFloorNum);
@@ -129,6 +132,33 @@ export function buildBuildings(snap) {
 
 function toScene(pt, scale) {
     return { x: -pt.x * scale, z: pt.y * scale };
+}
+
+// Compute signed area of the longest wall loop to determine winding direction.
+// Returns 1 if the exterior face is +Z (group 4), -1 if it's -Z (group 5).
+function _detectWinding(building, scale) {
+    // Find the longest closed wall (most points) as the representative outline
+    let bestWall = null;
+    let bestLen = 0;
+    for (const floor of building.floors) {
+        for (const wall of floor.walls) {
+            if (wall.points.length > bestLen) {
+                bestLen = wall.points.length;
+                bestWall = wall;
+            }
+        }
+    }
+    if (!bestWall || bestWall.points.length < 3) return 1;
+
+    // Shoelace formula for signed area in scene space
+    const pts = bestWall.points.map(p => toScene(p, scale));
+    let area = 0;
+    for (let i = 0; i < pts.length; i++) {
+        const j = (i + 1) % pts.length;
+        area += pts[i].x * pts[j].z - pts[j].x * pts[i].z;
+    }
+    // Negative signed area = clockwise in XZ plane = +Z face points outward
+    return area < 0 ? 1 : -1;
 }
 
 // -- procedural textures ------------------------------------------------------
@@ -1246,11 +1276,38 @@ function _buildGroundShadow(buildings, scale, group) {
     group.add(plane);
 }// -- walls --------------------------------------------------------------------
 
-function _buildWalls(floor, scale, floorY, wallH, wallD, parent, walls) {
+// 1 if the +normal side (face 4) of segment a-b is outside the floor's exterior walls, -1 if it is inside, 0 if
+// both sides are (a partition, or an outline that does not close). Ray parity, so a concave outline is right too.
+function _shellSide(a, b, shell) {
+    const len = Math.hypot(b.x - a.x, b.z - a.z), nx = -(b.z - a.z) / len, nz = (b.x - a.x) / len;
+    const outside = (s) => {
+        const px = (a.x + b.x) / 2 + nx * s * len * 1e-3, pz = (a.z + b.z) / 2 + nz * s * len * 1e-3;
+        let hits = 0;
+        for (const t of shell) {
+            const ex = t.b.x - t.a.x, ez = t.b.z - t.a.z, den = nx * s * ez - nz * s * ex;
+            if (Math.abs(den) < 1e-12) continue;
+            const wx = t.a.x - px, wz = t.a.z - pz, r = (wx * ez - wz * ex) / den, u = (wx * nz * s - wz * nx * s) / den;
+            if (r > 0 && u >= 0 && u < 1) hits++;
+        }
+        return hits % 2 === 0;
+    };
+    const plus = outside(1), minus = outside(-1);
+    return plus === minus ? 0 : (plus ? 1 : -1);
+}
+
+function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls) {
     // Outward is away from the middle of the floor's walls, for interior walls as for the shell.
     let cx = 0, cz = 0, cn = 0;
     for (const wall of floor.walls) for (const pt of wall.points || []) { const p = toScene(pt, scale); cx += p.x; cz += p.z; cn++; }
     if (cn) { cx /= cn; cz /= cn; }
+    // The floor's exterior walls, for which side of each segment faces out: a floor's walls may be drawn in either
+    // direction, so the building's one winding put the siding inside on some floors.
+    const shell = [];
+    for (const wall of floor.walls) {
+        if (!FINISHED_EXTERIOR.has(wall.material)) continue;
+        const pts = wall.points || [];
+        for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
+    }
     // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
     // vertical seam at every joint (TJ: beside doors and windows).
     const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
@@ -1330,11 +1387,9 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, parent, walls) {
                 }
             }
             let ox = -dz / segLen, oz = dx / segLen;
-            const flipped = (mx - cx) * ox + (mz - cz) * oz < 0;
-            if (flipped) { ox = -ox; oz = -oz; }
-            // Exterior finish on face 4 (the +normal side) only where that side faces out. Per segment, never one
-            // winding per building: each floor's walls may be drawn in either direction.
-            let material = _createWallMaterial(segMat, segLenM, flipped ? -1 : 1, adjacentMat);
+            if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
+            // An array, one per face: three.js applies geometry groups (which faces draw) only then.
+            let material = _createWallMaterial(segMat, segLenM, _shellSide(a, b, shell) || winding, adjacentMat);
             if (!Array.isArray(material)) material = Array(6).fill(material);
             // Faces: 0 the end at b, 1 the end at a (each only at a free end), 2 top, 3 bottom, 4 and 5 the sides.
             const mesh = new THREE.Mesh(_wallPrism(a, b, faceEnds(a, b), faceEnds(b, a), floorY, wallH), material);
