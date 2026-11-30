@@ -123,8 +123,9 @@ export class CableRouter {
         this.step = laneStep;
     }
 
-    // The plenum a floor's cables run in: just over its ceiling (the attic, or between storeys).
-    plenumY(f) { return f.baseY + this.wallH + 0.3 * this.metre; }
+    // Where a floor's overhead cables run: just under its ceiling, inside the room. Above it, in the
+    // attic, they sat inside the translucent roof and looked faded through it (TJ: a wired AP's cable).
+    plenumY(f) { return f.baseY + this.wallH - 0.15 * this.metre; }
 
     ceilingMounted(f, p) { return !!f && p.y >= f.baseY + this.wallH - 0.6 * this.metre; }
 
