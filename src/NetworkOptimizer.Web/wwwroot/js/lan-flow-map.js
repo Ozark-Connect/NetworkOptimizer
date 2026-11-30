@@ -5373,8 +5373,12 @@ export class LanFlowMap {
                 const lenPx = Math.hypot((midA.x - midB.x) * halfW, (midA.y - midB.y) * halfH);
                 // A hidden pill (display: none) measures 0, so keep the last width it had on screen.
                 if ((el._wStale || !el._w) && el.classList.contains('is-visible')) { el._w = el.offsetWidth || el._w; el._wStale = false; }
-                const roomScale = ROOMY_LINK_LABEL_SHARE * lenPx / (el._w || LINK_LABEL_EST_WIDTH_PX);
                 const nearScale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(labelRef) / 11.2);
+                // A WAN link is often short on screen (its globe sits near the gateway, or right above a wired WAN), and
+                // a site has one or two that never crowd: its pill keeps its close-up size and stays.
+                const roomScale = kind === LINK_KIND.Wan || kind === LINK_KIND.Transit
+                    ? nearScale
+                    : ROOMY_LINK_LABEL_SHARE * lenPx / (el._w || LINK_LABEL_EST_WIDTH_PX);
                 scale = Math.max(scale, Math.min(nearScale, roomScale));
                 // Fully shown with room for 70% of its close-up size, gone below 40%.
                 fade = Math.max(fade, Math.min(1, Math.max(0, (roomScale / nearScale - 0.4) / 0.3)));
