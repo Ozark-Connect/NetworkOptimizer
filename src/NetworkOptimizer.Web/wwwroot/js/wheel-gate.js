@@ -22,8 +22,10 @@
      * the page through them; an armed map cancels the touchmove instead, which stops the scroll.
      */
     function touchGate(host, opts, exempt) {
-        var surfaces = (opts.touchSurfaces() || []).filter(Boolean);
-        var saved = surfaces.map(function (el) { return el.style.touchAction; });
+        // Read at every sync: a map may add a surface after it attaches (the 3D map's labels layer).
+        // Each surface's own touch-action is kept from the first time the gate sees it.
+        var saved = new Map();
+        function surfaces() { return (opts.touchSurfaces() || []).filter(Boolean); }
 
         var armed = false;
         var press = null;      // the one finger down while disarmed: {id, x, y, moved, claimed}
@@ -41,7 +43,10 @@
         // The browser reads touch-action as a gesture starts, so this runs between gestures.
         function syncTouchAction() {
             var o = open();
-            surfaces.forEach(function (el, i) { el.style.touchAction = o ? saved[i] : 'pan-y'; });
+            surfaces().forEach(function (el) {
+                if (!saved.has(el)) saved.set(el, el.style.touchAction);
+                el.style.touchAction = o ? saved.get(el) : 'pan-y';
+            });
         }
         syncTouchAction();
 
@@ -148,17 +153,18 @@
         host.addEventListener('touchstart', onTouchStart, { passive: true });
         host.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
 
-        return function dispose() {
+        function dispose() {
             clearTimeout(hold);
             disarm();
-            surfaces.forEach(function (el, i) { el.style.touchAction = saved[i]; });
+            saved.forEach(function (value, el) { el.style.touchAction = value; });
             host.removeEventListener('pointerdown', onDown, true);
             host.removeEventListener('pointermove', onMove, true);
             host.removeEventListener('touchstart', onTouchStart);
             host.removeEventListener('touchmove', onTouchMove, { capture: true });
             document.removeEventListener('pointerup', onUp, true);
             document.removeEventListener('pointercancel', onUp, true);
-        };
+        }
+        return { dispose: dispose, sync: syncTouchAction };
     }
 
     window.WheelGate = {
@@ -174,7 +180,8 @@
          *   `touch-action: none` on; gates touch when given
          * @param {function(): boolean} [opts.touchExempt] - true while a finger belongs to the map anyway
          *   (an editor's drawing tool)
-         * @returns {{armed: boolean, dispose: function()}} armed is live: read it in a wheel handler
+         * @returns {{armed: boolean, dispose: function(), syncTouch: function()}} armed is live: read it in a wheel
+         *   handler. syncTouch applies the gate's touch-action to a surface the map added after attaching.
          */
         attach: function (host, opts) {
             opts = opts || {};
@@ -216,17 +223,18 @@
             host.addEventListener('mouseleave', onLeave);
             host.addEventListener('pointerdown', onDown, true);
             if (opts.onChange) opts.onChange(false);
-            var disposeTouch = opts.touchSurfaces ? touchGate(host, opts, exempt) : null;
+            var touch = opts.touchSurfaces ? touchGate(host, opts, exempt) : null;
 
             return {
                 get armed() { return open || exempt(); },
+                syncTouch: function () { if (touch) touch.sync(); },
                 dispose: function () {
                     clearTimeout(rest);
                     host.removeEventListener('mouseenter', onEnter);
                     host.removeEventListener('wheel', onWheel, { capture: true });
                     host.removeEventListener('mouseleave', onLeave);
                     host.removeEventListener('pointerdown', onDown, true);
-                    if (disposeTouch) disposeTouch();
+                    if (touch) touch.dispose();
                 }
             };
         },

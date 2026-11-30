@@ -21071,7 +21071,8 @@ tr.stats-row-filtered {
     transform: translateY(-50%);
 }
 .lan-flow-map-link-label .lan-health-map-badge.is-healthy { display: none; }
-.lan-flow-map-link-label:hover .lan-health-map-badge.is-healthy { display: inline-flex; }
+.lan-flow-map-link-label:hover .lan-health-map-badge.is-healthy,
+.lan-flow-map-link-label.is-pressed .lan-health-map-badge.is-healthy { display: inline-flex; }
 /* ---- Monitoring - LAN Health (scoped to .lan-health) ---- */
 .lan-health .lan-health-toolbar {
     display: flex;

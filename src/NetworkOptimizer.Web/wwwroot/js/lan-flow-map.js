@@ -401,7 +401,7 @@ export class LanFlowMap {
         this._wheelGate = window.WheelGate?.attach(this.stage, {
             onChange: (armed) => { this.controls.enableZoom = armed; },
             exempt: () => this.stage.classList.contains('lan-flow-map-fullscreen'),
-            touchSurfaces: () => [this.renderer.domElement],
+            touchSurfaces: () => [this.renderer.domElement, this._labelsLayer],
         });
 
         // Restore persisted camera target for fly-in destination.
@@ -480,8 +480,12 @@ export class LanFlowMap {
             if (this._repositionMode) return;
             this._dismissContextMenu();
             this._tapStart = e.pointerType === 'mouse' ? null : { id: e.pointerId, x: e.clientX, y: e.clientY };
-            // The next press closes a tapped tooltip; a tap reopens one where it lands.
-            if (e.pointerType !== 'mouse') { this._clearHover(); this._hoverLinkAt(null); }
+            // The next press closes a tapped tooltip or pill; a tap reopens one where it lands.
+            if (e.pointerType !== 'mouse') {
+                this._clearHover(); this._hoverLinkAt(null);
+                this._pressPill?.el.classList.remove('is-pressed');
+                this._pressPill = null;
+            }
         });
         // Touch never synthesizes dblclick on every browser, so pair the taps here.
         this.canvas.addEventListener('pointerup', (e) => {
@@ -489,12 +493,17 @@ export class LanFlowMap {
             this._tapStart = null;
             if (this._repositionMode || !start || start.id !== e.pointerId
                 || Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 8) return;
-            this._onPointerMove(e);
+            // A tapped pill shows its health badge as a hover does; a double-tap opens its link, as its double-click does.
+            const pill = this._pressPill;
+            if (pill) pill.el.classList.add('is-pressed');
+            else this._onPointerMove(e);
             const last = this._lastTap, now = performance.now();
             this._lastTap = { t: now, x: e.clientX, y: e.clientY };
             if (last && now - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
                 this._lastTap = null;
-                this._onDoubleClick(e);
+                const href = pill ? this._linkHealth?.get(pill.link.id)?.href : null;
+                if (href) navigate(href);
+                else if (!pill) this._onDoubleClick(e);
             }
         });
 
@@ -3975,8 +3984,12 @@ export class LanFlowMap {
         if (this._labelsLayer) return;
         const layer = document.createElement('div');
         layer.className = 'lan-flow-map-labels';
+        // Its pills take presses, so the layer is a touch surface like the canvas: none while the map
+        // is armed (the gate keeps this), pan-y while not.
+        layer.style.touchAction = 'none';
         this.stage.appendChild(layer);
         this._labelsLayer = layer;
+        this._wheelGate?.syncTouch();
 
         const tip = document.createElement('div');
         tip.className = 'lan-flow-map-tooltip';
@@ -4034,6 +4047,14 @@ export class LanFlowMap {
                 e.preventDefault();
                 this.canvas.dispatchEvent(new WheelEvent('wheel', e));
             }, { passive: false });
+            // A finger on a pill belongs to the map: the canvas takes the press and captures the finger, so a
+            // drag rotates and a tap or double-tap acts on the pipe below. The mouse keeps the pill's own double-click.
+            el.addEventListener('pointerdown', (e) => {
+                if (e.pointerType === 'mouse') return;
+                this.canvas.dispatchEvent(new PointerEvent('pointerdown', e));
+                // After the canvas's own press handling, which clears the last pressed pill.
+                this._pressPill = { el, link };
+            });
             // The pill sits over its pipe, so it opens the link's LAN Health page as the pipe does.
             el.addEventListener('dblclick', (e) => {
                 const href = this._linkHealth?.get(link.id)?.href;
