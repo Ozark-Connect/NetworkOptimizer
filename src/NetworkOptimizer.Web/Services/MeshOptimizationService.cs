@@ -141,9 +141,11 @@ public class MeshOptimizationService : IMeshOptimizationService
         if (beforeMloLinks.Count > 0)
             before = before with { Rssi = beforeMloLinks.Max(l => l.Rssi) };
 
-        // The firmware's own periodic scan runs on one link only, so it never sees the parent as a
-        // full MLO candidate and never re-adds a link that is down. A scan on every link does both.
-        var (scanOk, _) = mlo
+        // The firmware's own periodic scan runs on one link only, so it never re-adds a link that
+        // is down: that takes a scan on every link. With every link up, never scan them all: it
+        // sent the roam it triggers dark for two minutes in three of five runs, so that case keeps
+        // the single scan.
+        var (scanOk, _) = downBefore.Count > 0
             ? await ScanAllLinksAsync(target, cancellationToken)
             : await Run(target, $"{wc} scan", cancellationToken);
         if (!scanOk)
@@ -159,22 +161,12 @@ public class MeshOptimizationService : IMeshOptimizationService
         if (pass == null)
             return MeshOptimizationResult.Failed(iface, "Mesh optimization was cancelled.");
 
-        var (after, afterLinks) = pass.Value;
+        var (after, afterLinks, lost) = pass.Value;
 
-        // Every read came back empty (the scan can drop the SSH session). Don't assert "already on
-        // best" - the card refresh that follows is the source of truth for the current parent.
-        if (after.Bssid == null)
-        {
-            return new MeshOptimizationResult
-            {
-                Iface = iface,
-                BeforeBssid = before.Bssid,
-                BeforeRssi = before.Rssi,
-                Action = "noop",
-                Ok = true,
-                Message = "Backhaul re-scan done. Refreshing to show the current parent."
-            };
-        }
+        // The AP stopped answering and never came back inside the window: a roam can take it
+        // offline for minutes. The last good read predates that, so it is not the result.
+        if (lost || after.Bssid == null)
+            return WentOffline(iface, apName, before);
 
         var moved = IsNewParent(before, after);
         var stillDown = new List<RadioBand>();
@@ -190,36 +182,31 @@ public class MeshOptimizationService : IMeshOptimizationService
                 if (SameMld(ParentMld(settled), after.ApMld)) afterLinks = settled;
             }
 
-            // Only a link the parent beacons counts as down: an MLO child can share a single band
-            // with its parent, and that interface stays unassociated by design.
-            var parent = after.ApMld;
-            var down = DownLinks(afterLinks);
-            var offered = down.Count > 0
-                ? await ReadOfferedLinksAsync(target, down, parent, cancellationToken)
-                : new Dictionary<string, RadioBand>();
-
             // A roam back to a stronger parent can come up with one link: the association on the
-            // other fails locally and the firmware does not retry. A second scan on every link
-            // brings it up. A link that was down before and survived the first scan is left alone.
+            // other fails locally and the firmware does not retry. A scan on every link brings it
+            // up. A link that was down before and survived the first scan is left alone.
+            var parent = after.ApMld;
             var joinedNow = moved || downBefore.Count == 0;
-            if (offered.Count > 0 && joinedNow)
+            if (joinedNow && DownLinks(afterLinks).Count > 0)
             {
                 if (!await DelayAsync(MissingLinkSettle, cancellationToken))
                     return MeshOptimizationResult.Failed(iface, "Mesh optimization was cancelled.");
 
                 var settled = await ReadStaLinksAsync(target, cancellationToken);
-                if (SameMld(ParentMld(settled), parent) && DownLinks(settled).Any(offered.ContainsKey))
+                var dropped = DownLinks(settled);
+                if (SameMld(ParentMld(settled), parent) && dropped.Count > 0)
                 {
-                    _logger.LogDebug("[MeshOptimize] {Ap}: {Links} down after the join, scanning again",
-                        apName, string.Join(", ", DownLinks(settled)));
+                    _logger.LogDebug("[MeshOptimize] {Ap}: {Links} down after the join, scanning every link",
+                        apName, string.Join(", ", dropped));
                     await ScanAllLinksAsync(target, cancellationToken);
                     var second = await PollAsync(target, wc, mlo,
-                        (link, links) => !SameMld(link.ApMld, parent) || offered.Keys.All(i => IsUp(links, i)),
+                        (link, links) => !SameMld(link.ApMld, parent) || dropped.All(i => IsUp(links, i)),
                         cancellationToken);
                     if (second == null)
                         return MeshOptimizationResult.Failed(iface, "Mesh optimization was cancelled.");
-                    if (second.Value.Link.Bssid != null)
-                        (after, afterLinks) = second.Value;
+                    if (second.Value.Lost || second.Value.Link.Bssid == null)
+                        return WentOffline(iface, apName, before);
+                    (after, afterLinks, _) = second.Value;
                 }
                 else if (settled.FirstOrDefault(l => l.Bssid != null && l.ApMld != null) is { } up)
                 {
@@ -230,9 +217,14 @@ public class MeshOptimizationService : IMeshOptimizationService
                 moved = IsNewParent(before, after);
             }
 
-            // The offered set was read for one parent; a later roam to another makes it stale.
-            if (SameMld(after.ApMld, parent))
-                stillDown = offered.Where(o => !IsUp(afterLinks, o.Key)).Select(o => o.Value).Distinct().ToList();
+            // Only a link the parent beacons is reported as down: an MLO child can share a single
+            // band with its parent. Every link was scanned by now, so a live one is fresh.
+            var down = SameMld(after.ApMld, parent) ? DownLinks(afterLinks) : [];
+            if (down.Count > 0)
+            {
+                var offered = await ReadOfferedLinksAsync(target, down, parent, cancellationToken);
+                stillDown = offered.Values.Distinct().ToList();
+            }
         }
 
         var afterMloLinks = await ReadMloLinksAsync(target, after, cancellationToken);
@@ -397,20 +389,24 @@ public class MeshOptimizationService : IMeshOptimizationService
     /// <summary>
     /// Polls the backhaul until <paramref name="settled"/> accepts a read or the window closes, and
     /// returns the last good read. Reads during the blip can come back empty; those are skipped.
-    /// Null when cancelled.
+    /// <c>Lost</c> is set when the window closed on <see cref="LostContactReads"/> empty reads in a
+    /// row. Null when cancelled.
     /// </summary>
-    private async Task<(LinkRead Link, List<StaLink> Links)?> PollAsync(
+    private async Task<(LinkRead Link, List<StaLink> Links, bool Lost)?> PollAsync(
         Ssh.DeviceSshTarget target, string wc, bool mlo,
         Func<LinkRead, List<StaLink>, bool> settled, CancellationToken cancellationToken)
     {
         var after = new LinkRead(null, null, null, null);
         var links = new List<StaLink>();
         var plainReads = 0;
+        var emptyReads = 0;
         var attempts = mlo ? MloRoamPollAttempts : RoamPollAttempts;
         for (var attempt = 0; attempt < attempts; attempt++)
         {
             if (!await DelayAsync(RoamPollInterval, cancellationToken))
                 return null;
+
+            emptyReads++;
 
             if (mlo)
             {
@@ -439,11 +435,39 @@ public class MeshOptimizationService : IMeshOptimizationService
                 after = read;
             }
 
+            emptyReads = 0;
             if (settled(after, links)) break;
         }
 
-        return (after, links);
+        return (after, links, emptyReads >= LostContactReads);
     }
+
+    /// <summary>
+    /// Empty reads in a row, at the end of the poll window, that mean the AP is offline rather
+    /// than blipping: a scan's blip clears within one or two reads.
+    /// </summary>
+    private const int LostContactReads = 3;
+
+    private MeshOptimizationResult WentOffline(string? iface, string? apName, LinkRead before)
+    {
+        _logger.LogInformation(
+            "[MeshOptimize] {Ap} ({Iface}): went offline during the re-pair, last on {BeforeBssid} mld {BeforeMld}",
+            apName, iface, before.Bssid, before.ApMld ?? "-");
+        return new MeshOptimizationResult
+        {
+            Iface = iface,
+            BeforeBssid = before.Bssid,
+            BeforeRssi = before.Rssi,
+            Action = "noop",
+            Ok = true,
+            WentOffline = true,
+            Message = OfflineMessage(apName)
+        };
+    }
+
+    /// <summary>The toast when the AP dropped off during the re-pair and did not return in the window.</summary>
+    internal static string OfflineMessage(string? apName) =>
+        $"{(string.IsNullOrWhiteSpace(apName) ? "The AP" : apName)} is re-pairing and dropped offline. It can take a few minutes to return.";
 
     /// <summary>False when cancelled.</summary>
     private static async Task<bool> DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
@@ -593,6 +617,9 @@ public class MeshOptimizationResult
 
     /// <summary>True when a link the MLO parent offers is still down after the re-pair.</summary>
     public bool LinkStillDown { get; set; }
+
+    /// <summary>True when the AP stopped answering during the re-pair and did not return in the poll window.</summary>
+    public bool WentOffline { get; set; }
 
     /// <summary>True when the action ran; false when it couldn't (no iface, SSH failure, etc.).</summary>
     public bool Ok { get; set; }

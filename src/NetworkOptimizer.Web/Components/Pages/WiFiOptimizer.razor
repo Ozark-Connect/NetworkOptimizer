@@ -1476,7 +1476,8 @@
             var note = result.Action is "moved" or "restored"
                 ? "It may take a minute for the AP data to update."
                 : null;
-            ShowToast(result.Message, result.Ok && !result.LinkStillDown ? "alert-success" : "alert-warning", note);
+            var clean = result.Ok && !result.LinkStillDown && !result.WentOffline;
+            ShowToast(result.Message, clean ? "alert-success" : "alert-warning", note);
 
             // Pull once now in case the controller already caught up, then again after delays:
             // the UniFi controller's device list lags the actual roam by ~30s, so the immediate

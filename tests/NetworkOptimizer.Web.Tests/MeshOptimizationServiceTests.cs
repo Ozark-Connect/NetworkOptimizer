@@ -128,6 +128,15 @@ public class MeshOptimizationServiceTests
         MeshOptimizationService.ParseOfferedLinks(output, ["vwiresta7"], ParentMld).Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("AP 1", "AP 1 is re-pairing and dropped offline. It can take a few minutes to return.")]
+    [InlineData(null, "The AP is re-pairing and dropped offline. It can take a few minutes to return.")]
+    [InlineData(" ", "The AP is re-pairing and dropped offline. It can take a few minutes to return.")]
+    public void OfflineMessage_NamesTheAp(string? apName, string expected)
+    {
+        MeshOptimizationService.OfflineMessage(apName).Should().Be(expected);
+    }
+
     [Fact]
     public void BuildMessage_Moved_KeepsTheExistingWording()
     {
