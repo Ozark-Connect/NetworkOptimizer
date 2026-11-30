@@ -1557,7 +1557,7 @@ export class LanFlowMap {
         const arcStart = -fanRad / 2;
 
         // A globe never sits in or over a building: each floor plan's rectangle covers the building
-        // whatever its shape (L, U, wings). A globe that would land within one, or within a globe of
+        // whatever its shape (L, U, wings). A globe that would land within one, or within two globes of
         // it, moves further out along its bearing from the gateway until it is clear.
         const rects = Number.isFinite(s) ? (snap.buildings || []).flatMap((b) => (b.floors || []).map((fl) => ({
             x0: Math.min(-fl.swX, -fl.neX) * s, x1: Math.max(-fl.swX, -fl.neX) * s,
@@ -1565,7 +1565,8 @@ export class LanFlowMap {
         }))) : [];
         const clearOf = (x, z, m) => rects.every((r) => x < r.x0 - m || x > r.x1 + m || z < r.z0 - m || z > r.z1 + m);
         const placeCloud = (cloud, x, y, z) => {
-            const m = this._cloudRadius() * 1.5;
+            // Four radii: the logo is drawn two radii wide, so this leaves about a globe of air to the wall.
+            const m = this._cloudRadius() * 4;
             const dx = x - gwX, dz = z - gwZ, d = Math.hypot(dx, dz) || 1;
             for (let step = 0; step < 80 && !clearOf(x, z, m); step++) {
                 x += (dx / d) * 2;
