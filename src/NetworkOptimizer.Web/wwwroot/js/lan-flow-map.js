@@ -467,10 +467,11 @@ export class LanFlowMap {
         });
         this._visibilityObserver.observe(this.canvas);
 
-        this.canvas.addEventListener('pointermove', (e) => this._onPointerMove(e));
-        // A touch fires pointerleave on every lift: a tooltip a tap opened stays until the next press, as on the 2D map.
+        // A finger shows a tooltip only by a tap (pointerup below), never while it drags to rotate.
+        this.canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this._onPointerMove(e); });
+        // A touch fires pointerleave on every lift: a tapped tooltip stays until the next press, as on the 2D map.
         this.canvas.addEventListener('pointerleave', (e) => {
-            if (e.pointerType !== 'mouse' && this._tapHover) return;
+            if (e.pointerType !== 'mouse') return;
             this._clearHover(); this._hoverLinkAt(null); this.canvas.style.cursor = '';
         });
         this.canvas.addEventListener('dblclick', (e) => this._onDoubleClick(e));
@@ -478,8 +479,9 @@ export class LanFlowMap {
         this.canvas.addEventListener('pointerdown', (e) => {
             if (this._repositionMode) return;
             this._dismissContextMenu();
-            this._tapHover = false;
             this._tapStart = e.pointerType === 'mouse' ? null : { id: e.pointerId, x: e.clientX, y: e.clientY };
+            // The next press closes a tapped tooltip; a tap reopens one where it lands.
+            if (e.pointerType !== 'mouse') { this._clearHover(); this._hoverLinkAt(null); }
         });
         // Touch never synthesizes dblclick on every browser, so pair the taps here.
         this.canvas.addEventListener('pointerup', (e) => {
@@ -487,9 +489,7 @@ export class LanFlowMap {
             this._tapStart = null;
             if (this._repositionMode || !start || start.id !== e.pointerId
                 || Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 8) return;
-            // A tap picks what it lands on: the hover's only other source is a finger's moves.
             this._onPointerMove(e);
-            this._tapHover = true;
             const last = this._lastTap, now = performance.now();
             this._lastTap = { t: now, x: e.clientX, y: e.clientY };
             if (last && now - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
