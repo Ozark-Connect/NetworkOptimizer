@@ -134,9 +134,10 @@ const LINK_SCALE_MIN = 0.6;
 const DEVICE_ZOOM_REF_DIST = 60;
 const DEVICE_ZOOM_MIN = 0.6;
 const DEVICE_ZOOM_MAX = 1.6;
-// Network devices (gateway, switches, APs) are the biggest bodies on the map: at the shared ceiling they
-// loomed over a zoomed-out site, so they stop growing sooner.
-const INFRA_ZOOM_MAX = 1.25;
+// Network devices (gateway, switches, APs) are the biggest bodies on the map and loomed over a zoomed-out
+// site: they reach design size farther out, grow with the square root of distance past it, and stop sooner.
+const INFRA_ZOOM_REF_DIST = 80;
+const INFRA_ZOOM_MAX = 1.1;
 // Pipes/particles get the same treatment on a tighter band: a decent floor so
 // they never go skinny, and a capped ceiling zoomed out - just fat enough to
 // still see what's flowing without turning into hoses.
@@ -1345,8 +1346,10 @@ export class LanFlowMap {
     _deviceZoom(group, dist, devMax) {
         const kind = group.userData?.node?.kind;
         const client = kind === NODE_KIND.WifiClient || kind === NODE_KIND.WiredClient || kind === NODE_KIND.VirtualHub || kind === NODE_KIND.Cloud;
-        const max = client ? devMax : Math.min(devMax, INFRA_ZOOM_MAX);
-        return Math.max(group.userData?.zoomMin ?? DEVICE_ZOOM_MIN, Math.min(max, dist / DEVICE_ZOOM_REF_DIST));
+        const floor = group.userData?.zoomMin ?? DEVICE_ZOOM_MIN;
+        if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
+        const r = dist / INFRA_ZOOM_REF_DIST;
+        return Math.max(floor, Math.min(Math.min(devMax, INFRA_ZOOM_MAX), r > 1 ? Math.sqrt(r) : r));
     }
 
     // Half-height of a node's body above its centre, for anchoring labels to its top.
