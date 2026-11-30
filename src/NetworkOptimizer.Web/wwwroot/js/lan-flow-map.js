@@ -1441,6 +1441,7 @@ export class LanFlowMap {
         // Each Virtual Hub's port speed, from the link into it, for its members' pipes (_makePipeMesh).
         this._hubPortCapacity = new Map();
         const hubIds = new Set((snap.nodes || []).filter(n => n.kind === NODE_KIND.VirtualHub).map(n => n.id));
+        this._hubIds = hubIds;
         for (const link of snap.links || []) {
             if (hubIds.has(link.toNodeId) && link.capacityBps > 0) this._hubPortCapacity.set(link.toNodeId, link.capacityBps);
         }
@@ -1714,7 +1715,7 @@ export class LanFlowMap {
             return new THREE.Group();
         }
         const route = this._cableRoute(link, a, b);
-        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius);
+        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius, route.mid);
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
@@ -1740,7 +1741,7 @@ export class LanFlowMap {
     // A cable along its route: straight runs joined by rounded bends. The tube is built in world space,
     // so its girth cannot be scaled on its axes like a straight pipe: a vertex offset along the normals
     // (userData.grow, set by _applyZoomScaling) widens or narrows it instead.
-    _makeRoutedPipe(points, link, baseRadius) {
+    _makeRoutedPipe(points, link, baseRadius, mid = null) {
         const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
         const path = new THREE.CurvePath();
         let prev = v[0];
@@ -1784,7 +1785,7 @@ export class LanFlowMap {
         };
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
-        mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: routeMidpoint(points), grow, swell: 1 };
+        mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
         return mesh;
     }
 
@@ -2863,17 +2864,32 @@ export class LanFlowMap {
     _cableRoute(link, a, b) {
         const c = this._cableFor(link, a, b);
         if (!c || !this._cableRouter) return null;
+        // A hidden hub's members (VMs on one host port): the shared trunk to where they split off, then
+        // straight to the member. The trunks are the same route, so they draw as one tube.
+        const split = c.bundle ? this._bundleSplits?.get(c.bundle) : null;
+        if (split) {
+            const trunk = this._cableRouter.routeOne(this._trunkFor(c, split));
+            const points = Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
+            return { points, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
+        }
         const points = this._cableRouter.routeOne(c);
         return { points: c.reversed ? points.reverse() : points };
+    }
+
+    // The cable a hidden hub's members share: from the device upstream to their split point.
+    _trunkFor(c, split) {
+        return { ...c, id: `trunk:${c.bundle}`, to: split, toKey: c.bundle, bundle: undefined };
     }
 
     // A wired link as the router sees it, or null for a link drawn straight. A wired WAN runs from
     // the gateway to the bottom of its ISP globe (see _pipeEnds), however the link is oriented.
     _cableFor(link, a, b) {
+        // A shown hub's members hang off it straight: the hub is their split point, beside its host.
+        if (this._hubIds?.has(link.fromNodeId)) return null;
         if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
             const toKey = this._linkDrawnToId(link);
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
-            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, reversed: false };
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, bundle: link.bundle, reversed: false };
         }
         const roof = this._isRoofWan(link);
         if (!roof && !this._isWiredWan(link)) return null;
@@ -2898,13 +2914,24 @@ export class LanFlowMap {
     // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
     _planCables(snap) {
         if (!this._cableRouter) return;
-        const cables = [];
+        const cables = [], bundles = new Map();
         for (const link of snap.links || []) {
             const a = this._positions.get(link.fromNodeId), b = this._positions.get(this._linkDrawnToId(link));
             if (!a || !b) continue;
             const ends = this._pipeEnds(link, a, b);
             const c = this._cableFor(link, ends.a, ends.b);
-            if (c) cables.push(c);
+            if (!c) continue;
+            if (!c.bundle) { cables.push(c); continue; }
+            if (!bundles.has(c.bundle)) bundles.set(c.bundle, []);
+            bundles.get(c.bundle).push(c);
+        }
+        // A hidden hub's members split off at their middle: one trunk cable per hub is planned there.
+        this._bundleSplits = new Map();
+        for (const [hub, members] of bundles) {
+            const n = members.length;
+            const split = members.reduce((s, c) => ({ x: s.x + c.to.x / n, y: s.y + c.to.y / n, z: s.z + c.to.z / n }), { x: 0, y: 0, z: 0 });
+            this._bundleSplits.set(hub, split);
+            cables.push(this._trunkFor(members[0], split));
         }
         this._cableRouter.planStraight(cables);
     }
@@ -3844,7 +3871,8 @@ export class LanFlowMap {
             if (gone.has(l.toNodeId)) continue;                 // the hidden group's own uplink
             if (!gone.has(l.fromNodeId)) { links.push(l); continue; }
             const from = visibleUpstream(l.fromNodeId);
-            if (from) links.push({ ...l, fromNodeId: from, capacityBps: l.capacityBps || hubCapacity.get(l.fromNodeId) || null });
+            // `bundle`: the members still share the hidden hub's one cable until they split off (_cableRoute).
+            if (from) links.push({ ...l, fromNodeId: from, capacityBps: l.capacityBps || hubCapacity.get(l.fromNodeId) || null, bundle: l.fromNodeId });
         }
         const nodes = [];
         for (const n of raw.nodes ?? []) {
