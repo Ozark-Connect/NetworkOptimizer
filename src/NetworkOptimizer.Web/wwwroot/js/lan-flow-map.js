@@ -848,6 +848,10 @@ export class LanFlowMap {
     /// user saves new monitoring targets so the map picks up the change
     /// without a full page reload.
     async _reloadSnapshot() {
+        // The new snapshot arrives before the old scene goes: torn down first, the map stood blank for the
+        // whole fetch (TJ, on Reset Position).
+        let raw;
+        try { raw = await this._fetchSnapshot(); } catch (err) { this.onError(err); return; }
         this._disposeScene();
         this._nodeMeshes.clear();
         this._linkMeshes.clear();
@@ -866,16 +870,20 @@ export class LanFlowMap {
         this._floatingLabels.clear();
         this._linkLabels.clear();
         this._wanPills.clear();
-        await this._loadSnapshot();
+        await this._loadSnapshot(raw);
     }
 
-    async _loadSnapshot() {
+    async _fetchSnapshot() {
+        // The hidden list is read once, and before the first draw, so a hidden client never flashes in.
+        this._hiddenLoad ??= this._loadHidden();
+        const [res] = await Promise.all([fetch(`${this.apiBase}/snapshot`, { credentials: 'same-origin' }), this._hiddenLoad]);
+        if (!res.ok) throw new Error(`snapshot HTTP ${res.status}`);
+        return res.json();
+    }
+
+    async _loadSnapshot(prefetched = null) {
         try {
-            // The hidden list is read once, and before the first draw, so a hidden client never flashes in.
-            this._hiddenLoad ??= this._loadHidden();
-            const [res] = await Promise.all([fetch(`${this.apiBase}/snapshot`, { credentials: 'same-origin' }), this._hiddenLoad]);
-            if (!res.ok) throw new Error(`snapshot HTTP ${res.status}`);
-            const raw = await res.json();
+            const raw = prefetched ?? await this._fetchSnapshot();
             flowData.publishSnapshot(raw);
             const snap = this._collapseHidden(raw);
             this._snapshot = snap;
