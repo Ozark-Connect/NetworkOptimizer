@@ -470,16 +470,19 @@ export class CableRouter {
             const order = g.map((c, k) => k).filter((k) => !g[k].up)
                 .sort((p, q) => Math.abs(along(g[q].to) - port(q)) - Math.abs(along(g[p].to) - port(p)));
             const b = me.to, tb = along(b), pt = port(i);
-            const atSwitch = { x: s.x + t.x * (pt - ts), y: edge, z: s.z + t.z * (pt - ts) };
+            // A cable from above turns in to the switch at its middle, not its top edge: the body draws larger than
+            // life, and the leg at the top edge ran above its lid (TJ).
+            const leg = above ? s.y : edge;
+            const atSwitch = { x: s.x + t.x * (pt - ts), y: leg, z: s.z + t.z * (pt - ts) };
             if (me.up) {
                 const fb = floorAt(this.graphs, b, this.slack), ceil = this.plenumY(fb ?? f);
-                return tidy([atSwitch, plane(pt, edge), plane(pt, ceil), { x: b.x, y: ceil, z: b.z }, { ...b }]);
+                return tidy([atSwitch, plane(pt, leg), plane(pt, ceil), { x: b.x, y: ceil, z: b.z }, { ...b }]);
             }
             const lane = edge + sgn * (order.indexOf(i) + 1) * step;
             const levelY = (b.y - lane) * sgn > 0 ? lane : b.y;
             const flat = (b.y - lane) * sgn > 0
-                ? [plane(tb, b.y), plane(tb, lane), ...cornersTo(tb, lane), plane(pt, lane), plane(pt, edge)]
-                : [plane(tb, b.y), ...cornersTo(tb, levelY), plane(pt, b.y), plane(pt, edge)];
+                ? [plane(tb, b.y), plane(tb, lane), ...cornersTo(tb, lane), plane(pt, lane), plane(pt, leg)]
+                : [plane(tb, b.y), ...cornersTo(tb, levelY), plane(pt, b.y), plane(pt, leg)];
             // Ends at its port on the switch, not on at the switch's centre (that last leg drew a kink).
             const fromDevice = [{ ...b }, ...flat, atSwitch];
             return tidy(fromDevice.reverse());
