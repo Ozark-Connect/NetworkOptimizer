@@ -80,7 +80,7 @@ function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClou
 const ROAM_FADE_MS = 350;
 
 // Reposition keys (WASD): the share of the camera's distance a device moves per second at full speed.
-const REPOSITION_NUDGE_RATE = 0.08;
+const REPOSITION_NUDGE_RATE = 0.16;
 
 // Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
 const STOREY_M = 2.9;
@@ -2413,14 +2413,14 @@ export class LanFlowMap {
                 if (this._keys) {
                     // Dulled by the property factor too: on large maps the same
                     // scene distance spans far more real-world meters. A rate per
-                    // second (not per frame), ramping from a fifth to full over a
+                    // second (not per frame), ramping from about a third to full over a
                     // second's hold so a tap is a fine nudge; Shift for precise,
                     // Q/E at half rate (a floor is only 2.9 m tall).
                     const moving = ['w', 'a', 's', 'd', 'q', 'e'].some((k) => this._keys[k]);
                     if (!moving) this._nudgeHeldSince = null;
                     else this._nudgeHeldSince ??= now;
                     const held = moving ? (now - this._nudgeHeldSince) / 1000 : 0;
-                    const ramp = 0.2 + 0.8 * Math.min(1, held);
+                    const ramp = 0.35 + 0.65 * Math.min(1, held);
                     const camDist = this.camera.position.distanceTo(this._repositionGroup.position);
                     const step = camDist * REPOSITION_NUDGE_RATE * this._deviceScale * dt * ramp * (this._keys.shift ? 0.25 : 1);
                     const lift = step * 0.5;
