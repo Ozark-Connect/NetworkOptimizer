@@ -73,8 +73,8 @@ function pipeRestOpacity(link) { return isRadioLink(link) ? 0.28 : 0.45; }
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
 const ROAM_FADE_MS = 350;
 
-// How far above the gateway a satellite ISP's globe sits, in scene units (other access globes: 4).
-const SATELLITE_GLOBE_RISE = 28;
+// Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
+const STOREY_M = 2.9;
 
 // Opens an app page from the map, stamped with the tab's site, through Blazor's router so the page
 // it opens has Back (setting location.href is a full load that starts history over).
@@ -1504,8 +1504,12 @@ export class LanFlowMap {
         // both radius (alternating inner/outer ring) and Y so the labels
         // don't pile up.
         const accessRadius = 40;
-        // A satellite ISP's globe sits up in the sky, well above the others, where its dish points.
-        const accessY = (cloud) => gwY + (cloud.accessTechnology === 'Satellite' ? SATELLITE_GLOBE_RISE : 4);
+        // A satellite ISP's globe sits one storey above the map's highest floor (TJ): over every roof, where
+        // its dish points. Without buildings or a scale, a storey and a half above the other access globes.
+        const topZ = Math.max(-Infinity, ...(snap.buildings || []).flatMap((b) => (b.floors || []).map((f) => f.z ?? 0)));
+        const s = this._anchorScale;
+        const skyY = Number.isFinite(topZ) && Number.isFinite(s) ? (topZ + 2 * STOREY_M) * s * 0.8 : gwY + 8;
+        const accessY = (cloud) => (cloud.accessTechnology === 'Satellite' ? Math.max(skyY, gwY + 4) : gwY + 4);
         const innerRadius = 80;
         const outerRadius = 100;
         const allClouds = snap.clouds || [];
