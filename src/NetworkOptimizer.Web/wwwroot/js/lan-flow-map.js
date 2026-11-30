@@ -22,10 +22,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // A cable's path moved sideways by (a, b) across its direction, as one strand of a bundle: frames carried along the
 // path (parallel transport) so the pack keeps its shape through bends, each corner where the two offset legs meet.
 // The first point stays put, so the strands gather at the device the bundle leaves.
-// A path's segment directions and the frame carried along them: per segment, T its direction and U the side axis
-// (offset a goes along U, offset b along T x U).
-function pathFrames(P) {
-    const V = THREE.Vector3, T = [], U = [];
+function offsetPolyline(pts, a, b) {
+    if (!a && !b || pts.length < 2) return pts;
+    const V = THREE.Vector3, P = pts.map((p) => new V(p.x, p.y, p.z)), T = [];
     for (let i = 0; i < P.length - 1; i++) {
         const d = P[i + 1].clone().sub(P[i]);
         T.push(d.lengthSq() > 1e-12 ? d.normalize() : (T[i - 1]?.clone() ?? new V(1, 0, 0)));
@@ -33,19 +32,11 @@ function pathFrames(P) {
     let u = new V(0, 1, 0).cross(T[0]);
     if (u.lengthSq() < 1e-8) u = new V(1, 0, 0);
     u.normalize();
-    const q = new THREE.Quaternion();
+    const O = [], q = new THREE.Quaternion();
     for (let i = 0; i < T.length; i++) {
         if (i > 0) u.applyQuaternion(q.setFromUnitVectors(T[i - 1], T[i])).normalize();
-        U.push(u.clone());
+        O.push(u.clone().multiplyScalar(a).add(T[i].clone().cross(u).multiplyScalar(b)));
     }
-    return { T, U };
-}
-
-function offsetPolyline(pts, a, b) {
-    if (!a && !b || pts.length < 2) return pts;
-    const V = THREE.Vector3, P = pts.map((p) => new V(p.x, p.y, p.z));
-    const { T, U } = pathFrames(P);
-    const O = T.map((t, i) => U[i].clone().multiplyScalar(a).add(t.clone().cross(U[i]).multiplyScalar(b)));
     const out = [{ ...pts[0] }];
     for (let j = 1; j < P.length - 1; j++) {
         // Where the leg in and the leg out, each offset, come closest.
@@ -3295,7 +3286,6 @@ export class LanFlowMap {
         this._bundlePrimary = new Map();
         this._bundleOffsets = new Map();
         this._strandDrawer = new Map();
-        const packs = [];
         for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
             this._bundleSplits.set(id, split);
@@ -3303,8 +3293,8 @@ export class LanFlowMap {
             // trunk drew 100 Mbps thin with a 1 Gbps Apple TV in it).
             const fastest = members.reduce((a, m) => ((m.cap || 0) > (a.cap || 0) ? m : a), members[0]);
             this._bundlePrimary.set(id, fastest.id);
-            // The pack has one place per strand (a hidden hub's members are one strand: one cable), laid out below once
-            // the trunk is routed. A strand of several draws once, by its fastest member.
+            // The pack, one place per strand (a hidden hub's members are one strand: one cable): the fastest strand at
+            // the heart, the rest in a ring round it, spaced by their drawn girth. A strand of several draws once.
             const strands = new Map();
             for (const m of members) {
                 const key = m.strand ?? m.id;
@@ -3313,31 +3303,17 @@ export class LanFlowMap {
             }
             const capOf = (m) => m.cap || this._hubPortCapacity?.get(m.fromKey) || 0;
             const reps = [...strands.values()].map((s) => s.reduce((a, m) => (capOf(m) > capOf(a) ? m : a), s[0]));
+            reps.sort((p, q) => capOf(q) - capOf(p));
             for (const s of strands.values()) if (s.length > 1) this._strandDrawer.set(s[0].strand, reps.find((r) => s.includes(r)).id);
-            packs.push({ members, reps, fastest, split, capOf });
+            const rad = (m) => this._pipeRadiusForCapacity(capOf(m)) * CABLE_GIRTH;
+            const r0 = rad(reps[0]), rest = reps.slice(1), rmax = Math.max(0, ...rest.map(rad)), n = rest.length;
+            const ring = n ? Math.max(r0 + rmax, n > 1 ? rmax / Math.sin(Math.PI / n) : 0) * 1.05 : 0;
+            const place = new Map([[reps[0].strand ?? reps[0].id, { a: 0, b: 0 }]]);
+            rest.forEach((m, k) => place.set(m.strand ?? m.id, { a: Math.cos((2 * Math.PI * k) / n) * ring, b: Math.sin((2 * Math.PI * k) / n) * ring }));
+            for (const m of members) this._bundleOffsets.set(m.id, place.get(m.strand ?? m.id));
             planned.push(this._trunkFor(fastest, split));
         }
         this._cableRouter.planStraight(planned);
-        // Each strand's place in the pack, once the trunk is routed: round the ring in the order its device lies from
-        // the split, so the strands peel off toward their devices without crossing (TJ: they crossed at the split).
-        for (const { members, reps, fastest, split, capOf } of packs) {
-            const place = new Map(), key = (m) => m.strand ?? m.id;
-            if (reps.length > 1) {
-                const trunk = this._cableRouter.routeOne(this._trunkFor(fastest, split)).map((p) => new THREE.Vector3(p.x, p.y, p.z));
-                const { T, U } = pathFrames(trunk), t = T[T.length - 1], u = U[U.length - 1], v = t.clone().cross(u);
-                const sp = new THREE.Vector3(split.x, split.y, split.z);
-                const bearing = (m) => { const d = new THREE.Vector3(m.to.x, m.to.y, m.to.z).sub(sp); return Math.atan2(d.dot(v), d.dot(u)); };
-                const order = reps.map((m) => ({ m, b: bearing(m) })).sort((p, q) => p.b - q.b), n = order.length;
-                // Evenly spaced, turned to sit as close as it can to each strand's own bearing.
-                let sx = 0, sy = 0;
-                order.forEach((o, i) => { const d = o.b - (2 * Math.PI * i) / n; sx += Math.cos(d); sy += Math.sin(d); });
-                const base = Math.atan2(sy, sx);
-                const rmax = Math.max(...reps.map((m) => this._pipeRadiusForCapacity(capOf(m)) * CABLE_GIRTH));
-                const ring = (rmax / Math.sin(Math.PI / n)) * 1.05;
-                order.forEach((o, i) => { const ang = base + (2 * Math.PI * i) / n; place.set(key(o.m), { a: Math.cos(ang) * ring, b: Math.sin(ang) * ring }); });
-            }
-            for (const m of members) this._bundleOffsets.set(m.id, place.get(key(m)) ?? { a: 0, b: 0 });
-        }
     }
     // Whether a point is inside a floor's outline and at least `margin` from its walls.
     _insideOutline(outline, x, z, margin) {
