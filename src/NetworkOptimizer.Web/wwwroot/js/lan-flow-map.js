@@ -1320,7 +1320,7 @@ export class LanFlowMap {
         // drawn, push it outward from the AP so leaves don't clump on the infrastructure.
         const WIFI_SPREAD = 1.4;
         const CLIENT_MAX_PARENT_DIST = 12;
-        this._buildRoomWalls(snap, scale);
+        this._buildRoomWalls(snap, scale, [...positions.values()].some((p) => p.pinned));
         const takenByParent = new Map();
         for (const [id, pos] of positions) {
             if (!pos.pinned || hiddenIds.has(id)) continue;
@@ -3197,7 +3197,7 @@ export class LanFlowMap {
     // floor's wall segments and take how far each one travels. That handles L-shapes and alcoves
     // without solving the planar graph, and a floor with no walls drawn simply yields nothing and
     // the caller falls back to the ring.
-    _buildRoomWalls(snap, scale) {
+    _buildRoomWalls(snap, scale, anyPlaced) {
         this._wallSegs = [];
         (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
@@ -3223,6 +3223,12 @@ export class LanFlowMap {
         const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
             baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building, segs: f.segs, outline: f.outline,
         })), 0.15 * scale);
+        // No walls and no placed device: only the auto layout, whose tiers sit far apart, so a routed cable dropped
+        // deep under the lower end. Its links draw straight instead.
+        if (!graphs.length && !anyPlaced) {
+            this._cableRouter = null;
+            return;
+        }
         this._cableRouter = new CableRouter(graphs, {
             metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
             // The wall's drawn face plus a cable's width: a drop behind a wall-hung device clears the wall.
@@ -3343,7 +3349,10 @@ export class LanFlowMap {
     // one floor chained within CABLE_CLUSTER_M of each other, unless they sit beside the device itself.
     // Ceiling-mounted ends never join one.
     _planCables(snap) {
-        if (!this._cableRouter) return;
+        if (!this._cableRouter) {
+            this._cableBundle = null;
+            return;
+        }
         this._cableBundle = new Map();
         const cables = [];
         for (const link of snap.links || []) {
