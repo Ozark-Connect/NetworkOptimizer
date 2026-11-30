@@ -98,6 +98,12 @@ function offsetPolyline(pts, a, b) {
     return out;
 }
 
+// A material and every texture it holds. A shared texture (wall looks clone one) is freed when its last clone goes.
+function _disposeMaterial(m) {
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap']) if (m[k]) m[k].dispose();
+    m.dispose();
+}
+
 class MapAOPass extends GTAOPass {
     overrideVisibility() {
         super.overrideVisibility();
@@ -983,10 +989,7 @@ export class LanFlowMap {
     }
 
     _disposeScene() {
-        const disposeMat = (m) => {
-            if (m.map) m.map.dispose();
-            m.dispose();
-        };
+        const disposeMat = _disposeMaterial;
         const disposeGroup = (g) => {
             g.traverse((obj) => {
                 if (obj.geometry) obj.geometry.dispose();
@@ -1078,7 +1081,7 @@ export class LanFlowMap {
     }
 
     _rebuildBuildings(snap) {
-        const disposeMat = (m) => { if (m.map) m.map.dispose(); m.dispose(); };
+        const disposeMat = _disposeMaterial;
         const disposeGroup = (g) => {
             g.traverse((obj) => {
                 if (obj.geometry) obj.geometry.dispose();
@@ -3255,6 +3258,12 @@ export class LanFlowMap {
     // the caller falls back to the ring.
     _buildRoomWalls(snap, scale, anyPlaced) {
         this._wallSegs = [];
+        const segMat = (w, i) => (w.materials && w.materials[i]) || w.material;
+        const guardrailOnly = (w) => {
+            const n = (w.points || []).length - 1;
+            for (let i = 0; i < n; i++) if (!String(segMat(w, i) || '').startsWith('guardrail_')) return false;
+            return n > 0;
+        };
         (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
                 const segs = [];
@@ -3263,7 +3272,8 @@ export class LanFlowMap {
                 for (const w of f.walls || []) {
                     const pts = (w.points || []).map(pt => ({ x: -pt.x * scale, z: pt.y * scale }));
                     for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i]]);
-                    if (pts.length < 3) continue;
+                    // A guardrail is never the building's outline (a deck railing round the house).
+                    if (pts.length < 3 || guardrailOnly(w)) continue;
                     let a = 0;
                     for (let i = 0; i < pts.length; i++) {
                         const p = pts[i], q = pts[(i + 1) % pts.length];
