@@ -3509,6 +3509,14 @@ export class LanFlowMap {
             this._filter.text = (e.target.value || '').toLowerCase().trim();
             this._applyFilter();
         });
+        // Esc in the box clears the filter (an empty box lets go of focus), never reaching the map's Esc,
+        // which would leave fullscreen.
+        search.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (search.value) { search.value = ''; search.dispatchEvent(new Event('input')); } else search.blur();
+        });
         const bandChips = Array.from(filterBody.querySelectorAll('.lan-flow-map-chip'));
         bandChips.forEach((chip) => {
             chip.addEventListener('click', () => {

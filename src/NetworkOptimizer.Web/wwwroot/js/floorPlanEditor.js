@@ -199,6 +199,9 @@ window.fpEditor = {
             }
 
             if (e.key !== 'Escape') return;
+            // Esc in a field (the AP list's Filter by model) belongs to that field: it clears it, and must
+            // not run on to close the editor's modes or leave fullscreen.
+            if (inField) return;
             var m = self._map;
             if (!m) return;
 
