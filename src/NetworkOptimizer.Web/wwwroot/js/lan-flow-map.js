@@ -500,10 +500,19 @@ export class LanFlowMap {
         // Persist camera on orbit change with 500ms debounce.
         // Skip saves during the fly-in animation so we don't overwrite
         // the saved position with intermediate fly-in frames.
+        // Only a view the viewer chose is saved: one they moved to (pointer, wheel, a key on the map) or asked for
+        // (Fit). A view the map took by itself never overwrites theirs (TJ: after a server restart the default
+        // overview replaced a fitted view).
+        this._camUser = false;
+        const userMoved = () => { this._camUser = true; };
+        for (const ev of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
+            this.stage.addEventListener(ev, userMoved, { capture: true, passive: true });
+        }
         let camSaveTimer = null;
         this.controls.addEventListener('change', () => {
             clearTimeout(camSaveTimer);
             camSaveTimer = setTimeout(() => {
+                if (!this._camUser) return;
                 if (this._flyInUntil && performance.now() < this._flyInUntil) return;
                 try {
                     const p = this.camera.position;
