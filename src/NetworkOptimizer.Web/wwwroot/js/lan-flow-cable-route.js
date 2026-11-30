@@ -171,6 +171,10 @@ export class CableRouter {
     // attic, they sat inside the translucent roof and looked faded through it (TJ: a wired AP's cable).
     plenumY(f) { return f.baseY + this.wallH - 0.15 * this.metre; }
 
+    // A run to a ceiling-mounted device: just above the ceiling line, so it drops into the device's top. At the
+    // plenum height it met a ceiling AP sideways, through its face (TJ).
+    overCeilingY(f) { return f.baseY + this.wallH + 0.05 * this.metre; }
+
     ceilingMounted(f, p) { return !!f && p.y >= f.baseY + this.wallH - 0.6 * this.metre; }
 
     // Where a cable leaves a device for the basement or attic: its slot on the device's nearest wall,
@@ -178,7 +182,10 @@ export class CableRouter {
     // use (a ceiling-mounted device bound for the attic). Never a jog out and then along the wall:
     // that drew two extra bends per cable. Slots fan the cables out, so each meets the device apart.
     riserFor(f, p, slot, toAttic) {
-        const w = !f || (toAttic && this.ceilingMounted(f, p)) ? null : wallAt(f, p.x, p.z);
+        // A ceiling-mounted device bound for the ceiling: straight up from its centre, never offset (an offset made
+        // the last leg level, into the device's side).
+        if (f && toAttic && this.ceilingMounted(f, p)) return { x: p.x, z: p.z };
+        const w = f ? wallAt(f, p.x, p.z) : null;
         if (!w) return { x: p.x + slot * this.step * 0.3, z: p.z };
         // The slot is a distance along the walls, round a corner onto the next wall when this one ends (TJ:
         // slots past a short wall's end stood outside the building), on the room side of the wall it lands on.
@@ -200,7 +207,7 @@ export class CableRouter {
         let ya, yb;
         if (attic) {
             const top = this.ceilingMounted(fa, a) ? fa : fb;
-            ya = yb = this.plenumY(top);
+            ya = yb = this.overCeilingY(top);
         } else if (sameBuilding) {
             // Under the lower of the two floors (between storeys, or the basement ceiling), unless nothing is
             // under it (slab on grade): then in its ceiling, under the floor above or in the attic.
@@ -475,7 +482,7 @@ export class CableRouter {
             const leg = above ? s.y : edge;
             const atSwitch = { x: s.x + t.x * (pt - ts), y: leg, z: s.z + t.z * (pt - ts) };
             if (me.up) {
-                const fb = floorAt(this.graphs, b, this.slack), ceil = this.plenumY(fb ?? f);
+                const fb = floorAt(this.graphs, b, this.slack), ceil = this.overCeilingY(fb ?? f);
                 return tidy([atSwitch, plane(pt, leg), plane(pt, ceil), { x: b.x, y: ceil, z: b.z }, { ...b }]);
             }
             const lane = edge + sgn * (order.indexOf(i) + 1) * step;
