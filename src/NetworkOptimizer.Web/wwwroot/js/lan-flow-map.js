@@ -218,6 +218,9 @@ const ICON_BODY_EMISSIVE = 0.1;
 // At closest zoom a network device body is this many times its real size (TJ, 2026-11-17).
 const ICON_BODY_REAL_FACTOR = 2;
 
+// A bundle comes out of a wall only when one is this close to its cluster (metres).
+const BUNDLE_WALL_REACH_M = 1.5;
+
 // Cable ends from one device this close together (metres, chained) share one trunk to where they sit.
 const CABLE_CLUSTER_M = 2.5;
 
@@ -2927,7 +2930,10 @@ export class LanFlowMap {
         }
         const floor = floorAt(g, at, slack);
         if (!floor) return at;
+        // Out of a wall only when one is near: a cluster in the middle of a room (a server beside its
+        // switch) splits where it sits, or its trunk ran out to a far wall and back.
         const wall = this._cableRouter.riserFor(floor, at, 0, false);
+        if (Math.hypot(wall.x - at.x, wall.z - at.z) > BUNDLE_WALL_REACH_M * this._cableRouter.planMetre) return at;
         return { x: wall.x, y: at.y, z: wall.z };
     }
 
