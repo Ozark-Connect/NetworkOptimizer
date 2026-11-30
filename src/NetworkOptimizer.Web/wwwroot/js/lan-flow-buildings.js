@@ -118,7 +118,7 @@ export function buildBuildings(snap) {
 
         const topFloor = building.floors.find(f => f.floorNumber === maxFloorNum);
         if (topFloor) {
-            _buildRoof(topFloor, building, scale, wallHScene, bGroup);
+            _buildRoof(topFloor, building, scale, wallHScene, bGroup, group.userData.walls);
         }
 
         group.add(bGroup);
@@ -1411,21 +1411,22 @@ function _wallPrism(a, b, endA, endB, y0, h) {
 
 /**
  * Dollhouse walls: a wall whose outer face looks at the camera (between it and the rooms) fades to CUT_OPACITY;
- * the walls behind stay at WALL_OPACITY. Only walls that change side are touched.
+ * the walls behind stay at WALL_OPACITY. A roof fades the same way while the camera is above its eaves, back to
+ * ROOF_OPACITY below them. Only walls and roofs that change side are touched.
  */
 export function updateWallCutaway(group, camera, dt = 0) {
     const walls = group?.userData.walls;
     if (!walls?.length) return false;
     const fading = (group.userData.fading ??= new Set());
     const c = camera.position, last = group.userData.cutCam;
-    if (!last || Math.abs(last.x - c.x) + Math.abs(last.z - c.z) >= 1e-3) {
-        group.userData.cutCam = { x: c.x, z: c.z };
+    if (!last || Math.abs(last.x - c.x) + Math.abs(last.y - c.y) + Math.abs(last.z - c.z) >= 1e-3) {
+        group.userData.cutCam = { x: c.x, y: c.y, z: c.z };
         for (const mesh of walls) {
             const w = mesh.userData.wall;
-            const front = (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
+            const front = w.roof ? c.y > w.eaveY : (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
             if (front === w.front) continue;
             w.front = front;
-            w.target = front ? CUT_OPACITY : WALL_OPACITY;
+            w.target = front ? CUT_OPACITY : (w.roof ? ROOF_OPACITY : WALL_OPACITY);
             fading.add(mesh);
         }
     }
@@ -1436,7 +1437,7 @@ export function updateWallCutaway(group, camera, dt = 0) {
         const w = mesh.userData.wall, mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const now = mats[0].opacity, next = now + Math.sign(w.target - now) * Math.min(Math.abs(w.target - now), stepBy);
         for (const m of mats) m.opacity = next;
-        w.shade.set(next);
+        w.shade?.set(next);
         if (next === w.target) fading.delete(mesh);
     }
     return true;
@@ -1444,7 +1445,7 @@ export function updateWallCutaway(group, camera, dt = 0) {
 
 // -- pitched roof -------------------------------------------------------------
 
-function _buildRoof(topFloor, building, scale, wallH, parent) {
+function _buildRoof(topFloor, building, scale, wallH, parent, walls) {
     const eaveY = topFloor.z * scale * 0.8 + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale * 0.8;
 
@@ -1470,7 +1471,12 @@ function _buildRoof(topFloor, building, scale, wallH, parent) {
         emissiveIntensity: 0.03,
     });
 
-    parent.add(new THREE.Mesh(geo, mat));
+    const mesh = new THREE.Mesh(geo, mat);
+    // Part of the cutaway (TJ): from above its eaves the roof stands between the camera and every room, so it fades
+    // to CUT_OPACITY like a wall on the camera's side, and back to ROOF_OPACITY below them.
+    mesh.userData.wall = { roof: true, eaveY, front: false, target: ROOF_OPACITY };
+    walls?.push(mesh);
+    parent.add(mesh);
 }
 
 // -- footprint ----------------------------------------------------------------
