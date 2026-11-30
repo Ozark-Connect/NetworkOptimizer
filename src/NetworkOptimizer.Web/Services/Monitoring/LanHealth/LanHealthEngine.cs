@@ -421,9 +421,7 @@ public sealed class LanHealthEngine
         try
         {
             await using var db = await _db(ct);
-            var steps = await db.FirmwareRolloutSteps.AsNoTracking()
-                .Where(s => s.WentDownAt != null && s.WentDownAt < to && (s.BackAt == null || s.BackAt >= from.AddMinutes(-10)))
-                .ToListAsync(ct);
+            var steps = await NetworkOptimizer.Storage.Repositories.ChangeControlRepository.QueryRolloutDowntimeAsync(db, from.AddMinutes(-10), to, ct);
             // Firmware Rollout's own dark set: a step on the path between a device and the console (a
             // self-hosted console behind its own switch) cuts the device off without dropping its links.
             List<Firmware.RolloutDeviceObservation>? observed = null;

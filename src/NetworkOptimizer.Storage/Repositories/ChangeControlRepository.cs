@@ -338,18 +338,24 @@ public class ChangeControlRepository : RepositoryBase, IChangeControlRepository
         }, nameof(GetAlertsActiveAsync));
 
     public Task<List<FirmwareRolloutStep>> GetRolloutDowntimeAsync(DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default) =>
-        ExecuteAsync(async () =>
-        {
-            var rows = await (from s in _context.FirmwareRolloutSteps.AsNoTracking()
-                              join p in _context.FirmwareRolloutPlans.AsNoTracking() on s.PlanId equals p.Id
-                              where s.WentDownAt != null && s.WentDownAt < toUtc && (s.BackAt == null || s.BackAt >= fromUtc)
-                              select new { Step = s, p.Status, p.CompletedAt }).ToListAsync(cancellationToken);
-            // A step left down by an aborted or failed plan never gets a BackAt: its downtime ends with
-            // the plan, or it would count as down in every hour after it.
-            foreach (var r in rows.Where(r => r.Step.BackAt == null && FirmwareRolloutStatuses.Terminal.Contains(r.Status)))
-                r.Step.BackAt = r.CompletedAt > r.Step.WentDownAt ? r.CompletedAt : r.Step.WentDownAt;
-            return rows.Select(r => r.Step).Where(s => s.BackAt == null || s.BackAt >= fromUtc).ToList();
-        }, nameof(GetRolloutDowntimeAsync));
+        ExecuteAsync(() => QueryRolloutDowntimeAsync(_context, fromUtc, toUtc, cancellationToken), nameof(GetRolloutDowntimeAsync));
+
+    /// <summary>
+    /// Firmware Rollout steps down at some point in [<paramref name="fromUtc"/>, <paramref name="toUtc"/>). A step left
+    /// down by an aborted or failed plan never gets a BackAt: its downtime ends with the plan, or it would count as down
+    /// in every hour after it.
+    /// </summary>
+    public static async Task<List<FirmwareRolloutStep>> QueryRolloutDowntimeAsync(
+        NetworkOptimizerDbContext context, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default)
+    {
+        var rows = await (from s in context.FirmwareRolloutSteps.AsNoTracking()
+                          join p in context.FirmwareRolloutPlans.AsNoTracking() on s.PlanId equals p.Id
+                          where s.WentDownAt != null && s.WentDownAt < toUtc && (s.BackAt == null || s.BackAt >= fromUtc)
+                          select new { Step = s, p.Status, p.CompletedAt }).ToListAsync(cancellationToken);
+        foreach (var r in rows.Where(r => r.Step.BackAt == null && FirmwareRolloutStatuses.Terminal.Contains(r.Status)))
+            r.Step.BackAt = r.CompletedAt > r.Step.WentDownAt ? r.CompletedAt : r.Step.WentDownAt;
+        return rows.Select(r => r.Step).Where(s => s.BackAt == null || s.BackAt >= fromUtc).ToList();
+    }
 
     public Task<List<FirmwareRolloutPlan>> GetRolloutPlansRunningAsync(DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default) =>
         ExecuteAsync(() => _context.FirmwareRolloutPlans.AsNoTracking()
