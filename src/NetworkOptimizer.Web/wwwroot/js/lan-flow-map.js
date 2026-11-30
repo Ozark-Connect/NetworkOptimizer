@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=13';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=14';
 
 const COLORS = {
     background: 0x1c2128,
@@ -2928,7 +2928,7 @@ export class LanFlowMap {
         return {
             id: link.id, from: reversed ? b : a, to: reversed ? a : b,
             fromKey: reversed ? link.toNodeId : link.fromNodeId, toKey: reversed ? link.fromNodeId : link.toNodeId,
-            cap: link.capacityBps || 0, roof, reversed,
+            cap: link.capacityBps || 0, roof, wan: true, reversed,
         };
     }
 

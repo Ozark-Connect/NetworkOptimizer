@@ -340,7 +340,8 @@ export class CableRouter {
             const roof = this.routeRoof(c, slots.a);
             if (roof) return roof;
         }
-        const soffit = this._soffit(c);
+        // A WAN cable ends at its ISP globe, hung outside and high: never fed through a soffit like an eave AP.
+        const soffit = c.wan ? null : this._soffit(c);
         if (soffit) {
             const fa = floorAt(this.graphs, c.from, this.slack);
             const key = `${fa ? fa.building : c.fromKey}>${soffit.f.building}`;
@@ -349,7 +350,7 @@ export class CableRouter {
         // The eave device can be the cable's source too (a mesh AP feeding a wired device from its
         // port): route it from the other end and turn the route round.
         const back = { ...c, from: c.to, to: c.from, fromKey: c.toKey, toKey: c.fromKey };
-        const soffitFrom = this._soffit(back);
+        const soffitFrom = c.wan ? null : this._soffit(back);
         if (soffitFrom) {
             const fb = floorAt(this.graphs, c.to, this.slack);
             const key = `${fb ? fb.building : c.toKey}>${soffitFrom.f.building}`;
