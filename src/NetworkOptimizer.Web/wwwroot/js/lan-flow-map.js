@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=8';
+import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=9';
 
 const COLORS = {
     background: 0x1c2128,
@@ -2788,13 +2788,13 @@ export class LanFlowMap {
                     }
                     if (Math.abs(a) / 2 > outlineArea) { outlineArea = Math.abs(a) / 2; outline = pts; }
                 }
-                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, segs, outline, building });
+                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, level: f.floorNumber, segs, outline, building });
             }
         });
         // Wired cables route beside these walls (lan-flow-cable-route.js). Floor heights and the
         // slack match _placeInRoom, so a cable and its devices agree on which floor they are on.
         const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
-            baseY: (f.z ?? 0) * scale * 0.8, building: f.building, segs: f.segs, outline: f.outline,
+            baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building, segs: f.segs, outline: f.outline,
         })), 0.15 * scale);
         this._cableRouter = new CableRouter(graphs, {
             metre: scale * 0.8, slack: 0.35 * scale * 0.8, inset: CABLE_INSET, laneStep: CABLE_LANE_STEP,

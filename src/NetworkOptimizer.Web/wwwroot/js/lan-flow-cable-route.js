@@ -8,7 +8,8 @@
 /**
  * Builds the routing graph for each floor once: wall corners merged within `mergeTol`, the walls
  * between them as edges.
- * @param {Array<{baseY:number, building:number, segs:Array<[{x,z},{x,z}]>, outline:Array<{x,z}>|null}>} floors
+ * level is the floor's number as the user gave it (1 the ground floor, 0 or less a basement).
+ * @param {Array<{baseY:number, level?:number, building:number, segs:Array<[{x,z},{x,z}]>, outline:Array<{x,z}>|null}>} floors
  */
 export function buildFloorGraphs(floors, mergeTol) {
     return floors.filter(f => f.segs?.length).map((f, index) => {
@@ -46,7 +47,7 @@ export function buildFloorGraphs(floors, mergeTol) {
             adj[i].push({ to: j, len, seg: s });
             adj[j].push({ to: i, len, seg: s });
         });
-        return { index, baseY: f.baseY, building: f.building, outline: f.outline, nodes, segs, adj };
+        return { index, baseY: f.baseY, level: f.level, building: f.building, outline: f.outline, nodes, segs, adj };
     });
 }
 
@@ -153,7 +154,7 @@ export class CableRouter {
             ya = yb = this.plenumY(top);
         } else if (sameBuilding) {
             // Under the lower of the two floors: between storeys, or the basement for the ground floor.
-            ya = yb = Math.min(fa.baseY, fb.baseY) - 0.3 * this.metre;
+            ya = yb = Math.min(this._underY(fa), this._underY(fb));
         } else {
             ya = yb = Math.min(a.y, b.y) - 0.5 * this.metre;
         }
@@ -221,18 +222,25 @@ export class CableRouter {
         return { x: e.x + (e.dx / len) * s, z: e.z + (e.dz / len) * s };
     }
 
-    // A building's ground floor: its lowest floor at or above grade (a floor below 0 is a basement),
-    // else its highest. Buildings on a slope sit at their own heights.
+    // A building's ground floor: its lowest floor numbered 1 or more (a floor numbered 0 or less is a
+    // basement). The server compacts a gap in the numbering (a basement -1 under floor 1 sits at height
+    // 0), so height alone cannot tell a basement from a ground floor. Without numbers: the lowest floor.
     _groundY(f) {
-        let ground = Infinity, top = -Infinity;
+        let ground = Infinity, lowest = Infinity;
         for (const g of this.graphs) {
             if (g.building !== f.building) continue;
-            if (g.baseY >= -0.05 * this.metre) ground = Math.min(ground, g.baseY);
-            top = Math.max(top, g.baseY);
+            lowest = Math.min(lowest, g.baseY);
+            if (g.level == null || g.level >= 1) ground = Math.min(ground, g.baseY);
         }
-        return Number.isFinite(ground) ? ground : top;
+        return Number.isFinite(ground) ? ground : lowest;
     }
 
+    // The height a floor's cables run at below it: under the floor, or for a basement, along its
+    // ceiling (the joists under the ground floor), never under the slab.
+    _underY(f) {
+        const ground = this._groundY(f);
+        return (f.baseY < ground ? ground : f.baseY) - 0.3 * this.metre;
+    }
     /**
      * Between buildings, chosen with TJ: down the device's wall to under its own floor (the joists over
      * a basement, or a crawl space), straight under it to the wall facing the other building (every cable bound there leaves side
@@ -244,7 +252,7 @@ export class CableRouter {
      */
     routeBetween(c, slotA, slotB, lane, { fa, fb }) {
         const a = c.from, b = c.to;
-        const sub = (f) => f.baseY - 0.3 * this.metre;
+        const sub = (f) => this._underY(f);
         const bury = (f) => this._groundY(f) - 0.6 * this.metre;
         const ra = fa ? this.riserFor(fa, a, slotA, false) : null;
         const rb = fb ? this.riserFor(fb, b, slotB, false) : null;
