@@ -506,11 +506,14 @@ export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart 
         if ((k === 0 && skipStart) || (k === n && skipEnd)) return;
         out.push(box(x - ph, x + ph, y0M, top, -ph, ph, part));
     });
-    // Top rail over the whole run, bottom rail between posts.
-    out.push(box(0, w, top - r.top.h, top, -r.top.w / 2, r.top.w / 2, part, { uvRot: true }));
+    // Top rail over the run, bottom rail between posts. At a shared joint the rail stops at the other run's post
+    // (overlapping it z-fought).
+    // The other run's post reaches half a post into this one at a corner.
+    const rx0 = skipStart ? ph : 0, rx1 = skipEnd ? w - ph : w;
+    if (rx1 > rx0) out.push(box(rx0, rx1, top - r.top.h, top, -r.top.w / 2, r.top.w / 2, part, { uvRot: true }));
     const by = y0M + 0.1;
     for (let k = 0; k < n; k++) {
-        const x0 = posts[k] + ph, x1 = posts[k + 1] - ph;
+        const x0 = k === 0 && skipStart ? ph : posts[k] + ph, x1 = k === n - 1 && skipEnd ? w - ph : posts[k + 1] - ph;
         if (x1 <= x0) continue;
         if (r.bottom) out.push(box(x0, x1, by, by + r.bottom.h, -r.bottom.w / 2, r.bottom.w / 2, part, { uvRot: true }));
         if (r.infill === 'glass') {

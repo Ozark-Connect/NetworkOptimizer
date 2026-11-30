@@ -86,6 +86,8 @@ const PAINTABLE = new Set(['drywall', 'drywall_heavy', 'wood', 'wood_paneling', 
 
 // Painted trim: casings, jambs, sills, the cap on a low wall.
 const TRIM_COLOR = 0xcfcfca;
+const METAL_COLOR = 0xa8a49c;
+const METAL_FINISH = { roughness: 0.5, metalness: 0.8, envMapIntensity: 0.6 };
 
 // The detail tier this build is for (lan-flow-map.js picks it): 'high' or 'low'. Set by buildBuildings.
 let _tier = 'high';
@@ -1319,9 +1321,17 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         return plus && minus ? { plus, minus, cover } : { ...square, cover };
     };
     const toY = ([lo, hi]) => [floorY + lo * wallH, floorY + hi * wallH];
+    // Guardrail joints that already have a post: two segments meeting share one.
+    const railPosts = new Set();
 
     for (const s of segs) {
         const { wall, i, a, b, segLenM, mat, kind } = s;
+        if (kind === 'guardrail') {
+            const skipStart = railPosts.has(key(a)), skipEnd = railPosts.has(key(b));
+            railPosts.add(key(a)); railPosts.add(key(b));
+            _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd });
+            continue;
+        }
         const dx = b.x - a.x, dz = b.z - a.z, segLen = Math.hypot(dx, dz);
         const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
         let ox = -dz / segLen, oz = dx / segLen;
@@ -1374,14 +1384,8 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         const materials = [mEnd, mEnd, mEnd, mEnd, fm(look4, colorB), fm(look5, colorA)];
         const uvc = { unit: false, s0: s.s0, scale, floorY, tile4: _lookTile(look4), tile5: _lookTile(look5), tileEnd: _lookTile(extLook) };
 
-        // A guardrail draws its band as a plain bar until it gets its own build.
         const band = opening ? [0, 1] : s.band;
-        const free = (p, q) => {
-            const len = Math.hypot(q.x - p.x, q.z - p.z), n = { x: -(q.z - p.z) / len, z: (q.x - p.x) / len };
-            return { plus: { x: p.x + n.x * halfD, z: p.z + n.z * halfD }, minus: { x: p.x - n.x * halfD, z: p.z - n.z * halfD }, cover: [] };
-        };
-        const eA = kind === 'guardrail' ? free(a, b) : faceEnds(a, b, band);
-        const eB = kind === 'guardrail' ? free(b, a) : faceEnds(b, a, band);
+        const eA = faceEnds(a, b, band), eB = faceEnds(b, a, band);
         const openA = _uncovered(band, eA.cover), openB = _uncovered(band, eB.cover);
 
         const geo = new Geo();
@@ -1436,7 +1440,9 @@ function _partMaterial(part, opts = {}) {
     const see = (base) => ({ transparent: true, opacity: base, depthWrite: true, side: THREE.FrontSide });
     switch (part) {
         case 'trim': return new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0, ...see(WALL_OPACITY) });
-        case 'metal': return new THREE.MeshStandardMaterial({ color: 0xb8b4ac, roughness: 0.35, metalness: 0.9, envMapIntensity: 1, ...see(0.9) });
+        // Brushed metal (knobs, hinges, thresholds). Rougher and dimmer in the environment than polished: at
+        // roughness 0.35 a sunlit rail caught the room light's panels and bloomed.
+        case 'metal': return new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH, ...see(0.9) });
         case 'dark': return new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.9, metalness: 0, ...see(WALL_OPACITY) });
         case 'iron': return new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 0.6, metalness: 0.6, ...see(0.9) });
         // Storefront framing: dark anodized aluminum. Bright metal along a glass wall's head bloomed in the sun.
@@ -1555,6 +1561,44 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
         const g = glassGeo.build();
         g.applyMatrix4(M);
         add(new THREE.Mesh(g, [_partMaterial('glass')]), false);
+    }
+}
+
+// A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. Opaque (only the glass
+// infill is see-through), never part of the cutaway: it is low and never hides a room. It casts its own shadow.
+function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd }) {
+    const H = STANDARD_WALL_HEIGHT_M;
+    const lay = layoutGuardrail(s.mat, s.segLenM, s.band[1] * H, WALL_THICKNESS_M, { y0M: s.band[0] * H, skipStart, skipEnd });
+    const [colorA, colorB] = _segColors(wall, s.i);
+    const color = colorA || colorB;
+    let solid;
+    if (s.mat === 'guardrail_wood') {
+        const entry = _texEntry('leaf_grain');
+        solid = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0 });
+        solid.color.copy(color ? _paintColor(color, entry.mean, 'guardrail_wood') : new THREE.Color(REALISTIC_COLORS.guardrail_wood));
+    } else {
+        solid = new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH });
+    }
+    const geo = new Geo(), glassGeo = new Geo();
+    for (const bx of lay.boxes) {
+        if (bx.part === 'glass') glassGeo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0);
+        else geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0, 0.6, !!bx.uvRot);
+    }
+    const M = _segmentFrame(s.a, s.b, floorY, scale);
+    if (!geo.empty) {
+        const g = geo.build(); g.applyMatrix4(M);
+        const mesh = new THREE.Mesh(g, solid);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        reg.solids.push(mesh);
+    }
+    if (!glassGeo.empty) {
+        const g = glassGeo.build(); g.applyMatrix4(M);
+        const mesh = new THREE.Mesh(g, _partMaterial('glass'));
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        reg.solids.push(mesh);
     }
 }
 
