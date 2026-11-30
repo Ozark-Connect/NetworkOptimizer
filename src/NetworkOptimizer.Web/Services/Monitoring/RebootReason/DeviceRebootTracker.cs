@@ -550,6 +550,14 @@ public class DeviceRebootTracker
         string? currentFirmware,
         string? model = null)
     {
+        // No SSH to ask, so the uptime reset is the only evidence there will be. These models (Flex, Ultra,
+        // LR, power devices) have no SNMP either, whose service restart is what fakes a reset elsewhere.
+        if (!UniFi.UniFiProductDatabase.HasSsh(model, null))
+        {
+            await RecordUnprobedBootAsync(mac, deviceName, deviceType, host, bootedAt);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(host))
         {
             _logger.LogDebug(
@@ -557,9 +565,6 @@ public class DeviceRebootTracker
                 deviceName ?? "unknown", mac);
             return;
         }
-
-        if (!UniFi.UniFiProductDatabase.HasSsh(model, null))
-            return;
 
         // One probe per device at a time, and a cool-off after a miss. Devices whose SSH is not
         // set up land here on every health sample, so the skip is logged at Debug once per hour
@@ -695,6 +700,25 @@ public class DeviceRebootTracker
             if (gateHeld) _probeGate.Release();
             _inFlight.TryRemove(mac, out _);
         }
+    }
+
+    /// <summary>
+    /// Records a boot on a device with no SSH as Unknown, or as Network Optimizer's own restart when one
+    /// was planned. Once per boot: a boot that already has a reason is left as it is.
+    /// </summary>
+    private async Task RecordUnprobedBootAsync(string mac, string? deviceName, DeviceType deviceType, string? host, DateTime bootedAt)
+    {
+        if (!_records.TryGetValue(mac, out var current) || !WithinTolerance(current.BootedAt, bootedAt) || current.Reason != null)
+            return;
+
+        var reason = DeviceRebootReason.Unknown(RebootReasonSource.DeviceState);
+        if (TakePlannedRestart(mac, bootedAt) is { } planned && ApplyPlannedRestart(reason, planned) is { } ours)
+            reason = ours;
+
+        await StoreAsync(mac, bootedAt, reason, deviceType, deviceName, host);
+        _logger.LogInformation(
+            "Reboot of {Device} ({Mac}) at {BootedAt:u} recorded from its uptime alone ({Category}): the model has no SSH to ask why",
+            deviceName ?? "unknown", mac, bootedAt, reason.Category);
     }
 
     private async Task StoreAsync(

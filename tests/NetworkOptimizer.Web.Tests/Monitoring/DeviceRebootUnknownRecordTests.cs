@@ -100,9 +100,9 @@ public class DeviceRebootUnknownRecordTests
     private T Field<T>(string name) =>
         (T)typeof(DeviceRebootTracker).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(_tracker)!;
 
-    private void SetRecord(DateTime bootedAt, DeviceRebootReason? reason) =>
+    private void SetRecord(DateTime bootedAt, DeviceRebootReason? reason, string firmware = Firmware) =>
         Field<ConcurrentDictionary<string, DeviceRebootTracker.DeviceBootRecord>>("_records")[Mac.Replace(":", "")] =
-            new DeviceRebootTracker.DeviceBootRecord(bootedAt, reason, Firmware);
+            new DeviceRebootTracker.DeviceBootRecord(bootedAt, reason, firmware);
 
     [Fact]
     public async Task HappyPath_AReasonFound_IsStoredAndAlerted()
@@ -263,6 +263,82 @@ public class DeviceRebootUnknownRecordTests
 
         _influx.Writes.Should().ContainSingle().Which.Category.Should().Be("CommandedReboot");
         CurrentReason()!.Detail.Should().Be("Restarted by Network Optimizer, for Admin");
+    }
+
+    /// <summary>A sample from a USW-Flex-Mini, which has no SSH; waits until <paramref name="writesExpected"/> writes land.</summary>
+    private async Task SampleFlexMiniAsync(int writesExpected, string? host = "192.0.2.16")
+    {
+        var now = DateTime.UtcNow;
+        _tracker.RecordUptimeSample(Mac, "Switch Office", DeviceType.Switch, host, Uptime(now), "2.1.6", now, model: "USMINI");
+        var until = DateTime.UtcNow.AddSeconds(2);
+        while (_influx.Writes.Count < writesExpected && DateTime.UtcNow < until)
+            await Task.Delay(10);
+        await Task.Delay(50);
+    }
+
+    [Fact]
+    public async Task ADeviceWithNoSsh_IsRecordedAsUnknownFromItsUptime_WithoutAProbe()
+    {
+        await SampleFlexMiniAsync(writesExpected: 1);
+
+        _probe.Calls.Should().Be(0);
+        var written = _influx.Writes.Should().ContainSingle().Subject;
+        written.Category.Should().Be("Unknown");
+        written.BootedAt.Should().BeCloseTo(_bootedAt, TimeSpan.FromSeconds(2));
+        written.Firmware.Should().Be("2.1.6");
+        _bus.Published.Should().BeEmpty();
+        CurrentReason()!.Category.Should().Be(RebootCategory.Unknown);
+    }
+
+    [Fact]
+    public async Task ADeviceWithNoSsh_AndNoAddress_IsStillRecorded()
+    {
+        await SampleFlexMiniAsync(writesExpected: 1, host: null);
+
+        _influx.Writes.Should().ContainSingle().Which.Category.Should().Be("Unknown");
+    }
+
+    [Fact]
+    public async Task ADeviceWithNoSsh_IsRecordedOncePerBoot()
+    {
+        await SampleFlexMiniAsync(writesExpected: 1);
+        HourPasses();
+        await SampleFlexMiniAsync(writesExpected: 2);
+
+        _influx.Writes.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ADeviceWithNoSsh_SeededFromHistory_IsNotRewritten()
+    {
+        SetRecord(_bootedAt, DeviceRebootReason.Unknown(RebootReasonSource.DeviceState), firmware: "2.1.6");
+
+        await SampleFlexMiniAsync(writesExpected: 1);
+
+        _influx.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ADeviceWithNoSsh_ThatNetworkOptimizerRestarted_IsRecordedAsIts()
+    {
+        _tracker.ExpectPlannedRestart(Mac, new PlannedRestart(RebootCategory.PowerCycle,
+            "Power cycled by Network Optimizer, for Admin", _bootedAt.AddSeconds(-10), DateTime.UtcNow.AddMinutes(5)));
+
+        await SampleFlexMiniAsync(writesExpected: 1);
+
+        _influx.Writes.Should().ContainSingle().Which.Category.Should().Be("PowerCycle");
+        CurrentReason()!.Detail.Should().Be("Power cycled by Network Optimizer, for Admin");
+    }
+
+    [Fact]
+    public async Task ADeviceWithSsh_AndNoAddress_IsStillNotRecorded()
+    {
+        var now = DateTime.UtcNow;
+        _tracker.RecordUptimeSample(Mac, "Switch Access", DeviceType.Switch, null, Uptime(now), Firmware, now);
+        await Task.Delay(100);
+
+        _probe.Calls.Should().Be(0);
+        _influx.Writes.Should().BeEmpty("a model with SSH only records a boot its own uptime confirms");
     }
 
     [Fact]
