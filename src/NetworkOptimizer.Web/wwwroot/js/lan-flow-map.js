@@ -1743,9 +1743,9 @@ export class LanFlowMap {
             return new THREE.Group();
         }
         const route = this._cableRoute(link, a, b);
-        // A routed cable draws at CABLE_GIRTH of a straight pipe's girth: inside a building it runs beside
-        // walls and other cables, and at full girth it read as a hose.
-        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius * CABLE_GIRTH, route.mid, route.drawFrom);
+        // A cable inside one building draws at CABLE_GIRTH of a straight pipe's girth: there it runs beside
+        // walls and other cables, and at full girth it read as a hose. Between buildings it keeps full girth.
+        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom);
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
@@ -2912,6 +2912,7 @@ export class LanFlowMap {
     _cableRoute(link, a, b) {
         const c = this._cableFor(link, a, b);
         if (!c || !this._cableRouter) return null;
+        const inside = !c.wan && !c.roof && !this._cableRouter._between(c);
         // A hidden hub's members (VMs on one host port): the shared trunk to where they split off, then
         // straight to the member. The trunks are the same route, so they draw as one tube.
         const split = c.bundle ? this._bundleSplits?.get(c.bundle) : null;
@@ -2921,10 +2922,10 @@ export class LanFlowMap {
             // One member draws the shared trunk; the rest draw only their branch. Stacked, the see-through
             // trunks built up nearly opaque, so every lone cable looked faded beside them.
             const drawFrom = this._bundlePrimary?.get(c.bundle) === c.id ? 0 : trunk.length - 1;
-            return { points, drawFrom, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
+            return { points, drawFrom, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
         }
         const points = this._cableRouter.routeOne(c);
-        return { points: c.reversed ? points.reverse() : points };
+        return { points: c.reversed ? points.reverse() : points, inside };
     }
 
     // Where a bundle's cables split off: out of the wall nearest the cluster's heart (TJ: like a wall
