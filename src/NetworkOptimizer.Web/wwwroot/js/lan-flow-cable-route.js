@@ -271,6 +271,8 @@ export class CableRouter {
         this.slotCount = new Map();
         this.lanes = new Map();
         this.laneCount = new Map();
+        this.roomLanes = new Map();
+        this.laneUse = new Map();
         const sorted = [...cables].sort((p, q) => q.cap - p.cap || (p.id < q.id ? -1 : 1));
         for (const c of sorted) out.set(c.id, this.routeOne(c));
         return out;
@@ -282,6 +284,8 @@ export class CableRouter {
         this.slotCount ??= new Map();
         this.lanes ??= new Map();
         this.laneCount ??= new Map();
+        this.roomLanes ??= new Map();
+        this.laneUse ??= new Map();
         let slots = this.slots.get(c.id);
         if (!slots) {
             slots = { a: this._nextSlot(c.fromKey), b: this._nextSlot(c.toKey) };
@@ -291,11 +295,14 @@ export class CableRouter {
         if (soffit) return this.routeSoffit(c, slots.a, slots.b, soffit);
         const where = this._between(c);
         if (!where) {
-            // Two devices in one room (same floor, no wall between, neither on the ceiling): a patch cable,
-            // straight across.
+            // Two devices in one room (same floor, no wall between, neither on the ceiling, no rack switch at
+            // either end): along the walls when the run is short, else under the floor like any other cable.
             const fa = floorAt(this.graphs, c.from, this.slack);
-            if (fa && fa === floorAt(this.graphs, c.to, this.slack) && !this.ceilingMounted(fa, c.from)
-                && !this.ceilingMounted(fa, c.to) && !crossesWall(fa, c.from, c.to)) return [{ ...c.from }, { ...c.to }];
+            if (!c.rack && fa && fa === floorAt(this.graphs, c.to, this.slack) && !this.ceilingMounted(fa, c.from)
+                && !this.ceilingMounted(fa, c.to) && !crossesWall(fa, c.from, c.to)) {
+                const room = this.routeRoom(c, slots.a, slots.b, fa);
+                if (room) return room;
+            }
             return this.routeStraight(c, slots.a, slots.b);
         }
         let lane = this.lanes.get(c.id);
@@ -308,6 +315,57 @@ export class CableRouter {
         return this.routeBetween(c, slots.a, slots.b, lane, where);
     }
 
+    /**
+     * One room, a short run (TJ: by distance): straight to the device's wall slot, up to the cable's
+     * lane just above the higher device, along the walls (interior ones too) round the corners to the
+     * target's wall, and down to the target. Cables sharing a wall take lanes stacked up it. Null for
+     * a run longer than ROOM_RUN_MAX metres, which goes under the floor instead.
+     */
+    routeRoom(c, slotA, slotB, f) {
+        const a = c.from, b = c.to;
+        const P = nearWalls(f, a.x, a.z, 1)[0], Q = nearWalls(f, b.x, b.z, 1)[0];
+        const run = P && Q ? wallPath(f, P, Q) : null;
+        if (!run || run.len > ROOM_RUN_MAX * this.metre) return null;
+        let lane = this.roomLanes.get(c.id);
+        if (lane === undefined) {
+            lane = this._takeLane(run.segIds);
+            this.roomLanes.set(c.id, lane);
+        }
+        const h = Math.min(Math.max(a.y, b.y) + 0.25 * this.metre + lane * this.step * 0.5,
+            f.baseY + this.wallH - 0.2 * this.metre);
+        const middle = run.pts.length > 2 ? offsetRun(run.pts, this.inset, sideOf(run.pts, a)).slice(1, -1) : [];
+        // Each cable's riser sits along the wall in its direction of travel, so it never doubles back.
+        const ra = this._roomRiser(f, P, run.pts[1] ?? Q, slotA), rb = this._roomRiser(f, Q, run.pts[run.pts.length - 2] ?? P, slotB);
+        return tidy([
+            { ...a }, { x: ra.x, y: a.y, z: ra.z }, { x: ra.x, y: h, z: ra.z },
+            ...middle.map(p => ({ x: p.x, y: h, z: p.z })),
+            { x: rb.x, y: h, z: rb.z }, { x: rb.x, y: b.y, z: rb.z }, { ...b },
+        ]);
+    }
+
+    // A cable's riser in a room: beside wall point W, on the room side, stepped along the wall toward
+    // 	oward by its slot (0, 1, -1, 2, ... become 0, 1, 2, 3, ... steps).
+    _roomRiser(f, W, toward, slot) {
+        const w = wallAt(f, W.x, W.z);
+        const n = slot > 0 ? 2 * slot - 1 : -2 * slot;
+        let dx = toward.x - W.x, dz = toward.z - W.z;
+        const len = Math.hypot(dx, dz);
+        if (len > 1e-6) { dx /= len; dz /= len; } else { dx = w.t.x; dz = w.t.z; }
+        const along = Math.min(n * this.step, Math.max(0, len - this.inset));
+        return { x: W.x + w.n.x * this.inset + dx * along, z: W.z + w.n.z * this.inset + dz * along };
+    }
+
+    // The lowest lane no cable already uses along any of these walls, now marked used.
+    _takeLane(segIds) {
+        let lane = 0;
+        while (lane < 7 && segIds.some(s => this.laneUse.get(s)?.has(lane))) lane++;
+        for (const s of segIds) {
+            if (!this.laneUse.has(s)) this.laneUse.set(s, new Set());
+            this.laneUse.get(s).add(lane);
+        }
+        return lane;
+    }
+
     // The next free slot at a device.
     _nextSlot(key) {
         if (key === undefined) return 0;
@@ -315,6 +373,103 @@ export class CableRouter {
         this.slotCount.set(key, n + 1);
         return slotAt(n);
     }
+}
+
+// A same-room cable longer than this, in metres along the walls, goes under the floor instead.
+const ROOM_RUN_MAX = 8;
+
+// The walls near (x, z), nearest first: those within half again the nearest distance (plus a
+// little), at most `max`. A device in a corner is as close to two walls; either may be the one to follow.
+function nearWalls(g, x, z, max = 3) {
+    const all = g.segs.map(([i, j], s) => {
+        const a = g.nodes[i], b = g.nodes[j];
+        const n = nearestOnSeg(a.x, a.z, b.x, b.z, x, z);
+        return { seg: s, x: n.x, z: n.z, d: n.d };
+    }).sort((p, q) => p.d - q.d);
+    if (!all.length) return [];
+    const limit = all[0].d * 1.5 + 1;
+    return all.filter(w => w.d <= limit).slice(0, max);
+}
+
+// Shortest run along the walls from wall point P to wall point Q (Dijkstra over the wall corners).
+function wallPath(g, P, Q) {
+    const n = g.nodes.length;
+    const dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), done = new Uint8Array(n);
+    const [pi, pj] = g.segs[P.seg];
+    for (const k of [pi, pj]) {
+        const d = Math.hypot(g.nodes[k].x - P.x, g.nodes[k].z - P.z);
+        if (d < dist[k]) { dist[k] = d; prev[k] = -2; }
+    }
+    for (;;) {
+        let u = -1;
+        for (let k = 0; k < n; k++) if (!done[k] && dist[k] < Infinity && (u < 0 || dist[k] < dist[u])) u = k;
+        if (u < 0) break;
+        done[u] = 1;
+        for (const e of g.adj[u]) {
+            if (dist[u] + e.len < dist[e.to]) { dist[e.to] = dist[u] + e.len; prev[e.to] = u; }
+        }
+    }
+    let best = null;
+    if (P.seg === Q.seg) best = { len: Math.hypot(P.x - Q.x, P.z - Q.z), nodes: [] };
+    for (const k of g.segs[Q.seg]) {
+        if (dist[k] === Infinity) continue;
+        const len = dist[k] + Math.hypot(g.nodes[k].x - Q.x, g.nodes[k].z - Q.z);
+        if (!best || len < best.len) {
+            const chain = [];
+            for (let c = k; c >= 0; c = prev[c]) chain.unshift(c);
+            best = { len, nodes: chain };
+        }
+    }
+    if (!best) return null;
+    const pts = [{ x: P.x, z: P.z }, ...best.nodes.map(k => ({ x: g.nodes[k].x, z: g.nodes[k].z })), { x: Q.x, z: Q.z }];
+    // The walls the run follows, for lane assignment.
+    const segIds = new Set([P.seg, Q.seg]);
+    const segOf = (i, j) => g.adj[i].find(e => e.to === j)?.seg;
+    for (let k = 1; k < best.nodes.length; k++) {
+        const s = segOf(best.nodes[k - 1], best.nodes[k]);
+        if (s !== undefined) segIds.add(s);
+    }
+    return { len: best.len, pts: dedupe2(pts), segIds: [...segIds].map(s => `${g.index}:${s}`) };
+}
+
+function dedupe2(pts) {
+    const out = [];
+    for (const p of pts) {
+        const last = out[out.length - 1];
+        if (!last || Math.hypot(p.x - last.x, p.z - last.z) > 1e-4) out.push(p);
+    }
+    return out;
+}
+
+// Offsets a run along the walls by `d` to one side, mitring the corners, so the cable sits beside
+// the wall rather than in it. side +1 is the left of the direction of travel.
+function offsetRun(pts, d, side) {
+    if (pts.length < 2) return pts.slice();
+    const normal = (a, b) => {
+        const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz) || 1;
+        return { x: -dz / len * side, z: dx / len * side };
+    };
+    return pts.map((p, k) => {
+        const n1 = k > 0 ? normal(pts[k - 1], p) : null;
+        const n2 = k < pts.length - 1 ? normal(p, pts[k + 1]) : null;
+        if (!n1 || !n2) {
+            const n = n1 || n2;
+            return { x: p.x + n.x * d, z: p.z + n.z * d };
+        }
+        let mx = n1.x + n2.x, mz = n1.z + n2.z;
+        const ml = Math.hypot(mx, mz);
+        if (ml < 1e-6) return { x: p.x + n1.x * d, z: p.z + n1.z * d }; // a U-turn
+        mx /= ml; mz /= ml;
+        const k2 = Math.max(0.35, mx * n1.x + mz * n1.z);
+        return { x: p.x + mx * d / k2, z: p.z + mz * d / k2 };
+    });
+}
+
+// Which side of the first wall the device is on: the cable runs on the device's side of the wall.
+function sideOf(pts, device) {
+    const a = pts[0], b = pts[1] ?? pts[0];
+    const cross = (b.x - a.x) * (device.z - a.z) - (b.z - a.z) * (device.x - a.x);
+    return cross >= 0 ? 1 : -1;
 }
 
 // Whether the straight run from p to q crosses any wall of a floor, in plan.

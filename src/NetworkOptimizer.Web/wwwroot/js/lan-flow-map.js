@@ -14,7 +14,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildBuildings } from './lan-flow-buildings.js?v=3';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=7';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=6';
+import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=7';
 
 const COLORS = {
     background: 0x1c2128,
@@ -1422,6 +1422,9 @@ export class LanFlowMap {
         for (const link of snap.links || []) {
             if (hubIds.has(link.toNodeId) && link.capacityBps > 0) this._hubPortCapacity.set(link.toNodeId, link.capacityBps);
         }
+        // Rack switches and gateways: their cables are structured cabling (ceiling or under the floor).
+        this._rackIds = new Set((snap.nodes || [])
+            .filter(n => (n.kind === NODE_KIND.Switch || n.kind === NODE_KIND.Gateway) && isRackModel(n.model)).map(n => n.id));
         this._planCables(snap);
         for (const link of snap.links || []) {
             const a = this._positions.get(link.fromNodeId);
@@ -2811,7 +2814,9 @@ export class LanFlowMap {
     // the gateway to the bottom of its ISP globe (see _pipeEnds), however the link is oriented.
     _cableFor(link, a, b) {
         if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
-            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey: this._linkDrawnToId(link), cap: link.capacityBps || 0, reversed: false };
+            const toKey = this._linkDrawnToId(link);
+            const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, reversed: false };
         }
         if (!this._isWiredWan(link)) return null;
         const reversed = this._wiredAccessClouds.has(link.fromNodeId);

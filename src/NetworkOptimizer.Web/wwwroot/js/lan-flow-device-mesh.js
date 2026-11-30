@@ -46,6 +46,15 @@ const COMPACT_MODEL = /^(ucg|uxg-(fiber|lite|max)|usg$|usg-3p|uck|udb|usw-(flex|
  * anything else is hand-sized (0.2). Nothing goes below hand-sized on purpose: a palm-sized
  * device drawn in true proportion is too small to find (TJ, 2026-11-17).
  */
+/**
+ * Whether a model is a rack-mount switch or gateway, by name alone (no icon needed): its cables are
+ * structured cabling, run through the ceiling or under the floor, never along the room's walls.
+ */
+export function isRackModel(model) {
+    const m = (model || '').toLowerCase().replace(/ /g, '-');
+    return /^(usw-|us-|udm-(pro|se|beast)|uxg-(pro|enterprise)|efg|ecs)/.test(m) && !COMPACT_MODEL.test(m);
+}
+
 export function estimateRealSizeM(entry, model) {
     const m = (model || '').toLowerCase().replace(/ /g, '-');
     const size = entry.bounds.getSize(new THREE.Vector3());
