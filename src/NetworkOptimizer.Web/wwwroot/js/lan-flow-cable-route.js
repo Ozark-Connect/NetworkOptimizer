@@ -133,10 +133,10 @@ export class CableRouter {
     // reached in one straight run, or straight up or down from the device when there is no wall to
     // use (a ceiling-mounted device bound for the attic). Never a jog out and then along the wall:
     // that drew two extra bends per cable. Slots fan the cables out, so each meets the device apart.
-    riserFor(f, p, slot, toAttic) {
+    riserFor(f, p, slot, toAttic, inset = this.inset) {
         const w = !f || (toAttic && this.ceilingMounted(f, p)) ? null : wallAt(f, p.x, p.z);
         if (!w) return { x: p.x + slot * this.step * 0.3, z: p.z };
-        const base = { x: w.x + w.n.x * this.inset, z: w.z + w.n.z * this.inset };
+        const base = { x: w.x + w.n.x * inset, z: w.z + w.n.z * inset };
         return { x: base.x + w.t.x * slot * this.step, z: base.z + w.t.z * slot * this.step };
     }
 
@@ -163,7 +163,10 @@ export class CableRouter {
         } else {
             ya = yb = Math.min(a.y, b.y) - 0.5 * this.metre;
         }
-        const ra = this.riserFor(fa, a, slot, attic), rb = this.riserFor(fb, b, slotB, attic);
+        // From a switch with a desk group, a cable up to the ceiling rises inside the wall: the desk lanes
+        // run against the wall face, and a riser there would cross them.
+        const inWall = attic && !!this.desk?.get(c.fromKey)?.size;
+        const ra = this.riserFor(fa, a, slot, attic, inWall ? 0 : this.inset), rb = this.riserFor(fb, b, slotB, attic);
         return tidy([
             { ...a }, { x: ra.x, y: a.y, z: ra.z },
             { x: ra.x, y: ya, z: ra.z },
@@ -376,9 +379,9 @@ export class CableRouter {
         if (!w) return [{ ...s }, { ...me.to }];
         const t = w.t, n = w.n;
         const along = (p) => (p.x - w.x) * t.x + (p.z - w.z) * t.z;
-        // The lanes sit a little in front of the wall, so a cable rising to the ceiling behind the switch
-        // (a ceiling-mounted device's) runs against the wall behind them instead of through them.
-        const depth = this.inset + this.step * 0.4;
+        // Against the wall, behind the devices: each cable meets its device from the wall side. A ceiling-
+        // bound cable from this switch rises inside the wall (routeStraight), so it never meets these lanes.
+        const depth = this.inset;
         const plane = (tv, y) => ({ x: w.x + t.x * tv + n.x * depth, y, z: w.z + t.z * tv + n.z * depth });
         const ts = along(s), hw = 0.18 * this.planMetre, hh = 0.06 * this.metre;
         const step = Math.max(0.07 * this.metre, this.step * 0.5);
