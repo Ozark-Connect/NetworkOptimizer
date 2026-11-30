@@ -508,22 +508,30 @@ export class LanFlowMap {
         for (const ev of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
             this.stage.addEventListener(ev, userMoved, { capture: true, passive: true });
         }
+        // Saved the moment the viewer lets go, again once the camera stops gliding, and when the page is left. The
+        // glide alone held the save off for a second or more after release, so a quick reload lost the move (TJ).
+        const saveCamera = () => {
+            if (!this._camUser || this._destroyed) return;
+            if (this._flyInUntil && performance.now() < this._flyInUntil) return;
+            try {
+                const p = this.camera.position;
+                const t = this.controls.target;
+                localStorage.setItem(this._storagePrefix + 'Camera', JSON.stringify({
+                    cx: p.x, cy: p.y, cz: p.z,
+                    tx: t.x, ty: t.y, tz: t.z,
+                }));
+            } catch {}
+        };
         let camSaveTimer = null;
         this.controls.addEventListener('change', () => {
             clearTimeout(camSaveTimer);
-            camSaveTimer = setTimeout(() => {
-                if (!this._camUser) return;
-                if (this._flyInUntil && performance.now() < this._flyInUntil) return;
-                try {
-                    const p = this.camera.position;
-                    const t = this.controls.target;
-                    localStorage.setItem(this._storagePrefix + 'Camera', JSON.stringify({
-                        cx: p.x, cy: p.y, cz: p.z,
-                        tx: t.x, ty: t.y, tz: t.z,
-                    }));
-                } catch {}
-            }, 500);
+            camSaveTimer = setTimeout(saveCamera, 250);
         });
+        this.controls.addEventListener('end', saveCamera);
+        this._saveCameraOnHide = () => { if (document.visibilityState === 'hidden') saveCamera(); };
+        this._saveCameraOnLeave = saveCamera;
+        document.addEventListener('visibilitychange', this._saveCameraOnHide);
+        window.addEventListener('pagehide', this._saveCameraOnLeave);
 
         // Subtle hemispheric lighting so nodes have a sense of depth without flat shading.
         const hemi = new THREE.HemisphereLight(0xb1d4ff, 0x1a2029, 0.55);
@@ -757,6 +765,10 @@ export class LanFlowMap {
 
     dispose() {
         if (this._healthUnsub) { this._healthUnsub(); this._healthUnsub = null; }
+        // Leaving the page saves the view (pagehide); unmounting does too, before the listeners go.
+        this._saveCameraOnLeave?.();
+        if (this._saveCameraOnHide) document.removeEventListener('visibilitychange', this._saveCameraOnHide);
+        if (this._saveCameraOnLeave) window.removeEventListener('pagehide', this._saveCameraOnLeave);
         this._destroyed = true;
         if (this.stage.classList.contains('lan-flow-map-fullscreen'))
             this.stage.classList.remove('lan-flow-map-fullscreen');
