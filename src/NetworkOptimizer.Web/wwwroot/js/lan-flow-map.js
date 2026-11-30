@@ -225,7 +225,7 @@ const ICON_BODY_REAL_FACTOR = 2;
 const BUNDLE_WALL_REACH_M = 1.5;
 
 // Cable ends from one device this close together (metres, chained) share one trunk to where they sit.
-const CABLE_CLUSTER_M = 2.5;
+const CABLE_CLUSTER_M = 1.5;
 
 // How far below the drawn ceiling a ceiling-mount AP's centre sits, in metres: its body hugs the ceiling.
 const CEILING_AP_DROP_M = 0.1;
@@ -2979,6 +2979,7 @@ export class LanFlowMap {
     // Cables from one device whose ends sit together (TJ: a media centre, a rack, a hypervisor's VMs)
     // share one trunk to that spot and branch off there: a hidden hub's members always, and any ends on
     // one floor chained within CABLE_CLUSTER_M of each other, unless they sit beside the device itself.
+    // Ceiling-mounted ends never join one.
     _planCables(snap) {
         if (!this._cableRouter) return;
         this._cableBundle = new Map();
@@ -2996,6 +2997,9 @@ export class LanFlowMap {
         const bySrc = new Map();
         for (const c of cables) {
             if (c.reversed || c.roof) continue;
+            // A ceiling-mounted end (an AP) takes its own cable down from the ceiling, never a wall plate.
+            const fl = floorOf.get(c);
+            if (!c.bundle && fl && this._cableRouter.ceilingMounted(fl, c.to)) continue;
             if (!bySrc.has(c.fromKey)) bySrc.set(c.fromKey, []);
             bySrc.get(c.fromKey).push(c);
         }
