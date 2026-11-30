@@ -1722,7 +1722,7 @@ export class LanFlowMap {
             return new THREE.Group();
         }
         const route = this._cableRoute(link, a, b);
-        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius, route.mid);
+        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius, route.mid, route.drawFrom);
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
@@ -1748,7 +1748,9 @@ export class LanFlowMap {
     // A cable along its route: straight runs joined by rounded bends. The tube is built in world space,
     // so its girth cannot be scaled on its axes like a straight pipe: a vertex offset along the normals
     // (userData.grow, set by _applyZoomScaling) widens or narrows it instead.
-    _makeRoutedPipe(points, link, baseRadius, mid = null) {
+    // `drawFrom`: the route point the tube starts at (a bundle member that does not draw the shared trunk);
+    // its particles still run the whole route.
+    _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0) {
         const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
         const path = new THREE.CurvePath();
         let prev = v[0];
@@ -1771,7 +1773,14 @@ export class LanFlowMap {
                 if (!along.length || along[along.length - 1].distanceTo(p) > 1e-4) along.push(p);
             }
         }
-        const geo = new THREE.TubeGeometry(new SampledCurve(along), along.length - 1, baseRadius, 12, false);
+        let drawn = along;
+        if (drawFrom > 0 && drawFrom < points.length - 1) {
+            const at = v[drawFrom];
+            let k = 0;
+            along.forEach((p, i) => { if (p.distanceTo(at) < along[k].distanceTo(at)) k = i; });
+            if (k < along.length - 1) drawn = along.slice(k);
+        }
+        const geo = new THREE.TubeGeometry(new SampledCurve(drawn), drawn.length - 1, baseRadius, 12, false);
         const grow = { value: 0 };
         // A cable's look, or a radio link's for a satellite WAN up to its dish.
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
@@ -2886,7 +2895,10 @@ export class LanFlowMap {
         if (split) {
             const trunk = this._cableRouter.routeOne(this._trunkFor(c, split));
             const points = Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
-            return { points, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
+            // One member draws the shared trunk; the rest draw only their branch. Stacked, the see-through
+            // trunks built up nearly opaque, so every lone cable looked faded beside them.
+            const drawFrom = this._bundlePrimary?.get(c.bundle) === c.id ? 0 : trunk.length - 1;
+            return { points, drawFrom, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
         }
         const points = this._cableRouter.routeOne(c);
         return { points: c.reversed ? points.reverse() : points };
@@ -3015,9 +3027,11 @@ export class LanFlowMap {
             if (!bundles.has(c.bundle)) bundles.set(c.bundle, []);
             bundles.get(c.bundle).push(c);
         }
+        this._bundlePrimary = new Map();
         for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
             this._bundleSplits.set(id, split);
+            this._bundlePrimary.set(id, members[0].id);
             planned.push(this._trunkFor(members[0], split));
         }
         this._cableRouter.planStraight(planned);
