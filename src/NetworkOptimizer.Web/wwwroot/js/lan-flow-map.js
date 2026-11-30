@@ -415,6 +415,8 @@ export class LanFlowMap {
         this.pollIntervalMs = options.pollIntervalMs ?? 1000;
         this.onError = options.onError ?? ((err) => console.error('[LanFlowMap]', err));
         this._storagePrefix = options.storagePrefix ?? 'lanFlowMap';
+        // Diagnostic, temporary: see _debugCables.
+        window.__lanMapCables = (mac) => this._debugCables(mac);
         // The embedded dashboard Live View panel opts out of the Signal Map
         // discovery hint to keep its compact chrome clean (it also hides the
         // scrubber/status). Full Monitoring page leaves it on.
@@ -3249,6 +3251,31 @@ export class LanFlowMap {
         }
         const points = this._cableRouter.routeOne(c);
         return { points: c.reversed ? points.reverse() : points, inside };
+    }
+
+    // Diagnostic, temporary (TJ: a bundle drew a run out into the room that the offline router does not reproduce):
+    // every cable touching a device, with what the map computed for it. `copy(__lanMapCables('<mac>'))` in the console.
+    _debugCables(mac) {
+        const want = (mac || '').toLowerCase(), snap = this._snapshot;
+        const node = snap?.nodes?.find((n) => (n.mac || '').toLowerCase() === want);
+        if (!node) return JSON.stringify({ error: 'no node with that MAC' });
+        const r3 = (p) => p && [p.x, p.y, p.z].map((v) => +v.toFixed(3));
+        const out = { node: node.id, kind: node.kind, scale: this._anchorScale, at: r3(this._positions.get(node.id)), cables: [] };
+        for (const link of snap.links || []) {
+            const ends = [link.fromNodeId, link.toNodeId, this._linkDrawnToId(link)];
+            if (!ends.includes(node.id)) continue;
+            const a = this._positions.get(link.fromNodeId), b = this._positions.get(this._linkDrawnToId(link));
+            const c = a && b ? this._cableFor(link, a, b) : null;
+            const route = a && b ? this._cableRoute(link, a, b) : null;
+            out.cables.push({
+                link: link.id, kind: link.kind, from: link.fromNodeId, to: this._linkDrawnToId(link), cap: link.capacityBps,
+                bundle: c?.bundle ?? null, strand: c?.strand ?? null, offset: this._bundleOffsets?.get(link.id) ?? null,
+                split: r3(c?.bundle ? this._bundleSplits?.get(c.bundle) : null), fan: this._bundleFans?.get(link.id)?.map(r3) ?? null,
+                drawFrom: route?.drawFrom ?? null, splitAt: route?.splitAt ?? null, inside: route?.inside ?? null,
+                points: route?.points?.map(r3) ?? null,
+            });
+        }
+        return JSON.stringify(out);
     }
 
     // The room-side normal of the wall nearest a point on its floor, or null off any floor.
