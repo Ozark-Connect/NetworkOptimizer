@@ -1413,6 +1413,12 @@ export class LanFlowMap {
     }
 
     _buildLinks(snap) {
+        // Each Virtual Hub's port speed, from the link into it, for its members' pipes (_makePipeMesh).
+        this._hubPortCapacity = new Map();
+        const hubIds = new Set((snap.nodes || []).filter(n => n.kind === NODE_KIND.VirtualHub).map(n => n.id));
+        for (const link of snap.links || []) {
+            if (hubIds.has(link.toNodeId) && link.capacityBps > 0) this._hubPortCapacity.set(link.toNodeId, link.capacityBps);
+        }
         this._planCables(snap);
         for (const link of snap.links || []) {
             const a = this._positions.get(link.fromNodeId);
@@ -1635,7 +1641,10 @@ export class LanFlowMap {
             return new THREE.Group();
         }
 
-        const baseRadius = this._pipeRadiusForCapacity(link.capacityBps);
+        // A Virtual Hub's member link has no speed of its own (one physical port, no per-member rate):
+        // it is that port, so it takes the hub link's speed. Left speedless it drew thinner than 100 Mbps
+        // beside a hub on 10 GbE. The 2D map draws members inside the hub, so only the hub link shows.
+        const baseRadius = this._pipeRadiusForCapacity(link.capacityBps || this._hubPortCapacity?.get(link.fromNodeId));
         if (!Number.isFinite(baseRadius)) {
             console.warn('[LanFlowMap] NaN pipe radius for link', link.id,
                 '| capacityBps:', link.capacityBps, '(type:', typeof link.capacityBps, ')');
