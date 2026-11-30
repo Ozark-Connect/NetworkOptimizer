@@ -22,6 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
+import { buildFloorGraphs, routeCable, routeMidpoint } from './lan-flow-cable-route.js?v=1';
 
 const COLORS = {
     background: 0x1c2128,
@@ -221,6 +222,13 @@ const LINK_HOVER_SWELL = 1.8;
 const LINK_SWELL_MS = 150;
 const LINK_HINT_MS = 750;
 const WAN_LABEL_THRESHOLD_BPS = 500_000;
+// Wired cables beside the walls: the first lane's gap from the wall and each further lane's step, in
+// scene units (wide enough for the thickest pipe at full zoom swell), lanes per wall, and how sharply
+// a bend is rounded.
+const CABLE_INSET = 0.5;
+const CABLE_LANE_STEP = 0.65;
+const CABLE_MAX_LANES = 8;
+const CABLE_BEND_RADIUS = 0.35;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
 const MODE_ROW = `<div class="lan-flow-map-help-row lan-flow-map-mode-row"><span>Mode</span><span class="lan-flow-map-chips">
     <span class="lan-flow-map-chip" data-control-mode="map" role="button" tabindex="0">Map</span>
@@ -1405,6 +1413,7 @@ export class LanFlowMap {
     }
 
     _buildLinks(snap) {
+        this._assignCableLanes(snap);
         for (const link of snap.links || []) {
             const a = this._positions.get(link.fromNodeId);
             const b = this._positions.get(this._linkDrawnToId(link));
@@ -1417,12 +1426,7 @@ export class LanFlowMap {
             const pipe = this._makePipeMesh(effA, effB, link);
             this.linkGroup.add(pipe);
 
-            const down = new ParticleStream({
-                from: effA, to: effB, color: COLORS.downstream, particleCount: 0, sizeScale: this._linkScale,
-            });
-            const up = new ParticleStream({
-                from: effB, to: effA, color: COLORS.upstream, particleCount: 0, sizeScale: this._linkScale,
-            });
+            const { down, up } = this._makeStreams(pipe, effA, effB);
             this.particleGroup.add(down.mesh, up.mesh);
 
             this._linkMeshes.set(link.id, { pipe, down, up, link });
@@ -1637,6 +1641,8 @@ export class LanFlowMap {
                 '| capacityBps:', link.capacityBps, '(type:', typeof link.capacityBps, ')');
             return new THREE.Group();
         }
+        const route = this._cableRoute(link, a, b);
+        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
             color: COLORS.pipeCool,
@@ -1656,6 +1662,54 @@ export class LanFlowMap {
         mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
         mesh.userData = { link, baseRadius };
         return mesh;
+    }
+
+    // A cable along its route: straight runs joined by rounded bends. The tube is built in world space,
+    // so its girth cannot be scaled on its axes like a straight pipe: a vertex offset along the normals
+    // (userData.grow, set by _applyZoomScaling) widens or narrows it instead.
+    _makeRoutedPipe(points, link, baseRadius) {
+        const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
+        const path = new THREE.CurvePath();
+        let prev = v[0];
+        for (let i = 1; i < v.length - 1; i++) {
+            const p = v[i], r = Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2, v[i + 1].distanceTo(p) / 2);
+            const p1 = p.clone().add(v[i - 1].clone().sub(p).setLength(r));
+            const p2 = p.clone().add(v[i + 1].clone().sub(p).setLength(r));
+            if (prev.distanceTo(p1) > 1e-4) path.add(new THREE.LineCurve3(prev, p1));
+            path.add(new THREE.QuadraticBezierCurve3(p1, p, p2));
+            prev = p2;
+        }
+        path.add(new THREE.LineCurve3(prev, v[v.length - 1]));
+        const segments = Math.min(900, Math.max(24, Math.ceil(path.getLength() * 4)));
+        const geo = new THREE.TubeGeometry(path, segments, baseRadius, 8, false);
+        const grow = { value: 0 };
+        const mat = new THREE.MeshStandardMaterial({
+            color: COLORS.pipeCool,
+            emissive: COLORS.pipeCool,
+            emissiveIntensity: 0.25,
+            roughness: 0.8,
+            metalness: 0.0,
+            transparent: true,
+            opacity: 0.45,
+        });
+        mat.onBeforeCompile = (shader) => {
+            shader.uniforms.uGrow = grow;
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nuniform float uGrow;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * uGrow;');
+        };
+        mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData = { link, baseRadius, routed: true, path: v, mid: routeMidpoint(points), grow, swell: 1 };
+        return mesh;
+    }
+
+    // A link's particle streams, along its cable route when it has one.
+    _makeStreams(pipe, a, b) {
+        const path = pipe?.userData?.path;
+        const down = new ParticleStream({ from: a, to: b, path, color: COLORS.downstream, particleCount: 0, sizeScale: this._linkScale });
+        const up = new ParticleStream({ from: b, to: a, path: path ? [...path].reverse() : null, color: COLORS.upstream, particleCount: 0, sizeScale: this._linkScale });
+        return { down, up };
     }
 
     _pipeRadiusForCapacity(capacityBps) {
@@ -2046,10 +2100,8 @@ export class LanFlowMap {
 
     // Rebuild a link's pipe and particle streams between two placed nodes (geometry is baked,
     // so a moved endpoint means new meshes). Keeps the link object, so rates still key off it.
-    _rebuildLinkPipe(linkId, fromId, toId) {
+    _rebuildLinkPipe(linkId, fromId, toId, fromPos = this._positions.get(fromId), toPos = this._positions.get(toId)) {
         const old = this._linkMeshes.get(linkId);
-        const fromPos = this._positions.get(fromId);
-        const toPos = this._positions.get(toId);
         if (!old || !fromPos || !toPos) return;
         // Carry the old pipe's visibility onto the rebuilt one - a fresh mesh defaults
         // to visible, which would resurrect the pipe of a filtered-out client.
@@ -2063,8 +2115,10 @@ export class LanFlowMap {
         const pipe = this._makePipeMesh(fromPos, toPos, old.link);
         pipe.visible = wasVisible;
         this.linkGroup.add(pipe);
-        const down = new ParticleStream({ from: fromPos, to: toPos, color: COLORS.downstream, particleCount: 0, sizeScale: this._linkScale });
-        const up = new ParticleStream({ from: toPos, to: fromPos, color: COLORS.upstream, particleCount: 0, sizeScale: this._linkScale });
+        const { down, up } = this._makeStreams(pipe, fromPos, toPos);
+        // The rebuilt streams start empty; carry the rates so the flow does not stall until the next tick.
+        if (old.down?._rateBps) down.setRate(old.down._rateBps);
+        if (old.up?._rateBps) up.setRate(old.up._rateBps);
         down.mesh.visible = wasVisible;
         up.mesh.visible = wasVisible;
         this.particleGroup.add(down.mesh, up.mesh);
@@ -2530,8 +2584,25 @@ export class LanFlowMap {
         // times as thick as the short pipes beside it where you were looking.
         const axis = this._pipeAxis ??= new THREE.Vector3();
         const toCam = this._pipeToCam ??= new THREE.Vector3();
+        const seg = this._pipeSeg ??= new THREE.Line3();
+        const near = this._pipeNear ??= new THREE.Vector3();
         for (const { pipe, down, up } of this._linkMeshes.values()) {
             if (!pipe) continue;
+            if (pipe.userData?.routed) {
+                // A routed cable: the nearest point of any of its runs, and its girth by vertex offset.
+                const path = pipe.userData.path;
+                let d = Infinity;
+                for (let i = 1; i < path.length; i++) {
+                    seg.set(path[i - 1], path[i]).closestPointToPoint(camPos, true, near);
+                    d = Math.min(d, near.distanceTo(camPos));
+                }
+                const z = Math.max(linkMin, Math.min(linkMax, d / LINK_ZOOM_REF_DIST));
+                pipe.userData.zoom = z;
+                pipe.userData.grow.value = pipe.userData.baseRadius * (z * pipe.userData.swell - 1);
+                down?.setZoom(z);
+                up?.setZoom(z);
+                continue;
+            }
             let dist = camPos.distanceTo(pipe.position);
             const height = pipe.geometry?.parameters?.height;
             if (pipe.isMesh && height > 0) {
@@ -2673,7 +2744,7 @@ export class LanFlowMap {
     // the caller falls back to the ring.
     _buildRoomWalls(snap, scale) {
         this._wallSegs = [];
-        for (const b of snap.buildings || []) {
+        (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
                 const segs = [];
                 // The building's outline on this floor: the wall loop enclosing the most area.
@@ -2689,9 +2760,60 @@ export class LanFlowMap {
                     }
                     if (Math.abs(a) / 2 > outlineArea) { outlineArea = Math.abs(a) / 2; outline = pts; }
                 }
-                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, segs, outline });
+                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, segs, outline, building });
             }
+        });
+        // Wired cables route beside these walls (lan-flow-cable-route.js). Floor heights and the
+        // slack match _placeInRoom, so a cable and its devices agree on which floor they are on.
+        this._cableGraphs = buildFloorGraphs(this._wallSegs.map(f => ({
+            baseY: (f.z ?? 0) * scale * 0.8, building: f.building, segs: f.segs, outline: f.outline,
+        })), 0.15 * scale);
+        this._cableSlack = 0.35 * scale * 0.8;
+        this._cableLanes = new Map();
+        this._laneUse = new Map();
+    }
+
+    // A wired link's cable route ({points, segIds}), or null for a link drawn straight (wireless,
+    // WAN, transit). Lanes come from _assignCableLanes, or are taken here for a link added later.
+    _cableRoute(link, a, b) {
+        if (link.kind !== LINK_KIND.Uplink && link.kind !== LINK_KIND.WiredClient) return null;
+        const graphs = this._cableGraphs ?? [];
+        const opts = { slack: this._cableSlack ?? 0, inset: CABLE_INSET, laneStep: CABLE_LANE_STEP };
+        let lane = this._cableLanes?.get(link.id);
+        if (lane === undefined) {
+            const probe = routeCable(a, b, graphs, { ...opts, lane: 0 });
+            lane = this._takeLane(probe.segIds);
+            this._cableLanes?.set(link.id, lane);
         }
+        return routeCable(a, b, graphs, { ...opts, lane });
+    }
+
+    // The lowest lane no cable already uses along any of these walls, now marked used.
+    _takeLane(segIds) {
+        this._laneUse ??= new Map();
+        let lane = 0;
+        while (lane < CABLE_MAX_LANES - 1 && segIds.some(s => this._laneUse.get(s)?.has(lane))) lane++;
+        for (const s of segIds) {
+            if (!this._laneUse.has(s)) this._laneUse.set(s, new Set());
+            this._laneUse.get(s).add(lane);
+        }
+        return lane;
+    }
+
+    // Lanes for every wired cable at once, the fastest links first so they lie nearest the wall.
+    _assignCableLanes(snap) {
+        this._cableLanes = new Map();
+        this._laneUse = new Map();
+        const opts = { slack: this._cableSlack ?? 0, inset: CABLE_INSET, laneStep: CABLE_LANE_STEP, lane: 0 };
+        const probes = [];
+        for (const link of snap.links || []) {
+            if (link.kind !== LINK_KIND.Uplink && link.kind !== LINK_KIND.WiredClient) continue;
+            const a = this._positions.get(link.fromNodeId), b = this._positions.get(this._linkDrawnToId(link));
+            if (!a || !b) continue;
+            probes.push({ id: link.id, cap: link.capacityBps || 0, segIds: routeCable(a, b, this._cableGraphs ?? [], opts).segIds });
+        }
+        probes.sort((p, q) => q.cap - p.cap || (p.id < q.id ? -1 : 1));
+        for (const p of probes) this._cableLanes.set(p.id, this._takeLane(p.segIds));
     }
 
     // Whether a point is inside a floor's outline and at least `margin` from its walls.
@@ -2939,8 +3061,7 @@ export class LanFlowMap {
         if (a && b) {
             pipe = this._makePipeMesh(a, b, link);
             this.linkGroup.add(pipe);
-            down = new ParticleStream({ from: a, to: b, color: COLORS.downstream, particleCount: 0, sizeScale: this._linkScale });
-            up = new ParticleStream({ from: b, to: a, color: COLORS.upstream, particleCount: 0, sizeScale: this._linkScale });
+            ({ down, up } = this._makeStreams(pipe, a, b));
             this.particleGroup.add(down.mesh, up.mesh);
             this._linkMeshes.set(link.id, { pipe, down, up, link });
             this._nodesByLink.set(link.id, [link.fromNodeId, link.toNodeId]);
@@ -4461,9 +4582,15 @@ export class LanFlowMap {
             const fromPos = this._positions.get(link.link.fromNodeId);
             const toPos = this._positions.get(this._linkDrawnToId(link.link));
             if (!fromPos || !toPos) continue;
-            midA.set(fromPos.x, fromPos.y, fromPos.z);
-            midB.set(toPos.x, toPos.y, toPos.z);
-            tmp.copy(midA).add(midB).multiplyScalar(0.5);
+            const routedMid = link.pipe.userData?.mid;
+            if (routedMid) {
+                // Halfway along a routed cable, which is not the straight line's midpoint.
+                tmp.set(routedMid.x, routedMid.y, routedMid.z);
+            } else {
+                midA.set(fromPos.x, fromPos.y, fromPos.z);
+                midB.set(toPos.x, toPos.y, toPos.z);
+                tmp.copy(midA).add(midB).multiplyScalar(0.5);
+            }
             const dist = tmp.distanceTo(camPos);
             const kind = link.link.kind;
             const isLeaf = kind === LINK_KIND.WiredClient || kind === LINK_KIND.WifiClient;
@@ -4718,6 +4845,19 @@ export class LanFlowMap {
     _swellPipe(pipe, to) {
         if (!pipe?.isMesh) return;
         cancelAnimationFrame(pipe.userData.swellRaf);
+        if (pipe.userData.routed) {
+            // A routed cable swells by its girth offset, on top of its zoom (see _applyZoomScaling).
+            const from = pipe.userData.swell, start = performance.now();
+            const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            const step = (now) => {
+                const t = reduce ? 1 : Math.min(1, (now - start) / LINK_SWELL_MS);
+                pipe.userData.swell = from + (to - from) * t;
+                pipe.userData.grow.value = pipe.userData.baseRadius * ((pipe.userData.zoom ?? 1) * pipe.userData.swell - 1);
+                if (t < 1) pipe.userData.swellRaf = requestAnimationFrame(step);
+            };
+            pipe.userData.swellRaf = requestAnimationFrame(step);
+            return;
+        }
         const from = pipe.scale.x, start = performance.now();
         const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         const step = (now) => {
@@ -5178,13 +5318,18 @@ export class LanFlowMap {
         const moving = (id) => id === nodeId
             || (this._repositionNode.kind === NODE_KIND.Gateway && this._cloudMeshes.has(id));
         const groupOf = (id) => this._nodeMeshes.get(id) || this._cloudMeshes.get(id);
-        for (const [, linkObj] of this._linkMeshes) {
+        for (const [linkId, linkObj] of [...this._linkMeshes]) {
             const fromId = linkObj.link.fromNodeId, toId = this._linkDrawnToId(linkObj.link);
             if (!moving(fromId) && !moving(toId)) continue;
             const fromGroup = groupOf(fromId), toGroup = groupOf(toId);
             if (!fromGroup || !toGroup) continue;
 
             const { a, b } = this._pipeEnds(linkObj.link, fromGroup.position, toGroup.position);
+            // A wired cable is re-routed around the walls from where the device is now.
+            if (linkObj.link.kind === LINK_KIND.Uplink || linkObj.link.kind === LINK_KIND.WiredClient) {
+                this._rebuildLinkPipe(linkId, fromId, toId, a, b);
+                continue;
+            }
             this._updatePipePosition(linkObj.pipe, a, b);
             linkObj.down.updateEndpoints(a, b);
             linkObj.up.updateEndpoints(b, a);
@@ -5344,7 +5489,7 @@ function _getDotTexture() {
 }
 
 class ParticleStream {
-    constructor({ from, to, color, particleCount = 0, sizeScale = 1 }) {
+    constructor({ from, to, path = null, color, particleCount = 0, sizeScale = 1 }) {
         const fromV = new THREE.Vector3(from.x, from.y, from.z);
         const toV = new THREE.Vector3(to.x, to.y, to.z);
         this._from = fromV;
@@ -5356,6 +5501,14 @@ class ParticleStream {
         } else {
             this._length = 0;
             this._direction.set(0, 1, 0);
+        }
+        // A routed cable: dots follow its points, by distance along it.
+        this._path = null;
+        if (path && path.length >= 2) {
+            this._path = path;
+            this._cum = [0];
+            for (let i = 1; i < path.length; i++) this._cum.push(this._cum[i - 1] + path[i - 1].distanceTo(path[i]));
+            this._length = this._cum[this._cum.length - 1];
         }
 
         const MAX = 200;
@@ -5534,6 +5687,17 @@ class ParticleStream {
                 // dot at the park location if anything ever renders it.
                 this._sizes[i] = 0;
                 sizesDirty = true;
+                continue;
+            }
+            if (this._path) {
+                const d = this._t[i] * this._length, cum = this._cum;
+                let k = 1;
+                while (k < cum.length - 1 && cum[k] < d) k++;
+                const a = this._path[k - 1], b = this._path[k];
+                const f = cum[k] > cum[k - 1] ? (d - cum[k - 1]) / (cum[k] - cum[k - 1]) : 0;
+                this._positions[i * 3 + 0] = a.x + (b.x - a.x) * f;
+                this._positions[i * 3 + 1] = a.y + (b.y - a.y) * f;
+                this._positions[i * 3 + 2] = a.z + (b.z - a.z) * f;
                 continue;
             }
             const lerpX = this._from.x + (this._to.x - this._from.x) * this._t[i];
