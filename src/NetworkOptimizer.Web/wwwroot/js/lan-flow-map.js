@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=2';
+import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=3';
 
 const COLORS = {
     background: 0x1c2128,
@@ -2796,7 +2796,7 @@ export class LanFlowMap {
     _cableRoute(link, a, b) {
         if (link.kind !== LINK_KIND.Uplink && link.kind !== LINK_KIND.WiredClient) return null;
         if (!this._cableRouter) return null;
-        return { points: this._cableRouter.routeOne({ id: link.id, from: a, to: b, fromKey: link.fromNodeId, cap: link.capacityBps || 0 }) };
+        return { points: this._cableRouter.routeOne({ id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey: this._linkDrawnToId(link), cap: link.capacityBps || 0 }) };
     }
 
     // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
@@ -2806,7 +2806,7 @@ export class LanFlowMap {
         for (const link of snap.links || []) {
             if (link.kind !== LINK_KIND.Uplink && link.kind !== LINK_KIND.WiredClient) continue;
             const a = this._positions.get(link.fromNodeId), b = this._positions.get(this._linkDrawnToId(link));
-            if (a && b) cables.push({ id: link.id, from: a, to: b, fromKey: link.fromNodeId, cap: link.capacityBps || 0 });
+            if (a && b) cables.push({ id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey: this._linkDrawnToId(link), cap: link.capacityBps || 0 });
         }
         this._cableRouter.planStraight(cables);
     }
