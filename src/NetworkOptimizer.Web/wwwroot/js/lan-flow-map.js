@@ -3126,10 +3126,11 @@ export class LanFlowMap {
             // see-through tubes do not stack up opaque as they did when every member drew the same trunk.
             // A hidden hub's members are one physical cable to the split (TJ): one pipe, drawn by one member, the
             // rest drawing only their branch.
-            const off = c.sharedCable ? null : this._bundleOffsets?.get(c.id);
+            const off = this._bundleOffsets?.get(c.id);
             const trunk = offsetPolyline(this._cableRouter.routeOne(this._trunkFor(c, split)), off?.a ?? 0, off?.b ?? 0);
             const points = Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
-            const drawFrom = c.sharedCable && this._bundlePrimary?.get(c.bundle) !== c.id ? trunk.length - 1 : 0;
+            // One member draws a shared strand; the rest draw only their branch.
+            const drawFrom = this._strandDrawer?.has(c.strand) && this._strandDrawer.get(c.strand) !== c.id ? trunk.length - 1 : 0;
             return { points, drawFrom, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
         }
         const points = this._cableRouter.routeOne(c);
@@ -3181,8 +3182,9 @@ export class LanFlowMap {
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
             const fromNet = !!this._netIds?.has(link.fromNodeId), toNet = !!this._netIds?.has(toKey);
             return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, fromNet, toNet, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle,
-                // A hidden hub's members share one physical cable (one switch port) up to where they split.
-                sharedCable: !this._cableBundle?.has(link.id) && !!link.bundle, reversed: false };
+                // The bundle strand a cable runs in: a hidden hub's members share one (one switch port, one physical
+                // cable to where they split); any other cable is its own.
+                strand: link.bundle || link.id, reversed: false };
         }
         const roof = this._isRoofWan(link);
         if (!roof && !this._isWiredWan(link)) return null;
@@ -3280,6 +3282,7 @@ export class LanFlowMap {
         }
         this._bundlePrimary = new Map();
         this._bundleOffsets = new Map();
+        this._strandDrawer = new Map();
         for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
             this._bundleSplits.set(id, split);
@@ -3287,13 +3290,24 @@ export class LanFlowMap {
             // trunk drew 100 Mbps thin with a 1 Gbps Apple TV in it).
             const fastest = members.reduce((a, m) => ((m.cap || 0) > (a.cap || 0) ? m : a), members[0]);
             this._bundlePrimary.set(id, fastest.id);
-            // The pack: the fastest cable at the heart, the rest in a ring round it, spaced by their drawn girth.
-            const rad = (m) => this._pipeRadiusForCapacity(m.cap || this._hubPortCapacity?.get(m.fromKey)) * CABLE_GIRTH;
-            const rest = members.filter((m) => m !== fastest).sort((p, q) => (q.cap || 0) - (p.cap || 0));
-            const r0 = rad(fastest), rmax = Math.max(0, ...rest.map(rad)), n = rest.length;
+            // The pack, one place per strand (a hidden hub's members are one strand: one cable): the fastest strand at
+            // the heart, the rest in a ring round it, spaced by their drawn girth. A strand of several draws once.
+            const strands = new Map();
+            for (const m of members) {
+                const key = m.strand ?? m.id;
+                if (!strands.has(key)) strands.set(key, []);
+                strands.get(key).push(m);
+            }
+            const capOf = (m) => m.cap || this._hubPortCapacity?.get(m.fromKey) || 0;
+            const reps = [...strands.values()].map((s) => s.reduce((a, m) => (capOf(m) > capOf(a) ? m : a), s[0]));
+            reps.sort((p, q) => capOf(q) - capOf(p));
+            for (const s of strands.values()) if (s.length > 1) this._strandDrawer.set(s[0].strand, reps.find((r) => s.includes(r)).id);
+            const rad = (m) => this._pipeRadiusForCapacity(capOf(m)) * CABLE_GIRTH;
+            const r0 = rad(reps[0]), rest = reps.slice(1), rmax = Math.max(0, ...rest.map(rad)), n = rest.length;
             const ring = n ? Math.max(r0 + rmax, n > 1 ? rmax / Math.sin(Math.PI / n) : 0) * 1.05 : 0;
-            this._bundleOffsets.set(fastest.id, { a: 0, b: 0 });
-            rest.forEach((m, k) => this._bundleOffsets.set(m.id, { a: Math.cos((2 * Math.PI * k) / n) * ring, b: Math.sin((2 * Math.PI * k) / n) * ring }));
+            const place = new Map([[reps[0].strand ?? reps[0].id, { a: 0, b: 0 }]]);
+            rest.forEach((m, k) => place.set(m.strand ?? m.id, { a: Math.cos((2 * Math.PI * k) / n) * ring, b: Math.sin((2 * Math.PI * k) / n) * ring }));
+            for (const m of members) this._bundleOffsets.set(m.id, place.get(m.strand ?? m.id));
             planned.push(this._trunkFor(fastest, split));
         }
         this._cableRouter.planStraight(planned);
