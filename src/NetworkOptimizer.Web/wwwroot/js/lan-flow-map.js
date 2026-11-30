@@ -227,7 +227,8 @@ const WAN_LABEL_THRESHOLD_BPS = 500_000;
 // is rounded.
 const CABLE_INSET = 0.5;
 const CABLE_LANE_STEP = 0.65;
-const CABLE_BEND_RADIUS = 0.35;
+const CABLE_BEND_RADIUS = 0.6;
+const CABLE_BEND_SAMPLES = 12;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
 const MODE_ROW = `<div class="lan-flow-map-help-row lan-flow-map-mode-row"><span>Mode</span><span class="lan-flow-map-chips">
     <span class="lan-flow-map-chip" data-control-mode="map" role="button" tabindex="0">Map</span>
@@ -1679,8 +1680,17 @@ export class LanFlowMap {
             prev = p2;
         }
         path.add(new THREE.LineCurve3(prev, v[v.length - 1]));
-        const segments = Math.min(900, Math.max(24, Math.ceil(path.getLength() * 4)));
-        const geo = new THREE.TubeGeometry(path, segments, baseRadius, 8, false);
+        // Sampled piece by piece: a straight run by its two ends, a bend by CABLE_BEND_SAMPLES points.
+        // The tube puts a ring on every sample, and the particles run through the same points, so
+        // both trace each bend smoothly. Even spacing gave a bend two or three rings: a faceted kink,
+        // and dots cutting the corner off the tube.
+        const along = [];
+        for (const piece of path.curves) {
+            for (const p of piece.getPoints(piece.isLineCurve3 ? 1 : CABLE_BEND_SAMPLES)) {
+                if (!along.length || along[along.length - 1].distanceTo(p) > 1e-4) along.push(p);
+            }
+        }
+        const geo = new THREE.TubeGeometry(new SampledCurve(along), along.length - 1, baseRadius, 12, false);
         const grow = { value: 0 };
         const mat = new THREE.MeshStandardMaterial({
             color: COLORS.pipeCool,
@@ -1699,15 +1709,6 @@ export class LanFlowMap {
         };
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
-        // Particles and the nearest-point zoom follow the tube's own curve, rounded bends included, not
-        // the corner points it was built from. Each piece is sampled on its own: evenly spaced samples
-        // landed one or none on a bend, so the dots cut straight across every corner, off the tube.
-        const along = [];
-        for (const piece of path.curves) {
-            for (const p of piece.getPoints(piece.isLineCurve3 ? 1 : 8)) {
-                if (!along.length || along[along.length - 1].distanceTo(p) > 1e-4) along.push(p);
-            }
-        }
         mesh.userData = { link, baseRadius, routed: true, path: along, mid: routeMidpoint(points), grow, swell: 1 };
         return mesh;
     }
@@ -5470,6 +5471,18 @@ function _getDotTexture() {
     _dotTexture = new THREE.CanvasTexture(canvas);
     _dotTexture.needsUpdate = true;
     return _dotTexture;
+}
+
+// A cable's sampled points as a curve whose parameter steps sample by sample, so TubeGeometry puts
+// exactly one ring on each sample. Its stock arc-length spacing would ignore where the bends are.
+class SampledCurve extends THREE.Curve {
+    constructor(points) { super(); this.points = points; }
+    getPoint(t, target = new THREE.Vector3()) {
+        const n = this.points.length - 1, f = Math.min(n, Math.max(0, t * n)), i = Math.min(n - 1, Math.floor(f));
+        return target.copy(this.points[i]).lerp(this.points[i + 1], f - i);
+    }
+    getPointAt(u, target) { return this.getPoint(u, target); }
+    getTangentAt(u, target) { return this.getTangent(u, target); }
 }
 
 class ParticleStream {
