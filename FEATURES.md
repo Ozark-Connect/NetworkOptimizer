@@ -530,6 +530,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Wi-Fi Health**, **Access Points**, **Wireless Clients**, and **Weak Signal** cards open their Overview card, Client Stats, or its weak-signal clients
 - **Client Band Distribution**, **Channel Optimization** summary, and per-AP radio cards
 - Mesh uplink details and **Re-pair Uplink**
+  - Brings back an MLO uplink link that dropped while the other link stayed up
 - **Speed Map** or **Signal Map** below the cards, switched in place
 - **Health Issues** with recommendations; **Acknowledge** hides an issue but keeps it in the score
   - Each affected AP, radio, or client links straight to it
