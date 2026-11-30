@@ -19,6 +19,18 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // Ambient occlusion that leaves out what should not darken anything: walls cut away on the camera side, label
 // sprites, halos and anything near invisible (GTAOPass alone hides only points and lines), and the groups in
 // `skip`: cables, particles, labels and ISPs, whose AO blurred into a light sheath round every pipe (TJ).
+// Diagnostic, temporary (TJ: the saved 3D view sometimes resets and the steps cannot be traced): the last 20 camera
+// events (mount, fly-in, the first touch, saves) in localStorage lanFlowMapCameraLog. Remove once the cause is found.
+function camLog(ev, data) {
+    try {
+        const k = 'lanFlowMapCameraLog', log = JSON.parse(localStorage.getItem(k) || '[]');
+        const entry = { t: new Date().toISOString(), ev, url: location.pathname + location.search, ...data };
+        // Back-to-back saves keep only the latest, so a session of orbiting does not push the mounts out.
+        if (ev === 'save' && log.at(-1)?.ev === 'save') log[log.length - 1] = entry; else log.push(entry);
+        localStorage.setItem(k, JSON.stringify(log.slice(-20)));
+    } catch { /* storage unavailable */ }
+}
+
 // A cable's path moved sideways by (a, b) across its direction, as one strand of a bundle: frames carried along the
 // path (parallel transport) so the pack keeps its shape through bends, each corner where the two offset legs meet.
 // The first point stays put, so the strands gather at the device the bundle leaves.
@@ -589,7 +601,8 @@ export class LanFlowMap {
             if (saved) {
                 this._savedCamera = saved;
             }
-        } catch {}
+            camLog('mount', { key: this._storagePrefix + 'Camera', found: !!saved, saved });
+        } catch (e) { camLog('mount-error', { error: String(e) }); }
 
         // Persist camera on orbit change with 500ms debounce.
         // Skip saves during the fly-in animation so we don't overwrite
@@ -598,7 +611,7 @@ export class LanFlowMap {
         // (Fit). A view the map took by itself never overwrites theirs (TJ: after a server restart the default
         // overview replaced a fitted view).
         this._camUser = false;
-        const userMoved = () => { this._camUser = true; };
+        const userMoved = (e) => { if (!this._camUser) camLog('user', { via: e.type }); this._camUser = true; };
         for (const ev of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
             this.stage.addEventListener(ev, userMoved, { capture: true, passive: true });
         }
@@ -611,6 +624,7 @@ export class LanFlowMap {
                 try {
                     const p = this.camera.position;
                     const t = this.controls.target;
+                    camLog('save', { key: this._storagePrefix + 'Camera', cam: [p.x, p.y, p.z, t.x, t.y, t.z].map((n) => +n.toFixed(1)) });
                     localStorage.setItem(this._storagePrefix + 'Camera', JSON.stringify({
                         cx: p.x, cy: p.y, cz: p.z,
                         tx: t.x, ty: t.y, tz: t.z,
@@ -2587,6 +2601,7 @@ export class LanFlowMap {
         // position, fly to that instead of the default overview.
         this._flyInUntil = performance.now() + 1300;
         const sc = this._savedCamera;
+        camLog('fly-in', { to: sc ? 'saved' : 'default overview' });
         if (sc) {
             this._flyInTargetCam = new THREE.Vector3(sc.cx, sc.cy, sc.cz);
             this._flyInTargetLookAt = new THREE.Vector3(sc.tx, sc.ty, sc.tz);
