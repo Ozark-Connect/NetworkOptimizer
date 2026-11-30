@@ -269,7 +269,9 @@ const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
 const CABLE_LANE_STEP = 0.65;
-const CABLE_BEND_RADIUS = 0.6;
+// One radius for every bend, tight enough for the desk lanes (about 0.33 apart): a long run with the old
+// 0.6 swept a wide curve beside the desk cables' tight ones, which read as a mistake.
+const CABLE_BEND_RADIUS = 0.15;
 const CABLE_BEND_SAMPLES = 12;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
 const MODE_ROW = `<div class="lan-flow-map-help-row lan-flow-map-mode-row"><span>Mode</span><span class="lan-flow-map-chips">
