@@ -242,5 +242,15 @@ public static class LanLinkBuilder
     /// <summary>An access port's id.</summary>
     public static string AccessId(string switchMac, int port) => $"{switchMac}|{port}-access";
 
-    internal static string Mac(string? mac) => string.IsNullOrWhiteSpace(mac) ? "" : mac.Trim().ToLowerInvariant().Replace('-', ':');
+    /// <summary>
+    /// Lowercase colon form. A bare 12-hex MAC gains its colons: the reboot records key devices bare,
+    /// and links key them with colons.
+    /// </summary>
+    internal static string Mac(string? mac)
+    {
+        if (string.IsNullOrWhiteSpace(mac)) return "";
+        var m = mac.Trim().ToLowerInvariant().Replace('-', ':');
+        if (m.Length != 12 || !m.All(char.IsAsciiHexDigit)) return m;
+        return string.Join(':', Enumerable.Range(0, 6).Select(i => m.Substring(i * 2, 2)));
+    }
 }

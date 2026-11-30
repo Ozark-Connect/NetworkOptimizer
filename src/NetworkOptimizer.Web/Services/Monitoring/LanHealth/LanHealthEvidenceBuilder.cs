@@ -337,7 +337,7 @@ public static class LanHealthEvidenceBuilder
             events.Add(new LinkEvent(from, to, LinkEventType.SpeedChange, LinkSource.PortTableState, LinkSide.Upstream, SpeedMbps: (int)smin));
 
         // Explanations: everything that touches either end, plus sleep on an access port whose client can sleep.
-        var explain = x.Explain.ToList();
+        var explain = PowerLossOfDownstreamOnly(x.Explain, link.Upstream.DeviceMac, link.Downstream.DeviceMac);
         var macs = new HashSet<string> { link.Upstream.DeviceMac, link.Downstream.DeviceMac };
         // A mesh backhaul has no port: the parent's live rates for the child stand in (in = child to parent).
         var meanIn = up.Mean("rate_in_bps") ?? down.Mean("rate_out_bps") ?? MeshMean(link, x, InfluxFieldNames.UplinkRxBps);
@@ -509,6 +509,21 @@ public static class LanHealthEvidenceBuilder
             if (aps.Count < bestSize) { best = link; bestSize = aps.Count; }
         }
         return best?.Id;
+    }
+
+    /// <summary>
+    /// The link's explain windows, with a reboot's power-loss cause kept only where it is the downstream device's
+    /// own: an upstream switch that lost power took its powered devices with it, which is an outage, not a PoE fault.
+    /// </summary>
+    internal static List<ExplainWindow> PowerLossOfDownstreamOnly(IEnumerable<ExplainWindow> explain, string upMac, string downMac)
+    {
+        const string powerLoss = nameof(Monitoring.RebootReason.RebootCategory.PowerLoss);
+        var all = explain.ToList();
+        var upBoots = all.Where(w => w.Reason == ExplainReason.DeviceRebooted && w.DeviceMac == upMac).ToList();
+        return all.Select(w => w.Reason == ExplainReason.DeviceRebooted && w.Detail == powerLoss
+                && (w.DeviceMac != downMac || upBoots.Any(u => u.Start <= w.End && u.End >= w.Start))
+            ? w with { Detail = null }
+            : w).ToList();
     }
 
     /// <summary>A mesh re-association's outage, for the timeline: the child rescans and rejoins in a few seconds.</summary>
