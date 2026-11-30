@@ -852,6 +852,20 @@ function _drawDrywallInterior(canvas, ctx) {
 // to the wall's real-world dimensions. Solid materials use realistic muted colors.
 // Materials in INTERIOR_LOOK return [exteriorMat, interiorMat] for two-sided rendering.
 
+// A wall's tiled texture, repeated to its length. Every wall of one look clones one texture, so they share one
+// uploaded image (three.js uploads per Source): a new CanvasTexture per wall uploaded its own copy of the canvas.
+function _tiledWallTex(cached, segLenM) {
+    if (!cached.tex) {
+        cached.tex = new THREE.CanvasTexture(cached.canvas);
+        cached.tex.wrapS = THREE.RepeatWrapping;
+        cached.tex.wrapT = THREE.RepeatWrapping;
+        cached.tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    const tex = cached.tex.clone();
+    tex.repeat.set(segLenM / cached.tileSizeM, WALL_HEIGHT_M / cached.tileSizeM);
+    return tex;
+}
+
 function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
     const hex = REALISTIC_COLORS[matKey] || '#94a3b8';
 
@@ -929,13 +943,8 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
     // Build the exterior (primary) material
     let exteriorMat;
     if (cached) {
-        const tex = new THREE.CanvasTexture(cached.canvas);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(segLenM / cached.tileSizeM, WALL_HEIGHT_M / cached.tileSizeM);
         exteriorMat = new THREE.MeshStandardMaterial({
-            map: tex,
+            map: _tiledWallTex(cached, segLenM),
             transparent: WALL_OPACITY < 1.0,
             opacity: WALL_OPACITY,
             depthWrite: WALL_OPACITY >= 1.0,
@@ -963,13 +972,8 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
         const intCached = _getInteriorTexCanvas(interiorKey);
         let interiorMat;
         if (intCached) {
-            const tex = new THREE.CanvasTexture(intCached.canvas);
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.RepeatWrapping;
-            tex.colorSpace = THREE.SRGBColorSpace;
-            tex.repeat.set(segLenM / intCached.tileSizeM, WALL_HEIGHT_M / intCached.tileSizeM);
             interiorMat = new THREE.MeshStandardMaterial({
-                map: tex,
+                map: _tiledWallTex(intCached, segLenM),
                 transparent: WALL_OPACITY < 1.0,
                 opacity: WALL_OPACITY,
                 depthWrite: WALL_OPACITY >= 1.0,
@@ -1272,11 +1276,38 @@ function _buildGroundShadow(buildings, scale, group) {
     group.add(plane);
 }// -- walls --------------------------------------------------------------------
 
+// 1 if the +normal side (face 4) of segment a-b is outside the floor's exterior walls, -1 if it is inside, 0 if
+// both sides are (a partition, or an outline that does not close). Ray parity, so a concave outline is right too.
+function _shellSide(a, b, shell) {
+    const len = Math.hypot(b.x - a.x, b.z - a.z), nx = -(b.z - a.z) / len, nz = (b.x - a.x) / len;
+    const outside = (s) => {
+        const px = (a.x + b.x) / 2 + nx * s * len * 1e-3, pz = (a.z + b.z) / 2 + nz * s * len * 1e-3;
+        let hits = 0;
+        for (const t of shell) {
+            const ex = t.b.x - t.a.x, ez = t.b.z - t.a.z, den = nx * s * ez - nz * s * ex;
+            if (Math.abs(den) < 1e-12) continue;
+            const wx = t.a.x - px, wz = t.a.z - pz, r = (wx * ez - wz * ex) / den, u = (wx * nz * s - wz * nx * s) / den;
+            if (r > 0 && u >= 0 && u < 1) hits++;
+        }
+        return hits % 2 === 0;
+    };
+    const plus = outside(1), minus = outside(-1);
+    return plus === minus ? 0 : (plus ? 1 : -1);
+}
+
 function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls) {
     // Outward is away from the middle of the floor's walls, for interior walls as for the shell.
     let cx = 0, cz = 0, cn = 0;
     for (const wall of floor.walls) for (const pt of wall.points || []) { const p = toScene(pt, scale); cx += p.x; cz += p.z; cn++; }
     if (cn) { cx /= cn; cz /= cn; }
+    // The floor's exterior walls, for which side of each segment faces out: a floor's walls may be drawn in either
+    // direction, so the building's one winding put the siding inside on some floors.
+    const shell = [];
+    for (const wall of floor.walls) {
+        if (!FINISHED_EXTERIOR.has(wall.material)) continue;
+        const pts = wall.points || [];
+        for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
+    }
     // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
     // vertical seam at every joint (TJ: beside doors and windows).
     const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
@@ -1358,7 +1389,7 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
             let ox = -dz / segLen, oz = dx / segLen;
             if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
             // An array, one per face: three.js applies geometry groups (which faces draw) only then.
-            let material = _createWallMaterial(segMat, segLenM, winding, adjacentMat);
+            let material = _createWallMaterial(segMat, segLenM, _shellSide(a, b, shell) || winding, adjacentMat);
             if (!Array.isArray(material)) material = Array(6).fill(material);
             // Faces: 0 the end at b, 1 the end at a (each only at a free end), 2 top, 3 bottom, 4 and 5 the sides.
             const mesh = new THREE.Mesh(_wallPrism(a, b, faceEnds(a, b), faceEnds(b, a), floorY, wallH), material);

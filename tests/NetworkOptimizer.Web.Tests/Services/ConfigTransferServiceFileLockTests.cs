@@ -73,6 +73,63 @@ public class ConfigTransferServiceFileLockTests : IDisposable
     }
 
     [Fact]
+    public void ReplaceDatabaseFile_ReplacesALiveDatabase_AndLeavesNoStagedFile()
+    {
+        var imported = CreateDb("imported.db", "Imported");
+        var target = CreateDb("live.db", "Live");
+
+        // The app holds its live DB open (pooled connections) while the restore replaces it.
+        using (var live = new SqliteConnection($"Data Source={target}"))
+        {
+            live.Open();
+            using (var read = live.CreateCommand())
+            {
+                read.CommandText = "SELECT COUNT(*) FROM Live";
+                read.ExecuteScalar();
+            }
+
+            ConfigTransferService.ReplaceDatabaseFile(imported, target);
+        }
+        SqliteConnection.ClearAllPools();
+
+        using var check = new SqliteConnection(ConfigTransferService.UnpooledConnectionString(target, readOnly: true));
+        check.Open();
+        using var cmd = check.CreateCommand();
+        cmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table'";
+        cmd.ExecuteScalar().Should().Be("Imported");
+        File.Exists(target + ".importing").Should().BeFalse();
+    }
+
+    [Fact]
+    public void ReplaceDatabaseFile_DeletesTheOldWalAndShm()
+    {
+        var imported = CreateDb("imported.db", "Imported");
+        var target = CreateDb("live.db", "Live");
+        File.WriteAllText(target + "-wal", "old wal");
+        File.WriteAllText(target + "-shm", "old shm");
+
+        ConfigTransferService.ReplaceDatabaseFile(imported, target);
+
+        File.Exists(target + "-wal").Should().BeFalse();
+        File.Exists(target + "-shm").Should().BeFalse();
+    }
+
+    [Fact]
+    public void ReplaceDatabaseFile_WhenStagingFails_LeavesTheLiveDatabaseAndItsWal()
+    {
+        var target = CreateDb("live.db", "Live");
+        File.WriteAllText(target + "-wal", "live wal");
+        var before = File.ReadAllBytes(target);
+
+        var replace = () => ConfigTransferService.ReplaceDatabaseFile(Path.Combine(_dir, "missing.db"), target);
+
+        replace.Should().Throw<FileNotFoundException>();
+        File.ReadAllText(target + "-wal").Should().Be("live wal");
+        File.ReadAllBytes(target).Should().Equal(before);
+        File.Exists(target + ".importing").Should().BeFalse();
+    }
+
+    [Fact]
     public void UnpooledConnectionString_DisablesPooling_AndHonorsReadOnly()
     {
         var rw = new SqliteConnectionStringBuilder(ConfigTransferService.UnpooledConnectionString("a.db"));

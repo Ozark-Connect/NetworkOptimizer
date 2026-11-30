@@ -395,7 +395,7 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
         Entry("application", "Application", "data-management",
             "Data Management",
             ["backup", "restore", "export", "import"],
-            ["back up", "full export", "settings only", "encrypted backup", ".nopt", "restore settings",
+            ["back up", "recovery", "disaster recovery", "full export", "settings only", "encrypted backup", ".nopt", "restore settings",
              "apply import", "clear cache", "audit history", "acknowledged issues", "dismissed issues", "speed test results",
              "reset all settings", "reset to defaults"], Reach.InstanceWide),
 

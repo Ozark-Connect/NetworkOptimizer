@@ -109,7 +109,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=17';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=20';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -306,6 +306,12 @@ const LINK_LABEL_FADE_END_DIST = 97;
 // them and WAN utilisation stays interesting from farther back.
 const WAN_LINK_LABEL_FADE_START_DIST = 78;
 const WAN_LINK_LABEL_FADE_END_DIST = 121;
+// The widest a throughput pill grows zoomed out, as a share of its link's on-screen length.
+const ROOMY_LINK_LABEL_SHARE = 0.35;
+// A rate pill's width at scale 1 before it has been on screen to measure ("↓ 123 Mbps ↑ 45.6 Mbps").
+const LINK_LABEL_EST_WIDTH_PX = 130;
+// Device labels and the WAN globe's labels stack over every rate pill; the pills below by depth.
+const ABOVE_LINK_PILLS_Z = 100000;
 
 const LINK_KIND = {
     Uplink: 0,
@@ -334,6 +340,9 @@ const CABLE_CLUSTER_M = 1.5;
 
 // A routed cable's girth as a share of a straight pipe's for the same speed.
 const CABLE_GIRTH = 0.5;
+// Draw order of a routed cable's passes among the see-through objects: after the ground (-1), its color then its depth
+// before the walls, floors and roofs (0), the depth taken back before the flow dots (1) and labels (2).
+const PIPE_ORDER = { color: -0.75, depth: -0.5, erase: 0.5 };
 // Outside a building a cable widens back to full girth over this many meters.
 const CABLE_TAPER_M = 2;
 
@@ -520,14 +529,20 @@ export class LanFlowMap {
         const rect = this.canvas.getBoundingClientRect();
         const width = Math.max(rect.width || this.canvas.clientWidth || 800, 320);
         const height = Math.max(rect.height || this.canvas.clientHeight || 480, 240);
+        // A touch device (a phone, a tablet) gets a smaller GPU budget: at full quality iOS killed the tab for memory
+        // on load (a blank page, then a reload). No ambient occlusion, a smaller shadow map, 2x MSAA in the composer
+        // only, and a lower pixel ratio.
+        const touch = !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+        this._pixelRatio = Math.min(window.devicePixelRatio || 1, touch ? 1.5 : 2);
 
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.canvas,
-            antialias: true,
+            // The composer's multisampled target antialiases the scene; the canvas only shows its output.
+            antialias: !touch,
             alpha: false,
             powerPreference: 'high-performance',
         });
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer.setPixelRatio(this._pixelRatio);
         this.renderer.setSize(width, height, false);
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         // 1.0 since the lit scene (environment light, light floors and walls); 1.15 suited the old dark one.
@@ -552,13 +567,19 @@ export class LanFlowMap {
         // conservative parameters keeps device meshes from blowing out while making
         // the particle streams genuinely glow.
         // A multisampled target: the composer's own buffers otherwise drop the renderer's antialiasing.
-        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4 }));
-        this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        // A stencil buffer for the cables' depth-only passes (_pipeDepthMesh). Only the color is resolved: no pass reads
+        // this target's depth, and resolving multisampled depth and stencil cost ~25 ms a frame at 1440p (ANGLE, D3D11).
+        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, {
+            type: THREE.HalfFloatType, samples: touch ? 2 : 4, stencilBuffer: true, resolveDepthBuffer: false, resolveStencilBuffer: false,
+        }));
+        this.composer.setPixelRatio(this._pixelRatio);
         this.composer.setSize(width, height);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
         // Ambient occlusion: soft darkening where things meet. Its radius follows the map's meters (_rebuildBuildings).
-        this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
-        this.composer.addPass(this.aoPass);
+        if (!touch) {
+            this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
+            this.composer.addPass(this.aoPass);
+        }
         this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(width, height),
             0.45,   // strength (0.85 was too intense, 0.21 was too tame, this is the middle)
@@ -689,7 +710,7 @@ export class LanFlowMap {
         const key = new THREE.DirectionalLight(0xfff4e6, 1.1);
         key.position.set(40, 60, 30);
         key.castShadow = true;
-        key.shadow.mapSize.set(2048, 2048);
+        key.shadow.mapSize.setScalar(touch ? 1024 : 2048);
         key.shadow.bias = -0.0004;
         key.shadow.normalBias = 0.02;
         this._sun = key;
@@ -1320,7 +1341,7 @@ export class LanFlowMap {
         // drawn, push it outward from the AP so leaves don't clump on the infrastructure.
         const WIFI_SPREAD = 1.4;
         const CLIENT_MAX_PARENT_DIST = 12;
-        this._buildRoomWalls(snap, scale);
+        this._buildRoomWalls(snap, scale, [...positions.values()].some((p) => p.pinned));
         const takenByParent = new Map();
         for (const [id, pos] of positions) {
             if (!pos.pinned || hiddenIds.has(id)) continue;
@@ -2099,6 +2120,40 @@ export class LanFlowMap {
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
         mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
+        // Sorted as one object, a cable mostly behind a wall drew before it whole, and the wall dimmed even its run on
+        // the near side (TJ). Every cable draws before the walls, then leaves its depth for them, so a wall dims only
+        // the part behind it; the depth is taken back before the labels, which stay in front of cables.
+        mesh.renderOrder = PIPE_ORDER.color;
+        mesh.add(this._pipeDepthMesh(geo, grow, false), this._pipeDepthMesh(geo, grow, true));
+        return mesh;
+    }
+
+    // A routed cable's depth-only twin: it writes the cable's depth (and stencil 1) before the walls draw, or with
+    // `erase`, resets the depth to far wherever that stencil is set, before the labels draw.
+    _pipeDepthMesh(geo, grow, erase) {
+        const mat = new THREE.MeshBasicMaterial({
+            colorWrite: false,
+            depthWrite: true,
+            // Transparent, so it sorts by renderOrder among the cables and walls (an opaque one draws before them all).
+            transparent: true,
+            stencilWrite: true,
+            stencilRef: 1,
+            stencilFunc: erase ? THREE.EqualStencilFunc : THREE.AlwaysStencilFunc,
+            stencilZPass: erase ? THREE.ZeroStencilOp : THREE.ReplaceStencilOp,
+            depthFunc: erase ? THREE.AlwaysDepth : THREE.LessEqualDepth,
+        });
+        mat.onBeforeCompile = (shader) => {
+            shader.uniforms.uGrow = grow;
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nuniform float uGrow;\nattribute float aGirth;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * uGrow * aGirth;');
+            if (erase) shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragDepth = 1.0;');
+        };
+        mat.customProgramCacheKey = () => (erase ? 'lan-flow-pipe-depth-erase' : 'lan-flow-pipe-depth');
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.renderOrder = erase ? PIPE_ORDER.erase : PIPE_ORDER.depth;
+        // Never a hover or click target: the cable itself is.
+        mesh.raycast = () => {};
         return mesh;
     }
 
@@ -2511,8 +2566,8 @@ export class LanFlowMap {
         // to visible, which would resurrect the pipe of a filtered-out client.
         const wasVisible = old.pipe.visible;
         this.linkGroup.remove(old.pipe);
-        old.pipe.geometry?.dispose();
-        old.pipe.material?.dispose();
+        // Traversed: a routed cable carries its depth-only twins (_pipeDepthMesh), which share its geometry.
+        old.pipe.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
         this.particleGroup.remove(old.down.mesh, old.up.mesh);
         old.down.mesh.geometry?.dispose();
         old.up.mesh.geometry?.dispose();
@@ -2618,6 +2673,7 @@ export class LanFlowMap {
             if (el.dataset.capTip && el.getAttribute('data-tooltip') !== el.dataset.capTip) el.setAttribute('data-tooltip', el.dataset.capTip);
             el.innerHTML = `<span class="down">↓ ${formatBps(down)}</span><span class="up">↑ ${formatBps(up)}</span>`;
             if (entry.healthEl) el.appendChild(entry.healthEl);
+            el._wStale = true;
             // Don't add is-visible here — _updateFloatingLabels will add it
             // after positioning, so the label never flashes at a stale position.
             el._hasData = true;
@@ -3197,7 +3253,7 @@ export class LanFlowMap {
     // floor's wall segments and take how far each one travels. That handles L-shapes and alcoves
     // without solving the planar graph, and a floor with no walls drawn simply yields nothing and
     // the caller falls back to the ring.
-    _buildRoomWalls(snap, scale) {
+    _buildRoomWalls(snap, scale, anyPlaced) {
         this._wallSegs = [];
         (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
@@ -3223,6 +3279,12 @@ export class LanFlowMap {
         const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
             baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building, segs: f.segs, outline: f.outline,
         })), 0.15 * scale);
+        // No walls and no placed device: only the auto layout, whose tiers sit far apart, so a routed cable dropped
+        // deep under the lower end. Its links draw straight instead.
+        if (!graphs.length && !anyPlaced) {
+            this._cableRouter = null;
+            return;
+        }
         this._cableRouter = new CableRouter(graphs, {
             metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
             // The wall's drawn face plus a cable's width: a drop behind a wall-hung device clears the wall.
@@ -3343,7 +3405,10 @@ export class LanFlowMap {
     // one floor chained within CABLE_CLUSTER_M of each other, unless they sit beside the device itself.
     // Ceiling-mounted ends never join one.
     _planCables(snap) {
-        if (!this._cableRouter) return;
+        if (!this._cableRouter) {
+            this._cableBundle = null;
+            return;
+        }
         this._cableBundle = new Map();
         const cables = [];
         for (const link of snap.links || []) {
@@ -5189,6 +5254,7 @@ export class LanFlowMap {
             const scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / NET_LABEL_FONT_PX) * crowdF;
             el.style.transform = `translate(-50%, -100%) scale(${scale.toFixed(3)})`;
             el.style.transformOrigin = 'center bottom';
+            el.style.zIndex = ABOVE_LINK_PILLS_Z;
             el.style.left = `${x}px`;
             el.style.top = `${y}px`;
             el.classList.add('is-visible');
@@ -5207,6 +5273,7 @@ export class LanFlowMap {
             const scale = Math.max(MIN_SCALE, Math.min(1.0, REF_DIST / Math.max(dist, 1)));
             pill.style.transform = `translate(-50%, 0%) scale(${scale.toFixed(3)})`;
             pill.style.transformOrigin = 'center top';
+            pill.style.zIndex = ABOVE_LINK_PILLS_Z;
             pill.style.left = `${x}px`;
             pill.style.top = `${y}px`;
         }
@@ -5231,6 +5298,7 @@ export class LanFlowMap {
                 const pillOffset = pill?.classList.contains('is-visible') ? (pill.offsetHeight * scale + 6) : 0;
                 lbl.style.transform = `translate(-50%, 0%) scale(${scale.toFixed(3)})`;
                 lbl.style.transformOrigin = 'center top';
+                lbl.style.zIndex = ABOVE_LINK_PILLS_Z;
                 lbl.style.left = `${x}px`;
                 lbl.style.top = `${y + pillOffset}px`;
                 lbl.classList.add('is-visible');
@@ -5259,6 +5327,11 @@ export class LanFlowMap {
 
         const midA = new THREE.Vector3();
         const midB = new THREE.Vector3();
+        const nearScale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(labelRef) / 11.2);
+        // A WAN link is often short on screen (its globe sits near the gateway, or right above a wired WAN), and a site
+        // has one or two that never crowd: its pill matches the largest and most opaque of the other pills (TJ).
+        const wanPills = [];
+        let topScale = 0, topFade = 0;
         for (const [linkId, { el }] of this._linkLabels) {
             const link = this._linkMeshes.get(linkId);
             if (!link || !el._hasData) { el.classList.remove('is-visible'); continue; }
@@ -5295,21 +5368,49 @@ export class LanFlowMap {
             if (tmp.z > 1) { el.classList.remove('is-visible'); continue; }
             const fadeStart = kind === LINK_KIND.Wan ? WAN_LINK_LABEL_FADE_START_DIST : LINK_LABEL_FADE_START_DIST;
             const fadeEnd = kind === LINK_KIND.Wan ? WAN_LINK_LABEL_FADE_END_DIST : LINK_LABEL_FADE_END_DIST;
-            const fade = 1 - Math.min(1, Math.max(0, (dist - fadeStart) / (fadeEnd - fadeStart)));
-            if (fade <= 0.01) { el.classList.remove('is-visible'); continue; }
-            el.style.opacity = fade.toFixed(3);
-            const x = (tmp.x * halfW) + halfW;
-            const y = -(tmp.y * halfH) + halfH;
+            let fade = 1 - Math.min(1, Math.max(0, (dist - fadeStart) / (fadeEnd - fadeStart)));
             // A rate pill's text matches a device label's (0.7rem, 11.2 px at scale 1), crowd shrink included: the device
             // labels at its ends shrink where crowded when zoomed out, and a pill at full size beside them read far larger (TJ).
             const ends = [link.link.fromNodeId, this._linkDrawnToId(link.link)].map((id) => this._floatingLabels.get(id)?.crowdScale ?? 1);
             const crowdF = 1 - (1 - Math.min(...ends)) * Math.min(1, Math.max(0, (dist - 25) / 35));
-            const scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / 11.2) * crowdF;
-            el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
-            el.style.left = `${x}px`;
-            el.style.top = `${y}px`;
-            el.classList.add('is-visible');
+            let scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / 11.2) * crowdF;
+            const x = (tmp.x * halfW) + halfW;
+            const y = -(tmp.y * halfH) + halfH;
+            if (kind === LINK_KIND.Wan || kind === LINK_KIND.Transit) { wanPills.push({ el, scale, fade, dist, x, y }); continue; }
+            // A link long on screen (between buildings, out to the WAN) has room for its pill zoomed out: it keeps up
+            // to its close-up size, no wider than a share of the link's on-screen length, and stays until that room
+            // runs out rather than at the fade distance. Short, crowded links shrink and fade as before.
+            midA.set(fromPos.x, fromPos.y, fromPos.z).project(this.camera);
+            midB.set(toPos.x, toPos.y, toPos.z).project(this.camera);
+            if (midA.z < 1 && midB.z < 1) {
+                const lenPx = Math.hypot((midA.x - midB.x) * halfW, (midA.y - midB.y) * halfH);
+                // A hidden pill (display: none) measures 0, so keep the last width it had on screen.
+                if ((el._wStale || !el._w) && el.classList.contains('is-visible')) { el._w = el.offsetWidth || el._w; el._wStale = false; }
+                const roomScale = ROOMY_LINK_LABEL_SHARE * lenPx / (el._w || LINK_LABEL_EST_WIDTH_PX);
+                scale = Math.max(scale, Math.min(nearScale, roomScale));
+                // Fully shown with room for 70% of its close-up size, gone below 40%.
+                fade = Math.max(fade, Math.min(1, Math.max(0, (roomScale / nearScale - 0.4) / 0.3)));
+            }
+            if (fade <= 0.01) { el.classList.remove('is-visible'); continue; }
+            topScale = Math.max(topScale, scale);
+            topFade = Math.max(topFade, fade);
+            this._placeLinkPill(el, x, y, scale, fade, dist);
         }
+        for (const p of wanPills) {
+            const fade = Math.max(p.fade, topFade);
+            if (fade <= 0.01) { p.el.classList.remove('is-visible'); continue; }
+            this._placeLinkPill(p.el, p.x, p.y, Math.max(p.scale, Math.min(nearScale, topScale)), fade, p.dist);
+        }
+    }
+
+    _placeLinkPill(el, x, y, scale, fade, dist) {
+        el.style.opacity = fade.toFixed(3);
+        el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+        // Nearer pills over farther ones, as the scene's depth has it; the DOM order put a WAN pill over the rest.
+        el.style.zIndex = String(Math.max(1, Math.round(ABOVE_LINK_PILLS_Z - 1 - dist * 10)));
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        el.classList.add('is-visible');
     }
 
     // Resolve a VirtualHub's own throughput. The hub groups several wired clients
