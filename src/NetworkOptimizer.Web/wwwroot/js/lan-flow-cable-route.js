@@ -109,13 +109,20 @@ function wallAt(g, x, z) {
 
 // The point `dist` along the walls from the wall point nearest p (negative: the other way), turning onto the
 // next wall at a corner, with that wall's normal toward p (the room side). Stops at a wall end with nowhere on.
+// `corners`: each corner turned, in walking order, with the room-side normals of the walls either side.
 function wallWalk(g, p, dist) {
+    const toward = (a, b, len) => {
+        const n = { x: -(b.z - a.z) / len, z: (b.x - a.x) / len };
+        const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+        return (p.x - mx) * n.x + (p.z - mz) * n.z < 0 ? { x: -n.x, z: -n.z } : n;
+    };
+    const corners = [];
     let seg = -1, best = Infinity, tParam = 0;
     g.segs.forEach(([i, j], k) => {
         const a = g.nodes[i], b = g.nodes[j], h = nearestOnSeg(a.x, a.z, b.x, b.z, p.x, p.z);
         if (h.d < best) { best = h.d; seg = k; tParam = h.t; }
     });
-    if (seg < 0) return { x: p.x, z: p.z, n: { x: 0, z: 0 } };
+    if (seg < 0) return { x: p.x, z: p.z, n: { x: 0, z: 0 }, corners };
     let [i, j] = g.segs[seg];
     if (dist < 0) { [i, j] = [j, i]; tParam = 1 - tParam; dist = -dist; }
     let a = g.nodes[i], b = g.nodes[j], len = Math.hypot(b.x - a.x, b.z - a.z) || 1e-9, at = tParam * len;
@@ -132,12 +139,14 @@ function wallWalk(g, p, dist) {
             if (turn > bestTurn) { bestTurn = turn; next = e.to; }
         }
         if (next === null) { at = len; break; }
+        const n1 = toward(a, b, len);
         i = j; j = next; a = b; b = g.nodes[j]; len = Math.hypot(b.x - a.x, b.z - a.z) || 1e-9; at = 0;
+        corners.push({ x: a.x, z: a.z, n1, n2: toward(a, b, len) });
     }
     const tx = (b.x - a.x) / len, tz = (b.z - a.z) / len, x = a.x + tx * at, z = a.z + tz * at;
     let n = { x: -tz, z: tx };
     if ((p.x - x) * n.x + (p.z - z) * n.z < 0) n = { x: -n.x, z: -n.z };
-    return { x, z, n };
+    return { x, z, n, corners };
 }
 
 /**
@@ -433,9 +442,21 @@ export class CableRouter {
         if (!w) return [{ ...s }, { ...me.to }];
         const t = w.t, n = w.n;
         const along = (p) => (p.x - w.x) * t.x + (p.z - w.z) * t.z;
-        // Against the wall, behind the devices: each cable meets its device from the wall side.
+        // Against the wall, behind the devices: each cable meets its device from the wall side. Lanes follow the
+        // walls: past the end of the switch's wall they turn the corner onto the next one (TJ: a device round a
+        // corner from its switch took a leg out of the building).
         const depth = this.inset;
-        const plane = (tv, y) => ({ x: w.x + t.x * tv + n.x * depth, y, z: w.z + t.z * tv + n.z * depth });
+        const plane = (tv, y) => {
+            const p = wallWalk(f, s, tv - along(s));
+            return { x: p.x + p.n.x * depth, y, z: p.z + p.n.z * depth };
+        };
+        // A corner a lane turns, inset from both walls, so the leg stays square to them.
+        const inset = (c, y) => {
+            const k = depth / Math.max(0.2, 1 + c.n1.x * c.n2.x + c.n1.z * c.n2.z);
+            return { x: c.x + (c.n1.x + c.n2.x) * k, y, z: c.z + (c.n1.z + c.n2.z) * k };
+        };
+        // The corners between a lane's point at tv and its port beside the switch, walking from tv.
+        const cornersTo = (tv, y) => wallWalk(f, s, tv - along(s)).corners.slice().reverse().map((c) => inset(c, y));
         const ts = along(s), hw = 0.18 * this.planMetre, hh = 0.06 * this.metre;
         const step = Math.max(0.07 * this.metre, this.step * 0.5);
         for (const above of [false, true]) {
@@ -455,11 +476,12 @@ export class CableRouter {
                 return tidy([atSwitch, plane(pt, edge), plane(pt, ceil), { x: b.x, y: ceil, z: b.z }, { ...b }]);
             }
             const lane = edge + sgn * (order.indexOf(i) + 1) * step;
+            const levelY = (b.y - lane) * sgn > 0 ? lane : b.y;
             const flat = (b.y - lane) * sgn > 0
-                ? [[tb, b.y], [tb, lane], [pt, lane], [pt, edge]]
-                : [[tb, b.y], [pt, b.y], [pt, edge]];
+                ? [plane(tb, b.y), plane(tb, lane), ...cornersTo(tb, lane), plane(pt, lane), plane(pt, edge)]
+                : [plane(tb, b.y), ...cornersTo(tb, levelY), plane(pt, b.y), plane(pt, edge)];
             // Ends at its port on the switch, not on at the switch's centre (that last leg drew a kink).
-            const fromDevice = [{ ...b }, ...flat.map(([tv, y]) => plane(tv, y)), atSwitch];
+            const fromDevice = [{ ...b }, ...flat, atSwitch];
             return tidy(fromDevice.reverse());
         }
         return [{ ...s }, { ...me.to }];
