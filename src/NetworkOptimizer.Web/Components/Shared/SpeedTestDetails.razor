@@ -2034,6 +2034,30 @@
     }
 
     /// <summary>
+    /// Whether the bottleneck is the client's own Wi-Fi link and both of its rates are known.
+    /// That link always shows both rates, even when they round to the same figure.
+    /// </summary>
+    private bool IsClientWifiBottleneck()
+    {
+        if (_wifi is not { RxRateKbps: > 0, TxRateKbps: > 0 } || PathAnalysis == null || !PathAnalysis.Path.HasRealBottleneck)
+            return false;
+
+        var hops = PathAnalysis.Path.Hops;
+        var index = hops.FindIndex(h => h.IsBottleneck);
+        if (index < 0)
+            return false;
+
+        var hop = hops[index];
+        if (hop.Type == HopType.WirelessClient)
+            return true;
+
+        // The flag can sit on the AP side of the client's link; a mesh hop has no client beside it.
+        var besideClient = (index > 0 && hops[index - 1].Type == HopType.WirelessClient)
+            || (index < hops.Count - 1 && hops[index + 1].Type == HopType.WirelessClient);
+        return (besideClient && (hop.IsWirelessIngress || hop.IsWirelessEgress)) || IsClientWifiLinkBottleneck();
+    }
+
+    /// <summary>
     /// Format the path max speed display, showing directional speeds if asymmetric.
     /// Returns MarkupString for colored arrows.
     /// Only shows asymmetric rates when the bottleneck is a wireless link.
@@ -2045,7 +2069,7 @@
 
         // Only use asymmetric display when the bottleneck IS the wireless link
         // If bottleneck is wired (e.g., 1 GbE backhaul), show the wired bottleneck speed
-        if (!IsLinkAsymmetric() || (!IsBottleneckAsymmetric() && !IsClientWifiLinkBottleneck()))
+        if (!IsClientWifiBottleneck() && (!IsLinkAsymmetric() || (!IsBottleneckAsymmetric() && !IsClientWifiLinkBottleneck())))
         {
             // Use the path's theoretical max (which is the actual bottleneck speed)
             return new MarkupString(FormatSpeed(PathAnalysis.Path.TheoreticalMaxMbps));
@@ -2102,10 +2126,10 @@
 
         var (rxKbps, txKbps) = GetDirectionalRates();
 
-        // If we have directional rates and they differ significantly, show both
+        // Show both rates when they differ significantly, and always for the client's own Wi-Fi link
         if (rxKbps.HasValue && txKbps.HasValue &&
             rxKbps.Value > 0 && txKbps.Value > 0 &&
-            PathAnalysisResult.IsAsymmetric(rxKbps, txKbps))
+            (PathAnalysisResult.IsAsymmetric(rxKbps, txKbps) || IsClientWifiBottleneck()))
         {
             var rxMbps = rxKbps.Value / 1000.0;
             var txMbps = txKbps.Value / 1000.0;
