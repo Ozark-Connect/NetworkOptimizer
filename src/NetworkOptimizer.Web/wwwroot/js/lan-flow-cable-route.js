@@ -438,24 +438,48 @@ export class CableRouter {
         const slots = this.slots?.get(c.id);
         if (this.deskOf?.has(c.id) || !slots || pts.length < 2) return pts;
         const out = [...pts];
-        // The cable ends at its jack: a last leg on to the device's centre drew a kink inside the body.
-        if (c.fromNet) { const j = this._jack(c.from, this._pastDesk(c.fromKey, slots.a), c.fromKey); if (j) out[0] = j; }
-        if (c.toNet) { const j = this._jack(c.to, this._pastDesk(c.toKey, slots.b), c.toKey); if (j) out[out.length - 1] = j; }
+        // The cable ends at its jack: a last leg on to the device's centre drew a kink inside the body. A
+        // device on a wall (a modem, an AP, a switch) takes its cable from behind, on the wall side (TJ: a 5G
+        // modem's cable went into the middle of its face).
+        const fromSlot = c.fromNet ? this._pastDesk(c.fromKey, slots.a) : 0, toSlot = c.toNet ? this._pastDesk(c.toKey, slots.b) : 0;
+        // An end that moves takes a straight drop or rise into it along (it would kink otherwise).
+        const move = (i, j, to) => {
+            if (!to) return;
+            const was = out[i], nb = out[j];
+            if (nb && Math.abs(nb.x - was.x) < 1e-6 && Math.abs(nb.z - was.z) < 1e-6) out[j] = { ...nb, x: to.x, z: to.z };
+            out[i] = to;
+        };
+        move(0, 1, this._jack(c.from, fromSlot, c.fromKey, !c.fromNet));
+        move(out.length - 1, out.length - 2, this._jack(c.to, toSlot, c.toKey, !c.toNet));
         return tidy(out);
     }
 
     // Where a cable jacks into a network device: along the face of its wall by the cable's slot, the
     // device's cables spread evenly across JACK_HALF_WIDTH_M either side of its middle.
-    _jack(p, slot, key) {
+    // `backOnly`: no spread (a device that is not a switch, gateway or AP), only the move to its back.
+    _jack(p, slot, key, backOnly = false) {
         const f = floorAt(this.graphs, p, this.slack);
         const w = f ? wallAt(f, p.x, p.z) : null;
         const t = w ? w.t : { x: 1, z: 0 };
+        // Against a wall, inside or (an eave device) outside a building: the cable meets the device's back,
+        // a little toward the wall from its centre.
+        let toWall = w ? { x: -w.n.x, z: -w.n.z, d: w.d } : null;
+        if (!toWall) {
+            for (const g of this.graphs) {
+                if (!g.outline) continue;
+                const e = nearestOutlinePoint(g.outline, p.x, p.z);
+                if (e.d > 1e-6 && (!toWall || e.d < toWall.d)) toWall = { x: (e.x - p.x) / e.d, z: (e.z - p.z) / e.d, d: e.d };
+            }
+        }
+        const back = toWall && toWall.d <= NET_WALL_M * this.planMetre ? Math.min(JACK_BACK_M * this.planMetre, toWall.d) : 0;
+        const bx = back ? toWall.x * back : 0, bz = back ? toWall.z * back : 0;
+        if (backOnly) return back ? { x: p.x + bx, y: p.y, z: p.z + bz } : null;
         // Scaled by the device's widest slot, so every slot keeps its own point inside the half-width.
         const hw = JACK_HALF_WIDTH_M * this.planMetre, count = Math.max(1, this.slotCount.get(key) ?? 1);
         const widest = Math.max(1, ...[count - 1, count - 2].filter((k) => k >= 0).map((k) => Math.abs(this._pastDesk(key, slotAt(k)))));
         const off = (slot / widest) * Math.min(hw, (count / 2) * this.step * 0.25);
-        if (Math.abs(off) < 1e-6) return null;
-        return { x: p.x + t.x * off, y: p.y, z: p.z + t.z * off };
+        if (Math.abs(off) < 1e-6 && !back) return null;
+        return { x: p.x + t.x * off + bx, y: p.y, z: p.z + t.z * off + bz };
     }
 
     // The route itself: its old slots and lane, or the next free ones.
@@ -704,6 +728,9 @@ function sideOf(pts, device) {
 
 // Half the width a network device's cables jack in across, in metres (a desk switch to a rack unit).
 const JACK_HALF_WIDTH_M = 0.2;
+// A device this close to a wall (metres) takes its cables at its back, JACK_BACK_M toward the wall.
+const NET_WALL_M = 1.0;
+const JACK_BACK_M = 0.06;
 
 // A switch's devices this close to it (metres) in one room form a desk group (_deskRoute).
 const PATCH_MAX_M = 3;

@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=24';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint } from './lan-flow-cable-route.js?v=26';
 
 const COLORS = {
     background: 0x1c2128,
@@ -235,6 +235,8 @@ const CABLE_CLUSTER_M = 1.5;
 
 // A routed cable's girth as a share of a straight pipe's for the same speed.
 const CABLE_GIRTH = 0.5;
+// Outside a building a cable widens back to full girth over this many metres.
+const CABLE_TAPER_M = 2;
 
 // How far below the drawn ceiling a ceiling-mount AP's centre sits, in metres: its body hugs the ceiling.
 const CEILING_AP_DROP_M = 0.1;
@@ -1788,8 +1790,7 @@ export class LanFlowMap {
     // (userData.grow, set by _applyZoomScaling) widens or narrows it instead.
     // `drawFrom`: the route point the tube starts at (a bundle member that does not draw the shared trunk);
     // its particles still run the whole route.
-    // `taper`: thin (CABLE_GIRTH) wherever the tube runs within a building's footprint, full elsewhere; the step
-    // falls where the cable crosses the outline, inside the wall.
+    // `taper`: thin (CABLE_GIRTH) within a building's footprint, widening to full over CABLE_TAPER_M outside it.
     _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0, taper = false) {
         const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
         const path = new THREE.CurvePath();
@@ -1821,22 +1822,27 @@ export class LanFlowMap {
             if (k < along.length - 1) drawn = along.slice(k);
         }
         const outlines = taper ? (this._cableRouter?.graphs || []).map((g) => g.outline).filter(Boolean) : [];
-        const within = (p) => outlines.some((o) => insideOutline(o, p.x, p.z));
+        // Thin within a building, widening smoothly to full over CABLE_TAPER_M outside it (TJ: a step at the
+        // wall was too abrupt). Runs near a building get extra rings so the widening is smooth.
+        const reach = CABLE_TAPER_M * (this._cableRouter?.planMetre ?? 1);
+        const outside = (p) => {
+            if (outlines.some((o) => insideOutline(o, p.x, p.z))) return 0;
+            return Math.min(...outlines.map((o) => nearestOutlinePoint(o, p.x, p.z).d));
+        };
+        const factor = (p) => {
+            const s = Math.min(1, outside(p) / reach), e = s * s * (3 - 2 * s);
+            return CABLE_GIRTH + (1 - CABLE_GIRTH) * e;
+        };
         if (outlines.length) {
-            // A ring on each side of every outline crossing, so the girth steps there instead of easing
-            // across a whole run.
-            const split = [drawn[0]];
+            const dense = [drawn[0]];
             for (let i = 1; i < drawn.length; i++) {
                 const p = drawn[i - 1], q = drawn[i];
-                if (within(p) !== within(q)) {
-                    let lo = 0, hi = 1;
-                    for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (within(p.clone().lerp(q, m)) === within(p)) lo = m; else hi = m; }
-                    const eps = Math.min(0.02 / (p.distanceTo(q) || 1), 0.25);
-                    split.push(p.clone().lerp(q, Math.max(0, lo - eps)), p.clone().lerp(q, Math.min(1, hi + eps)));
-                }
-                split.push(q);
+                const near = Math.min(outside(p), outside(q)) < reach;
+                const n = near ? Math.min(40, Math.ceil(p.distanceTo(q) / (reach / 6))) : 1;
+                for (let k = 1; k < n; k++) dense.push(p.clone().lerp(q, k / n));
+                dense.push(q);
             }
-            drawn = split;
+            drawn = dense;
         }
         const RADIAL = 12;
         const geo = new THREE.TubeGeometry(new SampledCurve(drawn), drawn.length - 1, baseRadius, RADIAL, false);
@@ -1845,11 +1851,12 @@ export class LanFlowMap {
         if (outlines.length) {
             const pos = geo.attributes.position;
             drawn.forEach((c, i) => {
-                if (!within(c)) return;
+                const g = factor(c);
+                if (g >= 1) return;
                 for (let j = 0; j <= RADIAL; j++) {
                     const k = i * (RADIAL + 1) + j;
-                    girth[k] = CABLE_GIRTH;
-                    pos.setXYZ(k, c.x + (pos.getX(k) - c.x) * CABLE_GIRTH, c.y + (pos.getY(k) - c.y) * CABLE_GIRTH, c.z + (pos.getZ(k) - c.z) * CABLE_GIRTH);
+                    girth[k] = g;
+                    pos.setXYZ(k, c.x + (pos.getX(k) - c.x) * g, c.y + (pos.getY(k) - c.y) * g, c.z + (pos.getZ(k) - c.z) * g);
                 }
             });
             pos.needsUpdate = true;
