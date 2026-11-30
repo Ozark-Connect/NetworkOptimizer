@@ -52,6 +52,11 @@ public class LanFlowMapSnapshot
     [System.Text.Json.Serialization.JsonIgnore]
     public Dictionary<string, LanPlacement> AnchorsByMac { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Saved WAN globe positions by <see cref="LanFlowMapService.WanGlobeKey"/>, projected like <see cref="AnchorsByMac"/>.
+    /// Server-side only: each access cloud takes its own as <see cref="LanCloud.Placement"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string, LanPlacement> GlobeAnchors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Interface name map per (device MAC, port number). Server-side only: a wired client rebuilt
     /// for a historic instant has no snapshot link, so this is how it finds its port's rate series,
@@ -360,6 +365,10 @@ public class LanCloud
     /// <summary>Discovery pending state - the access cloud frame is real but
     /// upstream Hops haven't been resolved yet (tracer wizard not run / in progress).</summary>
     public bool IsDiscoveryPending { get; set; }
+
+    /// <summary>Access cloud only: where the user placed this globe (Reposition), or null for the automatic
+    /// placement. Keyed by WAN and ISP, so a new ISP on the WAN starts from the automatic spot again.</summary>
+    public LanPlacement? Placement { get; set; }
 
     /// <summary>ISP expected download speed in Mbps (from UniFi WAN provider capabilities).</summary>
     public int? IspDownloadMbps { get; set; }

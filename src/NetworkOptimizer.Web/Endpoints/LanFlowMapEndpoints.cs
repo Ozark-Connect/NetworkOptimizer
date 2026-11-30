@@ -9,6 +9,7 @@ namespace NetworkOptimizer.Web.Endpoints;
 public static class LanFlowMapEndpoints
 {
     private record DevicePlacementRequest(string Mac, double Latitude, double Longitude, int? Floor, double? HeightM);
+    private record WanGlobePlacementRequest(string Wan, int? Asn, double Latitude, double Longitude, int? Floor, double? HeightM);
     private record ControlModeBody(string? Mode);
 
     public static void Map(WebApplication app)
@@ -144,6 +145,29 @@ public static class LanFlowMapEndpoints
                 if (string.IsNullOrWhiteSpace(mac))
                     return Results.BadRequest("mac is required");
                 var removed = await apMap.DeleteApLocationAsync(mac);
+                svc.InvalidateCache();
+                return removed ? Results.NoContent() : Results.NotFound();
+            });
+
+        // A WAN globe's position, under its WAN and ISP (LanFlowMapService.WanGlobeKey). Same gate as a device's.
+        read.MapPost("/api/monitoring/lan-flow-map/wan-globe-placement",
+            async (WanGlobePlacementRequest req, IApMapAdminService apMap, LanFlowMapService svc) =>
+            {
+                if (string.IsNullOrWhiteSpace(req.Wan))
+                    return Results.BadRequest("wan is required");
+                await apMap.SaveApLocationAsync(LanFlowMapService.WanGlobeKey(req.Wan, req.Asn), req.Latitude, req.Longitude, req.Floor, req.HeightM);
+                svc.InvalidateCache();
+                return Results.Ok();
+            });
+
+        // Reset Position on a globe: forgets its ISP's spot and any saved before the ASN was known.
+        read.MapDelete("/api/monitoring/lan-flow-map/wan-globe-placement",
+            async (string wan, int? asn, IApMapAdminService apMap, LanFlowMapService svc) =>
+            {
+                if (string.IsNullOrWhiteSpace(wan))
+                    return Results.BadRequest("wan is required");
+                var removed = await apMap.DeleteApLocationAsync(LanFlowMapService.WanGlobeKey(wan, asn));
+                if (asn.HasValue) removed |= await apMap.DeleteApLocationAsync(LanFlowMapService.WanGlobeKey(wan, null));
                 svc.InvalidateCache();
                 return removed ? Results.NoContent() : Results.NotFound();
             });
