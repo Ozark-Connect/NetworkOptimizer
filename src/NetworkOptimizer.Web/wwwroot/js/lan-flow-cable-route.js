@@ -107,6 +107,39 @@ function wallAt(g, x, z) {
     return { x: best.x, z: best.z, d: best.d, t, n };
 }
 
+// The point `dist` along the walls from the wall point nearest p (negative: the other way), turning onto the
+// next wall at a corner, with that wall's normal toward p (the room side). Stops at a wall end with nowhere on.
+function wallWalk(g, p, dist) {
+    let seg = -1, best = Infinity, tParam = 0;
+    g.segs.forEach(([i, j], k) => {
+        const a = g.nodes[i], b = g.nodes[j], h = nearestOnSeg(a.x, a.z, b.x, b.z, p.x, p.z);
+        if (h.d < best) { best = h.d; seg = k; tParam = h.t; }
+    });
+    if (seg < 0) return { x: p.x, z: p.z, n: { x: 0, z: 0 } };
+    let [i, j] = g.segs[seg];
+    if (dist < 0) { [i, j] = [j, i]; tParam = 1 - tParam; dist = -dist; }
+    let a = g.nodes[i], b = g.nodes[j], len = Math.hypot(b.x - a.x, b.z - a.z) || 1e-9, at = tParam * len;
+    for (let hops = 0; hops < 8; hops++) {
+        if (at + dist <= len) { at += dist; break; }
+        dist -= len - at;
+        // On at the far corner: the wall there that turns least, never back along this one.
+        const dir = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
+        let next = null, bestTurn = -Infinity;
+        for (const e of g.adj[j]) {
+            if (e.to === i) continue;
+            const c = g.nodes[e.to], cl = Math.hypot(c.x - b.x, c.z - b.z) || 1e-9;
+            const turn = (dir.x * (c.x - b.x) + dir.z * (c.z - b.z)) / cl;
+            if (turn > bestTurn) { bestTurn = turn; next = e.to; }
+        }
+        if (next === null) { at = len; break; }
+        i = j; j = next; a = b; b = g.nodes[j]; len = Math.hypot(b.x - a.x, b.z - a.z) || 1e-9; at = 0;
+    }
+    const tx = (b.x - a.x) / len, tz = (b.z - a.z) / len, x = a.x + tx * at, z = a.z + tz * at;
+    let n = { x: -tz, z: tx };
+    if ((p.x - x) * n.x + (p.z - z) * n.z < 0) n = { x: -n.x, z: -n.z };
+    return { x, z, n };
+}
+
 /**
  * Plans every wired cable at once, so the cables leaving one device get side-by-side slots.
  * Distances are in scene units. `metre` converts metres to scene units.
@@ -136,8 +169,10 @@ export class CableRouter {
     riserFor(f, p, slot, toAttic) {
         const w = !f || (toAttic && this.ceilingMounted(f, p)) ? null : wallAt(f, p.x, p.z);
         if (!w) return { x: p.x + slot * this.step * 0.3, z: p.z };
-        const base = { x: w.x + w.n.x * this.inset, z: w.z + w.n.z * this.inset };
-        return { x: base.x + w.t.x * slot * this.step, z: base.z + w.t.z * slot * this.step };
+        // The slot is a distance along the walls, round a corner onto the next wall when this one ends (TJ:
+        // slots past a short wall's end stood outside the building), on the room side of the wall it lands on.
+        const s = wallWalk(f, p, slot * this.step);
+        return { x: s.x + s.n.x * this.inset, z: s.z + s.n.z * this.inset };
     }
 
     /**
