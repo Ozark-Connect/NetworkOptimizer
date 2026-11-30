@@ -1019,6 +1019,7 @@ builder.Services.AddMutatingService<IWiFiScanService>(sp => sp.GetRequiredServic
 // Mesh backhaul re-scan (Optimize Mesh button); scoped - forwards to the current
 // site's UniFiSshService.
 builder.Services.AddMutatingService<IMeshOptimizationService, MeshOptimizationService>();
+builder.Services.AddScoped<MeshRepairSession>();
 builder.Services.AddScoped<ApMapService>();
 // GetApMapMarkersAsync stays ungated - every map draws AP markers from it, including a Viewer's.
 builder.Services.AddMutatingService<IApMapAdminService>(sp => sp.GetRequiredService<ApMapService>());

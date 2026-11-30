@@ -17,7 +17,7 @@
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JS
 @inject ApMapService ApMapService
-@inject IMeshOptimizationService MeshService
+@inject MeshRepairSession MeshRepairs
 @inject NetworkOptimizer.Web.Services.Licensing.LicenseStateService LicenseState
 @inject SiteContextService SiteContext
 @inject PullToRefreshState PtrState
@@ -648,10 +648,10 @@
                                         <div class="ap-mesh-info @(_canOperate ? "ap-mesh-info-with-action" : "")">
                                             <SiteOperatorOnly>
                                                 <button class="btn btn-sm btn-primary optimize-mesh-btn"
-                                                        @onclick="@(() => OptimizeMeshAsync(ap))"
-                                                        disabled="@(!ap.IsOnline || _optimizingMacs.Contains(ap.Mac) || IsLicenseRestricted)"
+                                                        @onclick="@(() => MeshRepairs.Start(ap.Ip, ap.MeshUplinkInterface, ap.Name, ap.Mac))"
+                                                        disabled="@(!ap.IsOnline || MeshRepairs.IsRunning(ap.Mac) || IsLicenseRestricted)"
                                                         data-tooltip="Re-scans the mesh uplink so this AP reconnects to its highest Uplink Priority parent when it's stuck on a weaker one. Safe to re-run.">
-                                                    @if (_optimizingMacs.Contains(ap.Mac))
+                                                    @if (MeshRepairs.IsRunning(ap.Mac))
                                                     {
                                                         <span class="spinner-sm"></span>
                                                         <span>Re-pairing...</span>
@@ -848,9 +848,9 @@
                             </div>
                             @* A re-pair takes one to three minutes, so its result stays below the card
                                until dismissed: a toast is gone before anyone looks back. *@
-                            @if (_repairResults.TryGetValue(ap.Mac, out var repair))
+                            @if (MeshRepairs.ResultFor(ap.Mac) is { } repair)
                             {
-                                <div class="ap-repair-result alert @repair.CssClass" role="status">
+                                <div class="ap-repair-result alert @(repair.Clean ? "alert-success" : "alert-warning")" role="status">
                                     <div class="ap-repair-result-text">
                                         @if (!repair.Message.StartsWith(ap.Name, StringComparison.Ordinal))
                                         {
@@ -863,7 +863,7 @@
                                         }
                                     </div>
                                     <button type="button" class="ap-repair-result-close" aria-label="Dismiss"
-                                            @onclick="@(() => _repairResults.Remove(ap.Mac))">
+                                            @onclick="@(() => MeshRepairs.Dismiss(ap.Mac))">
                                         <AppIcon Name="close" />
                                     </button>
                                 </div>
@@ -1196,11 +1196,6 @@
     private System.Threading.Timer? _mapPollTimer;
 
     // MACs of mesh children with an in-flight Optimize Mesh action (drives the per-card spinner).
-    private readonly HashSet<string> _optimizingMacs = new();
-
-    /// <summary>The last Re-pair Uplink result per AP MAC, shown below its card until dismissed or re-run.</summary>
-    private readonly Dictionary<string, (string Message, string? Note, string CssClass)> _repairResults =
-        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Current mesh-child page per parent AP MAC, and where a swipe on it started.</summary>
     private readonly Dictionary<string, int> _meshChildPage = new();
@@ -1282,6 +1277,8 @@
 
     protected override void OnInitialized()
     {
+        MeshRepairs.Changed += OnMeshRepairChanged;
+
         // Deep link: auto-open Client Stats tab with specific client
         if (!string.IsNullOrEmpty(ClientQueryParam))
         {
@@ -1473,44 +1470,26 @@
         _ = LoadChannelRecommendationsAsync();
     }
 
-    private async Task OptimizeMeshAsync(AccessPointSnapshot ap)
+    /// <summary>A run started, finished, or was dismissed, here or while the user was on another page.</summary>
+    private void OnMeshRepairChanged(bool finished) => _ = InvokeAsync(async () =>
     {
-        if (_optimizingMacs.Contains(ap.Mac)) return;
-
-        _optimizingMacs.Add(ap.Mac);
-        _repairResults.Remove(ap.Mac);
-        StateHasChanged();
-
         try
         {
-            var result = await MeshService.OptimizeAsync(ap.Ip, ap.MeshUplinkInterface, ap.Name, ap.Mac);
-            // Only warn about the data lag when the link actually changed - there's nothing to wait
-            // for on a noop or a failure.
-            var note = result.Action is "moved" or "restored"
-                ? "It may take a minute for the AP data to update."
-                : null;
-            var clean = result.Ok && !result.LinkStillDown && !result.WentOffline;
-            _repairResults[ap.Mac] = (result.Message, note, clean ? "alert-success" : "alert-warning");
-
-            // Pull once now in case the controller already caught up, then again after delays:
-            // the UniFi controller's device list lags the actual roam by ~30s, so the immediate
-            // pull usually still shows the old parent. The +5s catches a fast update and the +30s
-            // catches the typical controller lag.
-            _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
-            _ = RefreshAccessPointsLater(TimeSpan.FromSeconds(5));
-            _ = RefreshAccessPointsLater(TimeSpan.FromSeconds(30));
+            if (finished)
+            {
+                // The UniFi Console's device list lags the roam by about 30 s: pull now in case it
+                // already caught up, then at +5 s for a fast update and +30 s for the usual lag.
+                _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
+                _ = RefreshAccessPointsLater(TimeSpan.FromSeconds(5));
+                _ = RefreshAccessPointsLater(TimeSpan.FromSeconds(30));
+            }
         }
         catch
         {
-            // The service logs the detail; surface a friendly message to the user.
-            _repairResults[ap.Mac] = ("Couldn't optimize the mesh uplink. Check the AP's SSH connection.", null, "alert-warning");
+            // The card keeps its last data; the next poll or Refresh pulls again.
         }
-        finally
-        {
-            _optimizingMacs.Remove(ap.Mac);
-            StateHasChanged();
-        }
-    }
+        StateHasChanged();
+    });
 
     private async Task RefreshAccessPointsLater(TimeSpan delay)
     {
@@ -1664,6 +1643,7 @@
 
     public void Dispose()
     {
+        MeshRepairs.Changed -= OnMeshRepairChanged;
         _mapPollTimer?.Dispose();
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
     }
