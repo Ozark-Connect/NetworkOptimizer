@@ -397,6 +397,27 @@ export class LanFlowMap {
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
         this.controls.target.set(0, 0, 0);
+        // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
+        // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
+        const canvasEl = this.renderer.domElement;
+        this._ctlFingers = new Set();
+        canvasEl.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') this._ctlFingers.add(e.pointerId); });
+        const lifted = (e) => this._ctlFingers.delete(e.pointerId);
+        canvasEl.addEventListener('pointerup', lifted);
+        canvasEl.addEventListener('pointercancel', lifted);
+        this.stage.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' || !e.isPrimary || !this._ctlFingers.size) return;
+            // Its cancel handler releases capture on the dead pointer, which throws mid-handler: skip that call here.
+            canvasEl.releasePointerCapture = () => {};
+            try {
+                for (const id of [...this._ctlFingers]) {
+                    canvasEl.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id, pointerType: 'touch' }));
+                }
+            } finally {
+                delete canvasEl.releasePointerCapture;
+            }
+            this._ctlFingers.clear();
+        }, true);
         // The wheel zooms, and one finger orbits, after a rest or a tap on the map (wheel-gate.js); always in fullscreen.
         this._wheelGate = window.WheelGate?.attach(this.stage, {
             onChange: (armed) => { this.controls.enableZoom = armed; },
@@ -4052,6 +4073,9 @@ export class LanFlowMap {
             el.addEventListener('pointerdown', (e) => {
                 if (e.pointerType === 'mouse') return;
                 this.canvas.dispatchEvent(new PointerEvent('pointerdown', e));
+                // OrbitControls captures only a gesture's first finger: a second one's lift went to the pill, never
+                // reached the controls, and left a finger down for good. The canvas takes every finger it is given.
+                try { this.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
                 // After the canvas's own press handling, which clears the last pressed pill.
                 this._pressPill = { el, link };
             });
