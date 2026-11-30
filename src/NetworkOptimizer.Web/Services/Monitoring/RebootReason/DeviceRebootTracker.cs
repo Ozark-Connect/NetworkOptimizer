@@ -708,17 +708,26 @@ public class DeviceRebootTracker
     /// </summary>
     private async Task RecordUnprobedBootAsync(string mac, string? deviceName, DeviceType deviceType, string? host, DateTime bootedAt)
     {
-        if (!_records.TryGetValue(mac, out var current) || !WithinTolerance(current.BootedAt, bootedAt) || current.Reason != null)
-            return;
+        // The same per-device claim as a probe, so two samples arriving together write one record.
+        if (!_inFlight.TryAdd(mac, 0)) return;
+        try
+        {
+            if (!_records.TryGetValue(mac, out var current) || !WithinTolerance(current.BootedAt, bootedAt) || current.Reason != null)
+                return;
 
-        var reason = DeviceRebootReason.Unknown(RebootReasonSource.DeviceState);
-        if (TakePlannedRestart(mac, bootedAt) is { } planned && ApplyPlannedRestart(reason, planned) is { } ours)
-            reason = ours;
+            var reason = DeviceRebootReason.Unknown(RebootReasonSource.DeviceState);
+            if (TakePlannedRestart(mac, bootedAt) is { } planned && ApplyPlannedRestart(reason, planned) is { } ours)
+                reason = ours;
 
-        await StoreAsync(mac, bootedAt, reason, deviceType, deviceName, host);
-        _logger.LogInformation(
-            "Reboot of {Device} ({Mac}) at {BootedAt:u} recorded from its uptime alone ({Category}): the model has no SSH to ask why",
-            deviceName ?? "unknown", mac, bootedAt, reason.Category);
+            await StoreAsync(mac, bootedAt, reason, deviceType, deviceName, host);
+            _logger.LogInformation(
+                "Reboot of {Device} ({Mac}) at {BootedAt:u} recorded from its uptime alone ({Category}): the model has no SSH to ask why",
+                deviceName ?? "unknown", mac, bootedAt, reason.Category);
+        }
+        finally
+        {
+            _inFlight.TryRemove(mac, out _);
+        }
     }
 
     private async Task StoreAsync(

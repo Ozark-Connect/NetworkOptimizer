@@ -1363,9 +1363,17 @@ using (var scope = app.Services.CreateScope())
             NetworkOptimizer.Storage.MigrationSafety.MigrateWithFriendlyErrors(siteDb);
 
             // The same journal mode as the main database: an imported site database arrives in DELETE mode.
-            var (siteModeBefore, siteMode, _, _) = StartupHelpers.ApplyJournalMode(siteDb, siteDbPath);
-            if (siteModeBefore != siteMode)
-                app.Logger.LogInformation("Site {Slug} database journal mode: {Before} -> {After}", site.Slug, siteModeBefore, siteMode);
+            // Its own try: a busy file must not stop the sites after it from migrating.
+            try
+            {
+                var (siteModeBefore, siteMode, _, _) = StartupHelpers.ApplyJournalMode(siteDb, siteDbPath);
+                if (siteModeBefore != siteMode)
+                    app.Logger.LogInformation("Site {Slug} database journal mode: {Before} -> {After}", site.Slug, siteModeBefore, siteMode);
+            }
+            catch (Exception ex)
+            {
+                app.Logger.LogWarning(ex, "Could not set the journal mode of site {Slug}'s database", site.Slug);
+            }
 
             // The CrowdSec CTI cache is instance-wide now: carry this site's unexpired answers over.
             try
