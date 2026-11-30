@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, routeCable, routeMidpoint } from './lan-flow-cable-route.js?v=1';
+import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=2';
 
 const COLORS = {
     background: 0x1c2128,
@@ -222,12 +222,11 @@ const LINK_HOVER_SWELL = 1.8;
 const LINK_SWELL_MS = 150;
 const LINK_HINT_MS = 750;
 const WAN_LABEL_THRESHOLD_BPS = 500_000;
-// Wired cables beside the walls: the first lane's gap from the wall and each further lane's step, in
-// scene units (wide enough for the thickest pipe at full zoom swell), lanes per wall, and how sharply
-// a bend is rounded.
+// Wired cables: their gap from the wall they run up or down, the spacing of cables side by side on
+// it, in scene units (wide enough for the thickest pipe at full zoom swell), and how sharply a bend
+// is rounded.
 const CABLE_INSET = 0.5;
 const CABLE_LANE_STEP = 0.65;
-const CABLE_MAX_LANES = 8;
 const CABLE_BEND_RADIUS = 0.35;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
 const MODE_ROW = `<div class="lan-flow-map-help-row lan-flow-map-mode-row"><span>Mode</span><span class="lan-flow-map-chips">
@@ -1413,7 +1412,7 @@ export class LanFlowMap {
     }
 
     _buildLinks(snap) {
-        this._assignCableLanes(snap);
+        this._planCables(snap);
         for (const link of snap.links || []) {
             const a = this._positions.get(link.fromNodeId);
             const b = this._positions.get(this._linkDrawnToId(link));
@@ -1700,7 +1699,10 @@ export class LanFlowMap {
         };
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
-        mesh.userData = { link, baseRadius, routed: true, path: v, mid: routeMidpoint(points), grow, swell: 1 };
+        // Particles and the nearest-point zoom follow the tube's own curve, rounded bends included,
+        // not the corner points it was built from.
+        const along = path.getSpacedPoints(Math.max(8, Math.ceil(segments / 2)));
+        mesh.userData = { link, baseRadius, routed: true, path: along, mid: routeMidpoint(points), grow, swell: 1 };
         return mesh;
     }
 
@@ -2765,57 +2767,33 @@ export class LanFlowMap {
         });
         // Wired cables route beside these walls (lan-flow-cable-route.js). Floor heights and the
         // slack match _placeInRoom, so a cable and its devices agree on which floor they are on.
-        this._cableGraphs = buildFloorGraphs(this._wallSegs.map(f => ({
+        const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
             baseY: (f.z ?? 0) * scale * 0.8, building: f.building, segs: f.segs, outline: f.outline,
         })), 0.15 * scale);
-        this._cableSlack = 0.35 * scale * 0.8;
-        this._cableLanes = new Map();
-        this._laneUse = new Map();
+        this._cableRouter = new CableRouter(graphs, {
+            metre: scale * 0.8, slack: 0.35 * scale * 0.8, inset: CABLE_INSET, laneStep: CABLE_LANE_STEP,
+        });
     }
 
-    // A wired link's cable route ({points, segIds}), or null for a link drawn straight (wireless,
-    // WAN, transit). Lanes come from _assignCableLanes, or are taken here for a link added later.
+    // A wired link's cable route ({points}), or null for a link drawn straight (wireless, WAN,
+    // transit). A cable keeps the slot _planCables gave it when it is rebuilt or its device moves.
     _cableRoute(link, a, b) {
         if (link.kind !== LINK_KIND.Uplink && link.kind !== LINK_KIND.WiredClient) return null;
-        const graphs = this._cableGraphs ?? [];
-        const opts = { slack: this._cableSlack ?? 0, inset: CABLE_INSET, laneStep: CABLE_LANE_STEP };
-        let lane = this._cableLanes?.get(link.id);
-        if (lane === undefined) {
-            const probe = routeCable(a, b, graphs, { ...opts, lane: 0 });
-            lane = this._takeLane(probe.segIds);
-            this._cableLanes?.set(link.id, lane);
-        }
-        return routeCable(a, b, graphs, { ...opts, lane });
+        if (!this._cableRouter) return null;
+        return { points: this._cableRouter.routeOne({ id: link.id, from: a, to: b, fromKey: link.fromNodeId, cap: link.capacityBps || 0 }) };
     }
 
-    // The lowest lane no cable already uses along any of these walls, now marked used.
-    _takeLane(segIds) {
-        this._laneUse ??= new Map();
-        let lane = 0;
-        while (lane < CABLE_MAX_LANES - 1 && segIds.some(s => this._laneUse.get(s)?.has(lane))) lane++;
-        for (const s of segIds) {
-            if (!this._laneUse.has(s)) this._laneUse.set(s, new Set());
-            this._laneUse.get(s).add(lane);
-        }
-        return lane;
-    }
-
-    // Lanes for every wired cable at once, the fastest links first so they lie nearest the wall.
-    _assignCableLanes(snap) {
-        this._cableLanes = new Map();
-        this._laneUse = new Map();
-        const opts = { slack: this._cableSlack ?? 0, inset: CABLE_INSET, laneStep: CABLE_LANE_STEP, lane: 0 };
-        const probes = [];
+    // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
+    _planCables(snap) {
+        if (!this._cableRouter) return;
+        const cables = [];
         for (const link of snap.links || []) {
             if (link.kind !== LINK_KIND.Uplink && link.kind !== LINK_KIND.WiredClient) continue;
             const a = this._positions.get(link.fromNodeId), b = this._positions.get(this._linkDrawnToId(link));
-            if (!a || !b) continue;
-            probes.push({ id: link.id, cap: link.capacityBps || 0, segIds: routeCable(a, b, this._cableGraphs ?? [], opts).segIds });
+            if (a && b) cables.push({ id: link.id, from: a, to: b, fromKey: link.fromNodeId, cap: link.capacityBps || 0 });
         }
-        probes.sort((p, q) => q.cap - p.cap || (p.id < q.id ? -1 : 1));
-        for (const p of probes) this._cableLanes.set(p.id, this._takeLane(p.segIds));
+        this._cableRouter.planStraight(cables);
     }
-
     // Whether a point is inside a floor's outline and at least `margin` from its walls.
     _insideOutline(outline, x, z, margin) {
         let inside = false, nearest = Infinity;
