@@ -509,7 +509,9 @@ function _fillWallBackground(ctx, w, h, widthM, heightM, bgTex, fallback) {
     if (bgTex && bgTex.canvas) {
         const tileW = w * (bgTex.tileSizeM / widthM);
         const tileH = h * (bgTex.tileSizeM / heightM);
-        for (let ty = 0; ty < h; ty += tileH) {
+        // From the floor up, as a plain wall's repeating texture runs: tiled from the top, the pattern sat out of
+        // phase with the walls beside it (TJ: a seam above doors and windows).
+        for (let ty = h - tileH; ty > -tileH; ty -= tileH) {
             for (let tx = 0; tx < w; tx += tileW) {
                 ctx.drawImage(bgTex.canvas, tx, ty, tileW, tileH);
             }
@@ -1046,6 +1048,17 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
     let cx = 0, cz = 0, cn = 0;
     for (const wall of floor.walls) for (const pt of wall.points || []) { const p = toScene(pt, scale); cx += p.x; cz += p.z; cn++; }
     if (cn) { cx /= cn; cz /= cn; }
+    // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
+    // vertical seam at every joint (TJ: beside doors and windows).
+    const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
+    const uses = new Map();
+    for (const wall of floor.walls) {
+        const pts = wall.points || [];
+        for (let i = 0; i < pts.length - 1; i++) for (const p of [pts[i], pts[i + 1]]) {
+            const k = key(toScene(p, scale));
+            uses.set(k, (uses.get(k) ?? 0) + 1);
+        }
+    }
     for (const wall of floor.walls) {
         const pts = wall.points;
         if (!pts || pts.length < 2) continue;
@@ -1095,7 +1108,10 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
                 if (!Array.isArray(material)) material = Array(6).fill(material);
                 _mapPart(material, h / wallH, from);
                 const geo = new THREE.BoxGeometry(segLen, h, wallD);
-                const capped = geo.groups.slice(), open = geo.groups.filter((g) => g.materialIndex !== (upper ? 3 : 2));
+                // Box faces: 0 the end at b, 1 the end at a, 2 top, 3 bottom.
+                const joinedA = (uses.get(key(a)) ?? 0) > 1, joinedB = (uses.get(key(b)) ?? 0) > 1;
+                const ends = geo.groups.filter((g) => !(g.materialIndex === 0 && joinedB) && !(g.materialIndex === 1 && joinedA));
+                const capped = ends, open = ends.filter((g) => g.materialIndex !== (upper ? 3 : 2));
                 geo.groups = open;
                 const mesh = new THREE.Mesh(geo, material);
                 mesh.position.set(mx, floorY + base + h / 2, mz);
