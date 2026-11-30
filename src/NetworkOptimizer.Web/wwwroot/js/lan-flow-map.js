@@ -1974,6 +1974,8 @@ export class LanFlowMap {
             metalness: 0.0,
             transparent: true,
             opacity: restOpacity,
+            // No depth: a device label drawn after the links stays in front of them, and only walls and devices hide it (TJ).
+            depthWrite: false,
         });
         const mesh = new THREE.Mesh(geo, mat);
 
@@ -2084,6 +2086,8 @@ export class LanFlowMap {
             metalness: 0.0,
             transparent: true,
             opacity: restOpacity,
+            // No depth: a device label drawn after the links stays in front of them, and only walls and devices hide it (TJ).
+            depthWrite: false,
         });
         mat.onBeforeCompile = (shader) => {
             shader.uniforms.uGrow = grow;
