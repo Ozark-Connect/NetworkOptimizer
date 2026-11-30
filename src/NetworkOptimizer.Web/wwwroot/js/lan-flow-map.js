@@ -75,7 +75,7 @@ function isRadioLink(link, radioClouds) {
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
 function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
 
-// A cable's resting opacity: solid enough to read as a cable (0.45 looked faded, TJ).
+// A cable's resting opacity: solid enough to read as a cable, not faded.
 const CABLE_REST_OPACITY = 0.7;
 
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
