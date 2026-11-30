@@ -199,6 +199,9 @@ const ICON_BODY_EMISSIVE = 0.1;
 // At closest zoom a network device body is this many times its real size (TJ, 2026-11-17).
 const ICON_BODY_REAL_FACTOR = 2;
 
+// How far below the drawn ceiling a ceiling-mount AP's centre sits, in metres: its body hugs the ceiling.
+const CEILING_AP_DROP_M = 0.1;
+
 // Access technologies (MonitoringPathView's display strings) that reach the gateway over the air.
 const WIRELESS_ACCESS = new Set(['Cellular', 'Satellite', 'Fixed Wireless']);
 
@@ -943,7 +946,10 @@ export class LanFlowMap {
                     // Precise saved height (3D reposition) wins over the
                     // MountType / device-kind estimate. p.z is the floor's base
                     // elevation in metres; heightM is metres above that.
-                    const mountM = Number.isFinite(p.heightM) ? p.heightM
+                    // A ceiling-mount AP sits flush under the drawn ceiling (walls are WALL_H_M tall),
+                    // whatever height was saved: below it, it hung on its cable from the attic.
+                    const mountM = node.mountType === 'ceiling' ? WALL_H_M - CEILING_AP_DROP_M
+                        : Number.isFinite(p.heightM) ? p.heightM
                         : node.mountType ? (mountOffsetM[node.mountType] || 0)
                         : isClient ? WALL_H_M * 0.5
                         : isInfra ? WALL_H_M * 0.15
