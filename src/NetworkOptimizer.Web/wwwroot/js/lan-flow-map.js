@@ -3767,12 +3767,16 @@ export class LanFlowMap {
             return id != null && !gone.has(id) ? id : null;
         };
 
+        // A member's link has no speed of its own (one physical port): it takes the hidden hub's port
+        // speed, which only the hub's dropped uplink carries, or its pipe draws at the speedless girth.
+        const hubCapacity = new Map();
+        for (const l of raw.links ?? []) if (gone.has(l.toNodeId) && l.capacityBps > 0) hubCapacity.set(l.toNodeId, l.capacityBps);
         const links = [];
         for (const l of raw.links ?? []) {
             if (gone.has(l.toNodeId)) continue;                 // the hidden group's own uplink
             if (!gone.has(l.fromNodeId)) { links.push(l); continue; }
             const from = visibleUpstream(l.fromNodeId);
-            if (from) links.push({ ...l, fromNodeId: from });
+            if (from) links.push({ ...l, fromNodeId: from, capacityBps: l.capacityBps || hubCapacity.get(l.fromNodeId) || null });
         }
         const nodes = [];
         for (const n of raw.nodes ?? []) {
