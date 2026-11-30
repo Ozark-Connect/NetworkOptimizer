@@ -13,6 +13,7 @@ const FLOOR_OPACITY = 0.25;
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
 const STUB_M = 0.3;
+const CUT_FADE_S = 0.35;
 const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
 const FLOOR_COLOR = 0x2a3545;
@@ -1194,21 +1195,33 @@ function _mapPart(material, frac, from) {
  * Dollhouse walls: a wall whose outer face looks at the camera (between it and the rooms) keeps only its stub,
  * the rest at CUT_OPACITY; the walls behind stay at WALL_OPACITY. Only walls that change are touched.
  */
-export function updateWallCutaway(group, camera) {
+export function updateWallCutaway(group, camera, dt = 0) {
     const walls = group?.userData.walls;
     if (!walls?.length) return;
+    const fading = (group.userData.fading ??= new Set());
     const c = camera.position, last = group.userData.cutCam;
-    if (last && Math.abs(last.x - c.x) + Math.abs(last.z - c.z) < 1e-3) return;
-    group.userData.cutCam = { x: c.x, z: c.z };
-    for (const mesh of walls) {
-        const w = mesh.userData.wall;
-        if (!w.upper) continue;
-        const front = (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
-        if (front === w.front) continue;
-        w.front = front;
-        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.opacity = front ? CUT_OPACITY : WALL_OPACITY;
-        // The stub's top is the cut wall's visible edge; on a whole wall it would draw a seam.
-        if (w.stub) w.stub.geometry.groups = front ? w.stub.userData.wall.capped : w.stub.userData.wall.open;
+    if (!last || Math.abs(last.x - c.x) + Math.abs(last.z - c.z) >= 1e-3) {
+        group.userData.cutCam = { x: c.x, z: c.z };
+        for (const mesh of walls) {
+            const w = mesh.userData.wall;
+            if (!w.upper) continue;
+            const front = (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
+            if (front === w.front) continue;
+            w.front = front;
+            w.target = front ? CUT_OPACITY : WALL_OPACITY;
+            // The stub's top is the cut wall's visible edge; on a whole wall it would draw a seam.
+            if (w.stub) w.stub.geometry.groups = front ? w.stub.userData.wall.capped : w.stub.userData.wall.open;
+            fading.add(mesh);
+        }
+    }
+    // A wall changing side fades over CUT_FADE_S rather than switching (TJ).
+    if (!fading.size) return;
+    const stepBy = dt > 0 ? (WALL_OPACITY - CUT_OPACITY) * dt / CUT_FADE_S : Infinity;
+    for (const mesh of fading) {
+        const w = mesh.userData.wall, mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const now = mats[0].opacity, next = now + Math.sign(w.target - now) * Math.min(Math.abs(w.target - now), stepBy);
+        for (const m of mats) m.opacity = next;
+        if (next === w.target) fading.delete(mesh);
     }
 }
 
