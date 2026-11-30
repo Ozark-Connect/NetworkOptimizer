@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=4';
+import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=5';
 
 const COLORS = {
     background: 0x1c2128,

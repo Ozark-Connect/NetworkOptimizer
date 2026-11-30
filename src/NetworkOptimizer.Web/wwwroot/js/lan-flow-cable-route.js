@@ -278,7 +278,14 @@ export class CableRouter {
         const soffit = this._soffit(c);
         if (soffit) return this.routeSoffit(c, slots.a, slots.b, soffit);
         const where = this._between(c);
-        if (!where) return this.routeStraight(c, slots.a, slots.b);
+        if (!where) {
+            // Two devices in one room (same floor, no wall between, neither on the ceiling): a patch cable,
+            // straight across.
+            const fa = floorAt(this.graphs, c.from, this.slack);
+            if (fa && fa === floorAt(this.graphs, c.to, this.slack) && !this.ceilingMounted(fa, c.from)
+                && !this.ceilingMounted(fa, c.to) && !crossesWall(fa, c.from, c.to)) return [{ ...c.from }, { ...c.to }];
+            return this.routeStraight(c, slots.a, slots.b);
+        }
         let lane = this.lanes.get(c.id);
         if (lane === undefined) {
             const n = this.laneCount.get(where.key) ?? 0;
@@ -296,6 +303,16 @@ export class CableRouter {
         this.slotCount.set(key, n + 1);
         return slotAt(n);
     }
+}
+
+// Whether the straight run from p to q crosses any wall of a floor, in plan.
+function crossesWall(g, p, q) {
+    const side = (a, b, c) => (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+    for (const [i, j] of g.segs) {
+        const a = g.nodes[i], b = g.nodes[j];
+        if (side(a, b, p) * side(a, b, q) < 0 && side(p, q, a) * side(p, q, b) < 0) return true;
+    }
+    return false;
 }
 
 // Side-by-side slots along a wall: 0, 1, -1, 2, -2, ...
