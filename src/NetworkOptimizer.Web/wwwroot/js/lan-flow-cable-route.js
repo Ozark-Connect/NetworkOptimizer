@@ -558,6 +558,14 @@ export class CableRouter {
         if (!e || !a || !b) return;
         if (Math.abs(a.x - b.x) > 1e-6 || Math.abs(a.z - b.z) > 1e-6 || Math.abs(a.y - e.y) > 1e-6) return;
         if (Math.hypot(a.x - e.x, a.z - e.z) > NET_WALL_M * this.planMetre) return;
+        // The end lies beyond the run, on the far side from the device (a jack at its back): the last leg ran away from
+        // the device and drew a hook curling backwards (TJ). The run drops straight into the end instead.
+        const ca = Math.hypot(a.x - device.x, a.z - device.z), ce = Math.hypot(e.x - device.x, e.z - device.z);
+        if (ce > ca + 1e-6 && (e.x - device.x) * (a.x - device.x) + (e.z - device.z) * (a.z - device.z) > 0) {
+            out[j] = { ...a, x: e.x, z: e.z };
+            out[k] = { ...b, x: e.x, z: e.z };
+            return;
+        }
         const f = floorAt(this.graphs, device, this.slack), w = f ? wallAt(f, e.x, e.z) : null;
         if (!w) return;
         // Behind the device but never inside the drawn wall: on the wall's face where the device is closer.
