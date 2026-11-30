@@ -1040,14 +1040,47 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
     // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
     // vertical seam at every joint (TJ: beside doors and windows).
     const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
-    const uses = new Map();
+    // Every segment end by its point, so a joint knows the segment on its other side.
+    const ends = new Map();
     for (const wall of floor.walls) {
         const pts = wall.points || [];
-        for (let i = 0; i < pts.length - 1; i++) for (const p of [pts[i], pts[i + 1]]) {
-            const k = key(toScene(p, scale));
-            uses.set(k, (uses.get(k) ?? 0) + 1);
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = toScene(pts[i], scale), b = toScene(pts[i + 1], scale);
+            if (Math.hypot(b.x - a.x, b.z - a.z) < 0.001) continue;
+            for (const [p, q] of [[a, b], [b, a]]) {
+                const k = key(p);
+                if (!ends.has(k)) ends.set(k, []);
+                ends.get(k).push({ p, q });
+            }
         }
     }
+    // Where this segment's two faces end at point p (q its other end): mitred with the one segment meeting it
+    // there, so an outside corner closes and an inside one does not overlap; square at a free end, a junction
+    // of three or more, or a corner too sharp to mitre.
+    const halfD = wallD / 2;
+    const faceEnds = (p, q) => {
+        const len = Math.hypot(q.x - p.x, q.z - p.z), d = { x: (q.x - p.x) / len, z: (q.z - p.z) / len };
+        const n = { x: -d.z, z: d.x };
+        const square = { plus: { x: p.x + n.x * halfD, z: p.z + n.z * halfD }, minus: { x: p.x - n.x * halfD, z: p.z - n.z * halfD } };
+        const others = (ends.get(key(p)) || []).filter((o) => !(Math.abs(o.q.x - q.x) < 1e-6 && Math.abs(o.q.z - q.z) < 1e-6));
+        if (others.length !== 1) return { ...square, joined: others.length > 0 };
+        const o = others[0], ol = Math.hypot(o.q.x - p.x, o.q.z - p.z), e = { x: (o.q.x - p.x) / ol, z: (o.q.z - p.z) / ol };
+        const m = { x: -e.z, z: e.x };
+        const meet = (s) => {
+            // This face's side of the turn, and the other segment's face on that same side.
+            const sn = { x: n.x * s, z: n.z * s }, a = sn.x * e.x + sn.z * e.z;
+            let t = Math.sign(m.x * d.x + m.z * d.z) === Math.sign(a) ? 1 : -1;
+            if (Math.abs(a) < 1e-6) t = sn.x * m.x + sn.z * m.z >= 0 ? 1 : -1;
+            const p1 = { x: p.x + sn.x * halfD, z: p.z + sn.z * halfD }, p2 = { x: p.x + m.x * t * halfD, z: p.z + m.z * t * halfD };
+            const den = d.x * e.z - d.z * e.x;
+            if (Math.abs(den) < 1e-6) return p1;
+            const k = ((p2.x - p1.x) * e.z - (p2.z - p1.z) * e.x) / den;
+            const x = { x: p1.x + d.x * k, z: p1.z + d.z * k };
+            return Math.hypot(x.x - p.x, x.z - p.z) > halfD * 4 ? null : x;
+        };
+        const plus = meet(1), minus = meet(-1);
+        return plus && minus ? { plus, minus, joined: true } : { ...square, joined: true };
+    };
     for (const wall of floor.walls) {
         const pts = wall.points;
         if (!pts || pts.length < 2) continue;
@@ -1096,15 +1129,11 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
                 let material = _createWallMaterial(segMat, segLenM, winding, adjacentMat);
                 if (!Array.isArray(material)) material = Array(6).fill(material);
                 _mapPart(material, h / wallH, from);
-                const geo = new THREE.BoxGeometry(segLen, h, wallD);
-                // Box faces: 0 the end at b, 1 the end at a, 2 top, 3 bottom.
-                const joinedA = (uses.get(key(a)) ?? 0) > 1, joinedB = (uses.get(key(b)) ?? 0) > 1;
-                const ends = geo.groups.filter((g) => !(g.materialIndex === 0 && joinedB) && !(g.materialIndex === 1 && joinedA));
-                const capped = ends, open = ends.filter((g) => g.materialIndex !== (upper ? 3 : 2));
+                const geo = _wallPrism(a, b, faceEnds(a, b), faceEnds(b, a), floorY + base, h);
+                // Faces: 0 the end at b, 1 the end at a (each only at a free end), 2 top, 3 bottom, 4 and 5 the sides.
+                const capped = geo.groups.slice(), open = capped.filter((g) => g.materialIndex !== (upper ? 3 : 2));
                 geo.groups = open;
                 const mesh = new THREE.Mesh(geo, material);
-                mesh.position.set(mx, floorY + base + h / 2, mz);
-                mesh.rotation.y = -angle;
                 mesh.userData.wall = { x: mx, z: mz, ox, oz, upper, front: false, stub: upper ? stub : null, capped, open };
                 if (!upper) stub = mesh;
                 parent.add(mesh);
@@ -1112,6 +1141,41 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
             }
         }
     }
+}
+
+// A wall segment from a to b as a prism between y0 and y0 + h, its ends where faceEnds put them (an end`s
+// `plus` corner on the side of the segment's left normal), laid out like a BoxGeometry along a to b: the same
+// face order and material slots, the same UVs on its sides (u along a to b on the +normal side, mirrored on the
+// other), and an end face only where the wall ends free.
+function _wallPrism(a, b, endA, endB, y0, h) {
+    const len = Math.hypot(b.x - a.x, b.z - a.z), d = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
+    const n = { x: -d.z, z: d.x };
+    // At b the far end's corners swap sides: faceEnds(b, a) measured its normal along b to a.
+    const A = { p: endA.plus, m: endA.minus }, B = { p: endB.minus, m: endB.plus };
+    const y1 = y0 + h, u = (pt) => ((pt.x - a.x) * d.x + (pt.z - a.z) * d.z) / len;
+    const pos = [], nor = [], uv = [], idx = [], groups = [];
+    const quad = (corners, normal, uvs, slot) => {
+        const s = pos.length / 3, start = idx.length;
+        corners.forEach((c, i) => { pos.push(c.x, c.y, c.z); nor.push(normal.x, normal.y, normal.z); uv.push(uvs[i][0], uvs[i][1]); });
+        idx.push(s, s + 1, s + 2, s, s + 2, s + 3);
+        groups.push({ start, count: 6, materialIndex: slot });
+    };
+    const at = (p, y) => ({ x: p.x, y, z: p.z });
+    // 4: the +normal side, seen from outside it, u running a to b.
+    quad([at(A.p, y0), at(B.p, y0), at(B.p, y1), at(A.p, y1)], { x: n.x, y: 0, z: n.z }, [[u(A.p), 0], [u(B.p), 0], [u(B.p), 1], [u(A.p), 1]], 4);
+    // 5: the other side, u running b to a.
+    quad([at(B.m, y0), at(A.m, y0), at(A.m, y1), at(B.m, y1)], { x: -n.x, y: 0, z: -n.z }, [[1 - u(B.m), 0], [1 - u(A.m), 0], [1 - u(A.m), 1], [1 - u(B.m), 1]], 5);
+    quad([at(A.p, y1), at(B.p, y1), at(B.m, y1), at(A.m, y1)], { x: 0, y: 1, z: 0 }, [[0, 1], [1, 1], [1, 0], [0, 0]], 2);
+    quad([at(A.m, y0), at(B.m, y0), at(B.p, y0), at(A.p, y0)], { x: 0, y: -1, z: 0 }, [[0, 0], [1, 0], [1, 1], [0, 1]], 3);
+    if (!endB.joined) quad([at(B.p, y0), at(B.m, y0), at(B.m, y1), at(B.p, y1)], { x: d.x, y: 0, z: d.z }, [[0, 0], [1, 0], [1, 1], [0, 1]], 0);
+    if (!endA.joined) quad([at(A.m, y0), at(A.p, y0), at(A.p, y1), at(A.m, y1)], { x: -d.x, y: 0, z: -d.z }, [[0, 0], [1, 0], [1, 1], [0, 1]], 1);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    for (const g of groups) geo.addGroup(g.start, g.count, g.materialIndex);
+    return geo;
 }
 
 // One part of a wall shows the band [from, from + frac] of its full-height texture.
