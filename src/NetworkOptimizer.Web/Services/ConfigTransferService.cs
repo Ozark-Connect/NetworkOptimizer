@@ -473,11 +473,23 @@ public class ConfigTransferService : IConfigTransferService
     private static IEnumerable<string> TablesToPrune(ExportType type) =>
         type == ExportType.SettingsOnly ? CacheTables.Concat(HistoryTables) : CacheTables;
 
-    private async Task PruneTablesAsync(string dbPath, IEnumerable<string> tables)
+    /// <summary>
+    /// Connection string for a temp or staged copy that this service reads or deletes with File IO next.
+    /// Never pooled: a pooled connection keeps its write handle after dispose, and on Windows that
+    /// handle makes the next File.OpenRead or File.Delete of the file fail with a sharing violation.
+    /// </summary>
+    internal static string UnpooledConnectionString(string dbPath, bool readOnly = false) =>
+        new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Pooling = false,
+            Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate
+        }.ToString();
+
+    internal async Task PruneTablesAsync(string dbPath, IEnumerable<string> tables)
     {
         _logger.LogDebug("Pruning tables from temp DB copy: {Path}", dbPath);
-        var connStr = $"Data Source={dbPath}";
-        await using var conn = new SqliteConnection(connStr);
+        await using var conn = new SqliteConnection(UnpooledConnectionString(dbPath));
         await conn.OpenAsync();
 
         // Switch out of WAL mode so VACUUM produces a single clean file
@@ -596,13 +608,12 @@ public class ConfigTransferService : IConfigTransferService
         await cmd.ExecuteNonQueryAsync();
     }
 
-    private async Task PreserveHistoryAsync(string importedDbPath, string currentDbPath)
+    internal async Task PreserveHistoryAsync(string importedDbPath, string currentDbPath)
     {
         _logger.LogDebug("Preserving history: attaching current DB {CurrentDb} to imported DB {ImportedDb}",
             currentDbPath, importedDbPath);
-        var connStr = $"Data Source={importedDbPath}";
 
-        await using var conn = new SqliteConnection(connStr);
+        await using var conn = new SqliteConnection(UnpooledConnectionString(importedDbPath));
         await conn.OpenAsync();
 
         // Attach the current database
@@ -642,7 +653,7 @@ public class ConfigTransferService : IConfigTransferService
     {
         var tableCounts = new Dictionary<string, int>();
 
-        using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
+        using var conn = new SqliteConnection(UnpooledConnectionString(dbPath, readOnly: true));
         conn.Open();
 
         // Get all user tables
