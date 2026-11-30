@@ -107,7 +107,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=34';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=35';
 
 const COLORS = {
     background: 0x1c2128,
@@ -3228,7 +3228,11 @@ export class LanFlowMap {
                 return wl ? new THREE.Vector3(wl.n.x, 0, wl.n.z) : null;
             };
             const trunk = offsetAlongWall(r.routeOne(this._trunkFor(c, split)), off?.s ?? 0, normalAt);
-            const points = Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
+            // A fanned branch: level along the wall from this strand's place to its port, then its lane.
+            const fan = this._bundleFans?.get(c.id), end = trunk[trunk.length - 1];
+            const points = fan?.length
+                ? [...trunk, ...[{ x: fan[0].x, y: end.y, z: fan[0].z }].filter((q) => Math.hypot(q.x - end.x, q.y - end.y, q.z - end.z) > 1e-4 && Math.hypot(q.x - fan[0].x, q.y - fan[0].y, q.z - fan[0].z) > 1e-4), ...fan]
+                : Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
             // One member draws a shared strand; the rest draw only their branch.
             // A shared strand: all its members meet at the split, sharp, and its drawer carries the knuckle there.
             const sharedStrand = this._strandDrawer?.has(c.strand), drawer = sharedStrand && this._strandDrawer.get(c.strand) === c.id;
@@ -3417,6 +3421,14 @@ export class LanFlowMap {
             planned.push(this._trunkFor(fastest, split));
         }
         this._cableRouter.planStraight(planned);
+        // Where a bundle leaves the wall, its branches fan out like a desk group (TJ): nested lanes on the wall to
+        // the members near it, each met from the wall side. Members further off keep a straight branch.
+        this._bundleFans = new Map();
+        for (const [id, members] of bundles) {
+            const split = this._bundleSplits.get(id);
+            if (!split) continue;
+            for (const [mid, pts] of this._cableRouter.fanFromWall(`fan:${id}`, split, members)) this._bundleFans.set(mid, pts);
+        }
     }
     // Whether a point is inside a floor's outline and at least `margin` from its walls.
     _insideOutline(outline, x, z, margin) {

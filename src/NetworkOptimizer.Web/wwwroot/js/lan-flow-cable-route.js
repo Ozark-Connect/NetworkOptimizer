@@ -500,6 +500,27 @@ export class CableRouter {
     }
 
     /**
+     * A bundle's branches from where it leaves the wall (`origin`, on the wall's lane) to the devices it serves, laid
+     * out as a desk group (TJ): the wall plate stands in for the switch, so the branches run in nested lanes on the
+     * wall and meet each device from the wall side. Only members a desk group would take (same room and floor,
+     * within PATCH_MAX_M); the map draws the rest straight. Returns each member's path, wall plate first.
+     */
+    fanFromWall(key, origin, members) {
+        const out = new Map();
+        const group = new Map();
+        for (const m of members) {
+            const c = { id: m.id, from: origin, to: m.to, cap: m.cap || 0 };
+            if (this._deskFloor(c)) group.set(m.id, c);
+        }
+        if (!group.size) return out;
+        this.desk ??= new Map();
+        this.desk.set(key, group);
+        for (const id of group.keys()) out.set(id, this._deskRoute(key, id));
+        this.desk.delete(key);
+        return out;
+    }
+
+    /**
      * One cable (planned, added later or moved). A cable meets a switch or gateway (fromNet / toNet) at its
      * own point across the device's face, in the order of its slot on the wall, like a patched port (TJ);
      * a desk group's cables already have their ports.
