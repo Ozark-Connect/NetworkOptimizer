@@ -2880,21 +2880,27 @@ export class LanFlowMap {
         return { points: c.reversed ? points.reverse() : points };
     }
 
-    // Where a hidden hub's members split off. VMs have no placement of their own and the layout can
-    // scatter some outside, so only members on the upstream device's floor count: their centre when it
-    // is inside that floor, else the member nearest the upstream device. A member elsewhere just gets
-    // its own longer branch.
+    // Where a bundle's cables split off: out of the wall nearest the cluster (TJ: like a wall plate), at
+    // the cluster's height, so the trunk runs inside the wall and the branches leave it there. VMs have
+    // no placement of their own and the layout can scatter some outside, so only members on the upstream
+    // device's floor count: their centre when it is inside that floor, else the member nearest the
+    // upstream device. A member elsewhere just gets its own longer branch.
     _bundleSplit(members) {
         const g = this._cableRouter.graphs, slack = this._cableRouter.slack;
         const src = members[0].from, home = floorAt(g, src, slack);
         const near = home ? members.filter((c) => floorAt(g, c.to, slack) === home) : [];
         const pool = near.length ? near : members;
         const n = pool.length;
-        const mid = pool.reduce((s, c) => ({ x: s.x + c.to.x / n, y: s.y + c.to.y / n, z: s.z + c.to.z / n }), { x: 0, y: 0, z: 0 });
-        if (!home || (home.outline && insideOutline(home.outline, mid.x, mid.z))) return mid;
-        const d = (c) => Math.hypot(c.to.x - src.x, c.to.z - src.z);
-        const best = pool.reduce((p, q) => (d(q) < d(p) ? q : p));
-        return { x: best.to.x, y: best.to.y, z: best.to.z };
+        let at = pool.reduce((s, c) => ({ x: s.x + c.to.x / n, y: s.y + c.to.y / n, z: s.z + c.to.z / n }), { x: 0, y: 0, z: 0 });
+        if (home && home.outline && !insideOutline(home.outline, at.x, at.z)) {
+            const d = (c) => Math.hypot(c.to.x - src.x, c.to.z - src.z);
+            const best = pool.reduce((p, q) => (d(q) < d(p) ? q : p));
+            at = { x: best.to.x, y: best.to.y, z: best.to.z };
+        }
+        const floor = floorAt(g, at, slack);
+        if (!floor) return at;
+        const wall = this._cableRouter.riserFor(floor, at, 0, false);
+        return { x: wall.x, y: at.y, z: wall.z };
     }
 
     // The cable a hidden hub's members share: from the device upstream to their split point.
