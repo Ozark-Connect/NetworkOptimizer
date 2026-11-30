@@ -104,12 +104,13 @@ export function buildBuildings(snap) {
         // Determine winding direction from the longest wall loop to decide
         // which BoxGeometry face (+Z or -Z) is the exterior.
         const winding = _detectWinding(building, scale);
+        const surface = _buildingFloorKind(building);
 
         for (const floor of building.floors) {
             if (floor.floorNumber > maxFloorNum) maxFloorNum = floor.floorNumber;
             const floorY = floor.z * scale * 0.8;
 
-            _buildFloorPlane(floor, scale, floorY, bGroup);
+            _buildFloorPlane(floor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface);
             _buildWalls(floor, scale, floorY, wallHScene, wallDScene, winding, bGroup, group.userData.walls);
         }
 
@@ -987,7 +988,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
 
 // -- floor plane (convex hull of wall points, not axis-aligned bbox) ----------
 
-function _buildFloorPlane(floor, scale, floorY, parent) {
+function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks') {
     const pts = [];
     for (const wall of floor.walls) {
         for (const pt of wall.points) {
@@ -1027,9 +1028,9 @@ function _buildFloorPlane(floor, scale, floorY, parent) {
     geo.computeVertexNormals();
     _fixNormals(geo);
 
-    // Planks a metre to a tile, or concrete below ground (TJ), so the floor reads as a built floor (UVs in plan metres).
-    const basement = floor.floorNumber < 1;
-    const surface = basement ? _concreteFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
+    // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan metres.
+    const basement = kind === 'concrete';
+    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
     const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
     for (let i = 0; i < triCount * 3; i++) { uv[i * 2] = verts[i * 3] / tileScene; uv[i * 2 + 1] = verts[i * 3 + 2] / tileScene; }
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -1042,7 +1043,7 @@ function _buildFloorPlane(floor, scale, floorY, parent) {
     geo.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
     const glow = _ceilingLightMap(outlines, x0, x1, z0, z1, scale);
     const mat = new THREE.MeshStandardMaterial({
-        color: basement ? 0x9a9a98 : FLOOR_COLOR,
+        color: basement ? 0x9a9a98 : kind === 'osb' ? 0xc8b08a : FLOOR_COLOR,
         map: surface.tex,
         transparent: true,
         opacity: FLOOR_OPACITY,
@@ -1101,6 +1102,47 @@ function _floorTexture() {
     _floorTex.colorSpace = THREE.SRGBColorSpace;
     _floorTex.anisotropy = 4;
     return _floorTex;
+}
+
+// A building's floors (TJ): concrete for a garage, carport, shop or the like by name; OSB for a shed, a building
+// whose outer walls are not residential, commercial or generic exterior; planks otherwise. Basements are concrete.
+const CONCRETE_BUILDING = /garage|carport|work\s*shop|\bshop\b|barn|warehouse|hangar/i;
+const FINISHED_EXTERIOR = new Set(['exterior', 'exterior_residential', 'exterior_commercial']);
+function _buildingFloorKind(building) {
+    if (CONCRETE_BUILDING.test(building.name || '')) return 'concrete';
+    let outer = null;
+    for (const f of building.floors || []) for (const w of f.walls || []) if (!outer || (w.points?.length ?? 0) > outer.points.length) outer = w;
+    return outer && outer.material && !FINISHED_EXTERIOR.has(outer.material) ? 'osb' : 'planks';
+}
+
+let _osbTex = null;
+// Oriented strand board: a tan sheet of pressed flakes, one tile 1.2 m square.
+function _osbFloorTexture() {
+    if (_osbTex) return _osbTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#c9ab7c';
+    ctx.fillRect(0, 0, 256, 256);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 900; i++) {
+        const x = rnd() * 256, y = rnd() * 256, len = 6 + rnd() * 16, a = rnd() * Math.PI, tone = 150 + rnd() * 70;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(a);
+        ctx.fillStyle = `rgba(${tone},${tone * 0.8},${tone * 0.55},0.55)`;
+        ctx.fillRect(-len / 2, -1.5, len, 3);
+        ctx.restore();
+    }
+    ctx.fillStyle = 'rgba(70,50,30,0.35)';
+    ctx.fillRect(0, 0, 256, 1);
+    ctx.fillRect(0, 0, 1, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    _osbTex = { tex, tileM: 1.2 };
+    return _osbTex;
 }
 
 let _concreteTex = null;
