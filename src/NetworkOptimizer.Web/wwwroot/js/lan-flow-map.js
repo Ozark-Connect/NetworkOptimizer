@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=23';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=24';
 
 const COLORS = {
     background: 0x1c2128,
@@ -1473,8 +1473,9 @@ export class LanFlowMap {
             if (hubIds.has(link.toNodeId) && link.capacityBps > 0) this._hubPortCapacity.set(link.toNodeId, link.capacityBps);
         }
         // Rack switches and gateways: their cables are structured cabling (ceiling or under the floor).
-        // Switches and gateways: a cable jacks into one at its own point across its face (CableRouter.routeOne).
-        this._netIds = new Set((snap.nodes || []).filter(n => n.kind === NODE_KIND.Switch || n.kind === NODE_KIND.Gateway).map(n => n.id));
+        // Switches, gateways and APs (an AP with switch ports): a cable jacks into one at its own point
+        // across its face (CableRouter.routeOne).
+        this._netIds = new Set((snap.nodes || []).filter(n => n.kind === NODE_KIND.Switch || n.kind === NODE_KIND.Gateway || n.kind === NODE_KIND.AccessPoint).map(n => n.id));
         this._rackIds = new Set((snap.nodes || [])
             .filter(n => (n.kind === NODE_KIND.Switch || n.kind === NODE_KIND.Gateway) && isRackModel(n.model)).map(n => n.id));
         this._planCables(snap);

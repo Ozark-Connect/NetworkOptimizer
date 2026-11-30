@@ -415,13 +415,14 @@ export class CableRouter {
             const atSwitch = { x: s.x + t.x * (pt - ts), y: edge, z: s.z + t.z * (pt - ts) };
             if (me.up) {
                 const fb = floorAt(this.graphs, b, this.slack), ceil = this.plenumY(fb ?? f);
-                return tidy([{ ...s }, atSwitch, plane(pt, edge), plane(pt, ceil), { x: b.x, y: ceil, z: b.z }, { ...b }]);
+                return tidy([atSwitch, plane(pt, edge), plane(pt, ceil), { x: b.x, y: ceil, z: b.z }, { ...b }]);
             }
             const lane = edge + sgn * (order.indexOf(i) + 1) * step;
             const flat = (b.y - lane) * sgn > 0
                 ? [[tb, b.y], [tb, lane], [pt, lane], [pt, edge]]
                 : [[tb, b.y], [pt, b.y], [pt, edge]];
-            const fromDevice = [{ ...b }, ...flat.map(([tv, y]) => plane(tv, y)), atSwitch, { ...s }];
+            // Ends at its port on the switch, not on at the switch's centre (that last leg drew a kink).
+            const fromDevice = [{ ...b }, ...flat.map(([tv, y]) => plane(tv, y)), atSwitch];
             return tidy(fromDevice.reverse());
         }
         return [{ ...s }, { ...me.to }];
@@ -437,8 +438,9 @@ export class CableRouter {
         const slots = this.slots?.get(c.id);
         if (this.deskOf?.has(c.id) || !slots || pts.length < 2) return pts;
         const out = [...pts];
-        if (c.fromNet) { const j = this._jack(c.from, this._pastDesk(c.fromKey, slots.a), c.fromKey); if (j) out.splice(1, 0, j); }
-        if (c.toNet) { const j = this._jack(c.to, this._pastDesk(c.toKey, slots.b), c.toKey); if (j) out.splice(out.length - 1, 0, j); }
+        // The cable ends at its jack: a last leg on to the device's centre drew a kink inside the body.
+        if (c.fromNet) { const j = this._jack(c.from, this._pastDesk(c.fromKey, slots.a), c.fromKey); if (j) out[0] = j; }
+        if (c.toNet) { const j = this._jack(c.to, this._pastDesk(c.toKey, slots.b), c.toKey); if (j) out[out.length - 1] = j; }
         return tidy(out);
     }
 
