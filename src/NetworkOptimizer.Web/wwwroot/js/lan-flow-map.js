@@ -5150,7 +5150,7 @@ export class LanFlowMap {
         hud.innerHTML = `
             <span class="lan-flow-map-reposition-title">Moving: ${escapeHtml(node.name || node.mac || 'Device')}</span>
             <span class="lan-flow-map-reposition-keys">
-                <span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> move
+                <span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> move &nbsp;&middot;&nbsp; <span class="kbd">Shift</span> precise
                 &nbsp;&middot;&nbsp; <span class="kbd">Q</span><span class="kbd">E</span> / <span class="kbd">Scroll</span> height
                 &nbsp;&middot;&nbsp; Drag to move
                 &nbsp;&middot;&nbsp; <span class="kbd">Click</span> / <span class="kbd">Enter</span> place
