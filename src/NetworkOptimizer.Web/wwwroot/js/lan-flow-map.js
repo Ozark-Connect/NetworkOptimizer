@@ -67,9 +67,14 @@ function bandBaseColor(band) {
 
 // A radio link (Wi-Fi client, mesh backhaul) rests lighter and more see-through than a cable, so the two
 // read apart; both shift to amber and red, and firm up, under load.
-function isRadioLink(link) { return link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul; }
-function pipeBaseColor(link) { return isRadioLink(link) ? COLORS.pipeWireless : COLORS.pipeCool; }
-function pipeRestOpacity(link) { return isRadioLink(link) ? 0.28 : 0.45; }
+// radioClouds: the ids of access ISP globes reached over the air (Cellular, Fixed Wireless, Satellite),
+// whose WAN link is a radio link too.
+function isRadioLink(link, radioClouds) {
+    if (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul) return true;
+    return link.kind === LINK_KIND.Wan && !!radioClouds && (radioClouds.has(link.toNodeId) || radioClouds.has(link.fromNodeId));
+}
+function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
+function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClouds) ? 0.16 : 0.45; }
 
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
 const ROAM_FADE_MS = 350;
@@ -1541,6 +1546,9 @@ export class LanFlowMap {
         this._roofAccessClouds = new Set(allClouds
             .filter((c) => c.kind === 0 /* AccessIsp */ && c.accessTechnology === 'Satellite')
             .map((c) => c.id));
+        this._radioAccessClouds = new Set(allClouds
+            .filter((c) => c.kind === 0 /* AccessIsp */ && (c.cellularKind || ['Cellular', 'Fixed Wireless', 'Satellite'].includes(c.accessTechnology)))
+            .map((c) => c.id));
         const accessClouds = allClouds.filter((c) => c.order === 0);
         const siblings = allClouds.filter((c) => c.order > 0);
         const fanRad = Math.min(Math.PI * 1.5, Math.max(Math.PI * 0.5, siblings.length * (Math.PI / 8)));
@@ -1693,7 +1701,7 @@ export class LanFlowMap {
         }
         const route = this._cableRoute(link, a, b);
         if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius);
-        const cool = pipeBaseColor(link), restOpacity = pipeRestOpacity(link);
+        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
             color: cool,
@@ -1743,14 +1751,16 @@ export class LanFlowMap {
         }
         const geo = new THREE.TubeGeometry(new SampledCurve(along), along.length - 1, baseRadius, 12, false);
         const grow = { value: 0 };
+        // A cable's look, or a radio link's for a satellite WAN up to its dish.
+        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const mat = new THREE.MeshStandardMaterial({
-            color: COLORS.pipeCool,
-            emissive: COLORS.pipeCool,
+            color: cool,
+            emissive: cool,
             emissiveIntensity: 0.25,
             roughness: 0.8,
             metalness: 0.0,
             transparent: true,
-            opacity: 0.45,
+            opacity: restOpacity,
         });
         mat.onBeforeCompile = (shader) => {
             shader.uniforms.uGrow = grow;
@@ -1760,7 +1770,7 @@ export class LanFlowMap {
         };
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
-        mesh.userData = { link, baseRadius, routed: true, path: along, mid: routeMidpoint(points), grow, swell: 1 };
+        mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: routeMidpoint(points), grow, swell: 1 };
         return mesh;
     }
 
