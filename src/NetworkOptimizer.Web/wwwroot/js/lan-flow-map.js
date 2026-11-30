@@ -6297,21 +6297,26 @@ class ParticleStream {
                 uniform float zoom;
                 void main() {
                     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                    gl_PointSize = size * zoom * (scale / max(-mv.z, 1.0));
+                    // 1.8x: the halo and glow sit round the core, which keeps its earlier size.
+                    gl_PointSize = 1.8 * size * zoom * (scale / max(-mv.z, 1.0));
                     gl_Position = projectionMatrix * mv;
                 }
             `,
             fragmentShader: `
                 uniform vec3 color;
                 void main() {
-                    // A colored core inside a thin dark rim (TJ): the rim disappears on a dark background and outlines
-                    // the dot on a pale wall or floor, where a mid blue or green alone matched the surface's brightness.
+                    // A soft colored core, a soft dark halo, and a faint glow of the dot's color beyond it (TJ): the halo
+                    // gives contrast on a pale wall or floor, the glow keeps the sense of traffic. A hard rim lost both.
                     float r = length(gl_PointCoord - 0.5) * 2.0;
                     if (r > 1.0) discard;
-                    float core = 1.0 - smoothstep(0.5, 0.6, r);
-                    float rim = (1.0 - smoothstep(0.82, 1.0, r)) * (1.0 - core);
-                    vec3 c = mix(vec3(0.03, 0.04, 0.06), color, core);
-                    float a = max(core * 0.95, rim * 0.7);
+                    float aCore = 1.0 - smoothstep(0.2, 0.34, r);
+                    float aHalo = 0.5 * (1.0 - smoothstep(0.3, 0.62, r));
+                    float aGlow = 0.38 * (1.0 - smoothstep(0.4, 1.0, r));
+                    // Layered core over halo over glow.
+                    float aHG = aHalo + aGlow * (1.0 - aHalo);
+                    vec3 cHG = (vec3(0.03, 0.04, 0.06) * aHalo + color * aGlow * (1.0 - aHalo)) / max(aHG, 1e-4);
+                    float a = aCore + aHG * (1.0 - aCore);
+                    vec3 c = (color * aCore + cHG * aHG * (1.0 - aCore)) / max(a, 1e-4);
                     if (a < 0.01) discard;
                     gl_FragColor = vec4(c, a);
                 }
