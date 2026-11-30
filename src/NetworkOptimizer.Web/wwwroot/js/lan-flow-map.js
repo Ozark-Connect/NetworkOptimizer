@@ -2666,6 +2666,15 @@ export class LanFlowMap {
             // that would settle the effective cap below the target.
             accumulator = accumulator % FRAME_MS;
 
+            // The fly-in ends where it was headed, whatever frames were drawn on the way: it runs on the clock, and when
+            // the first frames are slow it ran out of time partway and left the camera there (TJ: the saved view did
+            // not restore; the camera stopped 75% of the way to it).
+            if (this._flyInUntil && now >= this._flyInUntil && this._flyInDone !== this._flyInUntil) {
+                this._flyInDone = this._flyInUntil;
+                if (this._flyInTargetCam) this.camera.position.copy(this._flyInTargetCam);
+                if (this._flyInTargetLookAt) this.controls.target.copy(this._flyInTargetLookAt);
+                this.camera.lookAt(this.controls.target);
+            }
             // Diagnostic (camLog): where the camera really is when a fly-in ends, and any move the map makes by itself
             // (no touch from the viewer) for the 30 s after it, to find what replaced a restored view (TJ).
             if (this._flyInUntil && now >= this._flyInUntil && this._camLoggedFly !== this._flyInUntil) {
