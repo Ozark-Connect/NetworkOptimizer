@@ -3007,9 +3007,11 @@ export class LanFlowMap {
         const bySrc = new Map();
         for (const c of cables) {
             if (c.reversed || c.roof) continue;
-            // A ceiling-mounted end (an AP) takes its own cable down from the ceiling, never a wall plate.
+            // A ceiling-mounted end (an AP) takes its own cable down from the ceiling, and an eave-mounted one
+            // its own through the soffit: never a shared wall plate, nor a trunk to a split point outdoors.
             const fl = floorOf.get(c);
             if (!c.bundle && fl && this._cableRouter.ceilingMounted(fl, c.to)) continue;
+            if (!c.bundle && !c.wan && this._cableRouter._soffit(c)) continue;
             if (!bySrc.has(c.fromKey)) bySrc.set(c.fromKey, []);
             bySrc.get(c.fromKey).push(c);
         }
