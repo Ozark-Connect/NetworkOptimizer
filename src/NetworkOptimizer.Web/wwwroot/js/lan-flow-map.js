@@ -259,10 +259,12 @@ const LINK_HOVER_SWELL = 1.8;
 const LINK_SWELL_MS = 150;
 const LINK_HINT_MS = 750;
 const WAN_LABEL_THRESHOLD_BPS = 500_000;
-// Wired cables: their gap from the wall they run up or down, the spacing of cables side by side on
-// it, in scene units (wide enough for the thickest pipe at full zoom swell), and how sharply a bend
-// is rounded.
-const CABLE_INSET = 0.5;
+// Wired cables: their clearance from the face of the wall they run up or down (the router adds half
+// the drawn wall), the spacing of cables side by side on it, in scene units (wide enough for the
+// thickest pipe at full zoom swell), and how sharply a bend is rounded.
+const CABLE_INSET = 0.35;
+// Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
+const DRAWN_WALL_M = 0.15;
 const CABLE_LANE_STEP = 0.65;
 const CABLE_BEND_RADIUS = 0.6;
 const CABLE_BEND_SAMPLES = 12;
@@ -2894,7 +2896,7 @@ export class LanFlowMap {
             baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building, segs: f.segs, outline: f.outline,
         })), 0.15 * scale);
         this._cableRouter = new CableRouter(graphs, {
-            metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET, laneStep: CABLE_LANE_STEP,
+            metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2, laneStep: CABLE_LANE_STEP,
         });
     }
 
