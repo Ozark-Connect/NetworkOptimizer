@@ -6303,8 +6303,9 @@ class ParticleStream {
             `,
             transparent: true,
             depthWrite: false,
-            depthTest: false, // dots always draw on top - the pipe's transparent geometry was
-                              // occluding them from the side opposite the link's near surface.
+            // Depth-tested, so a device body hides the dots inside and behind it (TJ). Never off again: that was only
+            // needed while the see-through pipes wrote depth and hid their own dots; they no longer do.
+            depthTest: true,
             // Normal blending: a dot paints its own color. Additive, it only added light, which cannot show over a pale
             // wall or floor, and a Wi-Fi link (16% opaque) leaves that wall behind its dots (TJ: barely visible).
             blending: THREE.NormalBlending,
