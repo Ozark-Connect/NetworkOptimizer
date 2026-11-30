@@ -1962,7 +1962,7 @@ export class LanFlowMap {
         // between buildings tapers: thin where it runs within a building, full between them (TJ: beside an in-
         // building cable of the same speed it looked far thicker).
         if (route && route.points.length > 2) {
-            return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside, route.splitAt ?? -1, !!route.knuckle);
+            return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside);
         }
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
@@ -1992,30 +1992,20 @@ export class LanFlowMap {
     // `drawFrom`: the route point the tube starts at (a bundle member that does not draw the shared trunk);
     // its particles still run the whole route.
     // `taper`: thin (CABLE_GIRTH) within a building's footprint, widening to full over CABLE_TAPER_M outside it.
-    // `splitAt`: a shared strand's split point, turned sharp rather than rounded so every branch meets the strand
-    // exactly there; `knuckle`: this tube carries the ball that covers the joint (TJ: rounded, the branches started
-    // apart from the strand and hung in the air).
-    _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0, taper = false, splitAt = -1, knuckle = false) {
+    // A branch of a shared strand (`drawFrom` at the split) starts where the split's bend leaves the shared straight run,
+    // so every branch curves away from the same point on the strand at the standard radius. Never from the corner point
+    // itself: a rounded bend misses it, and the branches started apart from the strand (TJ: gaps).
+    _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0, taper = false) {
         const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
         const path = new THREE.CurvePath();
-        let prev = v[0];
+        let prev = v[0], bendStart = null;
         for (let i = 1; i < v.length - 1; i++) {
-            if (i === splitAt) {
-                // Square rings just either side of the sharp turn: the ring at the turn itself sits askew (the tube
-                // takes the average of the two legs there), and a straight run stretched to it narrowed all the way
-                // to the split (TJ). The askew ring is left inside the knuckle.
-                const e = Math.min(baseRadius * 0.5, v[i - 1].distanceTo(v[i]) / 4, v[i + 1].distanceTo(v[i]) / 4);
-                const before = v[i].clone().add(v[i - 1].clone().sub(v[i]).setLength(e)), after = v[i].clone().add(v[i + 1].clone().sub(v[i]).setLength(e));
-                if (prev.distanceTo(before) > 1e-4) path.add(new THREE.LineCurve3(prev, before));
-                path.add(new THREE.LineCurve3(before, v[i]));
-                path.add(new THREE.LineCurve3(v[i], after));
-                prev = after;
-                continue;
-            }
             const p = v[i], r = Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2, v[i + 1].distanceTo(p) / 2);
             const p1 = p.clone().add(v[i - 1].clone().sub(p).setLength(r));
             const p2 = p.clone().add(v[i + 1].clone().sub(p).setLength(r));
             if (prev.distanceTo(p1) > 1e-4) path.add(new THREE.LineCurve3(prev, p1));
+            // The furthest back any member's bend can start, so it lies on the straight run of every member alike.
+            if (i === drawFrom) bendStart = p.clone().add(v[i - 1].clone().sub(p).setLength(Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2)));
             path.add(new THREE.QuadraticBezierCurve3(p1, p, p2));
             prev = p2;
         }
@@ -2032,7 +2022,7 @@ export class LanFlowMap {
         }
         let drawn = along;
         if (drawFrom > 0 && drawFrom < points.length - 1) {
-            const at = v[drawFrom];
+            const at = bendStart ?? v[drawFrom];
             let k = 0;
             along.forEach((p, i) => { if (p.distanceTo(at) < along[k].distanceTo(at)) k = i; });
             if (k < along.length - 1) drawn = along.slice(k);
@@ -2099,15 +2089,6 @@ export class LanFlowMap {
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
         mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
-        if (knuckle && splitAt > 0 && splitAt < v.length) {
-            // The junction knuckle: the pipe's own material (color, glow, heat) and girth, so it grows with zoom alike.
-            // Exactly the strand's own girth: larger, it bulged past the joint (TJ).
-            const ball = new THREE.SphereGeometry(baseRadius, 16, 12);
-            ball.setAttribute('aGirth', new THREE.BufferAttribute(new Float32Array(ball.attributes.position.count).fill(1), 1));
-            const knot = new THREE.Mesh(ball, mat);
-            knot.position.copy(v[splitAt]);
-            mesh.add(knot);
-        }
         return mesh;
     }
 
@@ -3244,10 +3225,9 @@ export class LanFlowMap {
                 ? [...trunk, ...[{ x: fan[0].x, y: end.y, z: fan[0].z }].filter((q) => Math.hypot(q.x - end.x, q.y - end.y, q.z - end.z) > 1e-4 && Math.hypot(q.x - fan[0].x, q.y - fan[0].y, q.z - fan[0].z) > 1e-4), ...fan]
                 : Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
             // One member draws a shared strand; the rest draw only their branch.
-            // A shared strand: all its members meet at the split, sharp, and its drawer carries the knuckle there.
             const sharedStrand = this._strandDrawer?.has(c.strand), drawer = sharedStrand && this._strandDrawer.get(c.strand) === c.id;
             const drawFrom = sharedStrand && !drawer ? trunk.length - 1 : 0;
-            return { points, drawFrom, inside, splitAt: sharedStrand ? trunk.length - 1 : -1, knuckle: drawer, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
+            return { points, drawFrom, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
         }
         const points = this._cableRouter.routeOne(c);
         return { points: c.reversed ? points.reverse() : points, inside };
@@ -3271,7 +3251,7 @@ export class LanFlowMap {
                 link: link.id, kind: link.kind, from: link.fromNodeId, to: this._linkDrawnToId(link), cap: link.capacityBps,
                 bundle: c?.bundle ?? null, strand: c?.strand ?? null, offset: this._bundleOffsets?.get(link.id) ?? null,
                 split: r3(c?.bundle ? this._bundleSplits?.get(c.bundle) : null), fan: this._bundleFans?.get(link.id)?.map(r3) ?? null,
-                drawFrom: route?.drawFrom ?? null, splitAt: route?.splitAt ?? null, inside: route?.inside ?? null,
+                drawFrom: route?.drawFrom ?? null, inside: route?.inside ?? null,
                 points: route?.points?.map(r3) ?? null,
             });
         }
