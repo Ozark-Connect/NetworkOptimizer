@@ -8,11 +8,11 @@ import * as THREE from 'three';
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
 const FLOOR_OPACITY = 0.25;
-// Walls draw dollhouse style (TJ): a wall whose outer face looks at the camera is cut to a STUB_M stub, the
-// rest of it at CUT_OPACITY; every other wall at WALL_OPACITY. updateWallCutaway applies it as the camera moves.
+// Walls draw dollhouse style (TJ): a wall whose outer face looks at the camera fades to CUT_OPACITY floor to ceiling,
+// every other wall stays at WALL_OPACITY. Never a solid stub along the bottom (TJ: no cutaway house has that lip).
+// updateWallCutaway applies it as the camera moves.
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
-const STUB_M = 0.3;
 const CUT_FADE_S = 0.35;
 const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
@@ -1118,28 +1118,14 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
             }
             let ox = -dz / segLen, oz = dx / segLen;
             if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
-            // Two parts, the stub and the wall above it, each mapping its share of the full wall's texture so
-            // doors, windows and siding line up across the cut.
-            // The faces where the parts meet never draw doubled (TJ: two transparent faces made a seam at the cut):
-            // the upper part has no bottom face, and the stub shows its top only while the wall is cut.
-            const stubH = Math.min(wallH, STUB_M * scale * 0.8), frac = stubH / wallH;
-            let stub = null;
-            for (const [h, base, from, upper] of [[stubH, 0, 0, false], [wallH - stubH, stubH, frac, true]]) {
-                if (h <= 1e-6) continue;
-                // An array, one per box face: three.js applies geometry groups (which faces draw) only then.
-                let material = _createWallMaterial(segMat, segLenM, winding, adjacentMat);
-                if (!Array.isArray(material)) material = Array(6).fill(material);
-                _mapPart(material, h / wallH, from);
-                const geo = _wallPrism(a, b, faceEnds(a, b), faceEnds(b, a), floorY + base, h);
-                // Faces: 0 the end at b, 1 the end at a (each only at a free end), 2 top, 3 bottom, 4 and 5 the sides.
-                const capped = geo.groups.slice(), open = capped.filter((g) => g.materialIndex !== (upper ? 3 : 2));
-                geo.groups = open;
-                const mesh = new THREE.Mesh(geo, material);
-                mesh.userData.wall = { x: mx, z: mz, ox, oz, upper, front: false, stub: upper ? stub : null, capped, open };
-                if (!upper) stub = mesh;
-                parent.add(mesh);
-                walls.push(mesh);
-            }
+            // An array, one per face: three.js applies geometry groups (which faces draw) only then.
+            let material = _createWallMaterial(segMat, segLenM, winding, adjacentMat);
+            if (!Array.isArray(material)) material = Array(6).fill(material);
+            // Faces: 0 the end at b, 1 the end at a (each only at a free end), 2 top, 3 bottom, 4 and 5 the sides.
+            const mesh = new THREE.Mesh(_wallPrism(a, b, faceEnds(a, b), faceEnds(b, a), floorY, wallH), material);
+            mesh.userData.wall = { x: mx, z: mz, ox, oz, front: false };
+            parent.add(mesh);
+            walls.push(mesh);
         }
     }
 }
@@ -1179,21 +1165,10 @@ function _wallPrism(a, b, endA, endB, y0, h) {
     return geo;
 }
 
-// One part of a wall shows the band [from, from + frac] of its full-height texture.
-function _mapPart(material, frac, from) {
-    const seen = new Set();
-    for (const m of Array.isArray(material) ? material : [material]) {
-        const t = m.map;
-        if (!t || seen.has(t)) continue;
-        seen.add(t);
-        t.offset.y += t.repeat.y * from;
-        t.repeat.y *= frac;
-    }
-}
 
 /**
- * Dollhouse walls: a wall whose outer face looks at the camera (between it and the rooms) keeps only its stub,
- * the rest at CUT_OPACITY; the walls behind stay at WALL_OPACITY. Only walls that change are touched.
+ * Dollhouse walls: a wall whose outer face looks at the camera (between it and the rooms) fades to CUT_OPACITY;
+ * the walls behind stay at WALL_OPACITY. Only walls that change side are touched.
  */
 export function updateWallCutaway(group, camera, dt = 0) {
     const walls = group?.userData.walls;
@@ -1204,13 +1179,10 @@ export function updateWallCutaway(group, camera, dt = 0) {
         group.userData.cutCam = { x: c.x, z: c.z };
         for (const mesh of walls) {
             const w = mesh.userData.wall;
-            if (!w.upper) continue;
             const front = (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
             if (front === w.front) continue;
             w.front = front;
             w.target = front ? CUT_OPACITY : WALL_OPACITY;
-            // The stub's top is the cut wall's visible edge; on a whole wall it would draw a seam.
-            if (w.stub) w.stub.geometry.groups = front ? w.stub.userData.wall.capped : w.stub.userData.wall.open;
             fading.add(mesh);
         }
     }
