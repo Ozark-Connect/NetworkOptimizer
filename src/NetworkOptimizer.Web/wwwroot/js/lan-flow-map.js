@@ -6319,10 +6319,11 @@ class ParticleStream {
             `,
             transparent: true,
             depthWrite: false,
-            depthTest: false, // additive dots should always blend on top - the pipe's
-                              // transparent geometry was occluding them from the side
-                              // opposite the link's near surface.
-            blending: THREE.AdditiveBlending,
+            depthTest: false, // dots always draw on top - the pipe's transparent geometry was
+                              // occluding them from the side opposite the link's near surface.
+            // Normal blending: a dot paints its own color. Additive, it only added light, which cannot show over a pale
+            // wall or floor, and a Wi-Fi link (16% opaque) leaves that wall behind its dots (TJ: barely visible).
+            blending: THREE.NormalBlending,
         });
         this._material = material;
         this._sizes = sizes;
