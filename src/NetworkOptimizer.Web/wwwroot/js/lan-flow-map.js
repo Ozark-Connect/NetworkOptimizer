@@ -1659,14 +1659,19 @@ export class LanFlowMap {
     }
 
     _pipeRadiusForCapacity(capacityBps) {
-        if (typeof capacityBps !== 'number' || !Number.isFinite(capacityBps) || capacityBps <= 0) return 0.10 * this._linkScale;
-        // Log scale: 100 Mbps -> 0.13, 1 Gbps -> 0.18, 10 Gbps -> 0.24, 25 Gbps -> 0.28.
-        // Only the base thins with the property factor; the capacity term stays
-        // at designed size so speed-driven girth (and the contrast between
-        // speeds) reads the same on shrunken maps as on a single home.
+        if (typeof capacityBps !== 'number' || !Number.isFinite(capacityBps) || capacityBps <= 0) return 0.06 * this._linkScale;
+        // By decade of speed: 100 Mbps 0.07, 1 Gbps 0.11, 10 Gbps 0.20, capped at 0.22 from 25 Gbps up, so
+        // copper links stay slim and only the fabric reads thick. Only the 0.05 base thins with the property
+        // factor: speed-driven girth (and the contrast between speeds) reads the same on any map size.
         const gbps = capacityBps / 1_000_000_000;
-        const t = Math.log10(Math.max(gbps, 0.01)) + 2;  // 1 Mbps -> 0, 10 Gbps -> 3
-        return 0.10 * this._linkScale + Math.min(t, 3.5) * 0.05;
+        const t = Math.min(Math.max(Math.log10(Math.max(gbps, 0.001)) + 2, 0), 3.4);  // 10 Mbps -> 0, 10 Gbps -> 3
+        const knots = [[0, 0.05], [1, 0.07], [2, 0.11], [3, 0.20], [3.4, 0.22]];
+        let girth = knots[knots.length - 1][1];
+        for (let i = 1; i < knots.length; i++) {
+            const [t1, r1] = knots[i], [t0, r0] = knots[i - 1];
+            if (t <= t1) { girth = r0 + (r1 - r0) * (t - t0) / (t1 - t0); break; }
+        }
+        return 0.05 * this._linkScale + (girth - 0.05);
     }
 
     _nodeRadius(kind) {
