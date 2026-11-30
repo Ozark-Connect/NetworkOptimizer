@@ -293,6 +293,9 @@ const LABEL_FADE_START_DIST = 82;
 const LABEL_FADE_END_DIST = 128;
 // Network device (DOM) labels fade sooner than the client sprites above -
 // they're denser (name + rate badge) and crowd the view faster.
+// A device label's name, this many times a client label's on screen; its CSS font size at scale 1 (0.74rem).
+const NET_LABEL_TO_CLIENT = 1.25;
+const NET_LABEL_FONT_PX = 11.84;
 const NET_LABEL_FADE_START_DIST = 66;
 const NET_LABEL_FADE_END_DIST = 102;
 // Throughput pills fade earlier still - when pulling back, device identity
@@ -5145,18 +5148,16 @@ export class LanFlowMap {
         const halfH = rect.height / 2;
         const tmp = new THREE.Vector3();
         const camPos = this.camera.position;
-        // Reference distance: roughly the fly-in camera target distance (~60u).
-        // At this distance labels render at 100%. Farther = smaller, closer = larger.
+        // WAN pills and RTT labels: full size at REF_DIST, smaller farther out.
         const REF_DIST = 36;
         const MIN_SCALE = 0.24;
         const MAX_SCALE = 1.2;
-        // On large properties the shrink floor scales down with the devices,
-        // so labels keep receding when zoomed out instead of flooring early
-        // and dominating the shrunken scene. The max cap comes down too (by
-        // sqrt, gentler) so mid-zoom building-overview views don't crowd with
-        // full-size labels over shrunken devices. Single-home is unchanged.
-        const minScale = MIN_SCALE * this._deviceScale;
-        const maxScale = MAX_SCALE * Math.sqrt(this._deviceScale);
+        // A device label's name tracks the client labels' on-screen size, NET_LABEL_TO_CLIENT times theirs: its own
+        // rule (full size at 36 units, capped by the square root of the property scale) left it far larger than
+        // the client labels beside it on a large property (TJ). Client label text: 0.635 units tall at full scale.
+        const pxAtUnit = (rect.height || 1) / 2 / Math.tan(this.camera.fov * Math.PI / 360);
+        const labelRef = LABEL_ZOOM_REF_DIST / this._deviceScale;
+        const clientFontPx = (dist) => 0.635 * Math.max(LABEL_ZOOM_MIN, Math.min(1.0, dist / labelRef)) * CLIENT_LABEL_SCALE * pxAtUnit / Math.max(dist, 1);
 
         for (const [nodeId, { el, crowdScale }] of this._floatingLabels) {
             const group = this._nodeMeshes.get(nodeId);
@@ -5181,7 +5182,7 @@ export class LanFlowMap {
             // blend the factor out below 25 units and fully in past 60.
             const crowdT = Math.min(1, Math.max(0, (dist - 25) / 35));
             const crowdF = 1 - (1 - (crowdScale ?? 1)) * crowdT;
-            const scale = Math.max(minScale, Math.min(maxScale, REF_DIST / Math.max(dist, 1))) * crowdF;
+            const scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / NET_LABEL_FONT_PX) * crowdF;
             el.style.transform = `translate(-50%, -100%) scale(${scale.toFixed(3)})`;
             el.style.transformOrigin = 'center bottom';
             el.style.left = `${x}px`;
@@ -5295,7 +5296,8 @@ export class LanFlowMap {
             el.style.opacity = fade.toFixed(3);
             const x = (tmp.x * halfW) + halfW;
             const y = -(tmp.y * halfH) + halfH;
-            const scale = Math.max(minScale, Math.min(maxScale, REF_DIST / Math.max(dist, 1)));
+            // A rate pill's text matches a device label's (0.7rem, 11.2 px at scale 1).
+            const scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / 11.2);
             el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
             el.style.left = `${x}px`;
             el.style.top = `${y}px`;
