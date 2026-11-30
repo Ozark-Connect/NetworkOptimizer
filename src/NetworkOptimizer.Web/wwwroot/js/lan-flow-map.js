@@ -397,6 +397,9 @@ export class LanFlowMap {
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
         this.controls.target.set(0, 0, 0);
+        // A pinch zooms toward the point between the fingers (the wheel toward the cursor), and the orbit origin
+        // moves in front of the camera: the next rotate pivots on what the viewer zoomed into.
+        this.controls.zoomToCursor = true;
         // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
         // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
         const canvasEl = this.renderer.domElement;
@@ -514,17 +517,14 @@ export class LanFlowMap {
             this._tapStart = null;
             if (this._repositionMode || !start || start.id !== e.pointerId
                 || Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 8) return;
-            // A tapped pill shows its health badge as a hover does; a double-tap opens its link, as its double-click does.
-            const pill = this._pressPill;
-            if (pill) pill.el.classList.add('is-pressed');
+            // A tapped pill shows its health badge as a hover does.
+            if (this._pressPill) this._pressPill.el.classList.add('is-pressed');
             else this._onPointerMove(e);
             const last = this._lastTap, now = performance.now();
             this._lastTap = { t: now, x: e.clientX, y: e.clientY };
             if (last && now - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
                 this._lastTap = null;
-                const href = pill ? this._linkHealth?.get(pill.link.id)?.href : null;
-                if (href) navigate(href);
-                else if (!pill) this._onDoubleClick(e);
+                this._onDoubleClick(e);
             }
         });
 
