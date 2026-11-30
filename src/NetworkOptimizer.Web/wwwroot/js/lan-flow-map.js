@@ -6204,30 +6204,6 @@ export class LanFlowMap {
 // Density and velocity both scale with rate (spec 5.7.1 hybrid dot semantics).
 // ----------------------------------------------------------------------------
 
-// Shared circular-dot texture so PointsMaterial renders round dots instead
-// of the default square gl_Point quads. Generated lazily on first use,
-// then memoized so every stream instance shares the same texture handle.
-let _dotTexture = null;
-function _getDotTexture() {
-    if (_dotTexture) return _dotTexture;
-    const size = 64;
-    const canvas = document.createElement('canvas');
-    canvas.width = size; canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    // Radial gradient: bright center -> soft edge -> transparent at the rim.
-    // Soft edge keeps the dot reading as round even at small on-screen sizes.
-    const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    grad.addColorStop(0.0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.35, 'rgba(255,255,255,0.85)');
-    grad.addColorStop(0.7, 'rgba(255,255,255,0.25)');
-    grad.addColorStop(1.0, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
-    _dotTexture = new THREE.CanvasTexture(canvas);
-    _dotTexture.needsUpdate = true;
-    return _dotTexture;
-}
-
 // A cable's sampled points as a curve whose parameter steps sample by sample, so TubeGeometry puts
 // exactly one ring on each sample. Its stock arc-length spacing would ignore where the bends are.
 class SampledCurve extends THREE.Curve {
@@ -6297,7 +6273,6 @@ class ParticleStream {
         const material = new THREE.ShaderMaterial({
             uniforms: {
                 color: { value: new THREE.Color(color) },
-                map: { value: _getDotTexture() },
                 scale: { value: 600.0 },
                 zoom: { value: 1.0 },
             },
@@ -6313,11 +6288,17 @@ class ParticleStream {
             `,
             fragmentShader: `
                 uniform vec3 color;
-                uniform sampler2D map;
                 void main() {
-                    vec4 tex = texture2D(map, gl_PointCoord);
-                    if (tex.a < 0.01) discard;
-                    gl_FragColor = vec4(color, tex.a * 0.92);
+                    // A colored core inside a thin dark rim (TJ): the rim disappears on a dark background and outlines
+                    // the dot on a pale wall or floor, where a mid blue or green alone matched the surface's brightness.
+                    float r = length(gl_PointCoord - 0.5) * 2.0;
+                    if (r > 1.0) discard;
+                    float core = 1.0 - smoothstep(0.5, 0.6, r);
+                    float rim = (1.0 - smoothstep(0.82, 1.0, r)) * (1.0 - core);
+                    vec3 c = mix(vec3(0.03, 0.04, 0.06), color, core);
+                    float a = max(core * 0.95, rim * 0.7);
+                    if (a < 0.01) discard;
+                    gl_FragColor = vec4(c, a);
                 }
             `,
             transparent: true,
