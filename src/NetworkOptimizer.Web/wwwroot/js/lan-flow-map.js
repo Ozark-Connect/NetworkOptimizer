@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=19';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=20';
 
 const COLORS = {
     background: 0x1c2128,
@@ -229,6 +229,9 @@ const BUNDLE_WALL_REACH_M = 1.5;
 
 // Cable ends from one device this close together (metres, chained) share one trunk to where they sit.
 const CABLE_CLUSTER_M = 1.5;
+
+// A routed cable's girth as a share of a straight pipe's for the same speed.
+const CABLE_GIRTH = 0.5;
 
 // How far below the drawn ceiling a ceiling-mount AP's centre sits, in metres: its body hugs the ceiling.
 const CEILING_AP_DROP_M = 0.1;
@@ -1738,7 +1741,9 @@ export class LanFlowMap {
             return new THREE.Group();
         }
         const route = this._cableRoute(link, a, b);
-        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius, route.mid, route.drawFrom);
+        // A routed cable draws at CABLE_GIRTH of a straight pipe's girth: inside a building it runs beside
+        // walls and other cables, and at full girth it read as a hose.
+        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius * CABLE_GIRTH, route.mid, route.drawFrom);
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({

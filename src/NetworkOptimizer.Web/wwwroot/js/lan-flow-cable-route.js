@@ -376,7 +376,10 @@ export class CableRouter {
         if (!w) return [{ ...s }, { ...me.to }];
         const t = w.t, n = w.n;
         const along = (p) => (p.x - w.x) * t.x + (p.z - w.z) * t.z;
-        const plane = (tv, y) => ({ x: w.x + t.x * tv + n.x * this.inset, y, z: w.z + t.z * tv + n.z * this.inset });
+        // The lanes sit a little in front of the wall, so a cable rising to the ceiling behind the switch
+        // (a ceiling-mounted device's) runs against the wall behind them instead of through them.
+        const depth = this.inset + this.step * 0.4;
+        const plane = (tv, y) => ({ x: w.x + t.x * tv + n.x * depth, y, z: w.z + t.z * tv + n.z * depth });
         const ts = along(s), hw = 0.18 * this.planMetre, hh = 0.06 * this.metre;
         const step = Math.max(0.07 * this.metre, this.step * 0.5);
         for (const above of [false, true]) {
