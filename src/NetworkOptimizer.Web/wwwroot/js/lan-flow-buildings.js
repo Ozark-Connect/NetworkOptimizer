@@ -8,6 +8,7 @@ import * as THREE from 'three';
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
 const FLOOR_OPACITY = 0.55;
+const GROUND_OPACITY = 0.35;
 const FLOOR_TILE_M = 1.0;
 // Overhead lighting: a soft pool of light every LIGHT_GRID_M across each floor (TJ: every room gets basic, nicely
 // diffused overhead light), each LIGHT_POOL_M across.
@@ -1197,8 +1198,8 @@ function _ceilingLightMap(outlines, x0, x1, z0, z1, scale) {
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
 }
-// The ground at grade (TJ): a visible plane around the buildings, with each building's ground-floor footprint cut
-// out so basements show through from above. It catches shadows and fades out at its edge.
+// The ground at grade (TJ): a see-through plane around the buildings, with each building's ground-floor footprint
+// cut out. It catches shadows and fades out at its edge.
 function _buildGroundShadow(buildings, scale, group) {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, ground = Infinity;
     const groundFloors = [];
@@ -1234,10 +1235,11 @@ function _buildGroundShadow(buildings, scale, group) {
     fctx.fillStyle = g;
     fctx.fillRect(0, 0, 128, 128);
     const mat = new THREE.MeshStandardMaterial({
-        color: 0x2a3328, roughness: 1, metalness: 0, transparent: true, alphaMap: new THREE.CanvasTexture(fade),
+        color: 0x2a3328, roughness: 1, metalness: 0, transparent: true, opacity: GROUND_OPACITY,
+        alphaMap: new THREE.CanvasTexture(fade), depthWrite: false,
     });
     const plane = new THREE.Mesh(geo, mat);
-    // Drawn first and writing depth, so a basement's see-through walls never show through the ground.
+    // See-through (TJ), so basements and underground cable runs show beneath it; drawn first among the see-through.
     plane.renderOrder = -1;
     plane.position.y = ground - 0.02 * scale;
     plane.receiveShadow = true;
