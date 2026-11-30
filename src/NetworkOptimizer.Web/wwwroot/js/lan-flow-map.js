@@ -98,6 +98,25 @@ function offsetPolyline(pts, a, b) {
     return out;
 }
 
+// A wall segment's kind by its material prefix (WallHeights.KindOf) and its band [bottom, top] as fractions of the wall
+// height: the snapshot's, else full height for a wall and 0.91 m of 2.9 for a guardrail (an older server sends none).
+function _segKind(w, i) {
+    const m = String((w.materials && w.materials[i]) || w.material || '');
+    return m.startsWith('door_') ? 'door' : m.startsWith('window_') ? 'window' : m.startsWith('guardrail_') ? 'guardrail' : 'wall';
+}
+function _segBand(w, i) {
+    const b = w.bands && w.bands[i];
+    if (Array.isArray(b) && b.length === 2 && b[1] > b[0]) return b;
+    return _segKind(w, i) === 'guardrail' ? [0, 0.91 / 2.9] : [0, 1];
+}
+// True for a segment cables route along: any opening, and a wall or guardrail that runs floor to (near) ceiling.
+function _cableWall(w, i) {
+    const k = _segKind(w, i);
+    if (k === 'door' || k === 'window') return true;
+    const [b0, b1] = _segBand(w, i);
+    return b0 <= 0.02 && b1 >= 0.9;
+}
+
 // A material and every texture it holds. A shared texture (wall looks clone one) is freed when its last clone goes.
 function _disposeMaterial(m) {
     for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap']) if (m[k]) m[k].dispose();
@@ -1615,6 +1634,14 @@ export class LanFlowMap {
                 for (const wall of floor.walls || []) {
                     const pts = wall.points || [];
                     for (let i = 0; i < pts.length - 1; i++) {
+                        // A device hangs on no guardrail, and on a partial wall only within its height (a TV never
+                        // floats above a railing).
+                        const kind = _segKind(wall, i);
+                        if (kind === 'guardrail') continue;
+                        if (kind === 'wall') {
+                            const [b0, b1] = _segBand(wall, i), h = (pos.y - floorY) / wallH;
+                            if (h < b0 - 0.02 || h > b1 + 0.02) continue;
+                        }
                         const ax = -pts[i].x * scale, az = pts[i].y * scale;
                         const dx = -pts[i + 1].x * scale - ax, dz = pts[i + 1].y * scale - az;
                         const len2 = dx * dx + dz * dz;
@@ -3268,12 +3295,17 @@ export class LanFlowMap {
         };
         (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
-                const segs = [];
+                const segs = [], cableSegs = [];
                 // The building's outline on this floor: the wall loop enclosing the most area.
                 let outline = null, outlineArea = 0;
                 for (const w of f.walls || []) {
                     const pts = (w.points || []).map(pt => ({ x: -pt.x * scale, z: pt.y * scale }));
-                    for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i]]);
+                    for (let i = 1; i < pts.length; i++) {
+                        segs.push([pts[i - 1], pts[i]]);
+                        // A cable climbs no guardrail or half wall: those leave the cable graph. Doors and windows
+                        // stay in it (part of the wall line; without them the graph breaks at every doorway).
+                        if (_cableWall(w, i - 1)) cableSegs.push([pts[i - 1], pts[i]]);
+                    }
                     // A guardrail is never the building's outline (a deck railing round the house).
                     if (pts.length < 3 || guardrailOnly(w)) continue;
                     let a = 0;
@@ -3283,13 +3315,15 @@ export class LanFlowMap {
                     }
                     if (Math.abs(a) / 2 > outlineArea) { outlineArea = Math.abs(a) / 2; outline = pts; }
                 }
-                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, level: f.floorNumber, segs, outline, building });
+                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, level: f.floorNumber, segs, cableSegs, outline, building });
             }
         });
         // Wired cables route beside these walls (lan-flow-cable-route.js). Floor heights and the
-        // slack match _placeInRoom, so a cable and its devices agree on which floor they are on.
+        // slack match _placeInRoom, so a cable and its devices agree on which floor they are on. A floor with only
+        // guardrails and half walls keeps them all: a floor with no segments drops out of the graph (floorAt).
         const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
-            baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building, segs: f.segs, outline: f.outline,
+            baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building,
+            segs: f.cableSegs.length ? f.cableSegs : f.segs, outline: f.outline,
         })), 0.15 * scale);
         // No walls and no placed device: only the auto layout, whose tiers sit far apart, so a routed cable dropped
         // deep under the lower end. Its links draw straight instead.
