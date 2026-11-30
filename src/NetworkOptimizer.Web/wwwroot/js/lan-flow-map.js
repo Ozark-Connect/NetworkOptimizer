@@ -2525,9 +2525,21 @@ export class LanFlowMap {
             const facing = group.userData.faceCamera;
             if (facing) facing.rotation.y = Math.atan2(camPos.x - group.position.x, camPos.z - group.position.z);
         }
+        // A pipe's girth follows the camera's distance to its nearest point, never its midpoint: a long link
+        // (a mesh backhaul to a far AP) has a distant midpoint, and scaled from it, it read twice as thick as
+        // the short pipes beside it where you were looking.
+        const axis = this._pipeAxis ??= new THREE.Vector3();
+        const toCam = this._pipeToCam ??= new THREE.Vector3();
         for (const { pipe, down, up } of this._linkMeshes.values()) {
             if (!pipe) continue;
-            const dist = camPos.distanceTo(pipe.position);
+            let dist = camPos.distanceTo(pipe.position);
+            const height = pipe.geometry?.parameters?.height;
+            if (pipe.isMesh && height > 0) {
+                const half = height * pipe.scale.y / 2;
+                axis.set(0, 1, 0).applyQuaternion(pipe.quaternion);
+                const along = Math.max(-half, Math.min(half, toCam.copy(camPos).sub(pipe.position).dot(axis)));
+                dist = toCam.sub(axis.multiplyScalar(along)).length();
+            }
             const z = Math.max(linkMin, Math.min(linkMax, dist / LINK_ZOOM_REF_DIST));
             pipe.scale.x = z;
             pipe.scale.z = z;
