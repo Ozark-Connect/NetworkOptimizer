@@ -107,56 +107,59 @@ public class MeshOptimizationService : IMeshOptimizationService
         // /var/run/wpa_supplicant/wpa_supplicant-<iface>/<iface>; U6-class APs run a per-interface
         // wpa_supplicant whose socket is flat at /var/run/wpa_supplicant/<iface>. Both name the
         // socket file <iface>, so probe both parents at call time and use whichever holds the live
-        // socket. iface is validated above (^vwiresta\d+$), so it's safe to interpolate into the
+        // socket. The name is validated (^vwiresta\d+$), so it's safe to interpolate into the
         // shell. (BusyBox / POSIX sh, runtime only.)
-        var ctrlDir = $"\"$(for d in /var/run/wpa_supplicant/wpa_supplicant-{iface} /var/run/wpa_supplicant; " +
-            $"do [ -S \"$d/{iface}\" ] && {{ printf %s \"$d\"; break; }}; done)\"";
-        var wc = $"wpa_cli -p {ctrlDir} -i {iface}";
+        static string WpaCli(string sta) =>
+            $"wpa_cli -p \"$(for d in /var/run/wpa_supplicant/wpa_supplicant-{sta} /var/run/wpa_supplicant; " +
+            $"do [ -S \"$d/{sta}\" ] && {{ printf %s \"$d\"; break; }}; done)\" -i {sta}";
 
+        var wc = WpaCli(iface);
         var before = await ReadLinkAsync(target, wc, cancellationToken);
+
+        // An MLO backhaul is one vwiresta interface per link. UniFi can name the interface of a
+        // link that is down, so the link that is up is found on the device.
+        var staLinks = before.ApMld != null || before.Bssid == null
+            ? await ReadStaLinksAsync(target, cancellationToken)
+            : [];
+        if (before.Bssid == null && staLinks.FirstOrDefault(l => l.Bssid != null) is { } live && live.Iface != iface)
+        {
+            iface = live.Iface;
+            wc = WpaCli(iface);
+            before = await ReadLinkAsync(target, wc, cancellationToken);
+        }
+
         if (before.Bssid == null)
         {
             _logger.LogDebug("[MeshOptimize] {Ap}: could not read backhaul status on {Iface}", apName, iface);
             return MeshOptimizationResult.Failed(iface, "Couldn't read the mesh backhaul status.");
         }
 
+        var mlo = before.ApMld != null;
+        var downBefore = mlo ? DownLinks(staLinks) : [];
+
         var beforeMloLinks = await ReadMloLinksAsync(target, before, cancellationToken);
         if (beforeMloLinks.Count > 0)
             before = before with { Rssi = beforeMloLinks.Max(l => l.Rssi) };
 
-        var (scanOk, _) = await Run(target, $"{wc} scan", cancellationToken);
+        // The firmware's own periodic scan runs on one link only, so it never sees the parent as a
+        // full MLO candidate and never re-adds a link that is down. A scan on every link does both.
+        var (scanOk, _) = mlo
+            ? await ScanAllLinksAsync(target, cancellationToken)
+            : await Run(target, $"{wc} scan", cancellationToken);
         if (!scanOk)
             return MeshOptimizationResult.Failed(iface, "Couldn't start the backhaul scan.");
 
         // The scan blips the backhaul, then the AP evaluates results and roams on its own, which
         // can land several seconds after the scan returns. A single early read sees the old parent
-        // and wrongly reports "already on best", so poll the link and stop as soon as the BSSID
-        // changes (or the window closes). Reads during the blip can come back empty; keep the last
-        // good one.
-        var after = new LinkRead(null, null, null, null);
-        var moved = false;
-        var pollAttempts = before.ApMld != null ? MloRoamPollAttempts : RoamPollAttempts;
-        for (var attempt = 0; attempt < pollAttempts; attempt++)
-        {
-            try
-            {
-                await Task.Delay(RoamPollInterval, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                return MeshOptimizationResult.Failed(iface, "Mesh optimization was cancelled.");
-            }
+        // and wrongly reports "already on best", so poll the link and stop as soon as the parent
+        // changes or a down link comes back (or the window closes).
+        var pass = await PollAsync(target, wc, mlo,
+            (link, links) => IsNewParent(before, link) || (downBefore.Count > 0 && link.ApMld != null && downBefore.All(i => IsUp(links, i))),
+            cancellationToken);
+        if (pass == null)
+            return MeshOptimizationResult.Failed(iface, "Mesh optimization was cancelled.");
 
-            var read = await ReadLinkAsync(target, wc, cancellationToken);
-            if (read.Bssid == null) continue;
-
-            after = read;
-            if (IsNewParent(before, read))
-            {
-                moved = true;
-                break;
-            }
-        }
+        var (after, afterLinks) = pass.Value;
 
         // Every read came back empty (the scan can drop the SSH session). Don't assert "already on
         // best" - the card refresh that follows is the source of truth for the current parent.
@@ -173,12 +176,78 @@ public class MeshOptimizationService : IMeshOptimizationService
             };
         }
 
+        var moved = IsNewParent(before, after);
+        var stillDown = new List<RadioBand>();
+        if (mlo && after.ApMld != null)
+        {
+            // The links of one association complete a second or two apart, and a join can still
+            // fail there: read once more so the result is the state it settled in.
+            if (moved || downBefore.Count > 0)
+            {
+                if (!await DelayAsync(RoamPollInterval, cancellationToken))
+                    return MeshOptimizationResult.Failed(iface, "Mesh optimization was cancelled.");
+                var settled = await ReadStaLinksAsync(target, cancellationToken);
+                if (SameMld(ParentMld(settled), after.ApMld)) afterLinks = settled;
+            }
+
+            // Only a link the parent beacons counts as down: an MLO child can share a single band
+            // with its parent, and that interface stays unassociated by design.
+            var parent = after.ApMld;
+            var down = DownLinks(afterLinks);
+            var offered = down.Count > 0
+                ? await ReadOfferedLinksAsync(target, down, parent, cancellationToken)
+                : new Dictionary<string, RadioBand>();
+
+            // A roam back to a stronger parent can come up with one link: the association on the
+            // other fails locally and the firmware does not retry. A second scan on every link
+            // brings it up. A link that was down before and survived the first scan is left alone.
+            var joinedNow = moved || downBefore.Count == 0;
+            if (offered.Count > 0 && joinedNow)
+            {
+                if (!await DelayAsync(MissingLinkSettle, cancellationToken))
+                    return MeshOptimizationResult.Failed(iface, "Mesh optimization was cancelled.");
+
+                var settled = await ReadStaLinksAsync(target, cancellationToken);
+                if (SameMld(ParentMld(settled), parent) && DownLinks(settled).Any(offered.ContainsKey))
+                {
+                    _logger.LogDebug("[MeshOptimize] {Ap}: {Links} down after the join, scanning again",
+                        apName, string.Join(", ", DownLinks(settled)));
+                    await ScanAllLinksAsync(target, cancellationToken);
+                    var second = await PollAsync(target, wc, mlo,
+                        (link, links) => !SameMld(link.ApMld, parent) || offered.Keys.All(i => IsUp(links, i)),
+                        cancellationToken);
+                    if (second == null)
+                        return MeshOptimizationResult.Failed(iface, "Mesh optimization was cancelled.");
+                    if (second.Value.Link.Bssid != null)
+                        (after, afterLinks) = second.Value;
+                }
+                else if (settled.FirstOrDefault(l => l.Bssid != null && l.ApMld != null) is { } up)
+                {
+                    after = new LinkRead(up.Bssid, null, null, up.ApMld);
+                    afterLinks = settled;
+                }
+
+                moved = IsNewParent(before, after);
+            }
+
+            // The offered set was read for one parent; a later roam to another makes it stale.
+            if (SameMld(after.ApMld, parent))
+                stillDown = offered.Where(o => !IsUp(afterLinks, o.Key)).Select(o => o.Value).Distinct().ToList();
+        }
+
         var afterMloLinks = await ReadMloLinksAsync(target, after, cancellationToken);
         if (afterMloLinks.Count > 0)
             after = after with { Rssi = afterMloLinks.Max(l => l.Rssi) };
         // An MLO link with no fresh scan entry has no signal to report; non-MLO keeps "signal unknown".
         var signal = afterMloLinks.Count > 0 ? DescribeLinks(afterMloLinks) : after.ApMld != null ? null : Describe(after.Rssi);
         var suffix = signal != null ? $" ({signal})" : "";
+
+        var backUp = moved ? [] : downBefore.Where(i => IsUp(afterLinks, i)).ToList();
+        var restored = backUp.Count > 0;
+        var message = BuildMessage(
+            moved, restored,
+            afterMloLinks.Where(l => backUp.Contains(l.Iface)).Select(l => l.Band).Distinct().ToList(),
+            stillDown, suffix);
 
         var result = new MeshOptimizationResult
         {
@@ -188,20 +257,213 @@ public class MeshOptimizationService : IMeshOptimizationService
             AfterBssid = after.Bssid,
             AfterRssi = after.Rssi,
             AfterLinkSpeedMbps = after.LinkSpeedMbps,
-            Action = moved ? "moved" : "noop",
+            Action = moved ? "moved" : restored ? "restored" : "noop",
             Ok = true,
-            Message = moved
-                ? $"Moved to a stronger parent{suffix}."
-                : $"Already on the best parent{suffix}."
+            LinkStillDown = stillDown.Count > 0,
+            Message = message
         };
 
         _logger.LogInformation(
-            "[MeshOptimize] {Ap} ({Iface}): {Action} {BeforeBssid}({BeforeRssi}) -> {AfterBssid}({AfterRssi}) mld {BeforeMld} -> {AfterMld}{Links}",
+            "[MeshOptimize] {Ap} ({Iface}): {Action} {BeforeBssid}({BeforeRssi}) -> {AfterBssid}({AfterRssi}) mld {BeforeMld} -> {AfterMld}{Links}{Down}",
             apName, iface, result.Action, before.Bssid, before.Rssi, after.Bssid, after.Rssi,
-            before.ApMld ?? "-", after.ApMld ?? "-", afterMloLinks.Count > 0 ? $" links {signal}" : "");
+            before.ApMld ?? "-", after.ApMld ?? "-", afterMloLinks.Count > 0 ? $" links {signal}" : "",
+            stillDown.Count > 0 ? $" down {string.Join(", ", stillDown.Select(b => b.ToDisplayString()))}" : "");
 
         return result;
     }
+
+    /// <summary>
+    /// The toast for a finished re-pair. A restored link names its band when the scan cache still
+    /// holds it; a link the parent offers that stayed down is appended to any outcome.
+    /// </summary>
+    internal static string BuildMessage(
+        bool moved, bool restored, IReadOnlyList<RadioBand> restoredBands, IReadOnlyList<RadioBand> stillDown, string suffix)
+    {
+        static string Bands(IReadOnlyList<RadioBand> bands) =>
+            string.Join(" and ", bands.OrderByDescending(b => b).Select(b => b.ToDisplayString()));
+
+        var message = moved
+            ? $"Moved to a stronger parent{suffix}."
+            : restored
+                ? $"Restored the {(restoredBands.Count > 0 ? Bands(restoredBands) : "missing")} {(restoredBands.Count > 1 ? "links" : "link")} to the same parent{suffix}."
+                : $"Already on the best parent{suffix}.";
+
+        return stillDown.Count == 0
+            ? message
+            : $"{message} The {Bands(stillDown)} {(stillDown.Count > 1 ? "links are" : "link is")} still down. Run Re-pair Uplink again.";
+    }
+
+    /// <summary>
+    /// The firmware keeps a link that failed to join pending for 38-47 s before it gives up on it.
+    /// The second scan waits past that; a scan inside it is untested.
+    /// </summary>
+    private static readonly TimeSpan MissingLinkSettle = TimeSpan.FromSeconds(60);
+
+    /// <summary>Opens a loop over every vwiresta interface, with <c>$i</c> the name and <c>$d</c> its control dir.</summary>
+    private const string ForEachSta =
+        "for i in $(ls /sys/class/net 2>/dev/null | grep -x 'vwiresta[0-9]*'); do " +
+        "d=\"$(for d in /var/run/wpa_supplicant/wpa_supplicant-$i /var/run/wpa_supplicant; " +
+        "do [ -S \"$d/$i\" ] && { printf %s \"$d\"; break; }; done)\"; [ -n \"$d\" ] || continue; ";
+
+    /// <summary>
+    /// One vwiresta interface. <c>Bssid</c> is null while the link is not associated. <c>Dropped</c>
+    /// marks a link the firmware took into an MLO association that then failed to join: its status
+    /// reads an all-zero BSSID, where an interface the backhaul does not use reads none.
+    /// </summary>
+    internal sealed record StaLink(string Iface, string? Bssid, string? ApMld, bool Dropped = false);
+
+    private static bool IsUp(IReadOnlyList<StaLink> links, string iface) =>
+        links.Any(l => l.Iface == iface && l.Bssid != null);
+
+    private static bool SameMld(string? mld, string? parent) =>
+        mld != null && string.Equals(mld, parent, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The AP MLD the backhaul is associated to, or null when no link is up or the parent is not MLO.</summary>
+    internal static string? ParentMld(IReadOnlyList<StaLink> links) =>
+        links.FirstOrDefault(l => l.Bssid != null && l.ApMld != null)?.ApMld;
+
+    /// <summary>Dropped links while another link of the backhaul is up on an MLO parent.</summary>
+    internal static List<string> DownLinks(IReadOnlyList<StaLink> links) =>
+        ParentMld(links) == null ? [] : links.Where(l => l.Dropped).Select(l => l.Iface).ToList();
+
+    private async Task<List<StaLink>> ReadStaLinksAsync(Ssh.DeviceSshTarget target, CancellationToken cancellationToken)
+    {
+        var (ok, output) = await Run(
+            target, ForEachSta + "echo \"#sta $i\"; wpa_cli -p \"$d\" -i $i status; done", cancellationToken);
+        return ok ? ParseStaLinks(output) : [];
+    }
+
+    /// <summary>Parses the per-interface <c>status</c> blocks.</summary>
+    internal static List<StaLink> ParseStaLinks(string? output)
+    {
+        var links = new List<StaLink>();
+        foreach (var block in (output ?? "").Split("#sta ", StringSplitOptions.RemoveEmptyEntries))
+        {
+            var iface = block.Split('\n', 2)[0].Trim();
+            if (!ValidStaIface.IsMatch(iface)) continue;
+            var bssid = MatchValue(block, @"(?im)^bssid=([0-9a-f:]{17})");
+            links.Add(new StaLink(
+                iface,
+                RealBssid(bssid),
+                MatchValue(block, @"(?im)^mlo_ap_mld=([0-9a-f:]{17})"),
+                Dropped: bssid != null && RealBssid(bssid) == null));
+        }
+        return links;
+    }
+
+    private Task<(bool success, string output)> ScanAllLinksAsync(Ssh.DeviceSshTarget target, CancellationToken cancellationToken) =>
+        Run(target, ForEachSta + "wpa_cli -p \"$d\" -i $i scan; done", cancellationToken);
+
+    /// <summary>
+    /// Which of the down links the parent beacons, with the band of each, read from each
+    /// interface's own scan cache.
+    /// </summary>
+    private async Task<Dictionary<string, RadioBand>> ReadOfferedLinksAsync(
+        Ssh.DeviceSshTarget target, IReadOnlyList<string> down, string parentMld, CancellationToken cancellationToken)
+    {
+        var (ok, output) = await Run(
+            target,
+            ForEachSta + "echo \"#sta $i\"; " +
+            "for b in $(wpa_cli -p \"$d\" -i $i scan_results | sed 1d | cut -f1 | sort -u | head -16); do " +
+            "echo '#bss'; wpa_cli -p \"$d\" -i $i bss $b | grep -E '^(freq|age|ap_mld_addr)='; done; done",
+            cancellationToken);
+        return ok ? ParseOfferedLinks(output, down, parentMld) : [];
+    }
+
+    /// <summary>Oldest scan-cache entry that still counts as the parent beaconing: the poll window plus slack.</summary>
+    private const int MaxOfferedAgeSeconds = 120;
+
+    /// <summary>Maps each down interface whose scan cache holds a fresh BSS of the parent's AP MLD to that BSS's band.</summary>
+    internal static Dictionary<string, RadioBand> ParseOfferedLinks(string? output, IReadOnlyList<string> down, string parentMld)
+    {
+        var offered = new Dictionary<string, RadioBand>();
+        foreach (var block in (output ?? "").Split("#sta ", StringSplitOptions.RemoveEmptyEntries))
+        {
+            var iface = block.Split('\n', 2)[0].Trim();
+            if (!down.Contains(iface)) continue;
+
+            foreach (var bss in block.Split("#bss", StringSplitOptions.RemoveEmptyEntries).Skip(1))
+            {
+                // The cache keeps a BSS for minutes after it stops beaconing; the scan just run makes a live one fresh.
+                var band = RadioBandExtensions.FromFrequencyMhz(MatchInt(bss, @"(?im)^freq=(\d+)") ?? 0);
+                if (SameMld(MatchValue(bss, @"(?im)^ap_mld_addr=([0-9a-f:]{17})"), parentMld)
+                    && band != RadioBand.Unknown && MatchInt(bss, @"(?im)^age=(\d+)") is <= MaxOfferedAgeSeconds)
+                {
+                    offered[iface] = band;
+                    break;
+                }
+            }
+        }
+        return offered;
+    }
+
+    /// <summary>
+    /// Polls the backhaul until <paramref name="settled"/> accepts a read or the window closes, and
+    /// returns the last good read. Reads during the blip can come back empty; those are skipped.
+    /// Null when cancelled.
+    /// </summary>
+    private async Task<(LinkRead Link, List<StaLink> Links)?> PollAsync(
+        Ssh.DeviceSshTarget target, string wc, bool mlo,
+        Func<LinkRead, List<StaLink>, bool> settled, CancellationToken cancellationToken)
+    {
+        var after = new LinkRead(null, null, null, null);
+        var links = new List<StaLink>();
+        var plainReads = 0;
+        var attempts = mlo ? MloRoamPollAttempts : RoamPollAttempts;
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            if (!await DelayAsync(RoamPollInterval, cancellationToken))
+                return null;
+
+            if (mlo)
+            {
+                // Any link can carry the association after a roam, so every interface is read.
+                var read = await ReadStaLinksAsync(target, cancellationToken);
+                var up = read.FirstOrDefault(l => l.Bssid != null && l.ApMld != null);
+                if (up == null)
+                {
+                    // A link mid-association can read its BSSID before its AP MLD, so a parent
+                    // counts as non-MLO only on the second such read.
+                    up = read.FirstOrDefault(l => l.Bssid != null);
+                    if (up == null || ++plainReads < 2) continue;
+                }
+                else
+                {
+                    plainReads = 0;
+                }
+
+                links = read;
+                after = new LinkRead(up.Bssid, null, null, up.ApMld);
+            }
+            else
+            {
+                var read = await ReadLinkAsync(target, wc, cancellationToken);
+                if (read.Bssid == null) continue;
+                after = read;
+            }
+
+            if (settled(after, links)) break;
+        }
+
+        return (after, links);
+    }
+
+    /// <summary>False when cancelled.</summary>
+    private static async Task<bool> DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(delay, cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private static string? RealBssid(string? bssid) =>
+        bssid == null || bssid == "00:00:00:00:00:00" ? null : bssid;
 
     /// <summary>
     /// An MLO backhaul names its parent by the AP MLD address; the link BSSID in status is one
@@ -218,17 +480,14 @@ public class MeshOptimizationService : IMeshOptimizationService
     /// (<c>bss</c>) of its own BSSID. Empty for a non-MLO link, or one whose signal_poll already
     /// reported RSSI, so that path is unchanged.
     /// </summary>
-    private async Task<List<(RadioBand Band, int Rssi)>> ReadMloLinksAsync(
+    private async Task<List<(string Iface, RadioBand Band, int Rssi)>> ReadMloLinksAsync(
         Ssh.DeviceSshTarget target, LinkRead link, CancellationToken cancellationToken)
     {
         if (link.ApMld == null || link.Rssi != null)
             return [];
 
-        const string command =
-            "for i in $(ls /sys/class/net 2>/dev/null | grep -x 'vwiresta[0-9]*'); do " +
-            "d=\"$(for d in /var/run/wpa_supplicant/wpa_supplicant-$i /var/run/wpa_supplicant; " +
-            "do [ -S \"$d/$i\" ] && { printf %s \"$d\"; break; }; done)\"; [ -n \"$d\" ] || continue; " +
-            "b=$(wpa_cli -p \"$d\" -i $i status | sed -n 's/^bssid=//p'); echo '#bss'; " +
+        const string command = ForEachSta +
+            "b=$(wpa_cli -p \"$d\" -i $i status | sed -n 's/^bssid=//p'); echo \"#bss $i\"; " +
             "[ -n \"$b\" ] && wpa_cli -p \"$d\" -i $i bss \"$b\"; done";
 
         var (ok, output) = await Run(target, command, cancellationToken);
@@ -238,17 +497,18 @@ public class MeshOptimizationService : IMeshOptimizationService
             return [];
         }
 
-        var links = new List<(RadioBand Band, int Rssi)>();
-        foreach (var block in output.Split("#bss", StringSplitOptions.RemoveEmptyEntries))
+        var links = new List<(string Iface, RadioBand Band, int Rssi)>();
+        foreach (var block in output.Split("#bss ", StringSplitOptions.RemoveEmptyEntries))
         {
             // The level is from the last scan, not the live link: only the link just scanned is current.
+            var iface = block.Split('\n', 2)[0].Trim();
             var mld = MatchValue(block, @"(?im)^ap_mld_addr=([0-9a-f:]{17})");
             var freq = MatchInt(block, @"(?im)^freq=(\d+)");
             var level = MatchInt(block, @"(?im)^level=(-?\d+)");
             var age = MatchInt(block, @"(?im)^age=(\d+)");
             if (string.Equals(mld, link.ApMld, StringComparison.OrdinalIgnoreCase)
                 && freq is > 0 && level is < 0 && age is <= MaxBssAgeSeconds)
-                links.Add((RadioBandExtensions.FromFrequencyMhz(freq.Value), level.Value));
+                links.Add((iface, RadioBandExtensions.FromFrequencyMhz(freq.Value), level.Value));
             else
                 _logger.LogDebug("[MeshOptimize] MLO link skipped: mld={Mld} freq={Freq} level={Level} age={Age} (want mld {Want})",
                     mld ?? "-", freq, level, age, link.ApMld);
@@ -287,7 +547,7 @@ public class MeshOptimizationService : IMeshOptimizationService
         if (!ok || string.IsNullOrWhiteSpace(output))
             return new LinkRead(null, null, null, null);
 
-        var bssid = MatchValue(output, @"(?im)^bssid=([0-9a-f:]{17})");
+        var bssid = RealBssid(MatchValue(output, @"(?im)^bssid=([0-9a-f:]{17})"));
         var rssi = MatchInt(output, @"(?im)^RSSI=(-?\d+)");
         var linkSpeed = MatchInt(output, @"(?im)^LINKSPEED=(\d+)");
         var apMld = MatchValue(output, @"(?im)^mlo_ap_mld=([0-9a-f:]{17})");
@@ -311,7 +571,7 @@ public class MeshOptimizationService : IMeshOptimizationService
 
     private static string Describe(int? rssi) => rssi.HasValue ? $"{rssi} dBm" : "signal unknown";
 
-    private static string DescribeLinks(List<(RadioBand Band, int Rssi)> links) =>
+    private static string DescribeLinks(List<(string Iface, RadioBand Band, int Rssi)> links) =>
         string.Join(", ", links.OrderByDescending(l => l.Band).Select(l => $"{l.Band.ToDisplayString()} {l.Rssi} dBm"));
 }
 
@@ -325,8 +585,14 @@ public class MeshOptimizationResult
     public int? AfterRssi { get; set; }
     public int? AfterLinkSpeedMbps { get; set; }
 
-    /// <summary>"moved" if the backhaul roamed to a different parent, otherwise "noop".</summary>
+    /// <summary>
+    /// "moved" if the backhaul roamed to a different parent, "restored" if a down MLO link came
+    /// back on the same parent, otherwise "noop".
+    /// </summary>
     public string Action { get; set; } = "noop";
+
+    /// <summary>True when a link the MLO parent offers is still down after the re-pair.</summary>
+    public bool LinkStillDown { get; set; }
 
     /// <summary>True when the action ran; false when it couldn't (no iface, SSH failure, etc.).</summary>
     public bool Ok { get; set; }
