@@ -520,14 +520,20 @@ export class LanFlowMap {
         const rect = this.canvas.getBoundingClientRect();
         const width = Math.max(rect.width || this.canvas.clientWidth || 800, 320);
         const height = Math.max(rect.height || this.canvas.clientHeight || 480, 240);
+        // A touch device (a phone, a tablet) gets a smaller GPU budget: at full quality iOS killed the tab for memory
+        // on load (a blank page, then a reload). No ambient occlusion, a smaller shadow map, 2x MSAA in the composer
+        // only, and a lower pixel ratio.
+        const touch = !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+        this._pixelRatio = Math.min(window.devicePixelRatio || 1, touch ? 1.5 : 2);
 
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.canvas,
-            antialias: true,
+            // The composer's multisampled target antialiases the scene; the canvas only shows its output.
+            antialias: !touch,
             alpha: false,
             powerPreference: 'high-performance',
         });
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer.setPixelRatio(this._pixelRatio);
         this.renderer.setSize(width, height, false);
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         // 1.0 since the lit scene (environment light, light floors and walls); 1.15 suited the old dark one.
@@ -552,13 +558,15 @@ export class LanFlowMap {
         // conservative parameters keeps device meshes from blowing out while making
         // the particle streams genuinely glow.
         // A multisampled target: the composer's own buffers otherwise drop the renderer's antialiasing.
-        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4 }));
-        this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: touch ? 2 : 4 }));
+        this.composer.setPixelRatio(this._pixelRatio);
         this.composer.setSize(width, height);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
         // Ambient occlusion: soft darkening where things meet. Its radius follows the map's meters (_rebuildBuildings).
-        this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
-        this.composer.addPass(this.aoPass);
+        if (!touch) {
+            this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
+            this.composer.addPass(this.aoPass);
+        }
         this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(width, height),
             0.45,   // strength (0.85 was too intense, 0.21 was too tame, this is the middle)
@@ -689,7 +697,7 @@ export class LanFlowMap {
         const key = new THREE.DirectionalLight(0xfff4e6, 1.1);
         key.position.set(40, 60, 30);
         key.castShadow = true;
-        key.shadow.mapSize.set(2048, 2048);
+        key.shadow.mapSize.setScalar(touch ? 1024 : 2048);
         key.shadow.bias = -0.0004;
         key.shadow.normalBias = 0.02;
         this._sun = key;
