@@ -9,6 +9,7 @@ namespace NetworkOptimizer.Web.Endpoints;
 public static class LanFlowMapEndpoints
 {
     private record DevicePlacementRequest(string Mac, double Latitude, double Longitude, int? Floor, double? HeightM);
+    private record ControlModeBody(string? Mode);
 
     public static void Map(WebApplication app)
     {
@@ -113,6 +114,13 @@ public static class LanFlowMapEndpoints
 
         read.MapPut("/api/monitoring/lan-flow-map/hidden-devices",
             async (string[] macs, ILanMapView view) => Results.Ok(await view.SetHiddenDevicesAsync(macs)));
+
+        // The caller's control mode (Map or Orbit), one choice for every site.
+        read.MapGet("/api/monitoring/lan-flow-map/control-mode",
+            async (ILanMapView view) => Results.Ok(new ControlModeBody(await view.GetControlModeAsync())));
+
+        read.MapPut("/api/monitoring/lan-flow-map/control-mode",
+            async (ControlModeBody body, ILanMapView view) => Results.Ok(new ControlModeBody(await view.SetControlModeAsync(body.Mode))));
 
         // Placing a device is the same act as placing an AP, and IApMapAdminService already says
         // who may: Site Operator on the site in context. Going through the interface rather than

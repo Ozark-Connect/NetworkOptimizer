@@ -19779,6 +19779,10 @@ tr.stats-row-filtered {
     gap: 0.6rem;
     white-space: nowrap;
 }
+/* The Map / Orbit switch: centered on its chips, in Controls or (phone) atop Overlays. */
+.lan-flow-map-help-row.lan-flow-map-mode-row {
+    align-items: center;
+}
 .lan-flow-map-help-row .kbd {
     background: var(--bg-tertiary);
     color: var(--text-primary);

@@ -215,6 +215,11 @@ const LINK_HOVER_SWELL = 1.8;
 const LINK_SWELL_MS = 150;
 const LINK_HINT_MS = 750;
 const WAN_LABEL_THRESHOLD_BPS = 500_000;
+// The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
+const MODE_ROW = `<div class="lan-flow-map-help-row lan-flow-map-mode-row"><span>Mode</span><span class="lan-flow-map-chips">
+    <span class="lan-flow-map-chip" data-control-mode="map" role="button" tabindex="0">Map</span>
+    <span class="lan-flow-map-chip" data-control-mode="orbit" role="button" tabindex="0">Orbit</span>
+</span></div>`;
 
 // Camera-distance cutoff (scene units) above which leaf link labels
 // (WiredClient / WifiClient) stop rendering. Keeps the wide-angle view
@@ -397,12 +402,8 @@ export class LanFlowMap {
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
         this.controls.target.set(0, 0, 0);
-        // Moves like a map (Google Maps 3D, MapControls): one finger or a left-drag slides the view across the
-        // ground; a pinch or the wheel zooms toward the fingers or cursor; two fingers or a right-drag turn and tilt
-        // around the ground point at the view's center. Pans and zooms keep the pivot on the ground plane.
-        this.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
-        this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
-        this.controls.screenSpacePanning = false;
+        // Map mode by default; the viewer may pick Orbit in the Controls panel (_applyControlMode).
+        this._applyControlMode('map');
         // Cursor zoom re-places the pivot on every two-finger move, from the camera's last-frame orientation, so a
         // pure two-finger rotate drifted (8% distance over a half turn). It turns on once the fingers have spread or
         // closed 8% from where they started. Each finger's move is its own event, so the span is read only once both
@@ -422,13 +423,13 @@ export class LanFlowMap {
             const [a, b] = [...span.values()];
             const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
             if (!startSpan) startSpan = d;
-            if (!this.controls.zoomToCursor && Math.abs(d / startSpan - 1) > 0.08) this.controls.zoomToCursor = true;
+            if (this._controlMode === 'map' && !this.controls.zoomToCursor && Math.abs(d / startSpan - 1) > 0.08) this.controls.zoomToCursor = true;
         }, true);
         const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; moved.clear(); } };
         document.addEventListener('pointerup', spanLift, true);
         document.addEventListener('pointercancel', spanLift, true);
         this._spanLift = spanLift;
-        this.stage.addEventListener('wheel', () => { this.controls.zoomToCursor = true; }, { capture: true, passive: true });
+        this.stage.addEventListener('wheel', () => { this.controls.zoomToCursor = this._controlMode === 'map'; }, { capture: true, passive: true });
         // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
         // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
         const canvasEl = this.renderer.domElement;
@@ -3242,8 +3243,9 @@ export class LanFlowMap {
         const helpBody = document.createElement('div');
         helpBody.className = 'lan-flow-map-panel-body is-collapsed';
         helpBody.innerHTML = `
-            <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd">Right-drag</span></div>
-            <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd">Left-drag</span> or <span class="kbd">A</span> <span class="kbd">D</span></div>
+            ${MODE_ROW}
+            <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd" data-help="rotate">Right-drag</span></div>
+            <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span class="kbd">A</span> <span class="kbd">D</span></div>
             <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span> or <span class="kbd">W</span> <span class="kbd">S</span></div>
             <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
             <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
@@ -3256,7 +3258,21 @@ export class LanFlowMap {
         `;
         help.appendChild(helpBody);
         helpTitle.addEventListener('click', () => helpBody.classList.toggle('is-collapsed'));
+        // A phone never shows Controls (it documents the mouse): the Mode row sits atop Overlays there instead.
+        if (isMobile) this._panels.controlsBody.insertAdjacentHTML('afterbegin', MODE_ROW);
+        for (const chip of this.stage.querySelectorAll('[data-control-mode]')) {
+            chip.addEventListener('click', () => this._setControlMode(chip.dataset.controlMode));
+            // Its own keys: Space would also reach the map's Pause / Play.
+            chip.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault(); e.stopPropagation();
+                this._setControlMode(chip.dataset.controlMode);
+            });
+        }
         this._panels.help = help;
+        this._panels.helpBody = helpBody;
+        this._renderControlsHelp();
+        this._loadControlMode();
 
         // Status / mode indicator (bottom-left)
         const status = this._makePanel('lan-flow-map-status');
@@ -3489,6 +3505,54 @@ export class LanFlowMap {
                 link.up.mesh.visible = visible;
             }
         }
+    }
+
+    // ---- Control mode: how the mouse and fingers move the camera, per user, every site ----
+
+    // Map (Google Maps 3D, MapControls): one finger or a left-drag slides the view across the ground; a pinch or
+    // the wheel zooms toward the fingers or cursor; two fingers or a right-drag turn and tilt around the ground
+    // point at the view's center. Orbit: the OrbitControls defaults this map shipped with before Map: one finger
+    // or a left-drag rotates, two fingers or a right-drag pan in screen space, zoom heads for the pivot.
+    _applyControlMode(mode) {
+        this._controlMode = mode === 'orbit' ? 'orbit' : 'map';
+        const map = this._controlMode === 'map';
+        this.controls.touches = map
+            ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }
+            : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+        this.controls.mouseButtons = map
+            ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+            : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+        this.controls.screenSpacePanning = !map;
+        this.controls.zoomToCursor = false;
+        this._renderControlsHelp();
+    }
+
+    async _loadControlMode() {
+        try {
+            const res = await fetch(`${this.apiBase}/control-mode`, { credentials: 'same-origin' });
+            if (res.ok) this._applyControlMode((await res.json()).mode);
+        } catch { /* Map, the default */ }
+    }
+
+    _setControlMode(mode) {
+        this._applyControlMode(mode);
+        fetch(`${this.apiBase}/control-mode`, {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: this._controlMode }),
+        }).catch(() => { /* kept for this page; the next load reads the old choice */ });
+    }
+
+    _renderControlsHelp() {
+        const body = this._panels?.helpBody;
+        if (!body) return;
+        const map = this._controlMode === 'map';
+        for (const chip of this.stage.querySelectorAll('[data-control-mode]')) {
+            chip.classList.toggle('is-on', chip.dataset.controlMode === this._controlMode);
+        }
+        body.querySelector('[data-help="rotate"]').textContent = map ? 'Right-drag' : 'Left-drag';
+        body.querySelector('[data-help="pan"]').textContent = map ? 'Left-drag' : 'Right-drag';
     }
 
     // ---- Hide Device: clients this user took out of the picture on this site ----

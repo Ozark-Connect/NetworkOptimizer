@@ -20,6 +20,14 @@ public interface ILanMapView
     /// <summary>Replaces the caller's hidden list for this site, and returns it as stored.</summary>
     [RequireRole(Roles.Viewer)]
     Task<IReadOnlyList<string>> SetHiddenDevicesAsync(IEnumerable<string?> macs);
+
+    /// <summary>The caller's control mode (<see cref="MapControlMode"/>), the same on every site.</summary>
+    [RequireRole(Roles.Viewer)]
+    Task<string> GetControlModeAsync();
+
+    /// <summary>Stores the caller's control mode and returns it as stored.</summary>
+    [RequireRole(Roles.Viewer)]
+    Task<string> SetControlModeAsync(string? mode);
 }
 
 /// <inheritdoc />
@@ -33,5 +41,15 @@ public sealed class LanMapViewService(IUserPreferences preferences, SiteContextS
         var hidden = HiddenMapDevices.Normalize(macs);
         await preferences.SetAsync(HiddenMapDevices.Key(site.Slug), JsonSerializer.Serialize(hidden));
         return hidden;
+    }
+
+    public async Task<string> GetControlModeAsync() =>
+        MapControlMode.Normalize(await preferences.GetAsync(MapControlMode.Key));
+
+    public async Task<string> SetControlModeAsync(string? mode)
+    {
+        var normalized = MapControlMode.Normalize(mode);
+        await preferences.SetAsync(MapControlMode.Key, normalized);
+        return normalized;
     }
 }
