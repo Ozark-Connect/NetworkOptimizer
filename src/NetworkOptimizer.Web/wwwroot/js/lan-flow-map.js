@@ -221,6 +221,9 @@ const ICON_BODY_EMISSIVE = 0.1;
 // At closest zoom a network device body is this many times its real size (TJ, 2026-11-17).
 const ICON_BODY_REAL_FACTOR = 2;
 
+// A cluster shares a trunk only when its split point is this far from its switch (metres).
+const BUNDLE_MIN_TRUNK_M = 4;
+
 // A bundle comes out of a wall only when one is this close to its cluster (metres).
 const BUNDLE_WALL_REACH_M = 1.5;
 
@@ -2958,7 +2961,7 @@ export class LanFlowMap {
         if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
             const toKey = this._linkDrawnToId(link);
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
-            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, bundle: this._cableBundle?.get(link.id) ?? link.bundle, reversed: false };
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle, reversed: false };
         }
         const roof = this._isRoofWan(link);
         if (!roof && !this._isWiredWan(link)) return null;
@@ -3031,8 +3034,15 @@ export class LanFlowMap {
                 if (members.length < 2 && !hub) continue;
                 const split = this._bundleSplit(members);
                 const src0 = members[0].from;
-                const beside = floorAt(g, src0, slack) === floorAt(g, split, slack) && Math.hypot(split.x - src0.x, split.z - src0.z) <= reach;
-                if (beside && !hub) continue;
+                // A cluster near its own switch (a desk switch and the devices round it) is just patch
+                // cables: bundled, its trunk looped out to a split point and fanned back. Only a real run
+                // (over BUNDLE_MIN_TRUNK_M, or to another floor) shares a trunk; a hub's members too.
+                const beside = floorAt(g, src0, slack) === floorAt(g, split, slack)
+                    && Math.hypot(split.x - src0.x, split.z - src0.z) <= BUNDLE_MIN_TRUNK_M * this._cableRouter.planMetre;
+                if (beside) {
+                    for (const c of members) { c.bundle = undefined; this._cableBundle.set(c.id, null); }
+                    continue;
+                }
                 const id = hub ?? `cluster:${src}:${k++}`;
                 for (const c of members) { c.bundle = id; this._cableBundle.set(c.id, id); }
             }
