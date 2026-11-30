@@ -146,13 +146,15 @@ function wallWalk(g, p, dist) {
  */
 export class CableRouter {
     // `metre` is a vertical metre in scene units; `planMetre` a horizontal one (the map squashes height).
-    constructor(graphs, { metre = 1, planMetre = metre, wallHeightM = 2.9, slack = 0, inset = 0.5, laneStep = 0.65 } = {}) {
+    constructor(graphs, { metre = 1, planMetre = metre, wallHeightM = 2.9, slack = 0, inset = 0.5, laneStep = 0.65, face = inset } = {}) {
         this.graphs = graphs;
         this.metre = metre;
         this.planMetre = planMetre;
         this.wallH = wallHeightM * metre;
         this.slack = slack;
         this.inset = inset;
+        // How far from a wall's centre line a cable clears the drawn wall (a drop behind a wall-hung device).
+        this.face = Math.min(inset, face);
         this.step = laneStep;
     }
 
@@ -486,7 +488,29 @@ export class CableRouter {
         };
         move(0, 1, this._jack(c.from, fromSlot, c.fromKey, !c.fromNet));
         move(out.length - 1, out.length - 2, this._jack(c.to, toSlot, c.toKey, !c.toNet));
+        // A device hung flat on a wall sits closer to it than the cable's lane on the wall face, so its drop
+        // came down in front of it and turned back into its face (TJ: a 5G modem's screen). The drop moves
+        // back to the jack, behind the device.
+        this._dropBehind(out, 0, 1, 2, c.from);
+        this._dropBehind(out, out.length - 1, out.length - 2, out.length - 3, c.to);
         return tidy(out);
+    }
+
+    // When end i is reached by a short level leg from a vertical run j-k, and the end is nearer its wall
+    // than that run, the run moves over the end.
+    _dropBehind(out, i, j, k, device) {
+        const e = out[i], a = out[j], b = out[k];
+        if (!e || !a || !b) return;
+        if (Math.abs(a.x - b.x) > 1e-6 || Math.abs(a.z - b.z) > 1e-6 || Math.abs(a.y - e.y) > 1e-6) return;
+        if (Math.hypot(a.x - e.x, a.z - e.z) > NET_WALL_M * this.planMetre) return;
+        const f = floorAt(this.graphs, device, this.slack), w = f ? wallAt(f, e.x, e.z) : null;
+        if (!w) return;
+        // Behind the device but never inside the drawn wall: on the wall's face where the device is closer.
+        const d = Math.max(w.d, this.face);
+        if (wallAt(f, a.x, a.z).d <= d + 1e-6) return;
+        const x = w.x + w.n.x * d, z = w.z + w.n.z * d;
+        out[j] = { ...a, x, z };
+        out[k] = { ...b, x, z };
     }
 
     // Where a cable jacks into a network device: along the face of its wall by the cable's slot, the
