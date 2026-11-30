@@ -615,23 +615,31 @@ export class LanFlowMap {
         for (const ev of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
             this.stage.addEventListener(ev, userMoved, { capture: true, passive: true });
         }
+        // Saved the moment the viewer lets go, again once the camera stops gliding, and when the page is left. The
+        // glide alone held the save off for a second or more after release, so a quick reload lost the move (TJ).
+        const saveCamera = () => {
+            if (!this._camUser || this._destroyed) return;
+            if (this._flyInUntil && performance.now() < this._flyInUntil) return;
+            try {
+                const p = this.camera.position;
+                const t = this.controls.target;
+                camLog('save', { key: this._storagePrefix + 'Camera', cam: [p.x, p.y, p.z, t.x, t.y, t.z].map((n) => +n.toFixed(1)) });
+                localStorage.setItem(this._storagePrefix + 'Camera', JSON.stringify({
+                    cx: p.x, cy: p.y, cz: p.z,
+                    tx: t.x, ty: t.y, tz: t.z,
+                }));
+            } catch {}
+        };
         let camSaveTimer = null;
         this.controls.addEventListener('change', () => {
             clearTimeout(camSaveTimer);
-            camSaveTimer = setTimeout(() => {
-                if (!this._camUser) return;
-                if (this._flyInUntil && performance.now() < this._flyInUntil) return;
-                try {
-                    const p = this.camera.position;
-                    const t = this.controls.target;
-                    camLog('save', { key: this._storagePrefix + 'Camera', cam: [p.x, p.y, p.z, t.x, t.y, t.z].map((n) => +n.toFixed(1)) });
-                    localStorage.setItem(this._storagePrefix + 'Camera', JSON.stringify({
-                        cx: p.x, cy: p.y, cz: p.z,
-                        tx: t.x, ty: t.y, tz: t.z,
-                    }));
-                } catch {}
-            }, 500);
+            camSaveTimer = setTimeout(saveCamera, 250);
         });
+        this.controls.addEventListener('end', saveCamera);
+        this._saveCameraOnHide = () => { if (document.visibilityState === 'hidden') saveCamera(); };
+        this._saveCameraOnLeave = saveCamera;
+        document.addEventListener('visibilitychange', this._saveCameraOnHide);
+        window.addEventListener('pagehide', this._saveCameraOnLeave);
 
         // Studio-style environment light for soft fill and reflections, with the old fill lights turned down to match.
         const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -876,6 +884,10 @@ export class LanFlowMap {
 
     dispose() {
         if (this._healthUnsub) { this._healthUnsub(); this._healthUnsub = null; }
+        // Leaving the page saves the view (pagehide); unmounting does too, before the listeners go.
+        this._saveCameraOnLeave?.();
+        if (this._saveCameraOnHide) document.removeEventListener('visibilitychange', this._saveCameraOnHide);
+        if (this._saveCameraOnLeave) window.removeEventListener('pagehide', this._saveCameraOnLeave);
         this._destroyed = true;
         if (this.stage.classList.contains('lan-flow-map-fullscreen'))
             this.stage.classList.remove('lan-flow-map-fullscreen');
@@ -2654,6 +2666,19 @@ export class LanFlowMap {
             // that would settle the effective cap below the target.
             accumulator = accumulator % FRAME_MS;
 
+            // Diagnostic (camLog): where the camera really is when a fly-in ends, and any move the map makes by itself
+            // (no touch from the viewer) for the 30 s after it, to find what replaced a restored view (TJ).
+            if (this._flyInUntil && now >= this._flyInUntil && this._camLoggedFly !== this._flyInUntil) {
+                this._camLoggedFly = this._flyInUntil;
+                this._camWatchUntil = now + 30000;
+                this._camWatchAt = this.camera.position.clone();
+                const p = this.camera.position, q = this.controls.target, g = this._flyInTargetCam;
+                camLog('fly-in-end', { cam: [p.x, p.y, p.z, q.x, q.y, q.z].map((n) => +n.toFixed(1)), aimedAt: g ? [g.x, g.y, g.z].map((n) => +n.toFixed(1)) : null });
+            } else if (this._camWatchUntil && now < this._camWatchUntil && !this._camUser && this._camWatchAt && this.camera.position.distanceTo(this._camWatchAt) > 1) {
+                const p = this.camera.position, q = this.controls.target;
+                camLog('moved-by-map', { cam: [p.x, p.y, p.z, q.x, q.y, q.z].map((n) => +n.toFixed(1)), from: [this._camWatchAt.x, this._camWatchAt.y, this._camWatchAt.z].map((n) => +n.toFixed(1)) });
+                this._camWatchAt = p.clone();
+            }
             // Camera fly-in (easeOutCubic) on first ~1.3 s.
             if (now < this._flyInUntil) {
                 const t = 1 - (this._flyInUntil - now) / 1300;
