@@ -4840,20 +4840,12 @@
                 && string.Equals(c.WanInterface, key, StringComparison.OrdinalIgnoreCase));
             var isPrimary = key == null
                 || string.Equals(key, _primaryWanKey, StringComparison.OrdinalIgnoreCase);
-            // Through SetActiveTab, which records the tab in the URL: set in place, Back skipped Live View.
-            if (!isPrimary && wan == null)
-            {
-                _forceExpandWanContexts = true;
-                _scrollToWanContextsPending = true;
-                SetActiveTab("performance");
-                StateHasChanged();
-                return;
-            }
-            _discoveryWanKey = isPrimary ? null : key;
-            _forceExpandUpstream = true;
-            _scrollToDiscoveryPending = true;
-            SetActiveTab("performance");
-            StateHasChanged();
+            // The URL first, as every other deep link: the page follows it (OnParametersSet). Switching the tab in
+            // place left no history entry (Back skipped Live View), and switching before the URL let the page scroll
+            // to Discovery before Live View's scroll was saved (Back came back at the wrong place).
+            NavigationManager.NavigateTo(!isPrimary && wan == null
+                ? "/monitoring?tab=performance&contexts=1"
+                : "/monitoring?tab=performance&discover=1" + (isPrimary ? "" : "&wan=" + Uri.EscapeDataString(key!)));
         });
     }
 
@@ -4862,10 +4854,7 @@
     {
         InvokeAsync(() =>
         {
-            _forceExpandUpstream = true;
-            _scrollToDiscoveryPending = true;
-            SetActiveTab("performance");
-            StateHasChanged();
+            NavigationManager.NavigateTo("/monitoring?tab=performance&discover=1");
         });
     }
 
