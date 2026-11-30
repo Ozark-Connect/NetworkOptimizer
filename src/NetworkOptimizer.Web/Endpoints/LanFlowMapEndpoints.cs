@@ -135,6 +135,18 @@ public static class LanFlowMapEndpoints
                 svc.InvalidateCache();
                 return Results.Ok();
             });
+
+        // Clear Position: forgets a device's saved placement, so the map lays it out again. Same gate as
+        // placing it.
+        read.MapDelete("/api/monitoring/lan-flow-map/device-placement",
+            async (string mac, IApMapAdminService apMap, LanFlowMapService svc) =>
+            {
+                if (string.IsNullOrWhiteSpace(mac))
+                    return Results.BadRequest("mac is required");
+                var removed = await apMap.DeleteApLocationAsync(mac);
+                svc.InvalidateCache();
+                return removed ? Results.NoContent() : Results.NotFound();
+            });
     }
 
     /// <summary>

@@ -5467,6 +5467,17 @@ export class LanFlowMap {
         this._showContextMenu(e.clientX, e.clientY, node, g);
     }
 
+    // Forgets a device's saved position and redraws the map, which lays the device out again.
+    async _clearPlacement(node) {
+        try {
+            const res = await fetch(`/device-placement?mac=${encodeURIComponent(node.mac)}`, { method: 'DELETE', credentials: 'same-origin' });
+            if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+            await this._reloadSnapshot();
+        } catch (err) {
+            console.error('[LanFlowMap] Failed to clear the device position:', err);
+        }
+    }
+
     _showContextMenu(clientX, clientY, node, group) {
         this._dismissContextMenu();
         const menu = document.createElement('div');
@@ -5486,6 +5497,11 @@ export class LanFlowMap {
         const isClient = node.kind === NODE_KIND.WiredClient || node.kind === NODE_KIND.WifiClient;
         // A group node is synthetic: it has no placement of its own to save.
         if (!isGroup) add('Reposition Device', () => this._enterReposition(node, group));
+        // A saved position can be forgotten, so the layout places the device again. Not an AP's: its
+        // position is its place on the Signal Map too.
+        if (!isGroup && node.mac && node.kind !== NODE_KIND.AccessPoint && node.placement?.source === PLACEMENT_SOURCE.Anchor) {
+            add('Clear Position', () => this._clearPlacement(node));
+        }
         // A client is filtered out of the view. A group node is collapsed: its members are drawn
         // from the device upstream. Switches, APs and the gateway cannot be hidden.
         if (isClient && node.mac) add('Hide Device', () => this._setHidden([node.mac], true));
