@@ -155,8 +155,10 @@ export class CableRouter {
             const top = this.ceilingMounted(fa, a) ? fa : fb;
             ya = yb = this.plenumY(top);
         } else if (sameBuilding) {
-            // Under the lower of the two floors: between storeys, or the basement for the ground floor.
-            ya = yb = Math.min(this._underY(fa), this._underY(fb));
+            // Under the lower of the two floors (between storeys, or the basement ceiling), unless nothing is
+            // under it (slab on grade): then in its ceiling, under the floor above or in the attic.
+            const lower = fa.baseY <= fb.baseY ? fa : fb;
+            ya = yb = this._hasFloorBelow(lower) ? Math.min(this._underY(fa), this._underY(fb)) : this._ceilingRunY(lower);
         } else {
             ya = yb = Math.min(a.y, b.y) - 0.5 * this.metre;
         }
@@ -265,6 +267,21 @@ export class CableRouter {
             if (g.level == null || g.level >= 1) ground = Math.min(ground, g.baseY);
         }
         return Number.isFinite(ground) ? ground : lowest;
+    }
+
+    // Whether a building has a floor (a basement or a storey) under this one.
+    _hasFloorBelow(f) {
+        return this.graphs.some((g) => g.building === f.building && g.baseY < f.baseY - 0.5 * this.metre);
+    }
+
+    // The height a floor's cables run at in its ceiling: under the floor above (the joists between
+    // storeys), or in the attic over the top floor.
+    _ceilingRunY(f) {
+        let above = null;
+        for (const g of this.graphs) {
+            if (g.building === f.building && g.baseY > f.baseY + 0.5 * this.metre && (!above || g.baseY < above.baseY)) above = g;
+        }
+        return above ? above.baseY - 0.3 * this.metre : this.plenumY(f);
     }
 
     // The height a floor's cables run at below it: under the floor, or for a basement, along its
