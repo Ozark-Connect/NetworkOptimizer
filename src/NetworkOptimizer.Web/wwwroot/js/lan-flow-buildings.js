@@ -48,6 +48,7 @@ const REALISTIC_COLORS = {
     exterior:             '#C0B49C',
     exterior_residential: '#C0B49C',
     exterior_commercial:  '#707068',
+    exterior_shed:        '#a89f8c',
     floor_wood:           '#6B5540',
     floor_concrete:       '#8A8A8A',
     guardrail_wood:       '#8a6a48',
@@ -59,7 +60,7 @@ const REALISTIC_COLORS = {
 const TEXTURED = new Set([
     'brick', 'concrete', 'exterior_commercial',
     'exterior_residential', 'exterior',
-    'wood', 'wood_paneling',
+    'wood', 'wood_paneling', 'exterior_shed',
 ]);
 
 // Materials that look different on the interior face. Value is the
@@ -69,6 +70,7 @@ const INTERIOR_LOOK = {
     exterior_residential: 'interior_drywall',
     exterior: 'interior_drywall',
     exterior_commercial: 'interior_drywall',
+    exterior_shed: 'interior_osb',
 };
 
 // Default heights in meters. KEEP IN SYNC: WallHeights.cs (C#).
@@ -368,6 +370,10 @@ function _getTexCanvas(matKey) {
             _drawLeafGrain(canvas, ctx);
             tileSizeM = 0.6;
             break;
+        case 'exterior_shed':
+            _drawShedSiding(canvas, ctx);
+            tileSizeM = 1.22;
+            break;
         default:
             _texCache.set(matKey, null);
             return null;
@@ -650,6 +656,57 @@ function _drawLeafGrain(canvas, ctx) {
     }
 }
 
+// Engineered-wood panel siding (LP SmartSide style), one 4 ft panel per tile (1.22 m): vertical grooves every 8 in
+// (0.203 m), a wider groove at the panel seam, embossed cedar grain between.
+function _drawShedSiding(canvas, ctx) {
+    canvas.width = 512;
+    canvas.height = 512;
+    const pxPerM = 512 / 1.22, step = 0.203 * pxPerM, groove = Math.max(3, Math.round(0.012 * pxPerM));
+    ctx.fillStyle = '#a89f8c';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let x0 = 0, k = 0; x0 < 512; x0 += step, k++) {
+        const shift = ((k * 7) % 5) - 2;
+        ctx.fillStyle = `rgb(${168 + shift},${159 + shift},${140 + shift})`;
+        ctx.fillRect(x0, 0, step, 512);
+        // Embossed cedar grain: fine, slightly wavy vertical streaks.
+        for (let g = 0; g < 9; g++) {
+            const gx = x0 + groove + _rand() * (step - groove * 2);
+            ctx.strokeStyle = `rgba(70,60,45,${0.05 + _rand() * 0.07})`;
+            ctx.lineWidth = 0.5 + _rand() * 1.0;
+            ctx.beginPath();
+            let cx = gx;
+            ctx.moveTo(cx, 0);
+            for (let y = 24; y <= 512; y += 24) { cx += (_rand() - 0.5) * 2; ctx.lineTo(cx, y); }
+            ctx.stroke();
+        }
+        // The groove: a dark channel with a lit edge.
+        const w = k === 0 ? groove + 3 : groove;
+        ctx.fillStyle = 'rgba(40,34,26,0.55)';
+        ctx.fillRect(x0, 0, w, 512);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(x0 + w, 0, 1, 512);
+    }
+}
+
+// Oriented strand board for a shed's inside walls: lighter than the shed floor, one 4 ft sheet per tile with a seam.
+function _drawOsbWall(canvas, ctx) {
+    canvas.width = 512;
+    canvas.height = 512;
+    ctx.fillStyle = '#d6bd94';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 2600; i++) {
+        const x = _rand() * 512, y = _rand() * 512, len = 10 + _rand() * 30, a = _rand() * Math.PI, tone = 165 + _rand() * 70;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(a);
+        ctx.fillStyle = `rgba(${tone},${tone * 0.82},${tone * 0.58},0.5)`;
+        ctx.fillRect(-len / 2, -2, len, 4);
+        ctx.restore();
+    }
+    ctx.fillStyle = 'rgba(70,50,30,0.35)';
+    ctx.fillRect(0, 0, 2, 512);
+}
+
 // -- interior textures --------------------------------------------------------
 // Cached separately from exterior textures. Used for the back face of walls
 // that look different inside vs outside.
@@ -668,6 +725,10 @@ function _getInteriorTexCanvas(interiorKey) {
         case 'interior_drywall':
             _drawDrywallInterior(canvas, ctx);
             tileSizeM = 1.0;
+            break;
+        case 'interior_osb':
+            _drawOsbWall(canvas, ctx);
+            tileSizeM = 1.22;
             break;
         default:
             _interiorTexCache.set(interiorKey, null);
@@ -784,7 +845,7 @@ function _tiledWallTex(cached) {
 
 // The texture look of one face: a wall material key, or the interior look its INTERIOR_LOOK names.
 function _isTexturedLook(look) {
-    return TEXTURED.has(look) || look === 'interior_wood' || look === 'interior_drywall';
+    return TEXTURED.has(look) || look === 'interior_wood' || look === 'interior_drywall' || look === 'interior_osb';
 }
 
 function _lookTile(look) {
@@ -949,6 +1010,10 @@ function _floorTexture() {
 // whose outer walls are not residential, commercial or generic exterior; planks otherwise. Basements are concrete.
 const CONCRETE_BUILDING = /garage|carport|work\s*shop|\bshop\b|barn|warehouse|hangar/i;
 const FINISHED_EXTERIOR = new Set(['exterior', 'exterior_residential', 'exterior_commercial']);
+// The walls whose outside is the building's outside, for which face of a wall faces out. A shed's panel siding
+// is one; it is not a finished exterior for the floor surface (a shed keeps its OSB floor).
+// KEEP IN SYNC: floorPlanEditor.js _segExtSide (every material starting with "exterior").
+const EXTERIOR_SHELL = new Set([...FINISHED_EXTERIOR, 'exterior_shed']);
 function _buildingFloorKind(building) {
     if (CONCRETE_BUILDING.test(building.name || '')) return 'concrete';
     let outer = null;
@@ -1234,7 +1299,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // direction, so the building's one winding put the siding inside on some floors.
     const shell = [];
     for (const wall of floor.walls) {
-        if (!FINISHED_EXTERIOR.has(wall.material)) continue;
+        if (!EXTERIOR_SHELL.has(wall.material)) continue;
         const pts = wall.points || [];
         for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
     }
@@ -1287,7 +1352,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) {
             const k = key(p);
             if (!ends.has(k)) ends.set(k, []);
-            ends.get(k).push({ p, q, band });
+            ends.get(k).push({ p, q, band, mat: s.mat });
         }
     }
     // Where this segment's two faces end at point p (q its other end): mitred with the one segment meeting it there
@@ -1407,6 +1472,18 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         if (!geo.empty) add(new THREE.Mesh(geo.build(), materials));
 
         if (opening) _buildOpening(s, wall, scale, floorY, extSign, add);
+        if (hostMat === 'exterior_shed') {
+            // An outside corner where this shed wall meets another: the next wall turns away from this one's outside.
+            const outSign = extSign || side, n = { x: -dz / segLen, z: dx / segLen };
+            const corner = (p, q) => {
+                const others = (ends.get(key(p)) || []).filter((o) => !(Math.abs(o.q.x - q.x) < 1e-6 && Math.abs(o.q.z - q.z) < 1e-6));
+                if (others.length !== 1 || others[0].mat !== 'exterior_shed') return false;
+                const o = others[0], ol = Math.hypot(o.q.x - p.x, o.q.z - p.z);
+                return ((o.q.x - p.x) * n.x + (o.q.z - p.z) * n.z) / ol * outSign < -0.3;
+            };
+            _buildShedFraming(s, scale, floorY, outSign, opening, { a: corner(a, b), b: corner(b, a) },
+                outSign > 0 ? colorA : colorB, add);
+        }
     }
 }
 
@@ -1562,6 +1639,49 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
         g.applyMatrix4(M);
         add(new THREE.Mesh(g, [_partMaterial('glass')]), false);
     }
+}
+
+// A shed wall's framing on its inside face (it has no drywall): a bottom plate, a double top plate, 2x4 studs every
+// 16 in with one at each end; over a door or window a header and no studs in the span. On the outside, a corner
+// board at each outside corner. Built in the segment's frame, part of the wall (it fades with it). colorIn: the
+// inside face's picked color, which tints the lumber too.
+const STUD = { w: 0.038, d: 0.089, every: 0.406 };
+function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn, add) {
+    const H = STANDARD_WALL_HEIGHT_M, T = WALL_THICKNESS_M, w = s.segLenM;
+    const [b0, b1] = opening ? [0, 1] : s.band;
+    const y0 = b0 * H, y1 = b1 * H;
+    const zf = -outSign * T / 2, z0 = Math.min(zf, zf - outSign * STUD.d), z1 = Math.max(zf, zf - outSign * STUD.d);
+    const geo = new Geo(), trim = new Geo();
+    const bx = (x0, x1, ya, yb, rot = false) => geo.box(x0, x1, ya, yb, z0, z1, 0, 0.6, rot);
+    if (opening) {
+        const head = s.band[1] * H, sill = s.band[0] * H;
+        if (head + 0.14 < y1 - 2 * STUD.w) bx(0, w, head, head + 0.14, true);
+        if (s.kind === 'window' && sill > y0 + STUD.w + 0.02) {
+            bx(0, w, y0, y0 + STUD.w, true);
+            bx(0, w, sill - STUD.w, sill, true);
+        }
+    } else {
+        bx(0, w, y0, y0 + STUD.w, true);
+        const n = Math.max(1, Math.round((w - STUD.w) / STUD.every));
+        for (let k = 0; k <= n; k++) {
+            const x = Math.min(w - STUD.w, k * (w - STUD.w) / n);
+            bx(x, x + STUD.w, y0 + STUD.w, y1 - 2 * STUD.w);
+        }
+    }
+    bx(0, w, y1 - 2 * STUD.w, y1 - STUD.w, true);
+    bx(0, w, y1 - STUD.w, y1, true);
+    // Corner boards, 0.09 x 0.02, on the outside face at an outside corner (the mitred face runs T/2 past the point).
+    const zo = outSign * T / 2, zo0 = Math.min(zo, zo + outSign * 0.02), zo1 = Math.max(zo, zo + outSign * 0.02);
+    if (corners.a) trim.box(-T / 2, -T / 2 + 0.09, y0, y1, zo0, zo1, 0);
+    if (corners.b) trim.box(w + T / 2 - 0.09, w + T / 2, y0, y1, zo0, zo1, 0);
+
+    const M = _segmentFrame(s.a, s.b, floorY, scale);
+    const entry = _texEntry('leaf_grain');
+    const lumber = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.7, metalness: 0,
+        transparent: true, opacity: WALL_OPACITY, depthWrite: true });
+    lumber.color.copy(colorIn ? _paintColor(colorIn, entry.mean, 'exterior_shed') : new THREE.Color('#d9c49a'));
+    if (!geo.empty) { const g = geo.build(); g.applyMatrix4(M); add(new THREE.Mesh(g, lumber)); }
+    if (!trim.empty) { const g = trim.build(); g.applyMatrix4(M); add(new THREE.Mesh(g, _partMaterial('trim'))); }
 }
 
 // A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. Opaque (only the glass
