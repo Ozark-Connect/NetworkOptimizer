@@ -340,6 +340,152 @@ function _texEntry(look, neutral = false) {
     return entry;
 }
 
+// -- relief (normal maps, high tier only) -----------------------------------------------------------------------------
+
+// How strongly each look's relief shows (MeshStandardMaterial.normalScale).
+const NORMAL_SCALE = {
+    brick: 0.9, exterior_residential: 1.0, exterior: 1.0, wood_paneling: 0.7, interior_wood: 0.7, wood: 1.0,
+    concrete: 0.35, exterior_commercial: 0.35, interior_drywall: 0.15, exterior_shed: 0.8, interior_osb: 0.35,
+    shingles: 0.8, planks: 0.5, osb_floor: 0.35, concrete_floor: 0.35,
+};
+
+// A height canvas (white = high) for a look, from the same layout its color painter draws. Looks with no strong
+// shape (concrete, drywall, OSB) take a softened luminance of their own canvas.
+function _heightCanvas(look, src) {
+    const w = src.width, h = src.height, c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, h);
+    switch (look) {
+        case 'brick': {
+            // _drawBrick's layout: 99 x 29 bricks, 5 px mortar, every other course offset half a brick.
+            const bw = 99, bh = 29, gap = 5, course = bh + gap, half = Math.floor((bw + gap) / 2);
+            ctx.fillStyle = '#fff';
+            for (let y = 0, row = 0; y < h; y += course, row++) {
+                const off = row % 2 ? half : 0;
+                for (let x = -off; x < w; x += bw + gap) ctx.fillRect(x + 1, y + 1, bw - 2, bh - 2);
+            }
+            break;
+        }
+        case 'exterior_residential':
+        case 'exterior': {
+            // Lap siding: each 40 px board slopes from its top (tucked under the board above) out to its butt.
+            for (let y = 0; y < h; y += 40) {
+                const g = ctx.createLinearGradient(0, y, 0, y + 40);
+                g.addColorStop(0, '#303030');
+                g.addColorStop(1, '#ffffff');
+                ctx.fillStyle = g;
+                ctx.fillRect(0, y, w, 40);
+            }
+            break;
+        }
+        case 'wood_paneling':
+        case 'interior_wood': {
+            const bw = 62, gap = look === 'interior_wood' ? 3 : 4;
+            ctx.fillStyle = '#fff';
+            for (let x = 0; x < w; x += bw + gap) ctx.fillRect(x + 1, 0, bw - 2, h);
+            break;
+        }
+        case 'wood': {
+            // Logs: a half-round per 36 px course, the chinking low between them.
+            for (let y = 0; y < h; y += 36) {
+                for (let k = 0; k < 32; k++) {
+                    const v = Math.round(255 * Math.sin(Math.PI * (k + 0.5) / 32));
+                    ctx.fillStyle = `rgb(${v},${v},${v})`;
+                    ctx.fillRect(0, y + k, w, 1);
+                }
+            }
+            break;
+        }
+        case 'exterior_shed': {
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, w, h);
+            const step = 0.203 * w / 1.22;
+            ctx.fillStyle = '#000';
+            for (let x0 = 0, k = 0; x0 < w; x0 += step, k++) ctx.fillRect(x0, 0, k === 0 ? 8 : 5, h);
+            break;
+        }
+        case 'planks': {
+            // _floorTexture: five boards, a seam along each and one end joint per board.
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = '#000';
+            const bh = h / 5;
+            for (let i = 0; i < 5; i++) { ctx.fillRect(0, i * bh, w, 2); ctx.fillRect(((i * 97) % w), i * bh, 2, bh); }
+            break;
+        }
+        default:
+            ctx.filter = 'blur(1px) grayscale(1)';
+            ctx.drawImage(src, 0, 0);
+            ctx.filter = 'none';
+    }
+    return c;
+}
+
+// A tangent-space normal map from a height canvas: a wrapped Sobel, so it tiles like its color texture.
+function _normalFromHeight(hc) {
+    const w = hc.width, h = hc.height, src = hc.getContext('2d').getImageData(0, 0, w, h).data;
+    const H = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) H[i] = src[i * 4] / 255;
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const octx = out.getContext('2d'), img = octx.createImageData(w, h), d = img.data;
+    const at = (x, y) => H[((y + h) % h) * w + ((x + w) % w)];
+    const k = 2.0;
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            const dx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
+            const dy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
+            // Canvas y runs down and the texture's v up (flipY), so a rise down the canvas tilts the normal toward +v.
+            let nx = -dx * k, ny = dy * k, nz = 1;
+            const l = Math.hypot(nx, ny, nz);
+            nx /= l; ny /= l; nz /= l;
+            const o = (y * w + x) * 4;
+            d[o] = Math.round((nx * 0.5 + 0.5) * 255);
+            d[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+            d[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+            d[o + 3] = 255;
+        }
+    }
+    octx.putImageData(img, 0, 0);
+    return out;
+}
+
+const _normalCache = new Map();
+// A look's normal texture (one per look and tier size; meshes clone it), or null on the low tier or for a look with
+// no relief. src: the look's color canvas when the look is not a wall look (floors, shingles).
+function _normalTexture(look, src) {
+    if (_tier !== 'high' || !(look in NORMAL_SCALE)) return null;
+    const key = look + '|512';
+    if (_normalCache.has(key)) return _normalCache.get(key);
+    const base = src || _paintLook(look)?.canvas;
+    if (!base) { _normalCache.set(key, null); return null; }
+    let hc = _heightCanvas(look, base);
+    if (hc.width > 512) {
+        const c = document.createElement('canvas');
+        c.width = c.height = 512;
+        c.getContext('2d').drawImage(hc, 0, 0, 512, 512);
+        hc = c;
+    }
+    const tex = new THREE.CanvasTexture(_normalFromHeight(hc));
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.anisotropy = Math.min(8, _maxAniso);
+    _normalCache.set(key, tex);
+    return tex;
+}
+
+// Puts a look's relief on a material: a clone of the shared normal texture (the cutaway's rebuild disposes clones).
+function _applyRelief(m, look, src) {
+    const nt = _normalTexture(look, src);
+    if (!nt) return m;
+    m.normalMap = nt.clone();
+    const s = NORMAL_SCALE[look];
+    m.normalScale.set(s, s);
+    return m;
+}
+
 function _getTexCanvas(matKey) {
     if (_texCache.has(matKey)) return _texCache.get(matKey);
     const canvas = document.createElement('canvas');
@@ -872,10 +1018,14 @@ function _wallFaceMaterial(look, color) {
         const entry = _texEntry(look, !!color);
         const m = new THREE.MeshStandardMaterial({ ...common, map: _tiledWallTex(entry), roughness: 0.85 });
         if (color) m.color.copy(_paintColor(color, entry.mean, look));
-        return m;
+        return _applyRelief(m, look);
     }
+    // A metal wall is real metal: no emissive lift.
+    if (look === 'metal') return new THREE.MeshStandardMaterial({ ...common, color: 0x9a9a9a, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.8 });
     const c = color ? _paintColor(color, 1, look) : new THREE.Color(REALISTIC_COLORS[look] || '#94a3b8');
-    return new THREE.MeshStandardMaterial({ ...common, color: c, emissive: c.clone(), emissiveIntensity: 0.05, roughness: 0.7 });
+    const m = new THREE.MeshStandardMaterial({ ...common, color: c, emissive: c.clone(), emissiveIntensity: 0.05, roughness: 0.7 });
+    // Painted drywall has a fine texture of its own.
+    return look === 'drywall' || look === 'drywall_heavy' ? _applyRelief(m, 'interior_drywall') : m;
 }
 
 function _trimMaterial() {
@@ -965,6 +1115,8 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
         emissiveMap: glow,
         emissiveIntensity: glow ? 0.45 : 0,
     });
+    surface.tex.anisotropy = Math.min(_tier === 'high' ? 8 : 2, _maxAniso);
+    _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : 'planks', surface.tex.image);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     parent.add(mesh);
@@ -1950,30 +2102,141 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg) {
         || _boxGableVerts(building, scale, eaveY, maxRidgeScene);
     if (!verts) return;
 
+    // Split the triangles: roof faces get shingles, gable ends (near-vertical) the outline wall's look. UVs in meters
+    // (the scene squashes height by 0.8; the texture must not be): shingle courses run parallel to the eaves, up the
+    // real slope; a gable continues the wall below it, measured up from the top floor.
+    const tri = verts.length / 9, roofIdx = [], gableIdx = [];
+    const uvs = new Float32Array(tri * 6);
+    const topY = topFloor.z;
+    const SHINGLE_TILE_M = 1.0;
+    const outlineLook = _roofGableLook(topFloor, scale);
+    const gableTile = _lookTile(outlineLook.look);
+    const P = (i) => new THREE.Vector3(verts[i * 3] / scale, verts[i * 3 + 1] / (scale * 0.8), verts[i * 3 + 2] / scale);
+    for (let t = 0; t < tri; t++) {
+        const a = P(t * 3), b = P(t * 3 + 1), c = P(t * 3 + 2);
+        const nrm = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+        if (nrm.lengthSq() < 1e-12) { roofIdx.push(t); continue; }
+        nrm.normalize();
+        const up = new THREE.Vector3(0, 1, 0);
+        if (Math.abs(nrm.y) < 0.2) {
+            const hdir = new THREE.Vector3().crossVectors(up, nrm).normalize();
+            [a, b, c].forEach((p, k) => { uvs[(t * 3 + k) * 2] = p.dot(hdir) / gableTile; uvs[(t * 3 + k) * 2 + 1] = (p.y - topY) / gableTile; });
+            gableIdx.push(t);
+        } else {
+            const hdir = new THREE.Vector3().crossVectors(up, nrm).normalize();
+            const sdir = new THREE.Vector3().crossVectors(nrm, hdir).normalize();
+            if (sdir.y < 0) sdir.negate();
+            [a, b, c].forEach((p, k) => { uvs[(t * 3 + k) * 2] = p.dot(hdir) / SHINGLE_TILE_M; uvs[(t * 3 + k) * 2 + 1] = p.dot(sdir) / SHINGLE_TILE_M; });
+            roofIdx.push(t);
+        }
+    }
+    // Reorder: roof triangles, then gable triangles, one group each.
+    const order = [...roofIdx, ...gableIdx], pos = new Float32Array(verts.length), uv = new Float32Array(uvs.length);
+    order.forEach((t, k) => { pos.set(verts.subarray(t * 9, t * 9 + 9), k * 9); uv.set(uvs.subarray(t * 6, t * 6 + 6), k * 6); });
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.computeVertexNormals();
     _fixNormals(geo);
+    geo.addGroup(0, roofIdx.length * 3, 0);
+    if (gableIdx.length) geo.addGroup(roofIdx.length * 3, gableIdx.length * 3, 1);
 
-    const mat = new THREE.MeshStandardMaterial({
-        color: ROOF_COLOR,
-        transparent: true,
-        opacity: ROOF_OPACITY,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        emissive: new THREE.Color(ROOF_COLOR),
-        emissiveIntensity: 0.03,
-    });
+    const see = { transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.DoubleSide };
+    const shingles = _shingleEntry();
+    const mat = new THREE.MeshStandardMaterial({ ...see, map: _tiledWallTex(shingles), roughness: 0.9,
+        emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
+    _applyRelief(mat, 'shingles', shingles.heightSrc);
+    const gable = _wallFaceMaterial(outlineLook.look, outlineLook.color);
+    Object.assign(gable, see);
 
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, [mat, gable]);
     // Part of the cutaway (TJ): from above its eaves the roof stands between the camera and every room, so it fades
     // to CUT_OPACITY like a wall on the camera's side, and back to ROOF_OPACITY below them.
     const state = { roof: true, eaveY, front: false, k: 1, kFront: CUT_OPACITY / ROOF_OPACITY, meshes: [mesh] };
     mesh.userData.wall = state;
     mat.userData.base = mat.opacity;
+    gable.userData.base = ROOF_OPACITY;
     reg.wallStates.push(state);
     reg.walls.push(mesh);
     parent.add(mesh);
+}
+
+// The gable ends' look: the top floor's outline material (its exterior look), and the exterior color that covers the
+// most of that outline's length.
+function _roofGableLook(topFloor, scale) {
+    let outline = null, area = 0;
+    for (const w of topFloor.walls || []) {
+        const pts = w.points || [];
+        if (pts.length < 4) continue;
+        const a = Math.abs(_signedArea(pts.map((p) => toScene(p, scale))));
+        if (a > area) { area = a; outline = w; }
+    }
+    const mat = outline?.material && _kindOf(outline.material) === 'wall' ? outline.material : 'exterior_residential';
+    if (!outline || !PAINTABLE.has(mat)) return { look: mat, color: null };
+    const pts = outline.points, shell = [];
+    for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
+    const byColor = new Map();
+    for (let i = 0; i < pts.length - 1; i++) {
+        const [ca, cb] = _segColors(outline, i);
+        // The outside face: the +normal side (b) when it is outside the loop, else a.
+        const ext = _shellSide(shell[i].a, shell[i].b, shell) > 0 ? cb : ca;
+        if (!ext) continue;
+        const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+        byColor.set(ext, (byColor.get(ext) || 0) + len);
+    }
+    let color = null, best = 0;
+    for (const [c, l] of byColor) if (l > best) { best = l; color = c; }
+    return { look: mat, color };
+}
+
+let _shingles = null;
+// Three-tab asphalt shingles, one tile a meter square: 0.14 m courses, tabs a third of a meter, staggered half a tab
+// per course, charcoal with a value change per tab. heightSrc is its relief layout (tabs high, cuts and the course
+// step low).
+function _shingleEntry() {
+    const size = _tier === 'low' ? 256 : 512;
+    if (_shingles && _shingles.size === size) return _shingles;
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const ctx = c.getContext('2d'), hc = document.createElement('canvas');
+    hc.width = hc.height = 512;
+    const hx = hc.getContext('2d');
+    const prev = _rand;
+    _rand = _mulberry32(_hash('shingles'));
+    const course = 512 * 0.14, tab = 512 / 3;
+    // Slate gray-blue round the old flat roof color (ROOF_COLOR): charcoal at the roof's 45% vanished on the dark map.
+    ctx.fillStyle = '#3e4550';
+    ctx.fillRect(0, 0, 512, 512);
+    hx.fillStyle = '#000';
+    hx.fillRect(0, 0, 512, 512);
+    for (let y = 0, row = 0; y < 512 + course; y += course, row++) {
+        const off = (row % 2) * tab / 2;
+        for (let x = -off - tab; x < 512 + tab; x += tab) {
+            const v = 78 + Math.round(_rand() * 26);
+            ctx.fillStyle = `rgb(${v},${v + 8},${v + 22})`;
+            ctx.fillRect(x + 2, y, tab - 4, course - 3);
+            for (let g = 0; g < 60; g++) {
+                const gv = v + Math.round((_rand() - 0.5) * 40);
+                ctx.fillStyle = `rgba(${gv},${gv},${gv + 4},0.6)`;
+                ctx.fillRect(x + 2 + _rand() * (tab - 6), y + _rand() * (course - 4), 2, 2);
+            }
+            // Height: each tab ramps from the course above (low) to its butt edge (high); the cut between tabs low.
+            const g2 = hx.createLinearGradient(0, y, 0, y + course);
+            g2.addColorStop(0, '#404040');
+            g2.addColorStop(1, '#ffffff');
+            hx.fillStyle = g2;
+            hx.fillRect(x + 2, y, tab - 4, course - 3);
+        }
+    }
+    _rand = prev;
+    let canvas = c;
+    if (size < 512) {
+        canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        canvas.getContext('2d').drawImage(c, 0, 0, size, size);
+    }
+    _shingles = { canvas, tileSizeM: 1.0, size, heightSrc: hc };
+    return _shingles;
 }
 
 // -- footprint ----------------------------------------------------------------
