@@ -863,7 +863,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
         const ctx = canvas.getContext('2d');
         // Get the adjacent wall's texture canvas to tile as background
         const bgTex = TEXTURED.has(adjacentMat) ? _getTexCanvas(adjacentMat) : null;
-        // The surround is the neighbouring wall itself, in its own colour and lit the same way, so the wall runs on
+        // The surround is the neighboring wall itself, in its own color and lit the same way, so the wall runs on
         // unbroken round the opening (TJ: a step in shade beside and above a door).
         const adjHex = REALISTIC_COLORS[adjacentMat] || '#94a3b8';
         const fallback = adjHex;
@@ -1030,7 +1030,7 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     geo.computeVertexNormals();
     _fixNormals(geo);
 
-    // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan metres.
+    // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan meters.
     const basement = kind === 'concrete';
     const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
     // Laid along the building's grain (_buildingGrain), not the map's axes (TJ: planks ran diagonally in a rotated plan).
@@ -1086,7 +1086,7 @@ function _wallShadowDepth(opacity) {
 }
 
 let _floorTex = null;
-// Light planks, one tile a metre square: a few boards with soft seams and a little grain.
+// Light planks, one tile a meter square: a few boards with soft seams and a little grain.
 function _floorTexture() {
     if (_floorTex) return _floorTex;
     const c = document.createElement('canvas');

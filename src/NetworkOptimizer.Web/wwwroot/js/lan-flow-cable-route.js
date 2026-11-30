@@ -151,10 +151,10 @@ function wallWalk(g, p, dist) {
 
 /**
  * Plans every wired cable at once, so the cables leaving one device get side-by-side slots.
- * Distances are in scene units. `metre` converts metres to scene units.
+ * Distances are in scene units. `meter` converts meters to scene units.
  */
 export class CableRouter {
-    // `metre` is a vertical metre in scene units; `planMetre` a horizontal one (the map squashes height).
+    // `meter` is a vertical meter in scene units; `planMetre` a horizontal one (the map squashes height).
     constructor(graphs, { metre = 1, planMetre = metre, wallHeightM = 2.9, slack = 0, inset = 0.5, laneStep = 0.65, face = inset } = {}) {
         this.graphs = graphs;
         this.metre = metre;
@@ -162,7 +162,7 @@ export class CableRouter {
         this.wallH = wallHeightM * metre;
         this.slack = slack;
         this.inset = inset;
-        // How far from a wall's centre line a cable clears the drawn wall (a drop behind a wall-hung device).
+        // How far from a wall's center line a cable clears the drawn wall (a drop behind a wall-hung device).
         this.face = Math.min(inset, face);
         this.step = laneStep;
     }
@@ -182,7 +182,7 @@ export class CableRouter {
     // use (a ceiling-mounted device bound for the attic). Never a jog out and then along the wall:
     // that drew two extra bends per cable. Slots fan the cables out, so each meets the device apart.
     riserFor(f, p, slot, toAttic) {
-        // A ceiling-mounted device bound for the ceiling: straight up from its centre, never offset (an offset made
+        // A ceiling-mounted device bound for the ceiling: straight up from its center, never offset (an offset made
         // the last leg level, into the device's side).
         if (f && toAttic && this.ceilingMounted(f, p)) return { x: p.x, z: p.z };
         const w = f ? wallAt(f, p.x, p.z) : null;
@@ -280,7 +280,7 @@ export class CableRouter {
         let top = fa;
         for (const g of this.graphs) if (g.building === fa.building && g.outline && g.baseY > top.baseY) top = g;
         // In the attic, above the top floor's ceiling (TJ: at the plenum height it ran through the room); the dish where
-        // it always was, about a metre over the ceiling.
+        // it always was, about a meter over the ceiling.
         const ceiling = top.baseY + this.wallH, attic = ceiling + 0.3 * this.metre, roofY = ceiling + 1.05 * this.metre;
         const ra = this.riserFor(fa, a, slot, true);
         // The dish: 1.5 m in from the roof edge nearest the globe, toward the building's middle (at a
@@ -492,7 +492,7 @@ export class CableRouter {
             const flat = (b.y - lane) * sgn > 0
                 ? [plane(tb, b.y), plane(tb, lane), ...cornersTo(tb, lane), plane(pt, lane), plane(pt, leg)]
                 : [plane(tb, b.y), ...cornersTo(tb, levelY), plane(pt, b.y), plane(pt, leg)];
-            // Ends at its port on the switch, not on at the switch's centre (that last leg drew a kink).
+            // Ends at its port on the switch, not on at the switch's center (that last leg drew a kink).
             const fromDevice = [{ ...b }, ...flat, atSwitch];
             return tidy(fromDevice.reverse());
         }
@@ -530,7 +530,7 @@ export class CableRouter {
         const slots = this.slots?.get(c.id);
         if (this.deskOf?.has(c.id) || !slots || pts.length < 2) return pts;
         const out = [...pts];
-        // The cable ends at its jack: a last leg on to the device's centre drew a kink inside the body. A
+        // The cable ends at its jack: a last leg on to the device's center drew a kink inside the body. A
         // device on a wall (a modem, an AP, a switch) takes its cable from behind, on the wall side (TJ: a 5G
         // modem's cable went into the middle of its face).
         const fromSlot = c.fromNet ? this._pastDesk(c.fromKey, slots.a) : 0, toSlot = c.toNet ? this._pastDesk(c.toKey, slots.b) : 0;
@@ -576,7 +576,7 @@ export class CableRouter {
         const w = f ? wallAt(f, p.x, p.z) : null;
         const t = w ? w.t : { x: 1, z: 0 };
         // Against a wall, inside or (an eave device) outside a building: the cable meets the device's back,
-        // a little toward the wall from its centre.
+        // a little toward the wall from its center.
         let toWall = w ? { x: -w.n.x, z: -w.n.z, d: w.d } : null;
         if (!toWall) {
             for (const g of this.graphs) {
@@ -671,7 +671,7 @@ export class CableRouter {
      * One room, a short run (TJ: by distance): straight to the device's wall slot, to the cable's lane
      * level with the lower device, along the walls (interior ones too) round the corners to the
      * target's wall, and down to the target. Cables sharing a wall take lanes stacked up it. Null for
-     * a run longer than ROOM_RUN_MAX metres, which goes under the floor instead.
+     * a run longer than ROOM_RUN_MAX meters, which goes under the floor instead.
      */
     routeRoom(c, slotA, slotB, f) {
         const a = c.from, b = c.to;
@@ -740,10 +740,10 @@ export class CableRouter {
 }
 
 // How far out from a building's wall an eave device can hang and still be fed through its soffit, in
-// metres: a double carport's width (TJ).
+// meters: a double carport's width (TJ).
 const SOFFIT_REACH_M = 6;
 
-// A same-room cable longer than this, in metres along the walls, goes under the floor instead.
+// A same-room cable longer than this, in meters along the walls, goes under the floor instead.
 const ROOM_RUN_MAX = 8;
 
 // The walls near (x, z), nearest first: those within half again the nearest distance (plus a
@@ -840,13 +840,13 @@ function sideOf(pts, device) {
     return cross >= 0 ? 1 : -1;
 }
 
-// Half the width a network device's cables jack in across, in metres (a desk switch to a rack unit).
+// Half the width a network device's cables jack in across, in meters (a desk switch to a rack unit).
 const JACK_HALF_WIDTH_M = 0.2;
-// A device this close to a wall (metres) takes its cables at its back, JACK_BACK_M toward the wall.
+// A device this close to a wall (meters) takes its cables at its back, JACK_BACK_M toward the wall.
 const NET_WALL_M = 1.0;
 const JACK_BACK_M = 0.06;
 
-// A switch's devices this close to it (metres) in one room form a desk group (_deskRoute).
+// A switch's devices this close to it (meters) in one room form a desk group (_deskRoute).
 const PATCH_MAX_M = 3;
 
 

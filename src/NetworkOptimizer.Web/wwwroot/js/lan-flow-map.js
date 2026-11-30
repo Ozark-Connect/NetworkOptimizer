@@ -309,21 +309,21 @@ const ICON_BODY_EMISSIVE = 0.1;
 // At closest zoom a network device body is this many times its real size (TJ, 2026-11-17).
 const ICON_BODY_REAL_FACTOR = 2;
 
-// A cluster shares a trunk only when its split point is this far from its switch (metres).
+// A cluster shares a trunk only when its split point is this far from its switch (meters).
 const BUNDLE_MIN_TRUNK_M = 4;
 
-// A bundle comes out of a wall only when one is this close to its cluster (metres).
+// A bundle comes out of a wall only when one is this close to its cluster (meters).
 const BUNDLE_WALL_REACH_M = 1.5;
 
-// Cable ends from one device this close together (metres, chained) share one trunk to where they sit.
+// Cable ends from one device this close together (meters, chained) share one trunk to where they sit.
 const CABLE_CLUSTER_M = 1.5;
 
 // A routed cable's girth as a share of a straight pipe's for the same speed.
 const CABLE_GIRTH = 0.5;
-// Outside a building a cable widens back to full girth over this many metres.
+// Outside a building a cable widens back to full girth over this many meters.
 const CABLE_TAPER_M = 2;
 
-// How far below the drawn ceiling a ceiling-mount AP's centre sits, in metres: its body hugs the ceiling.
+// How far below the drawn ceiling a ceiling-mount AP's center sits, in meters: its body hugs the ceiling.
 const CEILING_AP_DROP_M = 0.1;
 
 // Access technologies (MonitoringPathView's display strings) that reach the gateway over the air.
@@ -358,7 +358,7 @@ const WAN_LABEL_THRESHOLD_BPS = 500_000;
 const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
-// A centimetre more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
+// A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
 const WALL_CLEAR_M = 0.01;
 const CABLE_LANE_STEP = 0.65;
 // One radius for every bend, tight enough for the desk lanes (about 0.33 apart): a long run with the old
@@ -542,7 +542,7 @@ export class LanFlowMap {
         this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this.composer.setSize(width, height);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
-        // Ambient occlusion: soft darkening where things meet. Its radius follows the map's metres (_rebuildBuildings).
+        // Ambient occlusion: soft darkening where things meet. Its radius follows the map's meters (_rebuildBuildings).
         this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
         this.composer.addPass(this.aoPass);
         this.bloomPass = new UnrealBloomPass(
@@ -1062,7 +1062,7 @@ export class LanFlowMap {
         this.buildingGroup.visible = this._overlays.buildings;
         this.scene.add(this.buildingGroup);
         this._fitSun();
-        // AO in the map's metres: a contact shadow about half a metre deep.
+        // AO in the map's meters: a contact shadow about half a meter deep.
         const s = Number.isFinite(this._anchorScale) ? this._anchorScale : 1;
         this.aoPass?.updateGtaoMaterial({ radius: 0.5 * s, thickness: 0.5 * s, distanceExponent: 1.5, scale: 1 });
         this._shadowDirty = true;
@@ -2087,7 +2087,7 @@ export class LanFlowMap {
         const mesh = new THREE.Mesh(geo, mat);
         mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
         if (knuckle && splitAt > 0 && splitAt < v.length) {
-            // The junction knuckle: the pipe's own material (colour, glow, heat) and girth, so it grows with zoom alike.
+            // The junction knuckle: the pipe's own material (color, glow, heat) and girth, so it grows with zoom alike.
             // Exactly the strand's own girth: larger, it bulged past the joint (TJ).
             const ball = new THREE.SphereGeometry(baseRadius, 16, 12);
             ball.setAttribute('aGirth', new THREE.BufferAttribute(new Float32Array(ball.attributes.position.count).fill(1), 1));
@@ -3246,7 +3246,7 @@ export class LanFlowMap {
     // Where a bundle's cables split off: out of the wall nearest the cluster's heart (TJ: like a wall
     // plate), at the cluster's height, so the trunk runs inside the wall and the branches leave it there. VMs have
     // no placement of their own and the layout can scatter some outside, so only members on the upstream
-    // device's floor count: their centre when it is inside that floor, else the member nearest the
+    // device's floor count: their center when it is inside that floor, else the member nearest the
     // upstream device. A member elsewhere just gets its own longer branch.
     _bundleSplit(members) {
         const g = this._cableRouter.graphs, slack = this._cableRouter.slack;
@@ -3313,7 +3313,7 @@ export class LanFlowMap {
     }
 
     // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
-    // Cables from one device whose ends sit together (TJ: a media centre, a rack, a hypervisor's VMs)
+    // Cables from one device whose ends sit together (TJ: a media center, a rack, a hypervisor's VMs)
     // share one trunk to that spot and branch off there: a hidden hub's members always, and any ends on
     // one floor chained within CABLE_CLUSTER_M of each other, unless they sit beside the device itself.
     // Ceiling-mounted ends never join one.
@@ -3392,7 +3392,7 @@ export class LanFlowMap {
         for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
             this._bundleSplits.set(id, split);
-            // The fastest member draws the trunk, so it is as thick as the fastest link in it (TJ: a media centre's
+            // The fastest member draws the trunk, so it is as thick as the fastest link in it (TJ: a media center's
             // trunk drew 100 Mbps thin with a 1 Gbps Apple TV in it).
             const fastest = members.reduce((a, m) => ((m.cap || 0) > (a.cap || 0) ? m : a), members[0]);
             this._bundlePrimary.set(id, fastest.id);
@@ -3410,7 +3410,7 @@ export class LanFlowMap {
             for (const s of strands.values()) if (s.length > 1) this._strandDrawer.set(s[0].strand, reps.find((r) => s.includes(r)).id);
             const rad = (m) => this._pipeRadiusForCapacity(capOf(m)) * CABLE_GIRTH;
             // Side by side flat against the wall, never toward it (TJ: a round pack put strands inside the wall):
-            // centred on the cable's lane, the fastest in the middle, the rest alternating either side.
+            // centered on the cable's lane, the fastest in the middle, the rest alternating either side.
             const order = [];
             reps.forEach((m, k) => (k % 2 ? order.unshift(m) : order.push(m)));
             const widths = order.map((m) => rad(m) * 2 * 1.05), total = widths.reduce((a, b) => a + b, 0);
