@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=3';
+import { buildFloorGraphs, CableRouter, routeMidpoint } from './lan-flow-cable-route.js?v=4';
 
 const COLORS = {
     background: 0x1c2128,
@@ -198,6 +198,9 @@ const ICON_BODY_SIZE = 2.6;
 const ICON_BODY_EMISSIVE = 0.1;
 // At closest zoom a network device body is this many times its real size (TJ, 2026-11-17).
 const ICON_BODY_REAL_FACTOR = 2;
+
+// Access technologies (MonitoringPathView's display strings) that reach the gateway over the air.
+const WIRELESS_ACCESS = new Set(['Cellular', 'Satellite', 'Fixed Wireless']);
 
 const NODE_KIND = {
     Gateway: 0,
@@ -1500,6 +1503,10 @@ export class LanFlowMap {
         const innerRadius = 80;
         const outerRadius = 100;
         const allClouds = snap.clouds || [];
+        // Access ISPs on a wire (fibre, coax, copper): their WAN pipe is a cable, routed like one.
+        this._wiredAccessClouds = new Set(allClouds
+            .filter((c) => c.kind === 0 /* AccessIsp */ && !c.cellularKind && !WIRELESS_ACCESS.has(c.accessTechnology))
+            .map((c) => c.id));
         const accessClouds = allClouds.filter((c) => c.order === 0);
         const siblings = allClouds.filter((c) => c.order > 0);
         const fanRad = Math.min(Math.PI * 1.5, Math.max(Math.PI * 0.5, siblings.length * (Math.PI / 8)));
@@ -2794,9 +2801,30 @@ export class LanFlowMap {
     // A wired link's cable route ({points}), or null for a link drawn straight (wireless, WAN,
     // transit). A cable keeps the slot _planCables gave it when it is rebuilt or its device moves.
     _cableRoute(link, a, b) {
-        if (link.kind !== LINK_KIND.Uplink && link.kind !== LINK_KIND.WiredClient) return null;
-        if (!this._cableRouter) return null;
-        return { points: this._cableRouter.routeOne({ id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey: this._linkDrawnToId(link), cap: link.capacityBps || 0 }) };
+        const c = this._cableFor(link, a, b);
+        if (!c || !this._cableRouter) return null;
+        const points = this._cableRouter.routeOne(c);
+        return { points: c.reversed ? points.reverse() : points };
+    }
+
+    // A wired link as the router sees it, or null for a link drawn straight. A wired WAN runs from
+    // the gateway to the bottom of its ISP globe (see _pipeEnds), however the link is oriented.
+    _cableFor(link, a, b) {
+        if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey: this._linkDrawnToId(link), cap: link.capacityBps || 0, reversed: false };
+        }
+        if (!this._isWiredWan(link)) return null;
+        const reversed = this._wiredAccessClouds.has(link.fromNodeId);
+        return {
+            id: link.id, from: reversed ? b : a, to: reversed ? a : b,
+            fromKey: reversed ? link.toNodeId : link.fromNodeId, toKey: reversed ? link.fromNodeId : link.toNodeId,
+            cap: link.capacityBps || 0, reversed,
+        };
+    }
+
+    _isWiredWan(link) {
+        return link.kind === LINK_KIND.Wan && !!this._wiredAccessClouds
+            && (this._wiredAccessClouds.has(link.toNodeId) || this._wiredAccessClouds.has(link.fromNodeId));
     }
 
     // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
@@ -2804,9 +2832,11 @@ export class LanFlowMap {
         if (!this._cableRouter) return;
         const cables = [];
         for (const link of snap.links || []) {
-            if (link.kind !== LINK_KIND.Uplink && link.kind !== LINK_KIND.WiredClient) continue;
             const a = this._positions.get(link.fromNodeId), b = this._positions.get(this._linkDrawnToId(link));
-            if (a && b) cables.push({ id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey: this._linkDrawnToId(link), cap: link.capacityBps || 0 });
+            if (!a || !b) continue;
+            const ends = this._pipeEnds(link, a, b);
+            const c = this._cableFor(link, ends.a, ends.b);
+            if (c) cables.push(c);
         }
         this._cableRouter.planStraight(cables);
     }
@@ -5320,7 +5350,7 @@ export class LanFlowMap {
 
             const { a, b } = this._pipeEnds(linkObj.link, fromGroup.position, toGroup.position);
             // A wired cable is re-routed around the walls from where the device is now.
-            if (linkObj.link.kind === LINK_KIND.Uplink || linkObj.link.kind === LINK_KIND.WiredClient) {
+            if (linkObj.link.kind === LINK_KIND.Uplink || linkObj.link.kind === LINK_KIND.WiredClient || this._isWiredWan(linkObj.link)) {
                 this._rebuildLinkPipe(linkId, fromId, toId, a, b);
                 continue;
             }
@@ -5338,7 +5368,10 @@ export class LanFlowMap {
         const from = cloudEnd === 'b' ? a : b, to = cloudEnd === 'b' ? b : a;
         const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, r = this._cloudRadius();
-        const surf = { x: to.x - (dx / d) * r, y: to.y - (dy / d) * r, z: to.z - (dz / d) * r };
+        // A wired WAN comes up out of the ground into the globe, so it meets the globe's underside.
+        const surf = this._isWiredWan(link)
+            ? { x: to.x, y: to.y - r, z: to.z }
+            : { x: to.x - (dx / d) * r, y: to.y - (dy / d) * r, z: to.z - (dz / d) * r };
         return cloudEnd === 'b' ? { a, b: surf } : { a: surf, b };
     }
 
