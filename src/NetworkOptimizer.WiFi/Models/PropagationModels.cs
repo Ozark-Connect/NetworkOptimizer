@@ -105,6 +105,11 @@ public class PropagationWall
     /// today does not read it.
     /// </summary>
     public List<WallSpanValue?>? Spans { get; set; }
+
+    /// <summary>
+    /// Per-segment wall colors, parallel to <see cref="Materials"/>. Drawn by the 3D map only; RF ignores them.
+    /// </summary>
+    public List<WallColorValue?>? Colors { get; set; }
 }
 
 /// <summary>Vertical extent of a wall segment in metres above the floor; null = the floor or the ceiling.</summary>
@@ -112,6 +117,16 @@ public class WallSpanValue
 {
     public double? Bottom { get; set; }
     public double? Top { get; set; }
+}
+
+/// <summary>
+/// A wall segment's color per side, as <c>#rrggbb</c>; null = the material's own look. <see cref="A"/> is the side on
+/// the left walking from the segment's first point to its second on the map, <see cref="B"/> the other side.
+/// </summary>
+public class WallColorValue
+{
+    public string? A { get; set; }
+    public string? B { get; set; }
 }
 
 /// <summary>

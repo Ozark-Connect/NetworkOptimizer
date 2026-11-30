@@ -1,11 +1,14 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services.Monitoring;
+using NetworkOptimizer.WiFi.Data;
 using NetworkOptimizer.WiFi.Models;
 
 namespace NetworkOptimizer.Web.Services.LanFlowMap;
@@ -1336,7 +1339,8 @@ public class LanFlowMapService
     // ---------------------------------------------------------------------------------
 
     private const double EarthRadiusMetres = 6_371_000.0;
-    private const double FloorHeightMetres = 2.9;
+    // Floor spacing. KEEP IN SYNC with WallHeights.StandardWallHeightM: the 3D map stacks floors one wall height apart.
+    private const double FloorHeightMetres = WallHeights.StandardWallHeightM;
 
     /// <summary>
     /// The placements-table key of a WAN globe: the WAN's UniFi network key and the ISP's ASN (the one its
@@ -1560,17 +1564,8 @@ public class LanFlowMapService
                     foreach (var wall in walls)
                     {
                         if (wall.Points.Count < 2) continue;
-                        var lanWall = new LanWall
-                        {
-                            Material = wall.Material,
-                            Materials = wall.Materials?.Select(m => (string?)m).ToList(),
-                        };
-                        foreach (var pt in wall.Points)
-                        {
-                            var (px, py) = ProjectLatLng(pt.Lat, pt.Lng, centerLat, centerLng, lngScale);
-                            lanWall.Points.Add(new LanWallPoint { X = px, Y = py });
-                        }
-                        lanFloor.Walls.Add(lanWall);
+                        lanFloor.Walls.Add(ToLanWall(wall, floor.HeightM,
+                            (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
                     }
 
                     lanBuilding.Floors.Add(lanFloor);
@@ -1585,6 +1580,51 @@ public class LanFlowMapService
             _logger.LogDebug(ex, "Failed to load buildings for 3D map");
         }
         return result;
+    }
+
+    private static readonly Regex HexColor = new("^#[0-9a-f]{6}$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// One stored wall as the 3D map draws it: points projected by <paramref name="project"/>, and per segment its
+    /// band (resolved by <see cref="WallHeights"/>) and its two side colors.
+    /// </summary>
+    internal static LanWall ToLanWall(PropagationWall wall, double? floorHeightM, Func<double, double, (double X, double Y)> project)
+    {
+        var lanWall = new LanWall
+        {
+            Material = wall.Material,
+            Materials = wall.Materials?.Select(m => (string?)m).ToList(),
+        };
+        foreach (var pt in wall.Points)
+        {
+            var (px, py) = project(pt.Lat, pt.Lng);
+            lanWall.Points.Add(new LanWallPoint { X = px, Y = py });
+        }
+
+        string? Color(string? hex)
+        {
+            var v = hex?.Trim().ToLowerInvariant();
+            return v != null && HexColor.IsMatch(v) ? v : null;
+        }
+
+        var anyColor = false;
+        var colors = new List<string?[]>();
+        for (var i = 0; i < wall.Points.Count - 1; i++)
+        {
+            var mat = wall.Materials != null && i < wall.Materials.Count && !string.IsNullOrEmpty(wall.Materials[i])
+                ? wall.Materials[i] : wall.Material;
+            var span = wall.Spans != null && i < wall.Spans.Count ? wall.Spans[i] : null;
+            var lengthM = GeoDistance.Meters(wall.Points[i].Lat, wall.Points[i].Lng, wall.Points[i + 1].Lat, wall.Points[i + 1].Lng);
+            var (b, t) = WallHeights.Resolve(mat, span, floorHeightM, lengthM);
+            lanWall.Bands.Add(new[] { b, t });
+
+            var c = wall.Colors != null && i < wall.Colors.Count ? wall.Colors[i] : null;
+            var pair = new[] { Color(c?.A), Color(c?.B) };
+            anyColor |= pair[0] != null || pair[1] != null;
+            colors.Add(pair);
+        }
+        if (anyColor) lanWall.Colors = colors;
+        return lanWall;
     }
 
     private static void CompactBuildingFloors(

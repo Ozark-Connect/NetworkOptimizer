@@ -652,6 +652,12 @@ public class LanWall
     public List<LanWallPoint> Points { get; set; } = new();
     public string Material { get; set; } = "drywall";
     public List<string?>? Materials { get; set; }
+
+    /// <summary>Bands[i] = [bottom, top] of segment i as fractions of the wall height, resolved by WallHeights.</summary>
+    public List<double[]> Bands { get; set; } = new();
+
+    /// <summary>Colors[i] = [a, b] of segment i (#rrggbb or null per side). Null when no segment has a color.</summary>
+    public List<string?[]>? Colors { get; set; }
 }
 
 public class LanWallPoint

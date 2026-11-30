@@ -27,9 +27,13 @@ public static class MaterialAttenuation
         ["window_1_pane"]   = "Window (Single Pane)",
         ["window_2_pane"]   = "Window (Double Pane)",
         ["window_3_pane"]   = "Window (Triple Pane)",
+        ["guardrail_wood"]  = "Guardrail (Wood)",
+        ["guardrail_metal"] = "Guardrail (Metal)",
+        ["guardrail_glass"] = "Guardrail (Glass)",
         ["exterior"]                = "Exterior Wall",
         ["exterior_residential"]    = "Exterior (Residential)",
         ["exterior_commercial"]     = "Exterior (Commercial)",
+        ["exterior_shed"]           = "Exterior (Shed)",
         ["floor_wood"]              = "Floor (Wood Frame)",
         ["floor_concrete"]          = "Floor (Concrete Slab)",
     };
@@ -55,10 +59,16 @@ public static class MaterialAttenuation
         ["window_1_pane"]   = new(3,   4,   5),
         ["window_2_pane"]   = new(5,   7,   9),
         ["window_3_pane"]   = new(8,   10,  12),
+        // Guardrails, as if full height (estimates): balusters about a quarter solid; pickets spaced near a
+        // wavelength at 5 and 6 GHz; a 12 mm tempered panel like glass.
+        ["guardrail_wood"]  = new(1,   1,   1),
+        ["guardrail_metal"] = new(1,   2,   2),
+        ["guardrail_glass"] = new(1,   2,   3),
         // Exterior walls
         ["exterior"]                = new(5,   7,   8),   // backward compat alias → residential
         ["exterior_residential"]    = new(5,   7,   8),   // wood frame + insulation + siding (NIST: 3-8 dB at 2.4 GHz)
         ["exterior_commercial"]     = new(10,  15,  18),  // brick/masonry + block (NIST: ~10 dB at 2.4 GHz)
+        ["exterior_shed"]           = new(2,   3,   3),   // one 10 mm engineered-wood panel on open studs (estimate)
         // Floors (ITU-R P.1238)
         ["floor_wood"]      = new(5,   8,   10),  // residential wood frame
         ["floor_concrete"]  = new(15,  18,  21),  // commercial concrete slab
@@ -82,11 +92,26 @@ public static class MaterialAttenuation
         ["window_1_pane"]   = "#8ebbf4",  // rgb(142, 187, 244)
         ["window_2_pane"]   = "#2082ff",  // rgb(32, 130, 255)
         ["window_3_pane"]   = "#025bcc",  // rgb(2, 91, 204)
+        ["guardrail_wood"]  = "#a3e635",  // limes: unused by the other materials
+        ["guardrail_metal"] = "#84cc16",
+        ["guardrail_glass"] = "#bef264",
         ["exterior"]                = "#ef4444",
         ["exterior_residential"]    = "#f97316",  // orange - lighter than commercial
         ["exterior_commercial"]     = "#dc2626",  // red - heavy material
+        ["exterior_shed"]           = "#fdba74",  // light orange - lighter than residential
         ["floor_wood"]              = "#8b5cf6",
         ["floor_concrete"]          = "#dc2626",
+    };
+
+    /// <summary>
+    /// Materials a wall color can be picked for (per side, in the floor plan editor). A door's color tints its leaf.
+    /// KEEP IN SYNC: lan-flow-buildings.js and floorPlanEditor.js PAINTABLE.
+    /// </summary>
+    public static readonly HashSet<string> Paintable = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "drywall", "drywall_heavy", "wood", "wood_paneling", "brick", "concrete",
+        "exterior", "exterior_residential", "exterior_commercial", "exterior_shed",
+        "guardrail_wood", "door_wood", "door_metal",
     };
 
     /// <summary>Get attenuation for a material at a specific frequency band</summary>

@@ -14,9 +14,11 @@ public sealed class InnerSpaceMaterials
     public static readonly WallSpan DoorSpan = new(0, 2.0);
     public static readonly WallSpan WindowSpan = new(0.75, 2.0);
 
-    // Materials a wall can map to by nearest loss: not doors, windows, floors or the legacy alias.
+    // Materials a wall can map to by nearest loss: not doors, windows, floors or the legacy alias. Never a guardrail or
+    // a shed wall: a custom material near their low loss is an ordinary light wall, and only its name can say otherwise.
     private static readonly string[] WallCandidates = MaterialAttenuation.Materials.Keys
-        .Where(k => !k.StartsWith("door_") && !k.StartsWith("window_") && !k.StartsWith("floor_") && k != "exterior")
+        .Where(k => !k.StartsWith("door_") && !k.StartsWith("window_") && !k.StartsWith("floor_") && k != "exterior"
+            && !k.StartsWith("guardrail_") && k != "exterior_shed")
         .ToArray();
 
     private readonly Dictionary<string, InnerSpaceWallType> _typesById;
