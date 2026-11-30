@@ -406,8 +406,8 @@ export class CableRouter {
     }
 
     /**
-     * One room, a short run (TJ: by distance): straight to the device's wall slot, up to the cable's
-     * lane just above the higher device, along the walls (interior ones too) round the corners to the
+     * One room, a short run (TJ: by distance): straight to the device's wall slot, to the cable's lane
+     * level with the lower device, along the walls (interior ones too) round the corners to the
      * target's wall, and down to the target. Cables sharing a wall take lanes stacked up it. Null for
      * a run longer than ROOM_RUN_MAX metres, which goes under the floor instead.
      */
@@ -421,8 +421,9 @@ export class CableRouter {
             lane = this._takeLane(run.segIds);
             this.roomLanes.set(c.id, lane);
         }
-        const h = Math.min(Math.max(a.y, b.y) + 0.25 * this.metre + lane * this.step * 0.5,
-            f.baseY + this.wallH - 0.2 * this.metre);
+        // Level with the lower device, lanes stacking down toward the floor: one drop at the higher end,
+        // never up over the higher device and back down to a lower one.
+        const h = Math.max(Math.min(a.y, b.y) - lane * this.step * 0.5, f.baseY + 0.1 * this.metre);
         const middle = run.pts.length > 2 ? offsetRun(run.pts, this.inset, sideOf(run.pts, a)).slice(1, -1) : [];
         // Each cable's riser sits along the wall in its direction of travel, so it never doubles back.
         const ra = this._roomRiser(f, P, run.pts[1] ?? Q, slotA, a), rb = this._roomRiser(f, Q, run.pts[run.pts.length - 2] ?? P, slotB, b);
