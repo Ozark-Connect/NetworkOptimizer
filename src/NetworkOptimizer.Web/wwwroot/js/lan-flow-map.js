@@ -1020,9 +1020,11 @@ export class LanFlowMap {
     _fitSun() {
         const sun = this._sun;
         if (!sun) return;
+        // Framed on the walls and the devices only: the ground plane (three times the buildings) and the ISPs far
+        // out stretched one shadow map so thin that a device's shadow was a texel or two and blurred away (TJ).
         const box = new THREE.Box3();
-        if (this.buildingGroup?.children.length) box.setFromObject(this.buildingGroup);
-        for (const p of this._positions.values()) box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z));
+        for (const wall of this.buildingGroup?.userData.walls || []) box.expandByObject(wall);
+        for (const [id, p] of this._positions) if (!this._cloudMeshes?.has(id)) box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z));
         if (box.isEmpty()) return;
         const c = box.getCenter(new THREE.Vector3()), r = Math.max(10, box.getSize(new THREE.Vector3()).length() / 2);
         const dir = new THREE.Vector3(0.45, 0.8, 0.4).normalize();
