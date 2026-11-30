@@ -1362,6 +1362,11 @@ using (var scope = app.Services.CreateScope())
             using var siteDb = new NetworkOptimizerDbContext(siteOptions);
             NetworkOptimizer.Storage.MigrationSafety.MigrateWithFriendlyErrors(siteDb);
 
+            // The same journal mode as the main database: an imported site database arrives in DELETE mode.
+            var (siteModeBefore, siteMode, _, _) = StartupHelpers.ApplyJournalMode(siteDb, siteDbPath);
+            if (siteModeBefore != siteMode)
+                app.Logger.LogInformation("Site {Slug} database journal mode: {Before} -> {After}", site.Slug, siteModeBefore, siteMode);
+
             // The CrowdSec CTI cache is instance-wide now: carry this site's unexpired answers over.
             try
             {
@@ -1426,10 +1431,9 @@ using (var scope = app.Services.CreateScope())
 
     // FUSE/network filesystems (Unraid shfs, mergerfs, NFS, SMB) don't support the shared-memory
     // mmap that WAL mode requires, causing silent database corruption. Use DELETE mode instead.
-    var (isFuseFs, detectedFsType) = StartupHelpers.DetectFilesystem(dbPath);
+    var (_, _, isFuseFs, detectedFsType) = StartupHelpers.ApplyJournalMode(db, dbPath);
     if (isFuseFs)
     {
-        db.Database.ExecuteSqlRaw("PRAGMA journal_mode=DELETE;");
         app.Logger.LogWarning(
             "FUSE/network filesystem detected ({FilesystemType}) - using DELETE journal mode to prevent database corruption. " +
             "To use WAL mode (better performance), store the database on a direct filesystem " +
@@ -1437,8 +1441,6 @@ using (var scope = app.Services.CreateScope())
     }
     else
     {
-        // Ensure WAL mode - config imports replace the DB with a DELETE-mode copy
-        db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
         app.Logger.LogInformation("Database journal mode: WAL (filesystem: {FilesystemType})", detectedFsType);
     }
 
@@ -1900,6 +1902,36 @@ class DigestStateStoreAdapter(NetworkOptimizer.Storage.Interfaces.ISettingsRepos
 
 static partial class StartupHelpers
 {
+    /// <summary>
+    /// Puts a database in WAL mode, or DELETE mode on a FUSE or network filesystem where WAL's shared memory
+    /// corrupts it. Run on every start for every database: SQLite keeps the mode in the file, and a config
+    /// import replaces each database with a DELETE-mode copy, where any reader blocks the writers.
+    /// </summary>
+    /// <returns>The mode before, the mode after, whether the filesystem rules out WAL, and its type.</returns>
+    internal static (string Before, string After, bool IsFuse, string FilesystemType) ApplyJournalMode(DbContext db, string dbPath)
+    {
+        var (isFuse, fsType) = DetectFilesystem(dbPath);
+        var conn = db.Database.GetDbConnection();
+        var opened = conn.State != System.Data.ConnectionState.Open;
+        if (opened) conn.Open();
+        try
+        {
+            string Pragma(string sql)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = sql;
+                return (cmd.ExecuteScalar() as string ?? "").ToLowerInvariant();
+            }
+            var before = Pragma("PRAGMA journal_mode;");
+            var after = Pragma(isFuse ? "PRAGMA journal_mode=DELETE;" : "PRAGMA journal_mode=WAL;");
+            return (before, after, isFuse, fsType);
+        }
+        finally
+        {
+            if (opened) conn.Close();
+        }
+    }
+
     /// <summary>
     /// Resolves the plain-HTTP bindings the app would use today from
     /// ASPNETCORE_URLS / ASPNETCORE_HTTP_PORTS (default http://*:8042), so the
