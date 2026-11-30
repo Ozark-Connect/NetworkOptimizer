@@ -1988,8 +1988,15 @@ export class LanFlowMap {
         let prev = v[0];
         for (let i = 1; i < v.length - 1; i++) {
             if (i === splitAt) {
-                if (prev.distanceTo(v[i]) > 1e-4) path.add(new THREE.LineCurve3(prev, v[i]));
-                prev = v[i];
+                // Square rings just either side of the sharp turn: the ring at the turn itself sits askew (the tube
+                // takes the average of the two legs there), and a straight run stretched to it narrowed all the way
+                // to the split (TJ). The askew ring is left inside the knuckle.
+                const e = Math.min(baseRadius * 0.5, v[i - 1].distanceTo(v[i]) / 4, v[i + 1].distanceTo(v[i]) / 4);
+                const before = v[i].clone().add(v[i - 1].clone().sub(v[i]).setLength(e)), after = v[i].clone().add(v[i + 1].clone().sub(v[i]).setLength(e));
+                if (prev.distanceTo(before) > 1e-4) path.add(new THREE.LineCurve3(prev, before));
+                path.add(new THREE.LineCurve3(before, v[i]));
+                path.add(new THREE.LineCurve3(v[i], after));
+                prev = after;
                 continue;
             }
             const p = v[i], r = Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2, v[i + 1].distanceTo(p) / 2);
