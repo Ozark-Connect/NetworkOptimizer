@@ -207,13 +207,6 @@ export class CableRouter {
         return { fa, fb, key: `${fa ? fa.building : c.fromKey}>${fb ? fb.building : c.toKey}` };
     }
 
-    // The lowest floor of a building: its basement, or the ground floor.
-    _lowestBaseY(f) {
-        let y = f.baseY;
-        for (const g of this.graphs) if (g.building === f.building) y = Math.min(y, g.baseY);
-        return y;
-    }
-
     // Where a building's cables to one place leave it: the point of its outline nearest that place,
     // with each cable's lane side by side along the wall there.
     _door(f, toward, lane) {
@@ -223,27 +216,46 @@ export class CableRouter {
         return { x: e.x + (e.dx / len) * s, z: e.z + (e.dz / len) * s };
     }
 
+    // A building's ground floor: its lowest floor at or above grade (a floor below 0 is a basement),
+    // else its highest. Buildings on a slope sit at their own heights.
+    _groundY(f) {
+        let ground = Infinity, top = -Infinity;
+        for (const g of this.graphs) {
+            if (g.building !== f.building) continue;
+            if (g.baseY >= -0.05 * this.metre) ground = Math.min(ground, g.baseY);
+            top = Math.max(top, g.baseY);
+        }
+        return Number.isFinite(ground) ? ground : top;
+    }
+
     /**
-     * Between buildings, chosen with TJ: down the device's wall to under the building's lowest floor,
-     * straight under it to the wall facing the other building, where every cable bound there leaves
-     * side by side, underground to the facing wall of the other building, under its floor, and up the
-     * target's wall. An outdoor end (or a wired WAN's ISP globe) is reached straight up from below.
+     * Between buildings, chosen with TJ: down the device's wall to under its own floor (the joists over
+     * a basement, or a crawl space), straight under it to the wall facing the other building (every cable bound there leaves side
+     * by side), up or down inside that wall to bury depth below the building's ground floor, straight
+     * across underground (sloping when the buildings sit at different heights), to the other
+     * building's subfloor inside its facing wall, under it, and up the target's wall. Each building
+     * keeps its own depths. An outdoor end (or a wired WAN's ISP globe) is reached straight up from
+     * bury depth.
      */
     routeBetween(c, slotA, slotB, lane, { fa, fb }) {
         const a = c.from, b = c.to;
-        const under = Math.min(fa ? this._lowestBaseY(fa) : Infinity, fb ? this._lowestBaseY(fb) : Infinity) - 0.3 * this.metre;
+        const sub = (f) => f.baseY - 0.3 * this.metre;
+        const bury = (f) => this._groundY(f) - 0.6 * this.metre;
         const ra = fa ? this.riserFor(fa, a, slotA, false) : null;
         const rb = fb ? this.riserFor(fb, b, slotB, false) : null;
         const exit = this._door(fa, rb ?? b, lane);
         const entry = this._door(fb, exit ?? ra ?? a, lane);
+        const buryA = fa ? bury(fa) : bury(fb), buryB = fb ? bury(fb) : buryA;
         const at = (p, y) => ({ x: p.x, y, z: p.z });
+        const leave = fa && exit ? [at(ra, sub(fa)), at(exit, sub(fa)), at(exit, buryA)]
+            : [at(ra ?? a, buryA)];
+        const arrive = fb && entry ? [at(entry, buryB), at(entry, sub(fb)), at(rb, sub(fb))]
+            : [at(rb ?? b, buryB)];
         return tidy([
             { ...a },
             ...(ra ? [at(ra, a.y)] : []),
-            at(ra ?? a, under),
-            ...(exit ? [at(exit, under)] : []),
-            ...(entry ? [at(entry, under)] : []),
-            at(rb ?? b, under),
+            ...leave,
+            ...arrive,
             ...(rb ? [at(rb, b.y)] : []),
             { ...b },
         ]);
