@@ -83,6 +83,10 @@ public class CoChannelInterferenceRule : IWiFiOptimizerRule
                 {
                     interferingAps = WiFiAnalysisHelpers.FilterByPropagation(
                         interferingAps, band, ChannelOf, ctx.PropagationContext, _propagationService);
+
+                    // The outsider that kept the group can be the AP too far away to interfere.
+                    // What is left is then a mesh pair alone, which is not an issue.
+                    if (WiFiAnalysisHelpers.FilterOutMeshPairs(interferingAps, band, ChannelOf).Count == 0) continue;
                 }
 
                 // Only report co-channel if there are 2+ APs left contending
