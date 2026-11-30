@@ -12138,6 +12138,38 @@ h3 > .tooltip-icon-sm {
     color: var(--text-secondary);
 }
 
+/* A Re-pair Uplink result: a full-width row of the AP grid, directly below the AP's own row. */
+.ap-repair-result {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin: 0;
+}
+
+.ap-repair-result-text strong {
+    margin-right: 0.4rem;
+}
+
+.ap-repair-result-close {
+    flex-shrink: 0;
+    display: inline-flex;
+    padding: 0.15rem;
+    background: none;
+    border: none;
+    border-radius: var(--border-radius);
+    color: inherit;
+    opacity: 0.7;
+    cursor: pointer;
+}
+
+.ap-repair-result-close:hover,
+.ap-repair-result-close:focus-visible {
+    opacity: 1;
+    background: var(--bg-hover);
+}
+
 @media (max-width: 768px) {
     .wifi-toast {
         right: auto;

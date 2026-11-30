@@ -64,17 +64,6 @@
     </div>
 }
 
-@if (!string.IsNullOrEmpty(_toastMessage))
-{
-    <div class="wifi-toast alert @_toastClass">
-        <div>@_toastMessage</div>
-        @if (!string.IsNullOrEmpty(_toastNote))
-        {
-            <div class="wifi-toast-note">@_toastNote</div>
-        }
-    </div>
-}
-
 @if (ConnectionService.IsConnected)
 {
     <!-- Quick Stats Row -->
@@ -857,6 +846,28 @@
                                     }
                                 </div>
                             </div>
+                            @* A re-pair takes one to three minutes, so its result stays below the card
+                               until dismissed: a toast is gone before anyone looks back. *@
+                            @if (_repairResults.TryGetValue(ap.Mac, out var repair))
+                            {
+                                <div class="ap-repair-result alert @repair.CssClass" role="status">
+                                    <div class="ap-repair-result-text">
+                                        @if (!repair.Message.StartsWith(ap.Name, StringComparison.Ordinal))
+                                        {
+                                            <strong>@ap.Name</strong>
+                                        }
+                                        <span>@repair.Message</span>
+                                        @if (!string.IsNullOrEmpty(repair.Note))
+                                        {
+                                            <div class="wifi-toast-note">@repair.Note</div>
+                                        }
+                                    </div>
+                                    <button type="button" class="ap-repair-result-close" aria-label="Dismiss"
+                                            @onclick="@(() => _repairResults.Remove(ap.Mac))">
+                                        <AppIcon Name="close" />
+                                    </button>
+                                </div>
+                            }
                         }
                     </div>
                 }
@@ -1187,6 +1198,10 @@
     // MACs of mesh children with an in-flight Optimize Mesh action (drives the per-card spinner).
     private readonly HashSet<string> _optimizingMacs = new();
 
+    /// <summary>The last Re-pair Uplink result per AP MAC, shown below its card until dismissed or re-run.</summary>
+    private readonly Dictionary<string, (string Message, string? Note, string CssClass)> _repairResults =
+        new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Current mesh-child page per parent AP MAC, and where a swipe on it started.</summary>
     private readonly Dictionary<string, int> _meshChildPage = new();
     private readonly Dictionary<string, double> _meshChildTouchX = new();
@@ -1242,9 +1257,6 @@
         var current = _meshChildPage.GetValueOrDefault(parentMac);
         SetMeshChildPage(parentMac, dx < 0 ? current + 1 : current - 1, pageCount);
     }
-    private string? _toastMessage;
-    private string? _toastNote;
-    private string _toastClass = "alert-info";
 
     // Auto-refresh the Overview tab once the health score has aged past this, so a parked
     // tab doesn't show indefinitely stale data. Checked on each map-poll tick.
@@ -1466,6 +1478,7 @@
         if (_optimizingMacs.Contains(ap.Mac)) return;
 
         _optimizingMacs.Add(ap.Mac);
+        _repairResults.Remove(ap.Mac);
         StateHasChanged();
 
         try
@@ -1477,7 +1490,7 @@
                 ? "It may take a minute for the AP data to update."
                 : null;
             var clean = result.Ok && !result.LinkStillDown && !result.WentOffline;
-            ShowToast(result.Message, clean ? "alert-success" : "alert-warning", note);
+            _repairResults[ap.Mac] = (result.Message, note, clean ? "alert-success" : "alert-warning");
 
             // Pull once now in case the controller already caught up, then again after delays:
             // the UniFi controller's device list lags the actual roam by ~30s, so the immediate
@@ -1490,7 +1503,7 @@
         catch
         {
             // The service logs the detail; surface a friendly message to the user.
-            ShowToast("Couldn't optimize the mesh uplink. Check the AP's SSH connection.", "alert-warning");
+            _repairResults[ap.Mac] = ("Couldn't optimize the mesh uplink. Check the AP's SSH connection.", null, "alert-warning");
         }
         finally
         {
@@ -1515,26 +1528,6 @@
         {
             // Best-effort follow-up refresh; ignore failures (e.g., the circuit went away).
         }
-    }
-
-    private void ShowToast(string message, string cssClass, string? note = null)
-    {
-        _toastMessage = message;
-        _toastNote = note;
-        _toastClass = cssClass;
-        StateHasChanged();
-
-        // Auto-dismiss after a few seconds without blocking.
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(TimeSpan.FromSeconds(6));
-            await InvokeAsync(() =>
-            {
-                _toastMessage = null;
-                _toastNote = null;
-                StateHasChanged();
-            });
-        });
     }
 
     private async Task RefreshData()
