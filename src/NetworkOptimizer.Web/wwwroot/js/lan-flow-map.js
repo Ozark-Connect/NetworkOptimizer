@@ -3238,8 +3238,11 @@ export class LanFlowMap {
         for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
             this._bundleSplits.set(id, split);
-            this._bundlePrimary.set(id, members[0].id);
-            planned.push(this._trunkFor(members[0], split));
+            // The fastest member draws the trunk, so it is as thick as the fastest link in it (TJ: a media centre's
+            // trunk drew 100 Mbps thin with a 1 Gbps Apple TV in it).
+            const fastest = members.reduce((a, m) => ((m.cap || 0) > (a.cap || 0) ? m : a), members[0]);
+            this._bundlePrimary.set(id, fastest.id);
+            planned.push(this._trunkFor(fastest, split));
         }
         this._cableRouter.planStraight(planned);
     }
