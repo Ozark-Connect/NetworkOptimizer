@@ -1509,7 +1509,11 @@ export class LanFlowMap {
         const topZ = Math.max(-Infinity, ...(snap.buildings || []).flatMap((b) => (b.floors || []).map((f) => f.z ?? 0)));
         const s = this._anchorScale;
         const skyY = Number.isFinite(topZ) && Number.isFinite(s) ? (topZ + 2 * STOREY_M) * s * 0.8 : gwY + 8;
-        const accessY = (cloud) => (cloud.accessTechnology === 'Satellite' ? Math.max(skyY, gwY + 4) : gwY + 4);
+        // A cellular or fixed-wireless ISP's globe sits halfway between that and a wired ISP's (TJ).
+        const groundY = gwY + 4, sky = Math.max(skyY, groundY);
+        const accessY = (cloud) => cloud.accessTechnology === 'Satellite' ? sky
+            : cloud.cellularKind || cloud.accessTechnology === 'Cellular' || cloud.accessTechnology === 'Fixed Wireless' ? (groundY + sky) / 2
+            : groundY;
         const innerRadius = 80;
         const outerRadius = 100;
         const allClouds = snap.clouds || [];
