@@ -166,37 +166,42 @@ export class CableRouter {
         ]);
     }
 
-    // An outdoor device high on the outside of the building its cable comes from (an AP under the
-    // eaves): the floor it hangs off and the outline point nearest it, or null.
+    // An outdoor device high on the outside of a building (an AP under the eaves), whichever building
+    // its cable comes from: the floor it hangs off (the top one below it) and the outline point
+    // nearest it, or null. The nearest building within 2.5 m wins.
     _soffit(c) {
-        const fb = floorAt(this.graphs, c.to, this.slack);
-        if (fb) return null;
-        const fa = floorAt(this.graphs, c.from, this.slack);
-        if (!fa?.outline) return null;
+        if (floorAt(this.graphs, c.to, this.slack)) return null;
         let best = null;
         for (const g of this.graphs) {
-            if (g.building !== fa.building || !g.outline || g.baseY > c.to.y) continue;
+            if (!g.outline || g.baseY > c.to.y) continue;
             if (c.to.y < g.baseY + 0.5 * this.wallH) continue;
             const e = nearestOutlinePoint(g.outline, c.to.x, c.to.z);
             if (e.d > 2.5 * this.metre) continue;
-            if (!best || g.baseY > best.f.baseY) best = { f: g, e };
+            const nearer = !best || e.d < best.e.d - 0.1 * this.metre;
+            const sameBuildingHigher = best && g.building === best.f.building && g.baseY > best.f.baseY;
+            if (nearer || sameBuildingHigher) best = { f: g, e };
         }
         return best;
     }
 
-    // Fed from the attic through the soffit: up into the attic over the device's floor, across to the
-    // wall nearest the outdoor device, out at soffit height, and down the short way to it.
-    routeSoffit(c, slot, slotB, { f, e }) {
+    // Fed from the attic through the soffit: into the attic over that floor, across to the wall nearest
+    // the outdoor device, out at soffit height, and down the short way to it. From the same building,
+    // straight up into its attic; from another, the underground route to that building, up inside its
+    // wall into the attic.
+    routeSoffit(c, slot, slotB, { f, e }, lane) {
         const a = c.from, b = c.to;
         const fa = floorAt(this.graphs, a, this.slack);
         const y = this.plenumY(f);
-        const ra = this.riserFor(fa, a, slot, true);
         const inner = pushOut(e, f.outline, -this.inset, y, b);
         const outer = pushOut(e, f.outline, this.inset + slotB * this.step * 0.3, y, b);
-        return tidy([
-            { ...a }, { x: ra.x, y: a.y, z: ra.z }, { x: ra.x, y, z: ra.z },
-            inner, outer, ...square(outer, b, y), { x: b.x, y, z: b.z }, { ...b },
-        ]);
+        let lead;
+        if (fa && fa.building === f.building) {
+            const ra = this.riserFor(fa, a, slot, true);
+            lead = [{ ...a }, { x: ra.x, y: a.y, z: ra.z }, { x: ra.x, y, z: ra.z }, inner];
+        } else {
+            lead = this.routeBetween({ ...c, to: inner }, slot, 0, lane, { fa, fb: f });
+        }
+        return tidy([...lead, outer, ...square(outer, b, y), { x: b.x, y, z: b.z }, { ...b }]);
     }
 
     // A cable between buildings (or between a building and an outdoor device) takes the underground
@@ -292,7 +297,11 @@ export class CableRouter {
             this.slots.set(c.id, slots);
         }
         const soffit = this._soffit(c);
-        if (soffit) return this.routeSoffit(c, slots.a, slots.b, soffit);
+        if (soffit) {
+            const fa = floorAt(this.graphs, c.from, this.slack);
+            const key = `${fa ? fa.building : c.fromKey}>${soffit.f.building}`;
+            return this.routeSoffit(c, slots.a, slots.b, soffit, this._laneFor(c, key));
+        }
         const where = this._between(c);
         if (!where) {
             // Two devices in one room (same floor, no wall between, neither on the ceiling, no rack switch at
@@ -305,14 +314,19 @@ export class CableRouter {
             }
             return this.routeStraight(c, slots.a, slots.b);
         }
+        return this.routeBetween(c, slots.a, slots.b, this._laneFor(c, where.key), where);
+    }
+
+    // A cable's lane among the cables between the same two buildings: its old one, or the next free.
+    _laneFor(c, key) {
         let lane = this.lanes.get(c.id);
         if (lane === undefined) {
-            const n = this.laneCount.get(where.key) ?? 0;
-            this.laneCount.set(where.key, n + 1);
+            const n = this.laneCount.get(key) ?? 0;
+            this.laneCount.set(key, n + 1);
             lane = slotAt(n);
             this.lanes.set(c.id, lane);
         }
-        return this.routeBetween(c, slots.a, slots.b, lane, where);
+        return lane;
     }
 
     /**
