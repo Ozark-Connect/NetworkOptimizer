@@ -397,13 +397,12 @@ export class LanFlowMap {
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
         this.controls.target.set(0, 0, 0);
-        // Touch moves like a phone map: one finger slides the view across the ground, a pinch zooms toward the
-        // fingers, two fingers moving together turn and tilt around the ground point at the view's center.
-        // The mouse keeps left-drag rotate and right-drag pan.
+        // Moves like a map (Google Maps 3D, MapControls): one finger or a left-drag slides the view across the
+        // ground; a pinch or the wheel zooms toward the fingers or cursor; two fingers or a right-drag turn and tilt
+        // around the ground point at the view's center. Pans and zooms keep the pivot on the ground plane.
         this.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
-        // Zoom (pinch or wheel) heads for the fingers or cursor and leaves the pivot on the ground plane under
-        // them, never in the air in front of the camera. Ground-plane pans need screenSpacePanning off; a mouse
-        // drag pans in screen space as it always has, so the mode follows the gesture.
+        this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+        this.controls.screenSpacePanning = false;
         // Cursor zoom re-places the pivot on every two-finger move, from the camera's last-frame orientation, so a
         // pure two-finger rotate drifted (8% distance over a half turn). It turns on once the fingers have spread or
         // closed 8% from where they started. Each finger's move is its own event, so the span is read only once both
@@ -411,7 +410,6 @@ export class LanFlowMap {
         const span = new Map(), moved = new Set();
         let startSpan = 0;
         this.stage.addEventListener('pointerdown', (e) => {
-            this.controls.screenSpacePanning = e.pointerType === 'mouse';
             this.controls.zoomToCursor = false;
             if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; moved.clear(); }
         }, true);
@@ -430,10 +428,7 @@ export class LanFlowMap {
         document.addEventListener('pointerup', spanLift, true);
         document.addEventListener('pointercancel', spanLift, true);
         this._spanLift = spanLift;
-        this.stage.addEventListener('wheel', () => {
-            this.controls.screenSpacePanning = false;
-            this.controls.zoomToCursor = true;
-        }, { capture: true, passive: true });
+        this.stage.addEventListener('wheel', () => { this.controls.zoomToCursor = true; }, { capture: true, passive: true });
         // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
         // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
         const canvasEl = this.renderer.domElement;
@@ -533,7 +528,30 @@ export class LanFlowMap {
             this._clearHover(); this._hoverLinkAt(null); this.canvas.style.cursor = '';
         });
         this.canvas.addEventListener('dblclick', (e) => this._onDoubleClick(e));
-        this.canvas.addEventListener('contextmenu', (e) => this._onContextMenu(e));
+        // A right-drag rotates, so the device menu opens only for a right-click that stayed put. Windows fires
+        // contextmenu on release, macOS on the press: a menu asked for mid-press waits for the release.
+        this.canvas.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            const r = this._rightPress;
+            if (r && !r.up) { r.pending = e; return; }
+            if (r?.moved) return;
+            this._onContextMenu(e);
+        });
+        this.canvas.addEventListener('pointerdown', (e) => {
+            this._rightPress = e.pointerType === 'mouse' && e.button === 2
+                ? { x: e.clientX, y: e.clientY, moved: false, up: false, pending: null } : null;
+        });
+        this.canvas.addEventListener('pointermove', (e) => {
+            const r = this._rightPress;
+            if (r && !r.up && Math.hypot(e.clientX - r.x, e.clientY - r.y) >= 8) r.moved = true;
+        });
+        this.canvas.addEventListener('pointerup', (e) => {
+            const r = this._rightPress;
+            if (!r || r.up || e.pointerType !== 'mouse' || e.button !== 2) return;
+            r.up = true;
+            if (r.pending && !r.moved) this._onContextMenu(r.pending);
+            r.pending = null;
+        });
         this.canvas.addEventListener('pointerdown', (e) => {
             if (this._repositionMode) return;
             this._dismissContextMenu();
@@ -3224,8 +3242,8 @@ export class LanFlowMap {
         const helpBody = document.createElement('div');
         helpBody.className = 'lan-flow-map-panel-body is-collapsed';
         helpBody.innerHTML = `
-            <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd">Left-drag</span></div>
-            <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd">Right-drag</span> or <span class="kbd">A</span> <span class="kbd">D</span></div>
+            <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd">Right-drag</span></div>
+            <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd">Left-drag</span> or <span class="kbd">A</span> <span class="kbd">D</span></div>
             <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span> or <span class="kbd">W</span> <span class="kbd">S</span></div>
             <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
             <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
