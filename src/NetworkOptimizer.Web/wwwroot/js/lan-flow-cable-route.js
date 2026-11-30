@@ -491,7 +491,9 @@ export class CableRouter {
             const g = group.filter((c) => (c.up || c.to.y > s.y) === above).sort((p, q) => at(p) - at(q));
             const i = g.findIndex((c) => c.id === id);
             if (i < 0) continue;
-            const count = g.length, spacing = Math.max((2 * hw * 0.8) / count, this.step * 0.5);
+            // Never wider than the switch: the minimum spacing let a fourth cable push the outer ports past its body (TJ).
+            const count = g.length, span = 2 * hw * 0.8;
+            const spacing = count > 1 ? Math.min(Math.max(span / count, this.step * 0.5), span / (count - 1)) : 0;
             const port = (k) => ts + (k - (count - 1) / 2) * spacing;
             const edge = s.y + (above ? hh : -hh), sgn = above ? 1 : -1;
             const order = g.map((c, k) => k).filter((k) => !g[k].up)
