@@ -1900,7 +1900,7 @@ export class LanFlowMap {
         // between buildings tapers: thin where it runs within a building, full between them (TJ: beside an in-
         // building cable of the same speed it looked far thicker).
         if (route && route.points.length > 2) {
-            return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside);
+            return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside, route.splitAt ?? -1, !!route.knuckle);
         }
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
@@ -1930,11 +1930,19 @@ export class LanFlowMap {
     // `drawFrom`: the route point the tube starts at (a bundle member that does not draw the shared trunk);
     // its particles still run the whole route.
     // `taper`: thin (CABLE_GIRTH) within a building's footprint, widening to full over CABLE_TAPER_M outside it.
-    _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0, taper = false) {
+    // `splitAt`: a shared strand's split point, turned sharp rather than rounded so every branch meets the strand
+    // exactly there; `knuckle`: this tube carries the ball that covers the joint (TJ: rounded, the branches started
+    // apart from the strand and hung in the air).
+    _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0, taper = false, splitAt = -1, knuckle = false) {
         const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
         const path = new THREE.CurvePath();
         let prev = v[0];
         for (let i = 1; i < v.length - 1; i++) {
+            if (i === splitAt) {
+                if (prev.distanceTo(v[i]) > 1e-4) path.add(new THREE.LineCurve3(prev, v[i]));
+                prev = v[i];
+                continue;
+            }
             const p = v[i], r = Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2, v[i + 1].distanceTo(p) / 2);
             const p1 = p.clone().add(v[i - 1].clone().sub(p).setLength(r));
             const p2 = p.clone().add(v[i + 1].clone().sub(p).setLength(r));
@@ -2022,6 +2030,14 @@ export class LanFlowMap {
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
         mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
+        if (knuckle && splitAt > 0 && splitAt < v.length) {
+            // The junction knuckle: the pipe's own material (colour, glow, heat) and girth, so it grows with zoom alike.
+            const ball = new THREE.SphereGeometry(baseRadius * 1.2, 16, 12);
+            ball.setAttribute('aGirth', new THREE.BufferAttribute(new Float32Array(ball.attributes.position.count).fill(1), 1));
+            const knot = new THREE.Mesh(ball, mat);
+            knot.position.copy(v[splitAt]);
+            mesh.add(knot);
+        }
         return mesh;
     }
 
@@ -3133,8 +3149,10 @@ export class LanFlowMap {
             const trunk = offsetPolyline(this._cableRouter.routeOne(this._trunkFor(c, split)), off?.a ?? 0, off?.b ?? 0);
             const points = Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
             // One member draws a shared strand; the rest draw only their branch.
-            const drawFrom = this._strandDrawer?.has(c.strand) && this._strandDrawer.get(c.strand) !== c.id ? trunk.length - 1 : 0;
-            return { points, drawFrom, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
+            // A shared strand: all its members meet at the split, sharp, and its drawer carries the knuckle there.
+            const sharedStrand = this._strandDrawer?.has(c.strand), drawer = sharedStrand && this._strandDrawer.get(c.strand) === c.id;
+            const drawFrom = sharedStrand && !drawer ? trunk.length - 1 : 0;
+            return { points, drawFrom, inside, splitAt: sharedStrand ? trunk.length - 1 : -1, knuckle: drawer, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
         }
         const points = this._cableRouter.routeOne(c);
         return { points: c.reversed ? points.reverse() : points, inside };
