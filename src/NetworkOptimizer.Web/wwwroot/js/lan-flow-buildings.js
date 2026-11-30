@@ -110,7 +110,6 @@ export function buildBuildings(snap) {
             const floorY = floor.z * scale * 0.8;
 
             _buildFloorPlane(floor, scale, floorY, bGroup);
-            _buildCeilingLight(floor, scale, floorY, bGroup);
             _buildWalls(floor, scale, floorY, wallHScene, wallDScene, winding, bGroup, group.userData.walls);
         }
 
@@ -1028,18 +1027,31 @@ function _buildFloorPlane(floor, scale, floorY, parent) {
     geo.computeVertexNormals();
     _fixNormals(geo);
 
-    // Planks a metre to a tile, laid along x, so the floor reads as a built floor (UVs in plan metres).
-    const uv = new Float32Array(triCount * 6), tileScene = FLOOR_TILE_M * scale;
+    // Planks a metre to a tile, or concrete below ground (TJ), so the floor reads as a built floor (UVs in plan metres).
+    const basement = floor.floorNumber < 1;
+    const surface = basement ? _concreteFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
+    const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
     for (let i = 0; i < triCount * 3; i++) { uv[i * 2] = verts[i * 3] / tileScene; uv[i * 2 + 1] = verts[i * 3 + 2] / tileScene; }
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    // The overhead light is painted into the floor itself (a second UV set across the floor's extent), so it
+    // falls only where there is floor: never past a wall (TJ: pools bled out through the walls).
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < triCount * 3; i++) { x0 = Math.min(x0, verts[i * 3]); x1 = Math.max(x1, verts[i * 3]); z0 = Math.min(z0, verts[i * 3 + 2]); z1 = Math.max(z1, verts[i * 3 + 2]); }
+    const uv1 = new Float32Array(triCount * 6);
+    for (let i = 0; i < triCount * 3; i++) { uv1[i * 2] = (verts[i * 3] - x0) / Math.max(1e-6, x1 - x0); uv1[i * 2 + 1] = (verts[i * 3 + 2] - z0) / Math.max(1e-6, z1 - z0); }
+    geo.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
+    const glow = _ceilingLightMap(outlines, x0, x1, z0, z1, scale);
     const mat = new THREE.MeshStandardMaterial({
-        color: FLOOR_COLOR,
-        map: _floorTexture(),
+        color: basement ? 0x9a9a98 : FLOOR_COLOR,
+        map: surface.tex,
         transparent: true,
         opacity: FLOOR_OPACITY,
         depthWrite: false,
         side: THREE.DoubleSide,
-        roughness: 0.75,
+        roughness: basement ? 0.9 : 0.75,
+        emissive: glow ? new THREE.Color(0xffe0b8) : new THREE.Color(0x000000),
+        emissiveMap: glow,
+        emissiveIntensity: glow ? 0.45 : 0,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
@@ -1091,21 +1103,16 @@ function _floorTexture() {
     return _floorTex;
 }
 
-let _poolTex = null;
-// A soft round pool of light, brightest in the middle and gone at the edge.
-function _poolTexture() {
-    if (_poolTex) return _poolTex;
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const ctx = c.getContext('2d');
-    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 128, 128);
-    _poolTex = new THREE.CanvasTexture(c);
-    return _poolTex;
+let _concreteTex = null;
+// Plain concrete for a basement floor, from the walls' own concrete canvas.
+function _concreteFloorTexture() {
+    if (!_concreteTex) {
+        const c = _getTexCanvas('concrete');
+        _concreteTex = { tex: new THREE.CanvasTexture(c.canvas), tileM: c.tileSizeM };
+        _concreteTex.tex.wrapS = _concreteTex.tex.wrapT = THREE.RepeatWrapping;
+        _concreteTex.tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    return _concreteTex;
 }
 
 function _insidePoly(poly, x, z) {
@@ -1117,40 +1124,45 @@ function _insidePoly(poly, x, z) {
     return inside;
 }
 
-// Overhead lighting on one floor: warm pools of light on a grid inside its outline, as if every room had
-// diffused ceiling lights. Added light (no lamps, no shadows), one instanced mesh per floor.
-function _buildCeilingLight(floor, scale, floorY, parent) {
-    const outlines = _outlines([floor], scale);
-    if (!outlines) return;
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (const o of outlines) for (const p of o) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
-    const step = LIGHT_GRID_M * scale, spots = [];
+// Overhead lighting for one floor (TJ: every room gets basic, nicely diffused ceiling light): soft pools every
+// LIGHT_GRID_M inside the outline, painted into a map that spans the floor's extent (its uv1). Null without an outline.
+function _ceilingLightMap(outlines, x0, x1, z0, z1, scale) {
+    if (!outlines || !(x1 > x0) || !(z1 > z0)) return null;
+    const px = 512 / Math.max(x1 - x0, z1 - z0);
+    const c = document.createElement('canvas');
+    c.width = Math.max(8, Math.round((x1 - x0) * px));
+    c.height = Math.max(8, Math.round((z1 - z0) * px));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.globalCompositeOperation = 'lighter';
+    const step = LIGHT_GRID_M * scale, r = (LIGHT_POOL_M * scale / 2) * px;
     for (let x = x0 + step / 2; x < x1; x += step) {
         for (let z = z0 + step / 2; z < z1; z += step) {
-            if (outlines.some((o) => _insidePoly(o, x, z))) spots.push({ x, z });
+            if (!outlines.some((o) => _insidePoly(o, x, z))) continue;
+            // flipY: the canvas's top row is the far edge of the floor (z1).
+            const cx = (x - x0) * px, cy = (z1 - z) * px;
+            const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+            g.addColorStop(0, 'rgba(255,255,255,0.55)');
+            g.addColorStop(0.4, 'rgba(255,255,255,0.3)');
+            g.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
         }
     }
-    if (!spots.length) return;
-    const size = LIGHT_POOL_M * scale;
-    const geo = new THREE.PlaneGeometry(size, size);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({
-        map: _poolTexture(), color: 0xffe0b8, transparent: true, opacity: 0.16,
-        blending: THREE.AdditiveBlending, depthWrite: false,
-    });
-    const pools = new THREE.InstancedMesh(geo, mat, spots.length);
-    const m = new THREE.Matrix4();
-    spots.forEach((p, i) => pools.setMatrixAt(i, m.makeTranslation(p.x, floorY + 0.02 * scale, p.z)));
-    pools.renderOrder = 1;
-    parent.add(pools);
+    const tex = new THREE.CanvasTexture(c);
+    tex.channel = 1;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
 }
-
-// A ground plane under every building that shows nothing but the shadows falling on it.
+// The ground at grade (TJ): a visible plane around the buildings, with each building's ground-floor footprint cut
+// out so basements show through from above. It catches shadows and fades out at its edge.
 function _buildGroundShadow(buildings, scale, group) {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, ground = Infinity;
+    const groundFloors = [];
     for (const b of buildings) {
         for (const f of b.floors || []) {
-            if (f.floorNumber === 1) ground = Math.min(ground, f.z * scale * 0.8);
+            if (f.floorNumber === 1) { ground = Math.min(ground, f.z * scale * 0.8); groundFloors.push(f); }
             for (const w of f.walls || []) for (const pt of w.points || []) {
                 const p = toScene(pt, scale);
                 x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z);
@@ -1159,15 +1171,36 @@ function _buildGroundShadow(buildings, scale, group) {
     }
     if (!Number.isFinite(x0)) return;
     if (!Number.isFinite(ground)) ground = Math.min(...buildings.flatMap((b) => (b.floors || []).map((f) => f.z * scale * 0.8)));
-    const span = Math.max(x1 - x0, z1 - z0) * 3;
-    const geo = new THREE.PlaneGeometry(span, span);
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, half = Math.max(x1 - x0, z1 - z0) * 1.5;
+    // Shape in (x, -z): rotated flat, it lands on (x, z).
+    const shape = new THREE.Shape([
+        new THREE.Vector2(cx - half, -(cz - half)), new THREE.Vector2(cx + half, -(cz - half)),
+        new THREE.Vector2(cx + half, -(cz + half)), new THREE.Vector2(cx - half, -(cz + half)),
+    ]);
+    for (const o of _outlines(groundFloors, scale) || []) shape.holes.push(new THREE.Path(o.map((p) => new THREE.Vector2(p.x, -p.z))));
+    const geo = new THREE.ShapeGeometry(shape);
     geo.rotateX(-Math.PI / 2);
-    const plane = new THREE.Mesh(geo, new THREE.ShadowMaterial({ opacity: 0.35, depthWrite: false }));
-    plane.position.set((x0 + x1) / 2, ground - 0.01 * scale, (z0 + z1) / 2);
+    // UVs across the plane for the edge fade.
+    const pos = geo.attributes.position, uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) { uv[i * 2] = (pos.getX(i) - (cx - half)) / (2 * half); uv[i * 2 + 1] = (pos.getZ(i) - (cz - half)) / (2 * half); }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    const fade = document.createElement('canvas');
+    fade.width = fade.height = 128;
+    const fctx = fade.getContext('2d'), g = fctx.createRadialGradient(64, 64, 20, 64, 64, 64);
+    g.addColorStop(0, '#fff');
+    g.addColorStop(1, '#000');
+    fctx.fillStyle = g;
+    fctx.fillRect(0, 0, 128, 128);
+    const mat = new THREE.MeshStandardMaterial({
+        color: 0x2a3328, roughness: 1, metalness: 0, transparent: true, alphaMap: new THREE.CanvasTexture(fade),
+    });
+    const plane = new THREE.Mesh(geo, mat);
+    // Drawn first and writing depth, so a basement's see-through walls never show through the ground.
+    plane.renderOrder = -1;
+    plane.position.y = ground - 0.02 * scale;
     plane.receiveShadow = true;
     group.add(plane);
-}
-// -- walls --------------------------------------------------------------------
+}// -- walls --------------------------------------------------------------------
 
 function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls) {
     // Outward is away from the middle of the floor's walls, for interior walls as for the shell.
