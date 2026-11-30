@@ -20747,6 +20747,10 @@ tr.stats-row-filtered {
     opacity: 1;
     transition: max-height 0.2s ease-out, opacity 0.2s ease, width 0.2s ease;
 }
+/* Overlays holds the Mode row too on a phone, plus up to four toggles and Hidden Devices: room for all. */
+.lan-flow-map-controls .lan-flow-map-panel-body:not(.is-collapsed) {
+    max-height: 320px;
+}
 /* While the panel box animates its own size (lan-flow-map.js _togglePanelBody), the body must not run its
    transitions too, or the sizes it measures are a transition's first frame. */
 .lan-flow-map-panel.is-animating .lan-flow-map-panel-body {
