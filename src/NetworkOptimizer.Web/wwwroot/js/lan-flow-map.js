@@ -1114,6 +1114,8 @@ export class LanFlowMap {
         // out stretched one shadow map so thin that a device's shadow was a texel or two and blurred away (TJ).
         const box = new THREE.Box3();
         for (const wall of this.buildingGroup?.userData.walls || []) box.expandByObject(wall);
+        // Opaque builds (guardrails, stairs) too: a deck railing outside the walls keeps its shadow.
+        for (const solid of this.buildingGroup?.userData.solids || []) box.expandByObject(solid);
         for (const [id, p] of this._positions) if (!this._cloudMeshes?.has(id)) box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z));
         if (box.isEmpty()) return;
         const c = box.getCenter(new THREE.Vector3()), r = Math.max(10, box.getSize(new THREE.Vector3()).length() / 2);

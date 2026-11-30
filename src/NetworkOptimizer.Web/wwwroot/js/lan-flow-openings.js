@@ -1,0 +1,529 @@
+// Doors, windows, glass walls, and guardrails for the 3D LAN map, as boxes in a wall segment's local frame. No
+// three.js here, so Node can test the layouts (research/3d-map-realism/openings.test.mjs).
+//
+// The frame, in meters: origin at the segment's first end on the floor, +x toward its second end, +y up, +z along
+// the segment's left normal (lan-flow-buildings.js places it). The wall spans z -T/2..+T/2; the exterior face is
+// z = extSign * T/2 (0 = an interior wall, which gets the symmetric variant).
+//
+// A box: { x0, x1, y0, y1, z0, z1, part, face?, split?, uvRot? }. part: trim, leaf, panel, metal, dark, iron, glass.
+// face: +1 / -1 when the box belongs to one face (a picked color for that face tints it); split: the box's +z and -z
+// faces belong to their faces (a door slab). uvRot: horizontal grain. A knob: { kind: 'knob' | 'lever' | 'deadbolt' |
+// 'pull', x, y, z, dir } with dir the face it points out of.
+
+// -- dimensions (meters) --------------------------------------------------------------------------------------------
+const JAMB = 0.035;            // door jamb thickness; its depth is T + JAMB_EXTRA
+const JAMB_EXTRA = 0.02;
+const CASING = 0.07;           // casing width, both faces
+const CASING_PROUD = 0.015;
+const LEAF_GAP = 0.003;
+const LEAF_FLOOR = 0.01;       // gap under a hinged leaf
+const LEAF_T = 0.045;
+const PANEL_STILE = 0.11;      // six-panel wood door: stiles and rails
+const PANEL_BOTTOM = 0.2;
+const RELIEF = 0.006;          // how far a wood leaf's frame stands proud
+const METAL_RELIEF = 0.004;
+const FRENCH_STILE = 0.1;
+const FRENCH_BOTTOM = 0.2;
+const MUNTIN = 0.02;
+const KNOB_Y = 0.91;
+const KNOB_IN = 0.07;          // from the latch edge
+const DEADBOLT_Y = 1.05;
+const HINGE = { w: 0.03, h: 0.09, d: 0.012 };
+const THRESHOLD = { h: 0.012, extra: 0.04 };
+const SLIDER_FRAME = 0.06;
+const GARAGE_REVEAL = 0.008;
+const GARAGE_T = 0.045;
+const GARAGE_CASING = 0.09;
+const WIN_FRAME = 0.05;
+const WIN_FRAME_DEPTH = 0.11;
+const WIN_MULLION = 0.06;
+const SASH = 0.045;
+const SILL = { h: 0.04, project: 0.05, wider: 0.03 };
+const STOOL = { h: 0.025, project: 0.03 };
+const APRON = { h: 0.07, proud: 0.015 };
+const GLASS_T = 0.006;
+
+// Widths that change a door's or window's type. KEEP IN SYNC: WallHeights.GarageDoorMinWidthM (C#).
+export const WIDE_DOOR_M = 2.2;
+const DOUBLE_DOOR_M = 1.25;
+const SLIDER_DOOR_M = 1.9;
+const FRENCH_DOUBLE_M = 1.1;
+
+/**
+ * What an opening is: { kind: 'door' | 'window', type, leaves, panels, units, style, panes, exterior }.
+ * Door types: garage, carriage, entry-double, double, single, slider, french-double, french-single.
+ * Window styles: double-hung, fixed, slider. panes = glazing layers (window_2_pane: 2), never the mullion count.
+ */
+export function classifyOpening(material, widthM, heightM, { exterior = false } = {}) {
+    const w = widthM, h = heightM;
+    if (typeof material === 'string' && material.startsWith('window_')) {
+        const units = w <= 1.1 ? 1 : Math.max(2, Math.round(w / 0.95));
+        const uw = w / units;
+        let style = h / uw >= 1.15 ? 'double-hung' : 'fixed';
+        if (units === 2 && uw >= 0.8 && h / uw < 1.15) style = 'slider';
+        if (h < 0.5) style = 'fixed';
+        const panes = material === 'window_3_pane' ? 3 : material === 'window_2_pane' ? 2 : 1;
+        return { kind: 'window', type: 'window', units, style, panes, exterior };
+    }
+    if (material === 'door_glass') {
+        if (w > SLIDER_DOOR_M) return { kind: 'door', type: 'slider', leaves: 0, panels: w <= 2.6 ? 2 : w <= 3.8 ? 3 : 4, exterior };
+        if (w > FRENCH_DOUBLE_M) return { kind: 'door', type: 'french-double', leaves: 2, exterior };
+        return { kind: 'door', type: 'french-single', leaves: 1, exterior };
+    }
+    if (material === 'door_metal' && w >= WIDE_DOOR_M) return { kind: 'door', type: 'garage', leaves: 0, exterior };
+    if (material === 'door_wood' && w >= WIDE_DOOR_M) return { kind: 'door', type: 'carriage', leaves: 2, exterior };
+    if (material === 'door_wood' && w > DOUBLE_DOOR_M) return { kind: 'door', type: 'entry-double', leaves: 2, exterior };
+    if (material === 'door_metal' && w > DOUBLE_DOOR_M) return { kind: 'door', type: 'double', leaves: 2, exterior };
+    return { kind: 'door', type: 'single', leaves: 1, exterior, metal: material === 'door_metal' };
+}
+
+const box = (x0, x1, y0, y1, z0, z1, part, extra) => ({ x0, x1, y0, y1, z0, z1, part, ...extra });
+
+// Casing round an opening on one face (s = +1 / -1): sides and head, and the bottom when `bottom`.
+function casing(out, x0, x1, y0, y1, T, s, width = CASING, bottom = false) {
+    const zf = s * T / 2, z0 = Math.min(zf, zf + s * CASING_PROUD), z1 = Math.max(zf, zf + s * CASING_PROUD);
+    out.push(box(x0 - width, x0, y0, y1, z0, z1, 'trim'));
+    out.push(box(x1, x1 + width, y0, y1, z0, z1, 'trim'));
+    out.push(box(x0 - width, x1 + width, y1, y1 + width, z0, z1, 'trim', { uvRot: true }));
+    if (bottom) out.push(box(x0 - width, x1 + width, y0 - width, y0, z0, z1, 'trim', { uvRot: true }));
+}
+
+// A pane of glass (one sheet per glazing layer, spread in z) filling x0..x1, y0..y1 about z = zc.
+function glass(out, x0, x1, y0, y1, zc, sheets) {
+    const offsets = sheets >= 3 ? [-0.014, 0, 0.014] : sheets === 2 ? [-0.008, 0.008] : [0];
+    for (const o of offsets) out.push(box(x0, x1, y0, y1, zc + o - GLASS_T / 2, zc + o + GLASS_T / 2, 'glass'));
+}
+
+// A rectangular frame (stiles and rails `bar` wide) round x0..x1, y0..y1, between z0 and z1.
+function frame(out, x0, x1, y0, y1, z0, z1, bar, part, extra = {}) {
+    out.push(box(x0, x0 + bar, y0, y1, z0, z1, part, extra));
+    out.push(box(x1 - bar, x1, y0, y1, z0, z1, part, extra));
+    out.push(box(x0 + bar, x1 - bar, y1 - bar, y1, z0, z1, part, { ...extra, uvRot: true }));
+    out.push(box(x0 + bar, x1 - bar, y0, y0 + bar, z0, z1, part, { ...extra, uvRot: true }));
+}
+
+// A six-panel wood leaf: the slab plus its stiles and rails standing proud on both faces.
+function woodLeaf(out, x0, x1, y0, y1, part = 'leaf') {
+    const zt = LEAF_T / 2;
+    out.push(box(x0, x1, y0, y1, -zt, zt, part, { split: true }));
+    const h = y1 - y0, cxm = (x0 + x1) / 2;
+    const rails = [[y0, y0 + PANEL_BOTTOM], [y0 + h * 0.4 - PANEL_STILE / 2, y0 + h * 0.4 + PANEL_STILE / 2],
+        [y0 + h * 0.7 - PANEL_STILE / 2, y0 + h * 0.7 + PANEL_STILE / 2], [y1 - PANEL_STILE, y1]];
+    for (const s of [1, -1]) {
+        const z0 = s > 0 ? zt : -zt - RELIEF, z1 = s > 0 ? zt + RELIEF : -zt;
+        out.push(box(x0, x0 + PANEL_STILE, y0, y1, z0, z1, part, { face: s }));
+        out.push(box(x1 - PANEL_STILE, x1, y0, y1, z0, z1, part, { face: s }));
+        out.push(box(cxm - PANEL_STILE / 2, cxm + PANEL_STILE / 2, y0 + PANEL_BOTTOM, y1 - PANEL_STILE, z0, z1, part, { face: s }));
+        for (const [r0, r1] of rails) {
+            out.push(box(x0 + PANEL_STILE, cxm - PANEL_STILE / 2, r0, r1, z0, z1, part, { face: s, uvRot: true }));
+            out.push(box(cxm + PANEL_STILE / 2, x1 - PANEL_STILE, r0, r1, z0, z1, part, { face: s, uvRot: true }));
+        }
+    }
+}
+
+// A steel leaf: the slab with a lite near the top, and two raised panels below it on both faces.
+function metalLeaf(out, x0, x1, y0, y1, sheets) {
+    const zt = LEAF_T / 2, h = y1 - y0, w = x1 - x0;
+    const lx0 = x0 + Math.min(0.12, w * 0.2), lx1 = x1 - Math.min(0.12, w * 0.2), ly0 = y0 + h * 0.6, ly1 = y0 + h * 0.88;
+    // The slab round the lite's hole.
+    out.push(box(x0, x1, y0, ly0, -zt, zt, 'leaf', { split: true }));
+    out.push(box(x0, x1, ly1, y1, -zt, zt, 'leaf', { split: true }));
+    out.push(box(x0, lx0, ly0, ly1, -zt, zt, 'leaf', { split: true }));
+    out.push(box(lx1, x1, ly0, ly1, -zt, zt, 'leaf', { split: true }));
+    glass(out, lx0, lx1, ly0, ly1, 0, Math.min(sheets, 2));
+    for (const s of [1, -1]) {
+        const z0 = s > 0 ? zt : -zt - METAL_RELIEF, z1 = s > 0 ? zt + METAL_RELIEF : -zt;
+        frame(out, lx0 - 0.04, lx1 + 0.04, ly0 - 0.04, ly1 + 0.04, z0, z1, 0.04, 'trim');
+        const px0 = x0 + 0.08, px1 = x1 - 0.08;
+        out.push(box(px0, px1, y0 + h * 0.06, y0 + h * 0.3, z0, z1, 'leaf', { face: s }));
+        out.push(box(px0, px1, y0 + h * 0.34, y0 + h * 0.56, z0, z1, 'leaf', { face: s }));
+    }
+}
+
+// A french leaf: a frame of stiles and rails with a 2 x 5 grid of lites.
+function frenchLeaf(out, x0, x1, y0, y1, sheets) {
+    const zt = LEAF_T / 2;
+    out.push(box(x0, x0 + FRENCH_STILE, y0, y1, -zt, zt, 'trim'));
+    out.push(box(x1 - FRENCH_STILE, x1, y0, y1, -zt, zt, 'trim'));
+    out.push(box(x0 + FRENCH_STILE, x1 - FRENCH_STILE, y1 - FRENCH_STILE, y1, -zt, zt, 'trim', { uvRot: true }));
+    out.push(box(x0 + FRENCH_STILE, x1 - FRENCH_STILE, y0, y0 + FRENCH_BOTTOM, -zt, zt, 'trim', { uvRot: true }));
+    const gx0 = x0 + FRENCH_STILE, gx1 = x1 - FRENCH_STILE, gy0 = y0 + FRENCH_BOTTOM, gy1 = y1 - FRENCH_STILE;
+    glass(out, gx0, gx1, gy0, gy1, 0, Math.min(sheets, 2));
+    const mz = MUNTIN / 2;
+    const xm = (gx0 + gx1) / 2;
+    out.push(box(xm - MUNTIN / 2, xm + MUNTIN / 2, gy0, gy1, -mz, mz, 'trim'));
+    for (let r = 1; r < 5; r++) {
+        const y = gy0 + (gy1 - gy0) * r / 5;
+        out.push(box(gx0, gx1, y - MUNTIN / 2, y + MUNTIN / 2, -mz, mz, 'trim', { uvRot: true }));
+    }
+}
+
+// Hardware on a hinged leaf: a knob (or lever) on both faces near the latch edge, hinges on the interior face, and
+// a deadbolt on an exterior door.
+function hardware(out, knobs, hingeX, latchX, y0, y1, extSign, { lever = false, deadbolt = false, deadboltY = DEADBOLT_Y } = {}) {
+    const zt = LEAF_T / 2;
+    const dirIn = latchX > hingeX ? -1 : 1;
+    const kx = latchX + dirIn * KNOB_IN;
+    for (const s of [1, -1]) {
+        knobs.push({ kind: lever ? 'lever' : 'knob', x: kx, y: KNOB_Y, z: s * zt, dir: s, toward: dirIn });
+        if (deadbolt) knobs.push({ kind: 'deadbolt', x: kx, y: deadboltY, z: s * zt, dir: s });
+    }
+    const hs = extSign !== 0 ? -extSign : -1;   // hinges show on the interior face
+    const hx0 = hingeX > latchX ? hingeX - HINGE.w : hingeX, hz0 = hs > 0 ? zt : -zt - HINGE.d, hz1 = hs > 0 ? zt + HINGE.d : -zt;
+    for (const fy of [0.18, (y1 - y0) / 2, (y1 - y0) - 0.18]) {
+        const y = y0 + fy;
+        out.push(box(hx0, hx0 + HINGE.w, y - HINGE.h / 2, y + HINGE.h / 2, hz0, hz1, 'metal'));
+    }
+}
+
+// The jambs (sides and head) lining a door opening, T + JAMB_EXTRA deep.
+function jambs(out, w, y0, y1, T) {
+    const zd = (T + JAMB_EXTRA) / 2;
+    out.push(box(0, JAMB, y0, y1, -zd, zd, 'trim'));
+    out.push(box(w - JAMB, w, y0, y1, -zd, zd, 'trim'));
+    out.push(box(JAMB, w - JAMB, y1 - JAMB, y1, -zd, zd, 'trim', { uvRot: true }));
+}
+
+/**
+ * An opening's boxes and hardware in the segment's local frame: { boxes, knobs }. y0M..y1M is the opening's band in
+ * meters above the floor; T the wall thickness; extSign the exterior face (0 = interior wall). hingeAtEnd: the
+ * single door's hinge edge at x = w (default x = 0). sheets: glass layers to draw (the low tier passes 1).
+ */
+export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd = false, sheets } = {}) {
+    const out = [], knobs = [], w = widthM;
+    const panes = Math.max(1, Math.min(3, sheets ?? spec.panes ?? 1));
+    const exterior = extSign !== 0;
+    if (spec.kind === 'window' || spec.type === 'storefront') return layoutWindow(spec, w, y0M, y1M, T, extSign, panes);
+
+    const y0 = y0M, y1 = y1M;
+    if (spec.type === 'garage') return layoutGarage(w, y0, y1, T, extSign);
+    jambs(out, w, y0, y1, T);
+    if (spec.type === 'carriage') {
+        for (const s of exterior ? [extSign] : [1, -1]) casing(out, 0, w, y0, y1, T, s, GARAGE_CASING);
+    } else {
+        for (const s of [1, -1]) casing(out, 0, w, y0, y1, T, s);
+    }
+    if (exterior && spec.type !== 'carriage') {
+        out.push(box(0, w, y0, y0 + THRESHOLD.h, -(T + THRESHOLD.extra) / 2, (T + THRESHOLD.extra) / 2, 'metal'));
+    }
+    const lx0 = JAMB + LEAF_GAP, lx1 = w - JAMB - LEAF_GAP, ly0 = y0 + LEAF_FLOOR, ly1 = y1 - JAMB - LEAF_GAP;
+    const mid = (lx0 + lx1) / 2;
+
+    switch (spec.type) {
+        case 'slider': return layoutSlider(out, knobs, spec, lx0, lx1, y0, ly1, T, panes);
+        case 'single': {
+            const hingeX = hingeAtEnd ? lx1 : lx0, latchX = hingeAtEnd ? lx0 : lx1;
+            if (spec.metal) metalLeaf(out, lx0, lx1, ly0, ly1, panes);
+            else woodLeaf(out, lx0, lx1, ly0, ly1);
+            hardware(out, knobs, hingeX, latchX, ly0, ly1, extSign, { deadbolt: exterior });
+            break;
+        }
+        case 'double': {
+            metalLeaf(out, lx0, mid - LEAF_GAP / 2, ly0, ly1, panes);
+            metalLeaf(out, mid + LEAF_GAP / 2, lx1, ly0, ly1, panes);
+            hardware(out, knobs, lx0, mid - LEAF_GAP / 2, ly0, ly1, extSign, { deadbolt: exterior });
+            hardware(out, knobs, lx1, mid + LEAF_GAP / 2, ly0, ly1, extSign, {});
+            break;
+        }
+        case 'french-single': {
+            frenchLeaf(out, lx0, lx1, ly0, ly1, panes);
+            hardware(out, knobs, hingeAtEnd ? lx1 : lx0, hingeAtEnd ? lx0 : lx1, ly0, ly1, extSign, { lever: true, deadbolt: exterior });
+            break;
+        }
+        case 'french-double': {
+            frenchLeaf(out, lx0, mid - LEAF_GAP / 2, ly0, ly1, panes);
+            frenchLeaf(out, mid + LEAF_GAP / 2, lx1, ly0, ly1, panes);
+            hardware(out, knobs, lx0, mid - LEAF_GAP / 2, ly0, ly1, extSign, { lever: true, deadbolt: exterior });
+            hardware(out, knobs, lx1, mid + LEAF_GAP / 2, ly0, ly1, extSign, { lever: true });
+            break;
+        }
+        case 'entry-double': layoutEntryDouble(out, knobs, lx0, lx1, ly0, ly1, y1, T, extSign, panes); break;
+        case 'carriage': layoutCarriage(out, knobs, lx0, lx1, ly0, ly1, T, extSign, panes); break;
+    }
+    return { boxes: out, knobs };
+}
+
+// A sliding glass door: panels overlapping in alternating planes, a pull on the active one, a track at the floor.
+function layoutSlider(out, knobs, spec, x0, x1, y0, y1, T, sheets) {
+    const n = spec.panels, w = (x1 - x0) / n, overlap = 0.03;
+    for (let i = 0; i < n; i++) {
+        const z = i % 2 === 0 ? 0.02 : -0.02;
+        const px0 = Math.max(x0, x0 + i * w - overlap / 2), px1 = Math.min(x1, x0 + (i + 1) * w + overlap / 2);
+        const zt = 0.02;
+        frame(out, px0, px1, y0 + 0.03, y1, z - zt, z + zt, SLIDER_FRAME, 'trim');
+        glass(out, px0 + SLIDER_FRAME, px1 - SLIDER_FRAME, y0 + 0.03 + SLIDER_FRAME, y1 - SLIDER_FRAME, z, Math.min(sheets, 2));
+        if (i === 0) {
+            const s = z > 0 ? 1 : -1;
+            out.push(box(px1 - SLIDER_FRAME - 0.03, px1 - SLIDER_FRAME - 0.01, KNOB_Y - 0.125, KNOB_Y + 0.125,
+                s > 0 ? z + zt : z - zt - 0.03, s > 0 ? z + zt + 0.03 : z - zt, 'metal'));
+        }
+    }
+    out.push(box(x0, x1, y0, y0 + 0.03, -0.045, 0.045, 'dark'));
+    return { boxes: out, knobs };
+}
+
+// A sectional overhead garage door: stacked sections with dark reveals, raised panels on the exterior face, casing
+// on the exterior face, a lift handle; no knob.
+function layoutGarage(w, y0, y1, T, extSign) {
+    const out = [], knobs = [];
+    const s = extSign !== 0 ? extSign : 1;
+    jambs(out, w, y0, y1, T);
+    casing(out, 0, w, y0, y1, T, s, GARAGE_CASING);
+    const h = y1 - JAMB - y0, n = Math.max(3, Math.round(h / 0.53));
+    const sh = (h - (n - 1) * GARAGE_REVEAL) / n;
+    const x0 = JAMB + LEAF_GAP, x1 = w - JAMB - LEAF_GAP, zt = GARAGE_T / 2;
+    const cols = Math.min(8, Math.max(4, Math.round(w / 0.6))), margin = 0.06;
+    for (let i = 0; i < n; i++) {
+        const sy0 = y0 + i * (sh + GARAGE_REVEAL), sy1 = sy0 + sh;
+        out.push(box(x0, x1, sy0, sy1, -zt, zt, 'leaf', { split: true, uvRot: true }));
+        if (i < n - 1) out.push(box(x0, x1, sy1, sy1 + GARAGE_REVEAL, -zt * 0.6, zt * 0.6, 'dark'));
+        const pw = (x1 - x0 - margin * (cols + 1)) / cols;
+        const z0 = s > 0 ? zt : -zt - METAL_RELIEF, z1 = s > 0 ? zt + METAL_RELIEF : -zt;
+        for (let c = 0; c < cols; c++) {
+            const px0 = x0 + margin + c * (pw + margin);
+            out.push(box(px0, px0 + pw, sy0 + margin, sy1 - margin, z0, z1, 'leaf', { face: s, uvRot: true }));
+        }
+    }
+    const hz0 = s > 0 ? zt : -zt - 0.04, hz1 = s > 0 ? zt + 0.04 : -zt;
+    out.push(box(w / 2 - 0.075, w / 2 + 0.075, y0 + 0.12, y0 + 0.15, hz0, hz1, 'metal'));
+    return { boxes: out, knobs };
+}
+
+// An entry double door: two paneled wood leaves, glass lites above the lock rail, an astragal on the active leaf.
+function layoutEntryDouble(out, knobs, x0, x1, y0, y1, head, T, extSign, sheets) {
+    const mid = (x0 + x1) / 2, zt = LEAF_T / 2, exterior = extSign !== 0;
+    const STILE = 0.115, LOCK = 0.14, LOCK_Y = 0.95, BOTTOM = 0.24;
+    // The active leaf is the right one seen from outside (from +z on an interior wall). Looking toward -z, +x is on
+    // the viewer's right, so from +z the active leaf is the high-x one, and from -z the low-x one.
+    const viewSign = exterior ? extSign : 1;
+    const activeLow = viewSign < 0;
+    for (const [lx0, lx1] of [[x0, mid - LEAF_GAP / 2], [mid + LEAF_GAP / 2, x1]]) {
+        const lw = lx1 - lx0, lockY0 = y0 + LOCK_Y - LOCK / 2, lockY1 = y0 + LOCK_Y + LOCK / 2;
+        const ix0 = lx0 + STILE, ix1 = lx1 - STILE;
+        // Frame: stiles, top rail, lock rail, bottom rail (full thickness).
+        out.push(box(lx0, ix0, y0, y1, -zt, zt, 'leaf', { split: true }));
+        out.push(box(ix1, lx1, y0, y1, -zt, zt, 'leaf', { split: true }));
+        out.push(box(ix0, ix1, y1 - STILE, y1, -zt, zt, 'leaf', { split: true, uvRot: true }));
+        out.push(box(ix0, ix1, lockY0, lockY1, -zt, zt, 'leaf', { split: true, uvRot: true }));
+        out.push(box(ix0, ix1, y0, y0 + BOTTOM, -zt, zt, 'leaf', { split: true, uvRot: true }));
+        // Below the lock rail: two raised panels side by side, a step and a field so the bevel catches the sun.
+        out.push(box(ix0, ix1, y0 + BOTTOM, lockY0, -zt * 0.5, zt * 0.5, 'leaf', { split: true }));
+        const pmid = (ix0 + ix1) / 2;
+        for (const s of [1, -1]) {
+            for (const [px0, px1] of [[ix0 + 0.03, pmid - 0.02], [pmid + 0.02, ix1 - 0.03]]) {
+                const b0 = y0 + BOTTOM + 0.03, b1 = lockY0 - 0.03;
+                const zs = s * zt * 0.5;
+                out.push(box(px0, px1, b0, b1, Math.min(zs, zs + s * 0.008), Math.max(zs, zs + s * 0.008), 'leaf', { face: s }));
+                out.push(box(px0 + 0.03, px1 - 0.03, b0 + 0.03, b1 - 0.03, Math.min(zs + s * 0.008, zs + s * 0.014), Math.max(zs + s * 0.008, zs + s * 0.014), 'leaf', { face: s }));
+            }
+            out.push(box(pmid - 0.02, pmid + 0.02, y0 + BOTTOM, lockY0, -zt, zt, 'leaf', { split: true }));
+        }
+        // Above the lock rail: a glass lite with muntins (2 x 3) on a wide leaf, else one more raised panel.
+        const gy0 = lockY1, gy1 = y1 - STILE;
+        if (lw >= 0.6) {
+            glass(out, ix0, ix1, gy0, gy1, 0, Math.min(sheets, 2));
+            const xm = (ix0 + ix1) / 2;
+            out.push(box(xm - MUNTIN / 2, xm + MUNTIN / 2, gy0, gy1, -MUNTIN / 2, MUNTIN / 2, 'leaf'));
+            for (let r = 1; r < 3; r++) {
+                const y = gy0 + (gy1 - gy0) * r / 3;
+                out.push(box(ix0, ix1, y - MUNTIN / 2, y + MUNTIN / 2, -MUNTIN / 2, MUNTIN / 2, 'leaf', { uvRot: true }));
+            }
+        } else {
+            out.push(box(ix0, ix1, gy0, gy1, -zt * 0.5, zt * 0.5, 'leaf', { split: true }));
+        }
+    }
+    // Astragal on the active leaf's meeting edge, both faces.
+    const ax = activeLow ? mid - LEAF_GAP / 2 : mid + LEAF_GAP / 2;
+    for (const s of [1, -1]) {
+        const z0 = s > 0 ? zt : -zt - 0.012, z1 = s > 0 ? zt + 0.012 : -zt;
+        out.push(box(ax - 0.02, ax + 0.02, y0, y1, z0, z1, 'leaf', { face: s }));
+    }
+    // Levers on backplates at the lock rail, both leaves; a deadbolt on the active leaf outside; hinges.
+    for (const [hingeX, latchX, active] of [[x0, mid - LEAF_GAP / 2, activeLow], [x1, mid + LEAF_GAP / 2, !activeLow]]) {
+        const dirIn = latchX > hingeX ? -1 : 1, kx = latchX + dirIn * KNOB_IN;
+        for (const s of [1, -1]) {
+            const z0 = s > 0 ? zt : -zt - 0.008, z1 = s > 0 ? zt + 0.008 : -zt;
+            out.push(box(kx - 0.025, kx + 0.025, y0 + LOCK_Y - 0.07, y0 + LOCK_Y + 0.07, z0, z1, 'metal'));
+            // A lever points away from the latch edge, toward the hinge.
+            knobs.push({ kind: 'lever', x: kx, y: y0 + LOCK_Y, z: s * (zt + 0.008), dir: s, toward: dirIn });
+            if (active && exterior) knobs.push({ kind: 'deadbolt', x: kx, y: y0 + 1.1, z: s * zt, dir: s });
+        }
+        const hs = exterior ? -extSign : -1;
+        const hx0 = hingeX > latchX ? hingeX - HINGE.w : hingeX, hz0 = hs > 0 ? zt : -zt - HINGE.d, hz1 = hs > 0 ? zt + HINGE.d : -zt;
+        for (const fy of [0.18, (y1 - y0) / 2, (y1 - y0) - 0.18]) {
+            out.push(box(hx0, hx0 + HINGE.w, y0 + fy - HINGE.h / 2, y0 + fy + HINGE.h / 2, hz0, hz1, 'metal'));
+        }
+    }
+    if (exterior) {
+        // The head casing's cap, projecting outside.
+        const zf = extSign * T / 2, cz0 = Math.min(zf, zf + extSign * (CASING_PROUD + 0.03)), cz1 = Math.max(zf, zf + extSign * (CASING_PROUD + 0.03));
+        const w = x1 + JAMB + LEAF_GAP;
+        out.push(box(-CASING - 0.02, w + CASING + 0.02, head + CASING, head + CASING + 0.04, cz0, cz1, 'trim', { uvRot: true }));
+    }
+}
+
+// Carriage doors: two swinging wood leaves, tongue-and-groove infill, a row of lites on a tall door, an X brace and
+// strap hinges outside, pulls, a cane bolt.
+function layoutCarriage(out, knobs, x0, x1, y0, y1, T, extSign, sheets) {
+    const mid = (x0 + x1) / 2, zt = LEAF_T / 2, FR = 0.14, s = extSign !== 0 ? extSign : 1;
+    const tall = (y1 - y0) >= 2.0;
+    const liteH = tall ? 0.3 : 0;
+    for (const [lx0, lx1, hingeX] of [[x0, mid - LEAF_GAP / 2, x0], [mid + LEAF_GAP / 2, x1, x1]]) {
+        const ix0 = lx0 + FR, ix1 = lx1 - FR, iy0 = y0 + FR, iy1 = y1 - FR - (tall ? liteH + FR * 0.6 : 0);
+        // Frame boards and the infill (the brace and frame a step darker: part 'panel').
+        frame(out, lx0, lx1, y0, y1, -zt, zt, FR, 'panel', { split: true });
+        out.push(box(ix0, ix1, iy0, iy1, -zt * 0.6, zt * 0.6, 'leaf', { split: true }));
+        if (tall) {
+            const ly0 = iy1 + FR * 0.6, ly1 = ly0 + liteH;
+            out.push(box(ix0, ix1, iy1, ly0, -zt, zt, 'panel', { split: true, uvRot: true }));
+            const n = Math.max(2, Math.round((ix1 - ix0) / 0.35));
+            glass(out, ix0, ix1, ly0, ly1, 0, Math.min(sheets, 2));
+            for (let k = 1; k < n; k++) {
+                const x = ix0 + (ix1 - ix0) * k / n;
+                out.push(box(x - 0.015, x + 0.015, ly0, ly1, -0.015, 0.015, 'panel'));
+            }
+        }
+        // X brace on the exterior face: two diagonal boards, each a box turned about z (rot, len, thick; x0..y1 is
+        // its bounding box).
+        const zb0 = s > 0 ? zt * 0.6 : -zt * 0.6 - 0.012, zb1 = s > 0 ? zt * 0.6 + 0.012 : -zt * 0.6;
+        const bw = ix1 - ix0, bh = iy1 - iy0, len = Math.hypot(bw, bh) - 0.12, thick = 0.12;
+        for (const dir of [1, -1]) {
+            const rot = dir * Math.atan2(bh, bw), ex = Math.abs(Math.cos(rot)) * len / 2 + Math.abs(Math.sin(rot)) * thick / 2;
+            const ey = Math.abs(Math.sin(rot)) * len / 2 + Math.abs(Math.cos(rot)) * thick / 2, cx = (ix0 + ix1) / 2, cy = (iy0 + iy1) / 2;
+            out.push(box(Math.max(ix0, cx - ex), Math.min(ix1, cx + ex), Math.max(iy0, cy - ey), Math.min(iy1, cy + ey), zb0, zb1, 'panel',
+                { face: s, rot, len, thick, cx, cy }));
+        }
+        // Strap hinges (iron) on the exterior face from the hinge edge.
+        const hz0 = s > 0 ? zt : -zt - 0.008, hz1 = s > 0 ? zt + 0.008 : -zt;
+        for (const fy of [0.25, (y1 - y0) / 2, (y1 - y0) - 0.25]) {
+            const hx0 = hingeX === x0 ? lx0 : lx1 - 0.4, hx1 = hingeX === x0 ? lx0 + 0.4 : lx1;
+            out.push(box(hx0, hx1, y0 + fy - 0.025, y0 + fy + 0.025, hz0, hz1, 'iron'));
+        }
+        // A pull on each leaf, both faces, 0.08 from the meeting edge.
+        const meet = hingeX === x0 ? lx1 : lx0, px = meet + (hingeX === x0 ? -0.08 : 0.08);
+        for (const f of [1, -1]) knobs.push({ kind: 'pull', x: px, y: y0 + 1.0, z: f * zt, dir: f });
+    }
+    // Cane bolt at the foot of the fixed (high-x) leaf.
+    const cz = s * (zt + 0.015);
+    out.push(box(mid + 0.06, mid + 0.075, y0, y0 + 0.4, cz - 0.0075, cz + 0.0075, 'iron'));
+    return { boxes: out, knobs };
+}
+
+// A window: frame, mullion posts between units, sashes by style, glass, and its trim (casing, sill, stool, apron).
+// The storefront variant (a glass wall) is posts, rails, and glass only.
+function layoutWindow(spec, w, y0, y1, T, extSign, sheets) {
+    const out = [], knobs = [];
+    const storefront = spec.type === 'storefront';
+    const fr = storefront ? spec.frame : WIN_FRAME, depth = storefront ? Math.min(0.1, T) : WIN_FRAME_DEPTH;
+    const zd = depth / 2, part = storefront ? 'metal' : 'trim';
+    // Frame round the opening.
+    out.push(box(0, fr, y0, y1, -zd, zd, part));
+    out.push(box(w - fr, w, y0, y1, -zd, zd, part));
+    out.push(box(fr, w - fr, y1 - fr, y1, -zd, zd, part, { uvRot: true }));
+    out.push(box(fr, w - fr, y0, y0 + fr, -zd, zd, part, { uvRot: true }));
+    if (storefront) {
+        const n = Math.max(1, Math.round(w / 1.2)), step = w / n;
+        for (let k = 1; k < n; k++) out.push(box(k * step - fr / 2, k * step + fr / 2, y0 + fr, y1 - fr, -zd, zd, part));
+        const rail = spec.rail != null && spec.rail > y0 + fr && spec.rail < y1 - fr ? spec.rail : null;
+        if (rail != null) out.push(box(fr, w - fr, rail - fr / 2, rail + fr / 2, -zd, zd, part, { uvRot: true }));
+        for (let k = 0; k < n; k++) {
+            const gx0 = k === 0 ? fr : k * step + fr / 2, gx1 = k === n - 1 ? w - fr : (k + 1) * step - fr / 2;
+            for (const [gy0, gy1] of rail != null ? [[y0 + fr, rail - fr / 2], [rail + fr / 2, y1 - fr]] : [[y0 + fr, y1 - fr]]) {
+                glass(out, gx0, gx1, gy0, gy1, 0, 1);
+            }
+        }
+        return { boxes: out, knobs };
+    }
+    const units = spec.units, inner = w - 2 * fr - (units - 1) * WIN_MULLION, uw = inner / units;
+    for (let u = 0; u < units; u++) {
+        const ux0 = fr + u * (uw + WIN_MULLION), ux1 = ux0 + uw, uy0 = y0 + fr, uy1 = y1 - fr;
+        if (u < units - 1) out.push(box(ux1, ux1 + WIN_MULLION, uy0, uy1, -zd, zd, 'trim'));
+        const sash = (sx0, sx1, sy0, sy1, z) => {
+            frame(out, sx0, sx1, sy0, sy1, z - 0.02, z + 0.02, SASH, 'trim');
+            glass(out, sx0 + SASH, sx1 - SASH, sy0 + SASH, sy1 - SASH, z, sheets);
+        };
+        if (spec.style === 'double-hung') {
+            const ym = (uy0 + uy1) / 2;
+            // The lower sash in front, the upper one set back; their meeting rails overlap at mid height.
+            sash(ux0, ux1, uy0, ym + SASH / 2, 0.012);
+            sash(ux0, ux1, ym - SASH / 2, uy1, -0.015);
+        } else if (spec.style === 'slider' && units === 2) {
+            sash(ux0, ux1, uy0, uy1, u === 0 ? 0.015 : -0.015);
+        } else {
+            sash(ux0, ux1, uy0, uy1, 0);
+        }
+    }
+    // Trim: casing on both faces; outside, a sill under the casing; inside, a stool and an apron. An interior wall
+    // gets the inside trim on both faces.
+    for (const s of [1, -1]) {
+        const outside = extSign !== 0 && s === extSign;
+        casing(out, 0, w, y0, y1, T, s, CASING, false);
+        const zf = s * T / 2;
+        if (outside) {
+            const zs0 = Math.min(zf, zf + s * (CASING_PROUD + SILL.project)), zs1 = Math.max(zf, zf + s * (CASING_PROUD + SILL.project));
+            out.push(box(-CASING - SILL.wider, w + CASING + SILL.wider, y0 - SILL.h, y0, zs0, zs1, 'trim', { uvRot: true }));
+        } else {
+            const zt0 = Math.min(zf, zf + s * (CASING_PROUD + STOOL.project)), zt1 = Math.max(zf, zf + s * (CASING_PROUD + STOOL.project));
+            out.push(box(-CASING, w + CASING, y0 - STOOL.h, y0, zt0, zt1, 'trim', { uvRot: true }));
+            const za0 = Math.min(zf, zf + s * APRON.proud), za1 = Math.max(zf, zf + s * APRON.proud);
+            out.push(box(-CASING + 0.02, w + CASING - 0.02, y0 - STOOL.h - APRON.h, y0 - STOOL.h, za0, za1, 'trim', { uvRot: true }));
+        }
+    }
+    return { boxes: out, knobs };
+}
+
+/**
+ * A full-height glass wall (glass, glass_thin) as storefront framing: a post every ~1.2 m, one rail at 2.1 m when
+ * the band reaches above 2.4 m, no sill or casing.
+ */
+export function layoutStorefront(material, widthM, y0M, y1M, T) {
+    const spec = { type: 'storefront', frame: material === 'glass_thin' ? 0.035 : 0.05, rail: y1M > 2.4 ? 2.1 : null };
+    return layoutWindow(spec, widthM, y0M, y1M, T, 0, 1);
+}
+
+// -- guardrails -----------------------------------------------------------------------------------------------------
+
+const RAILS = {
+    guardrail_wood: { post: 0.09, every: 1.2, top: { w: 0.09, h: 0.04 }, bottom: { w: 0.04, h: 0.04 }, bal: 0.035, clear: 0.11, infill: 'balusters' },
+    guardrail_metal: { post: 0.05, every: 1.5, top: { w: 0.05, h: 0.03 }, bottom: { w: 0.03, h: 0.03 }, bal: 0.016, clear: 0.11, infill: 'balusters' },
+    guardrail_glass: { post: 0.05, every: 1.5, top: { w: 0.05, h: 0.03 }, bottom: null, infill: 'glass' },
+};
+
+/**
+ * A guardrail run of widthM in the segment's frame, from y0M (its band's bottom) to topM. skipStart / skipEnd: leave
+ * out the post at that end (another guardrail segment shares it). Returns { boxes }.
+ */
+export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart = false, skipEnd = false } = {}) {
+    const r = RAILS[material] || RAILS.guardrail_wood;
+    const part = material === 'guardrail_wood' ? 'leaf' : 'metal';
+    const out = [], w = widthM, top = Math.max(y0M + 0.2, topM);
+    const n = Math.max(1, Math.ceil((w - r.post) / r.every));
+    const step = (w - r.post) / n;
+    const posts = [];
+    for (let k = 0; k <= n; k++) posts.push(r.post / 2 + k * step);
+    const ph = r.post / 2;
+    posts.forEach((x, k) => {
+        if ((k === 0 && skipStart) || (k === n && skipEnd)) return;
+        out.push(box(x - ph, x + ph, y0M, top, -ph, ph, part));
+    });
+    // Top rail over the whole run, bottom rail between posts.
+    out.push(box(0, w, top - r.top.h, top, -r.top.w / 2, r.top.w / 2, part, { uvRot: true }));
+    const by = y0M + 0.1;
+    for (let k = 0; k < n; k++) {
+        const x0 = posts[k] + ph, x1 = posts[k + 1] - ph;
+        if (x1 <= x0) continue;
+        if (r.bottom) out.push(box(x0, x1, by, by + r.bottom.h, -r.bottom.w / 2, r.bottom.w / 2, part, { uvRot: true }));
+        if (r.infill === 'glass') {
+            out.push(box(x0 + 0.01, x1 - 0.01, y0M + 0.08, top - r.top.h - 0.03, -0.006, 0.006, 'glass'));
+        } else {
+            // Balusters evenly spaced with no clear gap over r.clear.
+            const span = x1 - x0, count = Math.max(1, Math.ceil((span - r.clear) / (r.bal + r.clear)));
+            const gap = (span - count * r.bal) / (count + 1);
+            for (let i = 0; i < count; i++) {
+                const bx = x0 + gap + i * (r.bal + gap);
+                out.push(box(bx, bx + r.bal, by + r.bottom.h, top - r.top.h, -r.bal / 2, r.bal / 2, part));
+            }
+        }
+    }
+    return { boxes: out };
+}
