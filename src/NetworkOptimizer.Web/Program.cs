@@ -1859,7 +1859,7 @@ static Dictionary<string, string?> LoadWindowsRegistrySettings()
 record UpnpNoteRequest(string HostIp, string Port, string Protocol, string? Note);
 
 // Request DTO for AP location upsert
-record ApLocationRequest(double Latitude, double Longitude, int? Floor = 1);
+record ApLocationRequest(double Latitude, double Longitude, int? Floor = 1, double? HeightM = null);
 
 // Request DTOs for building/floor plan API
 record BuildingRequest(string Name, double CenterLatitude, double CenterLongitude);

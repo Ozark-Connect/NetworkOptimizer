@@ -5110,9 +5110,9 @@ export class LanFlowMap {
     // Forgets a device's saved position and redraws the map, which lays the device out again.
     async _clearPlacement(node) {
         try {
-            const url = node.globeWan
-                ? `${this.apiBase}/wan-globe-placement?wan=${encodeURIComponent(node.globeWan)}${node.globeAsn != null ? `&asn=${node.globeAsn}` : ''}`
-                : `${this.apiBase}/device-placement?mac=${encodeURIComponent(node.mac)}`;
+            const url = node.globeKey
+                ? `${this.apiBase}/wan-globe-placements/${encodeURIComponent(node.globeKey)}`
+                : `/api/ap-locations/${encodeURIComponent(node.mac)}`;
             const res = await fetch(url, { method: 'DELETE', credentials: 'same-origin' });
             if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
             await this._reloadSnapshot();
@@ -5177,8 +5177,8 @@ export class LanFlowMap {
         menu.appendChild(item);
         // An ISP globe moves like a device, saved under its WAN and ISP. Only with real metres: without a
         // placed device the scene has no geography to save it in.
-        if (cloud.order === 0 && cloud.wanInterface && this._anchored) {
-            const globe = { id: cloud.id, name: cloud.name, globeWan: cloud.wanInterface, globeAsn: cloud.asn ?? null };
+        if (cloud.order === 0 && cloud.placementKey && this._anchored) {
+            const globe = { id: cloud.id, name: cloud.name, globeKey: cloud.placementKey };
             const add = (text, run) => {
                 const el = document.createElement('div');
                 el.className = 'lan-flow-map-context-menu-item';
@@ -5417,15 +5417,22 @@ export class LanFlowMap {
 
         try {
             // A globe saves under its WAN and ISP, and from now on stays put when the gateway moves.
-            if (node.globeWan) this._placedClouds?.add(node.id);
-            await fetch(node.globeWan ? `${this.apiBase}/wan-globe-placement` : `${this.apiBase}/device-placement`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'same-origin',
-                body: JSON.stringify(node.globeWan
-                    ? { wan: node.globeWan, asn: node.globeAsn, latitude: lat, longitude: lng, floor, heightM }
-                    : { mac: node.mac, latitude: lat, longitude: lng, floor, heightM }),
-            });
+            if (node.globeKey) {
+                this._placedClouds?.add(node.id);
+                await fetch(`${this.apiBase}/wan-globe-placements/${encodeURIComponent(node.globeKey)}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ latitude: lat, longitude: lng, floor, heightM }),
+                });
+            } else {
+                await fetch(`/api/ap-locations/${encodeURIComponent(node.mac)}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ latitude: lat, longitude: lng, floor, heightM }),
+                });
+            }
         } catch (err) {
             console.error('[LanFlowMap] Failed to save placement:', err);
         }

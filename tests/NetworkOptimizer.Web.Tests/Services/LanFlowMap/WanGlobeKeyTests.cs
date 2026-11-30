@@ -34,6 +34,29 @@ public class WanGlobeKeyTests
         LanFlowMapService.WanGlobeKey("wan", 64500).Should().NotBe(LanFlowMapService.WanGlobeKey("wan", 64501));
     }
 
+    [Theory]
+    [InlineData("wan2@64500", "wan2", 64500)]
+    [InlineData("wan@", "wan", null)]
+    public void Parse_RoundTripsTheKey(string key, string wan, int? asn)
+    {
+        LanFlowMapService.TryParseWanGlobeKey(key, out var w, out var a).Should().BeTrue();
+        w.Should().Be(wan);
+        a.Should().Be(asn);
+        LanFlowMapService.WanGlobeKey(w, a).Should().Be(key);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("aa:bb:cc:dd:ee:ff")]
+    [InlineData("@64500")]
+    [InlineData("wan@AS64500")]
+    [InlineData("wan@-1")]
+    public void Parse_RejectsAnythingElse(string? key)
+    {
+        LanFlowMapService.TryParseWanGlobeKey(key, out _, out _).Should().BeFalse();
+    }
+
     [Fact]
     public void Key_FitsThePlacementColumn_AndIsNeverAMac()
     {

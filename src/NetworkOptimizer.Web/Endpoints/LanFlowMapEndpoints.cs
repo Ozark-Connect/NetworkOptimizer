@@ -8,8 +8,7 @@ namespace NetworkOptimizer.Web.Endpoints;
 
 public static class LanFlowMapEndpoints
 {
-    private record DevicePlacementRequest(string Mac, double Latitude, double Longitude, int? Floor, double? HeightM);
-    private record WanGlobePlacementRequest(string Wan, int? Asn, double Latitude, double Longitude, int? Floor, double? HeightM);
+    private record WanGlobePlacementRequest(double Latitude, double Longitude, int? Floor, double? HeightM);
     private record ControlModeBody(string? Mode);
 
     public static void Map(WebApplication app)
@@ -123,49 +122,24 @@ public static class LanFlowMapEndpoints
         read.MapPut("/api/monitoring/lan-flow-map/control-mode",
             async (ControlModeBody body, ILanMapView view) => Results.Ok(new ControlModeBody(await view.SetControlModeAsync(body.Mode))));
 
-        // Placing a device is the same act as placing an AP, and IApMapAdminService already says
-        // who may: Site Operator on the site in context. Going through the interface rather than
-        // the class puts this endpoint on that gate instead of demanding install-wide Admin, which
-        // no Site Admin or Operator could satisfy.
-        read.MapPost("/api/monitoring/lan-flow-map/device-placement",
-            async (DevicePlacementRequest req, IApMapAdminService apMap, LanFlowMapService svc) =>
+        // WAN globe positions, by LanFlowMapService.WanGlobeKey (`wan2@7922`, or `wan2@` before the ASN is known),
+        // which the snapshot hands each globe. Same gate as a device's position.
+        read.MapPut("/api/monitoring/lan-flow-map/wan-globe-placements/{key}",
+            async (string key, WanGlobePlacementRequest req, IApMapAdminService apMap, LanFlowMapService svc) =>
             {
-                if (string.IsNullOrWhiteSpace(req.Mac))
-                    return Results.BadRequest("mac is required");
-                await apMap.SaveApLocationAsync(req.Mac, req.Latitude, req.Longitude, req.Floor, req.HeightM);
+                if (!LanFlowMapService.TryParseWanGlobeKey(key, out var wan, out var asn))
+                    return Results.BadRequest("not a WAN globe key");
+                await apMap.SaveApLocationAsync(LanFlowMapService.WanGlobeKey(wan, asn), req.Latitude, req.Longitude, req.Floor, req.HeightM);
                 svc.InvalidateCache();
-                return Results.Ok();
+                return Results.NoContent();
             });
 
-        // Reset Position: forgets a device's saved placement, so the map lays it out again. Same gate as
-        // placing it.
-        read.MapDelete("/api/monitoring/lan-flow-map/device-placement",
-            async (string mac, IApMapAdminService apMap, LanFlowMapService svc) =>
+        // Reset Position on a globe: its ISP's spot, and any saved for the WAN before the ASN was known.
+        read.MapDelete("/api/monitoring/lan-flow-map/wan-globe-placements/{key}",
+            async (string key, IApMapAdminService apMap, LanFlowMapService svc) =>
             {
-                if (string.IsNullOrWhiteSpace(mac))
-                    return Results.BadRequest("mac is required");
-                var removed = await apMap.DeleteApLocationAsync(mac);
-                svc.InvalidateCache();
-                return removed ? Results.NoContent() : Results.NotFound();
-            });
-
-        // A WAN globe's position, under its WAN and ISP (LanFlowMapService.WanGlobeKey). Same gate as a device's.
-        read.MapPost("/api/monitoring/lan-flow-map/wan-globe-placement",
-            async (WanGlobePlacementRequest req, IApMapAdminService apMap, LanFlowMapService svc) =>
-            {
-                if (string.IsNullOrWhiteSpace(req.Wan))
-                    return Results.BadRequest("wan is required");
-                await apMap.SaveApLocationAsync(LanFlowMapService.WanGlobeKey(req.Wan, req.Asn), req.Latitude, req.Longitude, req.Floor, req.HeightM);
-                svc.InvalidateCache();
-                return Results.Ok();
-            });
-
-        // Reset Position on a globe: forgets its ISP's spot and any saved before the ASN was known.
-        read.MapDelete("/api/monitoring/lan-flow-map/wan-globe-placement",
-            async (string wan, int? asn, IApMapAdminService apMap, LanFlowMapService svc) =>
-            {
-                if (string.IsNullOrWhiteSpace(wan))
-                    return Results.BadRequest("wan is required");
+                if (!LanFlowMapService.TryParseWanGlobeKey(key, out var wan, out var asn))
+                    return Results.BadRequest("not a WAN globe key");
                 var removed = await apMap.DeleteApLocationAsync(LanFlowMapService.WanGlobeKey(wan, asn));
                 if (asn.HasValue) removed |= await apMap.DeleteApLocationAsync(LanFlowMapService.WanGlobeKey(wan, null));
                 svc.InvalidateCache();
