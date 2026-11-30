@@ -24,7 +24,6 @@
     function touchGate(host, opts, exempt) {
         var surfaces = (opts.touchSurfaces() || []).filter(Boolean);
         var saved = surfaces.map(function (el) { return el.style.touchAction; });
-        surfaces.forEach(function (el) { el.style.touchAction = 'pan-y'; });
 
         var armed = false;
         var press = null;      // the one finger down while disarmed: {id, x, y, moved, claimed}
@@ -37,6 +36,14 @@
         // A press on something that takes its own drag (a draggable marker, an editor handle that cancels its
         // touchstart) belongs to it, armed or not.
         function claimed() { return !!(press && press.claimed); }
+        // Only a closed map lends its gestures to the page. Never pan-y on an open one: the browser may then take a
+        // gesture with pointercancel instead of a lift, and a map that misses the lift keeps a finger down for good.
+        // The browser reads touch-action as a gesture starts, so this runs between gestures.
+        function syncTouchAction() {
+            var o = open();
+            surfaces.forEach(function (el, i) { el.style.touchAction = o ? saved[i] : 'pan-y'; });
+        }
+        syncTouchAction();
 
         function showRing(on) {
             if (on && !ring && getComputedStyle(host).position !== 'static') {
@@ -60,12 +67,14 @@
             // For a map's own controls to follow, as the Signal Map's Pan tool does (app.css).
             host.classList.add('map-touch-armed');
             document.addEventListener('pointerdown', onOutside, true);
+            syncTouchAction();
         }
         function disarm() {
             armed = false;
             showRing(false);
             host.classList.remove('map-touch-armed');
             document.removeEventListener('pointerdown', onOutside, true);
+            syncTouchAction();
         }
 
         function onDown(e) {
@@ -114,6 +123,8 @@
             if (down.size === 0) {
                 document.removeEventListener('pointerup', onUp, true);
                 document.removeEventListener('pointercancel', onUp, true);
+                // Fullscreen or an editor tool may have changed open() since the last gesture.
+                syncTouchAction();
             }
             if (press && e.pointerId === press.id) {
                 // A tap: the press ended where it started, before the hold ran out.

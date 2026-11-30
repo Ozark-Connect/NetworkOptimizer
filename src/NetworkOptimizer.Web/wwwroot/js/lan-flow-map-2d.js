@@ -812,6 +812,8 @@ class LanFlowMap2D {
         canvas.addEventListener('pointerdown',(e)=>this._onDown(e));
         canvas.addEventListener('pointermove',(e)=>this._onMove(e));
         canvas.addEventListener('pointerup',(e)=>this._onUp(e));
+        // A cancelled finger is a lift that is never a tap; missed, it stays down and every drag after it pinches.
+        canvas.addEventListener('pointercancel',(e)=>{this._tapStart=null;this._onUp(e);});
         canvas.addEventListener('dblclick',(e)=>this._onDoubleClick(e));
         canvas.addEventListener('pointerleave',(e)=>{this._onUp(e);if(this._pointers.size===0&&e.pointerType==='mouse')this._hideTooltip();});
 
