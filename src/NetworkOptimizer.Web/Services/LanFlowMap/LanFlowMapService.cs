@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
@@ -126,7 +125,7 @@ public class LanFlowMapService
             markers.Select(m => m.Mac.ToLowerInvariant()),
             StringComparer.OrdinalIgnoreCase);
         // WAN globe rows (WanGlobeKey) are kept out of the anchors: a globe sits far outside the buildings and
-        // must never move the centre or the scale.
+        // must never move the center or the scale.
         var globeLocations = allLocations.Where(l => IsWanGlobeKey(l.ApMac)).ToList();
         var deviceLocations = allLocations
             .Where(l => !apMacs.Contains(l.ApMac.ToLowerInvariant()) && !IsWanGlobeKey(l.ApMac))
@@ -156,8 +155,11 @@ public class LanFlowMapService
                 var (gx, gy) = ProjectLatLng(g.Latitude, g.Longitude, centerLat, centerLng, lngScale);
                 snapshot.GlobeAnchors[g.ApMac] = new LanPlacement
                 {
-                    X = gx, Y = gy, Z = (g.Floor ?? 1) * FloorHeightMetres,
-                    Source = LanPlacementSource.Anchor, HeightM = g.HeightM,
+                    X = gx,
+                    Y = gy,
+                    Z = (g.Floor ?? 1) * FloorHeightMetres,
+                    Source = LanPlacementSource.Anchor,
+                    HeightM = g.HeightM,
                 };
             }
         }

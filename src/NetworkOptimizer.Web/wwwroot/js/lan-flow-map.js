@@ -5828,7 +5828,7 @@ export class LanFlowMap {
             }
         });
         menu.appendChild(item);
-        // An ISP globe moves like a device, saved under its WAN and ISP. Only with real metres: without a
+        // An ISP globe moves like a device, saved under its WAN and ISP. Only with real meters: without a
         // placed device the scene has no geography to save it in.
         if (cloud.order === 0 && cloud.placementKey && this._anchored) {
             const globe = { id: cloud.id, name: cloud.name, globeKey: cloud.placementKey };
