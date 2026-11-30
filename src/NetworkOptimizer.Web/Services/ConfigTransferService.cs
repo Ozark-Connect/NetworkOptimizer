@@ -359,7 +359,7 @@ public class ConfigTransferService : IConfigTransferService
                 File.Delete(shmPath);
                 _logger.LogDebug("Deleted stale SHM file");
             }
-            File.Copy(importedDbPath, targetDbPath, overwrite: true);
+            ReplaceDatabaseFile(importedDbPath, targetDbPath);
             _logger.LogDebug("DB replaced successfully");
 
             // Restore per-site databases from the archive (multi-site installs). Sites
@@ -589,8 +589,33 @@ public class ConfigTransferService : IConfigTransferService
             Directory.CreateDirectory(targetDir);
             try { File.Delete(targetDbPath + "-wal"); } catch { /* ignore */ }
             try { File.Delete(targetDbPath + "-shm"); } catch { /* ignore */ }
-            File.Copy(importedDbPath, targetDbPath, overwrite: true);
+            ReplaceDatabaseFile(importedDbPath, targetDbPath);
             _logger.LogDebug("Restored site DB: {Slug}", slug);
+        }
+    }
+
+    /// <summary>
+    /// Puts a staged database in place of a live one the app still has open. Outside Windows it is copied beside the
+    /// target and renamed over it: on macOS File.Copy over the target needs an exclusive lock that the app's own SQLite
+    /// locks refuse, and a rename takes no lock. Windows refuses a rename over an open file, so it copies in place.
+    /// </summary>
+    internal static void ReplaceDatabaseFile(string sourcePath, string targetPath)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.Copy(sourcePath, targetPath, overwrite: true);
+            return;
+        }
+        var staged = targetPath + ".importing";
+        File.Copy(sourcePath, staged, overwrite: true);
+        try
+        {
+            File.Move(staged, targetPath, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(staged); } catch { /* ignore */ }
+            throw;
         }
     }
 

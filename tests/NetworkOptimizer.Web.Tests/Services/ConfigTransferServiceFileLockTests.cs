@@ -73,6 +73,34 @@ public class ConfigTransferServiceFileLockTests : IDisposable
     }
 
     [Fact]
+    public void ReplaceDatabaseFile_ReplacesALiveDatabase_AndLeavesNoStagedFile()
+    {
+        var imported = CreateDb("imported.db", "Imported");
+        var target = CreateDb("live.db", "Live");
+
+        // The app holds its live DB open (pooled connections) while the restore replaces it.
+        using (var live = new SqliteConnection($"Data Source={target}"))
+        {
+            live.Open();
+            using (var read = live.CreateCommand())
+            {
+                read.CommandText = "SELECT COUNT(*) FROM Live";
+                read.ExecuteScalar();
+            }
+
+            ConfigTransferService.ReplaceDatabaseFile(imported, target);
+        }
+        SqliteConnection.ClearAllPools();
+
+        using var check = new SqliteConnection(ConfigTransferService.UnpooledConnectionString(target, readOnly: true));
+        check.Open();
+        using var cmd = check.CreateCommand();
+        cmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table'";
+        cmd.ExecuteScalar().Should().Be("Imported");
+        File.Exists(target + ".importing").Should().BeFalse();
+    }
+
+    [Fact]
     public void UnpooledConnectionString_DisablesPooling_AndHonorsReadOnly()
     {
         var rw = new SqliteConnectionStringBuilder(ConfigTransferService.UnpooledConnectionString("a.db"));
