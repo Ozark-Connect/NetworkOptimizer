@@ -45,6 +45,34 @@ public class ClientBodyClassTests
     }
 
     [Theory]
+    [InlineData("Roku Streaming Stick Plus")]
+    [InlineData("Chromecast with Google TV")]
+    [InlineData("Fire TV Stick 4K")]
+    [InlineData("Apple TV 4K")]
+    [InlineData("NVIDIA Shield TV")]
+    public void ASmartTvType_ThatIsAStreamingPlayer_IsASmallBox(string productName)
+    {
+        var body = ClientBodyClass.For(ClientDeviceCategory.SmartTV, 31, "Living Room", productName);
+
+        Assert.Equal(0.3, body.SizeM);
+        Assert.Equal(ClientBodyDepth.Mid, body.Depth);
+        Assert.False(body.WallFlat);
+    }
+
+    [Theory]
+    [InlineData("Roku TV")]
+    [InlineData("Toshiba Fire TV Edition")]
+    [InlineData("Samsung Smart TV")]
+    [InlineData(null)]
+    public void ATelevisionProduct_StaysATelevision(string? productName)
+    {
+        var body = ClientBodyClass.For(ClientDeviceCategory.SmartTV, 31, "Living Room", productName);
+
+        Assert.Equal(1.1, body.SizeM);
+        Assert.True(body.WallFlat);
+    }
+
+    [Theory]
     [InlineData(254)] // smart clock
     [InlineData(143)] // picture frame
     [InlineData(203)] // smart display

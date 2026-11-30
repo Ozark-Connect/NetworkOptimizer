@@ -48,6 +48,10 @@ public static class ClientBodyClass
     private static readonly string[] FloorApplianceWords =
         ["washer", "washing machine", "dryer", "dishwasher", "oven", "range", "stove", "fridge", "refrigerator", "freezer"];
 
+    // UniFi files streaming sticks and players under the SmartTV type: its product name tells them from a television.
+    private static readonly string[] StreamingProductWords =
+        ["streaming", "stick", "chromecast", "apple tv", "fire tv cube", "shield", "roku express", "roku ultra", "roku premiere"];
+
     /// <summary>
     /// The body for a client. The audit's category is too coarse on its own: it files a smart clock
     /// under SmartTV and a kettle under SmartAppliance, so the fingerprint type and the name split those.
@@ -55,11 +59,13 @@ public static class ClientBodyClass
     /// <param name="category">The Security Audit detector's category.</param>
     /// <param name="devTypeId">UniFi's fingerprint device type, when the client has one.</param>
     /// <param name="name">The client's name, for an appliance the fingerprint does not type.</param>
-    [VendorSpecific("UniFi", "fingerprint dev_type_ids: 38 dashboard, 143 picture frame, 188 digital canvas, 203 smart display, 254 smart clock, 259 collaboration display; 74 machine wash, 118 dryer, 131 washing machine, 137 cooktop, 140 dishwasher, 177 oven")]
-    public static ClientBody For(ClientDeviceCategory category, int? devTypeId = null, string? name = null) => category switch
+    /// <param name="productName">UniFi's fingerprint product name ("Roku Streaming Stick Plus"), when the client has one.</param>
+    [VendorSpecific("UniFi", "fingerprint dev_type_ids: 38 dashboard, 143 picture frame, 188 digital canvas, 203 smart display, 254 smart clock, 259 collaboration display; 74 machine wash, 118 dryer, 131 washing machine, 137 cooktop, 140 dishwasher, 177 oven; streaming sticks and players carry the SmartTV type")]
+    public static ClientBody For(ClientDeviceCategory category, int? devTypeId = null, string? name = null, string? productName = null) => category switch
     {
         // By name, whatever the detector made of it: a sound bar is a speaker or a media player to the audit.
         _ when NamesASoundBar(name) => SoundBar,
+        ClientDeviceCategory.SmartTV when NamesAStreamingPlayer(productName) => SmallBox,
         ClientDeviceCategory.SmartTV =>
             devTypeId is { } type && NotATelevision.Contains(type) ? MediumPanel : Television,
         ClientDeviceCategory.SmartAppliance =>
@@ -79,6 +85,10 @@ public static class ClientBodyClass
     private static bool NamesASoundBar(string? name) =>
         !string.IsNullOrEmpty(name)
         && (name.Contains("soundbar", StringComparison.OrdinalIgnoreCase) || name.Contains("sound bar", StringComparison.OrdinalIgnoreCase));
+
+    // "Roku TV" and "Fire TV Edition" televisions name no player word; a TV-maker's stick ("Fire TV Stick") does.
+    private static bool NamesAStreamingPlayer(string? productName) =>
+        !string.IsNullOrEmpty(productName) && StreamingProductWords.Any(w => productName.Contains(w, StringComparison.OrdinalIgnoreCase));
 
     private static bool NamesAFloorAppliance(string? name) =>
         !string.IsNullOrEmpty(name) && FloorApplianceWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));

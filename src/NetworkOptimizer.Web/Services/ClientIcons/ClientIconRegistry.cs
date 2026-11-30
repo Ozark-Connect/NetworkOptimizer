@@ -430,7 +430,7 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             var mac = ClientIconMap.NormalizeMac(row.Mac);
             var category = detection.DetectDeviceType(row).Category;
             var body = ClientBodyClass.For(category, DevTypeId(row, fingerprints),
-                string.IsNullOrEmpty(row.Name) ? row.Hostname : row.Name);
+                string.IsNullOrEmpty(row.Name) ? row.Hostname : row.Name, ProductName(row, fingerprints));
             var saysNothing = category == ClientDeviceCategory.Unknown && ReferenceEquals(body, ClientBodyClass.Small);
             if (!saysNothing || !result.ContainsKey(mac))
                 result[mac] = body;
@@ -445,6 +445,12 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             && fingerprints.DevIds.TryGetValue(chosen.ToString(), out var entry)
             && int.TryParse(entry.DevTypeId, out var type)
             ? type : row.DevCat;
+
+    /// <summary>UniFi's product name for a client: the device the user picked for it, else the fingerprinted one.</summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "client dev_id_override, else dev_id, keys fingerprint dev_ids[].name")]
+    private static string? ProductName(UniFiClientResponse row, UniFiFingerprintDatabase? fingerprints) =>
+        fingerprints != null && (row.DevIdOverride ?? row.DevId) is { } id
+            && fingerprints.DevIds.TryGetValue(id.ToString(), out var entry) ? entry.Name : null;
 
     private static bool SameIcons(Dictionary<string, ClientIconRef> a, Dictionary<string, ClientIconRef> b) =>
         a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var other) && other == kv.Value);
