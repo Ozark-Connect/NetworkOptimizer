@@ -310,6 +310,8 @@ const WAN_LINK_LABEL_FADE_END_DIST = 121;
 const ROOMY_LINK_LABEL_SHARE = 0.35;
 // A rate pill's width at scale 1 before it has been on screen to measure ("↓ 123 Mbps ↑ 45.6 Mbps").
 const LINK_LABEL_EST_WIDTH_PX = 130;
+// Device labels and the WAN globe's labels stack over every rate pill; the pills below by depth.
+const ABOVE_LINK_PILLS_Z = 100000;
 
 const LINK_KIND = {
     Uplink: 0,
@@ -5252,6 +5254,7 @@ export class LanFlowMap {
             const scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / NET_LABEL_FONT_PX) * crowdF;
             el.style.transform = `translate(-50%, -100%) scale(${scale.toFixed(3)})`;
             el.style.transformOrigin = 'center bottom';
+            el.style.zIndex = ABOVE_LINK_PILLS_Z;
             el.style.left = `${x}px`;
             el.style.top = `${y}px`;
             el.classList.add('is-visible');
@@ -5270,6 +5273,7 @@ export class LanFlowMap {
             const scale = Math.max(MIN_SCALE, Math.min(1.0, REF_DIST / Math.max(dist, 1)));
             pill.style.transform = `translate(-50%, 0%) scale(${scale.toFixed(3)})`;
             pill.style.transformOrigin = 'center top';
+            pill.style.zIndex = ABOVE_LINK_PILLS_Z;
             pill.style.left = `${x}px`;
             pill.style.top = `${y}px`;
         }
@@ -5294,6 +5298,7 @@ export class LanFlowMap {
                 const pillOffset = pill?.classList.contains('is-visible') ? (pill.offsetHeight * scale + 6) : 0;
                 lbl.style.transform = `translate(-50%, 0%) scale(${scale.toFixed(3)})`;
                 lbl.style.transformOrigin = 'center top';
+                lbl.style.zIndex = ABOVE_LINK_PILLS_Z;
                 lbl.style.left = `${x}px`;
                 lbl.style.top = `${y + pillOffset}px`;
                 lbl.classList.add('is-visible');
@@ -5388,6 +5393,8 @@ export class LanFlowMap {
             const x = (tmp.x * halfW) + halfW;
             const y = -(tmp.y * halfH) + halfH;
             el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+            // Nearer pills over farther ones, as the scene's depth has it; the DOM order put a WAN pill over the rest.
+            el.style.zIndex = String(Math.max(1, Math.round(ABOVE_LINK_PILLS_Z - 1 - dist * 10)));
             el.style.left = `${x}px`;
             el.style.top = `${y}px`;
             el.classList.add('is-visible');
