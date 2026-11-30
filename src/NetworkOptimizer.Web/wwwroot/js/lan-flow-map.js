@@ -2853,7 +2853,20 @@ export class LanFlowMap {
             // dots visibly stop with the polling; otherwise they keep flowing
             // off whatever the last rate snapshot was.
             if (!this._paused) {
+                // A dot flowing into or out of a device is hidden while inside that device's body (TJ): its drawn bounds,
+                // worked out once per device per frame.
+                const bounds = new Map();
+                const boundsOf = (id) => {
+                    if (bounds.has(id)) return bounds.get(id);
+                    const core = this._nodeMeshes.get(id)?.userData?.core;
+                    const box = core?.visible !== false && core ? new THREE.Box3().setFromObject(core) : null;
+                    bounds.set(id, box && !box.isEmpty() ? box : null);
+                    return bounds.get(id);
+                };
                 for (const link of this._linkMeshes.values()) {
+                    const ends = [boundsOf(link.link.fromNodeId), boundsOf(this._linkDrawnToId(link.link))].filter(Boolean);
+                    link.down.skip = ends;
+                    link.up.skip = ends;
                     link.down.advance(dt);
                     link.up.advance(dt);
                 }
@@ -6216,6 +6229,8 @@ class SampledCurve extends THREE.Curve {
     getTangentAt(u, target) { return this.getTangent(u, target); }
 }
 
+const _skipPoint = new THREE.Vector3();
+
 class ParticleStream {
     constructor({ from, to, path = null, color, particleCount = 0, sizeScale = 1 }) {
         const fromV = new THREE.Vector3(from.x, from.y, from.z);
@@ -6303,9 +6318,9 @@ class ParticleStream {
             `,
             transparent: true,
             depthWrite: false,
-            // Depth-tested, so a device body hides the dots inside and behind it (TJ). Never off again: that was only
-            // needed while the see-through pipes wrote depth and hid their own dots; they no longer do.
-            depthTest: true,
+            // Dots draw in front of everything, devices included (TJ). A dot inside one of its own link's end devices is
+            // hidden by advance() instead (`skip`).
+            depthTest: false,
             // Normal blending: a dot paints its own color. Additive, it only added light, which cannot show over a pale
             // wall or floor, and a Wi-Fi link (16% opaque) leaves that wall behind its dots (TJ: barely visible).
             blending: THREE.NormalBlending,
@@ -6444,6 +6459,19 @@ class ParticleStream {
             this._positions[i * 3 + 0] = lerpX;
             this._positions[i * 3 + 1] = lerpY;
             this._positions[i * 3 + 2] = lerpZ;
+        }
+        // Inside one of the link's end devices (`skip`, set by the map each frame): parked for this frame only.
+        if (this.skip?.length) {
+            const p = _skipPoint;
+            for (let i = 0; i < this._max; i += 1) {
+                if (this._t[i] < 0) continue;
+                p.set(this._positions[i * 3], this._positions[i * 3 + 1], this._positions[i * 3 + 2]);
+                if (this.skip.some((box) => box.containsPoint(p))) {
+                    this._positions[i * 3 + 0] = this._park;
+                    this._positions[i * 3 + 1] = this._park;
+                    this._positions[i * 3 + 2] = this._park;
+                }
+            }
         }
         this.mesh.geometry.attributes.position.needsUpdate = true;
         if (sizesDirty) this.mesh.geometry.attributes.size.needsUpdate = true;
