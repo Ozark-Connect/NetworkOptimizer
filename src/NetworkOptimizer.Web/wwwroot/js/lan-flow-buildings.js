@@ -852,6 +852,20 @@ function _drawDrywallInterior(canvas, ctx) {
 // to the wall's real-world dimensions. Solid materials use realistic muted colors.
 // Materials in INTERIOR_LOOK return [exteriorMat, interiorMat] for two-sided rendering.
 
+// A wall's tiled texture, repeated to its length. Every wall of one look clones one texture, so they share one
+// uploaded image (three.js uploads per Source): a new CanvasTexture per wall uploaded its own copy of the canvas.
+function _tiledWallTex(cached, segLenM) {
+    if (!cached.tex) {
+        cached.tex = new THREE.CanvasTexture(cached.canvas);
+        cached.tex.wrapS = THREE.RepeatWrapping;
+        cached.tex.wrapT = THREE.RepeatWrapping;
+        cached.tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    const tex = cached.tex.clone();
+    tex.repeat.set(segLenM / cached.tileSizeM, WALL_HEIGHT_M / cached.tileSizeM);
+    return tex;
+}
+
 function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
     const hex = REALISTIC_COLORS[matKey] || '#94a3b8';
 
@@ -929,13 +943,8 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
     // Build the exterior (primary) material
     let exteriorMat;
     if (cached) {
-        const tex = new THREE.CanvasTexture(cached.canvas);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(segLenM / cached.tileSizeM, WALL_HEIGHT_M / cached.tileSizeM);
         exteriorMat = new THREE.MeshStandardMaterial({
-            map: tex,
+            map: _tiledWallTex(cached, segLenM),
             transparent: WALL_OPACITY < 1.0,
             opacity: WALL_OPACITY,
             depthWrite: WALL_OPACITY >= 1.0,
@@ -963,13 +972,8 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
         const intCached = _getInteriorTexCanvas(interiorKey);
         let interiorMat;
         if (intCached) {
-            const tex = new THREE.CanvasTexture(intCached.canvas);
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.RepeatWrapping;
-            tex.colorSpace = THREE.SRGBColorSpace;
-            tex.repeat.set(segLenM / intCached.tileSizeM, WALL_HEIGHT_M / intCached.tileSizeM);
             interiorMat = new THREE.MeshStandardMaterial({
-                map: tex,
+                map: _tiledWallTex(intCached, segLenM),
                 transparent: WALL_OPACITY < 1.0,
                 opacity: WALL_OPACITY,
                 depthWrite: WALL_OPACITY >= 1.0,
