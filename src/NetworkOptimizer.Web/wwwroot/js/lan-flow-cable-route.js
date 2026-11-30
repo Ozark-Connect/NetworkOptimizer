@@ -378,12 +378,16 @@ export class CableRouter {
             // Two devices in one room (same floor, no wall between, neither on the ceiling, no rack switch at
             // either end): along the walls when the run is short, else under the floor like any other cable.
             const fa = floorAt(this.graphs, c.from, this.slack);
-            if (!c.rack && fa && fa === floorAt(this.graphs, c.to, this.slack) && !this.ceilingMounted(fa, c.from)
-                && !this.ceilingMounted(fa, c.to) && !crossesWall(fa, c.from, c.to)) {
-                const room = this.routeRoom(c, slots.a, slots.b, fa);
-                if (room) return room;
+            const sameRoom = fa && fa === floorAt(this.graphs, c.to, this.slack) && !this.ceilingMounted(fa, c.from)
+                && !this.ceilingMounted(fa, c.to) && !crossesWall(fa, c.from, c.to);
+            const route = (sameRoom && !c.rack && this.routeRoom(c, slots.a, slots.b, fa)) || this.routeStraight(c, slots.a, slots.b);
+            // Two devices side by side in the middle of a room: a patch cable, straight, rather than out to
+            // a far wall and back (TJ: a server beside its switch hair-pinned on a wall 2-3 m away).
+            const d = Math.hypot(c.to.x - c.from.x, c.to.z - c.from.z);
+            if (sameRoom && d <= PATCH_MAX_M * this.planMetre && planLength(route) > 3 * d + 2 * this.planMetre) {
+                return [{ ...c.from }, { ...c.to }];
             }
-            return this.routeStraight(c, slots.a, slots.b);
+            return route;
         }
         return this.routeBetween(c, slots.a, slots.b, this._laneFor(c, where.key), where);
     }
@@ -420,7 +424,7 @@ export class CableRouter {
             f.baseY + this.wallH - 0.2 * this.metre);
         const middle = run.pts.length > 2 ? offsetRun(run.pts, this.inset, sideOf(run.pts, a)).slice(1, -1) : [];
         // Each cable's riser sits along the wall in its direction of travel, so it never doubles back.
-        const ra = this._roomRiser(f, P, run.pts[1] ?? Q, slotA), rb = this._roomRiser(f, Q, run.pts[run.pts.length - 2] ?? P, slotB);
+        const ra = this._roomRiser(f, P, run.pts[1] ?? Q, slotA, a), rb = this._roomRiser(f, Q, run.pts[run.pts.length - 2] ?? P, slotB, b);
         return tidy([
             { ...a }, { x: ra.x, y: a.y, z: ra.z }, { x: ra.x, y: h, z: ra.z },
             ...middle.map(p => ({ x: p.x, y: h, z: p.z })),
@@ -430,8 +434,9 @@ export class CableRouter {
 
     // A cable's riser in a room: beside wall point W, on the room side, stepped along the wall toward
     // 	oward by its slot (0, 1, -1, 2, ... become 0, 1, 2, 3, ... steps).
-    _roomRiser(f, W, toward, slot) {
-        const w = wallAt(f, W.x, W.z);
+    // `device` picks the room side: measured from W itself, which lies on the wall, the side was a toss-up.
+    _roomRiser(f, W, toward, slot, device) {
+        const w = wallAt(f, device.x, device.z);
         const n = slot > 0 ? 2 * slot - 1 : -2 * slot;
         let dx = toward.x - W.x, dz = toward.z - W.z;
         const len = Math.hypot(dx, dz);
@@ -559,6 +564,17 @@ function sideOf(pts, device) {
     const a = pts[0], b = pts[1] ?? pts[0];
     const cross = (b.x - a.x) * (device.z - a.z) - (b.z - a.z) * (device.x - a.x);
     return cross >= 0 ? 1 : -1;
+}
+
+// Two devices in one room this close (metres) draw a straight patch cable when the wall route would
+// be far longer than the gap between them.
+const PATCH_MAX_M = 3;
+
+// A route's length on the plan (horizontal runs only).
+function planLength(pts) {
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+    return len;
 }
 
 // Whether the straight run from p to q crosses any wall of a floor, in plan.
