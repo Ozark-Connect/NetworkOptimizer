@@ -2880,8 +2880,8 @@ export class LanFlowMap {
         return { points: c.reversed ? points.reverse() : points };
     }
 
-    // Where a bundle's cables split off: out of the wall nearest the cluster (TJ: like a wall plate), at
-    // the cluster's height, so the trunk runs inside the wall and the branches leave it there. VMs have
+    // Where a bundle's cables split off: out of the wall nearest the cluster's heart (TJ: like a wall
+    // plate), at the cluster's height, so the trunk runs inside the wall and the branches leave it there. VMs have
     // no placement of their own and the layout can scatter some outside, so only members on the upstream
     // device's floor count: their centre when it is inside that floor, else the member nearest the
     // upstream device. A member elsewhere just gets its own longer branch.
@@ -2890,8 +2890,12 @@ export class LanFlowMap {
         const src = members[0].from, home = floorAt(g, src, slack);
         const near = home ? members.filter((c) => floorAt(g, c.to, slack) === home) : [];
         const pool = near.length ? near : members;
+        // The member closest to all the others (a medoid), not their average: with two groups, the
+        // average falls between them and its nearest wall is by neither; the medoid sits in the bigger.
+        const spread = (c) => pool.reduce((s, o) => s + Math.hypot(o.to.x - c.to.x, o.to.z - c.to.z), 0);
+        const medoid = pool.reduce((p, q) => (spread(q) < spread(p) ? q : p));
         const n = pool.length;
-        let at = pool.reduce((s, c) => ({ x: s.x + c.to.x / n, y: s.y + c.to.y / n, z: s.z + c.to.z / n }), { x: 0, y: 0, z: 0 });
+        let at = { x: medoid.to.x, y: pool.reduce((s, c) => s + c.to.y / n, 0), z: medoid.to.z };
         if (home && home.outline && !insideOutline(home.outline, at.x, at.z)) {
             const d = (c) => Math.hypot(c.to.x - src.x, c.to.z - src.z);
             const best = pool.reduce((p, q) => (d(q) < d(p) ? q : p));
