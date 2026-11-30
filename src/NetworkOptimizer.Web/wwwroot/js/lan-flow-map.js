@@ -2278,6 +2278,10 @@ export class LanFlowMap {
         // (every 30s). A wholesale replace was wiping wired client rates 2 seconds
         // after each snapshot, leaving the leaf pipes idle forever.
         this._currentRates = { ...(this._currentRates || {}), ...rates };
+        // A hidden group's host member carries the port's counters (_collapseHidden).
+        for (const [memberLinkId, hubLinkId] of this._hubRateAlias ?? []) {
+            if (this._currentRates[hubLinkId]) this._currentRates[memberLinkId] = this._currentRates[hubLinkId];
+        }
         const badges = this._currentBadges || {};
         const isOffline = (nodeId) => badges[nodeId]?.online === false;
         for (const [linkId, link] of this._linkMeshes) {
@@ -4426,7 +4430,21 @@ export class LanFlowMap {
         const gone = new Set((raw.nodes ?? [])
             .filter((n) => n.kind === NODE_KIND.VirtualHub && this._hidden.has(n.id))
             .map((n) => n.id));
+        this._hubRateAlias = new Map();
         if (gone.size === 0) return raw;
+
+        // Only the hidden group's own uplink reads the switch port; each member's link has UniFi's per-client counters,
+        // which see only traffic through the gateway (TJ: a hypervisor showed its WAN traffic alone). The physical host
+        // takes the port's counters: the one member with a vendor NIC MAC, else the member the group stands in for.
+        for (const hubId of gone) {
+            const hub = raw.nodes.find((n) => n.id === hubId);
+            const uplink = (raw.links ?? []).find((l) => l.toNodeId === hubId);
+            const members = (raw.nodes ?? []).filter((n) => n.parentId === hubId);
+            const nics = members.filter((n) => isVendorNicMac(n.mac));
+            const host = nics.length === 1 ? nics[0] : members.find((n) => n.ip && n.ip === hub?.ip);
+            const hostLink = host && (raw.links ?? []).find((l) => l.fromNodeId === hubId && l.toNodeId === host.id);
+            if (uplink && hostLink) this._hubRateAlias.set(hostLink.id, uplink.id);
+        }
 
         // A device's upstream is the other end of the link that arrives at it.
         const upstreamOf = new Map();
@@ -6230,6 +6248,15 @@ class SampledCurve extends THREE.Curve {
 }
 
 const _skipPoint = new THREE.Vector3();
+
+// A MAC burned into a physical NIC: not locally administered (VMs, containers, randomized clients), and not a
+// hypervisor vendor's VM range (VMware, Hyper-V, Xen, QEMU, VirtualBox, Parallels, Proxmox).
+const VM_OUIS = new Set(['00:50:56', '00:0c:29', '00:05:69', '00:1c:14', '00:15:5d', '00:16:3e', '52:54:00', '08:00:27', '00:1c:42', 'bc:24:11']);
+function isVendorNicMac(mac) {
+    if (!mac || mac.length < 8) return false;
+    const first = parseInt(mac.slice(0, 2), 16);
+    return Number.isFinite(first) && (first & 0x02) === 0 && !VM_OUIS.has(mac.slice(0, 8).toLowerCase());
+}
 
 class ParticleStream {
     constructor({ from, to, path = null, color, particleCount = 0, sizeScale = 1 }) {
