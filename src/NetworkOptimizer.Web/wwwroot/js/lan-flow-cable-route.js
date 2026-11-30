@@ -195,8 +195,12 @@ export class CableRouter {
         const a = c.from, b = c.to;
         const fa = floorAt(this.graphs, a, this.slack);
         const y = this.plenumY(f);
-        const inner = pushOut(e, f.outline, -this.inset, y, b);
-        const outer = pushOut(e, f.outline, this.inset + slotB * this.step * 0.3, y, b);
+        // In and out through the wall on the line to the device, then straight across to it: a step
+        // square to the wall turned a corner whenever the device hung off to one side of it.
+        const len = Math.hypot(b.x - e.x, b.z - e.z) || 1;
+        const ux = (b.x - e.x) / len, uz = (b.z - e.z) / len;
+        const inner = { x: e.x - ux * this.inset, y, z: e.z - uz * this.inset };
+        const outer = { x: e.x + ux * Math.min(this.inset, len / 2), y, z: e.z + uz * Math.min(this.inset, len / 2) };
         let lead;
         if (fa && fa.building === f.building) {
             const ra = this.riserFor(fa, a, slot, true);
@@ -204,7 +208,7 @@ export class CableRouter {
         } else {
             lead = this.routeBetween({ ...c, to: inner }, slot, 0, lane, { fa, fb: f });
         }
-        return tidy([...lead, outer, ...square(outer, b, y), { x: b.x, y, z: b.z }, { ...b }]);
+        return tidy([...lead, outer, { x: b.x, y, z: b.z }, { ...b }]);
     }
 
     /**
