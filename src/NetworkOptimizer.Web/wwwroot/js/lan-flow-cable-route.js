@@ -577,31 +577,22 @@ export class CableRouter {
     }
 
     // Where a cable jacks into a network device: along the face of its wall by the cable's slot, the
-    // device's cables spread evenly across JACK_HALF_WIDTH_M either side of its middle.
-    // `backOnly`: no spread (a device that is not a switch, gateway or AP), only the move to its back.
+    // device's cables spread evenly across JACK_HALF_WIDTH_M either side of its middle. `backOnly` (a device that is
+    // not a switch, gateway or AP): no spread, so the cable ends at the device's center.
+    // Never a step back from the center: a fixed 6 cm assumed a real-size body, and a thin device drawn larger than life
+    // left the cable ending in the air behind it (TJ). The drop behind the device (_dropBehind) brings the cable in from
+    // the back; its last leg runs through the back face to the center, so it meets any body.
     _jack(p, slot, key, backOnly = false) {
+        if (backOnly) return null;
         const f = floorAt(this.graphs, p, this.slack);
         const w = f ? wallAt(f, p.x, p.z) : null;
         const t = w ? w.t : { x: 1, z: 0 };
-        // Against a wall, inside or (an eave device) outside a building: the cable meets the device's back,
-        // a little toward the wall from its center.
-        let toWall = w ? { x: -w.n.x, z: -w.n.z, d: w.d } : null;
-        if (!toWall) {
-            for (const g of this.graphs) {
-                if (!g.outline) continue;
-                const e = nearestOutlinePoint(g.outline, p.x, p.z);
-                if (e.d > 1e-6 && (!toWall || e.d < toWall.d)) toWall = { x: (e.x - p.x) / e.d, z: (e.z - p.z) / e.d, d: e.d };
-            }
-        }
-        const back = toWall && toWall.d <= NET_WALL_M * this.planMetre ? Math.min(JACK_BACK_M * this.planMetre, toWall.d) : 0;
-        const bx = back ? toWall.x * back : 0, bz = back ? toWall.z * back : 0;
-        if (backOnly) return back ? { x: p.x + bx, y: p.y, z: p.z + bz } : null;
         // Scaled by the device's widest slot, so every slot keeps its own point inside the half-width.
         const hw = JACK_HALF_WIDTH_M * this.planMetre, count = Math.max(1, this.slotCount.get(key) ?? 1);
         const widest = Math.max(1, ...[count - 1, count - 2].filter((k) => k >= 0).map((k) => Math.abs(this._pastDesk(key, slotAt(k)))));
         const off = (slot / widest) * Math.min(hw, (count / 2) * this.step * 0.25);
-        if (Math.abs(off) < 1e-6 && !back) return null;
-        return { x: p.x + t.x * off + bx, y: p.y, z: p.z + t.z * off + bz };
+        if (Math.abs(off) < 1e-6) return null;
+        return { x: p.x + t.x * off, y: p.y, z: p.z + t.z * off };
     }
 
     // The route itself: its old slots and lane, or the next free ones.
@@ -850,9 +841,8 @@ function sideOf(pts, device) {
 
 // Half the width a network device's cables jack in across, in meters (a desk switch to a rack unit).
 const JACK_HALF_WIDTH_M = 0.2;
-// A device this close to a wall (meters) takes its cables at its back, JACK_BACK_M toward the wall.
+// How near a drop must be to its device's end for _dropBehind to move it (meters).
 const NET_WALL_M = 1.0;
-const JACK_BACK_M = 0.06;
 
 // A switch's devices this close to it (meters) in one room form a desk group (_deskRoute).
 const PATCH_MAX_M = 3;
