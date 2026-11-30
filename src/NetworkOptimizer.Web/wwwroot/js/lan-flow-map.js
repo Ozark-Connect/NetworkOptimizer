@@ -1754,9 +1754,13 @@ export class LanFlowMap {
             return new THREE.Group();
         }
         const route = this._cableRoute(link, a, b);
-        // A cable inside one building draws at CABLE_GIRTH of a straight pipe's girth: there it runs beside
-        // walls and other cables, and at full girth it read as a hose. Between buildings it keeps full girth.
-        if (route && route.points.length > 2) return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom);
+        // A cable draws at CABLE_GIRTH of a straight pipe's girth inside a building, where it runs beside walls
+        // and other cables (at full girth it read as a hose), and at full girth outdoors and underground. A cable
+        // between buildings tapers: thin where it runs within a building, full between them (TJ: beside an in-
+        // building cable of the same speed it looked far thicker).
+        if (route && route.points.length > 2) {
+            return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside);
+        }
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
@@ -1784,7 +1788,9 @@ export class LanFlowMap {
     // (userData.grow, set by _applyZoomScaling) widens or narrows it instead.
     // `drawFrom`: the route point the tube starts at (a bundle member that does not draw the shared trunk);
     // its particles still run the whole route.
-    _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0) {
+    // `taper`: thin (CABLE_GIRTH) wherever the tube runs within a building's footprint, full elsewhere; the step
+    // falls where the cable crosses the outline, inside the wall.
+    _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0, taper = false) {
         const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
         const path = new THREE.CurvePath();
         let prev = v[0];
@@ -1814,7 +1820,41 @@ export class LanFlowMap {
             along.forEach((p, i) => { if (p.distanceTo(at) < along[k].distanceTo(at)) k = i; });
             if (k < along.length - 1) drawn = along.slice(k);
         }
-        const geo = new THREE.TubeGeometry(new SampledCurve(drawn), drawn.length - 1, baseRadius, 12, false);
+        const outlines = taper ? (this._cableRouter?.graphs || []).map((g) => g.outline).filter(Boolean) : [];
+        const within = (p) => outlines.some((o) => insideOutline(o, p.x, p.z));
+        if (outlines.length) {
+            // A ring on each side of every outline crossing, so the girth steps there instead of easing
+            // across a whole run.
+            const split = [drawn[0]];
+            for (let i = 1; i < drawn.length; i++) {
+                const p = drawn[i - 1], q = drawn[i];
+                if (within(p) !== within(q)) {
+                    let lo = 0, hi = 1;
+                    for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (within(p.clone().lerp(q, m)) === within(p)) lo = m; else hi = m; }
+                    const eps = Math.min(0.02 / (p.distanceTo(q) || 1), 0.25);
+                    split.push(p.clone().lerp(q, Math.max(0, lo - eps)), p.clone().lerp(q, Math.min(1, hi + eps)));
+                }
+                split.push(q);
+            }
+            drawn = split;
+        }
+        const RADIAL = 12;
+        const geo = new THREE.TubeGeometry(new SampledCurve(drawn), drawn.length - 1, baseRadius, RADIAL, false);
+        // Per ring: its girth factor, applied to the ring and to the zoom offset (aGirth in the shader).
+        const girth = new Float32Array(drawn.length * (RADIAL + 1)).fill(1);
+        if (outlines.length) {
+            const pos = geo.attributes.position;
+            drawn.forEach((c, i) => {
+                if (!within(c)) return;
+                for (let j = 0; j <= RADIAL; j++) {
+                    const k = i * (RADIAL + 1) + j;
+                    girth[k] = CABLE_GIRTH;
+                    pos.setXYZ(k, c.x + (pos.getX(k) - c.x) * CABLE_GIRTH, c.y + (pos.getY(k) - c.y) * CABLE_GIRTH, c.z + (pos.getZ(k) - c.z) * CABLE_GIRTH);
+                }
+            });
+            pos.needsUpdate = true;
+        }
+        geo.setAttribute('aGirth', new THREE.BufferAttribute(girth, 1));
         const grow = { value: 0 };
         // A cable's look, or a radio link's for a satellite WAN up to its dish.
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
@@ -1830,8 +1870,8 @@ export class LanFlowMap {
         mat.onBeforeCompile = (shader) => {
             shader.uniforms.uGrow = grow;
             shader.vertexShader = shader.vertexShader
-                .replace('#include <common>', '#include <common>\nuniform float uGrow;')
-                .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * uGrow;');
+                .replace('#include <common>', '#include <common>\nuniform float uGrow;\nattribute float aGirth;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * uGrow * aGirth;');
         };
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
