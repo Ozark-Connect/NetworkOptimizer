@@ -1604,7 +1604,16 @@ export class LanFlowMap {
             z0: Math.min(fl.swY, fl.neY) * s, z1: Math.max(fl.swY, fl.neY) * s,
         }))) : [];
         const clearOf = (x, z, m) => rects.every((r) => x < r.x0 - m || x > r.x1 + m || z < r.z0 - m || z > r.z1 + m);
+        // A globe the user placed (Reposition) sits where they put it, projected like a device's saved spot.
+        this._placedClouds = new Set();
         const placeCloud = (cloud, x, y, z) => {
+            const p = cloud.placement;
+            if (p && p.source === PLACEMENT_SOURCE.Anchor && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(s)) {
+                const at = { x: -p.x * s, y: (p.z + (Number.isFinite(p.heightM) ? p.heightM : 0)) * s * 0.8, z: p.y * s, pinned: true };
+                this._placedClouds.add(cloud.id);
+                this._positions.set(cloud.id, at);
+                return at;
+            }
             // Four radii: the logo is drawn two radii wide, so this leaves about a globe of air to the wall.
             const m = this._cloudRadius() * 4;
             const dx = x - gwX, dz = z - gwZ, d = Math.hypot(dx, dz) || 1;
@@ -5472,7 +5481,10 @@ export class LanFlowMap {
     // Forgets a device's saved position and redraws the map, which lays the device out again.
     async _clearPlacement(node) {
         try {
-            const res = await fetch(`/device-placement?mac=${encodeURIComponent(node.mac)}`, { method: 'DELETE', credentials: 'same-origin' });
+            const url = node.globeWan
+                ? `${this.apiBase}/wan-globe-placement?wan=${encodeURIComponent(node.globeWan)}${node.globeAsn != null ? `&asn=${node.globeAsn}` : ''}`
+                : `${this.apiBase}/device-placement?mac=${encodeURIComponent(node.mac)}`;
+            const res = await fetch(url, { method: 'DELETE', credentials: 'same-origin' });
             if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
             await this._reloadSnapshot();
         } catch (err) {
@@ -5534,6 +5546,21 @@ export class LanFlowMap {
             }
         });
         menu.appendChild(item);
+        // An ISP globe moves like a device, saved under its WAN and ISP. Only with real metres: without a
+        // placed device the scene has no geography to save it in.
+        if (cloud.order === 0 && cloud.wanInterface && this._anchored) {
+            const globe = { id: cloud.id, name: cloud.name, globeWan: cloud.wanInterface, globeAsn: cloud.asn ?? null };
+            const add = (text, run) => {
+                const el = document.createElement('div');
+                el.className = 'lan-flow-map-context-menu-item';
+                el.textContent = text;
+                el.addEventListener('click', (e) => { e.stopPropagation(); this._dismissContextMenu(); run(); });
+                menu.appendChild(el);
+            };
+            const group = this._cloudMeshes.get(cloud.id);
+            if (group) add('Reposition Globe', () => this._enterReposition(globe, group));
+            if (this._placedClouds?.has(cloud.id)) add('Reset Position', () => this._clearPlacement(globe));
+        }
 
         const stageRect = this.stage.getBoundingClientRect();
         menu.style.left = `${clientX - stageRect.left}px`;
@@ -5648,6 +5675,8 @@ export class LanFlowMap {
             if (!this._repositionCloudOffsets) {
                 this._repositionCloudOffsets = new Map();
                 for (const [cloudId, group] of this._cloudMeshes) {
+                    // A globe the user placed stays put.
+                    if (this._placedClouds?.has(cloudId)) continue;
                     this._repositionCloudOffsets.set(cloudId, {
                         dx: group.position.x - this._repositionOrigPos.x,
                         dy: group.position.y - this._repositionOrigPos.y,
@@ -5671,7 +5700,7 @@ export class LanFlowMap {
         // A moving gateway carries its globes, so every pipe touching a globe moves with it too:
         // that includes a cellular WAN's pipe, which runs from the globe to the modem.
         const moving = (id) => id === nodeId
-            || (this._repositionNode.kind === NODE_KIND.Gateway && this._cloudMeshes.has(id));
+            || (this._repositionNode.kind === NODE_KIND.Gateway && this._cloudMeshes.has(id) && !this._placedClouds?.has(id));
         const groupOf = (id) => this._nodeMeshes.get(id) || this._cloudMeshes.get(id);
         for (const [linkId, linkObj] of [...this._linkMeshes]) {
             const fromId = linkObj.link.fromNodeId, toId = this._linkDrawnToId(linkObj.link);
@@ -5766,11 +5795,15 @@ export class LanFlowMap {
         const heightM = totalM - floor * 2.9;
 
         try {
-            await fetch(`${this.apiBase}/device-placement`, {
+            // A globe saves under its WAN and ISP, and from now on stays put when the gateway moves.
+            if (node.globeWan) this._placedClouds?.add(node.id);
+            await fetch(node.globeWan ? `${this.apiBase}/wan-globe-placement` : `${this.apiBase}/device-placement`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'same-origin',
-                body: JSON.stringify({ mac: node.mac, latitude: lat, longitude: lng, floor, heightM }),
+                body: JSON.stringify(node.globeWan
+                    ? { wan: node.globeWan, asn: node.globeAsn, latitude: lat, longitude: lng, floor, heightM }
+                    : { mac: node.mac, latitude: lat, longitude: lng, floor, heightM }),
             });
         } catch (err) {
             console.error('[LanFlowMap] Failed to save placement:', err);

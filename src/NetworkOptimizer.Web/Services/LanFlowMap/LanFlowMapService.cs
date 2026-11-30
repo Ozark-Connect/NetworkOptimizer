@@ -125,8 +125,11 @@ public class LanFlowMapService
         var apMacs = new HashSet<string>(
             markers.Select(m => m.Mac.ToLowerInvariant()),
             StringComparer.OrdinalIgnoreCase);
+        // WAN globe rows (WanGlobeKey) are kept out of the anchors: a globe sits far outside the buildings and
+        // must never move the centre or the scale.
+        var globeLocations = allLocations.Where(l => IsWanGlobeKey(l.ApMac)).ToList();
         var deviceLocations = allLocations
-            .Where(l => !apMacs.Contains(l.ApMac.ToLowerInvariant()))
+            .Where(l => !apMacs.Contains(l.ApMac.ToLowerInvariant()) && !IsWanGlobeKey(l.ApMac))
             .ToList();
         // Precise heights come straight off the ApLocations rows; the marker DTO
         // doesn't carry HeightM, so ProjectAnchors looks it up by MAC for APs.
@@ -146,6 +149,18 @@ public class LanFlowMapService
             markers.Where(m => m.Latitude.HasValue && m.Longitude.HasValue)
                    .Select(m => NormalizeMac(m.Mac)));
         snapshot.AnchorsByMac = anchors;
+        if (anchors.Count > 0)
+        {
+            foreach (var g in globeLocations)
+            {
+                var (gx, gy) = ProjectLatLng(g.Latitude, g.Longitude, centerLat, centerLng, lngScale);
+                snapshot.GlobeAnchors[g.ApMac] = new LanPlacement
+                {
+                    X = gx, Y = gy, Z = (g.Floor ?? 1) * FloorHeightMetres,
+                    Source = LanPlacementSource.Anchor, HeightM = g.HeightM,
+                };
+            }
+        }
         var droppedAnchors = PruneAnchorOutliers(anchors, apAnchorMacs);
         if (droppedAnchors.Count > 0)
         {
@@ -1320,6 +1335,15 @@ public class LanFlowMapService
 
     private const double EarthRadiusMetres = 6_371_000.0;
     private const double FloorHeightMetres = 2.9;
+
+    /// <summary>
+    /// The placements-table key of a WAN globe: the WAN's UniFi network key and the ISP's ASN (the one its
+    /// logo shows), as `wan2@7922`, or `wan2@` while the ASN is unknown. A MAC never holds an @.
+    /// </summary>
+    public static string WanGlobeKey(string wanInterface, int? asn) =>
+        $"{wanInterface.Trim().ToLowerInvariant()}@{asn}";
+
+    private static bool IsWanGlobeKey(string? key) => key?.Contains('@') == true;
 
     private static (double x, double y) ProjectLatLng(
         double lat, double lng, double centerLat, double centerLng, double lngScale)
@@ -2584,6 +2608,9 @@ public class LanFlowMapService
                 AccessTechnology = upstream.Access.AccessTechnology,
                 L2NeighborOui = upstream.Access.L2NeighborOui,
                 IsCgnat = upstream.Access.IsCgnat,
+                // The ISP's own spot first, then one saved before its ASN was known.
+                Placement = snapshot.GlobeAnchors.GetValueOrDefault(WanGlobeKey(wan.WanInterface, ispAsn))
+                    ?? snapshot.GlobeAnchors.GetValueOrDefault(WanGlobeKey(wan.WanInterface, null)),
                 // TODO: secondary WAN discovery - currently only the primary WAN
                 // runs upstream tracing, so secondary WANs always have 0 hops.
                 // Suppress the "discovery pending" state for them until multi-WAN
