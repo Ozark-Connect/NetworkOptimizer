@@ -6324,8 +6324,8 @@ class ParticleStream {
                 uniform float zoom;
                 void main() {
                     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                    // 1.8x: the halo and glow sit round the core, which keeps its earlier size.
-                    gl_PointSize = 1.8 * size * zoom * (scale / max(-mv.z, 1.0));
+                    // 1.5x: the halo and glow sit round the core, which keeps its earlier size (1.8x drew the glow too wide, TJ).
+                    gl_PointSize = 1.5 * size * zoom * (scale / max(-mv.z, 1.0));
                     gl_Position = projectionMatrix * mv;
                 }
             `,
@@ -6336,9 +6336,9 @@ class ParticleStream {
                     // gives contrast on a pale wall or floor, the glow keeps the sense of traffic. A hard rim lost both.
                     float r = length(gl_PointCoord - 0.5) * 2.0;
                     if (r > 1.0) discard;
-                    float aCore = 1.0 - smoothstep(0.2, 0.34, r);
-                    float aHalo = 0.5 * (1.0 - smoothstep(0.3, 0.62, r));
-                    float aGlow = 0.38 * (1.0 - smoothstep(0.4, 1.0, r));
+                    float aCore = 1.0 - smoothstep(0.24, 0.41, r);
+                    float aHalo = 0.5 * (1.0 - smoothstep(0.36, 0.74, r));
+                    float aGlow = 0.38 * (1.0 - smoothstep(0.48, 1.0, r));
                     // Layered core over halo over glow.
                     float aHG = aHalo + aGlow * (1.0 - aHalo);
                     vec3 cHG = (vec3(0.03, 0.04, 0.06) * aHalo + color * aGlow * (1.0 - aHalo)) / max(aHG, 1e-4);
