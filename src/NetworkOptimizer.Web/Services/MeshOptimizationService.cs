@@ -370,9 +370,6 @@ public class MeshOptimizationService : IMeshOptimizationService
         return ok ? ParseOfferedLinks(output, down, parentMld) : [];
     }
 
-    /// <summary>Oldest scan-cache entry that still counts as the parent beaconing: the poll window plus slack.</summary>
-    private const int MaxOfferedAgeSeconds = 120;
-
     /// <summary>Maps each down interface whose scan cache holds a fresh BSS of the parent's AP MLD to that BSS's band.</summary>
     internal static Dictionary<string, RadioBand> ParseOfferedLinks(string? output, IReadOnlyList<string> down, string parentMld)
     {
@@ -387,7 +384,7 @@ public class MeshOptimizationService : IMeshOptimizationService
                 // The cache keeps a BSS for minutes after it stops beaconing; the scan just run makes a live one fresh.
                 var band = RadioBandExtensions.FromFrequencyMhz(MatchInt(bss, @"(?im)^freq=(\d+)") ?? 0);
                 if (SameMld(MatchValue(bss, @"(?im)^ap_mld_addr=([0-9a-f:]{17})"), parentMld)
-                    && band != RadioBand.Unknown && MatchInt(bss, @"(?im)^age=(\d+)") is <= MaxOfferedAgeSeconds)
+                    && band != RadioBand.Unknown && MatchInt(bss, @"(?im)^age=(\d+)") is <= MaxBssAgeSeconds)
                 {
                     offered[iface] = band;
                     break;
@@ -516,8 +513,11 @@ public class MeshOptimizationService : IMeshOptimizationService
         return links;
     }
 
-    /// <summary>Oldest scan-cache entry still reported as a link's signal.</summary>
-    private const int MaxBssAgeSeconds = 60;
+    /// <summary>
+    /// Oldest scan-cache entry read as this run's scan. It must outlast the MLO poll window
+    /// (60 s plus the reads): at 60 a link scanned first aged out before the toast was built.
+    /// </summary>
+    private const int MaxBssAgeSeconds = 120;
 
     /// <summary>
     /// The AP's own STA backhaul interface, read off the device. A wired AP has none, which is how
