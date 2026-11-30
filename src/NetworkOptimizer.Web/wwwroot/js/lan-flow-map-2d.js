@@ -575,6 +575,14 @@ class LanFlowMap2D {
             this._filter.text=(e.target.value||'').toLowerCase().trim();
             this._relayout();
         });
+        // Esc in the box clears the filter (an empty box lets go of focus), never reaching the map's Esc,
+        // which would leave fullscreen.
+        const search=filterBody.querySelector('.lan-flow-map-search');
+        search.addEventListener('keydown',(e)=>{
+            if(e.key!=='Escape')return;
+            e.preventDefault();e.stopPropagation();
+            if(search.value){search.value='';search.dispatchEvent(new Event('input'));}else search.blur();
+        });
         const bandChips=[...filterBody.querySelectorAll('.lan-flow-map-chip')];
         bandChips.forEach(chip=>{
             chip.addEventListener('click',()=>{
