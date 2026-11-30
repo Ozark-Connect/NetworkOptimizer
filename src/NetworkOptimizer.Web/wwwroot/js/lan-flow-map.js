@@ -3124,10 +3124,13 @@ export class LanFlowMap {
             // A real bundle (TJ): every member runs the shared trunk as its own cable, packed beside the others
             // (its place in _bundleOffsets), then branches off at the split. Side by side they never overlap, so the
             // see-through tubes do not stack up opaque as they did when every member drew the same trunk.
-            const off = this._bundleOffsets?.get(c.id);
+            // A hidden hub's members are one physical cable to the split (TJ): one pipe, drawn by one member, the
+            // rest drawing only their branch.
+            const off = c.sharedCable ? null : this._bundleOffsets?.get(c.id);
             const trunk = offsetPolyline(this._cableRouter.routeOne(this._trunkFor(c, split)), off?.a ?? 0, off?.b ?? 0);
             const points = Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
-            return { points, drawFrom: 0, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
+            const drawFrom = c.sharedCable && this._bundlePrimary?.get(c.bundle) !== c.id ? trunk.length - 1 : 0;
+            return { points, drawFrom, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
         }
         const points = this._cableRouter.routeOne(c);
         return { points: c.reversed ? points.reverse() : points, inside };
@@ -3177,7 +3180,9 @@ export class LanFlowMap {
             const toKey = this._linkDrawnToId(link);
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
             const fromNet = !!this._netIds?.has(link.fromNodeId), toNet = !!this._netIds?.has(toKey);
-            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, fromNet, toNet, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle, reversed: false };
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, fromNet, toNet, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle,
+                // A hidden hub's members share one physical cable (one switch port) up to where they split.
+                sharedCable: !this._cableBundle?.has(link.id) && !!link.bundle, reversed: false };
         }
         const roof = this._isRoofWan(link);
         if (!roof && !this._isWiredWan(link)) return null;
