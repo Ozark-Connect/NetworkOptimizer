@@ -79,6 +79,9 @@ function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClou
 // A cable's resting opacity: solid enough to read as a cable, not faded.
 const CABLE_REST_OPACITY = 0.7;
 
+// A switch, gateway or AP this close to a wall (metres) locks parallel to it instead of facing the camera.
+const NET_WALL_LOCK_M = 1.0;
+
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
 const ROAM_FADE_MS = 350;
 
@@ -1328,8 +1331,12 @@ export class LanFlowMap {
             holder.quaternion.copy(poseQuaternion(node.mountType, node.orientationDeg,
                 { round: !!spec.shape.round, stand: isStandMountModel(node.model) }));
         }
-        // A big flat panel (a TV) hangs on or stands against a wall: turn it parallel to the nearest one.
-        const wallYaw = !posed && node.wallFlat ? this._wallFacingYaw(group.position) : null;
+        // A big flat panel (a TV) hangs on or stands against a wall: turn it parallel to the nearest one. A
+        // network device close to a wall (a rack, a desk switch, a wall AP) locks to it too (TJ), its back to
+        // the wall; out in a room it keeps turning to face the camera.
+        const net = node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway || node.kind === NODE_KIND.AccessPoint;
+        const wallReach = node.wallFlat ? undefined : net ? NET_WALL_LOCK_M * this._anchorScale : null;
+        const wallYaw = !posed && wallReach !== null ? this._wallFacingYaw(group.position, wallReach) : null;
         if (wallYaw != null) holder.rotation.y = wallYaw;
         holder.add(core);
         group.add(holder);
@@ -1344,7 +1351,8 @@ export class LanFlowMap {
         // upright and the zoom pass turns its face to the camera.
         group.userData.faceCamera = posed || wallYaw != null ? null : holder;
         // Where the wall was looked up from. The zoom pass looks again when the node moves.
-        group.userData.wallFlatAt = !posed && node.wallFlat ? group.position.clone() : null;
+        group.userData.wallFlatAt = !posed && wallReach !== null ? group.position.clone() : null;
+        group.userData.wallReach = wallReach;
 
         // A network device is at most ICON_BODY_REAL_FACTOR times its real size at closest zoom.
         // Zoomed out it keeps the larger size, so it still reads at property scale.
@@ -1375,9 +1383,9 @@ export class LanFlowMap {
 
     // The yaw that turns an upright body's face away from the nearest wall on its floor, so the
     // body sits parallel to that wall. Null when no wall is within reach.
-    _wallFacingYaw(pos) {
+    _wallFacingYaw(pos, reach = 6 * this._anchorScale) {
         if (!this._anchored || !this._buildings?.length) return null;
-        const scale = this._anchorScale, wallH = 2.9 * scale * 0.8, reach = 6 * scale;
+        const scale = this._anchorScale, wallH = 2.9 * scale * 0.8;
         let best = null;
         for (const building of this._buildings) {
             for (const floor of building.floors || []) {
@@ -2709,7 +2717,7 @@ export class LanFlowMap {
             const wallAt = group.userData.wallFlatAt;
             if (wallAt && !wallAt.equals(group.position)) {
                 wallAt.copy(group.position);
-                const holder = group.userData.bodyHolder, yaw = this._wallFacingYaw(group.position);
+                const holder = group.userData.bodyHolder, yaw = this._wallFacingYaw(group.position, group.userData.wallReach);
                 if (yaw != null) holder.rotation.y = yaw;
                 group.userData.faceCamera = yaw != null ? null : holder;
             }
