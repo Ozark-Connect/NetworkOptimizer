@@ -2448,6 +2448,148 @@ window.fpEditor = {
         this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
     },
 
+    // ── Stairs ───────────────────────────────────────────────────────
+
+    // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
+    // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
+    _stairsModule: function () {
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=1');
+        return this._openingsMod;
+    },
+
+    // Local meters about o: x east, z north (the layout's plan frame), and back.
+    _stairFrame: function (o) {
+        var ky = 110540, kx = 111320 * Math.cos(o.lat * Math.PI / 180);
+        return {
+            to: function (p) { return { x: (p.lng - o.lng) * kx, z: (p.lat - o.lat) * ky }; },
+            from: function (q) { return L.latLng(o.lat + q.z / ky, o.lng + q.x / kx); }
+        };
+    },
+
+    // Draws this floor's stairs (editable when the floor is) and the ghosts of the stairs arriving from the floors
+    // above and below (faint, not clickable).
+    updateStairs: async function (stairsJson, ghostJson, editable) {
+        var m = this._map;
+        if (!m) return;
+        var self = this;
+        try { this._stairs = JSON.parse(stairsJson || '[]'); } catch (e) { this._stairs = []; }
+        try { this._ghostStairs = JSON.parse(ghostJson || '[]'); } catch (e) { this._ghostStairs = []; }
+        this._stairsEditable = editable === true;
+        var token = (this._stairsToken = (this._stairsToken || 0) + 1);
+        if (!this._stairLayer) this._stairLayer = L.layerGroup().addTo(m);
+        if (this._stairs.length === 0 && this._ghostStairs.length === 0) { this._stairLayer.clearLayers(); return; }
+        var mod;
+        try { mod = await this._stairsModule(); } catch (e) { return; }
+        if (token !== this._stairsToken) return;   // a newer update came in while the module loaded
+        this._stairLayer.clearLayers();
+        this._ghostStairs.forEach(function (s) { self._drawStair(mod, s, -1); });
+        this._stairs.forEach(function (s, i) { self._drawStair(mod, s, i); });
+    },
+
+    // One stair: its flights and landings (switchback return flight included), a tread line every 0.28 m, an arrow
+    // up the stair, and a dot at the end that is on this floor. idx < 0 draws a ghost.
+    _drawStair: function (mod, s, idx) {
+        var self = this, ghost = idx < 0, op = ghost ? 0.35 : 1;
+        if (!s.points || s.points.length < 2) return;
+        var pts = s.points.slice();
+        if (s.floorEnd === 1) pts.reverse();
+        var fr = this._stairFrame(pts[0]);
+        var lay = mod.layoutStairs(pts.map(fr.to), s.widthM || 0.91, s.to === 'down' ? -2.9 : 2.9, s.shape || 'straight', s.turn || 'right');
+        var w = lay.widthM;
+        var style = { color: '#a0a0a8', weight: 2, opacity: op, fillColor: '#a0a0a8', fillOpacity: 0.12 * op, interactive: !ghost && this._stairsEditable };
+        var shapes = [];
+        var rect = function (a, b) {
+            var dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, rx = dz / l * w / 2, rz = -dx / l * w / 2;
+            return [{ x: a.x + rx, z: a.z + rz }, { x: b.x + rx, z: b.z + rz }, { x: b.x - rx, z: b.z - rz }, { x: a.x - rx, z: a.z - rz }];
+        };
+        lay.flights.forEach(function (f) {
+            shapes.push(L.polygon(rect(f.a, f.b).map(fr.from), style).addTo(self._stairLayer));
+            var dx = f.b.x - f.a.x, dz = f.b.z - f.a.z, l = Math.hypot(dx, dz) || 1, rx = dz / l * w / 2, rz = -dx / l * w / 2;
+            for (var t = 0.28; t < l - 0.05; t += 0.28) {
+                var c = { x: f.a.x + dx / l * t, z: f.a.z + dz / l * t };
+                L.polyline([fr.from({ x: c.x + rx, z: c.z + rz }), fr.from({ x: c.x - rx, z: c.z - rz })],
+                    { color: '#a0a0a8', weight: 1, opacity: 0.8 * op, interactive: false }).addTo(self._stairLayer);
+            }
+        });
+        lay.landings.forEach(function (l) { shapes.push(L.polygon(l.poly.map(fr.from), style).addTo(self._stairLayer)); });
+        // The arrow runs up the stair: from the floor end on an up stair, toward it on a down stair.
+        var path = [];
+        lay.flights.forEach(function (f) { path.push(f.a, f.b); });
+        if (s.to === 'down') path.reverse();
+        var ll = path.map(fr.from);
+        L.polyline(ll, { color: '#ededef', weight: 2, opacity: 0.9 * op, interactive: false }).addTo(this._stairLayer);
+        var tip = path[path.length - 1], prev = path[path.length - 2];
+        var ux = tip.x - prev.x, uz = tip.z - prev.z, ul = Math.hypot(ux, uz) || 1, h = Math.min(0.35, ul / 2);
+        ux /= ul; uz /= ul;
+        L.polyline([fr.from({ x: tip.x - ux * h + uz * h * 0.6, z: tip.z - uz * h - ux * h * 0.6 }), fr.from(tip),
+            fr.from({ x: tip.x - ux * h - uz * h * 0.6, z: tip.z - uz * h + ux * h * 0.6 })],
+            { color: '#ededef', weight: 2, opacity: 0.9 * op, interactive: false }).addTo(this._stairLayer);
+        L.circleMarker(fr.from(lay.flights[0].a), { radius: 4, color: '#ededef', fillColor: '#ededef', fillOpacity: op, opacity: op, weight: 1, interactive: false }).addTo(this._stairLayer);
+        if (!ghost && this._stairsEditable) {
+            shapes.forEach(function (p) {
+                p.on('click', function (e) {
+                    if (self._isDrawing) return;
+                    L.DomEvent.stopPropagation(e);
+                    self._openStairPopup(idx, e.latlng);
+                });
+            });
+        }
+    },
+
+    // The stair popup: width (in feet, like the wall labels), which end is on this floor, up or down, and for a
+    // two-point stair the shape and the switchback's turn. Each change saves at once.
+    _openStairPopup: function (idx, latlng) {
+        var s = this._stairs[idx];
+        if (!s) return;
+        this._stairPopupAt = latlng;
+        var st = this._popupInputStyle, ft = Math.round((s.widthM || 0.91) * 3.28084 * 10) / 10;
+        var btnStyle = 'padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin:2px';
+        var two = s.points.length === 2;
+        var html = '<div style="text-align:center;min-width:190px;padding-top:14px;font-size:12px;color:#cbd5e1">' +
+            '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px">Width ' +
+            '<input type="number" min="2" max="9.8" step="0.5" value="' + ft + '" style="width:60px;' + st + '" ' +
+            'onchange="fpEditor.changeStair(' + idx + ',\'widthFt\',this.value)"> ft</div>' +
+            '<select style="width:100%;margin-bottom:6px;' + st + '" onchange="fpEditor.changeStair(' + idx + ',\'to\',this.value)">' +
+            '<option value="up"' + (s.to !== 'down' ? ' selected' : '') + '>Goes up</option>' +
+            '<option value="down"' + (s.to === 'down' ? ' selected' : '') + '>Goes down</option></select>' +
+            (two ? '<select style="width:100%;margin-bottom:6px;' + st + '" onchange="fpEditor.changeStair(' + idx + ',\'shape\',this.value)">' +
+                '<option value="straight"' + (s.shape !== 'switchback' ? ' selected' : '') + '>Straight</option>' +
+                '<option value="switchback"' + (s.shape === 'switchback' ? ' selected' : '') + '>Switchback</option></select>' : '') +
+            '<button onclick="fpEditor.changeStair(' + idx + ',\'floorEnd\')" style="' + btnStyle + '">Swap Ends</button>' +
+            (two && s.shape === 'switchback' ? '<button onclick="fpEditor.changeStair(' + idx + ',\'turn\')" style="' + btnStyle + '">Swap Turn</button>' : '') +
+            '<br/><button onclick="fpEditor.deleteStair(' + idx + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-top:4px">Delete</button></div>';
+        L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html).openOn(this._map);
+    },
+
+    changeStair: function (idx, field, value) {
+        var s = this._stairs && this._stairs[idx];
+        if (!s) return;
+        if (field === 'widthFt') {
+            var ft = parseFloat(value);
+            if (!isFinite(ft)) return;
+            s.widthM = Math.round(Math.max(0.6, Math.min(3.0, ft / 3.28084)) * 1000) / 1000;
+        }
+        else if (field === 'to') s.to = value === 'down' ? 'down' : 'up';
+        else if (field === 'shape') s.shape = value === 'switchback' && s.points.length === 2 ? 'switchback' : 'straight';
+        else if (field === 'floorEnd') s.floorEnd = s.floorEnd === 1 ? 0 : 1;
+        else if (field === 'turn') s.turn = s.turn === 'left' ? 'right' : 'left';
+        this._saveStairs();
+        // Reopen with the new values: the footprint redraws under it, so the return flight is seen landing.
+        if (this._stairPopupAt) this._openStairPopup(idx, this._stairPopupAt);
+    },
+
+    deleteStair: function (idx) {
+        if (!this._stairs || idx < 0 || idx >= this._stairs.length) return;
+        this._stairs.splice(idx, 1);
+        this._map.closePopup();
+        this._saveStairs();
+    },
+
+    _saveStairs: function () {
+        this.updateStairs(JSON.stringify(this._stairs || []), JSON.stringify(this._ghostStairs || []), this._stairsEditable);
+        if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('SaveStairsFromJs', JSON.stringify(this._stairs || []));
+    },
+
     // ── Multi-segment selection (Shift+drag marquee, Shift+click) ────
 
     // Shift+drag (or a drag with the Select tool) selects every wall segment the box touches. Runs in
@@ -2588,6 +2730,8 @@ window.fpEditor = {
         // A wall corner with a pen nib on its open end
         draw: '<path d="M3 21V9h8"/><circle cx="3" cy="9" r="0.6" fill="currentColor"/><path d="M14.5 6.5 18 3l3 3-3.5 3.5"/><path d="M14.5 6.5 9 12l-1 4 4-1 5.5-5.5"/>',
         undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+        // Ascending steps
+        stairs: '<path d="M3 20h5v-5h5v-5h5V5h3"/>',
         // AppIcon.razor's "check"
         done: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
         // AppIcon.razor's "access-point" puck (same paths and 1.6 stroke), so the toolbox AP matches
@@ -2621,7 +2765,7 @@ window.fpEditor = {
                 };
                 div.innerHTML =
                     '<div class="fp-tool-group" data-group="walls">' + btn('pan', 'pan') + btn('select', 'select') + '</div>' +
-                    '<div class="fp-tool-group" data-group="draw">' + btn('draw', 'draw') + btn('undo', 'undo') + '</div>' +
+                    '<div class="fp-tool-group" data-group="draw">' + btn('draw', 'draw') + btn('stairs', 'stairs') + btn('undo', 'undo') + '</div>' +
                     '<div class="fp-tool-group" data-group="aps">' + btn('aps', 'aps') + btn('plan-aps', 'plan') + '</div>' +
                     '<div class="fp-tool-group" data-group="done">' + btn('done', 'done') + '</div>';
                 L.DomEvent.disableClickPropagation(div);
@@ -2659,7 +2803,11 @@ window.fpEditor = {
     // when no shape is in progress.
     _undoLastPoint: function () {
         var cw = this._currentWall;
-        if (!cw || cw.points.length === 0) { this.deleteLastWall(); return; }
+        if (!cw || cw.points.length === 0) {
+            // Undo Wall never touches stairs, and Undo Point with no stair in progress does nothing.
+            if (this._drawKind !== 'stairs') this.deleteLastWall();
+            return;
+        }
         cw.points.pop();
         if (cw.materials && cw.materials.length > cw.points.length - 1) cw.materials.pop();
         var dropLast = function (group) {
@@ -2713,11 +2861,13 @@ window.fpEditor = {
         if (!m) return;
         var st = this._toolboxState;
         var self = this;
-        var drawing = st.mode === 'walls';
+        var stairsMode = st.mode === 'stairs';
+        var drawing = st.mode === 'walls' || stairsMode;
         var labels = {
             pan: drawing ? 'Pan: drag to move the map while drawing' : 'Pan',
             select: 'Select walls: drag a box (Shift adds), then click or right-click one to change material',
-            draw: drawing ? 'Done Drawing' : 'Draw Layout',
+            draw: st.mode === 'walls' ? 'Done Drawing' : 'Draw Layout',
+            stairs: stairsMode ? 'Done Drawing Stairs' : 'Draw Stairs',
             undo: drawing ? 'Undo Point' : 'Undo Wall',
             aps: st.mode === 'aps' ? 'Done' : st.apLabel,
             'plan-aps': st.mode === 'plan-aps' ? 'Done' : st.planLabel,
@@ -2727,11 +2877,11 @@ window.fpEditor = {
         var active = {
             pan: drawing ? !!this._drawPan : (this._wallTool === 'pan' && st.mode !== 'aps' && st.mode !== 'plan-aps'),
             select: this._wallTool === 'select' && this._selectUsable,
-            draw: drawing, undo: false, aps: st.mode === 'aps', 'plan-aps': st.mode === 'plan-aps'
+            draw: st.mode === 'walls', stairs: stairsMode, undo: false, aps: st.mode === 'aps', 'plan-aps': st.mode === 'plan-aps'
         };
         var disabled = {
             pan: false, select: !this._selectUsable,
-            draw: !st.floor, undo: !st.floor, aps: false, 'plan-aps': false
+            draw: !st.floor, stairs: !st.floor, undo: !st.floor, aps: false, 'plan-aps': false
         };
         var el = this._wallToolbox && this._wallToolbox.getContainer();
         if (el) {
@@ -3378,16 +3528,20 @@ window.fpEditor = {
             var dLat = e.latlng.lat - cLat;
             var dLng = e.latlng.lng - cLng;
 
-            // Apply delta to ALL walls on this floor
+            // Apply delta to ALL walls and stairs on this floor
             for (var w = 0; w < self._allWalls.length; w++) {
                 for (var k = 0; k < self._allWalls[w].points.length; k++) {
                     self._allWalls[w].points[k].lat += dLat;
                     self._allWalls[w].points[k].lng += dLng;
                 }
             }
+            (self._stairs || []).forEach(function (s) {
+                (s.points || []).forEach(function (p) { p.lat += dLat; p.lng += dLng; });
+            });
 
-            // Save this floor's walls, then tell Blazor to move the entire building
+            // Save this floor's walls and stairs, then tell Blazor to move the entire building
             self._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(self._allWalls));
+            if ((self._stairs || []).length) self._dotNetRef.invokeMethodAsync('SaveStairsFromJs', JSON.stringify(self._stairs));
             self._dotNetRef.invokeMethodAsync('OnBuildingMoveFromJs', dLat, dLng);
         };
         self._activeMoveHandlers = { moveHandler: moveHandler, finishHandler: finishMove };
@@ -3537,6 +3691,8 @@ window.fpEditor = {
 
         checkWalls(this._allWalls);
         checkWalls(this._bgWalls, bgMaxMeters); // real-world distance cap for other buildings
+        // Drawing a stair: the floor below's stair (a ghost) snaps, so a stairwell repeats on every floor in two clicks.
+        if (this._drawKind === 'stairs') checkWalls(this._ghostStairs || []);
         return bestVertexPt || bestSegPt;
     },
 
@@ -3634,11 +3790,13 @@ window.fpEditor = {
         return !!(this._currentWall && this._currentWall.points && this._currentWall.points.length > 0);
     },
 
-    enterDrawMode: function (wallsJson) {
+    // kind: 'walls' (Draw Layout) or 'stairs': both draw with the same points, snapping, preview, and Undo Point.
+    enterDrawMode: function (wallsJson, kind) {
         var m = this._map;
         if (!m) return;
         var self = this;
 
+        this._drawKind = kind === 'stairs' ? 'stairs' : 'walls';
         this._isDrawing = true;
         if (!this._beforeUnload) {
             this._beforeUnload = function (e) {
@@ -4004,8 +4162,9 @@ window.fpEditor = {
             this._beforeUnload = null;
         }
 
-        // Commit any in-progress wall (reuses same logic as Finish Shape)
+        // Commit any in-progress wall or stair (reuses same logic as Finish Shape)
         this.commitCurrentWall();
+        this._drawKind = 'walls';
 
         // Tear down draw mode
         this._stopEdgePan();
@@ -4076,6 +4235,22 @@ window.fpEditor = {
     commitCurrentWall: function () {
         var m = this._map;
         if (!m) return;
+
+        // A stair is never a wall: no materials cleanup, no auto-split of a wall it runs along, no join, and it
+        // saves through SaveStairsFromJs.
+        if (this._drawKind === 'stairs') {
+            var sw = this._currentWall;
+            if (sw && sw.points.length >= 2) {
+                this._stairs = this._stairs || [];
+                this._stairs.push({
+                    points: sw.points.map(function (p) { return { lat: p.lat, lng: p.lng }; }),
+                    widthM: 0.91, floorEnd: 0, to: 'up', shape: 'straight', turn: 'right'
+                });
+            }
+            this._dotNetRef.invokeMethodAsync('SaveStairsFromJs', JSON.stringify(this._stairs || []));
+            this._clearShapeInProgress();
+            return;
+        }
 
         if (this._currentWall && this._currentWall.points.length >= 2) {
             // Clean up per-segment materials: if all same, simplify
@@ -4172,8 +4347,13 @@ window.fpEditor = {
 
         // Always notify C# to save walls and reset _isDrawingShape
         this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls || []));
+        this._clearShapeInProgress();
+    },
 
-        // Clean up current wall visual state (but stay in draw mode)
+    // Clean up the shape-in-progress visual state (but stay in draw mode).
+    _clearShapeInProgress: function () {
+        var m = this._map;
+        if (!m) return;
         this._currentWall = null;
         this._refAngle = null;
         if (this._currentWallSegLines) { this._currentWallSegLines.remove(); this._currentWallSegLines = null; }
