@@ -17,7 +17,11 @@ public class MeshOptimizationService : IMeshOptimizationService
     private readonly Ssh.DeviceSshRouterRegistry _sshRouters;
     private readonly SiteContextService _siteContext;
     private readonly Licensing.LicenseStateService _licenseState;
+    private readonly MonitoringInfluxRegistry _influx;
     private readonly ILogger<MeshOptimizationService> _logger;
+
+    /// <summary>The <c>events</c> type written for each run, so LAN Health can explain the link events a re-pair causes.</summary>
+    public const string RepairEventType = "mesh_repair";
 
     /// <summary>
     /// After the scan, the AP evaluates results and roams on its own - which can take well over
@@ -46,8 +50,10 @@ public class MeshOptimizationService : IMeshOptimizationService
         Ssh.DeviceSshRouterRegistry sshRouters,
         SiteContextService siteContext,
         Licensing.LicenseStateService licenseState,
+        MonitoringInfluxRegistry influx,
         ILogger<MeshOptimizationService> logger)
     {
+        _influx = influx;
         _ssh = ssh;
         _sshRouters = sshRouters;
         _siteContext = siteContext;
@@ -140,6 +146,8 @@ public class MeshOptimizationService : IMeshOptimizationService
         var beforeMloLinks = await ReadMloLinksAsync(target, before, cancellationToken);
         if (beforeMloLinks.Count > 0)
             before = before with { Rssi = beforeMloLinks.Max(l => l.Rssi) };
+
+        RecordRun(apMac, apName, iface);
 
         // The firmware's own periodic scan runs on one link only, so it scores a stronger MLO
         // parent as a single-link candidate and never re-adds a link that is down. Never scan one
@@ -261,6 +269,15 @@ public class MeshOptimizationService : IMeshOptimizationService
             stillDown.Count > 0 ? $" down {string.Join(", ", stillDown.Select(b => b.ToDisplayString()))}" : "");
 
         return result;
+    }
+
+    /// <summary>Marks the run in the site's events, before the scan: what follows on the AP's uplink is this run's doing.</summary>
+    private void RecordRun(string? apMac, string? apName, string iface)
+    {
+        if (string.IsNullOrWhiteSpace(apMac)) return;
+        var influx = _influx.GetFor(_siteContext.Slug);
+        if (!influx.IsConfigured) return;
+        _ = influx.WriteEventAsync(apMac.Trim().ToLowerInvariant(), RepairEventType, "info", apName, iface, null, null, DateTime.UtcNow);
     }
 
     /// <summary>

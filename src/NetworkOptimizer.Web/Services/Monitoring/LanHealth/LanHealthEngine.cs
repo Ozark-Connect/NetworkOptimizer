@@ -17,7 +17,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 28;
+    public const int Version = 29;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -357,6 +357,17 @@ public sealed class LanHealthEngine
             .ToList();
     }
 
+    /// <summary>How long one Re-pair Uplink run can keep an AP's uplink unsettled. The aligner adds its own two minutes.</summary>
+    internal static readonly TimeSpan RepairUplinkRun = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// A Re-pair Uplink press explains what starts on that AP's links while the run lasts. Never
+    /// the AP's own uplink-returned event: it follows every drop, so a failing backhaul explained itself.
+    /// </summary>
+    internal static IEnumerable<ExplainWindow> RepairWindows(IEnumerable<MonitoringInfluxClient.LanEventPoint> events) =>
+        events.Where(e => e.EventType == MeshOptimizationService.RepairEventType)
+            .Select(e => new ExplainWindow(e.Time, e.Time + RepairUplinkRun, LanLinkBuilder.Mac(e.DeviceMac), ExplainReason.RepairUplink));
+
     /// <summary>
     /// What explains a relink in the hour: a reboot, a device state window padded by a poll on each
     /// side, a Change Control change to the device or its port profile, and a Firmware Rollout wave
@@ -367,9 +378,7 @@ public sealed class LanHealthEngine
     {
         var windows = RebootWindows(reboots, from.AddMinutes(-10)).ToList();
         windows.AddRange(StateWindows(events, to));
-        // The AP's own provision re-up explains the relink beside it.
-        foreach (var e in events.Where(e => e.EventType == ApAgentLinkEventSink.EventTypes.UplinkReconfigure))
-            windows.Add(new ExplainWindow(e.Time.AddSeconds(-30), e.Time.AddSeconds(30), LanLinkBuilder.Mac(e.DeviceMac), ExplainReason.ManualLinkReset, "provision"));
+        windows.AddRange(RepairWindows(events));
 
         try
         {

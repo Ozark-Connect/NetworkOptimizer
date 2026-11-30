@@ -1228,6 +1228,7 @@ else
         ExplainReason.DeviceAsleep => "asleep",
         ExplainReason.NetworkAppUpgrade => "UniFi Network upgrade",
         ExplainReason.BackhaulChannelChange => "channel change",
+        ExplainReason.RepairUplink => "Re-pair Uplink",
         _ => "provisioning",
     };
 
@@ -1241,6 +1242,7 @@ else
         ExplainReason.DeviceAsleep => "Device asleep",
         ExplainReason.NetworkAppUpgrade => "UniFi Network upgrading",
         ExplainReason.BackhaulChannelChange => LanHealthDetectors.ChannelMoveText(detail),
+        ExplainReason.RepairUplink => "Re-pair Uplink",
         _ => "Device provisioning",
     };
 

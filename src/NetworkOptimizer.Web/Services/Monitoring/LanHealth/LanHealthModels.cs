@@ -97,6 +97,7 @@ public sealed record LinkEvent(
 public enum ExplainReason
 {
     PortProfileChanged,
+    /// <summary>No longer produced. Kept for its stored value: hours rolled before version 29 can carry it.</summary>
     ManualLinkReset,
     DeviceUpgrading,
     DeviceRebooted,
@@ -110,6 +111,8 @@ public enum ExplainReason
     ConsoleCutOff,
     /// <summary>The mesh parent moved a radio's channel (DFS or auto channel): its mesh children rejoin. Detail "116>36".</summary>
     BackhaulChannelChange,
+    /// <summary>A Re-pair Uplink run on the AP: its scan makes the AP re-associate, and a roam can drop it for minutes.</summary>
+    RepairUplink,
 }
 
 /// <summary>A rollout step a link's trouble started after: the upgraded device, its versions, and when it came back.</summary>

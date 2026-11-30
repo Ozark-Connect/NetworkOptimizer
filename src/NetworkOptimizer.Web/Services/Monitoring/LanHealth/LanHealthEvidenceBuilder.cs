@@ -79,7 +79,7 @@ public static class LanHealthEvidenceBuilder
         ApAgentLinkEventSink.EventTypes.UplinkReconfigure, ApAgentLinkEventSink.EventTypes.UplinkLost,
         ApAgentLinkEventSink.EventTypes.InformFailed,
         SwitchPortLinkSink.LinkDownEvent, SwitchPortLinkSink.LinkUpEvent, LanPortSnapshotRecorder.StateEventType,
-        LanHealthPortInsights.EventType,
+        LanHealthPortInsights.EventType, MeshOptimizationService.RepairEventType,
     ];
 
     /// <summary>Everything one hour brings, already fetched.</summary>
