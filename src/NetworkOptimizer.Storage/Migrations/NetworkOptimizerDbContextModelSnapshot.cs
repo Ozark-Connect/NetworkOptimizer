@@ -2394,6 +2394,9 @@ namespace NetworkOptimizer.Storage.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("StairsJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<double>("SwLatitude")
                         .HasColumnType("REAL");
 

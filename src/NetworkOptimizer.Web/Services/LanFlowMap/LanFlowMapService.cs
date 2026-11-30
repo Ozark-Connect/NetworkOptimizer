@@ -1533,19 +1533,10 @@ public class LanFlowMapService
 
                 foreach (var floor in building.Floors)
                 {
-                    if (string.IsNullOrWhiteSpace(floor.WallsJson) || floor.WallsJson == "[]")
-                        continue;
-
-                    List<PropagationWall>? walls;
-                    try
-                    {
-                        walls = JsonSerializer.Deserialize<List<PropagationWall>>(floor.WallsJson, jsonOptions);
-                    }
-                    catch
-                    {
-                        continue;
-                    }
-                    if (walls == null || walls.Count == 0) continue;
+                    // A floor with stairs and no walls still draws (its stairs, and the opening they cut above).
+                    var walls = Parse<PropagationWall>(floor.WallsJson, jsonOptions);
+                    var stairs = Parse<PropagationStair>(floor.StairsJson, jsonOptions);
+                    if (walls.Count == 0 && stairs.Count == 0) continue;
 
                     var (swX, swY) = ProjectLatLng(floor.SwLatitude, floor.SwLongitude, centerLat, centerLng, lngScale);
                     var (neX, neY) = ProjectLatLng(floor.NeLatitude, floor.NeLongitude, centerLat, centerLng, lngScale);
@@ -1567,6 +1558,11 @@ public class LanFlowMapService
                         lanFloor.Walls.Add(ToLanWall(wall, floor.HeightM,
                             (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
                     }
+                    foreach (var stair in stairs)
+                    {
+                        if (stair.Points.Count < 2) continue;
+                        lanFloor.Stairs.Add(ToLanStair(stair, (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
+                    }
 
                     lanBuilding.Floors.Add(lanFloor);
                 }
@@ -1583,6 +1579,33 @@ public class LanFlowMapService
     }
 
     private static readonly Regex HexColor = new("^#[0-9a-f]{6}$", RegexOptions.Compiled);
+
+    // A floor's stored JSON array, or empty when it is missing or does not parse.
+    private static List<T> Parse<T>(string? json, JsonSerializerOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json == "[]") return new();
+        try { return JsonSerializer.Deserialize<List<T>>(json, options) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
+    /// <summary>One stored stair as the 3D map draws it: points projected, width clamped, enums normalized.</summary>
+    internal static LanStair ToLanStair(PropagationStair stair, Func<double, double, (double X, double Y)> project)
+    {
+        var lan = new LanStair
+        {
+            WidthM = Math.Clamp(stair.WidthM > 0 ? stair.WidthM : 0.91, 0.6, 3.0),
+            FloorEnd = stair.FloorEnd == 1 ? 1 : 0,
+            To = string.Equals(stair.To, "down", StringComparison.OrdinalIgnoreCase) ? "down" : "up",
+            Shape = string.Equals(stair.Shape, "switchback", StringComparison.OrdinalIgnoreCase) && stair.Points.Count == 2 ? "switchback" : "straight",
+            Turn = string.Equals(stair.Turn, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right",
+        };
+        foreach (var pt in stair.Points)
+        {
+            var (x, y) = project(pt.Lat, pt.Lng);
+            lan.Points.Add(new LanWallPoint { X = x, Y = y });
+        }
+        return lan;
+    }
 
     /// <summary>
     /// One stored wall as the 3D map draws it: points projected by <paramref name="project"/>, and per segment its

@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail } from './lan-flow-openings.js?v=1';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs } from './lan-flow-openings.js?v=1';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -204,13 +204,16 @@ export function buildBuildings(snap, opts = {}) {
         const winding = _detectWinding(structural, scale);
         const surface = _buildingFloorKind(structural);
         const grain = _buildingGrain(structural, scale);
+        // Stairs first: each one opens the floor above it, so every floor's holes must be known before its plane.
+        const holes = _buildStairs(building, scale, bGroup, reg);
 
         building.floors.forEach((floor, fi) => {
             if (floor.floorNumber > maxFloorNum) maxFloorNum = floor.floorNumber;
             const floorY = floor.z * scale * 0.8;
             const sFloor = structural.floors[fi];
 
-            _buildFloorPlane(sFloor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain);
+            _buildFloorPlane(sFloor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain,
+                (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
             _buildWalls(floor, sFloor, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
         });
 
@@ -884,7 +887,7 @@ function _trimMaterial() {
 
 // -- floor plane (convex hull of wall points, not axis-aligned bbox) ----------
 
-function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0) {
+function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0, holes = []) {
     const pts = [];
     for (const wall of floor.walls) {
         for (const pt of wall.points) {
@@ -899,8 +902,14 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     if (outlines) {
         tris = [];
         for (const outline of outlines) {
+            // A stair's opening belongs to the loop that holds all four of its corners; one inside no loop (an
+            // exterior stair) cuts nothing. Holes never touch (layoutStairs shrinks them), which earcut needs.
+            const own = holes.filter((h) => h.every((p) => _inPoly(p.x, p.z, outline)));
             const contour = outline.map(p => new THREE.Vector2(p.x, p.z));
-            for (const t of THREE.ShapeUtils.triangulateShape(contour, [])) tris.push(t.map(i => outline[i]));
+            const holeVecs = own.map((h) => h.map((p) => new THREE.Vector2(p.x, p.z)));
+            // Triangle indices run over the contour, then each hole in order.
+            const all = [...outline, ...own.flat()];
+            for (const t of THREE.ShapeUtils.triangulateShape(contour, holeVecs)) tris.push(t.map(i => all[i]));
         }
     } else {
         const hull = _convexHull(pts);
@@ -1720,6 +1729,76 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
         parent.add(mesh);
         reg.solids.push(mesh);
     }
+}
+
+// -- stairs -------------------------------------------------------------------------------------------------------
+
+// Every stair of the building: its flight (treads, risers, stringers, rails) as one opaque mesh on its floor, and the
+// opening it cuts in the floor above. Returns that opening per floor number, in plan meters ({x, z}, z = plan y).
+// The other end goes to the building's next existing floor that way (floor 0 often does not exist: 1 goes down to
+// -1), or one wall height when there is none.
+function _buildStairs(building, scale, parent, reg) {
+    const holes = new Map();
+    const floors = [...(building.floors || [])].sort((a, b) => a.floorNumber - b.floorNumber);
+    let tread = null, trim = null;
+    for (const floor of floors) {
+        for (const st of floor.stairs || []) {
+            if (!st.points || st.points.length < 2) continue;
+            const up = st.to !== 'down';
+            const target = up ? floors.find((f) => f.floorNumber > floor.floorNumber) : [...floors].reverse().find((f) => f.floorNumber < floor.floorNumber);
+            const riseM = target ? target.z - floor.z : (up ? 1 : -1) * STANDARD_WALL_HEIGHT_M;
+            let pts = st.points.map((p) => ({ x: p.x, z: p.y }));
+            if (st.floorEnd === 1) pts = pts.reverse();
+            const lay = layoutStairs(pts, st.widthM, riseM, st.shape, st.turn);
+            // The upper floor of the pair gets the opening.
+            const upperNum = up ? (target ? target.floorNumber : null) : floor.floorNumber;
+            if (upperNum != null) {
+                if (!holes.has(upperNum)) holes.set(upperNum, []);
+                holes.get(upperNum).push(...lay.footprints);
+            }
+            tread ??= _stairTreadMaterial();
+            trim ??= new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0 });
+            const geo = new Geo();
+            for (const b of lay.boxes) {
+                const g = new THREE.BoxGeometry(b.len, b.h, b.w);
+                const m = new THREE.Matrix4().makeTranslation(b.cx, b.cy, b.cz)
+                    .multiply(new THREE.Matrix4().makeRotationY(-b.yaw))
+                    .multiply(new THREE.Matrix4().makeRotationZ(b.pitch || 0));
+                geo.append(g, m, b.part === 'tread' ? 0 : 1);
+                g.dispose();
+            }
+            if (geo.empty) continue;
+            const g = geo.build();
+            // Plan meters to the scene: x mirrors (toScene), height squashes by 0.8. A mirror turns every face inside
+            // out, so the winding flips back.
+            g.applyMatrix4(new THREE.Matrix4().makeTranslation(0, floor.z * scale * 0.8, 0).multiply(new THREE.Matrix4().makeScale(-scale, scale * 0.8, scale)));
+            _flipWinding(g);
+            const mesh = new THREE.Mesh(g, [tread, trim]);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            parent.add(mesh);
+            reg.solids.push(mesh);
+        }
+    }
+    return holes;
+}
+
+function _stairTreadMaterial() {
+    const entry = _texEntry('leaf_grain');
+    const m = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0 });
+    m.color.set(REALISTIC_COLORS.guardrail_wood);
+    return m;
+}
+
+// Reverses every triangle of an indexed geometry (after a mirroring transform).
+function _flipWinding(geo) {
+    const idx = geo.index;
+    for (let i = 0; i < idx.count; i += 3) {
+        const b = idx.getX(i + 1);
+        idx.setX(i + 1, idx.getX(i + 2));
+        idx.setX(i + 2, b);
+    }
+    idx.needsUpdate = true;
 }
 
 // A glass wall as storefront framing: posts, an optional rail, glass; no prism.

@@ -481,6 +481,181 @@ export function layoutStorefront(material, widthM, y0M, y1M, T) {
     return layoutWindow(spec, widthM, y0M, y1M, T, 0, 1);
 }
 
+// -- stairs ---------------------------------------------------------------------------------------------------------
+
+const STAIR = {
+    riser: 0.19,          // target riser height
+    tread: 0.04, nosing: 0.025, riserT: 0.02,
+    stringer: { w: 0.04, h: 0.28 },
+    rail: { w: 0.05, h: 0.04, above: 0.91 },
+    post: 0.05, baluster: 0.03, landingT: 0.05,
+    well: 0.1,            // between a switchback's two flights
+};
+
+const sub = (a, b) => ({ x: a.x - b.x, z: a.z - b.z });
+const add2 = (a, b) => ({ x: a.x + b.x, z: a.z + b.z });
+const mul = (a, k) => ({ x: a.x * k, z: a.z * k });
+const len2 = (a) => Math.hypot(a.x, a.z);
+const unit = (a) => { const l = len2(a) || 1; return { x: a.x / l, z: a.z / l }; };
+// Plan frame: x east, z north. The right of a direction u is (u.z, -u.x) (east -> south).
+const rightOf = (u) => ({ x: u.z, z: -u.x });
+
+// A rectangle centered on the line a..b (width w), as four corners, shrunk by `shrink` on every side.
+function rectAlong(a, b, w, shrink = 0) {
+    const u = unit(sub(b, a)), r = rightOf(u), h = w / 2 - shrink;
+    const a2 = add2(a, mul(u, shrink)), b2 = sub(b, mul(u, shrink));
+    return [add2(a2, mul(r, h)), add2(b2, mul(r, h)), sub(b2, mul(r, h)), sub(a2, mul(r, h))];
+}
+
+/**
+ * A stair in plan meters. points: the center line, floor end first ([{x, z}], z = plan north). riseM: the other end's
+ * height relative to this floor (negative goes down). shape: 'straight' | 'switchback' (two points only); turn:
+ * 'right' | 'left', the return flight's side seen from the floor end.
+ * Returns { flights: [{ a, b, h0, h1, risers }], landings: [{ poly, h }], boxes, footprints }. A box is
+ * { part, cx, cy, cz, len, h, w, yaw, pitch }: centered at (cx, cy, cz) (cy = height), len along the plan direction
+ * yaw (radians from +x toward +z), w across, h vertical, its length axis tilted up by pitch. part: 'tread' or 'trim'.
+ * footprints: polygons for the floor opening above (shrunk 0.01 m, so two never touch).
+ */
+export function layoutStairs(points, widthM, riseM, shape = 'straight', turn = 'right') {
+    const w = Math.max(0.6, Math.min(3, widthM || 0.91));
+    const pts = points.map((p) => ({ x: p.x, z: p.z }));
+    const flights = [], landings = [], footprints = [];
+    const absRise = Math.abs(riseM), sgn = riseM < 0 ? -1 : 1;
+
+    if (shape === 'switchback' && pts.length === 2) {
+        const [p0, p1] = pts, u = unit(sub(p1, p0)), r = rightOf(u), s = turn === 'left' ? mul(r, -1) : r;
+        const o = w + STAIR.well, n = 2 * Math.max(1, Math.round(absRise / STAIR.riser / 2)), half = n / 2;
+        const q1 = add2(p1, mul(s, o)), q0 = add2(p0, mul(s, o));
+        flights.push({ a: p0, b: p1, h0: 0, h1: sgn * absRise / 2, risers: half });
+        flights.push({ a: q1, b: q0, h0: sgn * absRise / 2, h1: sgn * absRise, risers: half });
+        // The landing past p1, spanning both flights and the well.
+        const c0 = sub(p1, mul(s, w / 2)), c1 = add2(p1, mul(s, o + w / 2));
+        landings.push({ poly: [c0, c1, add2(c1, mul(u, w)), add2(c0, mul(u, w))], h: sgn * absRise / 2, outer: true });
+        // One opening for the whole stair, the well included (a strip of floor must not stay between the flights):
+        // 2w + 0.1 wide, the flight's length plus the landing deep.
+        const L1 = len2(sub(p1, p0));
+        footprints.push(_shrinkPoly([sub(c0, mul(u, L1)), sub(c1, mul(u, L1)), add2(c1, mul(u, w)), add2(c0, mul(u, w))], 0.01));
+    } else {
+        // Segments; an interior segment shorter than 1.5 w is level and merges the landings at its ends.
+        const segs = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+            const d = sub(pts[i + 1], pts[i]), L = len2(d);
+            if (L < 1e-6) continue;
+            const interior = i > 0 && i < pts.length - 2;
+            segs.push({ a: pts[i], b: pts[i + 1], u: unit(d), L, level: interior && L < 1.5 * w });
+        }
+        // Flights trimmed to the landing edges.
+        const runs = [];
+        segs.forEach((g, i) => {
+            if (g.level) return;
+            const trimA = i > 0 ? w / 2 : 0, trimB = i < segs.length - 1 ? w / 2 : 0;
+            if (g.L - trimA - trimB < 0.1) { g.level = true; return; }
+            runs.push({ g, a: add2(g.a, mul(g.u, trimA)), b: sub(g.b, mul(g.u, trimB)), L: g.L - trimA - trimB });
+        });
+        const n = Math.max(2, Math.round(absRise / STAIR.riser), runs.length);
+        // Risers shared by length, at least one each (largest remainder).
+        const total = runs.reduce((t, r) => t + r.L, 0) || 1;
+        const raw = runs.map((r) => r.L / total * n), share = raw.map((v) => Math.max(1, Math.floor(v)));
+        let left = n - share.reduce((t, v) => t + v, 0);
+        const order = raw.map((v, i) => ({ i, f: v - Math.floor(v) })).sort((a, b) => b.f - a.f);
+        for (let k = 0; left > 0 && order.length; k = (k + 1) % order.length, left--) share[order[k].i]++;
+        while (left < 0) { const i = share.indexOf(Math.max(...share)); share[i]--; left++; }
+        let h = 0;
+        const rh = absRise / n;
+        runs.forEach((r, k) => {
+            const h1 = h + share[k] * rh;
+            flights.push({ a: r.a, b: r.b, h0: sgn * h, h1: sgn * h1, risers: share[k], seg: r.g });
+            h = h1;
+        });
+        // Landings at interior points, each a w square aligned with its incoming segment; a level segment joins the
+        // landings at both its ends into one.
+        const heightAfter = (segIndex) => {
+            let hh = 0;
+            for (const f of flights) if (segs.indexOf(f.seg) <= segIndex) hh = f.h1;
+            return hh;
+        };
+        for (let i = 0; i < segs.length - 1; i++) {
+            const g = segs[i], next = segs[i + 1];
+            if (g.level) continue;
+            if (next.level) {
+                // A merged landing from this point across the level segment.
+                const poly = rectAlong(sub(next.a, mul(next.u, w / 2)), add2(next.b, mul(next.u, w / 2)), w);
+                landings.push({ poly, h: heightAfter(i), outer: true });
+                continue;
+            }
+            const c = g.b, u = g.u, r = rightOf(u);
+            const poly = [add2(sub(c, mul(u, w / 2)), mul(r, w / 2)), add2(add2(c, mul(u, w / 2)), mul(r, w / 2)),
+                sub(add2(c, mul(u, w / 2)), mul(r, w / 2)), sub(sub(c, mul(u, w / 2)), mul(r, w / 2))];
+            landings.push({ poly, h: heightAfter(i), outer: true });
+        }
+        for (const f of flights) footprints.push(rectAlong(f.a, f.b, w, 0.01));
+        for (const l of landings) footprints.push(_shrinkPoly(l.poly, 0.01));
+        for (const f of flights) delete f.seg;
+    }
+
+    const boxes = [];
+    for (const f of flights) _flightBoxes(boxes, f, w);
+    for (const l of landings) _landingBoxes(boxes, l);
+    return { flights, landings, boxes, footprints, widthM: w };
+}
+
+// A convex quad shrunk toward its centroid by d along each edge's normal (approximately, for rectangles exactly).
+function _shrinkPoly(poly, d) {
+    const c = poly.reduce((t, p) => ({ x: t.x + p.x / poly.length, z: t.z + p.z / poly.length }), { x: 0, z: 0 });
+    return poly.map((p) => {
+        const v = sub(p, c), l = len2(v) || 1;
+        return add2(p, mul(v, -d * Math.SQRT2 / l));
+    });
+}
+
+// One flight's treads, risers, stringers, handrails, posts, and balusters. Built going up: a flight going down is
+// the same flight walked from its low end.
+function _flightBoxes(out, f, w) {
+    let a = f.a, b = f.b, h0 = f.h0, h1 = f.h1;
+    if (h1 < h0) { [a, b] = [b, a]; [h0, h1] = [h1, h0]; }
+    const L = len2(sub(b, a)), u = unit(sub(b, a)), r = rightOf(u), yaw = Math.atan2(u.z, u.x);
+    // n risers, n - 1 treads: the top riser stands at the flight's end and steps onto the landing or the floor.
+    const n = Math.max(1, f.risers), rise = (h1 - h0) / n, d = n > 1 ? L / (n - 1) : L;
+    const at = (s, across = 0) => add2(add2(a, mul(u, s)), mul(r, across));
+    const B = (part, s, y, len, h, wid, across = 0, pitch = 0) => {
+        const c = at(s, across);
+        out.push({ part, cx: c.x, cy: y, cz: c.z, len, h, w: wid, yaw, pitch });
+    };
+    for (let j = 1; j <= n; j++) {
+        // The riser up to step j, then its tread (the top one is the landing or the floor above).
+        B('trim', Math.min(L - STAIR.riserT / 2, (j - 1) * d + STAIR.riserT / 2), h0 + (j - 0.5) * rise - STAIR.tread / 2, STAIR.riserT, rise - STAIR.tread, w);
+        if (j < n) B('tread', (j - 0.5) * d - STAIR.nosing / 2, h0 + j * rise - STAIR.tread / 2, d + STAIR.nosing, STAIR.tread, w);
+    }
+    const pitch = Math.atan2(h1 - h0, L), slopeLen = Math.hypot(L, h1 - h0);
+    for (const side of [1, -1]) {
+        const across = side * (w / 2 + STAIR.stringer.w / 2);
+        B('trim', L / 2, (h0 + h1) / 2 - STAIR.stringer.h / 4, slopeLen, STAIR.stringer.h, STAIR.stringer.w, across, pitch);
+        // Handrail 0.91 m above the nosing line, on posts at the flight's ends, a baluster per tread.
+        const railY = (h0 + h1) / 2 + STAIR.rail.above;
+        B('trim', L / 2, railY, slopeLen, STAIR.rail.h, STAIR.rail.w, across, pitch);
+        for (const [s, hy] of [[0, h0], [L, h1]]) {
+            B('trim', Math.min(L - STAIR.post / 2, Math.max(STAIR.post / 2, s)), hy + (STAIR.rail.above) / 2, STAIR.post, STAIR.rail.above, STAIR.post, across);
+        }
+        for (let j = 1; j < n; j++) {
+            const s = (j - 0.5) * d, base = h0 + j * rise;
+            const top = h0 + (s / L) * (h1 - h0) + STAIR.rail.above;
+            if (top - base > 0.1) B('trim', s, (base + top) / 2, STAIR.baluster, top - base, STAIR.baluster, across);
+        }
+    }
+}
+
+// A landing slab at its height, with a post at each corner.
+function _landingBoxes(out, l) {
+    const [p0, p1, p2, p3] = l.poly;
+    const u = unit(sub(p1, p0)), len = len2(sub(p1, p0)), wid = len2(sub(p3, p0));
+    const c = { x: (p0.x + p2.x) / 2, z: (p0.z + p2.z) / 2 }, yaw = Math.atan2(u.z, u.x);
+    out.push({ part: 'tread', cx: c.x, cy: l.h - STAIR.landingT / 2, cz: c.z, len, h: STAIR.landingT, w: wid, yaw, pitch: 0 });
+    if (l.outer) for (const p of l.poly) {
+        const q = add2(p, mul(unit(sub(c, p)), STAIR.post * 0.75));
+        out.push({ part: 'trim', cx: q.x, cy: l.h + STAIR.rail.above / 2, cz: q.z, len: STAIR.post, h: STAIR.rail.above, w: STAIR.post, yaw, pitch: 0 });
+    }
+}
+
 // -- guardrails -----------------------------------------------------------------------------------------------------
 
 const RAILS = {

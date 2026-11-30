@@ -1877,7 +1877,7 @@ record BuildingRequest(string Name, double CenterLatitude, double CenterLongitud
 record FloorRequest(int FloorNumber, string Label, double SwLatitude, double SwLongitude, double NeLatitude, double NeLongitude);
 record FloorUpdateRequest(double? SwLatitude = null, double? SwLongitude = null, double? NeLatitude = null,
     double? NeLongitude = null, double? Opacity = null, string? WallsJson = null, string? Label = null,
-    string? FloorMaterial = null);
+    string? FloorMaterial = null, string? StairsJson = null);
 record FloorImageUpdateRequest(double? SwLatitude = null, double? SwLongitude = null, double? NeLatitude = null,
     double? NeLongitude = null, double? Opacity = null, double? RotationDeg = null, string? CropJson = null,
     string? Label = null);

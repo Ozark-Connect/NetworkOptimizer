@@ -645,6 +645,18 @@ public class LanBuildingFloor
     public double NeY { get; set; }
     public double Z { get; set; }
     public List<LanWall> Walls { get; set; } = new();
+    public List<LanStair> Stairs { get; set; } = new();
+}
+
+/// <summary>A stair on a floor, its points projected like wall points (PropagationStair).</summary>
+public class LanStair
+{
+    public List<LanWallPoint> Points { get; set; } = new();
+    public double WidthM { get; set; } = 0.91;
+    public int FloorEnd { get; set; }
+    public string To { get; set; } = "up";
+    public string Shape { get; set; } = "straight";
+    public string Turn { get; set; } = "right";
 }
 
 public class LanWall

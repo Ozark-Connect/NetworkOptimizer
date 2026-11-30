@@ -112,6 +112,26 @@ public class PropagationWall
     public List<WallColorValue?>? Colors { get; set; }
 }
 
+/// <summary>
+/// A stair drawn on a floor (FloorPlan.StairsJson): its center line, the end on this floor, and where the other end
+/// goes. A switchback is two flights per floor with a landing at half the rise; the drawn line is its first flight.
+/// </summary>
+public class PropagationStair
+{
+    /// <summary>The run's center line, two or more points; each interior point is a landing.</summary>
+    public List<LatLng> Points { get; set; } = new();
+    /// <summary>Clear width in meters (0.6 to 3.0).</summary>
+    public double WidthM { get; set; } = 0.91;
+    /// <summary>Which end is on this floor: 0 = the first point, 1 = the last.</summary>
+    public int FloorEnd { get; set; }
+    /// <summary>"up" or "down": where the other end goes.</summary>
+    public string To { get; set; } = "up";
+    /// <summary>"straight" or "switchback" (a two-point stair only).</summary>
+    public string Shape { get; set; } = "straight";
+    /// <summary>"right" or "left": the side the switchback's return flight is on, seen from the floor end.</summary>
+    public string Turn { get; set; } = "right";
+}
+
 /// <summary>Vertical extent of a wall segment in metres above the floor; null = the floor or the ceiling.</summary>
 public class WallSpanValue
 {

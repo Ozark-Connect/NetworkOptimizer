@@ -2108,7 +2108,8 @@
                     HasImage = !string.IsNullOrEmpty(f.ImagePath),
                     HasOverlayImages = f.Images.Count > 0,
                     FloorMaterial = f.FloorMaterial,
-                    HeightM = f.HeightM
+                    HeightM = f.HeightM,
+                    StairsJson = f.StairsJson
                 }).ToList()
             }).ToList();
         }
@@ -3009,13 +3010,16 @@
                 swLat: floor.SwLatitude + dLat, swLng: floor.SwLongitude + dLng,
                 neLat: floor.NeLatitude + dLat, neLng: floor.NeLongitude + dLng);
 
-            // Shift walls on other floors (current floor already shifted by JS)
+            // Shift walls and stairs on other floors (the current floor's were shifted and saved by JS).
             if (floor.Id == _selectedFloorId) continue;
-            if (string.IsNullOrEmpty(floor.WallsJson) || floor.WallsJson == "[]") continue;
             // Shifted in the JSON itself: a typed round trip dropped every field it did not model (spans, colors).
-            var shifted = FloorPlanShift.ShiftPoints(floor.WallsJson, dLat, dLng);
-            if (shifted != floor.WallsJson)
-                await FloorPlanAdmin.UpdateFloorAsync(floor.Id, wallsJson: shifted);
+            var shiftedWalls = FloorPlanShift.ShiftPoints(floor.WallsJson, dLat, dLng);
+            var shiftedStairs = FloorPlanShift.ShiftPoints(floor.StairsJson, dLat, dLng);
+            var wallsChanged = shiftedWalls != floor.WallsJson && !string.IsNullOrEmpty(shiftedWalls);
+            var stairsChanged = shiftedStairs != floor.StairsJson && !string.IsNullOrEmpty(shiftedStairs);
+            if (wallsChanged || stairsChanged)
+                await FloorPlanAdmin.UpdateFloorAsync(floor.Id,
+                    wallsJson: wallsChanged ? shiftedWalls : null, stairsJson: stairsChanged ? shiftedStairs : null);
         }
 
         // Shift APs that belong to this building (inside pre-move bounds and not
@@ -4574,6 +4578,7 @@
         public string FloorMaterial { get; set; } = "floor_wood";
         /// <summary>The floor's real ceiling height when an import set it; null = the standard wall height.</summary>
         public double? HeightM { get; set; }
+        public string? StairsJson { get; set; }
     }
 
     private class FloorImageDto
