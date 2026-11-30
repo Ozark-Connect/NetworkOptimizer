@@ -23,23 +23,34 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // A bundle strand's path, moved by s along the wall it runs on: across the path and parallel to the nearest wall's
 // face (wall normal x direction), so a strand never moves toward or into the wall. Off any wall, sideways and level.
 // The side keeps its sign through bends; the first point stays put, so the strands gather at the device.
-function offsetAlongWall(pts, s, normalAt) {
-    if (!s || pts.length < 2) return pts;
-    const V = THREE.Vector3, P = pts.map((p) => new V(p.x, p.y, p.z)), T = [], O = [];
+// Per segment of a path: its direction T and the side W a bundle strand is offset along (wall normal x direction,
+// its sign kept through bends). Shared by offsetAlongWall and the strand order, so both use the same side.
+function wallSides(P, normalAt) {
+    const V = THREE.Vector3, T = [], W = [];
     let prev = null;
     for (let i = 0; i < P.length - 1; i++) {
         const d = P[i + 1].clone().sub(P[i]);
         const t = d.lengthSq() > 1e-12 ? d.normalize() : (T[i - 1]?.clone() ?? new V(1, 0, 0));
         T.push(t);
-        const n = normalAt(P[i].clone().add(P[i + 1]).multiplyScalar(0.5));
+        // The wall the segment arrives at: a riser climbing from a basement takes the wall it rises to, not one it
+        // passes (its midpoint can sit by another floor's wall, at another angle).
+        const n = normalAt(P[i + 1]) ?? normalAt(P[i].clone().add(P[i + 1]).multiplyScalar(0.5));
         let w = n ? n.clone().cross(t) : new V();
         if (w.lengthSq() < 1e-6) w = new V(0, 1, 0).cross(t);
         if (w.lengthSq() < 1e-6) w = prev ? prev.clone() : new V(1, 0, 0);
         w.normalize();
         if (prev && w.dot(prev) < 0) w.negate();
         prev = w;
-        O.push(w.clone().multiplyScalar(s));
+        W.push(w);
     }
+    return { T, W };
+}
+
+function offsetAlongWall(pts, s, normalAt) {
+    if (!s || pts.length < 2) return pts;
+    const V = THREE.Vector3, P = pts.map((p) => new V(p.x, p.y, p.z));
+    const { T, W } = wallSides(P, normalAt);
+    const O = W.map((w) => w.clone().multiplyScalar(s));
     const out = [{ ...pts[0] }];
     for (let j = 1; j < P.length - 1; j++) {
         const p1 = P[j].clone().add(O[j - 1]), d1 = T[j - 1], p2 = P[j].clone().add(O[j]), d2 = T[j];
@@ -3223,11 +3234,8 @@ export class LanFlowMap {
             // A hidden hub's members are one physical cable to the split (TJ): one pipe, drawn by one member, the
             // rest drawing only their branch.
             const off = this._bundleOffsets?.get(c.id);
-            const r = this._cableRouter, normalAt = (p) => {
-                const fl = floorAt(r.graphs, p, r.slack), wl = fl ? wallAt(fl, p.x, p.z) : null;
-                return wl ? new THREE.Vector3(wl.n.x, 0, wl.n.z) : null;
-            };
-            const trunk = offsetAlongWall(r.routeOne(this._trunkFor(c, split)), off?.s ?? 0, normalAt);
+            const r = this._cableRouter;
+            const trunk = offsetAlongWall(r.routeOne(this._trunkFor(c, split)), off?.s ?? 0, (p) => this._wallNormalAt(p));
             // A fanned branch: level along the wall from this strand's place to its port, then its lane.
             const fan = this._bundleFans?.get(c.id), end = trunk[trunk.length - 1];
             const points = fan?.length
@@ -3241,6 +3249,12 @@ export class LanFlowMap {
         }
         const points = this._cableRouter.routeOne(c);
         return { points: c.reversed ? points.reverse() : points, inside };
+    }
+
+    // The room-side normal of the wall nearest a point on its floor, or null off any floor.
+    _wallNormalAt(p) {
+        const r = this._cableRouter, fl = floorAt(r.graphs, p, r.slack), wl = fl ? wallAt(fl, p.x, p.z) : null;
+        return wl ? new THREE.Vector3(wl.n.x, 0, wl.n.z) : null;
     }
 
     // Where a bundle's cables split off: out of the wall nearest the cluster's heart (TJ: like a wall
@@ -3389,6 +3403,7 @@ export class LanFlowMap {
         this._bundlePrimary = new Map();
         this._bundleOffsets = new Map();
         this._strandDrawer = new Map();
+        const packs = [];
         for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
             this._bundleSplits.set(id, split);
@@ -3409,15 +3424,7 @@ export class LanFlowMap {
             reps.sort((p, q) => capOf(q) - capOf(p));
             for (const s of strands.values()) if (s.length > 1) this._strandDrawer.set(s[0].strand, reps.find((r) => s.includes(r)).id);
             const rad = (m) => this._pipeRadiusForCapacity(capOf(m)) * CABLE_GIRTH;
-            // Side by side flat against the wall, never toward it (TJ: a round pack put strands inside the wall):
-            // centered on the cable's lane, the fastest in the middle, the rest alternating either side.
-            const order = [];
-            reps.forEach((m, k) => (k % 2 ? order.unshift(m) : order.push(m)));
-            const widths = order.map((m) => rad(m) * 2 * 1.05), total = widths.reduce((a, b) => a + b, 0);
-            const place = new Map();
-            let at = -total / 2;
-            order.forEach((m, k) => { place.set(m.strand ?? m.id, { s: at + widths[k] / 2 }); at += widths[k]; });
-            for (const m of members) this._bundleOffsets.set(m.id, place.get(m.strand ?? m.id));
+            packs.push({ id, members, reps, fastest, rad });
             planned.push(this._trunkFor(fastest, split));
         }
         this._cableRouter.planStraight(planned);
@@ -3428,6 +3435,27 @@ export class LanFlowMap {
             const split = this._bundleSplits.get(id);
             if (!split) continue;
             for (const [mid, pts] of this._cableRouter.fanFromWall(`fan:${id}`, split, members)) this._bundleFans.set(mid, pts);
+        }
+        // Side by side flat against the wall, never toward it (TJ: a round pack put strands inside the wall), in the
+        // order of the ports they plug into where the bundle leaves the wall (a member drawn straight: where its device
+        // lies), so each strand peels off straight to its port (TJ: the fastest-in-the-middle order crossed them there). The side is the one the strands are
+        // offset along at the split (wallSides).
+        for (const { id, members, reps, fastest, rad } of packs) {
+            const split = this._bundleSplits.get(id);
+            let order = reps;
+            if (split && reps.length > 1) {
+                const P = this._cableRouter.routeOne(this._trunkFor(fastest, split)).map((p) => new THREE.Vector3(p.x, p.y, p.z));
+                if (P.length >= 2) {
+                    const { W } = wallSides(P, (p) => this._wallNormalAt(p)), side = W[W.length - 1];
+                    const along = (m) => { const q = this._bundleFans.get(m.id)?.[0] ?? m.to; return (q.x - split.x) * side.x + (q.y - split.y) * side.y + (q.z - split.z) * side.z; };
+                    order = [...reps].sort((p, q) => along(p) - along(q));
+                }
+            }
+            const widths = order.map((m) => rad(m) * 2 * 1.05), total = widths.reduce((a, b) => a + b, 0);
+            const place = new Map();
+            let at = -total / 2;
+            order.forEach((m, k) => { place.set(m.strand ?? m.id, { s: at + widths[k] / 2 }); at += widths[k]; });
+            for (const m of members) this._bundleOffsets.set(m.id, place.get(m.strand ?? m.id));
         }
     }
     // Whether a point is inside a floor's outline and at least `margin` from its walls.
