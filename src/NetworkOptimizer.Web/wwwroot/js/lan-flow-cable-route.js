@@ -336,9 +336,67 @@ export class CableRouter {
         this.laneCount = new Map();
         this.roomLanes = new Map();
         this.laneUse = new Map();
+        // A switch's devices near it in one room form a desk group, laid out together (_deskRoute).
+        this.desk = new Map();
+        this.deskOf = new Map();
+        for (const c of cables) {
+            if (c.wan || c.roof || !this._deskFloor(c)) continue;
+            if (!this.desk.has(c.fromKey)) this.desk.set(c.fromKey, new Map());
+            this.desk.get(c.fromKey).set(c.id, c);
+            this.deskOf.set(c.id, c.fromKey);
+        }
         const sorted = [...cables].sort((p, q) => q.cap - p.cap || (p.id < q.id ? -1 : 1));
         for (const c of sorted) out.set(c.id, this.routeOne(c));
         return out;
+    }
+
+    // The floor a cable's two ends share when they sit near each other in one room (no wall between,
+    // neither on the ceiling, within PATCH_MAX_M), or null.
+    _deskFloor(c) {
+        const fa = floorAt(this.graphs, c.from, this.slack);
+        if (!fa || fa !== floorAt(this.graphs, c.to, this.slack)) return null;
+        if (this.ceilingMounted(fa, c.from) || this.ceilingMounted(fa, c.to) || crossesWall(fa, c.from, c.to)) return null;
+        return Math.hypot(c.to.x - c.from.x, c.to.z - c.from.z) <= PATCH_MAX_M * this.planMetre ? fa : null;
+    }
+
+    /**
+     * A desk group (TJ's option A): the switch's near devices, laid out in the plane just in front of the
+     * switch's wall. A cable from a device below the switch enters its bottom edge, one above its top
+     * edge, each at its own port, the ports in the order the devices sit along the wall. Each cable
+     * leaves its device vertically, runs level in its own lane, and turns into its port; the device
+     * farthest from its port takes the lane nearest the switch, so the cables nest and never cross. A
+     * device already level with its lane runs level from its side.
+     */
+    _deskRoute(key, id) {
+        const group = [...this.desk.get(key).values()];
+        const me = this.desk.get(key).get(id);
+        const s = me.from;
+        const f = floorAt(this.graphs, s, this.slack);
+        const w = f ? wallAt(f, s.x, s.z) : null;
+        if (!w) return [{ ...s }, { ...me.to }];
+        const t = w.t, n = w.n;
+        const along = (p) => (p.x - w.x) * t.x + (p.z - w.z) * t.z;
+        const plane = (tv, y) => ({ x: w.x + t.x * tv + n.x * this.inset, y, z: w.z + t.z * tv + n.z * this.inset });
+        const ts = along(s), hw = 0.18 * this.planMetre, hh = 0.06 * this.metre;
+        const step = Math.max(0.07 * this.metre, this.step * 0.5);
+        for (const above of [false, true]) {
+            const g = group.filter((c) => (c.to.y > s.y) === above).sort((p, q) => along(p.to) - along(q.to));
+            const i = g.findIndex((c) => c.id === id);
+            if (i < 0) continue;
+            const count = g.length, spacing = Math.max((2 * hw * 0.8) / count, this.step * 0.5);
+            const port = (k) => ts + (k - (count - 1) / 2) * spacing;
+            const edge = s.y + (above ? hh : -hh), sgn = above ? 1 : -1;
+            const order = g.map((c, k) => k).sort((p, q) => Math.abs(along(g[q].to) - port(q)) - Math.abs(along(g[p].to) - port(p)));
+            const depth = order.indexOf(i) + 1;
+            const b = me.to, tb = along(b), pt = port(i), lane = edge + sgn * depth * step;
+            const flat = (b.y - lane) * sgn > 0
+                ? [[tb, b.y], [tb, lane], [pt, lane], [pt, edge]]
+                : [[tb, b.y], [pt, b.y], [pt, edge]];
+            const atSwitch = { x: s.x + t.x * (pt - ts), y: edge, z: s.z + t.z * (pt - ts) };
+            const fromDevice = [{ ...b }, ...flat.map(([tv, y]) => plane(tv, y)), atSwitch, { ...s }];
+            return tidy(fromDevice.reverse());
+        }
+        return [{ ...s }, { ...me.to }];
     }
 
     /** One cable (planned, added later or moved): its old slots and lane, or the next free ones. */
@@ -349,6 +407,16 @@ export class CableRouter {
         this.laneCount ??= new Map();
         this.roomLanes ??= new Map();
         this.laneUse ??= new Map();
+        // A desk group member (moved or rebuilt): its group laid out again with its ends as they are now.
+        const deskKey = this.deskOf?.get(c.id);
+        if (deskKey !== undefined) {
+            if (this._deskFloor(c)) {
+                this.desk.get(deskKey).set(c.id, c);
+                return this._deskRoute(deskKey, c.id);
+            }
+            this.desk.get(deskKey).delete(c.id);
+            this.deskOf.delete(c.id);
+        }
         let slots = this.slots.get(c.id);
         if (!slots) {
             slots = { a: this._nextSlot(c.fromKey), b: this._nextSlot(c.toKey) };
@@ -381,14 +449,7 @@ export class CableRouter {
             const fa = floorAt(this.graphs, c.from, this.slack);
             const sameRoom = fa && fa === floorAt(this.graphs, c.to, this.slack) && !this.ceilingMounted(fa, c.from)
                 && !this.ceilingMounted(fa, c.to) && !crossesWall(fa, c.from, c.to);
-            const route = (sameRoom && !c.rack && this.routeRoom(c, slots.a, slots.b, fa)) || this.routeStraight(c, slots.a, slots.b);
-            // Two devices side by side in the middle of a room: a patch cable, straight, rather than out to
-            // a far wall and back (TJ: a server beside its switch hair-pinned on a wall 2-3 m away).
-            const d = Math.hypot(c.to.x - c.from.x, c.to.z - c.from.z);
-            if (sameRoom && d <= PATCH_MAX_M * this.planMetre && planLength(route) > 3 * d + 2 * this.planMetre) {
-                return [{ ...c.from }, { ...c.to }];
-            }
-            return route;
+            return (sameRoom && !c.rack && this.routeRoom(c, slots.a, slots.b, fa)) || this.routeStraight(c, slots.a, slots.b);
         }
         return this.routeBetween(c, slots.a, slots.b, this._laneFor(c, where.key), where);
     }
@@ -421,9 +482,11 @@ export class CableRouter {
             lane = this._takeLane(run.segIds);
             this.roomLanes.set(c.id, lane);
         }
-        // Level with the lower device, lanes stacking down toward the floor: one drop at the higher end,
-        // never up over the higher device and back down to a lower one.
-        const h = Math.max(Math.min(a.y, b.y) - lane * this.step * 0.5, f.baseY + 0.1 * this.metre);
+        // Between the two devices' heights: from the lower one, lanes stacking up, never past the higher.
+        // The cable only ever runs downhill from the higher device: no rise over it and back down, and no
+        // dip below the lower one and back up (a drain trap).
+        const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+        const h = Math.min(lo + lane * this.step * 0.5, hi);
         const middle = run.pts.length > 2 ? offsetRun(run.pts, this.inset, sideOf(run.pts, a)).slice(1, -1) : [];
         // Each cable's riser sits along the wall in its direction of travel, so it never doubles back.
         const ra = this._roomRiser(f, P, run.pts[1] ?? Q, slotA, a), rb = this._roomRiser(f, Q, run.pts[run.pts.length - 2] ?? P, slotB, b);
@@ -568,16 +631,9 @@ function sideOf(pts, device) {
     return cross >= 0 ? 1 : -1;
 }
 
-// Two devices in one room this close (metres) draw a straight patch cable when the wall route would
-// be far longer than the gap between them.
+// A switch's devices this close to it (metres) in one room form a desk group (_deskRoute).
 const PATCH_MAX_M = 3;
 
-// A route's length on the plan (horizontal runs only).
-function planLength(pts) {
-    let len = 0;
-    for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
-    return len;
-}
 
 // Whether the straight run from p to q crosses any wall of a floor, in plan.
 function crossesWall(g, p, q) {
