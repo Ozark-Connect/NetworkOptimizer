@@ -279,7 +279,9 @@ export class CableRouter {
         if (!fa?.outline) return null;
         let top = fa;
         for (const g of this.graphs) if (g.building === fa.building && g.outline && g.baseY > top.baseY) top = g;
-        const attic = this.plenumY(top), roofY = attic + 1.2 * this.metre;
+        // In the attic, above the top floor's ceiling (TJ: at the plenum height it ran through the room); the dish where
+        // it always was, about a metre over the ceiling.
+        const ceiling = top.baseY + this.wallH, attic = ceiling + 0.3 * this.metre, roofY = ceiling + 1.05 * this.metre;
         const ra = this.riserFor(fa, a, slot, true);
         // The dish: 1.5 m in from the roof edge nearest the globe, toward the building's middle (at a
         // corner a step square to one wall would land on the other).
