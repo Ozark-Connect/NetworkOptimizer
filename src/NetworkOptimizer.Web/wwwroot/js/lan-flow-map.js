@@ -73,6 +73,9 @@ function pipeRestOpacity(link) { return isRadioLink(link) ? 0.28 : 0.45; }
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
 const ROAM_FADE_MS = 350;
 
+// How far above the gateway a satellite ISP's globe sits, in scene units (other access globes: 4).
+const SATELLITE_GLOBE_RISE = 28;
+
 // Opens an app page from the map, stamped with the tab's site, through Blazor's router so the page
 // it opens has Back (setting location.href is a full load that starts history over).
 function navigate(url) {
@@ -1501,6 +1504,8 @@ export class LanFlowMap {
         // both radius (alternating inner/outer ring) and Y so the labels
         // don't pile up.
         const accessRadius = 40;
+        // A satellite ISP's globe sits up in the sky, well above the others, where its dish points.
+        const accessY = (cloud) => gwY + (cloud.accessTechnology === 'Satellite' ? SATELLITE_GLOBE_RISE : 4);
         const innerRadius = 80;
         const outerRadius = 100;
         const allClouds = snap.clouds || [];
@@ -1520,7 +1525,7 @@ export class LanFlowMap {
         if (accessClouds.length === 1) {
             const cloud = accessClouds[0];
             const x = gwX + dirX * accessRadius;
-            const y = gwY + 4;
+            const y = accessY(cloud);
             const z = gwZ + dirZ * accessRadius;
             cloudPositions.set(cloud.id, placeCloud(cloud, x, y, z));
         } else {
@@ -1531,7 +1536,7 @@ export class LanFlowMap {
                 const cloud = accessClouds[i];
                 const angle = outBearing + accessArcStart + accessArcStep * i;
                 const x = gwX + Math.cos(angle) * accessRadius;
-                const y = gwY + 4;
+                const y = accessY(cloud);
                 const z = gwZ + Math.sin(angle) * accessRadius;
                 cloudPositions.set(cloud.id, placeCloud(cloud, x, y, z));
             }
