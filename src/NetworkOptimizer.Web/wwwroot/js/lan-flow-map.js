@@ -358,6 +358,8 @@ const WAN_LABEL_THRESHOLD_BPS = 500_000;
 const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
+// A centimetre more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
+const WALL_CLEAR_M = 0.01;
 const CABLE_LANE_STEP = 0.65;
 // One radius for every bend, tight enough for the desk lanes (about 0.33 apart): a long run with the old
 // 0.6 swept a wide curve beside the desk cables' tight ones, which read as a mistake.
@@ -3192,9 +3194,9 @@ export class LanFlowMap {
             baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building, segs: f.segs, outline: f.outline,
         })), 0.15 * scale);
         this._cableRouter = new CableRouter(graphs, {
-            metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2, laneStep: CABLE_LANE_STEP,
+            metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
             // The wall's drawn face plus a cable's width: a drop behind a wall-hung device clears the wall.
-            face: DRAWN_WALL_M * scale / 2 + CABLE_INSET / 3,
+            face: DRAWN_WALL_M * scale / 2 + CABLE_INSET / 3 + WALL_CLEAR_M * scale,
         });
     }
 
