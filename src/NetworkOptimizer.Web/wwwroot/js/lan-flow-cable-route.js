@@ -412,6 +412,24 @@ export class CableRouter {
         for (const c of sorted) {
             if (!this.deskOf.has(c.id)) this.slots.set(c.id, { a: this._nextSlot(c.fromKey), b: this._nextSlot(c.toKey) });
         }
+        // At each source the same slots, handed out by heading: the run bound furthest one way along the wall takes
+        // the slot furthest that way. Handed out by capacity, two runs at one height left the wall swapped and crossed (TJ).
+        const bySource = new Map();
+        for (const c of sorted) {
+            if (this.deskOf.has(c.id) || c.fromKey === undefined) continue;
+            if (!bySource.has(c.fromKey)) bySource.set(c.fromKey, []);
+            bySource.get(c.fromKey).push(c);
+        }
+        for (const group of bySource.values()) {
+            if (group.length < 2) continue;
+            const a = group[0].from, f = floorAt(this.graphs, a, this.slack), w = f ? wallAt(f, a.x, a.z) : null;
+            const t = w ? w.t : { x: 1, z: 0 };
+            // Toward where the run goes, the riser at its far end: a device out in the room has its riser elsewhere.
+            const end = (c) => { const fb = floorAt(this.graphs, c.to, this.slack); return fb ? this.riserFor(fb, c.to, this.slots.get(c.id).b, false) : c.to; };
+            const heading = (c) => { const e = end(c); return (e.x - c.from.x) * t.x + (e.z - c.from.z) * t.z; };
+            const slots = group.map((c) => this.slots.get(c.id).a).sort((p, q) => p - q);
+            [...group].sort((p, q) => heading(p) - heading(q)).forEach((c, i) => { this.slots.get(c.id).a = slots[i]; });
+        }
         for (const c of sorted) out.set(c.id, this.routeOne(c));
         return out;
     }
