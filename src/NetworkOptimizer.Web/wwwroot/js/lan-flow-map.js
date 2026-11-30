@@ -612,6 +612,11 @@ export class LanFlowMap {
         // WASD keyboard navigation: W/S = zoom in/out, A/D = orbit left/right
         this._keys = {};
         this._onKeyDown = (e) => {
+            if (e.key === 'Enter' && this._repositionMode) {
+                e.preventDefault();
+                this._confirmReposition();
+                return;
+            }
             if (e.key === 'Escape') {
                 if (this._repositionMode) {
                     this._cancelReposition();
@@ -5148,7 +5153,7 @@ export class LanFlowMap {
                 <span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> move
                 &nbsp;&middot;&nbsp; <span class="kbd">Q</span><span class="kbd">E</span> / <span class="kbd">Scroll</span> height
                 &nbsp;&middot;&nbsp; Drag to move
-                &nbsp;&middot;&nbsp; <span class="kbd">Click</span> place
+                &nbsp;&middot;&nbsp; <span class="kbd">Click</span> / <span class="kbd">Enter</span> place
                 &nbsp;&middot;&nbsp; <span class="kbd">Esc</span> cancel
             </span>
         `;
