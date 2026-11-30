@@ -7,11 +7,22 @@ import * as THREE from 'three';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
-const FLOOR_OPACITY = 0.25;
-const WALL_OPACITY = 0.5;
+const FLOOR_OPACITY = 0.55;
+const GROUND_OPACITY = 0.35;
+const FLOOR_TILE_M = 1.0;
+// Overhead lighting: a soft pool of light every LIGHT_GRID_M across each floor (TJ: every room gets basic, nicely
+// diffused overhead light), each LIGHT_POOL_M across.
+const LIGHT_GRID_M = 2.6;
+const LIGHT_POOL_M = 4.2;
+// Walls draw dollhouse style (TJ): a wall whose outer face looks at the camera fades to CUT_OPACITY floor to ceiling,
+// every other wall stays at WALL_OPACITY. Never a solid stub along the bottom (TJ: no cutaway house has that lip).
+// updateWallCutaway applies it as the camera moves.
+const WALL_OPACITY = 0.6;
+const CUT_OPACITY = 0.15;
+const CUT_FADE_S = 0.35;
 const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
-const FLOOR_COLOR = 0x2a3545;
+const FLOOR_COLOR = 0x8a7a68;
 const ROOF_PITCH = 0.28;
 const MAX_RIDGE_M = 3.0;
 
@@ -66,21 +77,6 @@ const INTERIOR_LOOK = {
 
 const _interiorTexCache = new Map();
 
-// Flat surround colors for the wall area around doors/windows. Approximates
-// what the adjacent wall material looks like as a solid fill.
-const SURROUND_COLORS = {
-    exterior_residential: '#707072',
-    exterior:             '#707072',
-    exterior_commercial:  '#686868',
-    wood_paneling:        '#757880',
-    wood:                 '#6B4226',
-    brick:                '#8B4225',
-    concrete:             '#808080',
-    drywall:              '#D8D2C8',
-    drywall_heavy:        '#CCC6BC',
-    metal:                '#888888',
-};
-
 const _texCache = new Map();
 
 export function buildBuildings(snap) {
@@ -97,6 +93,7 @@ export function buildBuildings(snap) {
     const spreadFactor = 1.875;
     const scale = (sceneRadius / Math.max(bounds.radius, 1.0)) * spreadFactor;
 
+    group.userData.walls = [];
     const wallHScene = WALL_HEIGHT_M * scale * 0.8;
     const wallDScene = WALL_THICKNESS_M * scale;
 
@@ -108,22 +105,25 @@ export function buildBuildings(snap) {
         // Determine winding direction from the longest wall loop to decide
         // which BoxGeometry face (+Z or -Z) is the exterior.
         const winding = _detectWinding(building, scale);
+        const surface = _buildingFloorKind(building);
+        const grain = _buildingGrain(building, scale);
 
         for (const floor of building.floors) {
             if (floor.floorNumber > maxFloorNum) maxFloorNum = floor.floorNumber;
             const floorY = floor.z * scale * 0.8;
 
-            _buildFloorPlane(floor, scale, floorY, bGroup);
-            _buildWalls(floor, scale, floorY, wallHScene, wallDScene, winding, bGroup);
+            _buildFloorPlane(floor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain);
+            _buildWalls(floor, scale, floorY, wallHScene, wallDScene, winding, bGroup, group.userData.walls);
         }
 
         const topFloor = building.floors.find(f => f.floorNumber === maxFloorNum);
         if (topFloor) {
-            _buildRoof(topFloor, building, scale, wallHScene, bGroup);
+            _buildRoof(topFloor, building, scale, wallHScene, bGroup, group.userData.walls);
         }
 
         group.add(bGroup);
     }
+    _buildGroundShadow(buildings, scale, group);
 
     return group;
 }
@@ -504,7 +504,9 @@ function _fillWallBackground(ctx, w, h, widthM, heightM, bgTex, fallback) {
     if (bgTex && bgTex.canvas) {
         const tileW = w * (bgTex.tileSizeM / widthM);
         const tileH = h * (bgTex.tileSizeM / heightM);
-        for (let ty = 0; ty < h; ty += tileH) {
+        // From the floor up, as a plain wall's repeating texture runs: tiled from the top, the pattern sat out of
+        // phase with the walls beside it (TJ: a seam above doors and windows).
+        for (let ty = h - tileH; ty > -tileH; ty -= tileH) {
             for (let tx = 0; tx < w; tx += tileW) {
                 ctx.drawImage(bgTex.canvas, tx, ty, tileW, tileH);
             }
@@ -861,7 +863,11 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
         const ctx = canvas.getContext('2d');
         // Get the adjacent wall's texture canvas to tile as background
         const bgTex = TEXTURED.has(adjacentMat) ? _getTexCanvas(adjacentMat) : null;
-        const fallback = SURROUND_COLORS[adjacentMat] || '#6E6E72';
+        // The surround is the neighboring wall itself, in its own color and lit the same way, so the wall runs on
+        // unbroken round the opening (TJ: a step in shade beside and above a door).
+        const adjHex = REALISTIC_COLORS[adjacentMat] || '#94a3b8';
+        const fallback = adjHex;
+        const plainLook = bgTex ? { roughness: 0.85 } : { roughness: 0.7, emissive: new THREE.Color(adjHex), emissiveIntensity: 0.05 };
         const drawFn = {
             window_1_pane: (c, x) => _drawWindow(c, x, 1, segLenM, WALL_HEIGHT_M, bgTex, fallback),
             window_2_pane: (c, x) => _drawWindow(c, x, 2, segLenM, WALL_HEIGHT_M, bgTex, fallback),
@@ -878,7 +884,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
             transparent: WALL_OPACITY < 1.0,
             opacity: WALL_OPACITY,
             depthWrite: WALL_OPACITY >= 1.0,
-            roughness: 0.85,
+            ...plainLook,
         });
 
         // If the adjacent wall has an interior look, build a second canvas
@@ -888,7 +894,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
             const intCanvas = document.createElement('canvas');
             const intCtx = intCanvas.getContext('2d');
             const intBg = _getInteriorTexCanvas(intKey);
-            const intFallback = SURROUND_COLORS.drywall || '#D8D2C8';
+            const intFallback = REALISTIC_COLORS.drywall;
             if (drawFn === null) return exteriorMat;
             // Re-draw the same door/window but with interior background
             const intDrawFn = {
@@ -914,7 +920,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
             return [exteriorMat, exteriorMat, exteriorMat, exteriorMat, face4, face5];
         }
 
-        exteriorMat.side = THREE.DoubleSide;
+        // FrontSide like every wall: a box has its own back face, and DoubleSide drew its inside too, darker.
         return exteriorMat;
     }
 
@@ -984,7 +990,7 @@ function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
 
 // -- floor plane (convex hull of wall points, not axis-aligned bbox) ----------
 
-function _buildFloorPlane(floor, scale, floorY, parent) {
+function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0) {
     const pts = [];
     for (const wall of floor.walls) {
         for (const pt of wall.points) {
@@ -1024,19 +1030,297 @@ function _buildFloorPlane(floor, scale, floorY, parent) {
     geo.computeVertexNormals();
     _fixNormals(geo);
 
+    // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan meters.
+    const basement = kind === 'concrete';
+    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
+    // Laid along the building's grain (_buildingGrain), not the map's axes (TJ: planks ran diagonally in a rotated plan).
+    const ca = Math.cos(-grain), sa = Math.sin(-grain);
+    const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
+    for (let i = 0; i < triCount * 3; i++) {
+        const x = verts[i * 3], z = verts[i * 3 + 2];
+        uv[i * 2] = (x * ca - z * sa) / tileScene;
+        uv[i * 2 + 1] = (x * sa + z * ca) / tileScene;
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    // The overhead light is painted into the floor itself (a second UV set across the floor's extent), so it
+    // falls only where there is floor: never past a wall (TJ: pools bled out through the walls).
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < triCount * 3; i++) { x0 = Math.min(x0, verts[i * 3]); x1 = Math.max(x1, verts[i * 3]); z0 = Math.min(z0, verts[i * 3 + 2]); z1 = Math.max(z1, verts[i * 3 + 2]); }
+    const uv1 = new Float32Array(triCount * 6);
+    for (let i = 0; i < triCount * 3; i++) { uv1[i * 2] = (verts[i * 3] - x0) / Math.max(1e-6, x1 - x0); uv1[i * 2 + 1] = (verts[i * 3 + 2] - z0) / Math.max(1e-6, z1 - z0); }
+    geo.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
+    const glow = _ceilingLightMap(outlines, x0, x1, z0, z1, scale);
     const mat = new THREE.MeshStandardMaterial({
-        color: FLOOR_COLOR,
+        color: basement ? 0x9a9a98 : kind === 'osb' ? 0xc8b08a : FLOOR_COLOR,
+        map: surface.tex,
         transparent: true,
         opacity: FLOOR_OPACITY,
         depthWrite: false,
         side: THREE.DoubleSide,
+        roughness: basement ? 0.9 : 0.75,
+        emissive: glow ? new THREE.Color(0xffe0b8) : new THREE.Color(0x000000),
+        emissiveMap: glow,
+        emissiveIntensity: glow ? 0.45 : 0,
     });
-    parent.add(new THREE.Mesh(geo, mat));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    parent.add(mesh);
 }
 
-// -- walls --------------------------------------------------------------------
+// -- shadows and light --------------------------------------------------------
 
-function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent) {
+// A wall's stand-in for the sun's shadow map: it casts in proportion to its opacity (dithered, alphaHash).
+// The depth shader takes alpha from a map only, never from opacity, so the opacity rides in a 1x1 alphaMap.
+function _wallShadowDepth(opacity) {
+    const data = new Uint8Array([255, 255, 255, 255]);
+    const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    const material = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaHash: true, alphaMap: tex });
+    const set = (o) => {
+        const g = Math.round(Math.max(0, Math.min(1, o)) * 255);
+        if (data[1] === g) return;
+        data[0] = data[1] = data[2] = g;
+        tex.needsUpdate = true;
+    };
+    set(opacity);
+    return { material, set };
+}
+
+let _floorTex = null;
+// Light planks, one tile a meter square: a few boards with soft seams and a little grain.
+function _floorTexture() {
+    if (_floorTex) return _floorTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d');
+    const boards = 5, h = 256 / boards;
+    for (let i = 0; i < boards; i++) {
+        const shade = 200 + Math.round((Math.sin(i * 12.9898) * 43758.5453 % 1 + 1) % 1 * 30);
+        ctx.fillStyle = `rgb(${shade},${shade - 8},${shade - 18})`;
+        ctx.fillRect(0, i * h, 256, h);
+        for (let g = 0; g < 40; g++) {
+            ctx.fillStyle = `rgba(90,70,50,${0.03 + (g % 5) * 0.01})`;
+            ctx.fillRect(0, i * h + ((g * 37) % h), 256, 1);
+        }
+        ctx.fillStyle = 'rgba(60,45,35,0.35)';
+        ctx.fillRect(0, i * h, 256, 1);
+        ctx.fillRect(((i * 97) % 256), i * h, 1, h);
+    }
+    _floorTex = new THREE.CanvasTexture(c);
+    _floorTex.wrapS = _floorTex.wrapT = THREE.RepeatWrapping;
+    _floorTex.colorSpace = THREE.SRGBColorSpace;
+    _floorTex.anisotropy = 4;
+    return _floorTex;
+}
+
+// A building's floors (TJ): concrete for a garage, carport, shop or the like by name; OSB for a shed, a building
+// whose outer walls are not residential, commercial or generic exterior; planks otherwise. Basements are concrete.
+const CONCRETE_BUILDING = /garage|carport|work\s*shop|\bshop\b|barn|warehouse|hangar/i;
+const FINISHED_EXTERIOR = new Set(['exterior', 'exterior_residential', 'exterior_commercial']);
+function _buildingFloorKind(building) {
+    if (CONCRETE_BUILDING.test(building.name || '')) return 'concrete';
+    let outer = null;
+    for (const f of building.floors || []) for (const w of f.walls || []) if (!outer || (w.points?.length ?? 0) > outer.points.length) outer = w;
+    return outer && outer.material && !FINISHED_EXTERIOR.has(outer.material) ? 'osb' : 'planks';
+}
+
+let _osbTex = null;
+// Oriented strand board: a tan sheet of pressed flakes, one tile 1.2 m square.
+function _osbFloorTexture() {
+    if (_osbTex) return _osbTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#c9ab7c';
+    ctx.fillRect(0, 0, 256, 256);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 900; i++) {
+        const x = rnd() * 256, y = rnd() * 256, len = 6 + rnd() * 16, a = rnd() * Math.PI, tone = 150 + rnd() * 70;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(a);
+        ctx.fillStyle = `rgba(${tone},${tone * 0.8},${tone * 0.55},0.55)`;
+        ctx.fillRect(-len / 2, -1.5, len, 3);
+        ctx.restore();
+    }
+    ctx.fillStyle = 'rgba(70,50,30,0.35)';
+    ctx.fillRect(0, 0, 256, 1);
+    ctx.fillRect(0, 0, 1, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    _osbTex = { tex, tileM: 1.2 };
+    return _osbTex;
+}
+
+// The direction most of a building's walls run, folded to a quarter turn and weighted by wall length, the same for
+// every floor: one floor's longest edge could be a diagonal wall and tilt its whole floor (TJ).
+function _buildingGrain(building, scale) {
+    const bins = new Float64Array(90);
+    for (const f of building.floors || []) for (const w of f.walls || []) {
+        const pts = (w.points || []).map((p) => toScene(p, scale));
+        for (let i = 1; i < pts.length; i++) {
+            const dx = pts[i].x - pts[i - 1].x, dz = pts[i].z - pts[i - 1].z, l = Math.hypot(dx, dz);
+            if (l < 1e-6) continue;
+            let a = Math.atan2(dz, dx) % (Math.PI / 2);
+            if (a < 0) a += Math.PI / 2;
+            bins[Math.min(89, Math.floor(a / (Math.PI / 2) * 90))] += l;
+        }
+    }
+    let best = 0;
+    for (let i = 1; i < 90; i++) if (bins[i] > bins[best]) best = i;
+    return (best + 0.5) / 90 * (Math.PI / 2);
+}
+
+let _concreteTex = null;
+// Plain concrete for a basement floor, from the walls' own concrete canvas.
+function _concreteFloorTexture() {
+    if (!_concreteTex) {
+        const c = _getTexCanvas('concrete');
+        _concreteTex = { tex: new THREE.CanvasTexture(c.canvas), tileM: c.tileSizeM };
+        _concreteTex.tex.wrapS = _concreteTex.tex.wrapT = THREE.RepeatWrapping;
+        _concreteTex.tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    return _concreteTex;
+}
+
+function _insidePoly(poly, x, z) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) inside = !inside;
+    }
+    return inside;
+}
+
+// Overhead lighting for one floor (TJ: every room gets basic, nicely diffused ceiling light): soft pools every
+// LIGHT_GRID_M inside the outline, painted into a map that spans the floor's extent (its uv1). Null without an outline.
+function _ceilingLightMap(outlines, x0, x1, z0, z1, scale) {
+    if (!outlines || !(x1 > x0) || !(z1 > z0)) return null;
+    const px = 512 / Math.max(x1 - x0, z1 - z0);
+    const c = document.createElement('canvas');
+    c.width = Math.max(8, Math.round((x1 - x0) * px));
+    c.height = Math.max(8, Math.round((z1 - z0) * px));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.globalCompositeOperation = 'lighter';
+    const step = LIGHT_GRID_M * scale, r = (LIGHT_POOL_M * scale / 2) * px;
+    for (let x = x0 + step / 2; x < x1; x += step) {
+        for (let z = z0 + step / 2; z < z1; z += step) {
+            if (!outlines.some((o) => _insidePoly(o, x, z))) continue;
+            // flipY: the canvas's top row is the far edge of the floor (z1).
+            const cx = (x - x0) * px, cy = (z1 - z) * px;
+            const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+            g.addColorStop(0, 'rgba(255,255,255,0.55)');
+            g.addColorStop(0.4, 'rgba(255,255,255,0.3)');
+            g.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+        }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.channel = 1;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+}
+// The ground at grade (TJ): a see-through plane around the buildings, with each building's ground-floor footprint
+// cut out. It catches shadows and fades out at its edge.
+function _buildGroundShadow(buildings, scale, group) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, ground = Infinity;
+    const groundFloors = [];
+    for (const b of buildings) {
+        for (const f of b.floors || []) {
+            if (f.floorNumber === 1) { ground = Math.min(ground, f.z * scale * 0.8); groundFloors.push(f); }
+            for (const w of f.walls || []) for (const pt of w.points || []) {
+                const p = toScene(pt, scale);
+                x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z);
+            }
+        }
+    }
+    if (!Number.isFinite(x0)) return;
+    if (!Number.isFinite(ground)) ground = Math.min(...buildings.flatMap((b) => (b.floors || []).map((f) => f.z * scale * 0.8)));
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, half = Math.max(x1 - x0, z1 - z0) * 1.5;
+    // Shape in (x, -z): rotated flat, it lands on (x, z).
+    const shape = new THREE.Shape([
+        new THREE.Vector2(cx - half, -(cz - half)), new THREE.Vector2(cx + half, -(cz - half)),
+        new THREE.Vector2(cx + half, -(cz + half)), new THREE.Vector2(cx - half, -(cz + half)),
+    ]);
+    for (const o of _outlines(groundFloors, scale) || []) shape.holes.push(new THREE.Path(o.map((p) => new THREE.Vector2(p.x, -p.z))));
+    const geo = new THREE.ShapeGeometry(shape);
+    geo.rotateX(-Math.PI / 2);
+    // UVs across the plane for the edge fade.
+    const pos = geo.attributes.position, uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) { uv[i * 2] = (pos.getX(i) - (cx - half)) / (2 * half); uv[i * 2 + 1] = (pos.getZ(i) - (cz - half)) / (2 * half); }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    const fade = document.createElement('canvas');
+    fade.width = fade.height = 128;
+    const fctx = fade.getContext('2d'), g = fctx.createRadialGradient(64, 64, 20, 64, 64, 64);
+    g.addColorStop(0, '#fff');
+    g.addColorStop(1, '#000');
+    fctx.fillStyle = g;
+    fctx.fillRect(0, 0, 128, 128);
+    const mat = new THREE.MeshStandardMaterial({
+        color: 0x2a3328, roughness: 1, metalness: 0, transparent: true, opacity: GROUND_OPACITY,
+        alphaMap: new THREE.CanvasTexture(fade), depthWrite: false,
+    });
+    const plane = new THREE.Mesh(geo, mat);
+    // See-through (TJ), so basements and underground cable runs show beneath it; drawn first among the see-through.
+    plane.renderOrder = -1;
+    plane.position.y = ground - 0.02 * scale;
+    plane.receiveShadow = true;
+    group.add(plane);
+}// -- walls --------------------------------------------------------------------
+
+function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls) {
+    // Outward is away from the middle of the floor's walls, for interior walls as for the shell.
+    let cx = 0, cz = 0, cn = 0;
+    for (const wall of floor.walls) for (const pt of wall.points || []) { const p = toScene(pt, scale); cx += p.x; cz += p.z; cn++; }
+    if (cn) { cx /= cn; cz /= cn; }
+    // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
+    // vertical seam at every joint (TJ: beside doors and windows).
+    const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
+    // Every segment end by its point, so a joint knows the segment on its other side.
+    const ends = new Map();
+    for (const wall of floor.walls) {
+        const pts = wall.points || [];
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = toScene(pts[i], scale), b = toScene(pts[i + 1], scale);
+            if (Math.hypot(b.x - a.x, b.z - a.z) < 0.001) continue;
+            for (const [p, q] of [[a, b], [b, a]]) {
+                const k = key(p);
+                if (!ends.has(k)) ends.set(k, []);
+                ends.get(k).push({ p, q });
+            }
+        }
+    }
+    // Where this segment's two faces end at point p (q its other end): mitred with the one segment meeting it
+    // there, so an outside corner closes and an inside one does not overlap; square at a free end, a junction
+    // of three or more, or a corner too sharp to mitre.
+    const halfD = wallD / 2;
+    const faceEnds = (p, q) => {
+        const len = Math.hypot(q.x - p.x, q.z - p.z), d = { x: (q.x - p.x) / len, z: (q.z - p.z) / len };
+        const n = { x: -d.z, z: d.x };
+        const square = { plus: { x: p.x + n.x * halfD, z: p.z + n.z * halfD }, minus: { x: p.x - n.x * halfD, z: p.z - n.z * halfD } };
+        const others = (ends.get(key(p)) || []).filter((o) => !(Math.abs(o.q.x - q.x) < 1e-6 && Math.abs(o.q.z - q.z) < 1e-6));
+        if (others.length !== 1) return { ...square, joined: others.length > 0 };
+        const o = others[0], ol = Math.hypot(o.q.x - p.x, o.q.z - p.z), e = { x: (o.q.x - p.x) / ol, z: (o.q.z - p.z) / ol };
+        const m = { x: -e.z, z: e.x };
+        const meet = (s) => {
+            // This face's side of the turn, and the other segment's face on that same side.
+            const sn = { x: n.x * s, z: n.z * s }, a = sn.x * e.x + sn.z * e.z;
+            let t = Math.sign(m.x * d.x + m.z * d.z) === Math.sign(a) ? 1 : -1;
+            if (Math.abs(a) < 1e-6) t = sn.x * m.x + sn.z * m.z >= 0 ? 1 : -1;
+            const p1 = { x: p.x + sn.x * halfD, z: p.z + sn.z * halfD }, p2 = { x: p.x + m.x * t * halfD, z: p.z + m.z * t * halfD };
+            const den = d.x * e.z - d.z * e.x;
+            if (Math.abs(den) < 1e-6) return p1;
+            const k = ((p2.x - p1.x) * e.z - (p2.z - p1.z) * e.x) / den;
+            const x = { x: p1.x + d.x * k, z: p1.z + d.z * k };
+            return Math.hypot(x.x - p.x, x.z - p.z) > halfD * 4 ? null : x;
+        };
+        const plus = meet(1), minus = meet(-1);
+        return plus && minus ? { plus, minus, joined: true } : { ...square, joined: true };
+    };
     for (const wall of floor.walls) {
         const pts = wall.points;
         if (!pts || pts.length < 2) continue;
@@ -1071,20 +1355,97 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent) {
                     }
                 }
             }
-            // Returns a single material or a 6-element array for per-face rendering
-            const material = _createWallMaterial(segMat, segLenM, winding, adjacentMat);
-            const geo = new THREE.BoxGeometry(segLen, wallH, wallD);
-            const mesh = new THREE.Mesh(geo, material);
-            mesh.position.set(mx, floorY + wallH / 2, mz);
-            mesh.rotation.y = -angle;
+            let ox = -dz / segLen, oz = dx / segLen;
+            if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
+            // An array, one per face: three.js applies geometry groups (which faces draw) only then.
+            let material = _createWallMaterial(segMat, segLenM, winding, adjacentMat);
+            if (!Array.isArray(material)) material = Array(6).fill(material);
+            // Faces: 0 the end at b, 1 the end at a (each only at a free end), 2 top, 3 bottom, 4 and 5 the sides.
+            const mesh = new THREE.Mesh(_wallPrism(a, b, faceEnds(a, b), faceEnds(b, a), floorY, wallH), material);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            const shade = _wallShadowDepth(WALL_OPACITY);
+            mesh.customDepthMaterial = shade.material;
+            mesh.userData.wall = { x: mx, z: mz, ox, oz, front: false, shade };
             parent.add(mesh);
+            walls.push(mesh);
         }
     }
 }
 
+// A wall segment from a to b as a prism between y0 and y0 + h, its ends where faceEnds put them (an end`s
+// `plus` corner on the side of the segment's left normal), laid out like a BoxGeometry along a to b: the same
+// face order and material slots, the same UVs on its sides (u along a to b on the +normal side, mirrored on the
+// other), and an end face only where the wall ends free.
+function _wallPrism(a, b, endA, endB, y0, h) {
+    const len = Math.hypot(b.x - a.x, b.z - a.z), d = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
+    const n = { x: -d.z, z: d.x };
+    // At b the far end's corners swap sides: faceEnds(b, a) measured its normal along b to a.
+    const A = { p: endA.plus, m: endA.minus }, B = { p: endB.minus, m: endB.plus };
+    const y1 = y0 + h, u = (pt) => ((pt.x - a.x) * d.x + (pt.z - a.z) * d.z) / len;
+    const pos = [], nor = [], uv = [], idx = [], groups = [];
+    const quad = (corners, normal, uvs, slot) => {
+        const s = pos.length / 3, start = idx.length;
+        corners.forEach((c, i) => { pos.push(c.x, c.y, c.z); nor.push(normal.x, normal.y, normal.z); uv.push(uvs[i][0], uvs[i][1]); });
+        idx.push(s, s + 1, s + 2, s, s + 2, s + 3);
+        groups.push({ start, count: 6, materialIndex: slot });
+    };
+    const at = (p, y) => ({ x: p.x, y, z: p.z });
+    // 4: the +normal side, seen from outside it, u running a to b.
+    quad([at(A.p, y0), at(B.p, y0), at(B.p, y1), at(A.p, y1)], { x: n.x, y: 0, z: n.z }, [[u(A.p), 0], [u(B.p), 0], [u(B.p), 1], [u(A.p), 1]], 4);
+    // 5: the other side, u running b to a.
+    quad([at(B.m, y0), at(A.m, y0), at(A.m, y1), at(B.m, y1)], { x: -n.x, y: 0, z: -n.z }, [[1 - u(B.m), 0], [1 - u(A.m), 0], [1 - u(A.m), 1], [1 - u(B.m), 1]], 5);
+    quad([at(A.p, y1), at(B.p, y1), at(B.m, y1), at(A.m, y1)], { x: 0, y: 1, z: 0 }, [[0, 1], [1, 1], [1, 0], [0, 0]], 2);
+    quad([at(A.m, y0), at(B.m, y0), at(B.p, y0), at(A.p, y0)], { x: 0, y: -1, z: 0 }, [[0, 0], [1, 0], [1, 1], [0, 1]], 3);
+    if (!endB.joined) quad([at(B.p, y0), at(B.m, y0), at(B.m, y1), at(B.p, y1)], { x: d.x, y: 0, z: d.z }, [[0, 0], [1, 0], [1, 1], [0, 1]], 0);
+    if (!endA.joined) quad([at(A.m, y0), at(A.p, y0), at(A.p, y1), at(A.m, y1)], { x: -d.x, y: 0, z: -d.z }, [[0, 0], [1, 0], [1, 1], [0, 1]], 1);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    for (const g of groups) geo.addGroup(g.start, g.count, g.materialIndex);
+    return geo;
+}
+
+
+/**
+ * Dollhouse walls: a wall whose outer face looks at the camera (between it and the rooms) fades to CUT_OPACITY;
+ * the walls behind stay at WALL_OPACITY. A roof fades the same way while the camera is above its eaves, back to
+ * ROOF_OPACITY below them. Only walls and roofs that change side are touched.
+ */
+export function updateWallCutaway(group, camera, dt = 0) {
+    const walls = group?.userData.walls;
+    if (!walls?.length) return false;
+    const fading = (group.userData.fading ??= new Set());
+    const c = camera.position, last = group.userData.cutCam;
+    if (!last || Math.abs(last.x - c.x) + Math.abs(last.y - c.y) + Math.abs(last.z - c.z) >= 1e-3) {
+        group.userData.cutCam = { x: c.x, y: c.y, z: c.z };
+        for (const mesh of walls) {
+            const w = mesh.userData.wall;
+            const front = w.roof ? c.y > w.eaveY : (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
+            if (front === w.front) continue;
+            w.front = front;
+            w.target = front ? CUT_OPACITY : (w.roof ? ROOF_OPACITY : WALL_OPACITY);
+            fading.add(mesh);
+        }
+    }
+    // A wall changing side fades over CUT_FADE_S rather than switching (TJ). True when a wall changed (its shadow too).
+    if (!fading.size) return false;
+    const stepBy = dt > 0 ? (WALL_OPACITY - CUT_OPACITY) * dt / CUT_FADE_S : Infinity;
+    for (const mesh of fading) {
+        const w = mesh.userData.wall, mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const now = mats[0].opacity, next = now + Math.sign(w.target - now) * Math.min(Math.abs(w.target - now), stepBy);
+        for (const m of mats) m.opacity = next;
+        w.shade?.set(next);
+        if (next === w.target) fading.delete(mesh);
+    }
+    return true;
+}
+
 // -- pitched roof -------------------------------------------------------------
 
-function _buildRoof(topFloor, building, scale, wallH, parent) {
+function _buildRoof(topFloor, building, scale, wallH, parent, walls) {
     const eaveY = topFloor.z * scale * 0.8 + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale * 0.8;
 
@@ -1110,7 +1471,12 @@ function _buildRoof(topFloor, building, scale, wallH, parent) {
         emissiveIntensity: 0.03,
     });
 
-    parent.add(new THREE.Mesh(geo, mat));
+    const mesh = new THREE.Mesh(geo, mat);
+    // Part of the cutaway (TJ): from above its eaves the roof stands between the camera and every room, so it fades
+    // to CUT_OPACITY like a wall on the camera's side, and back to ROOF_OPACITY below them.
+    mesh.userData.wall = { roof: true, eaveY, front: false, target: ROOF_OPACITY };
+    walls?.push(mesh);
+    parent.add(mesh);
 }
 
 // -- footprint ----------------------------------------------------------------

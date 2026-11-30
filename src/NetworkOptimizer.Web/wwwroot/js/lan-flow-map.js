@@ -13,8 +13,104 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { buildBuildings } from './lan-flow-buildings.js?v=3';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=7';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// Ambient occlusion that leaves out what should not darken anything: walls cut away on the camera side, label
+// sprites, halos and anything near invisible (GTAOPass alone hides only points and lines), and the groups in
+// `skip`: cables, particles, labels and ISPs, whose AO blurred into a light sheath round every pipe (TJ).
+
+// A bundle strand's path, moved by s along the wall it runs on: across the path and parallel to the nearest wall's
+// face (wall normal x direction), so a strand never moves toward or into the wall. Off any wall, sideways and level.
+// The side keeps its sign through bends; the first point stays put, so the strands gather at the device.
+// Per segment of a path: its direction T and the side W a bundle strand is offset along (wall normal x direction,
+// its sign kept through bends). Shared by offsetAlongWall and the strand order, so both use the same side.
+function wallSides(P, normalAt) {
+    const V = THREE.Vector3, T = [], W = [];
+    let prev = null;
+    for (let i = 0; i < P.length - 1; i++) {
+        const d = P[i + 1].clone().sub(P[i]);
+        const t = d.lengthSq() > 1e-12 ? d.normalize() : (T[i - 1]?.clone() ?? new V(1, 0, 0));
+        T.push(t);
+        // The wall the segment arrives at: a riser climbing from a basement takes the wall it rises to, not one it
+        // passes (its midpoint can sit by another floor's wall, at another angle).
+        const n = normalAt(P[i + 1]) ?? normalAt(P[i].clone().add(P[i + 1]).multiplyScalar(0.5));
+        let w = n ? n.clone().cross(t) : new V();
+        if (w.lengthSq() < 1e-6) w = new V(0, 1, 0).cross(t);
+        if (w.lengthSq() < 1e-6) w = prev ? prev.clone() : new V(1, 0, 0);
+        w.normalize();
+        if (prev && w.dot(prev) < 0) w.negate();
+        prev = w;
+        W.push(w);
+    }
+    return { T, W };
+}
+
+function offsetAlongWall(pts, s, normalAt) {
+    if (!s || pts.length < 2) return pts;
+    const V = THREE.Vector3, P = pts.map((p) => new V(p.x, p.y, p.z));
+    const { T, W } = wallSides(P, normalAt);
+    const O = W.map((w) => w.clone().multiplyScalar(s));
+    const out = [{ ...pts[0] }];
+    for (let j = 1; j < P.length - 1; j++) {
+        const p1 = P[j].clone().add(O[j - 1]), d1 = T[j - 1], p2 = P[j].clone().add(O[j]), d2 = T[j];
+        const rr = p1.clone().sub(p2), bb = d1.dot(d2), den = 1 - bb * bb;
+        let a = 0, b = 0;
+        if (den > 1e-6) { a = (bb * d2.dot(rr) - d1.dot(rr)) / den; b = (d2.dot(rr) - bb * d1.dot(rr)) / den; }
+        const m = p1.addScaledVector(d1, a).add(p2.addScaledVector(d2, b)).multiplyScalar(0.5);
+        out.push({ x: m.x, y: m.y, z: m.z });
+    }
+    const last = P[P.length - 1].clone().add(O[O.length - 1]);
+    out.push({ x: last.x, y: last.y, z: last.z });
+    return out;
+}
+
+// A cable's path moved sideways by (a, b) across its direction, as one strand of a bundle: frames carried along the
+// path (parallel transport) so the pack keeps its shape through bends, each corner where the two offset legs meet.
+// The first point stays put, so the strands gather at the device the bundle leaves.
+function offsetPolyline(pts, a, b) {
+    if (!a && !b || pts.length < 2) return pts;
+    const V = THREE.Vector3, P = pts.map((p) => new V(p.x, p.y, p.z)), T = [];
+    for (let i = 0; i < P.length - 1; i++) {
+        const d = P[i + 1].clone().sub(P[i]);
+        T.push(d.lengthSq() > 1e-12 ? d.normalize() : (T[i - 1]?.clone() ?? new V(1, 0, 0)));
+    }
+    let u = new V(0, 1, 0).cross(T[0]);
+    if (u.lengthSq() < 1e-8) u = new V(1, 0, 0);
+    u.normalize();
+    const O = [], q = new THREE.Quaternion();
+    for (let i = 0; i < T.length; i++) {
+        if (i > 0) u.applyQuaternion(q.setFromUnitVectors(T[i - 1], T[i])).normalize();
+        O.push(u.clone().multiplyScalar(a).add(T[i].clone().cross(u).multiplyScalar(b)));
+    }
+    const out = [{ ...pts[0] }];
+    for (let j = 1; j < P.length - 1; j++) {
+        // Where the leg in and the leg out, each offset, come closest.
+        const p1 = P[j].clone().add(O[j - 1]), d1 = T[j - 1], p2 = P[j].clone().add(O[j]), d2 = T[j];
+        const r = p1.clone().sub(p2), bb = d1.dot(d2), den = 1 - bb * bb;
+        let s = 0, t = 0;
+        if (den > 1e-6) { s = (bb * d2.dot(r) - d1.dot(r)) / den; t = (d2.dot(r) - bb * d1.dot(r)) / den; }
+        const m = p1.addScaledVector(d1, s).add(p2.addScaledVector(d2, t)).multiplyScalar(0.5);
+        out.push({ x: m.x, y: m.y, z: m.z });
+    }
+    const last = P[P.length - 1].clone().add(O[O.length - 1]);
+    out.push({ x: last.x, y: last.y, z: last.z });
+    return out;
+}
+
+class MapAOPass extends GTAOPass {
+    overrideVisibility() {
+        super.overrideVisibility();
+        for (const g of this.skip || []) if (g) g.visible = false;
+        this.scene.traverse((o) => {
+            if (!o.visible) return;
+            const m = Array.isArray(o.material) ? o.material[0] : o.material;
+            if (o.isSprite || o.userData?.wall?.front || o.userData?.isHalo || (m && m.transparent && m.opacity < 0.3)) o.visible = false;
+        });
+    }
+}
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=17';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -22,6 +118,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=39';
 
 const COLORS = {
     background: 0x1c2128,
@@ -196,6 +293,9 @@ const LABEL_FADE_START_DIST = 82;
 const LABEL_FADE_END_DIST = 128;
 // Network device (DOM) labels fade sooner than the client sprites above -
 // they're denser (name + rate badge) and crowd the view faster.
+// A device label's name, this many times a client label's on screen; its CSS font size at scale 1 (0.74rem).
+const NET_LABEL_TO_CLIENT = 1.25;
+const NET_LABEL_FONT_PX = 11.84;
 const NET_LABEL_FADE_START_DIST = 66;
 const NET_LABEL_FADE_END_DIST = 102;
 // Throughput pills fade earlier still - when pulling back, device identity
@@ -223,6 +323,26 @@ const ICON_BODY_EMISSIVE = 0.1;
 // At closest zoom a network device body is this many times its real size (TJ, 2026-11-17).
 const ICON_BODY_REAL_FACTOR = 2;
 
+// A cluster shares a trunk only when its split point is this far from its switch (meters).
+const BUNDLE_MIN_TRUNK_M = 4;
+
+// A bundle comes out of a wall only when one is this close to its cluster (meters).
+const BUNDLE_WALL_REACH_M = 1.5;
+
+// Cable ends from one device this close together (meters, chained) share one trunk to where they sit.
+const CABLE_CLUSTER_M = 1.5;
+
+// A routed cable's girth as a share of a straight pipe's for the same speed.
+const CABLE_GIRTH = 0.5;
+// Outside a building a cable widens back to full girth over this many meters.
+const CABLE_TAPER_M = 2;
+
+// How far below the drawn ceiling a ceiling-mount AP's center sits, in meters: its body hugs the ceiling.
+const CEILING_AP_DROP_M = 0.1;
+
+// Access technologies (MonitoringPathView's display strings) that reach the gateway over the air.
+const WIRELESS_ACCESS = new Set(['Cellular', 'Satellite', 'Fixed Wireless']);
+
 const NODE_KIND = {
     Gateway: 0,
     Switch: 1,
@@ -246,6 +366,19 @@ const LINK_HOVER_SWELL = 1.8;
 const LINK_SWELL_MS = 150;
 const LINK_HINT_MS = 750;
 const WAN_LABEL_THRESHOLD_BPS = 500_000;
+// Wired cables: their offset from the face of the wall they run up or down, about a thin pipe's radius so it rests on the wall (the router adds half
+// the drawn wall), the spacing of cables side by side on it, in scene units (wide enough for the
+// thickest pipe at full zoom swell), and how sharply a bend is rounded.
+const CABLE_INSET = 0.12;
+// Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
+const DRAWN_WALL_M = 0.15;
+// A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
+const WALL_CLEAR_M = 0.01;
+const CABLE_LANE_STEP = 0.65;
+// One radius for every bend, tight enough for the desk lanes (about 0.33 apart): a long run with the old
+// 0.6 swept a wide curve beside the desk cables' tight ones, which read as a mistake.
+const CABLE_BEND_RADIUS = 0.15;
+const CABLE_BEND_SAMPLES = 12;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
 const MODE_ROW = `<div class="lan-flow-map-help-row lan-flow-map-mode-row"><span>Mode</span><span class="lan-flow-map-chips">
     <span class="lan-flow-map-chip" data-control-mode="map" role="button" tabindex="0">Map</span>
@@ -397,7 +530,13 @@ export class LanFlowMap {
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this.renderer.setSize(width, height, false);
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        this.renderer.toneMappingExposure = 1.15;
+        // 1.0 since the lit scene (environment light, light floors and walls); 1.15 suited the old dark one.
+        this.renderer.toneMappingExposure = 1.0;
+        // Soft sun shadows, rendered only when something that casts one changes (_shadowDirty), never per frame.
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.shadowMap.autoUpdate = false;
+        this._shadowDirty = true;
 
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(COLORS.background);
@@ -412,15 +551,21 @@ export class LanFlowMap {
         // require layers + a separate composer pass; for now, full-scene bloom with
         // conservative parameters keeps device meshes from blowing out while making
         // the particle streams genuinely glow.
-        this.composer = new EffectComposer(this.renderer);
+        // A multisampled target: the composer's own buffers otherwise drop the renderer's antialiasing.
+        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4 }));
         this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this.composer.setSize(width, height);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
+        // Ambient occlusion: soft darkening where things meet. Its radius follows the map's meters (_rebuildBuildings).
+        this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
+        this.composer.addPass(this.aoPass);
         this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(width, height),
             0.45,   // strength (0.85 was too intense, 0.21 was too tame, this is the middle)
             0.45,   // radius
-            0.45,   // threshold (between original 0.32 and the over-conservative 0.55)
+            // Only the truly bright glows (particles, a hovered pipe): at 0.45 a white AP and pale walls in the lit
+            // scene glowed too and washed out the AP's logo (TJ).
+            0.85,   // threshold
         );
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(new OutputPass());
@@ -533,13 +678,22 @@ export class LanFlowMap {
         document.addEventListener('visibilitychange', this._saveCameraOnHide);
         window.addEventListener('pagehide', this._saveCameraOnLeave);
 
-        // Subtle hemispheric lighting so nodes have a sense of depth without flat shading.
-        const hemi = new THREE.HemisphereLight(0xb1d4ff, 0x1a2029, 0.55);
-        const ambient = new THREE.AmbientLight(0xffffff, 0.35);
-        const key = new THREE.DirectionalLight(0xffffff, 0.7);
+        // Studio-style environment light for soft fill and reflections, with the old fill lights turned down to match.
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environmentIntensity = 0.55;
+        pmrem.dispose();
+        const hemi = new THREE.HemisphereLight(0xb1d4ff, 0x1a2029, 0.3);
+        const ambient = new THREE.AmbientLight(0xffffff, 0.12);
+        // The sun: the one light that casts shadows, framed on the buildings in _fitSun.
+        const key = new THREE.DirectionalLight(0xfff4e6, 1.1);
         key.position.set(40, 60, 30);
-        this.scene.add(hemi, ambient, key);
-
+        key.castShadow = true;
+        key.shadow.mapSize.set(2048, 2048);
+        key.shadow.bias = -0.0004;
+        key.shadow.normalBias = 0.02;
+        this._sun = key;
+        this.scene.add(hemi, ambient, key, key.target);
 
         // Container groups so toggling layers is cheap.
         this.buildingGroup = new THREE.Group();
@@ -549,6 +703,7 @@ export class LanFlowMap {
         this.particleGroup = new THREE.Group();
         this.labelGroup = new THREE.Group();
         this.scene.add(this.buildingGroup, this.nodeGroup, this.linkGroup, this.cloudGroup, this.particleGroup, this.labelGroup);
+        if (this.aoPass) this.aoPass.skip = [this.linkGroup, this.particleGroup, this.labelGroup, this.cloudGroup];
     }
 
     _initInteractions() {
@@ -920,6 +1075,45 @@ export class LanFlowMap {
         this.buildingGroup = buildBuildings(snap);
         this.buildingGroup.visible = this._overlays.buildings;
         this.scene.add(this.buildingGroup);
+        this._fitSun();
+        // AO in the map's meters: a contact shadow about half a meter deep.
+        const s = Number.isFinite(this._anchorScale) ? this._anchorScale : 1;
+        this.aoPass?.updateGtaoMaterial({ radius: 0.5 * s, thickness: 0.5 * s, distanceExponent: 1.5, scale: 1 });
+        this._shadowDirty = true;
+    }
+
+    // Frames the sun's shadow camera on the buildings (or the network without them), from a fixed high angle.
+    _fitSun() {
+        const sun = this._sun;
+        if (!sun) return;
+        // Framed on the walls and the devices only: the ground plane (three times the buildings) and the ISPs far
+        // out stretched one shadow map so thin that a device's shadow was a texel or two and blurred away (TJ).
+        const box = new THREE.Box3();
+        for (const wall of this.buildingGroup?.userData.walls || []) box.expandByObject(wall);
+        for (const [id, p] of this._positions) if (!this._cloudMeshes?.has(id)) box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z));
+        if (box.isEmpty()) return;
+        const c = box.getCenter(new THREE.Vector3()), r = Math.max(10, box.getSize(new THREE.Vector3()).length() / 2);
+        const dir = new THREE.Vector3(0.45, 0.8, 0.4).normalize();
+        sun.position.copy(c).addScaledVector(dir, r * 2);
+        sun.target.position.copy(c);
+        const cam = sun.shadow.camera;
+        cam.left = -r; cam.right = r; cam.top = r; cam.bottom = -r; cam.near = 0.1; cam.far = r * 4;
+        cam.updateProjectionMatrix();
+        this._shadowDirty = true;
+    }
+
+    // Which meshes cast the sun's shadow: device bodies and cables, never halos, glows or faint radio links.
+    _refreshShadowCasters() {
+        const cast = (o) => {
+            if (!o.isMesh) return;
+            const m = Array.isArray(o.material) ? o.material[0] : o.material;
+            o.castShadow = !o.userData?.isHalo && (m?.opacity ?? 1) > 0.3;
+        };
+        for (const g of this.nodeGroup?.children || []) {
+            if (g.userData?.halo) g.userData.halo.userData.isHalo = true;
+            g.traverse(cast);
+        }
+        this.linkGroup?.traverse(cast);
     }
 
     async _pollLive() {
@@ -992,7 +1186,10 @@ export class LanFlowMap {
                     // Precise saved height (3D reposition) wins over the
                     // MountType / device-kind estimate. p.z is the floor's base
                     // elevation in metres; heightM is metres above that.
-                    const mountM = Number.isFinite(p.heightM) ? p.heightM
+                    // A ceiling-mount AP sits flush under the drawn ceiling (walls are WALL_H_M tall),
+                    // whatever height was saved: below it, it hung on its cable from the attic.
+                    const mountM = node.mountType === 'ceiling' ? WALL_H_M - CEILING_AP_DROP_M
+                        : Number.isFinite(p.heightM) ? p.heightM
                         : node.mountType ? (mountOffsetM[node.mountType] || 0)
                         : isClient ? WALL_H_M * 0.5
                         : isInfra ? WALL_H_M * 0.15
@@ -1337,6 +1534,7 @@ export class LanFlowMap {
         if (wallYaw != null) holder.rotation.y = wallYaw;
         holder.add(core);
         group.add(holder);
+        this._shadowDirty = true;
 
         const box = entry.bounds.clone().applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(holder.quaternion));
         group.userData.core = core;
@@ -1473,9 +1671,17 @@ export class LanFlowMap {
         // Each Virtual Hub's port speed, from the link into it, for its members' pipes (_makePipeMesh).
         this._hubPortCapacity = new Map();
         const hubIds = new Set((snap.nodes || []).filter(n => n.kind === NODE_KIND.VirtualHub).map(n => n.id));
+        this._hubIds = hubIds;
         for (const link of snap.links || []) {
             if (hubIds.has(link.toNodeId) && link.capacityBps > 0) this._hubPortCapacity.set(link.toNodeId, link.capacityBps);
         }
+        // Rack switches and gateways: their cables are structured cabling (ceiling or under the floor).
+        // Switches, gateways and APs (an AP with switch ports): a cable jacks into one at its own point
+        // across its face (CableRouter.routeOne).
+        this._netIds = new Set((snap.nodes || []).filter(n => n.kind === NODE_KIND.Switch || n.kind === NODE_KIND.Gateway || n.kind === NODE_KIND.AccessPoint).map(n => n.id));
+        this._rackIds = new Set((snap.nodes || [])
+            .filter(n => (n.kind === NODE_KIND.Switch || n.kind === NODE_KIND.Gateway) && isRackModel(n.model)).map(n => n.id));
+        this._planCables(snap);
         for (const link of snap.links || []) {
             const a = this._positions.get(link.fromNodeId);
             const b = this._positions.get(this._linkDrawnToId(link));
@@ -1488,12 +1694,7 @@ export class LanFlowMap {
             const pipe = this._makePipeMesh(effA, effB, link);
             this.linkGroup.add(pipe);
 
-            const down = new ParticleStream({
-                from: effA, to: effB, color: COLORS.downstream, particleCount: 0, sizeScale: this._linkScale,
-            });
-            const up = new ParticleStream({
-                from: effB, to: effA, color: COLORS.upstream, particleCount: 0, sizeScale: this._linkScale,
-            });
+            const { down, up } = this._makeStreams(pipe, effA, effB);
             this.particleGroup.add(down.mesh, up.mesh);
 
             this._linkMeshes.set(link.id, { pipe, down, up, link });
@@ -1571,6 +1772,14 @@ export class LanFlowMap {
         const innerRadius = 80;
         const outerRadius = 100;
         const allClouds = snap.clouds || [];
+        // Access ISPs on a wire (fibre, coax, copper): their WAN pipe is a cable, routed like one.
+        this._wiredAccessClouds = new Set(allClouds
+            .filter((c) => c.kind === 0 /* AccessIsp */ && !c.cellularKind && !WIRELESS_ACCESS.has(c.accessTechnology))
+            .map((c) => c.id));
+        // Satellite: the dish is on the roof, so the gateway's cable runs up to it (CableRouter.routeRoof).
+        this._roofAccessClouds = new Set(allClouds
+            .filter((c) => c.kind === 0 /* AccessIsp */ && c.accessTechnology === 'Satellite')
+            .map((c) => c.id));
         this._radioAccessClouds = new Set(allClouds
             .filter((c) => c.kind === 0 /* AccessIsp */ && (c.cellularKind || ['Cellular', 'Fixed Wireless', 'Satellite'].includes(c.accessTechnology)))
             .map((c) => c.id));
@@ -1748,6 +1957,14 @@ export class LanFlowMap {
                 '| capacityBps:', link.capacityBps, '(type:', typeof link.capacityBps, ')');
             return new THREE.Group();
         }
+        const route = this._cableRoute(link, a, b);
+        // A cable draws at CABLE_GIRTH of a straight pipe's girth inside a building, where it runs beside walls
+        // and other cables (at full girth it read as a hose), and at full girth outdoors and underground. A cable
+        // between buildings tapers: thin where it runs within a building, full between them (TJ: beside an in-
+        // building cable of the same speed it looked far thicker).
+        if (route && route.points.length > 2) {
+            return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside);
+        }
         const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
@@ -1758,6 +1975,8 @@ export class LanFlowMap {
             metalness: 0.0,
             transparent: true,
             opacity: restOpacity,
+            // No depth: a device label drawn after the links stays in front of them, and only walls and devices hide it (TJ).
+            depthWrite: false,
         });
         const mesh = new THREE.Mesh(geo, mat);
 
@@ -1768,6 +1987,127 @@ export class LanFlowMap {
         mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
         mesh.userData = { link, baseRadius, cool, restOpacity };
         return mesh;
+    }
+
+    // A cable along its route: straight runs joined by rounded bends. The tube is built in world space,
+    // so its girth cannot be scaled on its axes like a straight pipe: a vertex offset along the normals
+    // (userData.grow, set by _applyZoomScaling) widens or narrows it instead.
+    // `drawFrom`: the route point the tube starts at (a bundle member that does not draw the shared trunk);
+    // its particles still run the whole route.
+    // `taper`: thin (CABLE_GIRTH) within a building's footprint, widening to full over CABLE_TAPER_M outside it.
+    // A branch of a shared strand (`drawFrom` at the split) starts where the split's bend leaves the shared straight run,
+    // so every branch curves away from the same point on the strand at the standard radius. Never from the corner point
+    // itself: a rounded bend misses it, and the branches started apart from the strand (TJ: gaps).
+    _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0, taper = false) {
+        const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
+        const path = new THREE.CurvePath();
+        let prev = v[0], bendStart = null;
+        for (let i = 1; i < v.length - 1; i++) {
+            const p = v[i], r = Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2, v[i + 1].distanceTo(p) / 2);
+            const p1 = p.clone().add(v[i - 1].clone().sub(p).setLength(r));
+            const p2 = p.clone().add(v[i + 1].clone().sub(p).setLength(r));
+            // The furthest back any member's bend can start, so it lies on the straight run of every member alike. The run
+            // is split there, so the tube has a ring exactly at it: the branch otherwise snapped to its own bend's start,
+            // off the strand wherever its bend was tighter (TJ: a gap and a loose ring).
+            if (i === drawFrom) {
+                bendStart = p.clone().add(v[i - 1].clone().sub(p).setLength(Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2)));
+                if (prev.distanceTo(bendStart) > 1e-4 && bendStart.distanceTo(p1) > 1e-4) { path.add(new THREE.LineCurve3(prev, bendStart)); prev = bendStart; }
+            }
+            if (prev.distanceTo(p1) > 1e-4) path.add(new THREE.LineCurve3(prev, p1));
+            path.add(new THREE.QuadraticBezierCurve3(p1, p, p2));
+            prev = p2;
+        }
+        path.add(new THREE.LineCurve3(prev, v[v.length - 1]));
+        // Sampled piece by piece: a straight run by its two ends, a bend by CABLE_BEND_SAMPLES points.
+        // The tube puts a ring on every sample, and the particles run through the same points, so
+        // both trace each bend smoothly. Even spacing gave a bend two or three rings: a faceted kink,
+        // and dots cutting the corner off the tube.
+        const along = [];
+        for (const piece of path.curves) {
+            for (const p of piece.getPoints(piece.isLineCurve3 ? 1 : CABLE_BEND_SAMPLES)) {
+                if (!along.length || along[along.length - 1].distanceTo(p) > 1e-4) along.push(p);
+            }
+        }
+        let drawn = along;
+        if (drawFrom > 0 && drawFrom < points.length - 1) {
+            const at = bendStart ?? v[drawFrom];
+            let k = 0;
+            along.forEach((p, i) => { if (p.distanceTo(at) < along[k].distanceTo(at)) k = i; });
+            if (k < along.length - 1) drawn = along.slice(k);
+        }
+        const outlines = taper ? (this._cableRouter?.graphs || []).map((g) => g.outline).filter(Boolean) : [];
+        // Thin within a building, widening smoothly to full over CABLE_TAPER_M outside it (TJ: a step at the
+        // wall was too abrupt). Runs near a building get extra rings so the widening is smooth.
+        const reach = CABLE_TAPER_M * (this._cableRouter?.planMetre ?? 1);
+        const outside = (p) => {
+            if (outlines.some((o) => insideOutline(o, p.x, p.z))) return 0;
+            return Math.min(...outlines.map((o) => nearestOutlinePoint(o, p.x, p.z).d));
+        };
+        const factor = (p) => {
+            const s = Math.min(1, outside(p) / reach), e = s * s * (3 - 2 * s);
+            return CABLE_GIRTH + (1 - CABLE_GIRTH) * e;
+        };
+        if (outlines.length) {
+            const dense = [drawn[0]];
+            for (let i = 1; i < drawn.length; i++) {
+                const p = drawn[i - 1], q = drawn[i];
+                const near = Math.min(outside(p), outside(q)) < reach;
+                const n = near ? Math.min(40, Math.ceil(p.distanceTo(q) / (reach / 6))) : 1;
+                for (let k = 1; k < n; k++) dense.push(p.clone().lerp(q, k / n));
+                dense.push(q);
+            }
+            drawn = dense;
+        }
+        const RADIAL = 12;
+        const geo = new THREE.TubeGeometry(new SampledCurve(drawn), drawn.length - 1, baseRadius, RADIAL, false);
+        // Per ring: its girth factor, applied to the ring and to the zoom offset (aGirth in the shader).
+        const girth = new Float32Array(drawn.length * (RADIAL + 1)).fill(1);
+        if (outlines.length) {
+            const pos = geo.attributes.position;
+            drawn.forEach((c, i) => {
+                const g = factor(c);
+                if (g >= 1) return;
+                for (let j = 0; j <= RADIAL; j++) {
+                    const k = i * (RADIAL + 1) + j;
+                    girth[k] = g;
+                    pos.setXYZ(k, c.x + (pos.getX(k) - c.x) * g, c.y + (pos.getY(k) - c.y) * g, c.z + (pos.getZ(k) - c.z) * g);
+                }
+            });
+            pos.needsUpdate = true;
+        }
+        geo.setAttribute('aGirth', new THREE.BufferAttribute(girth, 1));
+        const grow = { value: 0 };
+        // A cable's look, or a radio link's for a satellite WAN up to its dish.
+        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
+        const mat = new THREE.MeshStandardMaterial({
+            color: cool,
+            emissive: cool,
+            emissiveIntensity: 0.25,
+            roughness: 0.8,
+            metalness: 0.0,
+            transparent: true,
+            opacity: restOpacity,
+            // No depth: a device label drawn after the links stays in front of them, and only walls and devices hide it (TJ).
+            depthWrite: false,
+        });
+        mat.onBeforeCompile = (shader) => {
+            shader.uniforms.uGrow = grow;
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nuniform float uGrow;\nattribute float aGirth;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * uGrow * aGirth;');
+        };
+        mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
+        return mesh;
+    }
+
+    // A link's particle streams, along its cable route when it has one.
+    _makeStreams(pipe, a, b) {
+        const path = pipe?.userData?.path;
+        const down = new ParticleStream({ from: a, to: b, path, color: COLORS.downstream, particleCount: 0, sizeScale: this._linkScale });
+        const up = new ParticleStream({ from: b, to: a, path: path ? [...path].reverse() : null, color: COLORS.upstream, particleCount: 0, sizeScale: this._linkScale });
+        return { down, up };
     }
 
     _pipeRadiusForCapacity(capacityBps) {
@@ -1870,6 +2210,8 @@ export class LanFlowMap {
         // drops off sharply near the bloom threshold: 0.5 keeps a faint one, and the text stays bright.
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, color: new THREE.Color(0.5, 0.5, 0.5) });
         const sprite = new THREE.Sprite(mat);
+        // After the flow dots (renderOrder 1), so a dot never brightens the text.
+        sprite.renderOrder = 2;
         const scaleY = 1.2 * (h / (fontSize + pad * 2));
         const scaleX = scaleY * (w / h);
         sprite.scale.set(scaleX, scaleY, 1);
@@ -1934,6 +2276,10 @@ export class LanFlowMap {
         // (every 30s). A wholesale replace was wiping wired client rates 2 seconds
         // after each snapshot, leaving the leaf pipes idle forever.
         this._currentRates = { ...(this._currentRates || {}), ...rates };
+        // A hidden group's host member carries the port's counters (_collapseHidden).
+        for (const [memberLinkId, hubLinkId] of this._hubRateAlias ?? []) {
+            if (this._currentRates[hubLinkId]) this._currentRates[memberLinkId] = this._currentRates[hubLinkId];
+        }
         const badges = this._currentBadges || {};
         const isOffline = (nodeId) => badges[nodeId]?.online === false;
         for (const [linkId, link] of this._linkMeshes) {
@@ -2158,10 +2504,8 @@ export class LanFlowMap {
 
     // Rebuild a link's pipe and particle streams between two placed nodes (geometry is baked,
     // so a moved endpoint means new meshes). Keeps the link object, so rates still key off it.
-    _rebuildLinkPipe(linkId, fromId, toId) {
+    _rebuildLinkPipe(linkId, fromId, toId, fromPos = this._positions.get(fromId), toPos = this._positions.get(toId)) {
         const old = this._linkMeshes.get(linkId);
-        const fromPos = this._positions.get(fromId);
-        const toPos = this._positions.get(toId);
         if (!old || !fromPos || !toPos) return;
         // Carry the old pipe's visibility onto the rebuilt one - a fresh mesh defaults
         // to visible, which would resurrect the pipe of a filtered-out client.
@@ -2175,8 +2519,10 @@ export class LanFlowMap {
         const pipe = this._makePipeMesh(fromPos, toPos, old.link);
         pipe.visible = wasVisible;
         this.linkGroup.add(pipe);
-        const down = new ParticleStream({ from: fromPos, to: toPos, color: COLORS.downstream, particleCount: 0, sizeScale: this._linkScale });
-        const up = new ParticleStream({ from: toPos, to: fromPos, color: COLORS.upstream, particleCount: 0, sizeScale: this._linkScale });
+        const { down, up } = this._makeStreams(pipe, fromPos, toPos);
+        // The rebuilt streams start empty; carry the rates so the flow does not stall until the next tick.
+        if (old.down?._rateBps) down.setRate(old.down._rateBps);
+        if (old.up?._rateBps) up.setRate(old.up._rateBps);
         down.mesh.visible = wasVisible;
         up.mesh.visible = wasVisible;
         this.particleGroup.add(down.mesh, up.mesh);
@@ -2509,7 +2855,20 @@ export class LanFlowMap {
             // dots visibly stop with the polling; otherwise they keep flowing
             // off whatever the last rate snapshot was.
             if (!this._paused) {
+                // A dot flowing into or out of a device is hidden while inside that device's body (TJ): its drawn bounds,
+                // worked out once per device per frame.
+                const bounds = new Map();
+                const boundsOf = (id) => {
+                    if (bounds.has(id)) return bounds.get(id);
+                    const core = this._nodeMeshes.get(id)?.userData?.core;
+                    const box = core?.visible !== false && core ? new THREE.Box3().setFromObject(core) : null;
+                    bounds.set(id, box && !box.isEmpty() ? box : null);
+                    return bounds.get(id);
+                };
                 for (const link of this._linkMeshes.values()) {
+                    const ends = [boundsOf(link.link.fromNodeId), boundsOf(this._linkDrawnToId(link.link))].filter(Boolean);
+                    link.down.skip = ends;
+                    link.up.skip = ends;
                     link.down.advance(dt);
                     link.up.advance(dt);
                 }
@@ -2521,6 +2880,12 @@ export class LanFlowMap {
 
             // Camera-distance size compensation for devices, pipes, particles.
             this._applyZoomScaling();
+            if (updateWallCutaway(this.buildingGroup, this.camera, dt)) this._shadowDirty = true;
+            if (this._shadowDirty) {
+                this._shadowDirty = false;
+                this._refreshShadowCasters();
+                this.renderer.shadowMap.needsUpdate = true;
+            }
 
             // Render through the composer so bloom + tone mapping apply.
             this.composer.render();
@@ -2673,8 +3038,25 @@ export class LanFlowMap {
         // times as thick as the short pipes beside it where you were looking.
         const axis = this._pipeAxis ??= new THREE.Vector3();
         const toCam = this._pipeToCam ??= new THREE.Vector3();
+        const seg = this._pipeSeg ??= new THREE.Line3();
+        const near = this._pipeNear ??= new THREE.Vector3();
         for (const { pipe, down, up } of this._linkMeshes.values()) {
             if (!pipe) continue;
+            if (pipe.userData?.routed) {
+                // A routed cable: the nearest point of any of its runs, and its girth by vertex offset.
+                const path = pipe.userData.path;
+                let d = Infinity;
+                for (let i = 1; i < path.length; i++) {
+                    seg.set(path[i - 1], path[i]).closestPointToPoint(camPos, true, near);
+                    d = Math.min(d, near.distanceTo(camPos));
+                }
+                const z = Math.max(linkMin, Math.min(linkMax, d / LINK_ZOOM_REF_DIST));
+                pipe.userData.zoom = z;
+                pipe.userData.grow.value = pipe.userData.baseRadius * (z * pipe.userData.swell - 1);
+                down?.setZoom(z);
+                up?.setZoom(z);
+                continue;
+            }
             let dist = camPos.distanceTo(pipe.position);
             const height = pipe.geometry?.parameters?.height;
             if (pipe.isMesh && height > 0) {
@@ -2808,7 +3190,6 @@ export class LanFlowMap {
         }
     }
 
-
     // ---- Room-aware client placement -------------------------------------------------
     //
     // An unplaced client belongs in the room its AP is in, not on a ring around it. Rooms are
@@ -2818,7 +3199,7 @@ export class LanFlowMap {
     // the caller falls back to the ring.
     _buildRoomWalls(snap, scale) {
         this._wallSegs = [];
-        for (const b of snap.buildings || []) {
+        (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
                 const segs = [];
                 // The building's outline on this floor: the wall loop enclosing the most area.
@@ -2834,11 +3215,268 @@ export class LanFlowMap {
                     }
                     if (Math.abs(a) / 2 > outlineArea) { outlineArea = Math.abs(a) / 2; outline = pts; }
                 }
-                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, segs, outline });
+                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, level: f.floorNumber, segs, outline, building });
             }
-        }
+        });
+        // Wired cables route beside these walls (lan-flow-cable-route.js). Floor heights and the
+        // slack match _placeInRoom, so a cable and its devices agree on which floor they are on.
+        const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
+            baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building, segs: f.segs, outline: f.outline,
+        })), 0.15 * scale);
+        this._cableRouter = new CableRouter(graphs, {
+            metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
+            // The wall's drawn face plus a cable's width: a drop behind a wall-hung device clears the wall.
+            face: DRAWN_WALL_M * scale / 2 + CABLE_INSET / 3 + WALL_CLEAR_M * scale,
+        });
     }
 
+    // A wired link's cable route ({points}), or null for a link drawn straight (wireless, WAN,
+    // transit). A cable keeps the slot _planCables gave it when it is rebuilt or its device moves.
+    _cableRoute(link, a, b) {
+        const c = this._cableFor(link, a, b);
+        if (!c || !this._cableRouter) return null;
+        const inside = !c.wan && !c.roof && !this._cableRouter._between(c);
+        // A hidden hub's members (VMs on one host port): the shared trunk to where they split off, then
+        // straight to the member. The trunks are the same route, so they draw as one tube.
+        const split = c.bundle ? this._bundleSplits?.get(c.bundle) : null;
+        if (split) {
+            // A real bundle (TJ): every member runs the shared trunk as its own cable, packed beside the others
+            // (its place in _bundleOffsets), then branches off at the split. Side by side they never overlap, so the
+            // see-through tubes do not stack up opaque as they did when every member drew the same trunk.
+            // A hidden hub's members are one physical cable to the split (TJ): one pipe, drawn by one member, the
+            // rest drawing only their branch.
+            const off = this._bundleOffsets?.get(c.id);
+            const r = this._cableRouter;
+            const trunk = offsetAlongWall(r.routeOne(this._trunkFor(c, split)), off?.s ?? 0, (p) => this._wallNormalAt(p));
+            // A fanned branch: level along the wall from this strand's place to its port, then its lane.
+            const fan = this._bundleFans?.get(c.id), end = trunk[trunk.length - 1];
+            const points = fan?.length
+                ? [...trunk, ...[{ x: fan[0].x, y: end.y, z: fan[0].z }].filter((q) => Math.hypot(q.x - end.x, q.y - end.y, q.z - end.z) > 1e-4 && Math.hypot(q.x - fan[0].x, q.y - fan[0].y, q.z - fan[0].z) > 1e-4), ...fan]
+                : Math.hypot(split.x - b.x, split.y - b.y, split.z - b.z) > 1e-3 ? [...trunk, { x: b.x, y: b.y, z: b.z }] : trunk;
+            // One member draws a shared strand; the rest draw only their branch.
+            const sharedStrand = this._strandDrawer?.has(c.strand), drawer = sharedStrand && this._strandDrawer.get(c.strand) === c.id;
+            const drawFrom = sharedStrand && !drawer ? trunk.length - 1 : 0;
+            return { points, drawFrom, inside, mid: { x: (split.x + b.x) / 2, y: (split.y + b.y) / 2, z: (split.z + b.z) / 2 } };
+        }
+        const points = this._cableRouter.routeOne(c);
+        return { points: c.reversed ? points.reverse() : points, inside };
+    }
+
+    // The room-side normal of the wall nearest a point on its floor, or null off any floor.
+    _wallNormalAt(p) {
+        const r = this._cableRouter, fl = floorAt(r.graphs, p, r.slack), wl = fl ? wallAt(fl, p.x, p.z) : null;
+        return wl ? new THREE.Vector3(wl.n.x, 0, wl.n.z) : null;
+    }
+
+    // Where a bundle's cables split off: out of the wall nearest the cluster's heart (TJ: like a wall
+    // plate), at the cluster's height, so the trunk runs inside the wall and the branches leave it there. VMs have
+    // no placement of their own and the layout can scatter some outside, so only members on the upstream
+    // device's floor count: their center when it is inside that floor, else the member nearest the
+    // upstream device. A member elsewhere just gets its own longer branch.
+    _bundleSplit(members) {
+        const g = this._cableRouter.graphs, slack = this._cableRouter.slack;
+        const src = members[0].from, home = floorAt(g, src, slack);
+        const near = home ? members.filter((c) => floorAt(g, c.to, slack) === home) : [];
+        const pool = near.length ? near : members;
+        // The member closest to all the others (a medoid), not their average: with two groups, the
+        // average falls between them and its nearest wall is by neither; the medoid sits in the bigger.
+        const spread = (c) => pool.reduce((s, o) => s + Math.hypot(o.to.x - c.to.x, o.to.z - c.to.z), 0);
+        const medoid = pool.reduce((p, q) => (spread(q) < spread(p) ? q : p));
+        const n = pool.length;
+        let at = { x: medoid.to.x, y: pool.reduce((s, c) => s + c.to.y / n, 0), z: medoid.to.z };
+        if (home && home.outline && !insideOutline(home.outline, at.x, at.z)) {
+            const d = (c) => Math.hypot(c.to.x - src.x, c.to.z - src.z);
+            const best = pool.reduce((p, q) => (d(q) < d(p) ? q : p));
+            at = { x: best.to.x, y: best.to.y, z: best.to.z };
+        }
+        const floor = floorAt(g, at, slack);
+        if (!floor) return at;
+        // Out of a wall only when one is near: a cluster in the middle of a room (a server beside its
+        // switch) splits where it sits, or its trunk ran out to a far wall and back.
+        const wall = this._cableRouter.riserFor(floor, at, 0, false);
+        if (Math.hypot(wall.x - at.x, wall.z - at.z) > BUNDLE_WALL_REACH_M * this._cableRouter.planMetre) return at;
+        return { x: wall.x, y: at.y, z: wall.z, onWall: true };
+    }
+
+    // The cable a hidden hub's members share: from the device upstream to their split point.
+    _trunkFor(c, split) {
+        return { ...c, id: `trunk:${c.bundle}`, to: split, toKey: c.bundle, bundle: undefined };
+    }
+
+    // A wired link as the router sees it, or null for a link drawn straight. A wired WAN runs from
+    // the gateway to the bottom of its ISP globe (see _pipeEnds), however the link is oriented.
+    _cableFor(link, a, b) {
+        // A shown hub's members hang off it straight: the hub is their split point, beside its host.
+        if (this._hubIds?.has(link.fromNodeId)) return null;
+        if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
+            const toKey = this._linkDrawnToId(link);
+            const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
+            const fromNet = !!this._netIds?.has(link.fromNodeId), toNet = !!this._netIds?.has(toKey);
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, fromNet, toNet, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle,
+                // The bundle strand a cable runs in: a hidden hub's members share one (one switch port, one physical
+                // cable to where they split); any other cable is its own.
+                strand: link.bundle || link.id, reversed: false };
+        }
+        const roof = this._isRoofWan(link);
+        if (!roof && !this._isWiredWan(link)) return null;
+        const reversed = this._wiredAccessClouds.has(link.fromNodeId) || this._roofAccessClouds.has(link.fromNodeId);
+        return {
+            id: link.id, from: reversed ? b : a, to: reversed ? a : b,
+            fromKey: reversed ? link.toNodeId : link.fromNodeId, toKey: reversed ? link.fromNodeId : link.toNodeId,
+            cap: link.capacityBps || 0, roof, wan: true, reversed, fromNet: !!this._netIds?.has(reversed ? link.toNodeId : link.fromNodeId),
+        };
+    }
+
+    _isWiredWan(link) {
+        return link.kind === LINK_KIND.Wan && !!this._wiredAccessClouds
+            && (this._wiredAccessClouds.has(link.toNodeId) || this._wiredAccessClouds.has(link.fromNodeId));
+    }
+
+    _isRoofWan(link) {
+        return link.kind === LINK_KIND.Wan && !!this._roofAccessClouds
+            && (this._roofAccessClouds.has(link.toNodeId) || this._roofAccessClouds.has(link.fromNodeId));
+    }
+
+    // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
+    // Cables from one device whose ends sit together (TJ: a media center, a rack, a hypervisor's VMs)
+    // share one trunk to that spot and branch off there: a hidden hub's members always, and any ends on
+    // one floor chained within CABLE_CLUSTER_M of each other, unless they sit beside the device itself.
+    // Ceiling-mounted ends never join one.
+    _planCables(snap) {
+        if (!this._cableRouter) return;
+        this._cableBundle = new Map();
+        const cables = [];
+        for (const link of snap.links || []) {
+            const a = this._positions.get(link.fromNodeId), b = this._positions.get(this._linkDrawnToId(link));
+            if (!a || !b) continue;
+            const ends = this._pipeEnds(link, a, b);
+            const c = this._cableFor(link, ends.a, ends.b);
+            if (c) cables.push(c);
+        }
+        const g = this._cableRouter.graphs, slack = this._cableRouter.slack;
+        const reach = CABLE_CLUSTER_M * this._cableRouter.planMetre;
+        const floorOf = new Map(cables.map((c) => [c, floorAt(g, c.to, slack)]));
+        const bySrc = new Map();
+        for (const c of cables) {
+            if (c.reversed || c.roof) continue;
+            // A ceiling-mounted end (an AP) takes its own cable down from the ceiling, and an eave-mounted one
+            // its own through the soffit: never a shared wall plate, nor a trunk to a split point outdoors.
+            const fl = floorOf.get(c);
+            if (!c.bundle && fl && this._cableRouter.ceilingMounted(fl, c.to)) continue;
+            if (!c.bundle && !c.wan && this._cableRouter._soffit(c)) continue;
+            if (!bySrc.has(c.fromKey)) bySrc.set(c.fromKey, []);
+            bySrc.get(c.fromKey).push(c);
+        }
+        for (const [src, group] of bySrc) {
+            const parent = group.map((_, i) => i);
+            const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+            const join = (i, j) => { parent[root(i)] = root(j); };
+            for (let i = 0; i < group.length; i++) {
+                for (let j = i + 1; j < group.length; j++) {
+                    const p = group[i], q = group[j];
+                    if (p.bundle && p.bundle === q.bundle) join(i, j);
+                    else if (floorOf.get(p) === floorOf.get(q) && Math.hypot(p.to.x - q.to.x, p.to.z - q.to.z) <= reach) join(i, j);
+                }
+            }
+            const parts = new Map();
+            group.forEach((c, i) => {
+                const r = root(i);
+                if (!parts.has(r)) parts.set(r, []);
+                parts.get(r).push(c);
+            });
+            let k = 0;
+            for (const members of parts.values()) {
+                const hub = members.find((c) => c.bundle)?.bundle;
+                if (members.length < 2 && !hub) continue;
+                const split = this._bundleSplit(members);
+                const src0 = members[0].from;
+                // A cluster near its own switch (a desk switch and the devices round it) is just patch
+                // cables: bundled, its trunk looped out to a split point and fanned back. Only a real run
+                // (over BUNDLE_MIN_TRUNK_M, or to another floor) shares a trunk; a hub's members too.
+                const beside = floorAt(g, src0, slack) === floorAt(g, split, slack)
+                    && Math.hypot(split.x - src0.x, split.z - src0.z) <= BUNDLE_MIN_TRUNK_M * this._cableRouter.planMetre;
+                if (beside) {
+                    for (const c of members) { c.bundle = undefined; this._cableBundle.set(c.id, null); }
+                    continue;
+                }
+                // A cluster bundles only where it can leave a wall: split in the middle of a room, its trunk floated
+                // across the room at the devices' average height (TJ). Each member then takes its own cable. A hidden
+                // hub's members are one physical cable, so they keep their split wherever it is.
+                if (!hub && !split.onWall) {
+                    for (const c of members) { c.bundle = undefined; this._cableBundle.set(c.id, null); }
+                    continue;
+                }
+                const id = hub ?? `cluster:${src}:${k++}`;
+                for (const c of members) { c.bundle = id; this._cableBundle.set(c.id, id); }
+            }
+        }
+        // One trunk cable per bundle is planned to where its members split off.
+        this._bundleSplits = new Map();
+        const planned = [], bundles = new Map();
+        for (const c of cables) {
+            if (!c.bundle) { planned.push(c); continue; }
+            if (!bundles.has(c.bundle)) bundles.set(c.bundle, []);
+            bundles.get(c.bundle).push(c);
+        }
+        this._bundlePrimary = new Map();
+        this._bundleOffsets = new Map();
+        this._strandDrawer = new Map();
+        const packs = [];
+        for (const [id, members] of bundles) {
+            const split = this._bundleSplit(members);
+            this._bundleSplits.set(id, split);
+            // The fastest member draws the trunk, so it is as thick as the fastest link in it (TJ: a media center's
+            // trunk drew 100 Mbps thin with a 1 Gbps Apple TV in it).
+            const fastest = members.reduce((a, m) => ((m.cap || 0) > (a.cap || 0) ? m : a), members[0]);
+            this._bundlePrimary.set(id, fastest.id);
+            // The pack, one place per strand (a hidden hub's members are one strand: one cable): the fastest strand at
+            // the heart, the rest in a ring round it, spaced by their drawn girth. A strand of several draws once.
+            const strands = new Map();
+            for (const m of members) {
+                const key = m.strand ?? m.id;
+                if (!strands.has(key)) strands.set(key, []);
+                strands.get(key).push(m);
+            }
+            const capOf = (m) => m.cap || this._hubPortCapacity?.get(m.fromKey) || 0;
+            const reps = [...strands.values()].map((s) => s.reduce((a, m) => (capOf(m) > capOf(a) ? m : a), s[0]));
+            reps.sort((p, q) => capOf(q) - capOf(p));
+            for (const s of strands.values()) if (s.length > 1) this._strandDrawer.set(s[0].strand, reps.find((r) => s.includes(r)).id);
+            const rad = (m) => this._pipeRadiusForCapacity(capOf(m)) * CABLE_GIRTH;
+            packs.push({ id, members, reps, fastest, rad });
+            planned.push(this._trunkFor(fastest, split));
+        }
+        this._cableRouter.planStraight(planned);
+        // Where a bundle leaves the wall, its branches fan out like a desk group (TJ): nested lanes on the wall to
+        // the members near it, each met from the wall side. Members further off keep a straight branch.
+        this._bundleFans = new Map();
+        for (const [id, members] of bundles) {
+            const split = this._bundleSplits.get(id);
+            // Only from a wall: from a split in the middle of a room, the lanes went to the nearest wall and back (TJ).
+            if (!split?.onWall) continue;
+            for (const [mid, pts] of this._cableRouter.fanFromWall(`fan:${id}`, split, members)) this._bundleFans.set(mid, pts);
+        }
+        // Side by side flat against the wall, never toward it (TJ: a round pack put strands inside the wall), in the
+        // order of the ports they plug into where the bundle leaves the wall (a member drawn straight: where its device
+        // lies), so each strand peels off straight to its port (TJ: the fastest-in-the-middle order crossed them there). The side is the one the strands are
+        // offset along at the split (wallSides).
+        for (const { id, members, reps, fastest, rad } of packs) {
+            const split = this._bundleSplits.get(id);
+            let order = reps;
+            if (split && reps.length > 1) {
+                const P = this._cableRouter.routeOne(this._trunkFor(fastest, split)).map((p) => new THREE.Vector3(p.x, p.y, p.z));
+                if (P.length >= 2) {
+                    const { W } = wallSides(P, (p) => this._wallNormalAt(p)), side = W[W.length - 1];
+                    const along = (m) => { const q = this._bundleFans.get(m.id)?.[0] ?? m.to; return (q.x - split.x) * side.x + (q.y - split.y) * side.y + (q.z - split.z) * side.z; };
+                    order = [...reps].sort((p, q) => along(p) - along(q));
+                }
+            }
+            const widths = order.map((m) => rad(m) * 2 * 1.05), total = widths.reduce((a, b) => a + b, 0);
+            const place = new Map();
+            let at = -total / 2;
+            order.forEach((m, k) => { place.set(m.strand ?? m.id, { s: at + widths[k] / 2 }); at += widths[k]; });
+            for (const m of members) this._bundleOffsets.set(m.id, place.get(m.strand ?? m.id));
+        }
+    }
     // Whether a point is inside a floor's outline and at least `margin` from its walls.
     _insideOutline(outline, x, z, margin) {
         let inside = false, nearest = Infinity;
@@ -3084,8 +3722,7 @@ export class LanFlowMap {
         if (a && b) {
             pipe = this._makePipeMesh(a, b, link);
             this.linkGroup.add(pipe);
-            down = new ParticleStream({ from: a, to: b, color: COLORS.downstream, particleCount: 0, sizeScale: this._linkScale });
-            up = new ParticleStream({ from: b, to: a, color: COLORS.upstream, particleCount: 0, sizeScale: this._linkScale });
+            ({ down, up } = this._makeStreams(pipe, a, b));
             this.particleGroup.add(down.mesh, up.mesh);
             this._linkMeshes.set(link.id, { pipe, down, up, link });
             this._nodesByLink.set(link.id, [link.fromNodeId, link.toNodeId]);
@@ -3766,7 +4403,21 @@ export class LanFlowMap {
         const gone = new Set((raw.nodes ?? [])
             .filter((n) => n.kind === NODE_KIND.VirtualHub && this._hidden.has(n.id))
             .map((n) => n.id));
+        this._hubRateAlias = new Map();
         if (gone.size === 0) return raw;
+
+        // Only the hidden group's own uplink reads the switch port; each member's link has UniFi's per-client counters,
+        // which see only traffic through the gateway (TJ: a hypervisor showed its WAN traffic alone). The physical host
+        // takes the port's counters: the one member with a vendor NIC MAC, else the member the group stands in for.
+        for (const hubId of gone) {
+            const hub = raw.nodes.find((n) => n.id === hubId);
+            const uplink = (raw.links ?? []).find((l) => l.toNodeId === hubId);
+            const members = (raw.nodes ?? []).filter((n) => n.parentId === hubId);
+            const nics = members.filter((n) => isVendorNicMac(n.mac));
+            const host = nics.length === 1 ? nics[0] : members.find((n) => n.ip && n.ip === hub?.ip);
+            const hostLink = host && (raw.links ?? []).find((l) => l.fromNodeId === hubId && l.toNodeId === host.id);
+            if (uplink && hostLink) this._hubRateAlias.set(hostLink.id, uplink.id);
+        }
 
         // A device's upstream is the other end of the link that arrives at it.
         const upstreamOf = new Map();
@@ -3785,7 +4436,8 @@ export class LanFlowMap {
             if (gone.has(l.toNodeId)) continue;                 // the hidden group's own uplink
             if (!gone.has(l.fromNodeId)) { links.push(l); continue; }
             const from = visibleUpstream(l.fromNodeId);
-            if (from) links.push({ ...l, fromNodeId: from, capacityBps: l.capacityBps || hubCapacity.get(l.fromNodeId) || null });
+            // `bundle`: the members still share the hidden hub's one cable until they split off (_cableRoute).
+            if (from) links.push({ ...l, fromNodeId: from, capacityBps: l.capacityBps || hubCapacity.get(l.fromNodeId) || null, bundle: l.fromNodeId });
         }
         const nodes = [];
         for (const n of raw.nodes ?? []) {
@@ -4500,18 +5152,16 @@ export class LanFlowMap {
         const halfH = rect.height / 2;
         const tmp = new THREE.Vector3();
         const camPos = this.camera.position;
-        // Reference distance: roughly the fly-in camera target distance (~60u).
-        // At this distance labels render at 100%. Farther = smaller, closer = larger.
+        // WAN pills and RTT labels: full size at REF_DIST, smaller farther out.
         const REF_DIST = 36;
         const MIN_SCALE = 0.24;
         const MAX_SCALE = 1.2;
-        // On large properties the shrink floor scales down with the devices,
-        // so labels keep receding when zoomed out instead of flooring early
-        // and dominating the shrunken scene. The max cap comes down too (by
-        // sqrt, gentler) so mid-zoom building-overview views don't crowd with
-        // full-size labels over shrunken devices. Single-home is unchanged.
-        const minScale = MIN_SCALE * this._deviceScale;
-        const maxScale = MAX_SCALE * Math.sqrt(this._deviceScale);
+        // A device label's name tracks the client labels' on-screen size, NET_LABEL_TO_CLIENT times theirs: its own
+        // rule (full size at 36 units, capped by the square root of the property scale) left it far larger than
+        // the client labels beside it on a large property (TJ). Client label text: 0.635 units tall at full scale.
+        const pxAtUnit = (rect.height || 1) / 2 / Math.tan(this.camera.fov * Math.PI / 360);
+        const labelRef = LABEL_ZOOM_REF_DIST / this._deviceScale;
+        const clientFontPx = (dist) => 0.635 * Math.max(LABEL_ZOOM_MIN, Math.min(1.0, dist / labelRef)) * CLIENT_LABEL_SCALE * pxAtUnit / Math.max(dist, 1);
 
         for (const [nodeId, { el, crowdScale }] of this._floatingLabels) {
             const group = this._nodeMeshes.get(nodeId);
@@ -4536,7 +5186,7 @@ export class LanFlowMap {
             // blend the factor out below 25 units and fully in past 60.
             const crowdT = Math.min(1, Math.max(0, (dist - 25) / 35));
             const crowdF = 1 - (1 - (crowdScale ?? 1)) * crowdT;
-            const scale = Math.max(minScale, Math.min(maxScale, REF_DIST / Math.max(dist, 1))) * crowdF;
+            const scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / NET_LABEL_FONT_PX) * crowdF;
             el.style.transform = `translate(-50%, -100%) scale(${scale.toFixed(3)})`;
             el.style.transformOrigin = 'center bottom';
             el.style.left = `${x}px`;
@@ -4619,9 +5269,15 @@ export class LanFlowMap {
             const fromPos = this._positions.get(link.link.fromNodeId);
             const toPos = this._positions.get(this._linkDrawnToId(link.link));
             if (!fromPos || !toPos) continue;
-            midA.set(fromPos.x, fromPos.y, fromPos.z);
-            midB.set(toPos.x, toPos.y, toPos.z);
-            tmp.copy(midA).add(midB).multiplyScalar(0.5);
+            const routedMid = link.pipe.userData?.mid;
+            if (routedMid) {
+                // Halfway along a routed cable, which is not the straight line's midpoint.
+                tmp.set(routedMid.x, routedMid.y, routedMid.z);
+            } else {
+                midA.set(fromPos.x, fromPos.y, fromPos.z);
+                midB.set(toPos.x, toPos.y, toPos.z);
+                tmp.copy(midA).add(midB).multiplyScalar(0.5);
+            }
             const dist = tmp.distanceTo(camPos);
             const kind = link.link.kind;
             const isLeaf = kind === LINK_KIND.WiredClient || kind === LINK_KIND.WifiClient;
@@ -4644,7 +5300,11 @@ export class LanFlowMap {
             el.style.opacity = fade.toFixed(3);
             const x = (tmp.x * halfW) + halfW;
             const y = -(tmp.y * halfH) + halfH;
-            const scale = Math.max(minScale, Math.min(maxScale, REF_DIST / Math.max(dist, 1)));
+            // A rate pill's text matches a device label's (0.7rem, 11.2 px at scale 1), crowd shrink included: the device
+            // labels at its ends shrink where crowded when zoomed out, and a pill at full size beside them read far larger (TJ).
+            const ends = [link.link.fromNodeId, this._linkDrawnToId(link.link)].map((id) => this._floatingLabels.get(id)?.crowdScale ?? 1);
+            const crowdF = 1 - (1 - Math.min(...ends)) * Math.min(1, Math.max(0, (dist - 25) / 35));
+            const scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / 11.2) * crowdF;
             el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
             el.style.left = `${x}px`;
             el.style.top = `${y}px`;
@@ -4876,6 +5536,19 @@ export class LanFlowMap {
     _swellPipe(pipe, to) {
         if (!pipe?.isMesh) return;
         cancelAnimationFrame(pipe.userData.swellRaf);
+        if (pipe.userData.routed) {
+            // A routed cable swells by its girth offset, on top of its zoom (see _applyZoomScaling).
+            const from = pipe.userData.swell, start = performance.now();
+            const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            const step = (now) => {
+                const t = reduce ? 1 : Math.min(1, (now - start) / LINK_SWELL_MS);
+                pipe.userData.swell = from + (to - from) * t;
+                pipe.userData.grow.value = pipe.userData.baseRadius * ((pipe.userData.zoom ?? 1) * pipe.userData.swell - 1);
+                if (t < 1) pipe.userData.swellRaf = requestAnimationFrame(step);
+            };
+            pipe.userData.swellRaf = requestAnimationFrame(step);
+            return;
+        }
         // The swell is a factor on top of the pipe's zoom (_applyZoomScaling multiplies the two).
         const from = pipe.userData.swell ?? 1, start = performance.now();
         const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -5340,6 +6013,7 @@ export class LanFlowMap {
         if (!this._repositionNode) return;
         const nodeId = this._repositionNode.id;
         const pos = this._repositionGroup.position;
+        this._shadowDirty = true;
 
         // If moving a gateway, drag all connected clouds along (they're positioned
         // relative to the gateway and have no independent geo coords).
@@ -5374,13 +6048,18 @@ export class LanFlowMap {
         const moving = (id) => id === nodeId
             || (this._repositionNode.kind === NODE_KIND.Gateway && this._cloudMeshes.has(id) && !this._placedClouds?.has(id));
         const groupOf = (id) => this._nodeMeshes.get(id) || this._cloudMeshes.get(id);
-        for (const [, linkObj] of this._linkMeshes) {
+        for (const [linkId, linkObj] of [...this._linkMeshes]) {
             const fromId = linkObj.link.fromNodeId, toId = this._linkDrawnToId(linkObj.link);
             if (!moving(fromId) && !moving(toId)) continue;
             const fromGroup = groupOf(fromId), toGroup = groupOf(toId);
             if (!fromGroup || !toGroup) continue;
 
             const { a, b } = this._pipeEnds(linkObj.link, fromGroup.position, toGroup.position);
+            // A wired cable is re-routed around the walls from where the device is now.
+            if (linkObj.link.kind === LINK_KIND.Uplink || linkObj.link.kind === LINK_KIND.WiredClient || this._isWiredWan(linkObj.link) || this._isRoofWan(linkObj.link)) {
+                this._rebuildLinkPipe(linkId, fromId, toId, a, b);
+                continue;
+            }
             this._updatePipePosition(linkObj.pipe, a, b);
             linkObj.down.updateEndpoints(a, b);
             linkObj.up.updateEndpoints(b, a);
@@ -5395,7 +6074,10 @@ export class LanFlowMap {
         const from = cloudEnd === 'b' ? a : b, to = cloudEnd === 'b' ? b : a;
         const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, r = this._cloudRadius();
-        const surf = { x: to.x - (dx / d) * r, y: to.y - (dy / d) * r, z: to.z - (dz / d) * r };
+        // A wired WAN comes up out of the ground into the globe, so it meets the globe's underside.
+        const surf = this._isWiredWan(link)
+            ? { x: to.x, y: to.y - r, z: to.z }
+            : { x: to.x - (dx / d) * r, y: to.y - (dy / d) * r, z: to.z - (dz / d) * r };
         return cloudEnd === 'b' ? { a, b: surf } : { a: surf, b };
     }
 
@@ -5526,32 +6208,31 @@ export class LanFlowMap {
 // Density and velocity both scale with rate (spec 5.7.1 hybrid dot semantics).
 // ----------------------------------------------------------------------------
 
-// Shared circular-dot texture so PointsMaterial renders round dots instead
-// of the default square gl_Point quads. Generated lazily on first use,
-// then memoized so every stream instance shares the same texture handle.
-let _dotTexture = null;
-function _getDotTexture() {
-    if (_dotTexture) return _dotTexture;
-    const size = 64;
-    const canvas = document.createElement('canvas');
-    canvas.width = size; canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    // Radial gradient: bright center -> soft edge -> transparent at the rim.
-    // Soft edge keeps the dot reading as round even at small on-screen sizes.
-    const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    grad.addColorStop(0.0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.35, 'rgba(255,255,255,0.85)');
-    grad.addColorStop(0.7, 'rgba(255,255,255,0.25)');
-    grad.addColorStop(1.0, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
-    _dotTexture = new THREE.CanvasTexture(canvas);
-    _dotTexture.needsUpdate = true;
-    return _dotTexture;
+// A cable's sampled points as a curve whose parameter steps sample by sample, so TubeGeometry puts
+// exactly one ring on each sample. Its stock arc-length spacing would ignore where the bends are.
+class SampledCurve extends THREE.Curve {
+    constructor(points) { super(); this.points = points; }
+    getPoint(t, target = new THREE.Vector3()) {
+        const n = this.points.length - 1, f = Math.min(n, Math.max(0, t * n)), i = Math.min(n - 1, Math.floor(f));
+        return target.copy(this.points[i]).lerp(this.points[i + 1], f - i);
+    }
+    getPointAt(u, target) { return this.getPoint(u, target); }
+    getTangentAt(u, target) { return this.getTangent(u, target); }
+}
+
+const _skipPoint = new THREE.Vector3();
+
+// A MAC burned into a physical NIC: not locally administered (VMs, containers, randomized clients), and not a
+// hypervisor vendor's VM range (VMware, Hyper-V, Xen, QEMU, VirtualBox, Parallels, Proxmox).
+const VM_OUIS = new Set(['00:50:56', '00:0c:29', '00:05:69', '00:1c:14', '00:15:5d', '00:16:3e', '52:54:00', '08:00:27', '00:1c:42', 'bc:24:11']);
+function isVendorNicMac(mac) {
+    if (!mac || mac.length < 8) return false;
+    const first = parseInt(mac.slice(0, 2), 16);
+    return Number.isFinite(first) && (first & 0x02) === 0 && !VM_OUIS.has(mac.slice(0, 8).toLowerCase());
 }
 
 class ParticleStream {
-    constructor({ from, to, color, particleCount = 0, sizeScale = 1 }) {
+    constructor({ from, to, path = null, color, particleCount = 0, sizeScale = 1 }) {
         const fromV = new THREE.Vector3(from.x, from.y, from.z);
         const toV = new THREE.Vector3(to.x, to.y, to.z);
         this._from = fromV;
@@ -5563,6 +6244,14 @@ class ParticleStream {
         } else {
             this._length = 0;
             this._direction.set(0, 1, 0);
+        }
+        // A routed cable: dots follow its points, by distance along it.
+        this._path = null;
+        if (path && path.length >= 2) {
+            this._path = path;
+            this._cum = [0];
+            for (let i = 1; i < path.length; i++) this._cum.push(this._cum[i - 1] + path[i - 1].distanceTo(path[i]));
+            this._length = this._cum[this._cum.length - 1];
         }
 
         const MAX = 200;
@@ -5599,7 +6288,6 @@ class ParticleStream {
         const material = new THREE.ShaderMaterial({
             uniforms: {
                 color: { value: new THREE.Color(color) },
-                map: { value: _getDotTexture() },
                 scale: { value: 600.0 },
                 zoom: { value: 1.0 },
             },
@@ -5609,29 +6297,45 @@ class ParticleStream {
                 uniform float zoom;
                 void main() {
                     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                    gl_PointSize = size * zoom * (scale / max(-mv.z, 1.0));
+                    // 1.5x: the halo and glow sit round the core, which keeps its earlier size (1.8x drew the glow too wide, TJ).
+                    gl_PointSize = 1.5 * size * zoom * (scale / max(-mv.z, 1.0));
                     gl_Position = projectionMatrix * mv;
                 }
             `,
             fragmentShader: `
                 uniform vec3 color;
-                uniform sampler2D map;
                 void main() {
-                    vec4 tex = texture2D(map, gl_PointCoord);
-                    if (tex.a < 0.01) discard;
-                    gl_FragColor = vec4(color, tex.a * 0.92);
+                    // A soft colored core, a soft dark halo, and a faint glow of the dot's color beyond it (TJ): the halo
+                    // gives contrast on a pale wall or floor, the glow keeps the sense of traffic. A hard rim lost both.
+                    float r = length(gl_PointCoord - 0.5) * 2.0;
+                    if (r > 1.0) discard;
+                    float aCore = 1.0 - smoothstep(0.24, 0.41, r);
+                    float aHalo = 0.5 * (1.0 - smoothstep(0.36, 0.74, r));
+                    float aGlow = 0.38 * (1.0 - smoothstep(0.48, 1.0, r));
+                    // Layered core over halo over glow.
+                    float aHG = aHalo + aGlow * (1.0 - aHalo);
+                    vec3 cHG = (vec3(0.03, 0.04, 0.06) * aHalo + color * aGlow * (1.0 - aHalo)) / max(aHG, 1e-4);
+                    float a = aCore + aHG * (1.0 - aCore);
+                    vec3 c = (color * aCore + cHG * aHG * (1.0 - aCore)) / max(a, 1e-4);
+                    if (a < 0.01) discard;
+                    gl_FragColor = vec4(c, a);
                 }
             `,
             transparent: true,
             depthWrite: false,
-            depthTest: false, // additive dots should always blend on top - the pipe's
-                              // transparent geometry was occluding them from the side
-                              // opposite the link's near surface.
-            blending: THREE.AdditiveBlending,
+            // Dots draw in front of everything, devices included (TJ). A dot inside one of its own link's end devices is
+            // hidden by advance() instead (`skip`).
+            depthTest: false,
+            // Normal blending: a dot paints its own color. Additive, it only added light, which cannot show over a pale
+            // wall or floor, and a Wi-Fi link (16% opaque) leaves that wall behind its dots (TJ: barely visible).
+            blending: THREE.NormalBlending,
         });
         this._material = material;
         this._sizes = sizes;
         this.mesh = new THREE.Points(geometry, material);
+        // After every pipe: sorted by object position, a Wi-Fi link's pipe (placed at its midpoint) often drew after
+        // its dots (placed at the origin) and laid its faded tint over them (TJ: Wi-Fi traffic barely visible).
+        this.mesh.renderOrder = 1;
         // Disable frustum culling: parking inactive particles outside the camera
         // far plane (above) means the auto-computed bounding sphere centers at the
         // park position, and Three.js culls the entire mesh as "off-screen" even
@@ -5743,12 +6447,36 @@ class ParticleStream {
                 sizesDirty = true;
                 continue;
             }
+            if (this._path) {
+                const d = this._t[i] * this._length, cum = this._cum;
+                let k = 1;
+                while (k < cum.length - 1 && cum[k] < d) k++;
+                const a = this._path[k - 1], b = this._path[k];
+                const f = cum[k] > cum[k - 1] ? (d - cum[k - 1]) / (cum[k] - cum[k - 1]) : 0;
+                this._positions[i * 3 + 0] = a.x + (b.x - a.x) * f;
+                this._positions[i * 3 + 1] = a.y + (b.y - a.y) * f;
+                this._positions[i * 3 + 2] = a.z + (b.z - a.z) * f;
+                continue;
+            }
             const lerpX = this._from.x + (this._to.x - this._from.x) * this._t[i];
             const lerpY = this._from.y + (this._to.y - this._from.y) * this._t[i];
             const lerpZ = this._from.z + (this._to.z - this._from.z) * this._t[i];
             this._positions[i * 3 + 0] = lerpX;
             this._positions[i * 3 + 1] = lerpY;
             this._positions[i * 3 + 2] = lerpZ;
+        }
+        // Inside one of the link's end devices (`skip`, set by the map each frame): parked for this frame only.
+        if (this.skip?.length) {
+            const p = _skipPoint;
+            for (let i = 0; i < this._max; i += 1) {
+                if (this._t[i] < 0) continue;
+                p.set(this._positions[i * 3], this._positions[i * 3 + 1], this._positions[i * 3 + 2]);
+                if (this.skip.some((box) => box.containsPoint(p))) {
+                    this._positions[i * 3 + 0] = this._park;
+                    this._positions[i * 3 + 1] = this._park;
+                    this._positions[i * 3 + 2] = this._park;
+                }
+            }
         }
         this.mesh.geometry.attributes.position.needsUpdate = true;
         if (sizesDirty) this.mesh.geometry.attributes.size.needsUpdate = true;
@@ -5769,7 +6497,6 @@ function roundRect(ctx, x, y, w, h, r) {
     ctx.closePath();
     ctx.fill();
 }
-
 
 function formatLinkSpeed(mbps) {
     if (!Number.isFinite(mbps) || mbps <= 0) return '';
