@@ -282,7 +282,7 @@ export function routeCable(a, b, graphs, { slack = 0, inset = 0.45, laneStep = 0
             exit = { x: e.x, y: a.y, z: e.z };
             out = leg(fa, a, exit, a.y);
             // On, square, to where the cable crosses the wall, then just outside it.
-            out.push(...square(out[out.length - 1], exit, a.y), exit, pushOut(e, fa.outline, gap, a.y));
+            out.push(...square(out[out.length - 1], exit, a.y), exit, pushOut(e, fa.outline, gap, a.y, b));
         }
         // Down below ground just outside the wall, straight across underground, up just outside the
         // facing wall of b's building (or straight up to an outdoor device).
@@ -292,7 +292,7 @@ export function routeCable(a, b, graphs, { slack = 0, inset = 0.45, laneStep = 0
         let into = [];
         if (fb?.outline) {
             const i = nearestOutlinePoint(fb.outline, outside.x, outside.z);
-            const po = pushOut(i, fb.outline, gap, b.y);
+            const po = pushOut(i, fb.outline, gap, b.y, outside);
             into = [{ x: po.x, y: under, z: po.z }, po, ...leg(fb, { x: i.x, y: b.y, z: i.z }, b, b.y)];
         } else {
             into = [{ x: b.x, y: under, z: b.z }];
@@ -405,6 +405,41 @@ export class CableRouter {
         ]);
     }
 
+    // An outdoor device high on the outside of the building its cable comes from (an AP under the
+    // eaves): the floor it hangs off and the outline point nearest it, or null.
+    _soffit(c) {
+        const fb = floorAt(this.graphs, c.to, this.slack);
+        if (fb) return null;
+        const fa = floorAt(this.graphs, c.from, this.slack);
+        if (!fa?.outline) return null;
+        let best = null;
+        for (const g of this.graphs) {
+            if (g.building !== fa.building || !g.outline || g.baseY > c.to.y) continue;
+            if (c.to.y < g.baseY + 0.5 * this.wallH) continue;
+            const e = nearestOutlinePoint(g.outline, c.to.x, c.to.z);
+            if (e.d > 2.5 * this.metre) continue;
+            if (!best || g.baseY > best.f.baseY) best = { f: g, e };
+        }
+        return best;
+    }
+
+    // Fed from the attic through the soffit: up into the attic over the device's floor, across to the
+    // wall nearest the outdoor device, out at soffit height, and down the short way to it.
+    routeSoffit(c, slot, slotB, { f, e }) {
+        const a = c.from, b = c.to;
+        const fa = floorAt(this.graphs, a, this.slack);
+        const y = this.plenumY(f);
+        const ra = this.riserFor(fa, a, slot, true);
+        const inner = pushOut(e, f.outline, -this.inset, y, b);
+        const outer = pushOut(e, f.outline, this.inset + slotB * this.step * 0.3, y, b);
+        return tidy([
+            { ...a }, { x: ra.spot.x, y: a.y, z: ra.spot.z },
+            ...(ra.front ? [...square(ra.spot, ra.front, a.y), { x: ra.front.x, y: a.y, z: ra.front.z }] : []),
+            { x: ra.x, y: a.y, z: ra.z }, { x: ra.x, y, z: ra.z },
+            inner, outer, ...square(outer, b, y), { x: b.x, y, z: b.z }, { ...b },
+        ]);
+    }
+
     // A cable between buildings (or between a building and an outdoor device) takes the wall-following
     // route, out through the facing wall and underground; any other takes the under-floor route.
     _between(c) {
@@ -441,7 +476,7 @@ export class CableRouter {
         this.laneUse = new Map();
         const within = [], between = [];
         for (const c of cables) {
-            const where = this._between(c);
+            const where = this._soffit(c) ? null : this._between(c);
             if (where) between.push({ c, where }); else within.push(c);
         }
         // Every cable at a device, leaving it or arriving, gets its own slot there: the fastest in the
@@ -450,7 +485,8 @@ export class CableRouter {
         for (const c of within) {
             const slot = this._nextSlot(c.fromKey), slotB = this._nextSlot(c.toKey);
             this.slots.set(c.id, { a: slot, b: slotB });
-            out.set(c.id, this.routeStraight(c, slot, slotB));
+            const soffit = this._soffit(c);
+            out.set(c.id, soffit ? this.routeSoffit(c, slot, slotB, soffit) : this.routeStraight(c, slot, slotB));
         }
         const probes = between.map(({ c, where }) => ({ c, where, segIds: routeCable(c.from, c.to, this.graphs, this._wallOpts(0, where)).segIds }));
         probes.sort((p, q) => q.c.cap - p.c.cap || (p.c.id < q.c.id ? -1 : 1));
@@ -468,7 +504,8 @@ export class CableRouter {
         this.slotCount ??= new Map();
         this.wallLanes ??= new Map();
         this.laneUse ??= new Map();
-        const where = this._between(c);
+        const soffit = this._soffit(c);
+        const where = soffit ? null : this._between(c);
         if (where) {
             let lane = this.wallLanes.get(c.id);
             if (lane === undefined) {
@@ -482,7 +519,7 @@ export class CableRouter {
             slots = { a: this._nextSlot(c.fromKey), b: this._nextSlot(c.toKey) };
             this.slots.set(c.id, slots);
         }
-        return this.routeStraight(c, slots.a, slots.b);
+        return soffit ? this.routeSoffit(c, slots.a, slots.b, soffit) : this.routeStraight(c, slots.a, slots.b);
     }
 
     // The next free slot at a device.
@@ -505,10 +542,16 @@ function square(p, q, y) {
 }
 
 // A point just outside an outline, past where the cable crosses it.
-function pushOut(e, outline, gap, y) {
+function pushOut(e, outline, gap, y, toward = null) {
     const len = Math.hypot(e.dx, e.dz) || 1;
     let nx = -e.dz / len, nz = e.dx / len;
-    if (insideOutline(outline, e.x + nx * 0.01, e.z + nz * 0.01)) { nx = -nx; nz = -nz; }
+    if (toward) {
+        // Out toward where the cable goes (or in from where it comes). At a corner, where two walls
+        // meet, an inside/outside probe runs along the other wall and can pick the wrong side.
+        if (nx * (toward.x - e.x) + nz * (toward.z - e.z) < 0) { nx = -nx; nz = -nz; }
+    } else if (insideOutline(outline, e.x + nx * 0.05, e.z + nz * 0.05)) {
+        nx = -nx; nz = -nz;
+    }
     return { x: e.x + nx * gap, y, z: e.z + nz * gap };
 }
 
