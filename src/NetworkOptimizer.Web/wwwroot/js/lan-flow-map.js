@@ -2079,7 +2079,8 @@ export class LanFlowMap {
         mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
         if (knuckle && splitAt > 0 && splitAt < v.length) {
             // The junction knuckle: the pipe's own material (colour, glow, heat) and girth, so it grows with zoom alike.
-            const ball = new THREE.SphereGeometry(baseRadius * 1.2, 16, 12);
+            // Exactly the strand's own girth: larger, it bulged past the joint (TJ).
+            const ball = new THREE.SphereGeometry(baseRadius, 16, 12);
             ball.setAttribute('aGirth', new THREE.BufferAttribute(new Float32Array(ball.attributes.position.count).fill(1), 1));
             const knot = new THREE.Mesh(ball, mat);
             knot.position.copy(v[splitAt]);
