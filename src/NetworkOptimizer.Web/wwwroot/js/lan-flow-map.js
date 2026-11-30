@@ -334,6 +334,9 @@ const CABLE_CLUSTER_M = 1.5;
 
 // A routed cable's girth as a share of a straight pipe's for the same speed.
 const CABLE_GIRTH = 0.5;
+// Draw order of a routed cable's passes among the see-through objects: after the ground (-1), its color then its depth
+// before the walls, floors and roofs (0), the depth taken back before the flow dots (1) and labels (2).
+const PIPE_ORDER = { color: -0.75, depth: -0.5, erase: 0.5 };
 // Outside a building a cable widens back to full girth over this many meters.
 const CABLE_TAPER_M = 2;
 
@@ -558,7 +561,8 @@ export class LanFlowMap {
         // conservative parameters keeps device meshes from blowing out while making
         // the particle streams genuinely glow.
         // A multisampled target: the composer's own buffers otherwise drop the renderer's antialiasing.
-        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: touch ? 2 : 4 }));
+        // A stencil buffer for the cables' depth-only passes (_pipeDepthMesh).
+        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: touch ? 2 : 4, stencilBuffer: true }));
         this.composer.setPixelRatio(this._pixelRatio);
         this.composer.setSize(width, height);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -2107,6 +2111,40 @@ export class LanFlowMap {
         mat.customProgramCacheKey = () => 'lan-flow-routed-pipe';
         const mesh = new THREE.Mesh(geo, mat);
         mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
+        // Sorted as one object, a cable mostly behind a wall drew before it whole, and the wall dimmed even its run on
+        // the near side (TJ). Every cable draws before the walls, then leaves its depth for them, so a wall dims only
+        // the part behind it; the depth is taken back before the labels, which stay in front of cables.
+        mesh.renderOrder = PIPE_ORDER.color;
+        mesh.add(this._pipeDepthMesh(geo, grow, false), this._pipeDepthMesh(geo, grow, true));
+        return mesh;
+    }
+
+    // A routed cable's depth-only twin: it writes the cable's depth (and stencil 1) before the walls draw, or with
+    // `erase`, resets the depth to far wherever that stencil is set, before the labels draw.
+    _pipeDepthMesh(geo, grow, erase) {
+        const mat = new THREE.MeshBasicMaterial({
+            colorWrite: false,
+            depthWrite: true,
+            // Transparent, so it sorts by renderOrder among the cables and walls (an opaque one draws before them all).
+            transparent: true,
+            stencilWrite: true,
+            stencilRef: 1,
+            stencilFunc: erase ? THREE.EqualStencilFunc : THREE.AlwaysStencilFunc,
+            stencilZPass: erase ? THREE.ZeroStencilOp : THREE.ReplaceStencilOp,
+            depthFunc: erase ? THREE.AlwaysDepth : THREE.LessEqualDepth,
+        });
+        mat.onBeforeCompile = (shader) => {
+            shader.uniforms.uGrow = grow;
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nuniform float uGrow;\nattribute float aGirth;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * uGrow * aGirth;');
+            if (erase) shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragDepth = 1.0;');
+        };
+        mat.customProgramCacheKey = () => (erase ? 'lan-flow-pipe-depth-erase' : 'lan-flow-pipe-depth');
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.renderOrder = erase ? PIPE_ORDER.erase : PIPE_ORDER.depth;
+        // Never a hover or click target: the cable itself is.
+        mesh.raycast = () => {};
         return mesh;
     }
 
@@ -2519,8 +2557,8 @@ export class LanFlowMap {
         // to visible, which would resurrect the pipe of a filtered-out client.
         const wasVisible = old.pipe.visible;
         this.linkGroup.remove(old.pipe);
-        old.pipe.geometry?.dispose();
-        old.pipe.material?.dispose();
+        // Traversed: a routed cable carries its depth-only twins (_pipeDepthMesh), which share its geometry.
+        old.pipe.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
         this.particleGroup.remove(old.down.mesh, old.up.mesh);
         old.down.mesh.geometry?.dispose();
         old.up.mesh.geometry?.dispose();
