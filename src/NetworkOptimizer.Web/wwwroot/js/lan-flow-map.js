@@ -5187,7 +5187,7 @@ export class LanFlowMap {
                 menu.appendChild(el);
             };
             const group = this._cloudMeshes.get(cloud.id);
-            if (group) add('Reposition Globe', () => this._enterReposition(globe, group));
+            if (group) add('Reposition ISP', () => this._enterReposition(globe, group));
             if (this._placedClouds?.has(cloud.id)) add('Reset Position', () => this._clearPlacement(globe));
         }
 
