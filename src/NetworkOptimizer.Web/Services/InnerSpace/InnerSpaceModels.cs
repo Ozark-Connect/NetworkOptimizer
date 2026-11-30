@@ -175,6 +175,8 @@ public sealed class InnerSpaceWallType
     [JsonPropertyName("isDeleted")] public bool IsDeleted { get; set; }
     [JsonPropertyName("bottomHeight")] public double? BottomHeight { get; set; }
     [JsonPropertyName("topHeight")] public double? TopHeight { get; set; }
+    /// <summary>"Fill Above &amp; Below": outside the band, the adjacent wall's material fills the wall.</summary>
+    [JsonPropertyName("autoFillEnabled")] public bool? AutoFillEnabled { get; set; }
 }
 
 /// <summary>The shapes of one project, split by type.</summary>
