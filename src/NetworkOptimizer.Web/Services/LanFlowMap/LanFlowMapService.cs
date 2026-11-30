@@ -1345,6 +1345,21 @@ public class LanFlowMapService
 
     private static bool IsWanGlobeKey(string? key) => key?.Contains('@') == true;
 
+    /// <summary>Reads a <see cref="WanGlobeKey"/> back: a WAN before the @, and an ASN or nothing after it.</summary>
+    public static bool TryParseWanGlobeKey(string? key, out string wan, out int? asn)
+    {
+        wan = "";
+        asn = null;
+        var at = key?.IndexOf('@') ?? -1;
+        if (at <= 0) return false;
+        wan = key![..at].Trim();
+        var rest = key[(at + 1)..];
+        if (rest.Length == 0) return wan.Length > 0;
+        if (!int.TryParse(rest, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)) return false;
+        asn = n;
+        return wan.Length > 0;
+    }
+
     private static (double x, double y) ProjectLatLng(
         double lat, double lng, double centerLat, double centerLng, double lngScale)
     {
@@ -2608,6 +2623,7 @@ public class LanFlowMapService
                 AccessTechnology = upstream.Access.AccessTechnology,
                 L2NeighborOui = upstream.Access.L2NeighborOui,
                 IsCgnat = upstream.Access.IsCgnat,
+                PlacementKey = WanGlobeKey(wan.WanInterface, ispAsn),
                 // The ISP's own spot first, then one saved before its ASN was known.
                 Placement = snapshot.GlobeAnchors.GetValueOrDefault(WanGlobeKey(wan.WanInterface, ispAsn))
                     ?? snapshot.GlobeAnchors.GetValueOrDefault(WanGlobeKey(wan.WanInterface, null)),

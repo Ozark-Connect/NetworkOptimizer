@@ -108,6 +108,9 @@ public class LanNode
 
     public LanPlacement? Placement { get; set; }
 
+    /// <summary>Access cloud only: the key its position saves and resets under (<see cref="LanFlowMapService.WanGlobeKey"/>).</summary>
+    public string? PlacementKey { get; set; }
+
     /// <summary>AP mount type ("ceiling", "wall", "desktop") for vertical positioning within a floor.</summary>
     public string? MountType { get; set; }
 
@@ -369,6 +372,9 @@ public class LanCloud
     /// <summary>Access cloud only: where the user placed this globe (Reposition), or null for the automatic
     /// placement. Keyed by WAN and ISP, so a new ISP on the WAN starts from the automatic spot again.</summary>
     public LanPlacement? Placement { get; set; }
+
+    /// <summary>Access cloud only: the key its position saves and resets under (<see cref="LanFlowMapService.WanGlobeKey"/>).</summary>
+    public string? PlacementKey { get; set; }
 
     /// <summary>ISP expected download speed in Mbps (from UniFi WAN provider capabilities).</summary>
     public int? IspDownloadMbps { get; set; }
