@@ -7,7 +7,12 @@ import * as THREE from 'three';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
-const FLOOR_OPACITY = 0.25;
+const FLOOR_OPACITY = 0.55;
+const FLOOR_TILE_M = 1.0;
+// Overhead lighting: a soft pool of light every LIGHT_GRID_M across each floor (TJ: every room gets basic, nicely
+// diffused overhead light), each LIGHT_POOL_M across.
+const LIGHT_GRID_M = 2.6;
+const LIGHT_POOL_M = 4.2;
 // Walls draw dollhouse style (TJ): a wall whose outer face looks at the camera fades to CUT_OPACITY floor to ceiling,
 // every other wall stays at WALL_OPACITY. Never a solid stub along the bottom (TJ: no cutaway house has that lip).
 // updateWallCutaway applies it as the camera moves.
@@ -16,7 +21,7 @@ const CUT_OPACITY = 0.15;
 const CUT_FADE_S = 0.35;
 const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
-const FLOOR_COLOR = 0x2a3545;
+const FLOOR_COLOR = 0x8a7a68;
 const ROOF_PITCH = 0.28;
 const MAX_RIDGE_M = 3.0;
 
@@ -105,6 +110,7 @@ export function buildBuildings(snap) {
             const floorY = floor.z * scale * 0.8;
 
             _buildFloorPlane(floor, scale, floorY, bGroup);
+            _buildCeilingLight(floor, scale, floorY, bGroup);
             _buildWalls(floor, scale, floorY, wallHScene, wallDScene, winding, bGroup, group.userData.walls);
         }
 
@@ -115,6 +121,7 @@ export function buildBuildings(snap) {
 
         group.add(bGroup);
     }
+    _buildGroundShadow(buildings, scale, group);
 
     return group;
 }
@@ -1021,16 +1028,145 @@ function _buildFloorPlane(floor, scale, floorY, parent) {
     geo.computeVertexNormals();
     _fixNormals(geo);
 
+    // Planks a metre to a tile, laid along x, so the floor reads as a built floor (UVs in plan metres).
+    const uv = new Float32Array(triCount * 6), tileScene = FLOOR_TILE_M * scale;
+    for (let i = 0; i < triCount * 3; i++) { uv[i * 2] = verts[i * 3] / tileScene; uv[i * 2 + 1] = verts[i * 3 + 2] / tileScene; }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     const mat = new THREE.MeshStandardMaterial({
         color: FLOOR_COLOR,
+        map: _floorTexture(),
         transparent: true,
         opacity: FLOOR_OPACITY,
         depthWrite: false,
         side: THREE.DoubleSide,
+        roughness: 0.75,
     });
-    parent.add(new THREE.Mesh(geo, mat));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    parent.add(mesh);
 }
 
+// -- shadows and light --------------------------------------------------------
+
+// A wall's stand-in for the sun's shadow map: it casts in proportion to its opacity (dithered, alphaHash).
+// The depth shader takes alpha from a map only, never from opacity, so the opacity rides in a 1x1 alphaMap.
+function _wallShadowDepth(opacity) {
+    const data = new Uint8Array([255, 255, 255, 255]);
+    const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    const material = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaHash: true, alphaMap: tex });
+    const set = (o) => {
+        const g = Math.round(Math.max(0, Math.min(1, o)) * 255);
+        if (data[1] === g) return;
+        data[0] = data[1] = data[2] = g;
+        tex.needsUpdate = true;
+    };
+    set(opacity);
+    return { material, set };
+}
+
+let _floorTex = null;
+// Light planks, one tile a metre square: a few boards with soft seams and a little grain.
+function _floorTexture() {
+    if (_floorTex) return _floorTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d');
+    const boards = 5, h = 256 / boards;
+    for (let i = 0; i < boards; i++) {
+        const shade = 200 + Math.round((Math.sin(i * 12.9898) * 43758.5453 % 1 + 1) % 1 * 30);
+        ctx.fillStyle = `rgb(${shade},${shade - 8},${shade - 18})`;
+        ctx.fillRect(0, i * h, 256, h);
+        for (let g = 0; g < 40; g++) {
+            ctx.fillStyle = `rgba(90,70,50,${0.03 + (g % 5) * 0.01})`;
+            ctx.fillRect(0, i * h + ((g * 37) % h), 256, 1);
+        }
+        ctx.fillStyle = 'rgba(60,45,35,0.35)';
+        ctx.fillRect(0, i * h, 256, 1);
+        ctx.fillRect(((i * 97) % 256), i * h, 1, h);
+    }
+    _floorTex = new THREE.CanvasTexture(c);
+    _floorTex.wrapS = _floorTex.wrapT = THREE.RepeatWrapping;
+    _floorTex.colorSpace = THREE.SRGBColorSpace;
+    _floorTex.anisotropy = 4;
+    return _floorTex;
+}
+
+let _poolTex = null;
+// A soft round pool of light, brightest in the middle and gone at the edge.
+function _poolTexture() {
+    if (_poolTex) return _poolTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    _poolTex = new THREE.CanvasTexture(c);
+    return _poolTex;
+}
+
+function _insidePoly(poly, x, z) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) inside = !inside;
+    }
+    return inside;
+}
+
+// Overhead lighting on one floor: warm pools of light on a grid inside its outline, as if every room had
+// diffused ceiling lights. Added light (no lamps, no shadows), one instanced mesh per floor.
+function _buildCeilingLight(floor, scale, floorY, parent) {
+    const outlines = _outlines([floor], scale);
+    if (!outlines) return;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const o of outlines) for (const p of o) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+    const step = LIGHT_GRID_M * scale, spots = [];
+    for (let x = x0 + step / 2; x < x1; x += step) {
+        for (let z = z0 + step / 2; z < z1; z += step) {
+            if (outlines.some((o) => _insidePoly(o, x, z))) spots.push({ x, z });
+        }
+    }
+    if (!spots.length) return;
+    const size = LIGHT_POOL_M * scale;
+    const geo = new THREE.PlaneGeometry(size, size);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+        map: _poolTexture(), color: 0xffe0b8, transparent: true, opacity: 0.16,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const pools = new THREE.InstancedMesh(geo, mat, spots.length);
+    const m = new THREE.Matrix4();
+    spots.forEach((p, i) => pools.setMatrixAt(i, m.makeTranslation(p.x, floorY + 0.02 * scale, p.z)));
+    pools.renderOrder = 1;
+    parent.add(pools);
+}
+
+// A ground plane under every building that shows nothing but the shadows falling on it.
+function _buildGroundShadow(buildings, scale, group) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, ground = Infinity;
+    for (const b of buildings) {
+        for (const f of b.floors || []) {
+            if (f.floorNumber === 1) ground = Math.min(ground, f.z * scale * 0.8);
+            for (const w of f.walls || []) for (const pt of w.points || []) {
+                const p = toScene(pt, scale);
+                x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z);
+            }
+        }
+    }
+    if (!Number.isFinite(x0)) return;
+    if (!Number.isFinite(ground)) ground = Math.min(...buildings.flatMap((b) => (b.floors || []).map((f) => f.z * scale * 0.8)));
+    const span = Math.max(x1 - x0, z1 - z0) * 3;
+    const geo = new THREE.PlaneGeometry(span, span);
+    geo.rotateX(-Math.PI / 2);
+    const plane = new THREE.Mesh(geo, new THREE.ShadowMaterial({ opacity: 0.35, depthWrite: false }));
+    plane.position.set((x0 + x1) / 2, ground - 0.01 * scale, (z0 + z1) / 2);
+    plane.receiveShadow = true;
+    group.add(plane);
+}
 // -- walls --------------------------------------------------------------------
 
 function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls) {
@@ -1123,7 +1259,11 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
             if (!Array.isArray(material)) material = Array(6).fill(material);
             // Faces: 0 the end at b, 1 the end at a (each only at a free end), 2 top, 3 bottom, 4 and 5 the sides.
             const mesh = new THREE.Mesh(_wallPrism(a, b, faceEnds(a, b), faceEnds(b, a), floorY, wallH), material);
-            mesh.userData.wall = { x: mx, z: mz, ox, oz, front: false };
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            const shade = _wallShadowDepth(WALL_OPACITY);
+            mesh.customDepthMaterial = shade.material;
+            mesh.userData.wall = { x: mx, z: mz, ox, oz, front: false, shade };
             parent.add(mesh);
             walls.push(mesh);
         }
@@ -1172,7 +1312,7 @@ function _wallPrism(a, b, endA, endB, y0, h) {
  */
 export function updateWallCutaway(group, camera, dt = 0) {
     const walls = group?.userData.walls;
-    if (!walls?.length) return;
+    if (!walls?.length) return false;
     const fading = (group.userData.fading ??= new Set());
     const c = camera.position, last = group.userData.cutCam;
     if (!last || Math.abs(last.x - c.x) + Math.abs(last.z - c.z) >= 1e-3) {
@@ -1186,15 +1326,17 @@ export function updateWallCutaway(group, camera, dt = 0) {
             fading.add(mesh);
         }
     }
-    // A wall changing side fades over CUT_FADE_S rather than switching (TJ).
-    if (!fading.size) return;
+    // A wall changing side fades over CUT_FADE_S rather than switching (TJ). True when a wall changed (its shadow too).
+    if (!fading.size) return false;
     const stepBy = dt > 0 ? (WALL_OPACITY - CUT_OPACITY) * dt / CUT_FADE_S : Infinity;
     for (const mesh of fading) {
         const w = mesh.userData.wall, mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const now = mats[0].opacity, next = now + Math.sign(w.target - now) * Math.min(Math.abs(w.target - now), stepBy);
         for (const m of mats) m.opacity = next;
+        w.shade.set(next);
         if (next === w.target) fading.delete(mesh);
     }
+    return true;
 }
 
 // -- pitched roof -------------------------------------------------------------

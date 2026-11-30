@@ -13,7 +13,22 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=10';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// Ambient occlusion that leaves out what should not darken anything: walls cut away on the camera side, label
+// sprites, halos and anything near invisible (GTAOPass alone hides only points and lines).
+class MapAOPass extends GTAOPass {
+    overrideVisibility() {
+        super.overrideVisibility();
+        this.scene.traverse((o) => {
+            if (!o.visible) return;
+            const m = Array.isArray(o.material) ? o.material[0] : o.material;
+            if (o.isSprite || o.userData?.wall?.front || o.userData?.isHalo || (m && m.transparent && m.opacity < 0.3)) o.visible = false;
+        });
+    }
+}
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=11';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -430,6 +445,11 @@ export class LanFlowMap {
         this.renderer.setSize(width, height, false);
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.15;
+        // Soft sun shadows, rendered only when something that casts one changes (_shadowDirty), never per frame.
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.shadowMap.autoUpdate = false;
+        this._shadowDirty = true;
 
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(COLORS.background);
@@ -444,10 +464,14 @@ export class LanFlowMap {
         // require layers + a separate composer pass; for now, full-scene bloom with
         // conservative parameters keeps device meshes from blowing out while making
         // the particle streams genuinely glow.
-        this.composer = new EffectComposer(this.renderer);
+        // A multisampled target: the composer's own buffers otherwise drop the renderer's antialiasing.
+        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4 }));
         this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         this.composer.setSize(width, height);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
+        // Ambient occlusion: soft darkening where things meet. Its radius follows the map's metres (_rebuildBuildings).
+        this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
+        this.composer.addPass(this.aoPass);
         this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(width, height),
             0.45,   // strength (0.85 was too intense, 0.21 was too tame, this is the middle)
@@ -557,12 +581,22 @@ export class LanFlowMap {
             }, 500);
         });
 
-        // Subtle hemispheric lighting so nodes have a sense of depth without flat shading.
-        const hemi = new THREE.HemisphereLight(0xb1d4ff, 0x1a2029, 0.55);
-        const ambient = new THREE.AmbientLight(0xffffff, 0.35);
-        const key = new THREE.DirectionalLight(0xffffff, 0.7);
+        // Studio-style environment light for soft fill and reflections, with the old fill lights turned down to match.
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environmentIntensity = 0.55;
+        pmrem.dispose();
+        const hemi = new THREE.HemisphereLight(0xb1d4ff, 0x1a2029, 0.3);
+        const ambient = new THREE.AmbientLight(0xffffff, 0.12);
+        // The sun: the one light that casts shadows, framed on the buildings in _fitSun.
+        const key = new THREE.DirectionalLight(0xfff4e6, 1.1);
         key.position.set(40, 60, 30);
-        this.scene.add(hemi, ambient, key);
+        key.castShadow = true;
+        key.shadow.mapSize.set(2048, 2048);
+        key.shadow.bias = -0.0004;
+        key.shadow.normalBias = 0.02;
+        this._sun = key;
+        this.scene.add(hemi, ambient, key, key.target);
 
 
         // Container groups so toggling layers is cheap.
@@ -939,6 +973,43 @@ export class LanFlowMap {
         this.buildingGroup = buildBuildings(snap);
         this.buildingGroup.visible = this._overlays.buildings;
         this.scene.add(this.buildingGroup);
+        this._fitSun();
+        // AO in the map's metres: a contact shadow about half a metre deep.
+        const s = Number.isFinite(this._anchorScale) ? this._anchorScale : 1;
+        this.aoPass?.updateGtaoMaterial({ radius: 0.5 * s, thickness: 0.5 * s, distanceExponent: 1.5, scale: 1 });
+        this._shadowDirty = true;
+    }
+
+    // Frames the sun's shadow camera on the buildings (or the network without them), from a fixed high angle.
+    _fitSun() {
+        const sun = this._sun;
+        if (!sun) return;
+        const box = new THREE.Box3();
+        if (this.buildingGroup?.children.length) box.setFromObject(this.buildingGroup);
+        for (const p of this._positions.values()) box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z));
+        if (box.isEmpty()) return;
+        const c = box.getCenter(new THREE.Vector3()), r = Math.max(10, box.getSize(new THREE.Vector3()).length() / 2);
+        const dir = new THREE.Vector3(0.45, 0.8, 0.4).normalize();
+        sun.position.copy(c).addScaledVector(dir, r * 2);
+        sun.target.position.copy(c);
+        const cam = sun.shadow.camera;
+        cam.left = -r; cam.right = r; cam.top = r; cam.bottom = -r; cam.near = 0.1; cam.far = r * 4;
+        cam.updateProjectionMatrix();
+        this._shadowDirty = true;
+    }
+
+    // Which meshes cast the sun's shadow: device bodies and cables, never halos, glows or faint radio links.
+    _refreshShadowCasters() {
+        const cast = (o) => {
+            if (!o.isMesh) return;
+            const m = Array.isArray(o.material) ? o.material[0] : o.material;
+            o.castShadow = !o.userData?.isHalo && (m?.opacity ?? 1) > 0.3;
+        };
+        for (const g of this.nodeGroup?.children || []) {
+            if (g.userData?.halo) g.userData.halo.userData.isHalo = true;
+            g.traverse(cast);
+        }
+        this.linkGroup?.traverse(cast);
     }
 
     async _pollLive() {
@@ -1359,6 +1430,7 @@ export class LanFlowMap {
         if (wallYaw != null) holder.rotation.y = wallYaw;
         holder.add(core);
         group.add(holder);
+        this._shadowDirty = true;
 
         const box = entry.bounds.clone().applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(holder.quaternion));
         group.userData.core = core;
@@ -2651,7 +2723,12 @@ export class LanFlowMap {
 
             // Camera-distance size compensation for devices, pipes, particles.
             this._applyZoomScaling();
-            updateWallCutaway(this.buildingGroup, this.camera, dt);
+            if (updateWallCutaway(this.buildingGroup, this.camera, dt)) this._shadowDirty = true;
+            if (this._shadowDirty) {
+                this._shadowDirty = false;
+                this._refreshShadowCasters();
+                this.renderer.shadowMap.needsUpdate = true;
+            }
 
             // Render through the composer so bloom + tone mapping apply.
             this.composer.render();
@@ -5686,6 +5763,7 @@ export class LanFlowMap {
         if (!this._repositionNode) return;
         const nodeId = this._repositionNode.id;
         const pos = this._repositionGroup.position;
+        this._shadowDirty = true;
 
         // If moving a gateway, drag all connected clouds along (they're positioned
         // relative to the gateway and have no independent geo coords).
