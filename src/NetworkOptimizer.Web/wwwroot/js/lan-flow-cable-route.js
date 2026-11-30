@@ -353,6 +353,10 @@ export class CableRouter {
             this.deskOf.set(c.id, c.fromKey);
         }
         const sorted = [...cables].sort((p, q) => q.cap - p.cap || (p.id < q.id ? -1 : 1));
+        // Every cable's slots first, so each device's final count is known when a cable jacks in (_jack).
+        for (const c of sorted) {
+            if (!this.deskOf.has(c.id)) this.slots.set(c.id, { a: this._nextSlot(c.fromKey), b: this._nextSlot(c.toKey) });
+        }
         for (const c of sorted) out.set(c.id, this.routeOne(c));
         return out;
     }
@@ -423,8 +427,37 @@ export class CableRouter {
         return [{ ...s }, { ...me.to }];
     }
 
-    /** One cable (planned, added later or moved): its old slots and lane, or the next free ones. */
+    /**
+     * One cable (planned, added later or moved). A cable meets a switch or gateway (fromNet / toNet) at its
+     * own point across the device's face, in the order of its slot on the wall, like a patched port (TJ);
+     * a desk group's cables already have their ports.
+     */
     routeOne(c) {
+        const pts = this._routeRaw(c);
+        const slots = this.slots?.get(c.id);
+        if (this.deskOf?.has(c.id) || !slots || pts.length < 2) return pts;
+        const out = [...pts];
+        if (c.fromNet) { const j = this._jack(c.from, this._pastDesk(c.fromKey, slots.a), c.fromKey); if (j) out.splice(1, 0, j); }
+        if (c.toNet) { const j = this._jack(c.to, this._pastDesk(c.toKey, slots.b), c.toKey); if (j) out.splice(out.length - 1, 0, j); }
+        return tidy(out);
+    }
+
+    // Where a cable jacks into a network device: along the face of its wall by the cable's slot, the
+    // device's cables spread evenly across JACK_HALF_WIDTH_M either side of its middle.
+    _jack(p, slot, key) {
+        const f = floorAt(this.graphs, p, this.slack);
+        const w = f ? wallAt(f, p.x, p.z) : null;
+        const t = w ? w.t : { x: 1, z: 0 };
+        // Scaled by the device's widest slot, so every slot keeps its own point inside the half-width.
+        const hw = JACK_HALF_WIDTH_M * this.planMetre, count = Math.max(1, this.slotCount.get(key) ?? 1);
+        const widest = Math.max(1, ...[count - 1, count - 2].filter((k) => k >= 0).map((k) => Math.abs(this._pastDesk(key, slotAt(k)))));
+        const off = (slot / widest) * Math.min(hw, (count / 2) * this.step * 0.25);
+        if (Math.abs(off) < 1e-6) return null;
+        return { x: p.x + t.x * off, y: p.y, z: p.z + t.z * off };
+    }
+
+    // The route itself: its old slots and lane, or the next free ones.
+    _routeRaw(c) {
         this.slots ??= new Map();
         this.slotCount ??= new Map();
         this.lanes ??= new Map();
@@ -447,6 +480,9 @@ export class CableRouter {
             slots = { a: this._nextSlot(c.fromKey), b: this._nextSlot(c.toKey) };
             this.slots.set(c.id, slots);
         }
+        // At a switch with a desk group, the other cables' wall slots start past the group's ports on either
+        // side: slot 0 sits right behind the switch, where the group's ports and its ceiling riser are.
+        slots = { a: this._pastDesk(c.fromKey, slots.a), b: this._pastDesk(c.toKey, slots.b) };
         if (c.roof) {
             const roof = this.routeRoof(c, slots.a);
             if (roof) return roof;
@@ -544,6 +580,14 @@ export class CableRouter {
             this.laneUse.get(s).add(lane);
         }
         return lane;
+    }
+
+    // A wall slot moved past a desk group's ports (which span about a quarter slot per member either side).
+    _pastDesk(key, slot) {
+        const n = this.desk?.get(key)?.size ?? 0;
+        if (!n) return slot;
+        const reach = Math.ceil(n / 4) + 1;
+        return slot + (slot >= 0 ? reach : -reach);
     }
 
     // The next free slot at a device.
@@ -655,6 +699,9 @@ function sideOf(pts, device) {
     const cross = (b.x - a.x) * (device.z - a.z) - (b.z - a.z) * (device.x - a.x);
     return cross >= 0 ? 1 : -1;
 }
+
+// Half the width a network device's cables jack in across, in metres (a desk switch to a rack unit).
+const JACK_HALF_WIDTH_M = 0.2;
 
 // A switch's devices this close to it (metres) in one room form a desk group (_deskRoute).
 const PATCH_MAX_M = 3;

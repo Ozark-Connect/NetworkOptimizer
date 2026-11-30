@@ -22,7 +22,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=22';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, routeMidpoint } from './lan-flow-cable-route.js?v=23';
 
 const COLORS = {
     background: 0x1c2128,
@@ -1473,6 +1473,8 @@ export class LanFlowMap {
             if (hubIds.has(link.toNodeId) && link.capacityBps > 0) this._hubPortCapacity.set(link.toNodeId, link.capacityBps);
         }
         // Rack switches and gateways: their cables are structured cabling (ceiling or under the floor).
+        // Switches and gateways: a cable jacks into one at its own point across its face (CableRouter.routeOne).
+        this._netIds = new Set((snap.nodes || []).filter(n => n.kind === NODE_KIND.Switch || n.kind === NODE_KIND.Gateway).map(n => n.id));
         this._rackIds = new Set((snap.nodes || [])
             .filter(n => (n.kind === NODE_KIND.Switch || n.kind === NODE_KIND.Gateway) && isRackModel(n.model)).map(n => n.id));
         this._planCables(snap);
@@ -2971,7 +2973,8 @@ export class LanFlowMap {
         if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
             const toKey = this._linkDrawnToId(link);
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
-            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle, reversed: false };
+            const fromNet = !!this._netIds?.has(link.fromNodeId), toNet = !!this._netIds?.has(toKey);
+            return { id: link.id, from: a, to: b, fromKey: link.fromNodeId, toKey, cap: link.capacityBps || 0, rack, fromNet, toNet, bundle: this._cableBundle?.has(link.id) ? this._cableBundle.get(link.id) ?? undefined : link.bundle, reversed: false };
         }
         const roof = this._isRoofWan(link);
         if (!roof && !this._isWiredWan(link)) return null;
@@ -2979,7 +2982,7 @@ export class LanFlowMap {
         return {
             id: link.id, from: reversed ? b : a, to: reversed ? a : b,
             fromKey: reversed ? link.toNodeId : link.fromNodeId, toKey: reversed ? link.fromNodeId : link.toNodeId,
-            cap: link.capacityBps || 0, roof, wan: true, reversed,
+            cap: link.capacityBps || 0, roof, wan: true, reversed, fromNet: !!this._netIds?.has(reversed ? link.toNodeId : link.fromNodeId),
         };
     }
 
