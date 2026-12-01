@@ -289,6 +289,13 @@ public class LanLink
     /// so the link is drawn dashed. False for a modem on a gateway WAN port.</summary>
     public bool ViaTunnel { get; set; }
 
+    /// <summary>
+    /// A wired-client link that is really over the air: a member of a shared port whose devices mesh among
+    /// themselves (Sonos: one speaker on the cable, the rest on SonosNet). The port and its hub stay wired;
+    /// the maps draw this leaf as a Wi-Fi link.
+    /// </summary>
+    public bool Radio { get; set; }
+
     /// <summary>Wireless band ("2.4"/"5"/"6") for wifi-client and mesh links.</summary>
     public string? Band { get; set; }
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using NetworkOptimizer.Audit.Services.Detectors;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
@@ -2561,14 +2562,36 @@ public class LanFlowMapService
             // Reparent each member: leaf link now goes hub -> client, with
             // no PortKey or capacity (it's a synthetic split of the shared
             // physical port, no measurable per-MAC rate).
+            var radio = IsMeshVendorPort(members.Select(m => m.Node.Mac));
             foreach (var (node, leafLink) in members)
             {
                 leafLink.FromNodeId = hubId;
                 leafLink.PortKey = null;
                 leafLink.CapacityBps = null;
+                leafLink.Radio = radio;
                 node.ParentId = hubId;
             }
         }
+    }
+
+    /// <summary>Vendors whose devices behind one port mesh among themselves: one on the cable, the rest over the air.</summary>
+    private static readonly HashSet<string> MeshVendors = new(StringComparer.OrdinalIgnoreCase) { "Sonos" };
+
+    /// <summary>
+    /// Whether a shared port's members are all one mesh vendor's devices (by MAC prefix), so their
+    /// leaves are radio links. A port mixing in any other device stays wired.
+    /// </summary>
+    internal static bool IsMeshVendorPort(IEnumerable<string?> memberMacs)
+    {
+        string? vendor = null;
+        foreach (var mac in memberMacs)
+        {
+            var v = MacOuiDetector.CuratedVendor(mac);
+            if (v == null || !MeshVendors.Contains(v)) return false;
+            if (vendor != null && !string.Equals(vendor, v, StringComparison.OrdinalIgnoreCase)) return false;
+            vendor = v;
+        }
+        return vendor != null;
     }
 
     /// <summary>

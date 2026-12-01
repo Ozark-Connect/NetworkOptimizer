@@ -218,8 +218,9 @@ function bandBaseColor(band) {
 // read apart; both shift to amber and red, and firm up, under load.
 // radioClouds: the ids of access ISP globes reached over the air (Cellular, Fixed Wireless, Satellite),
 // whose WAN link is a radio link too.
+// link.radio: a shared port's member that meshes over the air (a Sonos behind the one on the cable).
 function isRadioLink(link, radioClouds) {
-    if (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul) return true;
+    if (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul || link.radio) return true;
     return link.kind === LINK_KIND.Wan && !!radioClouds && (radioClouds.has(link.toNodeId) || radioClouds.has(link.fromNodeId));
 }
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
@@ -2230,13 +2231,21 @@ export class LanFlowMap {
         // A Virtual Hub's member link has no speed of its own (one physical port, no per-member rate):
         // it is that port, so it takes the hub link's speed. Left speedless it drew thinner than 100 Mbps
         // beside a hub on 10 GbE. The 2D map draws members inside the hub, so only the hub link shows.
-        const baseRadius = this._pipeRadiusForCapacity(link.capacityBps || this._hubPortCapacity?.get(link.fromNodeId));
+        // A radio member (link.radio) has no rate of its own over the air: the slimmest Wi-Fi girth.
+        const baseRadius = this._pipeRadiusForCapacity(link.radio ? null : link.capacityBps || this._hubPortCapacity?.get(link.fromNodeId));
         if (!Number.isFinite(baseRadius)) {
             console.warn('[LanFlowMap] NaN pipe radius for link', link.id,
                 '| capacityBps:', link.capacityBps, '(type:', typeof link.capacityBps, ')');
             return new THREE.Group();
         }
         const route = this._cableRoute(link, a, b);
+        // A hidden hub's radio member: the port's cable runs to the split (its trunk link draws it), and the member
+        // is reached over the air from there.
+        if (route?.radioFrom) {
+            const pipe = this._makePipeMesh(route.radioFrom, b, { ...link, bundle: undefined });
+            if (pipe.userData) { pipe.userData.link = link; pipe.userData.path = [new THREE.Vector3(route.radioFrom.x, route.radioFrom.y, route.radioFrom.z), to.clone()]; }
+            return pipe;
+        }
         // A cable draws at CABLE_GIRTH of a straight pipe's girth inside a building, where it runs beside walls
         // and other cables (at full girth it read as a hose), and at full girth outdoors and underground. A cable
         // between buildings tapers: thin where it runs within a building, full between them (TJ: beside an in-
@@ -3618,9 +3627,11 @@ export class LanFlowMap {
             // see-through tubes do not stack up opaque as they did when every member drew the same trunk.
             // A hidden hub's members are one physical cable to the split (TJ): one pipe, drawn by one member, the
             // rest drawing only their branch.
+            if (link.radio) return { radioFrom: split };
             const off = this._bundleOffsets?.get(c.id);
             const r = this._cableRouter;
             const trunk = offsetAlongWall(r.routeOne(this._trunkFor(c, split)), off?.s ?? 0, (p) => this._wallNormalAt(p));
+            if (link.trunkOnly) return { points: trunk, drawFrom: 0, inside, mid: trunk[Math.floor(trunk.length / 2)] };
             // A fanned branch: level along the wall from this strand's place to its port, then its lane.
             const fan = this._bundleFans?.get(c.id), end = trunk[trunk.length - 1];
             const points = fan?.length
@@ -3681,6 +3692,7 @@ export class LanFlowMap {
     _cableFor(link, a, b) {
         // A shown hub's members hang off it straight: the hub is their split point, beside its host.
         if (this._hubIds?.has(link.fromNodeId)) return null;
+        if (link.radio && !link.bundle) return null;
         if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
             const toKey = this._linkDrawnToId(link);
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
@@ -4805,6 +4817,7 @@ export class LanFlowMap {
         // takes the port's counters: the one member with a vendor NIC MAC, else the member the group stands in for.
         for (const hubId of gone) {
             const hub = raw.nodes.find((n) => n.id === hubId);
+            if ((raw.links ?? []).some((l) => l.fromNodeId === hubId && l.radio)) continue;   // its trunk link keeps the port's rates
             const uplink = (raw.links ?? []).find((l) => l.toNodeId === hubId);
             const members = (raw.nodes ?? []).filter((n) => n.parentId === hubId);
             const nics = members.filter((n) => isVendorNicMac(n.mac));
@@ -4825,8 +4838,20 @@ export class LanFlowMap {
         // speed, which only the hub's dropped uplink carries, or its pipe draws at the speedless girth.
         const hubCapacity = new Map();
         for (const l of raw.links ?? []) if (gone.has(l.toNodeId) && l.capacityBps > 0) hubCapacity.set(l.toNodeId, l.capacityBps);
+        // A hidden radio hub (Sonos: one speaker on the port, the rest on their own mesh) keeps its uplink as the
+        // port's one cable, run to where its members split off and drawn alone (`trunkOnly`); the members are
+        // radio from there. Its rates stay the port's.
+        const radioHubs = new Map();
+        for (const hubId of gone) {
+            const leaves = (raw.links ?? []).filter((l) => l.fromNodeId === hubId);
+            if (leaves.length && leaves.every((l) => l.radio)) radioHubs.set(hubId, leaves[0].toNodeId);
+        }
         const links = [];
         for (const l of raw.links ?? []) {
+            if (gone.has(l.toNodeId) && radioHubs.has(l.toNodeId) && !gone.has(l.fromNodeId)) {
+                links.push({ ...l, toNodeId: radioHubs.get(l.toNodeId), bundle: l.toNodeId, trunkOnly: true });
+                continue;
+            }
             if (gone.has(l.toNodeId)) continue;                 // the hidden group's own uplink
             if (!gone.has(l.fromNodeId)) { links.push(l); continue; }
             const from = visibleUpstream(l.fromNodeId);
