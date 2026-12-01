@@ -3993,17 +3993,18 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
             }
         }
 
-        // Under the surface, by its height over the ground: raised (over DECK_RAISED_M), a rim (a balcony's slab edge)
-        // and, under a deck, posts down to the ground. Lower, a slab above the ground shows a skirt down to it, and a
-        // deck always shows its edge, at least DECK_GRADE_M deep, even when set at or below the ground.
-        const h = (surfY - groundY) / sy, under = [];
+        // Under the surface, by its height over the ground. A deck clear of the ground by more than its rim is framed:
+        // a 2x10 rim, 2x8 joists at 16 in across the footprint square to the ledger, 6x6 posts on concrete footings.
+        // Lower, it shows its rim down to the ground (at least DECK_GRADE_M deep, even set at or below it). A slab
+        // over DECK_RAISED_M shows its edge; lower, a skirt down to the ground.
+        const h = (surfY - groundY) / sy, under = [], piers = [];
         const band = (depthM) => {
             const cy = surfY - depthM * sy / 2;
             for (const s of segs) {
                 under.push({ a: new THREE.Vector3(s.a.x, cy, s.a.z), b: new THREE.Vector3(s.b.x, cy, s.b.z), n: up, size: { w: DECK_RIM.w, d: depthM } });
             }
         };
-        if (h <= DECK_RAISED_M) {
+        if (deck ? h <= DECK_RIM.d + 0.05 : h <= DECK_RAISED_M) {
             if (deck) band(Math.max(h, DECK_GRADE_M));
             else if (h > 0.02) band(h);
         } else {
@@ -4012,9 +4013,35 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 under.push({ a: new THREE.Vector3(s.a.x, ry, s.a.z), b: new THREE.Vector3(s.b.x, ry, s.b.z), n: up, size: { w: rim.w, d: rim.d } });
             }
             if (deck) {
-                // Every vertex and at most DECK_POST_SPACING_M apart; an end on the building sits on it (an end at an
-                // opening stands on a post).
-                const top = surfY - DECK_RIM.d * sy, seen = new Set();
+                // Joists: square to the ledger, every DECK_JOIST_M along it, across the footprint (each run of the line
+                // inside it), hung under the boards.
+                const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
+                const ll = Math.hypot(lb.x - la.x, lb.z - la.z);
+                if (ll > 1e-6) {
+                    const L = { x: (lb.x - la.x) / ll, z: (lb.z - la.z) / ll }, N = { x: -L.z, z: L.x };
+                    const fp = x.footprint.map((q) => toScene(q, scale));
+                    const along = fp.map((q) => (q.x - la.x) * L.x + (q.z - la.z) * L.z);
+                    const jy = surfY - (DECK_BOARD_T_M + DECK_JOIST.d / 2) * sy;
+                    for (let s = Math.min(...along) + DECK_JOIST.w * scale; s < Math.max(...along) - 0.02 * scale; s += DECK_JOIST_M * scale) {
+                        const o = { x: la.x + L.x * s, z: la.z + L.z * s }, ts = [];
+                        for (let i = 0; i < fp.length; i++) {
+                            const a = fp[i], b = fp[(i + 1) % fp.length], ex = b.x - a.x, ez = b.z - a.z;
+                            const den = N.x * ez - N.z * ex;
+                            if (Math.abs(den) < 1e-12) continue;
+                            const tt = ((a.x - o.x) * ez - (a.z - o.z) * ex) / den, u = ((a.x - o.x) * N.z - (a.z - o.z) * N.x) / den;
+                            if (u >= 0 && u < 1) ts.push(tt);
+                        }
+                        ts.sort((p, q) => p - q);
+                        for (let k = 0; k + 1 < ts.length; k += 2) {
+                            if (ts[k + 1] - ts[k] < 0.1 * scale) continue;
+                            under.push({ a: new THREE.Vector3(o.x + N.x * ts[k], jy, o.z + N.z * ts[k]), b: new THREE.Vector3(o.x + N.x * ts[k + 1], jy, o.z + N.z * ts[k + 1]),
+                                n: up, size: { w: DECK_JOIST.w, d: DECK_JOIST.d } });
+                        }
+                    }
+                }
+                // Posts: every vertex and at most DECK_POST_SPACING_M apart; an end on the building sits on it (an end
+                // at an opening stands on a post). Each on a concrete footing standing a little out of the ground.
+                const top = surfY - DECK_RIM.d * sy, seen = new Set(), footTop = groundY + DECK_FOOTING.h * sy;
                 const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]].filter((e, i) => !x.attached || x.attached[i]);
                 for (const s of segs) {
                     const n = Math.max(1, Math.ceil(s.len / (DECK_POST_SPACING_M * scale)));
@@ -4024,8 +4051,10 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
                         if (seen.has(id)) continue;
                         seen.add(id);
-                        under.push({ a: new THREE.Vector3(p.x, groundY, p.z), b: new THREE.Vector3(p.x, top, p.z), n: s.dir,
+                        under.push({ a: new THREE.Vector3(p.x, footTop, p.z), b: new THREE.Vector3(p.x, top, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
+                        piers.push({ a: new THREE.Vector3(p.x, groundY - 0.05 * sy, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
+                            size: { w: DECK_FOOTING.w, d: DECK_FOOTING.w } });
                     }
                 }
             }
@@ -4033,6 +4062,11 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         if (under.length) {
             const mat = deck ? wood() : new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0 });
             const mesh = _barsMesh(under, mat, scale);
+            parent.add(mesh);
+            reg.solids.push(mesh);
+        }
+        if (piers.length) {
+            const mesh = _barsMesh(piers, new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0 }), scale);
             parent.add(mesh);
             reg.solids.push(mesh);
         }
@@ -4351,7 +4385,9 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
 const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
 // A raised deck: 6x6 posts at most 2.4 m apart under a 2x10 rim. A balcony's slab edge is 0.2 m.
 const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 0.235 }, SLAB_EDGE = { w: 0.04, d: 0.2 };
-const DECK_RAISED_M = 0.5;   // higher above the ground than this, a deck gets a rim and posts
+const DECK_RAISED_M = 0.5;   // higher above the ground than this, a slab shows its edge rather than a skirt
+const DECK_JOIST = { w: 0.038, d: 0.184 }, DECK_JOIST_M = 0.41, DECK_BOARD_T_M = 0.025;   // 2x8 joists at 16 in, 1 in boards
+const DECK_FOOTING = { w: 0.3, h: 0.1 };   // a 12 in concrete footing, 4 in out of the ground
 const DECK_GRADE_M = 0.2;    // a deck at grade stands on its joists: its boards at least this far above the ground
 
 // How far an extension's surface stands above its base (its floor's level, or a crawl space's floor), in scene units:
