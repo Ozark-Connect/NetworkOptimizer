@@ -125,7 +125,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Dollhouse walls: walls facing the camera, and the roof seen from above, fade as you orbit, so you see into every room
   - Doors, windows, and glass walls as real 3D frames, leaves, glass, and hardware: entry double doors, carriage doors, sectional garage doors, sliders, french doors, double-hung windows
   - Cabinets and countertops: base runs with drawers and a stone, wood, or laminate top, upper and tall cabinets, islands, in Shaker, Flat, Raised Panel, or Glass (uppers), in any color
-  - Closets found from your walls get louvered bifolds; wide doors into rooms are interior double doors; wood doors in seven styles (Six-panel, Shaker, Two-panel, Flat, Louvered, Glass, Barn)
+  - Closets found from your walls get louvered bifolds; wide doors into rooms are interior double doors; wood doors in nine styles (Six-panel, Shaker, Two-panel, Flat, Louvered, Glass, Barn, Shed, Shed with Glass); shed buildings default to shed doors
   - Partial-height walls, ceiling-hung walls, and guardrails (wood, metal, glass) at their set height; stairs with landings and switchbacks, opening the floor above
   - Wall textures with relief, wall colors per side, Unfinished walls (open studs on OSB), shed walls with exposed framing, and shingled roofs
   - **High detail** in **Overlays** switches between full and lighter rendering; phones fall back to the lighter one when full detail fails
@@ -602,7 +602,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Guardrail (Wood), Guardrail (Metal), and Guardrail (Glass) materials, and Exterior (Shed)
     - A color per side of a wall, from paint and stain presets or any color, or Unfinished
     - Draw Stairs: straight, L-shaped, or switchback stairs, up or down, shown on the floors they join; the heatmap passes through their opening
-    - A door or window's Width, resized about its middle; a wood door's Style, or Auto (louvered onto a closet, barn in a shed), for one door, a shape, or a selection
+    - A door or window's Width, resized about its middle; a wood door's Style, or Auto (louvered onto a closet, Shed with Glass in a shed over 15 m2, Shed in a smaller one), for one door, a shape, or a selection
     - A change made from a wall's popup keeps the walls selected
     - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths); Kind, Style, Countertop, Color, and Turn Front per run; the heatmap counts a cabinet only at its height
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace
