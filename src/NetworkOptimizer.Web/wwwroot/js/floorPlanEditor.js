@@ -4666,6 +4666,17 @@ window.fpEditor = {
 
     // Every wall save goes through here: the walls as they were go on the floor's undo history first.
     _saveWalls: function () {
+        // A wall under 5 cm long in all (a single click, or every point on one spot) shows only a 0.0' label and can
+        // never be picked: it is dropped.
+        var kept = (this._allWalls || []).filter(function (w) {
+            var pts = w.points || [], len = 0;
+            for (var i = 0; i < pts.length - 1; i++) {
+                var k = 111320 * Math.cos(pts[i].lat * Math.PI / 180);
+                len += Math.hypot((pts[i + 1].lng - pts[i].lng) * k, (pts[i + 1].lat - pts[i].lat) * 110540);
+            }
+            return len >= 0.05;
+        });
+        if (kept.length !== (this._allWalls || []).length) this._allWalls = kept;
         var json = JSON.stringify(this._allWalls || []);
         if (this._wallsSaved != null && this._wallsSaved !== json) {
             this._wallHistory = this._wallHistory || [];
