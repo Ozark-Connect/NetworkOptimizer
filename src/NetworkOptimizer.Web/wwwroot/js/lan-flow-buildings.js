@@ -2959,8 +2959,10 @@ export function updateWallCutaway(group, camera, dt = 0) {
 
 // -- pitched roof -------------------------------------------------------------
 
-// panels: standing-seam metal in place of shingles (a run's Metal Cover).
-function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false } = {}) {
+// panels: standing-seam metal in place of shingles (a run's Metal Cover). fall(p): the way the roof falls at a scene
+// point ({x, z}, horizontal), when the caller knows it (a run's roof): courses run square to it and seams along it, on
+// however shallow a pitch.
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false, fall = null } = {}) {
     const eaveY = topFloor.z * scale + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale;
 
@@ -3029,9 +3031,17 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
             [a, b, c].forEach((p, k) => { uvs[(t * 3 + k) * 2] = p.dot(hdir) / gableTile; uvs[(t * 3 + k) * 2 + 1] = (p.y - topY) / gableTile; });
             gableIdx.push(t);
         } else {
-            const hdir = new THREE.Vector3().crossVectors(up, nrm).normalize();
-            const sdir = new THREE.Vector3().crossVectors(nrm, hdir).normalize();
-            if (sdir.y < 0) sdir.negate();
+            let hdir, sdir;
+            const f = fall?.({ x: (a.x + b.x + c.x) / 3 * scale, z: (a.z + b.z + c.z) / 3 * scale });
+            if (f && Math.hypot(f.x, f.z) > 1e-9) {
+                const fl = Math.hypot(f.x, f.z);
+                sdir = new THREE.Vector3(f.x / fl, 0, f.z / fl);
+                hdir = new THREE.Vector3(-sdir.z, 0, sdir.x);
+            } else {
+                hdir = new THREE.Vector3().crossVectors(up, nrm).normalize();
+                sdir = new THREE.Vector3().crossVectors(nrm, hdir).normalize();
+                if (sdir.y < 0) sdir.negate();
+            }
             [a, b, c].forEach((p, k) => { uvs[(t * 3 + k) * 2] = p.dot(hdir) / SHINGLE_TILE_M; uvs[(t * 3 + k) * 2 + 1] = p.dot(sdir) / SHINGLE_TILE_M; });
             roofIdx.push(t);
         }
@@ -4192,7 +4202,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         }
 
         // A roofed run: posts and a header along the run, the roof falling from the eave at the outline to them.
-        let roofVerts = null;
+        let roofVerts = null, roofFall = null;
         const bays = [];
         if (EXT_ROOFED.includes(x.roof)) {
             let nx = -dz / L, nz = dx / L;
@@ -4226,6 +4236,9 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                     eaveG = Math.max(minTop, highY - half * ROOF_PITCH);
                     y = (p) => eaveG + ROOF_PITCH * Math.max(0, half - Math.abs(uOf(p) - mid));
                 }
+                // A lean-to falls away from the wall; a gable out to each side from its ridge.
+                roofFall = gable ? (p) => { const sg = uOf(p) < mid ? -1 : 1; return { x: sg * dx / L, z: sg * dz / L }; }
+                    : () => ({ x: nx, z: nz });
                 const yPost = (p) => (gable ? eaveG : y(p));
                 const bars = [], seen = new Set();
                 for (const s of segs) {
@@ -4409,7 +4422,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         for (const s of bays) _buildGuardrail(s, w, scale, surfY, parent, reg, { skipStart: true, skipEnd: true });
         // Metal Cover: standing-seam metal panels; Lean-to: the building's covering (shingles unless it is set otherwise).
         if (roofVerts) _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg,
-            { covering, verts: roofVerts, panels: x.roof === 'metal' });
+            { covering, verts: roofVerts, panels: x.roof === 'metal', fall: roofFall });
         // The deck, its railings, and a stair to or from it fade with the cutaway (its roof has its own).
         const fp = x.footprint.map((q) => ({ x: q.x, z: q.y }));
         const parts = [...new Set([
