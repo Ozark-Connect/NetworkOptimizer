@@ -382,6 +382,11 @@ export function buildBuildings(snap, opts = {}) {
             }
             _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt);
             _buildCabinets(built, scale, floorY, bGroup, reg);
+            // Under a floor above: a drywall ceiling in a finished room, the floor's OSB subfloor over bare walls.
+            if (building.floors.some((f) => f.floorNumber > floor.floorNumber)) {
+                const below = _ceilingUnderFloor(builtStructural, floor, scale, floorY, wallHScene, !!crawlWall);
+                if (below) bGroup.add(below);
+            }
         });
 
         const topIdx = building.floors.findIndex(f => f.floorNumber === maxFloorNum);
@@ -3417,6 +3422,45 @@ function _ceiling(loop, y, scale) {
     // Drawn after the trusses (see-through, neither writes depth): it lies over them from the rooms below.
     mesh.renderOrder = 1;
     return mesh;
+}
+
+// Interior faces that make a finished room (KEEP IN SYNC: INTERIOR_LOOK): drywall, paneling, or a house's or a
+// commercial exterior's drywall side. Brick, concrete, shed siding, and unfinished framing are bare.
+const FINISHED_WALLS = new Set(['drywall', 'drywall_heavy', 'wood_paneling', 'exterior', 'exterior_residential', 'exterior_commercial']);
+
+// The ceiling of a floor with another floor above it: across its outline, a drywall ceiling at its ceiling height when
+// most of the outline is finished, else the floor above's OSB subfloor seen from below at the wall tops (a crawl space
+// is always bare). Null without a closed outline.
+function _ceilingUnderFloor(sFloor, floor, scale, floorY, wallH, crawl) {
+    let outline = null, best = 0;
+    for (const w of sFloor.walls || []) {
+        const p = w.points || [];
+        if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 0.05) continue;
+        const a = Math.abs(_signedArea(p.map((q) => ({ x: q.x, z: q.y }))));
+        if (a > best) { best = a; outline = w; }
+    }
+    if (!outline) return null;
+    let finished = 0, total = 0;
+    for (let i = 0; i < outline.points.length - 1; i++) {
+        const q = outline.points[i], r = outline.points[i + 1], len = Math.hypot(r.x - q.x, r.y - q.y);
+        if (_kindOf(_segMat(outline, i)) !== 'wall') continue;
+        total += len;
+        if (FINISHED_WALLS.has(_segMat(outline, i)) && !_segColors(outline, i).includes(UNFINISHED)) finished += len;
+    }
+    const loop = outline.points.slice(0, -1).map((q) => toScene(q, scale));
+    if (!crawl && total > 0 && finished / total > 0.5) {
+        const ceilM = floor.ceilingM > 0.5 ? floor.ceilingM : STANDARD_WALL_HEIGHT_M;
+        return _ceiling(loop, floorY + Math.min(ceilM * scale, wallH), scale);
+    }
+    const m = _ceiling(loop, floorY + wallH - 0.02 * scale, scale);
+    if (!m) return null;
+    const osb = _osbFloorTexture(), pos = m.geometry.getAttribute('position'), uv = [];
+    for (let i = 0; i < pos.count; i++) uv.push(pos.getX(i) / scale / osb.tileM, pos.getZ(i) / scale / osb.tileM);
+    m.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    m.material.dispose();
+    m.material = new THREE.MeshStandardMaterial({ map: osb.tex, color: 0xd9c296, roughness: 0.85, metalness: 0,
+        transparent: true, opacity: CEILING_OPACITY, depthWrite: false, side: THREE.FrontSide });
+    return m;
 }
 
 // The roof deck's underside, OSB, seen from inside and below: the roof faces copied 2 cm down, facing down. pos / uv:

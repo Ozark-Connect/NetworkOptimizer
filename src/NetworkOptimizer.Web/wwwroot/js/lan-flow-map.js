@@ -162,7 +162,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=79';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=80';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=10';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -1397,9 +1397,10 @@ export class LanFlowMap {
                     // Precise saved height (3D reposition) wins over the
                     // MountType / device-kind estimate. p.z is the floor's base
                     // elevation in metres; heightM is metres above that.
-                    // A ceiling-mount AP sits flush under the ceiling (WALL_H_M up),
-                    // whatever height was saved: below it, it hung on its cable from the attic.
-                    const mountM = node.mountType === 'ceiling' ? WALL_H_M - CEILING_AP_DROP_M
+                    // A ceiling-mount AP sits flush under its floor's ceiling, whatever height was saved: below
+                    // it, it hung on its cable from the attic. The body's top meets the ceiling once its size is known.
+                    const ceilM = node.mountType === 'ceiling' ? this._ceilingAtM(p.x, p.y, p.z) : null;
+                    const mountM = ceilM != null ? ceilM - CEILING_AP_DROP_M
                         : Number.isFinite(p.heightM) ? p.heightM
                         : node.mountType ? (mountOffsetM[node.mountType] || 0)
                         : isClient ? WALL_H_M * 0.5
@@ -1410,6 +1411,7 @@ export class LanFlowMap {
                         y: p.z * scale + mountM * scale,
                         z: p.y * scale,
                         pinned: true,
+                        ...(ceilM != null ? { ceilingY: (p.z + ceilM) * scale } : {}),
                     });
                     anchors.set(node.id, true);
                 } else {
@@ -1642,6 +1644,7 @@ export class LanFlowMap {
                 halo.material.opacity = 0.05;
             }
             group.userData = { node, core, halo, baseEmissive };
+            if (pos.ceilingY != null) { group.userData.ceilingY = pos.ceilingY; this._hangFromCeiling(group, pos); }
             this.nodeGroup.add(group);
             this._nodeMeshes.set(node.id, group);
             this._applyIconBody(group);
@@ -1754,6 +1757,7 @@ export class LanFlowMap {
         group.userData.iconBody = true;
         group.userData.bodyHolder = holder;
         group.userData.topHalf = box.max.y * size;
+        if (group.userData.ceilingY != null) this._hangFromCeiling(group, this._positions.get(node.id));
         // No saved orientation (clients, switches, gateways, unplaced APs): the body stands
         // upright and the zoom pass turns its face to the camera.
         group.userData.faceCamera = posed || wallYaw != null ? null : holder;
@@ -1835,6 +1839,24 @@ export class LanFlowMap {
         if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
         const r = dist / INFRA_ZOOM_REF_DIST;
         return Math.max(floor, Math.min(Math.min(devMax, INFRA_ZOOM_MAX), r > 1 ? Math.sqrt(r) : r));
+    }
+
+    // A floor's ceiling height (meters) at a plan point: the floor at that elevation whose walls span the point, else
+    // the standard ceiling.
+    _ceilingAtM(x, y, z) {
+        for (const b of this._buildings || []) for (const f of b.floors || []) {
+            if (Math.abs((f.z ?? 0) - z) > 0.01 || !(f.ceilingM > 0.5)) continue;
+            const pts = (f.walls || []).flatMap((w) => w.points || []);
+            if (pts.length && x >= Math.min(...pts.map((q) => q.x)) && x <= Math.max(...pts.map((q) => q.x))
+                && y >= Math.min(...pts.map((q) => q.y)) && y <= Math.max(...pts.map((q) => q.y))) return f.ceilingM;
+        }
+        return CEILING_M;
+    }
+
+    // A ceiling-mount AP's body with its top against the ceiling (userData.ceilingY, scene), at its zoom scale.
+    _hangFromCeiling(group, pos) {
+        group.position.y = group.userData.ceilingY - this._topHalf(group) * (group.userData.core?.scale.y || 1);
+        if (pos) pos.y = group.position.y;
     }
 
     // Half-height of a node's body above its centre, for anchoring labels to its top.
@@ -3295,6 +3317,7 @@ export class LanFlowMap {
             const dist = camPos.distanceTo(group.position);
             const z = this._deviceZoom(group, dist, devMax);
             core.scale.setScalar(z);
+            if (group.userData.ceilingY != null) this._hangFromCeiling(group, this._positions?.get(group.userData.node?.id));
             if (halo) {
                 // A client's unseen halo is a pick target of one size for every client. Never scale
                 // it with the body: around a TV it grows into a sphere that swallows its neighbours.
