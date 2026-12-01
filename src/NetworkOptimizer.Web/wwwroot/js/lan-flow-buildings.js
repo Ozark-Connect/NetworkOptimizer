@@ -380,7 +380,7 @@ export function buildBuildings(snap, opts = {}) {
                 _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
                 _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
             }
-            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt);
+            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, crawlWall ? crawl.y : null);
             _buildCabinets(built, scale, floorY, bGroup, reg);
             // Under a floor above: a drywall ceiling in a finished room, the floor's OSB subfloor over bare walls.
             if (building.floors.some((f) => f.floorNumber > floor.floorNumber)) {
@@ -3924,7 +3924,9 @@ function _barsMesh(bars, mat, scale) {
 // by its height above the ground. A roofed run also gets a lean-to falling from the building's eave to wood posts and
 // a header, its railings built per bay between those posts. On a run with no roof an Open (Posts) segment is an
 // opening in the railing: never give it posts. The roof is in the cutaway like the main roof.
-function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map()) {
+// slopeAt(x, z): the ground's height at a point when it slopes (a crawl space's floor, extended past the walls), so each
+// post stands on its own ground; else every post stands on the extension's ground.
+function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null) {
     if (!ext.size) return;
     const sy = scale, highY = floorY + wallH, maxRise = 1.2 * sy;
     const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
@@ -4044,7 +4046,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 // DECK_POST_SPACING_M apart, on a railing's own post positions; an end on the building sits on it (an end
                 // at an opening stands on a post). Each runs from its concrete footing, through the deck, up to the
                 // railing's top where the edge has one, so the rail post and the deck post are one member.
-                const top = surfY - DECK_RIM.d * sy, seen = new Set(), footTop = groundY + DECK_FOOTING.h * sy;
+                const top = surfY - DECK_RIM.d * sy, seen = new Set();
                 const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]].filter((e, i) => !x.attached || x.attached[i]);
                 for (const s of segs) {
                     const mat = _segMat(w, s.i), lenM = s.len / scale, railed = _kindOf(mat) === 'guardrail';
@@ -4064,6 +4066,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
                         if (seen.has(id)) continue;
                         seen.add(id);
+                        const footTop = Math.min(top - 0.1 * sy, (slopeAt ? slopeAt(p.x, p.z) : groundY)) + DECK_FOOTING.h * sy;
                         under.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, postTop, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
                         piers.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
