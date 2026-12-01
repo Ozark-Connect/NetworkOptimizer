@@ -2081,9 +2081,10 @@ window.fpEditor = {
                 (this._wallsEditable ? this._groupExtrasHtml(allSegs, 'fpEditor.changeWallHeight(' + wi + ')', function (key, hex) {
                     return 'fpEditor.changeWallColor(' + wi + ',\'' + key + '\',' + hex + ')';
                 }) : '') +
-                '<span style="font-size:11px;color:#94a3b8">' + (wall.points.length - 1) + ' segment' + (wall.points.length > 2 ? 's' : '') + '</span><br/>' +
-                '<button onclick="fpEditor.moveWall(' + wi + ')" style="margin-top:4px;padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Move</button>' +
-                '<button onclick="fpEditor.deleteWall(' + wi + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button></div>';
+                '<span style="font-size:11px;color:#94a3b8">' + (wall.points.length - 1) + ' segment' + (wall.points.length > 2 ? 's' : '') + '</span>' +
+                this._popupButtons(
+                    '<button onclick="fpEditor.moveWall(' + wi + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Move</button>' +
+                    '<button onclick="fpEditor.deleteWall(' + wi + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
             L.popup(this._wallPopupOpts).setLatLng(e.latlng).setContent(wallHtml).openOn(m);
             return;
         }
@@ -2115,8 +2116,9 @@ window.fpEditor = {
             'onchange="fpEditor.changeSegMat(' + wi + ',' + si + ',this.value)">' +
             opts + '</select><br/>' +
             (this._wallsEditable ? this._segExtrasHtml(wall, wi, si) : '') +
-            '<button onclick="fpEditor.splitSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Split</button>' +
-            '<button onclick="fpEditor.deleteSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete Seg</button></div>';
+            this._popupButtons(
+                '<button onclick="fpEditor.splitSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Split</button>' +
+                '<button onclick="fpEditor.deleteSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete Seg</button>') + '</div>';
         L.popup(this._wallPopupOpts).setLatLng(e.latlng).setContent(html).openOn(m);
         if (this._wallsEditable && this._isPaintable(segMat) && this._segExtSide(wall, si) === 0) this._drawSideStripes(wall, si);
     },
@@ -2215,10 +2217,16 @@ window.fpEditor = {
         line(-1, c.b);
     },
 
-    // Height and color rows for one segment's popup ('' when neither applies).
+    // A popup's bottom button group, set off from the rows above it.
+    _popupButtons: function (html) {
+        return '<div style="margin-top:10px">' + html + '</div>';
+    },
+
+    // Width, height, and color rows for one segment's popup ('' when none applies).
     _segExtrasHtml: function (wall, wi, si) {
-        var html = '', mat = this._segMaterial(wall, si);
-        if (this._wallKind(mat) === 'wall')
+        var html = '', mat = this._segMaterial(wall, si), kind = this._wallKind(mat);
+        if (kind === 'door' || kind === 'window') html += this._widthRowHtml(wall, wi, si);
+        if (kind === 'wall')
             html += this._heightRowHtml(this._segHeight(wall, si), 'fpEditor.changeSegHeight(' + wi + ',' + si + ')');
         if (this._isPaintable(mat)) {
             var cs = this._segColorSides(wall, si);
@@ -2227,6 +2235,69 @@ window.fpEditor = {
             }, this._unfinishedOk(mat));
         }
         return html;
+    },
+
+    // ── Door and window width ──────────────────────
+
+    _segMeters: function (p, q) {
+        var kx = 111320 * Math.cos(p.lat * Math.PI / 180);
+        return { x: (q.lng - p.lng) * kx, y: (q.lat - p.lat) * 110540 };
+    },
+
+    // How a door or window segment can resize: its length, and the slack each end can take from the wall segment
+    // beside it in line (it keeps at least 0.1 m). An end at a corner or a wall end stays put. Null: neither can move.
+    _resizeRoom: function (wall, si) {
+        var self = this, pts = wall.points, n = pts.length - 1;
+        var d = this._segMeters(pts[si], pts[si + 1]), len = Math.hypot(d.x, d.y);
+        if (len < 0.01) return null;
+        var ux = d.x / len, uy = d.y / len;
+        var slack = function (j) {
+            if (j < 0 || j >= n) return 0;
+            var kind = self._wallKind(self._segMaterial(wall, j));
+            if (kind === 'door' || kind === 'window') return 0;
+            var e = self._segMeters(pts[j], pts[j + 1]), l = Math.hypot(e.x, e.y);
+            if (l < 0.11 || Math.abs((e.x * ux + e.y * uy) / l) < 0.9994) return 0; // not in line (over 2 degrees)
+            return l - 0.1;
+        };
+        var a = slack(si - 1), b = slack(si + 1);
+        return a > 0 || b > 0 ? { len: len, ux: ux, uy: uy, slackA: a, slackB: b } : null;
+    },
+
+    _widthRowHtml: function (wall, wi, si) {
+        var r = this._resizeRoom(wall, si);
+        if (!r) return '';
+        var ft = Math.round(r.len * 3.28084 * 10) / 10, max = Math.floor((r.len + r.slackA + r.slackB) * 3.28084 * 10) / 10;
+        return '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px;font-size:12px;color:#cbd5e1">Width ' +
+            '<input id="fp-w-ft" type="number" min="1" max="' + max + '" step="0.5" value="' + ft + '" style="width:60px;' + this._popupInputStyle + '" ' +
+            'onchange="fpEditor.changeSegWidth(' + wi + ',' + si + ')"> ft</div>';
+    },
+
+    // Resizes a door or window about its middle; an end that cannot move gives its share to the other end.
+    changeSegWidth: function (wi, si) {
+        var wall = this._allWalls[wi], input = document.getElementById('fp-w-ft');
+        if (!wall || !input) return;
+        var r = this._resizeRoom(wall, si), ft = parseFloat(input.value);
+        if (!r || !isFinite(ft)) return;
+        var target = Math.max(0.3, Math.min(r.len + r.slackA + r.slackB, ft / 3.28084)), delta = target - r.len;
+        var da, db;
+        if (delta >= 0) {
+            da = Math.min(r.slackA, delta / 2);
+            db = Math.min(r.slackB, delta - da);
+            da = Math.min(r.slackA, delta - db);
+        } else {
+            // Shrinking: only an end with an in-line wall beside it moves (that wall grows to fill).
+            var canA = r.slackA > 0, canB = r.slackB > 0;
+            da = canA && canB ? delta / 2 : canA ? delta : 0;
+            db = delta - da;
+        }
+        var move = function (p, m) {
+            var kx = 111320 * Math.cos(p.lat * Math.PI / 180);
+            p.lat += r.uy * m / 110540;
+            p.lng += r.ux * m / kx;
+        };
+        move(wall.points[si], -da);
+        move(wall.points[si + 1], db);
+        this._saveWallsAndClose([wall]);
     },
 
     // Height and color rows for a group of segments [{ wi, si }]. Height shows when every one is wall kind; colors
@@ -2562,7 +2633,7 @@ window.fpEditor = {
                 '<option value="switchback"' + (s.shape === 'switchback' ? ' selected' : '') + '>Switchback</option></select>' : '') +
             '<button onclick="fpEditor.changeStair(' + idx + ',\'floorEnd\')" style="' + btnStyle + '">Swap Ends</button>' +
             (two && s.shape === 'switchback' ? '<button onclick="fpEditor.changeStair(' + idx + ',\'turn\')" style="' + btnStyle + '">Swap Turn</button>' : '') +
-            '<br/><button onclick="fpEditor.deleteStair(' + idx + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-top:4px">Delete</button></div>';
+            this._popupButtons('<button onclick="fpEditor.deleteStair(' + idx + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
         L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html).openOn(this._map);
     },
 
@@ -2998,9 +3069,10 @@ window.fpEditor = {
             (this._wallsEditable ? this._groupExtrasHtml(sel, 'fpEditor.changeMultiHeight()', function (key, hex) {
                 return 'fpEditor.changeMultiColor(\'' + key + '\',' + hex + ')';
             }) : '') +
-            '<span style="font-size:11px;color:#94a3b8">' + sel.length + ' segment' + (sel.length !== 1 ? 's' : '') + '</span><br/>' +
-            (this._straightRun(sel) ? '<button onclick="fpEditor.mergeMultiSel()" style="margin-top:4px;padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Merge</button>' : '') +
-            '<button onclick="fpEditor.deleteMultiSel()" style="margin-top:4px;padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button></div>';
+            '<span style="font-size:11px;color:#94a3b8">' + sel.length + ' segment' + (sel.length !== 1 ? 's' : '') + '</span>' +
+            this._popupButtons(
+                (this._straightRun(sel) ? '<button onclick="fpEditor.mergeMultiSel()" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Merge</button>' : '') +
+                '<button onclick="fpEditor.deleteMultiSel()" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
         var popup = L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html);
         popup.on('remove', function () {
             if (self._multiSelPopup !== popup) return;
