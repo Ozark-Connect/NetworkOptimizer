@@ -827,6 +827,29 @@ public class DisplayFormattersTests
         DisplayFormatters.NormalizeWanDisplay(input).Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData("WAN", 1)]
+    [InlineData("wan", 1)]
+    [InlineData("WAN1", 1)]
+    [InlineData("WAN2", 2)]
+    [InlineData("WAN10", 10)]
+    [InlineData("WANX", int.MaxValue)]
+    [InlineData("LTE", int.MaxValue)]
+    [InlineData("", int.MaxValue)]
+    [InlineData(null, int.MaxValue)]
+    public void WanOrder_ReturnsWanNumber(string? input, int expected)
+    {
+        DisplayFormatters.WanOrder(input).Should().Be(expected);
+    }
+
+    [Fact]
+    public void WanOrder_SortsWan10AfterWan2()
+    {
+        new[] { "WAN10", "WAN2", "WAN", "WAN3" }
+            .OrderBy(DisplayFormatters.WanOrder)
+            .Should().Equal("WAN", "WAN2", "WAN3", "WAN10");
+    }
+
     #endregion
 
     #region IsGenericWanName Tests

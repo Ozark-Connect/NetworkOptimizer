@@ -4151,7 +4151,10 @@
                 try
                 {
                     var networks = await ConnectionService.GetNetworksAsync();
-                    _dataUsageWanNetworks = networks.Where(n => n.IsWan && n.Enabled).ToList();
+                    _dataUsageWanNetworks = networks.Where(n => n.IsWan && n.Enabled)
+                        .OrderBy(n => DisplayFormatters.WanOrder(n.WanNetworkgroup ?? "WAN"))
+                        .ThenBy(n => n.WanNetworkgroup, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
                 }
                 catch (Exception ex)
                 {
