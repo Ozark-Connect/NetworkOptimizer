@@ -22,7 +22,7 @@ const LIGHT_POOL_M = 4.2;
 // updateWallCutaway applies it as the camera moves.
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
-const CUT_FADE_S = 0.6;
+const CUT_FADE_S = 1.0;
 const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
 const FLOOR_COLOR = 0x8a7a68;
@@ -2942,14 +2942,18 @@ export function updateWallCutaway(group, camera, dt = 0) {
             if (front === w.front) continue;
             w.front = front;
             w.target = front ? w.kFront : 1;
+            w.from = w.k;
+            w.p = 0;
             fading.add(w);
         }
     }
     // A wall changing side fades over CUT_FADE_S rather than switching (TJ). True when a wall changed (its shadow too).
     if (!fading.size) return false;
     for (const w of fading) {
-        const stepBy = dt > 0 ? (1 - w.kFront) * dt / CUT_FADE_S : Infinity;
-        w.k += Math.sign(w.target - w.k) * Math.min(Math.abs(w.target - w.k), stepBy);
+        // Eased in and out over CUT_FADE_S: a constant rate started and stopped abruptly.
+        w.p = dt > 0 ? Math.min(1, (w.p ?? 0) + dt / CUT_FADE_S) : 1;
+        const e = w.p * w.p * (3 - 2 * w.p);
+        w.k = w.p >= 1 ? w.target : (w.from ?? w.k) + (w.target - (w.from ?? w.k)) * e;
         for (const mesh of w.meshes) for (const m of [].concat(mesh.material)) m.opacity = m.userData.base * w.k;
         w.shade?.set(WALL_OPACITY * w.k);
         w.apply?.(w.k);
