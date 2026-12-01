@@ -2416,13 +2416,26 @@ window.fpEditor = {
     },
 
     // Each extension's footprint, faintly filled under the wall lines: the cue that a run attached to the outline.
+    // A click on the fill opens the run's popup, as a second click on its line does (a span's, one segment, as the first).
     _drawExtFills: function () {
-        var self = this;
+        var self = this, editable = this._wallsEditable;
         this._extRuns().forEach(function (e) {
-            L.polygon(e.footprint.map(function (p) { return [p.lat, p.lng]; }), {
+            var fill = L.polygon(e.footprint.map(function (p) { return [p.lat, p.lng]; }), {
                 stroke: false, fillColor: e.surface === 'deck' ? self._cabinetFill : '#a8a29e', fillOpacity: 0.18,
-                interactive: false, pane: 'wallPane',
+                interactive: editable, pane: 'wallPane',
             }).addTo(self._wallLayer).bringToBack();
+            if (!editable) return;
+            fill.on('click', function (ev) {
+                // Drawing and AP placement take the map's clicks: let this one through to them.
+                if (self._drawing() || self._placementActive) return;
+                L.DomEvent.stopPropagation(ev);
+                if (Date.now() < self._suppressClickUntil) return;
+                var wall = self._allWalls[e.wi];
+                if (!wall) return;
+                self._clearMultiSel();
+                self._wallSelection = wall.points.length > 2 ? { wallIdx: e.wi, segIdx: 0 } : { wallIdx: null, segIdx: null };
+                self._wallSegClick(ev, e.wi, 0);
+            });
         });
     },
 
