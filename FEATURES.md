@@ -597,6 +597,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Draw Layout starts on the building's outline material (any material, so a metal shed counts) until the floor's outline is closed, then on the last interior material used in that building; new floors take the building's outline material
     - The Select tool (or Shift+drag) draws a box to select several wall segments, and Shift+click adds one; click or right-click a selected segment to change their material or delete them together
     - Select works during Draw Layout, Draw Stairs, and Draw Cabinets: drawing pauses, and Done Selecting or Esc goes back to it
+    - A wall point placed within 15 cm of another wall's open end, or of its own shape's first point, lands on it exactly at any zoom, so walls join and outlines close (Shift places it freely)
     - Leaving the page while a wall is half drawn asks first
     - Deleting a segment from a closed outline keeps it one wall; redrawing the gap joins it back up and closes the outline, with the new piece facing the right way
     - Selecting segments that run in one straight line in one material offers **Merge**, which makes them one segment

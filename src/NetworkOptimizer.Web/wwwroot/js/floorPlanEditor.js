@@ -4,6 +4,8 @@ function esc(s) { if (!s) return ''; var d = document.createElement('div'); d.te
 
 // How many wall changes Undo Wall can step back through on one floor.
 var WALL_UNDO_LIMIT = 50;
+// A wall point placed this close (meters) to a wall's open end, or to its own shape's first point, lands on it exactly.
+var END_SNAP_M = 0.15;
 
 window.fpEditor = {
 
@@ -4598,6 +4600,22 @@ window.fpEditor = {
 
     // Find the angle of the nearest background wall segment (unlimited distance).
     // Used for cornerstone placement to align new buildings to neighbors.
+    // The open end (first or last point of an unclosed wall) within END_SNAP_M of a point, nearest first; null if none.
+    _nearOpenEnd: function (lat, lng) {
+        var m = this._map, at = L.latLng(lat, lng), best = null, bestD = END_SNAP_M;
+        (this._allWalls || []).forEach(function (w) {
+            var p = w.points || [];
+            if (p.length < 2) return;
+            var a = p[0], b = p[p.length - 1];
+            if (p.length >= 4 && Math.abs(a.lat - b.lat) < 1e-9 && Math.abs(a.lng - b.lng) < 1e-9) return;
+            [a, b].forEach(function (q) {
+                var d = m.distance(at, L.latLng(q.lat, q.lng));
+                if (d <= bestD) { bestD = d; best = { lat: q.lat, lng: q.lng }; }
+            });
+        });
+        return best;
+    },
+
     // The direction of the floor's wall segment nearest a point (point to segment), or null with no walls.
     _nearestWallAngle: function (lat, lng) {
         var self = this, o = { lat: lat, lng: lng }, best = Infinity, angle = null;
@@ -4821,6 +4839,12 @@ window.fpEditor = {
         // Click handler
         this._wallClickHandler = function (e) {
             if (self._drawSelect) return;
+            // A click within 15 cm of the shape's own first point closes it, at any zoom (the pixel snap below misses a
+            // near miss when zoomed out, and the outline was left a few centimeters open).
+            if (!e.originalEvent.shiftKey && self._drawKind === 'walls' && self._currentWall && self._currentWall.points.length >= 3) {
+                var first = self._currentWall.points[0];
+                if (m.distance(e.latlng, L.latLng(first.lat, first.lng)) <= END_SNAP_M) self._snapToClose = true;
+            }
             // Close-shape snap
             if (self._snapToClose && self._currentWall && self._currentWall.points.length >= 3) {
                 var fp = self._currentWall.points[0];
@@ -4875,6 +4899,11 @@ window.fpEditor = {
                         var sdy = vtxSnap.segB.lat - vtxSnap.segA.lat;
                         self._refAngle = Math.atan2(sdy, sdx);
                     }
+                }
+                // A click within 15 cm of another wall's open end lands on it exactly, so the walls join there.
+                if (self._drawKind === 'walls') {
+                    var endPt = self._nearOpenEnd(lat, lng);
+                    if (endPt) { lat = endPt.lat; lng = endPt.lng; didSnapToWall = true; }
                 }
                 // Cornerstone: adopt angle from nearest bg wall even without vertex snap
                 if (self._refAngle === null && isCornerstone) {
