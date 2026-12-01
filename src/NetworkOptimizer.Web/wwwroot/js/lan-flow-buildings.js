@@ -4054,7 +4054,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         seen.add(id);
                         under.push({ a: new THREE.Vector3(p.x, footTop, p.z), b: new THREE.Vector3(p.x, top, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
-                        piers.push({ a: new THREE.Vector3(p.x, groundY - 0.05 * sy, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
+                        piers.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
                             size: { w: DECK_FOOTING.w, d: DECK_FOOTING.w } });
                     }
                 }
@@ -4388,7 +4388,7 @@ const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
 const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 0.235 }, SLAB_EDGE = { w: 0.04, d: 0.2 };
 const DECK_RAISED_M = 0.5;   // higher above the ground than this, a slab shows its edge rather than a skirt
 const DECK_JOIST = { w: 0.038, d: 0.184 }, DECK_JOIST_M = 0.41, DECK_BOARD_T_M = 0.025;   // 2x8 joists at 16 in, 1 in boards
-const DECK_FOOTING = { w: 0.3, h: 0.1 };   // a 12 in concrete footing, 4 in out of the ground
+const DECK_FOOTING = { w: 0.3, h: 0.05, depth: 0.15 };   // a 12 in concrete footing, 6 in tall, 2 in out of the ground
 const DECK_GRADE_M = 0.2;    // a deck at grade stands on its joists: its boards at least this far above the ground
 
 // How far an extension's surface stands above its base (its floor's level, or a crawl space's floor), in scene units:
