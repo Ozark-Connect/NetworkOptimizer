@@ -1237,6 +1237,47 @@ function _runFootprint(wallPts, loop) {
 }
 
 /**
+ * A wall drawn as railing and solid wall in one line (a deck's railing drawn on into a shed's walls) split where the
+ * two meet, so the railing reads as a deck and the solid part as walls. A door beside a railing segment is that
+ * railing's gate. walls as extensionRuns takes them; a new list (unmixed walls are the same objects). A piece's
+ * `_from` holds the wall it was cut from.
+ */
+export function splitMixedRails(walls, kindOf) {
+    const out = [];
+    const KEYS = ['materials', 'bands', 'spans', 'colors', 'styles'];
+    const seg = (w, key, i) => key === 'materials' ? ((w.materials && w.materials[i]) || w.material) : (w[key] ? w[key][i] ?? null : null);
+    for (const w of walls || []) {
+        const p = w && w.points || [], n = p.length - 1;
+        if (n < 2) { out.push(w); continue; }
+        const kinds = Array.from({ length: n }, (_, i) => _segKindOf(w, i, kindOf));
+        const closed = _closed(p);
+        const at = (i) => kinds[closed ? (i + n) % n : i];
+        const light = kinds.map((k, i) => k === 'guardrail' || k === 'open' || (k === 'door' && (at(i - 1) === 'guardrail' || at(i + 1) === 'guardrail')));
+        if (light.every(Boolean) || !light.some(Boolean)) { out.push(w); continue; }
+        // A closed wall starts at a boundary, so no piece wraps round its first point.
+        let start = 0;
+        if (closed) while (light[start] === light[(start + n - 1) % n]) start++;
+        const order = Array.from({ length: n }, (_, k) => (start + k) % n);
+        let piece = null;
+        const flush = () => {
+            if (!piece) return;
+            const vals = {};
+            for (const k of KEYS) vals[k] = piece.idx.map((i) => seg(w, k, i));
+            const q = { ...w, points: piece.points, material: vals.materials[0], _from: [...(w._from || [w])] };
+            for (const k of KEYS) { if (k === 'materials' || vals[k].some((v) => v != null)) q[k] = vals[k]; else delete q[k]; }
+            out.push(q);
+        };
+        for (const i of order) {
+            if (!piece || piece.light !== light[i]) { flush(); piece = { light: light[i], points: [p[i]], idx: [] }; }
+            piece.points.push(p[i + 1]);
+            piece.idx.push(i);
+        }
+        flush();
+    }
+    return out;
+}
+
+/**
  * Railing lines whose free ends meet in the open, within EXT_GAP_MAX_M (an opening left in a deck's railing), joined
  * into one wall with an Open (Posts) piece across the gap, so the run reads as one deck. walls: as extensionRuns takes
  * them; returns a new list (the walls joined are replaced, every other wall is the same object). A joined wall's
@@ -1244,7 +1285,7 @@ function _runFootprint(wallPts, loop) {
  * the run's opening at the building).
  */
 export function joinRailGaps(walls, kindOf) {
-    const list = (walls || []).slice();
+    const list = splitMixedRails(walls, kindOf);
     const main = floorMainLoop(list, kindOf);
     const isRail = (w) => {
         const p = w && w.points || [], n = p.length - 1;
