@@ -3062,29 +3062,50 @@ window.fpEditor = {
         return len < 0.01 ? null : { f: f, len: len, ux: d.x / len, uy: d.y / len };
     },
 
-    // Resizes a run along its front. The end standing against a wall (within 0.3 m) stays put and the other end moves;
-    // with neither or both against a wall, both ends move half.
+    // Resizes a run along its front, toward its empty side: each end's free room is how far it can go straight out
+    // along the run before a wall or a same-height cabinet. Growing fills the roomier end first, up to its room, then
+    // the other, and stops at what fits; shrinking pulls in the roomier (free) end, so an end against something stays put. Never measure an
+    // end's distance to any wall: the back wall is within a run's depth of both ends.
     changeCabinetWidth: function (idx) {
         var self = this, cab = this._cabinets && this._cabinets[idx], input = document.getElementById('fp-cab-w');
         var run = this._cabinetRun(cab), ft = input && parseFloat(input.value);
         if (!run || !isFinite(ft)) return;
         var pts = cab.points, f = run.f, delta = Math.max(0.3, Math.min(30, ft / 3.28084)) - run.len;
         if (Math.abs(delta) < 0.005) return;
-        // How far an end edge's middle is from the nearest wall, in meters.
-        var gap = function (i, j) {
-            var mid = { lat: (pts[i].lat + pts[j].lat) / 2, lng: (pts[i].lng + pts[j].lng) / 2 }, best = Infinity;
-            (self._allWalls || []).forEach(function (w) {
-                for (var k = 0; k < w.points.length - 1; k++) {
-                    var a = self._segMeters(mid, w.points[k]), b = self._segMeters(mid, w.points[k + 1]);
-                    var ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
-                    var t = L2 ? Math.max(0, Math.min(1, -(a.x * ex + a.y * ey) / L2)) : 0;
-                    best = Math.min(best, Math.hypot(a.x + t * ex, a.y + t * ey));
-                }
+        var kind = cab.kind || 'base';
+        var lines = (this._allWalls || []).map(function (w) { return w.points; }).concat((this._cabinets || [])
+            .filter(function (c, i) { return i !== idx && c.points && c.points.length === 4 && (c.kind === 'tall' || kind === 'tall' || (c.kind || 'base') === kind); })
+            .map(function (c) { return c.points.concat([c.points[0]]); }));
+        // Free room past an end, from its two corners along dir (+1 toward the B end, -1 toward the A end).
+        var room = function (corners, dir) {
+            var dx = run.ux * dir, dy = run.uy * dir, best = Infinity;
+            corners.forEach(function (o) {
+                lines.forEach(function (pl) {
+                    for (var k = 0; k < pl.length - 1; k++) {
+                        var P = self._segMeters(o, pl[k]), Q = self._segMeters(o, pl[k + 1]), ex = Q.x - P.x, ey = Q.y - P.y;
+                        var den = dx * ey - dy * ex;
+                        if (Math.abs(den) < 1e-6 * Math.hypot(ex, ey)) continue;
+                        var t = (P.x * ey - P.y * ex) / den, u = (P.x * dy - P.y * dx) / den;
+                        // From t = -0.02: an end flush with a wall or cabinet has no room past it.
+                        if (t >= -0.02 && u >= -1e-6 && u <= 1 + 1e-6) best = Math.min(best, Math.max(0, t));
+                    }
+                });
             });
             return best;
         };
-        var atA = gap((f + 3) % 4, f) <= 0.3, atB = gap((f + 1) % 4, (f + 2) % 4) <= 0.3;
-        var moveA = atA && !atB ? 0 : atB && !atA ? delta : delta / 2, moveB = delta - moveA;
+        var roomA = room([pts[f], pts[(f + 3) % 4]], -1), roomB = room([pts[(f + 1) % 4], pts[(f + 2) % 4]], 1);
+        var moveA, moveB;
+        if (delta > 0) {
+            var first = roomB >= roomA ? 'B' : 'A';
+            var r1 = first === 'B' ? roomB : roomA, r2 = first === 'B' ? roomA : roomB;
+            // A width past the room on both sides stops at what fits: a run never grows into a wall or cabinet.
+            var g1 = Math.min(delta, r1), g2 = Math.min(delta - g1, r2);
+            moveB = first === 'B' ? g1 : g2;
+            moveA = first === 'B' ? g2 : g1;
+        } else {
+            moveB = roomB >= roomA ? delta : 0;
+            moveA = delta - moveB;
+        }
         var move = function (p, m) {
             var kx = 111320 * Math.cos(p.lat * Math.PI / 180);
             p.lat += run.uy * m / 110540;
