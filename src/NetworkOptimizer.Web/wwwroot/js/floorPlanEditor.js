@@ -2911,13 +2911,19 @@ window.fpEditor = {
             side = Math.max(0.2, Math.min(1.5, side));
         } else {
             side = Math.min(side, 30);
-            // A run's length stops at the first wall either long edge meets, and snaps flush within 0.3 m of it.
-            // Shift draws free, as it does for walls.
+            // A run's length stops at the first wall or other cabinet either long edge meets (a run meeting another at
+            // a corner), and snaps flush within 0.3 m of it. Shift draws free, as it does for walls.
             if (!this._cabinetFree) {
                 var dirX = nx * s, dirZ = nz * s, stop = Infinity;
-                (this._allWalls || []).forEach(function (w) {
-                    for (var i = 0; i < w.points.length - 1; i++) {
-                        var P = fr.to(w.points[i]), Q = fr.to(w.points[i + 1]), ex = Q.x - P.x, ez = Q.z - P.z;
+                // Only a cabinet at the same height stops it: a base run passes under an upper one. The new run's
+                // kind follows its depth, as it saves (Upper under 0.45 m).
+                var kind = len < 0.45 ? 'upper' : 'base';
+                var lines = (this._allWalls || []).map(function (w) { return w.points; }).concat((this._cabinets || [])
+                    .filter(function (c) { return c.points && c.points.length === 4 && (c.kind === 'tall' || (c.kind || 'base') === kind); })
+                    .map(function (c) { return c.points.concat([c.points[0]]); }));
+                lines.forEach(function (pts) {
+                    for (var i = 0; i < pts.length - 1; i++) {
+                        var P = fr.to(pts[i]), Q = fr.to(pts[i + 1]), ex = Q.x - P.x, ez = Q.z - P.z;
                         var den = dirX * ez - dirZ * ex;
                         if (Math.abs(den) < 1e-6 * Math.hypot(ex, ez)) continue; // parallel: the wall the run backs onto
                         [A, B].forEach(function (O) {
