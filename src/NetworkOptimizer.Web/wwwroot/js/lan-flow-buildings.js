@@ -25,6 +25,10 @@ const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
 const FLOOR_COLOR = 0x8a7a68;
 const ROOF_PITCH = 0.28;
+const LEAN_TO_PITCH = 0.18;             // a lean-to's shallower slope (about 2 in 12)
+const GLASS_ROOF_OPACITY = 0.22;
+/** Roof shapes a building can set. KEEP IN SYNC: RoofShapes (C#), FloorPlanEditor.razor Roof select. */
+const ROOF_SHAPES = ['gable', 'lean-to', 'flat'];
 const MAX_RIDGE_M = 3.0;
 
 // Realistic colors for 3D rendering - muted real-world tones instead of
@@ -117,6 +121,7 @@ function _kindOf(mat) {
     if (mat.startsWith('door_')) return 'door';
     if (mat.startsWith('window_')) return 'window';
     if (mat.startsWith('guardrail_')) return 'guardrail';
+    if (mat === 'open_posts') return 'open';
     return 'wall';
 }
 
@@ -208,6 +213,8 @@ export function buildBuildings(snap, opts = {}) {
     const wallHScene = WALL_HEIGHT_M * scale * 0.8;
     const wallDScene = WALL_THICKNESS_M * scale;
     const structurals = buildings.map(_structural);
+    // Each building's main outline in the scene, for Auto roofs: a lean-to against the building it runs along.
+    const mains = structurals.map((s) => { const o = _outlines(s.floors, scale); return o ? o[0] : null; });
 
     buildings.forEach((building, bi) => {
         const structural = structurals[bi];
@@ -235,12 +242,20 @@ export function buildBuildings(snap, opts = {}) {
             const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
             const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w)) };
             _buildWalls(built, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
+            _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
             _buildCabinets(built, scale, floorY, bGroup, reg);
         });
 
         const topIdx = building.floors.findIndex(f => f.floorNumber === maxFloorNum);
         if (topIdx >= 0) {
-            _buildRoof(structural.floors[topIdx], structural, scale, wallHScene, bGroup, reg);
+            // Only a building against a larger one leans on it: the patio, never the house.
+            const area = (m) => (m ? Math.abs(_signedArea(m)) : 0);
+            const shared = mains[bi] ? _sharedEdge(mains[bi], mains.filter((m, j) => j !== bi && m && area(m) > area(mains[bi])), 0.3 * scale) : null;
+            const shape = ROOF_SHAPES.includes(building.roofShape) ? building.roofShape : shared ? 'lean-to' : 'gable';
+            const covering = building.roofCovering === 'glass' || building.roofCovering === 'shingles' ? building.roofCovering
+                : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
+            _buildRoof(structural.floors[topIdx], structural, scale, wallHScene, bGroup, reg,
+                { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])) });
         }
 
         group.add(bGroup);
@@ -1201,16 +1216,17 @@ function _buildingFloorKind(building) {
     let outer = null;
     for (const f of building.floors || []) for (const w of f.walls || []) if (!outer || (w.points?.length ?? 0) > outer.points.length) outer = w;
     const mat = outer && _mainWallMat(outer);
+    if (mat === 'open_posts') return 'concrete';
     return mat && !FINISHED_EXTERIOR.has(mat) ? 'osb' : 'planks';
 }
 
-// The plain-wall material covering most of a wall's length (doors, windows, and guardrails left out). A wall's own
+// The plain-wall or Open (Posts) material covering most of a wall's length (doors, windows, and guardrails left out). A wall's own
 // material can be stale: the editor keeps it while per-segment materials differ.
 function _mainWallMat(wall) {
     const pts = wall.points || [], len = new Map();
     for (let i = 0; i < pts.length - 1; i++) {
-        const m = _segMat(wall, i);
-        if (_kindOf(m) !== 'wall') continue;
+        const m = _segMat(wall, i), k = _kindOf(m);
+        if (k !== 'wall' && k !== 'open') continue;
         len.set(m, (len.get(m) || 0) + Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y));
     }
     let best = null, bestL = -1;
@@ -1558,7 +1574,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     const isStorefront = (s) => s.kind === 'wall' && (s.mat === 'glass' || s.mat === 'glass_thin');
     // A wood door onto a closet gets bifolds from 0.75 m (classifyOpening); probed against the floor's walls in plan.
     // Its style: the one set in the editor, else Auto by context (onto a closet: Louvered; in a shed: Barn).
-    const planSegs = segs.filter((s) => s.kind !== 'guardrail').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
+    const planSegs = segs.filter((s) => s.kind !== 'guardrail' && s.kind !== 'open').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
     // A shed: Exterior (Shed) covers most of the outline's length. One odd segment does not change the building.
     // Its doors default to Shed with Glass, or plain Shed on a small one (15 m2 and under).
     const shed = !!outlineWall && _mainWallMat(outlineWall) === 'exterior_shed';
@@ -1577,7 +1593,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
     const ends = new Map();
     for (const s of segs) {
-        if (s.kind === 'guardrail' || isStorefront(s)) continue;
+        if (s.kind === 'guardrail' || s.kind === 'open' || isStorefront(s)) continue;
         const band = s.kind === 'wall' ? s.band : [0, 1];
         for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) {
             const k = key(p);
@@ -1621,6 +1637,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
 
     for (const s of segs) {
         const { wall, i, a, b, segLenM, mat, kind } = s;
+        if (kind === 'open') continue;   // posts and a header only (_buildPosts)
         if (kind === 'guardrail') {
             const skipStart = railPosts.has(key(a)), skipEnd = railPosts.has(key(b));
             railPosts.add(key(a)); railPosts.add(key(b));
@@ -2238,14 +2255,17 @@ export function updateWallCutaway(group, camera, dt = 0) {
 
 // -- pitched roof -------------------------------------------------------------
 
-function _buildRoof(topFloor, building, scale, wallH, parent, reg) {
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null } = {}) {
     const eaveY = topFloor.z * scale * 0.8 + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale * 0.8;
 
     // A right-angle footprint gets a gable per wing. Anything else keeps the single gable
-    // over the bounding rectangle.
+    // over the bounding rectangle. A lean-to slopes down from its high edge; a flat roof is a slab.
     const outlines = _outlines(building.floors, scale);
-    const verts = (outlines && _crossGableVerts(outlines, eaveY, maxRidgeScene, scale))
+    let verts = null;
+    if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, eaveY, maxRidgeScene, scale);
+    else if (outlines && shape === 'flat') verts = _flatVerts(outlines[0], eaveY, scale);
+    verts ??= (outlines && _crossGableVerts(outlines, eaveY, maxRidgeScene, scale))
         || _boxGableVerts(building, scale, eaveY, maxRidgeScene);
     if (!verts) return;
 
@@ -2289,10 +2309,15 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg) {
     if (gableIdx.length) geo.addGroup(roofIdx.length * 3, gableIdx.length * 3, 1);
 
     const see = { transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.DoubleSide };
-    const shingles = _shingleEntry();
-    const mat = new THREE.MeshStandardMaterial({ ...see, map: _tiledWallTex(shingles), roughness: 0.9,
-        emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
-    _applyRelief(mat, 'shingles', shingles.heightSrc);
+    let mat;
+    if (covering === 'glass') {
+        mat = new THREE.MeshStandardMaterial({ ...see, opacity: GLASS_ROOF_OPACITY, color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.4 });
+    } else {
+        const shingles = _shingleEntry();
+        mat = new THREE.MeshStandardMaterial({ ...see, map: _tiledWallTex(shingles), roughness: 0.9,
+            emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
+        _applyRelief(mat, 'shingles', shingles.heightSrc);
+    }
     const gable = _wallFaceMaterial(outlineLook.look, outlineLook.color);
     Object.assign(gable, see);
 
@@ -2319,7 +2344,7 @@ function _roofGableLook(topFloor, scale) {
         if (a > area) { area = a; outline = w; }
     }
     const main = outline && _mainWallMat(outline);
-    const mat = main && _kindOf(main) === 'wall' ? main : 'exterior_residential';
+    const mat = main === 'open_posts' ? 'wood_paneling' : main && _kindOf(main) === 'wall' ? main : 'exterior_residential';
     if (!outline || !PAINTABLE.has(mat)) return { look: mat, color: null };
     const pts = outline.points, shell = [];
     for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
@@ -2670,6 +2695,134 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale) {
 }
 
 // -- single gable over the bounding rectangle ---------------------------------
+
+// -- posts, lean-to and flat roofs ----------------------------------------------------------------------------------
+
+const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
+
+// A floor's open sides: 4x4 posts at the ends of every Open (Posts) or guardrail segment of its outline and at most
+// POST_SPACING_M apart, and a header beam under the eave along each. Wood, or metal along a metal guardrail.
+function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
+    let outline = null, area = 0;
+    for (const w of sFloor.walls || []) {
+        const pts = w.points || [];
+        if (pts.length < 4) continue;
+        const a = Math.abs(_signedArea(pts.map((p) => toScene(p, scale))));
+        if (a > area) { area = a; outline = w; }
+    }
+    if (!outline) return;
+    const H = STANDARD_WALL_HEIGHT_M, top = floorY + H * scale * 0.8, half = POST_W_M * scale / 2;
+    const geos = { wood: new Geo(), metal: new Geo() }, seen = new Set();
+    const pts = outline.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+        const mat = _segMat(outline, i), kind = _kindOf(mat);
+        if (kind !== 'open' && kind !== 'guardrail') continue;
+        const geo = mat === 'guardrail_metal' ? geos.metal : geos.wood;
+        const p = pts[i], q = pts[i + 1], L = Math.hypot(q.x - p.x, q.y - p.y);
+        if (L < 0.05) continue;
+        const n = Math.max(1, Math.ceil(L / POST_SPACING_M));
+        for (let k = 0; k <= n; k++) {
+            const pt = { x: p.x + (q.x - p.x) * k / n, y: p.y + (q.y - p.y) * k / n };
+            const id = `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)}`;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const s = toScene(pt, scale);
+            geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0);
+        }
+        _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale * 0.8, top, 0);
+    }
+    const mats = { wood: () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 }),
+        metal: () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH }) };
+    for (const k of ['wood', 'metal']) {
+        if (geos[k].empty) continue;
+        const mesh = new THREE.Mesh(geos[k].build(), mats[k]());
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        reg.solids.push(mesh);
+    }
+}
+
+// The edge of loop (scene points) that runs along one of the other loops: both ends and its middle within tol of
+// it. The longest such edge, or null.
+function _sharedEdge(loop, others, tol) {
+    let best = null, bestL = 0;
+    for (let i = 0; i < loop.length; i++) {
+        const a = loop[i], b = loop[(i + 1) % loop.length], m = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+        const L = Math.hypot(b.x - a.x, b.z - a.z);
+        if (L <= bestL) continue;
+        if (others.some((o) => [a, b, m].every((p) => _distToLoop(p, o) <= tol))) { best = { a, b }; bestL = L; }
+    }
+    return best;
+}
+
+function _longestEdge(loop) {
+    let best = null, bestL = 0;
+    for (let i = 0; i < loop.length; i++) {
+        const a = loop[i], b = loop[(i + 1) % loop.length], L = Math.hypot(b.x - a.x, b.z - a.z);
+        if (L > bestL) { best = { a, b }; bestL = L; }
+    }
+    return best;
+}
+
+// A greenhouse: every plain wall segment of the top floor's walls is glass.
+function _allGlass(floor) {
+    let any = false;
+    for (const w of floor.walls || []) {
+        for (let i = 0; i < (w.points || []).length - 1; i++) {
+            const m = _segMat(w, i), k = _kindOf(m);
+            if (k !== 'wall') continue;
+            if (m !== 'glass' && m !== 'glass_thin') return false;
+            any = true;
+        }
+    }
+    return any;
+}
+
+// The loop pushed out from its centroid by d (scene units): the eaves' overhang.
+function _overhangLoop(loop, d) {
+    const c = loop.reduce((s, p) => ({ x: s.x + p.x / loop.length, z: s.z + p.z / loop.length }), { x: 0, z: 0 });
+    return loop.map((p) => _extend(p, c, d));
+}
+
+// Triangles of a roof plane over loop at heights y(p), plus vertical closing faces from the eave up to it along every
+// edge where it stands above the eave (a lean-to's sides). Flat array of x, y, z per vertex.
+function _planeRoof(loop, roofLoop, y, eaveY) {
+    const out = [];
+    const contour = roofLoop.map((p) => new THREE.Vector2(p.x, p.z));
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contour, [])) {
+        for (const p of [roofLoop[i], roofLoop[j], roofLoop[k]]) out.push(p.x, y(p), p.z);
+    }
+    for (let i = 0; i < loop.length; i++) {
+        const a = loop[i], b = loop[(i + 1) % loop.length], ya = y(a), yb = y(b);
+        if (ya <= eaveY + 1e-4 && yb <= eaveY + 1e-4) continue;
+        out.push(a.x, eaveY, a.z, b.x, eaveY, b.z, b.x, yb, b.z, a.x, eaveY, a.z, b.x, yb, b.z, a.x, ya, a.z);
+    }
+    return new Float32Array(out);
+}
+
+// A lean-to: one plane, highest along edge, falling at LEAN_TO_PITCH to the far side of the outline.
+function _leanToVerts(loop, edge, eaveY, maxRiseScene, scale) {
+    const dx = edge.b.x - edge.a.x, dz = edge.b.z - edge.a.z, L = Math.hypot(dx, dz);
+    if (L < 1e-6) return null;
+    let nx = -dz / L, nz = dx / L;
+    const c = loop.reduce((s, p) => ({ x: s.x + p.x / loop.length, z: s.z + p.z / loop.length }), { x: 0, z: 0 });
+    if ((c.x - edge.a.x) * nx + (c.z - edge.a.z) * nz < 0) { nx = -nx; nz = -nz; }
+    const d = (p) => (p.x - edge.a.x) * nx + (p.z - edge.a.z) * nz;
+    const depth = Math.max(...loop.map(d));
+    if (depth <= 1e-6) return null;
+    const rise = Math.min(depth * LEAN_TO_PITCH, maxRiseScene);
+    const y = (p) => eaveY + rise * Math.max(0, Math.min(1, 1 - d(p) / depth));
+    return _planeRoof(loop, _overhangLoop(loop, 0.3 * scale), y, eaveY);
+}
+
+// A flat roof: a slab just over the eave, with a fascia round it.
+function _flatVerts(loop, eaveY, scale) {
+    const t = 0.15 * scale * 0.8;
+    const roofLoop = _overhangLoop(loop, 0.2 * scale);
+    const top = _planeRoof(roofLoop, roofLoop, () => eaveY + t, eaveY);
+    return top;
+}
 
 function _boxGableVerts(building, scale, eaveY, maxRidgeScene) {
     const allPts = [];

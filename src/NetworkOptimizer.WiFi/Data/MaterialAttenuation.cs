@@ -30,6 +30,7 @@ public static class MaterialAttenuation
         ["guardrail_wood"]  = "Guardrail (Wood)",
         ["guardrail_metal"] = "Guardrail (Metal)",
         ["guardrail_glass"] = "Guardrail (Glass)",
+        ["open_posts"]      = "Open (Posts)",
         ["exterior"]                = "Exterior Wall",
         ["exterior_residential"]    = "Exterior (Residential)",
         ["exterior_commercial"]     = "Exterior (Commercial)",
@@ -64,6 +65,8 @@ public static class MaterialAttenuation
         ["guardrail_wood"]  = new(1,   1,   1),
         ["guardrail_metal"] = new(1,   2,   2),
         ["guardrail_glass"] = new(1,   2,   3),
+        // An open side of a patio, porch, or carport: posts and a header only.
+        ["open_posts"]      = new(0,   0,   0),
         // Exterior walls
         ["exterior"]                = new(5,   7,   8),   // backward compat alias → residential
         ["exterior_residential"]    = new(5,   7,   8),   // wood frame + insulation + siding (NIST: 3-8 dB at 2.4 GHz)
@@ -95,6 +98,7 @@ public static class MaterialAttenuation
         ["guardrail_wood"]  = "#a3e635",  // limes: unused by the other materials
         ["guardrail_metal"] = "#84cc16",
         ["guardrail_glass"] = "#bef264",
+        ["open_posts"]      = "#a8a29e",
         ["exterior"]                = "#ef4444",
         ["exterior_residential"]    = "#f97316",  // orange - lighter than commercial
         ["exterior_commercial"]     = "#dc2626",  // red - heavy material

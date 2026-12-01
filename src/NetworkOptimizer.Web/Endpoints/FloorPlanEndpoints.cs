@@ -54,6 +54,8 @@ public static class FloorPlanEndpoints
                 b.Name,
                 b.CenterLatitude,
                 b.CenterLongitude,
+                b.RoofShape,
+                b.RoofCovering,
                 b.CreatedAt,
                 Floors = b.Floors.Select(f => new
                 {

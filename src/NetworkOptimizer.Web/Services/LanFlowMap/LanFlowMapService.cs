@@ -1529,6 +1529,8 @@ public class LanFlowMapService
                 {
                     Id = building.Id,
                     Name = building.Name,
+                    RoofShape = RoofShapes.Shapes.Contains(building.RoofShape ?? "") ? building.RoofShape : null,
+                    RoofCovering = RoofShapes.Coverings.Contains(building.RoofCovering ?? "") ? building.RoofCovering : null,
                 };
 
                 foreach (var floor in building.Floors)

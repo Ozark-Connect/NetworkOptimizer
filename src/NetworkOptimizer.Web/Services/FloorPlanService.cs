@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.WiFi.Models;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -28,6 +29,11 @@ public interface IFloorPlanAdminService
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
     Task<Building?> UpdateBuildingAsync(int id, string name, double centerLat, double centerLng);
+
+    /// <summary>The building's roof shape and covering for the 3D map (RoofShapes); null or unknown = Auto.</summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
+    Task<Building?> UpdateBuildingRoofAsync(int id, string? shape, string? covering);
 
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
@@ -179,6 +185,17 @@ public class FloorPlanService : IFloorPlanAdminService
         building.Name = name;
         building.CenterLatitude = centerLat;
         building.CenterLongitude = centerLng;
+        await db.SaveChangesAsync();
+        return building;
+    }
+
+    public async Task<Building?> UpdateBuildingRoofAsync(int id, string? shape, string? covering)
+    {
+        using var db = CreateSiteDb();
+        var building = await db.Buildings.FindAsync(id);
+        if (building == null) return null;
+        building.RoofShape = RoofShapes.Shapes.Contains(shape ?? "") ? shape : null;
+        building.RoofCovering = RoofShapes.Coverings.Contains(covering ?? "") ? covering : null;
         await db.SaveChangesAsync();
         return building;
     }

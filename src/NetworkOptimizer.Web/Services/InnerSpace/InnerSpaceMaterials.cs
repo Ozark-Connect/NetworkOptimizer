@@ -18,7 +18,7 @@ public sealed class InnerSpaceMaterials
     // a shed wall: a custom material near their low loss is an ordinary light wall, and only its name can say otherwise.
     private static readonly string[] WallCandidates = MaterialAttenuation.Materials.Keys
         .Where(k => !k.StartsWith("door_") && !k.StartsWith("window_") && !k.StartsWith("floor_") && k != "exterior"
-            && !k.StartsWith("guardrail_") && k != "exterior_shed")
+            && !k.StartsWith("guardrail_") && k != "exterior_shed" && k != "open_posts")
         .ToArray();
 
     private readonly Dictionary<string, InnerSpaceWallType> _typesById;

@@ -22,5 +22,13 @@ public class Building
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>The roof's shape on the 3D map: gable, lean-to, or flat; null = Auto (lean-to against another building).</summary>
+    [MaxLength(20)]
+    public string? RoofShape { get; set; }
+
+    /// <summary>The roof's covering on the 3D map: shingles or glass; null = Auto (glass when every wall is glass).</summary>
+    [MaxLength(20)]
+    public string? RoofCovering { get; set; }
+
     public List<FloorPlan> Floors { get; set; } = new();
 }

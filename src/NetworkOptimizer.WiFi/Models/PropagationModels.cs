@@ -163,6 +163,13 @@ public static class CabinetKinds
     }
 }
 
+/// <summary>A building's roof on the 3D map. KEEP IN SYNC: lan-flow-buildings.js ROOF_SHAPES, floorPlanEditor building panel.</summary>
+public static class RoofShapes
+{
+    public static readonly IReadOnlySet<string> Shapes = new HashSet<string>(StringComparer.Ordinal) { "gable", "lean-to", "flat" };
+    public static readonly IReadOnlySet<string> Coverings = new HashSet<string>(StringComparer.Ordinal) { "shingles", "glass" };
+}
+
 /// <summary>Wood door styles for the 3D map. KEEP IN SYNC: lan-flow-openings.js DOOR_STYLES, floorPlanEditor.js _doorStyles.</summary>
 public static class DoorStyles
 {

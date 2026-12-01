@@ -632,6 +632,9 @@ public class LanBuilding
 {
     public int Id { get; set; }
     public string Name { get; set; } = "";
+    /// <summary>Roof shape (RoofShapes) and covering; null = Auto (lan-flow-buildings.js decides).</summary>
+    public string? RoofShape { get; set; }
+    public string? RoofCovering { get; set; }
     public List<LanBuildingFloor> Floors { get; set; } = new();
 }
 

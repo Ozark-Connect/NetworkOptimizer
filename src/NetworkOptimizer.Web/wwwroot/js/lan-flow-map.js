@@ -102,7 +102,8 @@ function offsetPolyline(pts, a, b) {
 // height: the snapshot's, else full height for a wall and 0.91 m of 2.9 for a guardrail (an older server sends none).
 function _segKind(w, i) {
     const m = String((w.materials && w.materials[i]) || w.material || '');
-    return m.startsWith('door_') ? 'door' : m.startsWith('window_') ? 'window' : m.startsWith('guardrail_') ? 'guardrail' : 'wall';
+    return m.startsWith('door_') ? 'door' : m.startsWith('window_') ? 'window' : m.startsWith('guardrail_') ? 'guardrail'
+        : m === 'open_posts' ? 'open' : 'wall';
 }
 function _segBand(w, i) {
     const b = w.bands && w.bands[i];
@@ -113,6 +114,7 @@ function _segBand(w, i) {
 function _cableWall(w, i) {
     const k = _segKind(w, i);
     if (k === 'door' || k === 'window') return true;
+    if (k === 'open') return false;
     const [b0, b1] = _segBand(w, i);
     return b0 <= 0.02 && b1 >= 0.9;
 }
@@ -146,7 +148,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=31';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=32';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -1760,7 +1762,7 @@ export class LanFlowMap {
                         // A device hangs on no guardrail, and on a partial wall only within its height (a TV never
                         // floats above a railing).
                         const kind = _segKind(wall, i);
-                        if (kind === 'guardrail') continue;
+                        if (kind === 'guardrail' || kind === 'open') continue;
                         if (kind === 'wall') {
                             const [b0, b1] = _segBand(wall, i), h = (pos.y - floorY) / wallH;
                             if (h < b0 - 0.02 || h > b1 + 0.02) continue;

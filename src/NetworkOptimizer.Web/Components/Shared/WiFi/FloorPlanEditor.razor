@@ -390,6 +390,21 @@
                         <option value="floor_concrete">Concrete Slab</option>
                     </select>
                 </div>
+                @* The 3D map's roof for this building; Auto picks by context (lan-flow-buildings.js). *@
+                <div class="fp-opacity-control">
+                    <span>Roof:</span>
+                    <select class="fp-select fp-select-sm" value="@(_selectedBuilding?.RoofShape ?? "")" @onchange="e => OnRoofChange(e, covering: false)">
+                        <option value="">Auto</option>
+                        <option value="gable">Gable</option>
+                        <option value="lean-to">Lean-to</option>
+                        <option value="flat">Flat</option>
+                    </select>
+                    <select class="fp-select fp-select-sm" value="@(_selectedBuilding?.RoofCovering ?? "")" @onchange="e => OnRoofChange(e, covering: true)">
+                        <option value="">Auto</option>
+                        <option value="shingles">Shingles</option>
+                        <option value="glass">Glass</option>
+                    </select>
+                </div>
                 <button class="fp-btn fp-btn-danger" @onclick="() => _showDeleteFloor = true">Delete Floor</button>
                 <button class="fp-btn" @onclick="StartBuildingMove">Move Building</button>
                 <button class="fp-btn fp-btn-danger" @onclick="() => _showDeleteBuilding = true">Delete Building</button>
@@ -2082,6 +2097,7 @@
             {
                 Id = b.Id, Name = b.Name,
                 CenterLatitude = b.CenterLatitude, CenterLongitude = b.CenterLongitude,
+                RoofShape = b.RoofShape, RoofCovering = b.RoofCovering,
                 Floors = b.Floors.Select(f => new FloorDto
                 {
                     Id = f.Id, BuildingId = f.BuildingId, FloorNumber = f.FloorNumber, Label = f.Label,
@@ -4082,6 +4098,16 @@
 
     // ── Floor plan management ────────────────────────────────────────
 
+    // Roof shape or covering for the 3D map; an empty value is Auto.
+    private async Task OnRoofChange(ChangeEventArgs e, bool covering)
+    {
+        if (_selectedBuilding == null) return;
+        var v = e.Value?.ToString();
+        if (string.IsNullOrEmpty(v)) v = null;
+        if (covering) _selectedBuilding.RoofCovering = v; else _selectedBuilding.RoofShape = v;
+        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering);
+    }
+
     private async Task OnFloorMaterialChange(ChangeEventArgs e)
     {
         if (_selectedFloor == null) return;
@@ -4683,6 +4709,8 @@
         public string Name { get; set; } = "";
         public double CenterLatitude { get; set; }
         public double CenterLongitude { get; set; }
+        public string? RoofShape { get; set; }
+        public string? RoofCovering { get; set; }
         public List<FloorDto> Floors { get; set; } = new();
     }
 
