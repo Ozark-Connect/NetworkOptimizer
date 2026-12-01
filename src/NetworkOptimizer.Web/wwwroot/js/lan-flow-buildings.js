@@ -11,7 +11,7 @@ const STOREY_M = 2.74;
 const WALL_THICKNESS_M = 0.15;
 const FLOOR_OPACITY = 0.55;
 const DECK_OPACITY = 0.85;
-const DECK_JOIST_OPACITY = 0.75;
+const DECK_JOIST_OPACITY = 0.5;
 const GROUND_OPACITY = 0.35;
 // Overhead lighting: a soft pool of light every LIGHT_GRID_M across each floor (TJ: every room gets basic, nicely
 // diffused overhead light), each LIGHT_POOL_M across.
