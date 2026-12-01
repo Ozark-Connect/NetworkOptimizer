@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using NetworkOptimizer.UniFi.Models;
+using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.LanFlowMap;
 using Xunit;
 
@@ -151,6 +152,65 @@ public class WanCarrierTests
 
         result[1].Should().Be("dev-modem");
         result.Should().NotContainKey(2);
+    }
+
+    private static UniFiDeviceResponse ModemAt(string ip, string uplinkMac, int uplinkPort) => Device($$"""
+        {
+          "mac": "{{ModemMac}}", "ip": "{{ip}}", "type": "umbb", "model": "UMBBE630", "shortname": "U5GMAX",
+          "uplink": { "uplink_mac": "{{uplinkMac}}", "uplink_remote_port": {{uplinkPort}}, "type": "wire" }
+        }
+        """);
+
+    private static readonly (string?, string?)[] PlainWans = [("WAN", null), ("WAN3", null)];
+
+    [Fact]
+    public void ModemWan_IsTheWanTunneledThroughIt()
+    {
+        var devices = new[] { Gateway("wireless_5g", null), ModemAt("192.0.2.5", SwitchMac, 7) };
+        var wans = new (string?, string?)[] { ("WAN", null), ("WAN3", ModemMac.ToUpperInvariant()) };
+
+        WanDataUsageService.ResolveModemWanGroup("qmicli", " 192.0.2.5 ", devices, wans).Should().Be("WAN3");
+    }
+
+    [Fact]
+    public void ModemWan_IsTheWanOnTheGatewayPortItPlugsInto()
+    {
+        var devices = new[] { Gateway("wireless_lte", 5), ModemAt("192.0.2.5", GwMac, 5) };
+
+        WanDataUsageService.ResolveModemWanGroup("qmicli", "192.0.2.5", devices, PlainWans).Should().Be("WAN3");
+    }
+
+    [Fact]
+    public void ModemWan_IsUnknown_ForAModemTheConsoleDoesNotList()
+    {
+        // A third-party modem: its WAN is plain Ethernet to the console, so nothing ties the two.
+        var devices = new[] { Gateway("wireless_5g", 5), ModemAt("192.0.2.5", GwMac, 5) };
+
+        WanDataUsageService.ResolveModemWanGroup("netgear-nighthawk-hotspot", "192.0.2.9", devices, PlainWans).Should().BeNull();
+    }
+
+    [Fact]
+    public void ModemWan_IsUnknown_WhenTheModemIsOnAGatewayLanPort()
+    {
+        var devices = new[] { Gateway("wireless_5g", 5, port5Network: "lan"), ModemAt("192.0.2.5", GwMac, 5) };
+
+        WanDataUsageService.ResolveModemWanGroup("qmicli", "192.0.2.5", devices, PlainWans).Should().BeNull();
+    }
+
+    [Fact]
+    public void GatewayModemWan_IsTheGatewaysOnlyCellularWan()
+    {
+        var devices = new[] { Gateway("wireless_5g", 5) };
+
+        WanDataUsageService.ResolveModemWanGroup("unifi-gateway", "192.0.2.1", devices, PlainWans).Should().Be("WAN3");
+    }
+
+    [Fact]
+    public void GatewayModemWan_IsUnknown_WithoutACellularWan()
+    {
+        var devices = new[] { Gateway("ethernet", 5) };
+
+        WanDataUsageService.ResolveModemWanGroup("unifi-gateway", "192.0.2.1", devices, PlainWans).Should().BeNull();
     }
 
     private static readonly DateTime T0 = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);

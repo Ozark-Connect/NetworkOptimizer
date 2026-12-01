@@ -44,6 +44,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
   - Cable modem and ONT error counts cover the last 24 hours, or since reboot (InfluxDB)
   - Last-24-hour sparkline behind the signal reading (downstream SNR, Rx optical power, cellular signal quality), on the gauge's own scale; hover to bring it forward (InfluxDB)
   - Last-24-hour RSRP sparkline in the Cellular **5G NR** and **LTE** boxes, shown on hover with the live reading (InfluxDB)
+  - Data usage of the WAN a UniFi cellular modem or cellular gateway carries, beside the cell details: used against cap, days remaining, billing cycle (when the WAN is tracked in Alerts & Schedule - Data Usage)
 - Sites overview (multi-site): site, agent, and agents-online counts
 
 ## Multi-Site

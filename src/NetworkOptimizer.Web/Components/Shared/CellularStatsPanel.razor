@@ -4,6 +4,7 @@
 @using Microsoft.JSInterop
 @inject ICellularModemService ModemService
 @inject ISignalSparklineService SparkService
+@inject WanDataUsageService DataUsage
 @inject IJSRuntime JS
 @implements IDisposable
 @inject IDisplayTimeZone DisplayTime
@@ -251,9 +252,10 @@
         </div>
 
         <!-- Band and Cell Info -->
-        @if (modemStats.ActiveBand != null || modemStats.ServingCell != null)
+        @if (modemStats.ActiveBand != null || modemStats.ServingCell != null || _usage != null)
         {
-            <div class="cell-info">
+            <div class="cell-info @(_usage != null ? "has-usage" : null)">
+                <div class="cell-info-list">
                 @if (modemStats.ActiveBand != null)
                 {
                     <div class="info-item">
@@ -301,6 +303,48 @@
                     <div class="info-item">
                         <span class="info-label">Neighbors:</span>
                         <span class="info-value">@modemStats.NeighborCells.Count cells visible</span>
+                    </div>
+                }
+                </div>
+                @if (_usage != null)
+                {
+                    var manual = _usage.ResetMode == NetworkOptimizer.Storage.Models.DataUsageResetMode.Manual;
+                    <div class="cell-usage">
+                        <div class="cell-usage-row">
+                            <span class="cell-usage-label">Data Usage</span>
+                            @if (manual)
+                            {
+                                <span><span class="cell-usage-label">Counting since:</span> <span class="info-value">@DateTime.SpecifyKind(_usage.BillingCycleStart, DateTimeKind.Utc).ToLocalTime(DisplayTime).ToString(DisplayTime.Format.Date, DisplayFormat.Culture)</span></span>
+                            }
+                            else if (_usage.DaysRemaining.HasValue)
+                            {
+                                <span><span class="cell-usage-label">Days remaining:</span> <span class="info-value">@_usage.DaysRemaining</span></span>
+                            }
+                        </div>
+                        @if (_usage.CapGb > 0)
+                        {
+                            var barClass = _usage.IsOverCap ? "usage-exceeded" : _usage.IsOverWarning ? "usage-warning" : "usage-normal";
+                            <div class="cell-usage-bar">
+                                <div class="cell-usage-fill @barClass" style="width: @(Math.Min(_usage.UsagePercent, 100).ToString("F1", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                                <div class="cell-usage-mark" style="left: @(_usage.WarningThresholdPercent)%"></div>
+                            </div>
+                            <div class="cell-usage-row">
+                                <span><span class="info-value">@($"{_usage.UsedGb:F1}") GB</span> <span class="cell-usage-label">used</span></span>
+                                <span><span class="info-value">@($"{_usage.CapGb:F0}") GB</span> <span class="cell-usage-label">cap</span></span>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="cell-usage-row">
+                                <span><span class="cell-usage-label">Total usage this cycle:</span> <span class="info-value">@($"{_usage.UsedGb:F2}") GB</span></span>
+                            </div>
+                        }
+                        @if (!manual && _usage.BillingCycleEnd.HasValue)
+                        {
+                            <div class="cell-usage-row cell-usage-cycle">
+                                <span><span class="cell-usage-label">Billing cycle:</span> <span class="info-value">@WanDataUsageService.BillingDate(_usage.BillingCycleStart, BillingCalendar).ToString(DisplayTime.Format.Day, DisplayFormat.Culture) - @WanDataUsageService.BillingDate(_usage.BillingCycleEnd.Value, BillingCalendar).ToString(DisplayTime.Format.Day, DisplayFormat.Culture)</span></span>
+                            </div>
+                        }
                     </div>
                 }
             </div>
@@ -549,6 +593,96 @@
         border-radius: var(--border-radius-lg);
         font-size: 0.8rem;
         box-shadow: inset 0 0 0 1px var(--border-color);
+    }
+
+    .cell-info-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        min-width: 0;
+    }
+
+    /* With usage to show, the cell details keep the left half and usage takes the right. */
+    .cell-info.has-usage {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: center;
+        gap: 0 1.25rem;
+    }
+
+    .cell-info.has-usage .info-label {
+        min-width: 32%;
+    }
+
+    .cell-usage {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        padding-left: 1.25rem;
+        border-left: 1px solid var(--border-color);
+    }
+
+    .cell-usage-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.25rem 0.75rem;
+        flex-wrap: wrap;
+    }
+
+    .cell-usage-label {
+        color: var(--text-muted);
+    }
+
+    .cell-usage-bar {
+        height: 10px;
+        background: var(--bg-tertiary);
+        box-shadow: inset 0 0 0 1px var(--border-strong);
+        border-radius: var(--border-radius) var(--bar-end-radius) var(--bar-end-radius) var(--border-radius);
+        overflow: hidden;
+        position: relative;
+    }
+
+    .cell-usage-fill {
+        height: 100%;
+        border: 1px solid var(--bar);
+        border-radius: var(--border-radius) var(--bar-end-radius) var(--bar-end-radius) var(--border-radius);
+        background: color-mix(in srgb, var(--bar) 42%, transparent);
+        transition: width 0.3s;
+    }
+
+    .cell-usage-fill.usage-normal { --bar: var(--success-color); }
+    .cell-usage-fill.usage-warning { --bar: var(--warning-color); }
+    .cell-usage-fill.usage-exceeded { --bar: var(--danger-color); }
+
+    .cell-usage-mark {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 2px;
+        background: var(--warning-color);
+        opacity: 0.7;
+    }
+
+    @@media (max-width: 768px) {
+        .cell-info.has-usage {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 0.6rem 0;
+        }
+
+        .cell-info.has-usage .info-label {
+            min-width: 25%;
+        }
+
+        .cell-usage {
+            padding: 0.6rem 0 0;
+            border-left: 0;
+            border-top: 1px solid var(--border-color);
+        }
+
+        /* The days-remaining count covers the cycle on a phone. */
+        .cell-usage-cycle {
+            display: none;
+        }
     }
 
     .info-item {
@@ -918,8 +1052,34 @@
     /// <summary>The last 24 hours of RSRP on each leg, for the 5G NR and LTE boxes.</summary>
     private IReadOnlyList<SparkPoint>? _nrSpark, _lteSpark;
 
+    /// <summary>Data usage of the WAN the shown modem carries; null when that WAN is not tracked or not known.</summary>
+    private WanUsageSummary? _usage;
+    private int? _usageModemId;
+    private DateTime _usageLoadedAt;
+
+    // The usage poll records a snapshot every 2 minutes; reading more often shows nothing new.
+    private static readonly TimeSpan UsageRefresh = TimeSpan.FromMinutes(2);
+
+    private TimeZoneInfo BillingCalendar => WanDataUsageService.CalendarZone(DisplayTime.SiteZone);
+
+    private async Task RefreshUsageAsync()
+    {
+        if (configuredModems.Count == 0 || currentModemIndex >= configuredModems.Count)
+        {
+            _usage = null;
+            return;
+        }
+        var modem = configuredModems[currentModemIndex];
+        if (_usageModemId == modem.Id && DateTime.UtcNow - _usageLoadedAt < UsageRefresh) return;
+        try { _usage = await DataUsage.GetUsageForModemAsync(modem.Provider, modem.Host); }
+        catch { _usage = null; }
+        _usageModemId = modem.Id;
+        _usageLoadedAt = DateTime.UtcNow;
+    }
+
     private async Task RefreshSparkAsync()
     {
+        await RefreshUsageAsync();
         if (configuredModems.Count == 0 || currentModemIndex >= configuredModems.Count)
         {
             (_spark, _nrSpark, _lteSpark) = (null, null, null);
