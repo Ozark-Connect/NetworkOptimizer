@@ -3137,6 +3137,30 @@ window.fpEditor = {
         if (this._cabinetPopupAt) this._openCabinetPopup(idx, this._cabinetPopupAt);
     },
 
+    // A run drawn on top of another takes the other height: over a base run it is an upper one, over an upper run a
+    // base one. "On top" is either run's center inside the other. Null when it stacks on nothing (or on a tall one).
+    _stackedKind: function (points) {
+        var inside = function (p, poly) {
+            var c = false;
+            for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                var a = poly[i], b = poly[j];
+                if ((a.lat > p.lat) !== (b.lat > p.lat) && p.lng < (b.lng - a.lng) * (p.lat - a.lat) / (b.lat - a.lat) + a.lng) c = !c;
+            }
+            return c;
+        };
+        var mid = function (poly) {
+            return { lat: poly.reduce(function (s, q) { return s + q.lat; }, 0) / poly.length, lng: poly.reduce(function (s, q) { return s + q.lng; }, 0) / poly.length };
+        };
+        var mine = mid(points), kind = null;
+        (this._cabinets || []).forEach(function (c) {
+            if (kind || !c.points || c.points.length !== 4) return;
+            var k = c.kind || 'base';
+            if (k === 'tall' || !(inside(mine, c.points) || inside(mid(c.points), points))) return;
+            kind = k === 'base' ? 'upper' : 'base';
+        });
+        return kind;
+    },
+
     // A new run's style, countertop, and color: as last set on a cabinet in this session, else as the newest run of
     // its kind on the floor (else the newest run at all), the way a new wall takes the last material. Glass stays on
     // an upper run and a countertop on a base run.
@@ -3169,7 +3193,7 @@ window.fpEditor = {
             var r = this._cabinetRect(pts[0], pts[1], pts[2]);
             if (r) {
                 this._cabinets = this._cabinets || [];
-                var cab = { points: r.points, kind: r.depth < 0.45 ? 'upper' : 'base' };
+                var cab = { points: r.points, kind: this._stackedKind(r.points) || (r.depth < 0.45 ? 'upper' : 'base') };
                 this._applyCabinetLook(cab);
                 this._cabinets.push(cab);
                 this._saveCabinets();
