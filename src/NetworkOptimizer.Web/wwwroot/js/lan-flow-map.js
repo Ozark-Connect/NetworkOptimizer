@@ -119,6 +119,20 @@ function _cableWall(w, i) {
     return b0 <= 0.02 && b1 >= 0.9;
 }
 
+// Places a floating element (a tooltip, a context menu) at stage point (x, y): right of and below it by gap, flipped
+// to the left or above where it would leave the stage or the window, then held inside both. In fullscreen the stage
+// is the screen; in the page it may run past the window's edge.
+function _placeInStage(el, stage, x, y, gap) {
+    const sr = stage.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight, pad = 4;
+    const vl = Math.max(0, -sr.left) + pad, vt = Math.max(0, -sr.top) + pad;
+    const vr = Math.min(sr.width, window.innerWidth - sr.left) - pad, vb = Math.min(sr.height, window.innerHeight - sr.top) - pad;
+    let tx = x + gap, ty = y + gap;
+    if (tx + w > vr) tx = x - gap - w;
+    if (ty + h > vb) ty = y - gap - h;
+    el.style.left = `${Math.max(vl, Math.min(tx, vr - w))}px`;
+    el.style.top = `${Math.max(vt, Math.min(ty, vb - h))}px`;
+}
+
 // The detail tier saved per browser (not per site: it belongs to the device), and the crash guard's boot flag.
 const DETAIL_KEY = 'lanFlowMapDetail';
 const DETAIL_BOOT_KEY = 'lanFlowMapDetailBoot';
@@ -5866,8 +5880,7 @@ export class LanFlowMap {
     }
 
     _placeLinkHint() {
-        this._tooltipEl.style.left = `${this._pointerScreen.x + 14}px`;
-        this._tooltipEl.style.top = `${this._pointerScreen.y + 14}px`;
+        _placeInStage(this._tooltipEl, this.stage, this._pointerScreen.x, this._pointerScreen.y, 14);
     }
 
     // Eases a pipe's girth (its local X and Z; the cylinder runs along local Y) to `to`.
@@ -6100,8 +6113,7 @@ export class LanFlowMap {
         const html = `<div class="lan-flow-map-tooltip-title">${escapeHtml(node.name || node.mac || '')}</div>` +
             rows.map(([k, v]) => `<div class="lan-flow-map-tooltip-row"><span>${k}</span><span class="v">${escapeHtml(String(v))}</span></div>`).join('');
         this._tooltipEl.innerHTML = html;
-        this._tooltipEl.style.left = `${this._pointerScreen.x + 14}px`;
-        this._tooltipEl.style.top = `${this._pointerScreen.y + 14}px`;
+        _placeInStage(this._tooltipEl, this.stage, this._pointerScreen.x, this._pointerScreen.y, 14);
         this._tooltipEl.classList.add('is-visible');
         this._hoverTarget = node;
     }
@@ -6206,9 +6218,8 @@ export class LanFlowMap {
         if (!menu.firstChild) return;
 
         const stageRect = this.stage.getBoundingClientRect();
-        menu.style.left = `${clientX - stageRect.left}px`;
-        menu.style.top = `${clientY - stageRect.top}px`;
         this.stage.appendChild(menu);
+        _placeInStage(menu, this.stage, clientX - stageRect.left, clientY - stageRect.top, 0);
         this._contextMenuEl = menu;
     }
 
@@ -6246,9 +6257,8 @@ export class LanFlowMap {
         }
 
         const stageRect = this.stage.getBoundingClientRect();
-        menu.style.left = `${clientX - stageRect.left}px`;
-        menu.style.top = `${clientY - stageRect.top}px`;
         this.stage.appendChild(menu);
+        _placeInStage(menu, this.stage, clientX - stageRect.left, clientY - stageRect.top, 0);
         this._contextMenuEl = menu;
     }
 
