@@ -3006,6 +3006,24 @@ window.fpEditor = {
                     }
                 });
                 if (side > stop || stop - side <= 0.3) side = stop;
+                // A cabinet at the other height (an upper run over a base one, or the reverse) never stops the run, but
+                // an end within 0.3 m of one of its ends lines up flush with it.
+                var align = null, Ain2 = { x: A.x + dx / len * Math.min(0.1, len / 2), z: A.z + dz / len * Math.min(0.1, len / 2) };
+                (this._cabinets || []).forEach(function (c) {
+                    var k = c.kind || 'base';
+                    if (!c.points || c.points.length !== 4 || k === 'tall' || k === kind) return;
+                    for (var i = 0; i < 4; i++) {
+                        var P = fr.to(c.points[i]), Q = fr.to(c.points[(i + 1) % 4]), ex = Q.x - P.x, ez = Q.z - P.z;
+                        var den = dirX * ez - dirZ * ex;
+                        if (Math.abs(den) < 1e-6 * Math.hypot(ex, ez)) continue;
+                        [Ain2, B].forEach(function (O) {
+                            var t = ((P.x - O.x) * ez - (P.z - O.z) * ex) / den, u = ((P.x - O.x) * dirZ - (P.z - O.z) * dirX) / den;
+                            if (t > 0.05 && t <= stop && u >= -0.02 && u <= 1.02 && Math.abs(t - side) <= 0.3
+                                && (align === null || Math.abs(t - side) < Math.abs(align - side))) align = t;
+                        });
+                    }
+                });
+                if (align !== null) side = align;
             }
         }
         var depth = Math.min(len, side);
@@ -4604,6 +4622,18 @@ window.fpEditor = {
 
     // Find the angle of the nearest background wall segment (unlimited distance).
     // Used for cornerstone placement to align new buildings to neighbors.
+    // The cabinet corner within 0.2 m of a point, nearest first; null if none.
+    _nearCabinetCorner: function (lat, lng) {
+        var m = this._map, at = L.latLng(lat, lng), best = null, bestD = 0.2;
+        (this._cabinets || []).forEach(function (c) {
+            (c.points || []).forEach(function (q) {
+                var d = m.distance(at, L.latLng(q.lat, q.lng));
+                if (d <= bestD) { bestD = d; best = { lat: q.lat, lng: q.lng }; }
+            });
+        });
+        return best;
+    },
+
     // The open end (first or last point of an unclosed wall) within END_SNAP_M of a point, nearest first; null if none.
     _nearOpenEnd: function (lat, lng) {
         var m = this._map, at = L.latLng(lat, lng), best = null, bestD = END_SNAP_M;
@@ -4908,6 +4938,12 @@ window.fpEditor = {
                 if (self._drawKind === 'walls') {
                     var endPt = self._nearOpenEnd(lat, lng);
                     if (endPt) { lat = endPt.lat; lng = endPt.lng; didSnapToWall = true; }
+                }
+                // Drawing cabinets, a click within 20 cm of a cabinet's corner lands on it: a run starts or ends flush
+                // with the one above or beside it.
+                if (self._drawKind === 'cabinets') {
+                    var cc = self._nearCabinetCorner(lat, lng);
+                    if (cc) { lat = cc.lat; lng = cc.lng; didSnapToWall = true; }
                 }
                 // Cornerstone: adopt angle from nearest bg wall even without vertex snap
                 if (self._refAngle === null && isCornerstone) {
