@@ -39,6 +39,7 @@
 @inject IDisplayTimeZone DisplayTime
 
 <PageTitle>Alerts & Schedule - Network Optimizer</PageTitle>
+<NavigationLock OnBeforeInternalNavigation="ConfirmLeaveDataUsageAsync" ConfirmExternalNavigation="@(_dirtyConfigs.Count > 0)" />
 
 <div class="page-header">
     <PageBackButton />
@@ -4236,7 +4237,9 @@
             }
             else
             {
+                // Turning tracking off saved this WAN's config, edits included, so nothing is pending.
                 _newlyEnabledWans.Remove(wanKey);
+                _dirtyConfigs.Remove(wanKey);
             }
 
             // Reload configs/summaries BEFORE marking dirty, so the guard doesn't skip the reload
@@ -4252,6 +4255,17 @@
         {
             Logger.LogError(ex, "Error toggling data usage for {WanKey}", wanKey);
         }
+    }
+
+    // Unsaved Data Usage edits survive a tab switch (same component), so only leaving the page asks.
+    private async Task ConfirmLeaveDataUsageAsync(LocationChangingContext context)
+    {
+        if (_dirtyConfigs.Count == 0) return;
+        var target = NavigationManager.ToBaseRelativePath(context.TargetLocation).Split('?', '#')[0];
+        var current = NavigationManager.ToBaseRelativePath(NavigationManager.Uri).Split('?', '#')[0];
+        if (string.Equals(target, current, StringComparison.OrdinalIgnoreCase)) return;
+        if (!await JS.InvokeAsync<bool>("confirm", "You have unsaved changes in Data Usage. Leave without saving?"))
+            context.PreventNavigation();
     }
 
     private void EditDataUsageConfig(string wanKey,
