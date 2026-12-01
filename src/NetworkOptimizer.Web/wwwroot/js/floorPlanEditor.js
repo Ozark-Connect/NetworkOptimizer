@@ -531,6 +531,12 @@ window.fpEditor = {
                         fit.blur();
                         if (self._dotNetRef) self._dotNetRef.invokeMethodAsync('FitMapToContentFromJs');
                     });
+                    // The live 3D LAN Flow Map of these floor plans; hidden until setLiveMapLink says whether it is live.
+                    var live = L.DomUtil.create('a', 'lfm2d-btn fp-live-map-btn', col);
+                    live.innerHTML = self._LIVE_3D_ICON;
+                    live.setAttribute('data-tooltip-hover-only', '');
+                    live.style.display = 'none';
+                    self._liveMapBtn = live;
                     L.DomEvent.disableClickPropagation(col);
                     L.DomEvent.disableScrollPropagation(col);
                     self._fsBtn = fs;
@@ -545,6 +551,23 @@ window.fpEditor = {
 
         init();
         return readyPromise;
+    },
+
+    // A cube: the 3D LAN Flow Map.
+    _LIVE_3D_ICON: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7Z"/><path d="m3 7 9 5 9-5"/><path d="M12 12v10"/></svg>',
+
+    // Live: Monitoring is on, so the button opens the 3D LAN Flow Map; else it stays, disabled, and says why.
+    setLiveMapLink: function (live) {
+        var a = this._liveMapBtn;
+        if (!a) return;
+        var tip = live ? 'Open 3D LAN Flow Map' : 'Enable Monitoring for the live 3D map';
+        a.style.display = '';
+        a.classList.toggle('disabled', !live);
+        a.setAttribute('aria-disabled', live ? 'false' : 'true');
+        a.setAttribute('aria-label', tip);
+        a.setAttribute('data-tooltip', tip);
+        if (live) a.setAttribute('href', '/monitoring?tab=live&map=3d');
+        else a.removeAttribute('href');
     },
 
     // Copies of map-core.js's icons (this file is not a module).

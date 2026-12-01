@@ -2187,6 +2187,11 @@
     [SupplyParameterFromQuery(Name = "expand")]
     public string? ExpandParam { get; set; }
 
+    /// <summary>map=3d (from the Signal Map): Live View scrolls the 3D LAN Flow Map into view once it mounts.</summary>
+    [SupplyParameterFromQuery(Name = "map")]
+    public string? MapParam { get; set; }
+    private bool _scrolledToMap3d;
+
     /// <summary>"new" with <c>device</c> on Setup: opens that device's Health Check editor (the Dashboard restart sheet's link).</summary>
     [SupplyParameterFromQuery(Name = "hc")]
     public string? HealthCheckParam { get; set; }
@@ -6384,6 +6389,11 @@
                     "}");
                 await JS.InvokeVoidAsync("__mountLanFlowMap", "lan-flow-map-canvas", _mapDotNetRef,
                     SiteCtx.ScopeStorageKey("lanFlowMap"), initialAtMs, FocusClientMac);
+                if (MapParam == "3d" && !_scrolledToMap3d)
+                {
+                    _scrolledToMap3d = true;
+                    await JS.InvokeVoidAsync("eval", "document.querySelector('[data-tour=\"lan-flow-map-3d\"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' });");
+                }
             }
             catch (Exception ex) { _mapMounted = false; Logger.LogDebug(ex, "3D map mount failed; will retry on next render"); }
         }

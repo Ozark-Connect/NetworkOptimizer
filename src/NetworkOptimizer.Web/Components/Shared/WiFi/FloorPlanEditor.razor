@@ -23,6 +23,7 @@
 @inject PlannedApService PlannedApSvc
 @inject IPlannedApAdminService PlannedApAdmin
 @inject HeatmapDataCache HeatmapCache
+@inject MonitoringReadinessService MonitoringReadiness
 @inject AntennaPatternLoader PatternLoader
 @inject NavigationManager Nav
 @inject IJSRuntime JS
@@ -860,25 +861,6 @@
     }
 
     /* AP placement panel */
-    /* The map's fullscreen and fit buttons: a Leaflet control under the address search, in the
-       2D LAN map's column (fullscreen frosted on top, fit below, 4px apart). */
-    .fp-view-controls {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-        gap: 4px;
-    }
-
-    .fp-view-controls .lan-flow-map-fullscreen-btn {
-        position: static;
-    }
-
-    /* The 2D map's 4px step from the search above, not Leaflet's 10px control gap. The 32px
-       buttons sit 2px further in than Leaflet's 10px, centered under the 36px search box. */
-    .leaflet-top .leaflet-control.fp-view-controls {
-        margin-top: 4px;
-        margin-right: 12px;
-    }
 
     .fp-ap-panel {
         position: absolute;
@@ -2040,6 +2022,7 @@
         await JS.InvokeVoidAsync("fpEditor.setDotNetRef", _dotNetRef);
         _mapInitialized = true;
         await SyncToolbox();
+        await JS.InvokeVoidAsync("fpEditor.setLiveMapLink", await MonitoringReadiness.IsHistoricPlaybackAvailableAsync());
 
         // Fit to all content (APs + buildings combined)
         {
