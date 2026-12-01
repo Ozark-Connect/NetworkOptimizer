@@ -3116,7 +3116,8 @@ export class LanFlowMap {
                     }
                 }
             } else {
-                // WASD: W/S zoom, A/D orbit around target; Q/E lower and raise the camera and its target together.
+                // WASD: in Map mode W/S move forward and back across the ground (as a walk), in Orbit zoom; A/D slide
+                // sideways; Q/E lower and raise the camera and its target together.
                 if (this._keys) {
                     const cam = this.camera;
                     const target = this.controls.target;
@@ -3125,13 +3126,24 @@ export class LanFlowMap {
                     const zoomStep = dist * 0.015;
                     const panDist = dist * 0.008;
 
-                    if (this._keys['w'] && dist > this.controls.minDistance + zoomStep) {
-                        offset.multiplyScalar(1 - zoomStep / dist);
-                        cam.position.copy(target).add(offset);
-                    }
-                    if (this._keys['s'] && dist < this.controls.maxDistance - zoomStep) {
-                        offset.multiplyScalar(1 + zoomStep / dist);
-                        cam.position.copy(target).add(offset);
+                    if (this._controlMode === 'map' && (this._keys['w'] || this._keys['s'])) {
+                        const ahead = new THREE.Vector3();
+                        cam.getWorldDirection(ahead);
+                        ahead.y = 0;
+                        if (ahead.lengthSq() > 1e-9) {
+                            ahead.normalize().multiplyScalar(this._keys['w'] ? panDist : -panDist);
+                            cam.position.add(ahead);
+                            target.add(ahead);
+                        }
+                    } else {
+                        if (this._keys['w'] && dist > this.controls.minDistance + zoomStep) {
+                            offset.multiplyScalar(1 - zoomStep / dist);
+                            cam.position.copy(target).add(offset);
+                        }
+                        if (this._keys['s'] && dist < this.controls.maxDistance - zoomStep) {
+                            offset.multiplyScalar(1 + zoomStep / dist);
+                            cam.position.copy(target).add(offset);
+                        }
                     }
                     if (this._keys['a'] || this._keys['d']) {
                         const right = new THREE.Vector3();
@@ -4484,8 +4496,8 @@ export class LanFlowMap {
         helpBody.innerHTML = `
             ${MODE_ROW}
             <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd" data-help="rotate">Right-drag</span></div>
-            <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span class="kbd">A</span> <span class="kbd">D</span></div>
-            <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span> or <span class="kbd">W</span> <span class="kbd">S</span></div>
+            <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span data-help="pan-keys"></span></div>
+            <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span><span data-help="zoom-keys"></span></div>
             <div class="lan-flow-map-help-row"><span>Height</span><span class="kbd">Q</span> <span class="kbd">E</span></div>
             <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
             <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
@@ -4806,6 +4818,10 @@ export class LanFlowMap {
         }
         body.querySelector('[data-help="rotate"]').textContent = map ? 'Right-drag' : 'Left-drag';
         body.querySelector('[data-help="pan"]').textContent = map ? 'Left-drag' : 'Right-drag';
+        // Map: W/S move forward and back, so they pan with A/D; Orbit: W/S zoom.
+        const keys = (ks) => ks.map((k) => `<span class="kbd">${k}</span>`).join(' ');
+        body.querySelector('[data-help="pan-keys"]').innerHTML = map ? keys(['W', 'A', 'S', 'D']) : keys(['A', 'D']);
+        body.querySelector('[data-help="zoom-keys"]').innerHTML = map ? '' : ` or ${keys(['W', 'S'])}`;
     }
 
     // ---- Hide Device: clients this user took out of the picture on this site ----
