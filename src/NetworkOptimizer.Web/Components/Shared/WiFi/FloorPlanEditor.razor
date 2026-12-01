@@ -1237,6 +1237,10 @@
     .fp-ap-popup-move:disabled {
         opacity: 0.45;
         cursor: default;
+        pointer-events: none;   /* its wrapper (.fp-ap-move-wrap) takes the hover for the tooltip */
+    }
+    .fp-ap-move-wrap {
+        display: block;   /* the button inside stays full width */
     }
 
     .fp-ap-menu {
@@ -4609,9 +4613,13 @@
 
     // ── Global floor picker ────────────────────────────────────────
 
+    // The buildings' floors, and any floor an AP or a planned AP is placed on (an AP upstairs where no floor is drawn
+    // yet), so every placed AP's floor can be picked.
     private IEnumerable<int> AllFloorNumbers => _buildings
         .SelectMany(b => b.Floors)
         .Select(f => f.FloorNumber)
+        .Concat(_apMarkers.Where(a => a.Latitude.HasValue && a.Longitude.HasValue).Select(a => a.Floor ?? 1))
+        .Concat(_plannedAps.Select(p => p.Floor))
         .Distinct()
         .OrderByDescending(n => n);
 

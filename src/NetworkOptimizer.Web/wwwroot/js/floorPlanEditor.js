@@ -1271,8 +1271,10 @@ window.fpEditor = {
     // Move above Remove, for the AP popup and the right-click menu. Move needs the AP's own floor.
     _apActionButtons: function (ap) {
         var key = this._apKey(ap).replace(/[^a-z0-9:p]/gi, '');
+        // A disabled button gets no hover: the tooltip sits on a wrapper round it.
         var move = '<button class="fp-ap-popup-move" onclick="fpEditor.moveAp(\'' + key + '\')"' +
-            (ap.sameFloor ? '' : ' disabled data-tooltip="Switch to this AP\'s floor to move it"') + '>Move</button>';
+            (ap.sameFloor ? '' : ' disabled') + '>Move</button>';
+        if (!ap.sameFloor) move = '<span class="fp-ap-move-wrap" data-tooltip="Switch to this AP\'s floor to move it">' + move + '</span>';
         var remove = '<button class="fp-ap-popup-delete" onclick="fpEditor.removeAp(\'' + key + '\')">' +
             (ap.isPlanned ? 'Remove Planned AP' : 'Remove from Map') + '</button>';
         return move + remove;
@@ -4856,9 +4858,16 @@ window.fpEditor = {
     _showDrawWarning: function (msg) {
         var container = this._map && this._map.getContainer();
         if (!container) return;
+        // One warning at a time (a repeated drag stacked them), below the mode's own hint when one shows.
+        container.querySelectorAll('.fp-draw-warning').forEach(function (el) { el.remove(); });
         var toast = document.createElement('div');
         toast.className = 'fp-draw-warning';
         toast.textContent = msg;
+        var hint = container.parentElement && container.parentElement.querySelector('.fp-edit-hint');
+        if (hint && hint.offsetParent) {
+            var below = hint.getBoundingClientRect().bottom - container.getBoundingClientRect().top + 8;
+            if (below > 16) toast.style.top = below + 'px';
+        }
         container.appendChild(toast);
         setTimeout(function () {
             toast.style.opacity = '0';
