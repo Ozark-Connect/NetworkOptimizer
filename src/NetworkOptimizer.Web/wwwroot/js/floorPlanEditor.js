@@ -4174,22 +4174,33 @@ window.fpEditor = {
         if (off(B0) > 0.15 || off(B1) > 0.15) return null;
         var t = function (p) { return (p.x - A0.x) * ux + (p.y - A0.y) * uy; };
         var tb0 = t(B0), tb1 = t(B1), bMin = Math.min(tb0, tb1), bMax = Math.max(tb0, tb1);
-        var gapA, gapB;
-        if (bMin > len + 0.05) { gapA = segs[0].b; gapB = tb0 < tb1 ? segs[1].a : segs[1].b; }
-        else if (bMax < -0.05) { gapA = segs[0].a; gapB = tb0 > tb1 ? segs[1].a : segs[1].b; }
+        var gapA, gapB, outA, outB;
+        if (bMin > len + 0.05) { gapA = segs[0].b; outA = segs[0].a; gapB = tb0 < tb1 ? segs[1].a : segs[1].b; outB = tb0 < tb1 ? segs[1].b : segs[1].a; }
+        else if (bMax < -0.05) { gapA = segs[0].a; outA = segs[0].b; gapB = tb0 > tb1 ? segs[1].a : segs[1].b; outB = tb0 > tb1 ? segs[1].b : segs[1].a; }
         else return null;
-        // The first segment's sides, turned to the fill's direction (gapA to gapB).
-        var along = (t(xy(gapB)) - t(xy(gapA)));
-        var color = segs[0].color ? (along < 0 ? this._swapColor(segs[0].color) : segs[0].color) : null;
-        return { a: { lat: gapA.lat, lng: gapA.lng }, b: { lat: gapB.lat, lng: gapB.lng }, mat: segs[0].mat, span: segs[0].span, color: color, style: segs[0].style };
+        // Each segment's sides, turned to the fill's direction (gapA to gapB).
+        var dir = t(xy(gapB)) - t(xy(gapA));
+        var turned = function (g) {
+            var run = t(xy(g.b)) - t(xy(g.a));
+            return g.color ? (run * dir < 0 ? self._swapColor(g.color) : g.color) : null;
+        };
+        var color = turned(segs[0]);
+        // Alike in material, height, color, and style: the pieces merge into one segment across the gap.
+        var same = segs[0].mat === segs[1].mat && JSON.stringify(segs[0].span) === JSON.stringify(segs[1].span)
+            && JSON.stringify(color) === JSON.stringify(turned(segs[1])) && segs[0].style === segs[1].style;
+        var ll = function (p) { return { lat: p.lat, lng: p.lng }; };
+        return { a: ll(gapA), b: ll(gapB), outA: ll(outA), outB: ll(outB), same: same,
+            mat: segs[0].mat, span: segs[0].span, color: color, style: segs[0].style };
     },
 
-    // Fills the gap between two selected in-line segments with a segment in the first one's material, joined to the
-    // walls at both ends.
+    // Closes the gap between two selected in-line segments. Alike, they merge into one segment from end to end (as
+    // Merge does); unlike, a segment in the first one's look fills the gap and each keeps its own. Either way the
+    // result joins the walls at its ends.
     joinMultiSel: function () {
-        var gap = this._joinGap(this._multiSel);
+        var sel = this._multiSel, gap = this._joinGap(sel);
         if (!gap) return;
-        var w = { points: [gap.a, gap.b], material: gap.mat };
+        if (gap.same) this._removeSegments(sel);
+        var w = { points: gap.same ? [gap.outA, gap.outB] : [gap.a, gap.b], material: gap.mat };
         if (gap.span) { w.materials = [gap.mat]; w.spans = [gap.span]; }
         if (gap.color) { w.materials = [gap.mat]; w.colors = [gap.color]; }
         if (gap.style) { w.materials = [gap.mat]; w.styles = [gap.style]; }
