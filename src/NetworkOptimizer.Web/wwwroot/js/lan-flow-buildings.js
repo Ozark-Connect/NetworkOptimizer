@@ -4387,7 +4387,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 // DECK_POST_SPACING_M apart, on a railing's own post positions; an end on the building sits on it (an end
                 // at an opening stands on a post). Each stands on its concrete footing; a corner post runs on through the deck
                 // to the railing's top where the edge has one (rail post and deck post one member, covering the railing's
-                // joint), and a post between corners stops under the rim.
+                // joint), and a post between corners runs up to the boards' underside.
                 const top = surfY - DECK_RIM.d * sy, seen = new Set();
                 const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]].filter((e, i) => !x.attached || x.attached[i]);
                 for (const s of segs) {
@@ -4413,7 +4413,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const foot = (slopeAt ? slopeAt(p.x, p.z) : groundY) + DECK_FOOTING.h * sy, footTop = Math.min(foot, top);
                         const footBottom = foot - DECK_FOOTING.depth * sy;
                         const corner = d === 0 || d === lenM;
-                        under.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, corner ? postTop : top, p.z), n: s.dir,
+                        under.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, corner ? postTop : surfY - DECK_BOARD_T_M * sy, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
                         if (footTop > footBottom) piers.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
                             size: { w: DECK_FOOTING.w, d: DECK_FOOTING.w } });
