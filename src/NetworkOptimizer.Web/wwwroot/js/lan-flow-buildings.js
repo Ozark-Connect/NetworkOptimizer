@@ -2121,8 +2121,6 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         }
         const dx = b.x - a.x, dz = b.z - a.z, segLen = Math.hypot(dx, dz);
         const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
-        let ox = -dz / segLen, oz = dx / segLen;
-        if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
         // The exterior texture side: 1 = the +normal face (slot 4) is outside. Never by the centroid: on a concave
         // outline that put siding inside.
         const shellSide = _shellSide(a, b, shell);
@@ -2130,6 +2128,11 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         // Which face of an opening is outside, for its one-sided parts (sill, threshold, deadbolt): the shell's
         // answer, else the outline loop's for a segment of that loop, else 0 (an interior wall: symmetric parts).
         const extSign = shellSide || (wall === outlineWall ? _shellSide(a, b, outlineSegs) : 0);
+        // The cutaway's outward side: an exterior wall's real outside (an inside corner of a concave outline has the
+        // centroid on its outside); a partition's, away from the centroid.
+        let ox = -dz / segLen, oz = dx / segLen;
+        if (extSign) { ox *= extSign; oz *= extSign; }
+        else if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
         const state = { x: mx, z: mz, ox, oz, front: false, k: 1, kFront: CUT_OPACITY / WALL_OPACITY, shade: _wallShadowDepth(WALL_OPACITY), meshes: [] };
         reg.wallStates.push(state);
         const add = (mesh, cast = true) => _addWallMesh(mesh, state, parent, reg, cast);
