@@ -2073,7 +2073,7 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
         mesh.receiveShadow = true;
         parent.add(mesh);
         reg.solids.push(mesh);
-        const cut = _cabinetCutaway(pts, f, segs, A, B, M, mesh, mats, reg);
+        const cut = _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg);
         if (!glassGeo.empty) {
             const gg = glassGeo.build(); gg.applyMatrix4(M);
             // Its own copy of the glass when the run fades: the shared glass would stay behind, floating.
@@ -2089,21 +2089,34 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
     }
 }
 
-// Dollhouse treatment for a cabinet run against a wall: it fades with the cutaway while the camera looks at its back
-// (the wall behind it has faded then), and is solid again from the room side. An island has no wall behind it and
-// stays solid. Opaque while solid (its own faces must hide each other), see-through only while fading.
-function _cabinetCutaway(pts, f, segs, A, B, M, mesh, mats, reg) {
-    const b0 = pts[(f + 2) % 4], b1 = pts[(f + 3) % 4], bm = { x: (b0.x + b1.x) / 2, y: (b0.y + b1.y) / 2 };
-    let gap = Infinity;
-    for (const s of segs) {
-        const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, L2 = dx * dx + dy * dy;
-        const t = L2 ? Math.max(0, Math.min(1, ((bm.x - s.a.x) * dx + (bm.y - s.a.y) * dy) / L2)) : 0;
-        gap = Math.min(gap, Math.hypot(bm.x - s.a.x - t * dx, bm.y - s.a.y - t * dy));
+// Dollhouse treatment for a cabinet run against a wall: it fades with the cutaway while the camera is beyond the wall it
+// stands against (that wall has faded then), and is solid again from the room side. Opaque while solid (its own faces
+// must hide each other), see-through only while fading.
+function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
+    // The edge that stands against a wall: its back when that touches one, else whichever edge touches (a peninsula's
+    // end on the wall). A run touching no wall (an island) stays solid.
+    const edgeMid = (e) => ({ x: (pts[e].x + pts[(e + 1) % 4].x) / 2, y: (pts[e].y + pts[(e + 1) % 4].y) / 2 });
+    const gapOf = (p) => {
+        let gap = Infinity;
+        for (const s of segs) {
+            const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, L2 = dx * dx + dy * dy;
+            const t = L2 ? Math.max(0, Math.min(1, ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / L2)) : 0;
+            gap = Math.min(gap, Math.hypot(p.x - s.a.x - t * dx, p.y - s.a.y - t * dy));
+        }
+        return gap;
+    };
+    const backEdge = (f + 2) % 4;
+    let wallEdge = gapOf(edgeMid(backEdge)) <= 0.3 ? backEdge : -1;
+    if (wallEdge < 0) {
+        let best = 0.3;
+        for (let e = 0; e < 4; e++) { const g = gapOf(edgeMid(e)); if (g <= best) { best = g; wallEdge = e; } }
     }
-    if (gap > 0.3) return null;
-    // The run's middle and its back direction in the scene: the frame's local -z (the body lies behind the front).
-    const mid = new THREE.Vector3((A.x + B.x) / 2, 0, (A.z + B.z) / 2);
-    const back = new THREE.Vector3(0, 0, -1).transformDirection(M);
+    if (wallEdge < 0) return null;
+    // That edge's middle and the direction out through it, in the scene: the run fades while the camera is beyond it.
+    const c = { x: pts.reduce((s, p) => s + p.x, 0) / 4, y: pts.reduce((s, p) => s + p.y, 0) / 4 };
+    const em = toScene(edgeMid(wallEdge), scale), cs = toScene(c, scale);
+    const mid = new THREE.Vector3(em.x, 0, em.z);
+    const back = new THREE.Vector3(em.x - cs.x, 0, em.z - cs.z);
     const len = Math.hypot(back.x, back.z) || 1;
     for (const m of mats) m.userData.base = 1;
     let solid = true;
