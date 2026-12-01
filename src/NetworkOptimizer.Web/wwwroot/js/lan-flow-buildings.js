@@ -315,6 +315,8 @@ export function buildBuildings(snap, opts = {}) {
         const holes = _buildStairs(building, scale, bGroup, reg);
         // The ground under this building: its lowest floor at or above 1 (floor 1 is flush with the ground).
         const groundFloor = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
+        // On a crawl space the ground is its floor (the foundation walls' bottom edges): downspouts run down to it.
+        let crawlGround = null;
 
         building.floors.forEach((floor, fi) => {
             // The roof sits on the top floor with walls: a floor holding only stairs or cabinets never lifts it.
@@ -342,6 +344,7 @@ export function buildBuildings(snap, opts = {}) {
             // A crawl space's outline is built floor to ceiling, then the floor's walls are warped down onto its floor.
             const crawlWall = crawl && builtStructural.walls.includes(crawl.outline) ? _fullHeight(crawl.outline) : null;
             if (crawlWall) {
+                crawlGround = crawl.y;
                 const swap = (w) => (w === crawl.outline ? crawlWall : w);
                 builtStructural = { ...builtStructural, walls: builtStructural.walls.map(swap) };
                 wallFloor = { ...wallFloor, walls: wallFloor.walls.map(swap) };
@@ -384,7 +387,7 @@ export function buildBuildings(snap, opts = {}) {
             const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering
                 : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
             _buildRoof(structural.floors[topIdx], structural, scale, wallHScene, bGroup, reg,
-                { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])) });
+                { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])), groundAt: crawlGround });
         }
 
         group.add(bGroup);
@@ -2773,7 +2776,7 @@ export function updateWallCutaway(group, camera, dt = 0) {
 
 // -- pitched roof -------------------------------------------------------------
 
-function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null } = {}) {
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null } = {}) {
     const eaveY = topFloor.z * scale * 0.8 + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale * 0.8;
 
@@ -2864,7 +2867,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         }
         ({ trim: trims, trusses } = _roofTrim(pos, roofIdx.length, scale, {
             trimColor: residential ? TRIM_COLOR : 0x5c626c, gutters: gutters && !given,
-            outline: topLoop, soffits: !smallShed, groundY: (ground ? ground.z : topFloor.z) * scale * 0.8, eaveY, overhangs,
+            outline: topLoop, soffits: !smallShed, groundAt, groundY: (ground ? ground.z : topFloor.z) * scale * 0.8, eaveY, overhangs,
         }));
         underside = _roofUnderside(pos, uv, roofIdx.length, scale);
         // Under the trusses' bottom chords (_trusses hangs them below the roof plane, which meets the wall tops).
@@ -2960,7 +2963,7 @@ const GUTTER_HANGER_M = 0.6;
 
 // pos / roofTris: the roof's triangles (scene units), roof faces first. opts: { trimColor, gutters, outline (the top
 // floor's loop, which the eaves overhang), groundY }. Returns the meshes.
-function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits = true, groundY, eaveY, overhangs = ROOF_OVERHANG.residential }) {
+function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits = true, groundAt = null, groundY, eaveY, overhangs = ROOF_OVERHANG.residential }) {
     const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
     const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
     const sy = scale * 0.8, up = new THREE.Vector3(0, 1, 0);
@@ -3148,10 +3151,10 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             const p1 = outlet.clone().setY(bottom - 0.08 * sy);
             const run = Math.max(back, 0.01 * scale), drop = run * Math.tan(50 * Math.PI / 180) * 0.8;
             const p2 = new THREE.Vector3(wall.x, p1.y - drop, wall.z);
-            const foot = groundY + 0.28 * sy;
+            const gy = groundAt ? Math.min(groundY, groundAt(wall.x, wall.z)) : groundY, foot = gy + 0.28 * sy;
             if (!(p2.y - foot > 0.2 * sy)) continue;
             const p3 = p2.clone().setY(foot);
-            const p4 = p3.clone().addScaledVector(r.out, 0.3 * scale).setY(groundY + 0.06 * sy);
+            const p4 = p3.clone().addScaledVector(r.out, 0.3 * scale).setY(gy + 0.06 * sy);
             const pts = [outlet.clone().setY(bottom + 0.01 * sy), p1, p2, p3, p4];
             const hw = DOWNSPOUT.w * scale / 2, hd = DOWNSPOUT.d * scale / 2;
             const prof = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
