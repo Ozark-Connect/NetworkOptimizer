@@ -948,6 +948,13 @@ const RAILS = {
     guardrail_glass: { post: 0.05, every: 1.5, top: { w: 0.05, h: 0.03 }, bottom: null, infill: 'glass' },
 };
 
+/** Where a guardrail run of widthM puts its posts: centers in meters along it (layoutGuardrail's spacing). */
+export function guardrailPostXs(material, widthM) {
+    const r = RAILS[material] || RAILS.guardrail_wood;
+    const n = Math.max(1, Math.ceil((widthM - r.post) / r.every)), step = (widthM - r.post) / n;
+    return Array.from({ length: n + 1 }, (_, k) => r.post / 2 + k * step);
+}
+
 /**
  * A guardrail run of widthM in the segment's frame, from y0M (its band's bottom) to topM. skipStart / skipEnd: leave
  * out the post at that end (another guardrail segment shares it). Returns { boxes }.
@@ -956,10 +963,7 @@ export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart 
     const r = RAILS[material] || RAILS.guardrail_wood;
     const part = material === 'guardrail_wood' ? 'leaf' : 'metal';
     const out = [], w = widthM, top = Math.max(y0M + 0.2, topM);
-    const n = Math.max(1, Math.ceil((w - r.post) / r.every));
-    const step = (w - r.post) / n;
-    const posts = [];
-    for (let k = 0; k <= n; k++) posts.push(r.post / 2 + k * step);
+    const posts = guardrailPostXs(material, w), n = posts.length - 1;
     const ph = r.post / 2;
     posts.forEach((x, k) => {
         if ((k === 0 && skipStart) || (k === n && skipEnd)) return;

@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS } from './lan-flow-openings.js?v=19';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs } from './lan-flow-openings.js?v=20';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -4040,19 +4040,31 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         }
                     }
                 }
-                // Posts: every vertex and at most DECK_POST_SPACING_M apart; an end on the building sits on it (an end
-                // at an opening stands on a post). Each on a concrete footing standing a little out of the ground.
+                // Posts: one centered on every vertex (it covers a railing's corner joint) and between them at most
+                // DECK_POST_SPACING_M apart, on a railing's own post positions; an end on the building sits on it (an end
+                // at an opening stands on a post). Each runs from its concrete footing, through the deck, up to the
+                // railing's top where the edge has one, so the rail post and the deck post are one member.
                 const top = surfY - DECK_RIM.d * sy, seen = new Set(), footTop = groundY + DECK_FOOTING.h * sy;
                 const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]].filter((e, i) => !x.attached || x.attached[i]);
                 for (const s of segs) {
-                    const n = Math.max(1, Math.ceil(s.len / (DECK_POST_SPACING_M * scale)));
-                    for (let k = 0; k <= n; k++) {
-                        const p = { x: s.a.x + (s.b.x - s.a.x) * k / n, z: s.a.z + (s.b.z - s.a.z) * k / n };
+                    const mat = _segMat(w, s.i), lenM = s.len / scale, railed = _kindOf(mat) === 'guardrail';
+                    let at;
+                    if (railed) {
+                        const xs = guardrailPostXs(mat, lenM), step = xs.length > 1 ? xs[1] - xs[0] : lenM;
+                        const every = Math.max(1, Math.floor(DECK_POST_SPACING_M / step));
+                        at = [0, ...xs.filter((v, k) => k % every === 0 && v > DECK_POST_W_M && v < lenM - DECK_POST_W_M), lenM];
+                    } else {
+                        const n = Math.max(1, Math.ceil(lenM / DECK_POST_SPACING_M));
+                        at = Array.from({ length: n + 1 }, (_, k) => lenM * k / n);
+                    }
+                    const postTop = railed ? surfY + _segBand(w, s.i, mat, lenM)[1] * _wallH * sy : top;
+                    for (const d of at) {
+                        const p = { x: s.a.x + s.dir.x * d * scale, z: s.a.z + s.dir.z * d * scale };
                         if (ends.some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 0.01 * scale)) continue;
                         const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
                         if (seen.has(id)) continue;
                         seen.add(id);
-                        under.push({ a: new THREE.Vector3(p.x, footTop, p.z), b: new THREE.Vector3(p.x, top, p.z), n: s.dir,
+                        under.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, postTop, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
                         piers.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
                             size: { w: DECK_FOOTING.w, d: DECK_FOOTING.w } });
