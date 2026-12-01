@@ -2073,13 +2073,51 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
         mesh.receiveShadow = true;
         parent.add(mesh);
         reg.solids.push(mesh);
+        const cut = _cabinetCutaway(pts, f, segs, A, B, M, mesh, mats, reg);
         if (!glassGeo.empty) {
             const gg = glassGeo.build(); gg.applyMatrix4(M);
-            const gm = new THREE.Mesh(gg, _partMaterial('glass'));
+            // Its own copy of the glass when the run fades: the shared glass would stay behind, floating.
+            const glass = cut ? _partMaterial('glass').clone() : _partMaterial('glass');
+            const gm = new THREE.Mesh(gg, glass);
             parent.add(gm);
             reg.solids.push(gm);
+            if (cut) {
+                glass.userData.base = glass.opacity;
+                cut.meshes.push(gm);
+            }
         }
     }
+}
+
+// Dollhouse treatment for a cabinet run against a wall: it fades with the cutaway while the camera looks at its back
+// (the wall behind it has faded then), and is solid again from the room side. An island has no wall behind it and
+// stays solid. Opaque while solid (its own faces must hide each other), see-through only while fading.
+function _cabinetCutaway(pts, f, segs, A, B, M, mesh, mats, reg) {
+    const b0 = pts[(f + 2) % 4], b1 = pts[(f + 3) % 4], bm = { x: (b0.x + b1.x) / 2, y: (b0.y + b1.y) / 2 };
+    let gap = Infinity;
+    for (const s of segs) {
+        const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, L2 = dx * dx + dy * dy;
+        const t = L2 ? Math.max(0, Math.min(1, ((bm.x - s.a.x) * dx + (bm.y - s.a.y) * dy) / L2)) : 0;
+        gap = Math.min(gap, Math.hypot(bm.x - s.a.x - t * dx, bm.y - s.a.y - t * dy));
+    }
+    if (gap > 0.3) return null;
+    // The run's middle and its back direction in the scene: the frame's local -z (the body lies behind the front).
+    const mid = new THREE.Vector3((A.x + B.x) / 2, 0, (A.z + B.z) / 2);
+    const back = new THREE.Vector3(0, 0, -1).transformDirection(M);
+    const len = Math.hypot(back.x, back.z) || 1;
+    for (const m of mats) m.userData.base = 1;
+    let solid = true;
+    const state = {
+        x: mid.x, z: mid.z, ox: back.x / len, oz: back.z / len, front: false, k: 1, kFront: CUT_OPACITY, meshes: [mesh],
+        apply: (k) => {
+            const now = k > 0.999;
+            if (now === solid) return;
+            solid = now;
+            for (const m of mats) { m.transparent = !now; m.depthWrite = now; m.needsUpdate = true; }
+        },
+    };
+    reg.wallStates.push(state);
+    return state;
 }
 
 // -- stairs -------------------------------------------------------------------------------------------------------
@@ -2283,6 +2321,7 @@ export function updateWallCutaway(group, camera, dt = 0) {
         w.k += Math.sign(w.target - w.k) * Math.min(Math.abs(w.target - w.k), stepBy);
         for (const mesh of w.meshes) for (const m of [].concat(mesh.material)) m.opacity = m.userData.base * w.k;
         w.shade?.set(WALL_OPACITY * w.k);
+        w.apply?.(w.k);
         if (w.k === w.target) fading.delete(w);
     }
     return true;
