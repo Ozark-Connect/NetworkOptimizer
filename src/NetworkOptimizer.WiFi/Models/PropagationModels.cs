@@ -167,7 +167,7 @@ public static class CabinetKinds
 public static class RoofShapes
 {
     public static readonly IReadOnlySet<string> Shapes = new HashSet<string>(StringComparer.Ordinal) { "gable", "lean-to", "flat" };
-    public static readonly IReadOnlySet<string> Coverings = new HashSet<string>(StringComparer.Ordinal) { "shingles", "glass" };
+    public static readonly IReadOnlySet<string> Coverings = new HashSet<string>(StringComparer.Ordinal) { "shingles", "architectural-shingles", "glass" };
 }
 
 /// <summary>Wood door styles for the 3D map. KEEP IN SYNC: lan-flow-openings.js DOOR_STYLES, floorPlanEditor.js _doorStyles.</summary>

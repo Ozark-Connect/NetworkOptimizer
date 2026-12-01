@@ -251,7 +251,7 @@ export function buildBuildings(snap, opts = {}) {
             const area = (m) => (m ? Math.abs(_signedArea(m)) : 0);
             const shared = mains[bi] ? _sharedEdge(mains[bi], mains.filter((m, j) => j !== bi && m && area(m) > area(mains[bi])), 0.3 * scale) : null;
             const shape = ROOF_SHAPES.includes(building.roofShape) ? building.roofShape : shared ? 'lean-to' : 'gable';
-            const covering = building.roofCovering === 'glass' || building.roofCovering === 'shingles' ? building.roofCovering
+            const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering
                 : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
             _buildRoof(structural.floors[topIdx], structural, scale, wallHScene, bGroup, reg,
                 { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])) });
@@ -381,7 +381,7 @@ function _texEntry(look, neutral = false) {
 const NORMAL_SCALE = {
     brick: 0.9, exterior_residential: 1.0, exterior: 1.0, wood_paneling: 0.7, interior_wood: 0.7, wood: 1.0,
     concrete: 0.35, exterior_commercial: 0.35, interior_drywall: 0.15, exterior_shed: 0.8, interior_osb: 0.35,
-    shingles: 0.8, planks: 0.5, osb_floor: 0.35, concrete_floor: 0.35,
+    shingles: 0.8, 'architectural-shingles': 0.8, planks: 0.5, osb_floor: 0.35, concrete_floor: 0.35,
 };
 
 // A height canvas (white = high) for a look, from the same layout its color painter draws. Looks with no strong
@@ -2399,10 +2399,10 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     if (covering === 'glass') {
         mat = new THREE.MeshStandardMaterial({ ...see, opacity: GLASS_ROOF_OPACITY, color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.4 });
     } else {
-        const shingles = _shingleEntry();
+        const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
         mat = new THREE.MeshStandardMaterial({ ...see, map: _tiledWallTex(shingles), roughness: 0.9,
             emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
-        _applyRelief(mat, 'shingles', shingles.heightSrc);
+        _applyRelief(mat, covering === 'architectural-shingles' ? covering : 'shingles', shingles.heightSrc);
     }
     const gable = _wallFaceMaterial(outlineLook.look, outlineLook.color);
     Object.assign(gable, see);
@@ -2578,8 +2578,7 @@ function _shingleEntry() {
 
 let _archShingles = null;
 // Architectural (laminated) shingles: tabs of random width, 0.16 to 0.4 m, a laminate shadow on about half, and a
-// tone per tab. Not yet offered as a roof covering; wired in, its relief needs its own NORMAL_SCALE key (the normal
-// cache is per look, and 'shingles' holds the three-tab layout).
+// tone per tab. Its relief has its own NORMAL_SCALE key: the normal cache is per look, and 'shingles' holds three-tab.
 function _architecturalShingleEntry() {
     const size = _tier === 'low' ? 512 : 1024;
     if (_archShingles && _archShingles.size === size) return _archShingles;
