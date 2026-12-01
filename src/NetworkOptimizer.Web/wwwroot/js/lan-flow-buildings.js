@@ -10,7 +10,6 @@ const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
 const FLOOR_OPACITY = 0.55;
 const GROUND_OPACITY = 0.35;
-const FLOOR_TILE_M = 1.0;
 // Overhead lighting: a soft pool of light every LIGHT_GRID_M across each floor (TJ: every room gets basic, nicely
 // diffused overhead light), each LIGHT_POOL_M across.
 const LIGHT_GRID_M = 2.6;
@@ -442,15 +441,6 @@ function _heightCanvas(look, src) {
             for (let x0 = 0, k = 0; x0 < w; x0 += step, k++) ctx.fillRect(x0, 0, k === 0 ? 8 : 5, h);
             break;
         }
-        case 'planks': {
-            // _floorTexture: five boards, a seam along each and one end joint per board.
-            ctx.fillStyle = '#fff';
-            ctx.fillRect(0, 0, w, h);
-            ctx.fillStyle = '#000';
-            const bh = h / 5;
-            for (let i = 0; i < 5; i++) { ctx.fillRect(0, i * bh, w, 2); ctx.fillRect(((i * 97) % w), i * bh, 2, bh); }
-            break;
-        }
         default:
             ctx.filter = 'blur(1px) grayscale(1)';
             ctx.drawImage(src, 0, 0);
@@ -595,15 +585,15 @@ function _drawBrick(canvas, ctx, neutral = false) {
     for (let y = 0; y < 512; y += courseH) {
         const offset = (row % 2) ? halfBrick : 0;
         for (let x = -offset; x < 512; x += brickW + mortarGap) {
-            const ci = (row * 7 + Math.floor((x + offset) / 50)) % brickColors.length;
+            // A color per brick from the blend, a shade either way, and the odd dark clinker.
+            const ci = Math.floor(_rand() * brickColors.length);
             ctx.fillStyle = brickColors[ci];
             const bx = Math.max(x, 0);
             const bw = Math.min(x + brickW, 512) - bx;
             if (bw <= 0) continue;
             ctx.fillRect(bx, y, bw, brickH);
-
-            // Subtle per-brick shade variation
-            ctx.fillStyle = `rgba(0,0,0,${0.02 + ((row * 3 + x) % 5) * 0.012})`;
+            const shade = (_rand() - 0.5) * 0.16 - (_rand() < 0.05 ? 0.18 : 0);
+            ctx.fillStyle = shade < 0 ? `rgba(0,0,0,${-shade})` : `rgba(255,255,255,${shade * 0.6})`;
             ctx.fillRect(bx, y, bw, brickH);
 
             // Fine surface texture
@@ -616,6 +606,7 @@ function _drawBrick(canvas, ctx, neutral = false) {
         }
         row++;
     }
+    _mottle(ctx, 512, 8, 60, 200, 0.05);
 }
 
 function _drawConcrete(canvas, ctx, matKey) {
@@ -1121,7 +1112,7 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
 
     // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan meters.
     const basement = kind === 'concrete';
-    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
+    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : _floorTexture();
     // Laid along the building's grain (_buildingGrain), not the map's axes (TJ: planks ran diagonally in a rotated plan).
     const ca = Math.cos(-grain), sa = Math.sin(-grain);
     const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
@@ -1152,7 +1143,7 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
         emissiveIntensity: glow ? 0.45 : 0,
     });
     surface.tex.anisotropy = Math.min(_tier === 'high' ? 8 : 2, _maxAniso);
-    _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : 'planks', surface.tex.image);
+    _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : 'planks', surface.heightSrc || surface.tex.image);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     parent.add(mesh);
@@ -1178,28 +1169,62 @@ function _wallShadowDepth(opacity) {
 
 let _floorTex = null;
 // Light planks, one tile a meter square: a few boards with soft seams and a little grain.
+const PLANK_TILE_M = 2.4;
+// Strip flooring on a 2.4 m tile: 5-inch boards 0.5 to 1.8 m long with staggered end joints, a tone per board (the
+// odd darker one), running grain and the occasional knot, and broad wear. { tex, tileM, heightSrc } per tier size.
 function _floorTexture() {
-    if (_floorTex) return _floorTex;
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const ctx = c.getContext('2d');
-    const boards = 5, h = 256 / boards;
-    for (let i = 0; i < boards; i++) {
-        const shade = 200 + Math.round((Math.sin(i * 12.9898) * 43758.5453 % 1 + 1) % 1 * 30);
-        ctx.fillStyle = `rgb(${shade},${shade - 8},${shade - 18})`;
-        ctx.fillRect(0, i * h, 256, h);
-        for (let g = 0; g < 40; g++) {
-            ctx.fillStyle = `rgba(90,70,50,${0.03 + (g % 5) * 0.01})`;
-            ctx.fillRect(0, i * h + ((g * 37) % h), 256, 1);
-        }
-        ctx.fillStyle = 'rgba(60,45,35,0.35)';
-        ctx.fillRect(0, i * h, 256, 1);
-        ctx.fillRect(((i * 97) % 256), i * h, 1, h);
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_floorTex && _floorTex.size === size) return _floorTex;
+    const W = 1024, px = W / PLANK_TILE_M;
+    const c = document.createElement('canvas'), hc = document.createElement('canvas');
+    c.width = c.height = hc.width = hc.height = W;
+    const ctx = c.getContext('2d'), hx = hc.getContext('2d');
+    const prev = _rand;
+    _rand = _mulberry32(_hash('planks'));
+    const rows = Math.round(PLANK_TILE_M / 0.127), bh = W / rows;
+    ctx.fillStyle = 'rgb(118,100,84)';
+    ctx.fillRect(0, 0, W, W);
+    hx.fillStyle = '#000';
+    hx.fillRect(0, 0, W, W);
+    for (let row = 0; row < rows; row++) {
+        const y = row * bh;
+        _blockRow(W, 0.5 * px, 1.8 * px, (x, w) => {
+            const s = 212 + (_rand() - 0.5) * 16 - (_rand() < 0.07 ? 11 : 0), warm = (_rand() - 0.5) * 5;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(x + 1, y + 1, w - 1.5, bh - 1.5);
+            ctx.clip();
+            ctx.fillStyle = `rgb(${Math.round(s + warm)},${Math.round(s - 9)},${Math.round(s - 20 - warm)})`;
+            ctx.fillRect(x, y, w, bh);
+            // Grain: long, gently wavering lines along the board.
+            const lines = 6 + Math.floor(_rand() * 6), phase = _rand() * 6.28;
+            for (let l = 0; l < lines; l++) {
+                const gy = y + 2 + _rand() * (bh - 4), amp = 0.6 + _rand() * 1.6, freq = 0.004 + _rand() * 0.01;
+                ctx.strokeStyle = `rgba(95,68,46,${0.05 + _rand() * 0.09})`;
+                ctx.lineWidth = 0.8 + _rand() * 1.4;
+                ctx.beginPath();
+                for (let k = 0; k <= w; k += 16) ctx[k ? 'lineTo' : 'moveTo'](x + k, gy + Math.sin(phase + k * freq + l) * amp);
+                ctx.stroke();
+            }
+            if (_rand() < 0.08) {
+                ctx.fillStyle = 'rgba(85,58,38,0.28)';
+                ctx.beginPath();
+                ctx.ellipse(x + _rand() * w, y + bh * (0.3 + _rand() * 0.4), 4 + _rand() * 5, 2 + _rand() * 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+            hx.fillStyle = '#fff';
+            hx.fillRect(x + 1, y + 1, w - 1.5, bh - 1.5);
+        });
     }
-    _floorTex = new THREE.CanvasTexture(c);
-    _floorTex.wrapS = _floorTex.wrapT = THREE.RepeatWrapping;
-    _floorTex.colorSpace = THREE.SRGBColorSpace;
-    _floorTex.anisotropy = 4;
+    _mottle(ctx, W, 14, 0.3 * px, 1.0 * px, 0.06);
+    _grainNoise(ctx, W, 4, 0);
+    _rand = prev;
+    const tex = new THREE.CanvasTexture(_downsized(c, size));
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    _floorTex = { tex, tileM: PLANK_TILE_M, heightSrc: hc, size };
     return _floorTex;
 }
 
@@ -2275,7 +2300,6 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     const tri = verts.length / 9, roofIdx = [], gableIdx = [];
     const uvs = new Float32Array(tri * 6);
     const topY = topFloor.z;
-    const SHINGLE_TILE_M = 1.0;
     const outlineLook = _roofGableLook(topFloor, scale);
     const gableTile = _lookTile(outlineLook.look);
     const P = (i) => new THREE.Vector3(verts[i * 3] / scale, verts[i * 3 + 1] / (scale * 0.8), verts[i * 3 + 2] / scale);
@@ -2362,53 +2386,106 @@ function _roofGableLook(topFloor, scale) {
     return { look: mat, color };
 }
 
-let _shingles = null;
-// Three-tab asphalt shingles, one tile a meter square: 0.14 m courses, tabs a third of a meter, staggered half a tab
-// per course, charcoal with a value change per tab. heightSrc is its relief layout (tabs high, cuts and the course
-// step low).
-function _shingleEntry() {
-    const size = _tier === 'low' ? 256 : 512;
-    if (_shingles && _shingles.size === size) return _shingles;
-    const c = document.createElement('canvas');
-    c.width = c.height = 512;
-    const ctx = c.getContext('2d'), hc = document.createElement('canvas');
-    hc.width = hc.height = 512;
-    const hx = hc.getContext('2d');
-    const prev = _rand;
-    _rand = _mulberry32(_hash('shingles'));
-    const course = 512 * 0.14, tab = 512 / 3;
-    // Slate gray-blue round the old flat roof color (ROOF_COLOR): charcoal at the roof's 45% vanished on the dark map.
-    ctx.fillStyle = '#3e4550';
-    ctx.fillRect(0, 0, 512, 512);
-    hx.fillStyle = '#000';
-    hx.fillRect(0, 0, 512, 512);
-    for (let y = 0, row = 0; y < 512 + course; y += course, row++) {
-        const off = (row % 2) * tab / 2;
-        for (let x = -off - tab; x < 512 + tab; x += tab) {
-            const v = 78 + Math.round(_rand() * 26);
-            ctx.fillStyle = `rgb(${v},${v + 8},${v + 22})`;
-            ctx.fillRect(x + 2, y, tab - 4, course - 3);
-            for (let g = 0; g < 60; g++) {
-                const gv = v + Math.round((_rand() - 0.5) * 40);
-                ctx.fillStyle = `rgba(${gv},${gv},${gv + 4},0.6)`;
-                ctx.fillRect(x + 2 + _rand() * (tab - 6), y + _rand() * (course - 4), 2, 2);
-            }
-            // Height: each tab ramps from the course above (low) to its butt edge (high); the cut between tabs low.
-            const g2 = hx.createLinearGradient(0, y, 0, y + course);
-            g2.addColorStop(0, '#404040');
-            g2.addColorStop(1, '#ffffff');
-            hx.fillStyle = g2;
-            hx.fillRect(x + 2, y, tab - 4, course - 3);
+// -- block surfaces (shingles, planks) ------------------------------------------------------------------------------
+// One large tile per look, shared by every building: pieces of random length in exact rows, so the tile wraps on both
+// axes, with a tone per piece, broad mottling, and grain noise, so the repeat is not visible across a roof or a room.
+
+// Lays one row of pieces across a W-wide tile from a random start: draw(x, w) for each, again at x - W where a piece
+// wraps past the edge. The last piece closes the row exactly.
+function _blockRow(W, minW, maxW, draw) {
+    const start = _rand() * W;
+    for (let x = start; x < start + W - 1;) {
+        let w = minW + _rand() * (maxW - minW);
+        if (start + W - (x + w) < minW * 0.6) w = start + W - x;
+        const wx = x % W;
+        draw(wx, w);
+        if (wx + w > W) draw(wx - W, w);
+        x += w;
+    }
+}
+
+// Broad soft light and dark patches (alpha up to `strength`), wrapped so the tile stays seamless.
+function _mottle(ctx, W, n, minR, maxR, strength) {
+    for (let i = 0; i < n; i++) {
+        const x = _rand() * W, y = _rand() * W, r = minR + _rand() * (maxR - minR), a = strength * (0.4 + _rand() * 0.6);
+        const tone = _rand() < 0.5 ? '0,0,0' : '255,255,255';
+        for (const dx of [-W, 0, W]) for (const dy of [-W, 0, W]) {
+            if (x + dx + r < 0 || x + dx - r > W || y + dy + r < 0 || y + dy - r > W) continue;
+            const g = ctx.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+            g.addColorStop(0, `rgba(${tone},${a})`);
+            g.addColorStop(1, `rgba(${tone},0)`);
+            ctx.fillStyle = g;
+            ctx.fillRect(x + dx - r, y + dy - r, 2 * r, 2 * r);
         }
     }
-    _rand = prev;
-    let canvas = c;
-    if (size < 512) {
-        canvas = document.createElement('canvas');
-        canvas.width = canvas.height = size;
-        canvas.getContext('2d').drawImage(c, 0, 0, size, size);
+}
+
+// Per-pixel grain: each pixel's value nudged up to +/- amp, a few brighter flecks.
+function _grainNoise(ctx, W, amp, flecks) {
+    const img = ctx.getImageData(0, 0, W, W), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const n = (_rand() - 0.5) * 2 * amp + (_rand() < flecks ? amp * 2.5 : 0);
+        d[i] = Math.max(0, Math.min(255, d[i] + n));
+        d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+        d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
     }
-    _shingles = { canvas, tileSizeM: 1.0, size, heightSrc: hc };
+    ctx.putImageData(img, 0, 0);
+}
+
+function _downsized(c, size) {
+    if (c.width <= size) return c;
+    const o = document.createElement('canvas');
+    o.width = o.height = size;
+    o.getContext('2d').drawImage(c, 0, 0, size, size);
+    return o;
+}
+
+let _shingles = null;
+const SHINGLE_TILE_M = 3.0;
+// Architectural (laminated) asphalt shingles on a 3 m tile: 0.14 m courses of tabs 0.16 to 0.4 m wide, a granule blend
+// per tab with the odd off-shade one, a laminate shadow on about half, and broad weathering. Slate gray-blue round
+// the old flat roof color (ROOF_COLOR): charcoal at the roof's 45% vanished on the dark map. heightSrc is its relief
+// layout (tabs high toward their butt edge, the cuts and the course step low).
+function _shingleEntry() {
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_shingles && _shingles.size === size) return _shingles;
+    const W = 1024, px = W / SHINGLE_TILE_M;
+    const c = document.createElement('canvas'), hc = document.createElement('canvas');
+    c.width = c.height = hc.width = hc.height = W;
+    const ctx = c.getContext('2d'), hx = hc.getContext('2d');
+    const prev = _rand;
+    _rand = _mulberry32(_hash('shingles'));
+    const rows = Math.round(SHINGLE_TILE_M / 0.14), course = W / rows;
+    const blend = [[88, 95, 108], [96, 102, 113], [80, 87, 100], [103, 107, 115], [92, 95, 101], [85, 91, 99]];
+    ctx.fillStyle = '#23272e';
+    ctx.fillRect(0, 0, W, W);
+    hx.fillStyle = '#000';
+    hx.fillRect(0, 0, W, W);
+    for (let row = 0; row < rows; row++) {
+        const y = row * course;
+        _blockRow(W, 0.16 * px, 0.4 * px, (x, w) => {
+            const base = blend[Math.floor(_rand() * blend.length)];
+            const odd = _rand(), k = (odd < 0.06 ? 0.78 : odd > 0.95 ? 1.16 : 1) * (0.94 + _rand() * 0.12);
+            ctx.fillStyle = `rgb(${base.map((v) => Math.round(v * k)).join(',')})`;
+            ctx.fillRect(x + 1.5, y, w - 3, course - 2);
+            if (_rand() < 0.5) {
+                ctx.fillStyle = 'rgba(0,0,0,0.16)';
+                ctx.fillRect(x + 1.5, y + course * 0.58, w - 3, course * 0.42 - 2);
+            }
+            const g = hx.createLinearGradient(0, y, 0, y + course);
+            g.addColorStop(0, '#404040');
+            g.addColorStop(1, '#ffffff');
+            hx.fillStyle = g;
+            hx.fillRect(x + 1.5, y, w - 3, course - 2);
+        });
+        // The butt edge of each course throws a thin shadow on the one below.
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(0, y + course - 2, W, 2);
+    }
+    _mottle(ctx, W, 18, 0.25 * px, 1.1 * px, 0.08);
+    _grainNoise(ctx, W, 9, 0.01);
+    _rand = prev;
+    _shingles = { canvas: _downsized(c, size), tileSizeM: SHINGLE_TILE_M, size, heightSrc: hc };
     return _shingles;
 }
 
