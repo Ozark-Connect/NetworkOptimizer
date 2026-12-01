@@ -63,7 +63,7 @@ const BARN_T = 0.04;
 const BARN_PAIR_M = 1.25;      // a barn opening wider than this hangs two slabs
 
 /** Wood door styles (the editor's Style row; null = Auto). KEEP IN SYNC: WallStyles (C#), floorPlanEditor.js _doorStyles. */
-export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvered', 'glass', 'barn'];
+export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvered', 'glass', 'barn', 'shed', 'shed-glass'];
 
 /**
  * What an opening is: { kind: 'door' | 'window', type, leaves, panels, units, style, panes, exterior }.
@@ -75,6 +75,9 @@ export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvere
 export function classifyOpening(material, widthM, heightM, { exterior = false, closet = false, doorStyle = null } = {}) {
     const w = widthM, h = heightM;
     if (material === 'door_wood' && doorStyle === 'barn') return { kind: 'door', type: 'barn', leaves: w > BARN_PAIR_M ? 2 : 1, exterior };
+    if (material === 'door_wood' && (doorStyle === 'shed' || doorStyle === 'shed-glass')) {
+        return { kind: 'door', type: 'shed', leaves: w > DOUBLE_DOOR_M ? 2 : 1, lites: doorStyle === 'shed-glass', exterior };
+    }
     const spec = _classify(material, w, h, exterior, closet);
     if (material === 'door_wood' && doorStyle && DOOR_STYLES.includes(doorStyle)) spec.leafStyle = doorStyle;
     return spec;
@@ -209,6 +212,49 @@ function styledLeaf(out, style, x0, x1, y0, y1, sheets, zt = LEAF_T / 2) {
     }
 }
 
+// A shed door leaf: a slab in the siding's look with vertical grooves, white trim boards on the outside face (stiles,
+// top, middle, and bottom rails), a row of dark lites under the top rail when lites, and black T-strap hinges at the
+// hinge edge (hingeLeft: x0). face: the outside face (+1 / -1).
+function shedLeaf(out, x0, x1, y0, y1, face, hingeLeft, lites) {
+    const zt = LEAF_T / 2, h = y1 - y0, s = face, ST = 0.09, BOT = 0.12;
+    const fz = (a, b) => [Math.min(s * (zt + a), s * (zt + b)), Math.max(s * (zt + a), s * (zt + b))];
+    out.push(box(x0, x1, y0, y1, -zt, zt, 'leaf', { split: true }));
+    // Grooves in the siding, every 0.2 m, on both faces.
+    for (const f of [1, -1]) {
+        const gz0 = f > 0 ? zt : -zt - 0.002, gz1 = f > 0 ? zt + 0.002 : -zt;
+        for (let x = x0 + 0.2; x < x1 - 0.05; x += 0.2) out.push(box(x - 0.003, x + 0.003, y0, y1, gz0, gz1, 'dark'));
+    }
+    const [tz0, tz1] = fz(0.002, 0.022);
+    const ix0 = x0 + ST, ix1 = x1 - ST, midY = y0 + h * 0.48;
+    out.push(box(x0, ix0, y0, y1, tz0, tz1, 'trim'));
+    out.push(box(ix1, x1, y0, y1, tz0, tz1, 'trim'));
+    out.push(box(ix0, ix1, y1 - ST, y1, tz0, tz1, 'trim', { uvRot: true }));
+    out.push(box(ix0, ix1, midY - ST / 2, midY + ST / 2, tz0, tz1, 'trim', { uvRot: true }));
+    out.push(box(ix0, ix1, y0, y0 + BOT, tz0, tz1, 'trim', { uvRot: true }));
+    if (lites) {
+        // A row of lites under the top rail: dark panes with white muntins, a rail under them.
+        const ly1 = y1 - ST, ly0 = ly1 - 0.2;
+        out.push(box(ix0, ix1, ly0 - 0.07, ly0, tz0, tz1, 'trim', { uvRot: true }));
+        const [dz0, dz1] = fz(0.002, 0.008);
+        out.push(box(ix0, ix1, ly0, ly1, dz0, dz1, 'dark'));
+        const n = Math.max(2, Math.round((ix1 - ix0) / 0.1));
+        for (let k = 1; k < n; k++) {
+            const x = ix0 + (ix1 - ix0) * k / n;
+            out.push(box(x - 0.008, x + 0.008, ly0, ly1, tz0, tz1, 'trim'));
+        }
+        const [gz0, gz1] = fz(0.01, 0.014);
+        out.push(box(ix0, ix1, ly0, ly1, gz0, gz1, 'glass'));
+    }
+    // T-strap hinges over the trim: a strap reaching in from the hinge edge and a plate on the jamb side.
+    const [hz0, hz1] = fz(0.022, 0.03);
+    const hx = hingeLeft ? x0 : x1, dir = hingeLeft ? 1 : -1;
+    for (const fy of [0.16, h * 0.48, h - 0.16]) {
+        const y = y0 + fy;
+        out.push(box(Math.min(hx, hx + dir * 0.32), Math.max(hx, hx + dir * 0.32), y - 0.018, y + 0.018, hz0, hz1, 'iron'));
+        out.push(box(Math.min(hx, hx - dir * 0.05), Math.max(hx, hx - dir * 0.05), y - 0.06, y + 0.06, hz0, hz1, 'iron'));
+    }
+}
+
 // A steel leaf: the slab with a lite near the top, and two raised panels below it on both faces.
 function metalLeaf(out, x0, x1, y0, y1, sheets) {
     const zt = LEAF_T / 2, h = y1 - y0, w = x1 - x0;
@@ -322,6 +368,23 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
         }
         case 'bifold': layoutBifold(out, knobs, spec.panels, lx0, lx1, ly0, ly1, spec.closetZ || 0, spec.leafStyle || 'louvered', panes); break;
         case 'barn': layoutBarn(out, spec, w, y0, y1, T); break;
+        case 'shed': {
+            // The outside face carries the trim and straps: the exterior face, else +z.
+            const face = exterior ? extSign : 1;
+            if (spec.leaves === 2) {
+                shedLeaf(out, lx0, mid - LEAF_GAP / 2, ly0, ly1, face, true, spec.lites);
+                shedLeaf(out, mid + LEAF_GAP / 2, lx1, ly0, ly1, face, false, spec.lites);
+                // A lever on the active (right-hand from outside) leaf at the meeting edge, both faces.
+                const right = face > 0 ? mid + LEAF_GAP / 2 + 0.07 : mid - LEAF_GAP / 2 - 0.07;
+                for (const s of [1, -1]) knobs.push({ kind: 'lever', x: right, y: ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: right > mid ? 1 : -1 });
+            } else {
+                const hingeLeft = !hingeAtEnd;
+                shedLeaf(out, lx0, lx1, ly0, ly1, face, hingeLeft, spec.lites);
+                const kx = hingeLeft ? lx1 - KNOB_IN : lx0 + KNOB_IN;
+                for (const s of [1, -1]) knobs.push({ kind: 'knob', x: kx, y: ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: hingeLeft ? -1 : 1 });
+            }
+            break;
+        }
         case 'french-single': {
             frenchLeaf(out, lx0, lx1, ly0, ly1, panes);
             hardware(out, knobs, hingeAtEnd ? lx1 : lx0, hingeAtEnd ? lx0 : lx1, ly0, ly1, extSign, { lever: true, deadbolt: exterior });

@@ -168,7 +168,7 @@ public static class DoorStyles
 {
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        "six-panel", "shaker", "two-panel", "flat", "louvered", "glass", "barn",
+        "six-panel", "shaker", "two-panel", "flat", "louvered", "glass", "barn", "shed", "shed-glass",
     };
 }
 

@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=9';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=10';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -1560,11 +1560,13 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // Its style: the one set in the editor, else Auto by context (onto a closet: Louvered; in a shed: Barn).
     const planSegs = segs.filter((s) => s.kind !== 'guardrail').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
     // A shed: Exterior (Shed) covers most of the outline's length. One odd segment does not change the building.
+    // Its doors default to Shed with Glass, or plain Shed on a small one (15 m2 and under).
     const shed = !!outlineWall && _mainWallMat(outlineWall) === 'exterior_shed';
+    const shedStyle = shed ? (Math.abs(_signedArea(outlineWall.points.map((p) => ({ x: p.x, z: p.y })))) > 15 ? 'shed-glass' : 'shed') : null;
     for (const s of segs) {
         if (s.mat !== 'door_wood') continue;
         if (s.segLenM >= 0.45) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
-        s.doorStyle = _segStyle(s.wall, s.i) || (s.closet ? 'louvered' : shed ? 'barn' : null);
+        s.doorStyle = _segStyle(s.wall, s.i) || (s.closet ? 'louvered' : shedStyle);
     }
 
     // Wall points shared by two segments: there neither segment draws its end face (two coplanar end faces show as a
@@ -1844,6 +1846,7 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
     // +z (the +normal side) is side b, -z side a.
     const [colorA, colorB] = PAINTABLE.has(mat) ? _segColors(wall, s.i).map((c) => (c === UNFINISHED ? null : c)) : [null, null];
     const look = spec.type === 'garage' ? { color: '#c9cac6', roughness: 0.55, metalness: 0.15 }
+        : spec.type === 'shed' ? { color: REALISTIC_COLORS.exterior_shed, roughness: 0.85, metalness: 0 }
         : mat === 'door_metal' ? { color: '#7a7d82', roughness: 0.5, metalness: 0.3 }
         : { grain: true, stain: STAINS[spec.type] || '#6b4e3a' };
     const mats = new Map();
