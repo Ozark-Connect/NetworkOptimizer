@@ -2406,13 +2406,31 @@ window.fpEditor = {
             'onchange="fpEditor.changeSegWidth(' + wi + ',' + si + ')"> ft' + center + '</div>';
     },
 
-    // Slides a door or window along its wall so the in-line wall pieces on either side match; its width stays.
+    // Slides a door or window along its wall to the middle of its room: between the nearest walls that meet or cross
+    // its wall line on either side, never past the in-line wall pieces beside it. Its width stays.
     centerSeg: function (wi, si) {
-        var wall = this._allWalls[wi];
+        var self = this, wall = this._allWalls[wi];
         if (!wall) return;
         var r = this._resizeRoom(wall, si);
         if (!r || !(r.slackA > 0 && r.slackB > 0)) return;
-        var shift = (r.slackB - r.slackA) / 2;
+        var o = wall.points[si], nx = -r.uy, ny = r.ux, near = 0.15;
+        var lo = -r.slackA - 0.1, hi = r.len + r.slackB + 0.1;
+        var stop = function (t) {
+            if (t <= 0.05) lo = Math.max(lo, t);
+            else if (t >= r.len - 0.05) hi = Math.min(hi, t);
+        };
+        this._allWalls.forEach(function (w, wj) {
+            for (var j = 0; j < w.points.length - 1; j++) {
+                if (wj === wi && Math.abs(j - si) <= 1) continue; // the opening and the wall pieces it sits between
+                var P = self._segMeters(o, w.points[j]), Q = self._segMeters(o, w.points[j + 1]);
+                var dP = P.x * nx + P.y * ny, dQ = Q.x * nx + Q.y * ny, tP = P.x * r.ux + P.y * r.uy, tQ = Q.x * r.ux + Q.y * r.uy;
+                if (Math.abs(dP) <= near && Math.abs(dQ) <= near) continue; // in line with the wall: not a room's side
+                if (Math.abs(dP) <= near) stop(tP);
+                if (Math.abs(dQ) <= near) stop(tQ);
+                if (dP * dQ < 0 && Math.abs(dP) > near && Math.abs(dQ) > near) stop(tP + (tQ - tP) * dP / (dP - dQ));
+            }
+        });
+        var shift = Math.max(-r.slackA, Math.min(r.slackB, (lo + hi - r.len) / 2));
         if (Math.abs(shift) < 0.005) return;
         [wall.points[si], wall.points[si + 1]].forEach(function (p) {
             var kx = 111320 * Math.cos(p.lat * Math.PI / 180);
@@ -2939,7 +2957,7 @@ window.fpEditor = {
 
     // The front edge: the stored one, else Auto (lan-flow-openings.js cabinetFront, against this floor's walls).
     _cabinetFrontOf: function (mod, cab) {
-        if (cab.front >= 0 && cab.front <= 3) return cab.front;
+        if (Number.isInteger(cab.front) && cab.front >= 0 && cab.front <= 3) return cab.front;
         var fr = this._stairFrame(cab.points[0]);
         var xy = function (p) { var v = fr.to(p); return { x: v.x, y: v.z }; };
         var segs = [];

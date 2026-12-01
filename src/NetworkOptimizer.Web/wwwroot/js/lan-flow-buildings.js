@@ -2033,7 +2033,8 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
     for (const cab of cabs) {
         const pts = cab.points;
         if (!pts || pts.length !== 4) continue;
-        const f = cab.front >= 0 && cab.front <= 3 ? cab.front : cabinetFront(pts, segs);
+        // A stored front is 0 to 3; the server sends null for Auto (and null >= 0 is true in JS).
+        const f = Number.isInteger(cab.front) && cab.front >= 0 && cab.front <= 3 ? cab.front : cabinetFront(pts, segs);
         const pa = pts[f], pb = pts[(f + 1) % 4], pc = pts[(f + 2) % 4];
         const L = Math.hypot(pb.x - pa.x, pb.y - pa.y), D = Math.hypot(pc.x - pb.x, pc.y - pb.y);
         if (L < 0.1 || D < 0.05) continue;
