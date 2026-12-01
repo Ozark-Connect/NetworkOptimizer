@@ -1,4 +1,6 @@
+using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Web.Models;
+using NetworkOptimizer.WiFi.Data;
 using NetworkOptimizer.WiFi.Models;
 
 namespace NetworkOptimizer.Web.Services;
@@ -77,7 +79,8 @@ public sealed class HeatmapDataCache
                 SwLng = floors.Min(f => f.SwLongitude),
                 NeLat = floors.Max(f => f.NeLatitude),
                 NeLng = floors.Max(f => f.NeLongitude),
-                FloorMaterials = floors.ToDictionary(f => f.FloorNumber, f => f.FloorMaterial)
+                FloorMaterials = floors.ToDictionary(f => f.FloorNumber, f => f.FloorMaterial),
+                Openings = StairOpenings(floors),
             };
         }).OfType<BuildingFloorInfo>().ToList();
 
@@ -85,6 +88,35 @@ public sealed class HeatmapDataCache
         var data = new CachedData(snapshotVersion, allBuildings, wallsByFloor, apMarkers, plannedAps, buildingFloorInfos, radioFingerprint);
         _cached = data;
         return data;
+    }
+
+    /// <summary>
+    /// The slab openings a building's stairs cut, keyed by the floor whose slab each opens: the upper floor of the
+    /// stair's pair (the next existing floor that way; floor 0 often does not exist). A stair with no floor at its
+    /// other end opens nothing.
+    /// </summary>
+    internal static Dictionary<int, List<List<LatLng>>> StairOpenings(IEnumerable<FloorPlan> floors)
+    {
+        var result = new Dictionary<int, List<List<LatLng>>>();
+        var numbers = floors.Select(f => f.FloorNumber).OrderBy(n => n).ToList();
+        var opts = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        foreach (var f in floors)
+        {
+            if (string.IsNullOrWhiteSpace(f.StairsJson)) continue;
+            List<PropagationStair>? stairs;
+            try { stairs = System.Text.Json.JsonSerializer.Deserialize<List<PropagationStair>>(f.StairsJson, opts); }
+            catch (System.Text.Json.JsonException) { continue; }
+            foreach (var s in stairs ?? new())
+            {
+                var up = !string.Equals(s.To, "down", StringComparison.OrdinalIgnoreCase);
+                int? upper = up ? numbers.Where(n => n > f.FloorNumber).Select(n => (int?)n).FirstOrDefault() : f.FloorNumber;
+                if (up && upper == null) continue;
+                if (!up && !numbers.Any(n => n < f.FloorNumber)) continue;
+                if (!result.TryGetValue(upper!.Value, out var list)) result[upper.Value] = list = new();
+                list.AddRange(StairFootprint.Polygons(s));
+            }
+        }
+        return result;
     }
 
     /// <summary>

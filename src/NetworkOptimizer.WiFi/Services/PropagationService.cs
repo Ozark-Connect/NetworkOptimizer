@@ -385,10 +385,19 @@ public class PropagationService
         var spansZero = Math.Min(ap.Floor, activeFloor) < 0 && Math.Max(ap.Floor, activeFloor) > 0;
         if (spansZero && !HasFloorZero(buildings, pointLat, pointLng, ap))
             floorSeparation--;
+        // The ray's heights, from the base of the lower of the two floors: a wall with a height band (a half wall, a
+        // ceiling-hung wall, a guardrail) attenuates only where the ray crosses it inside that band, and a slab not at
+        // all where the ray passes through a stair's opening in it.
+        var apUpper = floorSeparation > 0 && ap.Floor > activeFloor;
+        var rxUpper = floorSeparation > 0 && activeFloor > ap.Floor;
+        var apBase = apUpper ? floorSeparation * DefaultFloorHeightMeters : 0;
+        var rxBase = rxUpper ? floorSeparation * DefaultFloorHeightMeters : 0;
+        var zAp = apBase + ResolveApHeight(ap);
+        var zRx = rxBase + receiverHeightM;
         var floorLoss = 0.0;
         if (floorSeparation > 0)
         {
-            floorLoss = ComputeFloorLoss(ap, pointLat, pointLng, activeFloor, band, buildings);
+            floorLoss = ComputeFloorLoss(ap, pointLat, pointLng, activeFloor, band, buildings, zAp, zRx);
         }
 
         // 3D distance including floor separation
@@ -500,14 +509,6 @@ public class PropagationService
         // For cross-floor: check both AP's floor walls and active floor walls
         // (signal must pass through walls on AP's floor before going through the floor,
         //  then through walls on the active floor to reach the observation point)
-        // The ray's heights, from the base of the lower of the two floors: a wall with a height band (a half wall, a
-        // ceiling-hung wall, a guardrail) attenuates only where the ray crosses it inside that band.
-        var apUpper = floorSeparation > 0 && ap.Floor > activeFloor;
-        var rxUpper = floorSeparation > 0 && activeFloor > ap.Floor;
-        var apBase = apUpper ? floorSeparation * DefaultFloorHeightMeters : 0;
-        var rxBase = rxUpper ? floorSeparation * DefaultFloorHeightMeters : 0;
-        var zAp = apBase + ResolveApHeight(ap);
-        var zRx = rxBase + receiverHeightM;
         var wallLoss = 0.0;
         if (segmentsByFloor.TryGetValue(activeFloor, out var activeFloorSegments))
         {
@@ -533,7 +534,7 @@ public class PropagationService
     /// </summary>
     private static double ComputeFloorLoss(
         PropagationAp ap, double pointLat, double pointLng,
-        int activeFloor, string band, List<BuildingFloorInfo>? buildings)
+        int activeFloor, string band, List<BuildingFloorInfo>? buildings, double zAp, double zRx)
     {
         if (buildings == null || buildings.Count == 0)
         {
@@ -565,11 +566,26 @@ public class PropagationService
         var minFloor = Math.Min(ap.Floor, activeFloor);
         var maxFloor = Math.Max(ap.Floor, activeFloor);
 
+        var k = 0;
         for (var f = minFloor + 1; f <= maxFloor; f++)
         {
             // Skip floor 0 if it doesn't exist (US residential: B1 is directly below 1st)
             if (f == 0 && !building.FloorMaterials.ContainsKey(0))
                 continue;
+
+            // The k-th slab up sits at k floor heights. Where the ray crosses it inside a stair's opening, it costs
+            // nothing. A crossing outside the ray (the two floor-0 tests can disagree) charges the slab as before.
+            k++;
+            if (building.Openings.TryGetValue(f, out var openings) && openings.Count > 0 && Math.Abs(zRx - zAp) > 1e-9)
+            {
+                var t = (k * DefaultFloorHeightMeters - zAp) / (zRx - zAp);
+                if (t >= 0 && t <= 1)
+                {
+                    var lat = ap.Latitude + t * (pointLat - ap.Latitude);
+                    var lng = ap.Longitude + t * (pointLng - ap.Longitude);
+                    if (openings.Any(o => StairFootprint.Contains(o, lat, lng))) continue;
+                }
+            }
 
             var material = building.FloorMaterials.GetValueOrDefault(f, "floor_wood");
             totalLoss += MaterialAttenuation.GetAttenuation(material, band);

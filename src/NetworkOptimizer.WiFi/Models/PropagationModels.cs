@@ -184,6 +184,12 @@ public class BuildingFloorInfo
 
     /// <summary>Floor number to material key (e.g. "floor_wood", "floor_concrete")</summary>
     public Dictionary<int, string> FloorMaterials { get; set; } = new();
+
+    /// <summary>
+    /// Openings in a floor's slab, keyed by that floor's number (the upper floor of a stair's pair): stair footprints
+    /// (StairFootprint). A ray through one pays no loss for that slab.
+    /// </summary>
+    public Dictionary<int, List<List<LatLng>>> Openings { get; set; } = new();
 }
 
 /// <summary>
