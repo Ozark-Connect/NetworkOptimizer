@@ -55,6 +55,25 @@ export function togglePanelBody(panel, body) {
 }
 
 /**
+ * On a phone, the open Filter panel reaches across to the closed Overlays header, so the search box shows its whole
+ * placeholder. Call it right before opening the filter, after closing Overlays; app.css reads the width.
+ */
+export function stretchFilterToControls(filter, controls) {
+    const host = filter.parentElement;
+    if (!host) return;
+    const f = filter.getBoundingClientRect();
+    let right;
+    if (controls?.isConnected) {
+        const c = controls.getBoundingClientRect();
+        // Mid-close, the box's inline width is already its closed width (togglePanelBody).
+        right = c.right - (parseFloat(controls.style.width) || c.width);
+    } else {
+        right = host.getBoundingClientRect().right - 50;
+    }
+    filter.style.setProperty('--lfm-filter-open-w', `${Math.max(0, right - f.left - 8)}px`);
+}
+
+/**
  * Closes any open panel when a press lands outside it. `panels` returns the [panel, body] pairs that collapse
  * now; `inside(target)` marks other elements that count as inside (a menu a panel opened). Returns a dispose.
  */

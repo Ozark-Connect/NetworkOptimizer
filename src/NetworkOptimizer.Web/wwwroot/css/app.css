@@ -20863,6 +20863,11 @@ tr.stats-row-filtered {
         left: 0.5rem;
         top: 0.5rem;
     }
+    /* Open, the filter reaches the closed Overlays header (stretchFilterToControls sets the width). */
+    .lan-flow-map-filter:has(> .lan-flow-map-panel-body:not(.is-collapsed)) {
+        max-width: none;
+        width: var(--lfm-filter-open-w, auto);
+    }
     .lan-flow-map-controls {
         right: 3.1rem;
         top: 0.5rem;

@@ -8,7 +8,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 // KEEP IN SYNC: lan-flow-map.js imports the same module with the same ?v=.
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map.js imports the same module with the same ?v=.
-import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
+import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
 
 function demoMask(text) {
     const dm = window.DemoMask;
@@ -570,7 +570,14 @@ class LanFlowMap2D {
                 </div>`;
         if(isMobile)filterBody.classList.add('is-collapsed');
         filter.appendChild(filterBody);
-        if(isMobile)filterTitle.addEventListener('click',()=>togglePanelBody(filter,filterBody));
+        // A phone's Filter and Overlays: one open at a time, as on the 3D map; the open filter stretches to Overlays.
+        const toggleMobilePanel=(isFilter)=>{
+            const [panel,body,other,otherBody]=isFilter?[filter,filterBody,controls,ctrlBody]:[controls,ctrlBody,filter,filterBody];
+            if(!otherBody.classList.contains('is-collapsed'))togglePanelBody(other,otherBody);
+            if(isFilter&&body.classList.contains('is-collapsed'))stretchFilterToControls(filter,controls);
+            togglePanelBody(panel,body);
+        };
+        if(isMobile)filterTitle.addEventListener('click',()=>toggleMobilePanel(true));
         const clearBtn=filterBody.querySelector('.lan-flow-map-search-clear');
         filterBody.querySelector('.lan-flow-map-search').addEventListener('input',(e)=>{
             this._filter.text=(e.target.value||'').toLowerCase().trim();
@@ -613,7 +620,7 @@ class LanFlowMap2D {
         ctrlBody.className='lan-flow-map-panel-body';
         if(isMobile)ctrlBody.classList.add('is-collapsed');
         controls.appendChild(ctrlBody);
-        if(isMobile)ctrlTitle.addEventListener('click',()=>togglePanelBody(controls,ctrlBody));
+        if(isMobile)ctrlTitle.addEventListener('click',()=>toggleMobilePanel(false));
         for(const[key,label]of[['wifiClients','Wi-Fi clients'],['wiredClients','Wired clients'],['clouds','WAN globes']]){
             const row=document.createElement('div');
             row.className=`lan-flow-map-toggle ${this._overlays[key]?'is-on':''}`;

@@ -117,7 +117,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
-import { togglePanelBody, closePanelsOnOutsidePress } from './map-panel-toggle.js?v=1';
+import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
 import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=39';
 
 const COLORS = {
@@ -4383,6 +4383,9 @@ export class LanFlowMap {
         if (!target?.[1]) return;
         for (const [key, [panel, body]] of Object.entries(panels)) {
             if (key !== panelKey && panel && body && !body.classList.contains('is-collapsed')) this._togglePanelBody(panel, body);
+        }
+        if (panelKey === 'filter' && target[1].classList.contains('is-collapsed')) {
+            stretchFilterToControls(target[0], this._panels.controls);
         }
         this._togglePanelBody(target[0], target[1]);
     }
