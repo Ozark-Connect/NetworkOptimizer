@@ -705,3 +705,102 @@ export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart 
     }
     return { boxes: out };
 }
+
+
+// -- openings drawn over a wall ----------------------------------------------------------------------------------------
+
+/**
+ * A door or window drawn as its own line on top of a wall becomes an opening in that wall: the wall segment it lies
+ * on splits around it and takes it in, and the line is dropped. Without this its frame stood in a solid wall, with
+ * host pieces of its own. Only a line with no wall beside it counts; one that lies on no wall segment stays as drawn.
+ * walls: a floor's snapshot walls ({ points: [{x,y}] in meters, material, materials?, bands?, colors? }), not changed;
+ * kindOf(material): 'door' | 'window' | 'guardrail' | 'wall'. Returns the walls to build.
+ */
+export function absorbOverlayOpenings(walls, kindOf, tol = 0.05) {
+    if (!Array.isArray(walls) || walls.length < 2) return walls;
+    const segMat = (w, i) => (w.materials && w.materials[i]) || w.material;
+    const len = (p, q) => Math.hypot(q.x - p.x, q.y - p.y);
+    const isOpening = (m) => { const k = kindOf(m); return k === 'door' || k === 'window'; };
+    // Copies with per-segment arrays filled out, so splicing keeps them parallel.
+    let out = walls.map((w) => {
+        const n = Math.max(0, (w.points || []).length - 1);
+        return {
+            ...w, points: [...(w.points || [])],
+            materials: Array.from({ length: n }, (_, i) => segMat(w, i)),
+            bands: Array.from({ length: n }, (_, i) => (w.bands && w.bands[i]) ?? null),
+            colors: Array.from({ length: n }, (_, i) => (w.colors && w.colors[i]) ?? null),
+        };
+    });
+    let changed = false;
+    for (let wi = 0; wi < out.length; wi++) {
+        const w = out[wi];
+        for (let i = 0; i < w.points.length - 1; i++) {
+            const p = w.points[i], q = w.points[i + 1], L = len(p, q);
+            if (L < 0.01 || !isOpening(w.materials[i])) continue;
+            // Standalone: no non-opening segment of real length beside it in its own line.
+            const besideWall = [i - 1, i + 1].some((j) => j >= 0 && j < w.points.length - 1
+                && len(w.points[j], w.points[j + 1]) >= 0.01 && !isOpening(w.materials[j]));
+            if (besideWall) continue;
+            const host = _findHostSegment(out, wi, p, q, kindOf, tol);
+            if (!host) continue;
+            const h = out[host.wi], k = host.k, a = h.points[k], b = h.points[k + 1];
+            const hl = len(a, b), t0 = Math.min(host.t0, host.t1), t1 = Math.max(host.t0, host.t1);
+            const at = (t) => ({ ...a, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+            const pts = [], mats = [], bands = [], colors = [];
+            const hm = h.materials[k], hb = h.bands[k], hc = h.colors[k];
+            if (t0 * hl > 0.01) { pts.push(at(t0)); mats.push(hm); bands.push(hb); colors.push(hc); }
+            mats.push(w.materials[i]); bands.push(w.bands[i]); colors.push(hc);
+            if ((1 - t1) * hl > 0.01) { pts.push(at(t1)); mats.push(hm); bands.push(hb); colors.push(hc); }
+            h.points.splice(k + 1, 0, ...pts);
+            h.materials.splice(k, 1, ...mats);
+            h.bands.splice(k, 1, ...bands);
+            h.colors.splice(k, 1, ...colors);
+            w.materials[i] = null; // absorbed: cut out below
+            changed = true;
+        }
+    }
+    if (!changed) return walls;
+    // Each line loses its absorbed segments; what is left splits into runs, and a run with no length is dropped.
+    const result = [];
+    for (const w of out) {
+        let run = null;
+        const flush = () => {
+            if (run && run.materials.length && run.points.some((pt, j) => j > 0 && len(run.points[j - 1], pt) >= 0.01)) result.push(run);
+            run = null;
+        };
+        for (let i = 0; i < w.points.length - 1; i++) {
+            if (w.materials[i] === null) { flush(); continue; }
+            if (!run) run = { ...w, points: [w.points[i]], materials: [], bands: [], colors: [] };
+            run.points.push(w.points[i + 1]);
+            run.materials.push(w.materials[i]); run.bands.push(w.bands[i]); run.colors.push(w.colors[i]);
+        }
+        flush();
+    }
+    return result;
+}
+
+// The plain wall segment (not guardrail, not opening) of another line that p..q lies on, within tol meters of its
+// line and inside its length: { wi, k, t0, t1 } with t along that segment, or null.
+function _findHostSegment(walls, skipWi, p, q, kindOf, tol) {
+    for (let wi = 0; wi < walls.length; wi++) {
+        if (wi === skipWi) continue;
+        const h = walls[wi];
+        for (let k = 0; k < h.points.length - 1; k++) {
+            if (kindOf(h.materials[k]) !== 'wall') continue;
+            const a = h.points[k], b = h.points[k + 1];
+            const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+            if (L < 0.01) continue;
+            const proj = (pt) => {
+                const t = ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / (L * L);
+                const d = Math.abs((pt.x - a.x) * dy - (pt.y - a.y) * dx) / L;
+                return { t, d };
+            };
+            const pp = proj(p), pq = proj(q), slack = tol / L;
+            if (pp.d > tol || pq.d > tol) continue;
+            if (Math.min(pp.t, pq.t) < -slack || Math.max(pp.t, pq.t) > 1 + slack) continue;
+            const clamp = (t) => Math.min(1, Math.max(0, t));
+            return { wi, k, t0: clamp(pp.t), t1: clamp(pq.t) };
+        }
+    }
+    return null;
+}

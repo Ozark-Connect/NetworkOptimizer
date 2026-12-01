@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs } from './lan-flow-openings.js?v=1';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings } from './lan-flow-openings.js?v=2';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -224,7 +224,9 @@ export function buildBuildings(snap, opts = {}) {
 
             _buildFloorPlane(sFloor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain,
                 (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
-            _buildWalls(floor, sFloor, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
+            // A door or window drawn over a wall is built as an opening in it.
+            const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
+            _buildWalls(built, sFloor, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
         });
 
         const topIdx = building.floors.findIndex(f => f.floorNumber === maxFloorNum);
