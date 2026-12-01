@@ -42,7 +42,7 @@ public interface IFloorPlanAdminService
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
     Task<FloorPlan?> UpdateFloorAsync(int floorId, double? swLat = null, double? swLng = null,
         double? neLat = null, double? neLng = null, double? opacity = null, string? wallsJson = null,
-        string? label = null, string? floorMaterial = null, string? stairsJson = null);
+        string? label = null, string? floorMaterial = null, string? stairsJson = null, string? cabinetsJson = null);
 
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
@@ -253,7 +253,7 @@ public class FloorPlanService : IFloorPlanAdminService
 
     public async Task<FloorPlan?> UpdateFloorAsync(int floorId, double? swLat = null, double? swLng = null,
         double? neLat = null, double? neLng = null, double? opacity = null, string? wallsJson = null,
-        string? label = null, string? floorMaterial = null, string? stairsJson = null)
+        string? label = null, string? floorMaterial = null, string? stairsJson = null, string? cabinetsJson = null)
     {
         using var db = CreateSiteDb();
         var floor = await db.FloorPlans.FindAsync(floorId);
@@ -266,6 +266,7 @@ public class FloorPlanService : IFloorPlanAdminService
         if (opacity.HasValue) floor.Opacity = opacity.Value;
         if (wallsJson != null) floor.WallsJson = wallsJson;
         if (stairsJson != null) floor.StairsJson = stairsJson;
+        if (cabinetsJson != null) floor.CabinetsJson = cabinetsJson;
         if (label != null) floor.Label = label;
         if (floorMaterial != null) floor.FloorMaterial = floorMaterial;
         floor.UpdatedAt = DateTime.UtcNow;

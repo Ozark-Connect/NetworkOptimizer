@@ -1533,10 +1533,11 @@ public class LanFlowMapService
 
                 foreach (var floor in building.Floors)
                 {
-                    // A floor with stairs and no walls still draws (its stairs, and the opening they cut above).
+                    // A floor with stairs or cabinets and no walls still draws them.
                     var walls = Parse<PropagationWall>(floor.WallsJson, jsonOptions);
                     var stairs = Parse<PropagationStair>(floor.StairsJson, jsonOptions);
-                    if (walls.Count == 0 && stairs.Count == 0) continue;
+                    var cabinets = Parse<PropagationCabinet>(floor.CabinetsJson, jsonOptions);
+                    if (walls.Count == 0 && stairs.Count == 0 && cabinets.Count == 0) continue;
 
                     var (swX, swY) = ProjectLatLng(floor.SwLatitude, floor.SwLongitude, centerLat, centerLng, lngScale);
                     var (neX, neY) = ProjectLatLng(floor.NeLatitude, floor.NeLongitude, centerLat, centerLng, lngScale);
@@ -1562,6 +1563,11 @@ public class LanFlowMapService
                     {
                         if (stair.Points.Count < 2) continue;
                         lanFloor.Stairs.Add(ToLanStair(stair, (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
+                    }
+                    foreach (var cab in cabinets)
+                    {
+                        var lanCab = ToLanCabinet(cab, (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale));
+                        if (lanCab != null) lanFloor.Cabinets.Add(lanCab);
                     }
 
                     lanBuilding.Floors.Add(lanFloor);
@@ -1600,6 +1606,31 @@ public class LanFlowMapService
             Turn = string.Equals(stair.Turn, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right",
         };
         foreach (var pt in stair.Points)
+        {
+            var (x, y) = project(pt.Lat, pt.Lng);
+            lan.Points.Add(new LanWallPoint { X = x, Y = y });
+        }
+        return lan;
+    }
+
+    /// <summary>
+    /// One stored cabinet as the 3D map draws it, or null when it is not a rectangle (four corners). Unknown kinds
+    /// read as base; unknown styles, countertops, colors, and fronts as Auto.
+    /// </summary>
+    internal static LanCabinet? ToLanCabinet(PropagationCabinet cab, Func<double, double, (double X, double Y)> project)
+    {
+        if (cab.Points.Count != 4) return null;
+        string? Pick(string? v, IReadOnlySet<string> set) { var s = v?.Trim().ToLowerInvariant(); return s != null && set.Contains(s) ? s : null; }
+        var color = cab.Color?.Trim().ToLowerInvariant();
+        var lan = new LanCabinet
+        {
+            Kind = Pick(cab.Kind, CabinetKinds.All) ?? "base",
+            Style = Pick(cab.Style, CabinetKinds.Styles),
+            Counter = Pick(cab.Counter, CabinetKinds.Countertops),
+            Color = color != null && HexColor.IsMatch(color) ? color : null,
+            Front = cab.Front is >= 0 and <= 3 ? cab.Front : null,
+        };
+        foreach (var pt in cab.Points)
         {
             var (x, y) = project(pt.Lat, pt.Lng);
             lan.Points.Add(new LanWallPoint { X = x, Y = y });

@@ -70,6 +70,7 @@ public static class FloorPlanEndpoints
                     f.FloorMaterial,
                     f.HeightM,
                     f.StairsJson,
+                    f.CabinetsJson,
                     HasImage = !string.IsNullOrEmpty(f.ImagePath),
                     f.CreatedAt,
                     f.UpdatedAt
@@ -120,6 +121,7 @@ public static class FloorPlanEndpoints
                 f.FloorMaterial,
                 f.HeightM,
                 f.StairsJson,
+                f.CabinetsJson,
                 HasImage = !string.IsNullOrEmpty(f.ImagePath),
                 f.CreatedAt,
                 f.UpdatedAt
@@ -143,7 +145,7 @@ public static class FloorPlanEndpoints
             var floor = await floorAdmin.UpdateFloorAsync(id,
                 request.SwLatitude, request.SwLongitude, request.NeLatitude, request.NeLongitude,
                 request.Opacity, request.WallsJson, request.Label, floorMaterial: request.FloorMaterial,
-                stairsJson: request.StairsJson);
+                stairsJson: request.StairsJson, cabinetsJson: request.CabinetsJson);
             await heatmapCache.InvalidateAndReloadAsync(svc, apMapSvc, plannedApSvc);
             return floor != null ? Results.Ok(new { success = true }) : Results.NotFound();
         });

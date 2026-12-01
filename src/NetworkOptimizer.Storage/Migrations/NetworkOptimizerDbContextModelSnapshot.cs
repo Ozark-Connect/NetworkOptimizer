@@ -2352,6 +2352,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<int>("BuildingId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("CabinetsJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 

@@ -128,6 +128,41 @@ public class PropagationWall
     public List<string?>? Styles { get; set; }
 }
 
+/// <summary>
+/// A cabinet run drawn on a floor (FloorPlan.CabinetsJson): a rectangle, its kind, style, color, countertop, and the
+/// edge that faces the room.
+/// </summary>
+public class PropagationCabinet
+{
+    /// <summary>The rectangle's four corners in drawn order.</summary>
+    public List<LatLng> Points { get; set; } = new();
+    /// <summary><see cref="CabinetKinds"/>: base, upper, or tall.</summary>
+    public string Kind { get; set; } = "base";
+    /// <summary><see cref="CabinetKinds.Styles"/>.</summary>
+    public string? Style { get; set; }
+    /// <summary>The cabinets' paint, #rrggbb; null = the default.</summary>
+    public string? Color { get; set; }
+    /// <summary><see cref="CabinetKinds.Countertops"/> (base only); null = stone.</summary>
+    public string? Counter { get; set; }
+    /// <summary>The edge (Points[i] to Points[i+1]) facing the room; null = Auto.</summary>
+    public int? Front { get; set; }
+}
+
+/// <summary>Cabinet kinds, styles, countertops, and heights. KEEP IN SYNC: lan-flow-openings.js CABINET_*, floorPlanEditor.js.</summary>
+public static class CabinetKinds
+{
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { "base", "upper", "tall" };
+    public static readonly IReadOnlySet<string> Styles = new HashSet<string>(StringComparer.Ordinal) { "shaker", "flat", "raised", "glass" };
+    public static readonly IReadOnlySet<string> Countertops = new HashSet<string>(StringComparer.Ordinal) { "stone", "wood", "laminate" };
+
+    /// <summary>A kind's carcass band in meters above the floor, capped 0.05 m under the ceiling.</summary>
+    public static (double Bottom, double Top) Band(string? kind, double ceilingM)
+    {
+        var (b, t) = kind switch { "upper" => (1.37, 2.13), "tall" => (0.0, 2.13), _ => (0.0, 0.87) };
+        return (b, Math.Min(t, ceilingM - 0.05));
+    }
+}
+
 /// <summary>Wood door styles for the 3D map. KEEP IN SYNC: lan-flow-openings.js DOOR_STYLES, floorPlanEditor.js _doorStyles.</summary>
 public static class DoorStyles
 {

@@ -2659,7 +2659,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=8');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=9');
         return this._openingsMod;
     },
 
@@ -2794,6 +2794,155 @@ window.fpEditor = {
     _saveStairs: function () {
         this.updateStairs(JSON.stringify(this._stairs || []), JSON.stringify(this._ghostStairs || []), this._stairsEditable);
         if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('SaveStairsFromJs', JSON.stringify(this._stairs || []));
+    },
+
+    // ── Cabinets ──────────────────────
+
+    // KEEP IN SYNC: lan-flow-openings.js CABINET_KINDS / CABINET_STYLES / COUNTERTOPS, CabinetKinds (C#).
+    _cabinetKinds: [['base', 'Base'], ['upper', 'Upper'], ['tall', 'Tall']],
+    _cabinetStyles: [['shaker', 'Shaker'], ['flat', 'Flat'], ['raised', 'Raised Panel'], ['glass', 'Glass']],
+    _countertops: [['stone', 'Stone'], ['wood', 'Wood'], ['laminate', 'Laminate']],
+    _cabinetFill: '#b08a5a',
+    // Snap depths: an upper cabinet's and a base cabinet's (12 in and 24 in boxes with their doors).
+    _cabinetDepths: [0.33, 0.61],
+
+    // A cabinet's four corners from a run (a to b) and a third point that sets its depth, perpendicular to the run.
+    _cabinetRect: function (a, b, c) {
+        var fr = this._stairFrame(a), A = fr.to(a), B = fr.to(b), C = fr.to(c);
+        var dx = B.x - A.x, dz = B.z - A.z, len = Math.hypot(dx, dz);
+        if (len < 0.1) return null;
+        var nx = -dz / len, nz = dx / len, d = (C.x - A.x) * nx + (C.z - A.z) * nz, s = d < 0 ? -1 : 1, depth = Math.abs(d);
+        this._cabinetDepths.forEach(function (snap) { if (Math.abs(depth - snap) <= 0.06) depth = snap; });
+        depth = Math.max(0.2, Math.min(1.5, depth));
+        var off = { x: nx * depth * s, z: nz * depth * s };
+        var pts = [A, B, { x: B.x + off.x, z: B.z + off.z }, { x: A.x + off.x, z: A.z + off.z }].map(function (q) {
+            var l = fr.from(q);
+            return { lat: l.lat, lng: l.lng };
+        });
+        return { points: pts, depth: depth };
+    },
+
+    // This floor's cabinets: a filled rectangle each, the front edge drawn heavier. Editable when the floor is.
+    updateCabinets: async function (cabinetsJson, editable) {
+        var m = this._map;
+        if (!m) return;
+        var self = this;
+        try { this._cabinets = JSON.parse(cabinetsJson || '[]'); } catch (e) { this._cabinets = []; }
+        this._cabinetsEditable = editable === true;
+        var token = (this._cabinetsToken = (this._cabinetsToken || 0) + 1);
+        if (!this._cabinetLayer) this._cabinetLayer = L.layerGroup().addTo(m);
+        if (this._cabinets.length === 0) { this._cabinetLayer.clearLayers(); return; }
+        var mod;
+        try { mod = await this._stairsModule(); } catch (e) { return; }
+        if (token !== this._cabinetsToken) return;
+        this._cabinetLayer.clearLayers();
+        this._cabinets.forEach(function (cab, i) { self._drawCabinet(mod, cab, i); });
+    },
+
+    // The front edge: the stored one, else Auto (lan-flow-openings.js cabinetFront, against this floor's walls).
+    _cabinetFrontOf: function (mod, cab) {
+        if (cab.front >= 0 && cab.front <= 3) return cab.front;
+        var fr = this._stairFrame(cab.points[0]);
+        var xy = function (p) { var v = fr.to(p); return { x: v.x, y: v.z }; };
+        var segs = [];
+        (this._allWalls || []).forEach(function (w) {
+            for (var i = 0; i < w.points.length - 1; i++) segs.push({ a: xy(w.points[i]), b: xy(w.points[i + 1]) });
+        });
+        return mod.cabinetFront(cab.points.map(xy), segs);
+    },
+
+    _drawCabinet: function (mod, cab, idx) {
+        var self = this;
+        if (!cab.points || cab.points.length !== 4) return;
+        var ll = cab.points.map(function (p) { return [p.lat, p.lng]; });
+        var upper = cab.kind === 'upper';
+        var poly = L.polygon(ll, { color: this._cabinetFill, weight: 1.5, opacity: 0.9, fillColor: this._cabinetFill,
+            fillOpacity: upper ? 0.18 : 0.35, dashArray: upper ? '4 3' : null, interactive: this._cabinetsEditable }).addTo(this._cabinetLayer);
+        var f = this._cabinetFrontOf(mod, cab);
+        L.polyline([ll[f], ll[(f + 1) % 4]], { color: '#ededef', weight: 3, opacity: 0.9, interactive: false }).addTo(this._cabinetLayer);
+        if (this._cabinetsEditable) {
+            poly.on('click', function (e) {
+                if (self._isDrawing) return;
+                L.DomEvent.stopPropagation(e);
+                self._openCabinetPopup(idx, e.latlng);
+            });
+        }
+    },
+
+    _openCabinetPopup: function (idx, latlng) {
+        var cab = this._cabinets && this._cabinets[idx];
+        if (!cab) return;
+        this._cabinetPopupAt = latlng;
+        var st = this._popupInputStyle, self = this;
+        var row = function (label, field, opts, value) {
+            return '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px">' + label + ' ' +
+                '<select style="' + st + '" onchange="fpEditor.changeCabinet(' + idx + ',\'' + field + '\',this.value)">' +
+                opts.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === value ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+                '</select></div>';
+        };
+        var kind = cab.kind || 'base';
+        var styles = this._cabinetStyles.filter(function (s) { return s[0] !== 'glass' || kind === 'upper'; });
+        var style = styles.some(function (s) { return s[0] === cab.style; }) ? cab.style : 'shaker';
+        var btnStyle = 'padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin:2px';
+        var html = '<div style="text-align:center;min-width:200px;padding-top:14px;font-size:12px;color:#cbd5e1">' +
+            row('Kind', 'kind', this._cabinetKinds, kind) +
+            row('Style', 'style', styles, style) +
+            (kind === 'base' ? row('Countertop', 'counter', this._countertops, cab.counter || 'stone') : '') +
+            this._colorRowsHtml([{ key: 'c', label: 'Color', hex: cab.color || null }], this._paintPresets, function (key, hex) {
+                return 'fpEditor.changeCabinet(' + idx + ',\'color\',' + hex + ')';
+            }, false) +
+            '<button onclick="fpEditor.changeCabinet(' + idx + ',\'front\')" style="' + btnStyle + '">Turn Front</button>' +
+            this._popupButtons('<button onclick="fpEditor.deleteCabinet(' + idx + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
+        L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html).openOn(this._map);
+    },
+
+    changeCabinet: async function (idx, field, value) {
+        var cab = this._cabinets && this._cabinets[idx];
+        if (!cab) return;
+        var known = function (list, v) { return list.some(function (o) { return o[0] === v; }); };
+        if (field === 'kind' && known(this._cabinetKinds, value)) {
+            cab.kind = value;
+            if (value !== 'upper' && cab.style === 'glass') cab.style = null;
+            if (value !== 'base') cab.counter = null;
+        }
+        else if (field === 'style' && known(this._cabinetStyles, value)) cab.style = value === 'shaker' ? null : value;
+        else if (field === 'counter' && known(this._countertops, value)) cab.counter = value === 'stone' ? null : value;
+        else if (field === 'color') cab.color = value && /^#[0-9a-f]{6}$/i.test(value) ? String(value).toLowerCase() : null;
+        else if (field === 'front') {
+            var mod;
+            try { mod = await this._stairsModule(); } catch (e) { return; }
+            cab.front = (this._cabinetFrontOf(mod, cab) + 1) % 4;
+        }
+        else return;
+        this._saveCabinets();
+        if (this._cabinetPopupAt) this._openCabinetPopup(idx, this._cabinetPopupAt);
+    },
+
+    deleteCabinet: function (idx) {
+        if (!this._cabinets || idx < 0 || idx >= this._cabinets.length) return;
+        this._cabinets.splice(idx, 1);
+        this._map.closePopup();
+        this._saveCabinets();
+    },
+
+    _saveCabinets: function () {
+        this.updateCabinets(JSON.stringify(this._cabinets || []), this._cabinetsEditable);
+        if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('SaveCabinetsFromJs', JSON.stringify(this._cabinets || []));
+    },
+
+    // The third click of a cabinet run: the rectangle saves (Upper when shallow, else Base) and drawing goes on.
+    _commitCabinet: function () {
+        var pts = this._currentWall && this._currentWall.points;
+        if (pts && pts.length >= 3) {
+            var r = this._cabinetRect(pts[0], pts[1], pts[2]);
+            if (r) {
+                this._cabinets = this._cabinets || [];
+                this._cabinets.push({ points: r.points, kind: r.depth < 0.45 ? 'upper' : 'base' });
+                this._saveCabinets();
+            }
+        }
+        this._clearShapeInProgress();
+        if (this._cabinetPreview) { this._map.removeLayer(this._cabinetPreview); this._cabinetPreview = null; }
     },
 
     // ── Multi-segment selection (Shift+drag marquee, Shift+click) ────
@@ -2938,6 +3087,7 @@ window.fpEditor = {
         undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
         // Ascending steps
         stairs: '<path d="M3 20h5v-5h5v-5h5V5h3"/>',
+        cabinets: '<rect x="3" y="11" width="18" height="9" rx="1"/><path d="M3 14h18M12 14v6M3 4h18v4H3z"/><path d="M10 17h-1M15 17h-1"/>',
         // AppIcon.razor's "check"
         done: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
         // AppIcon.razor's "access-point" puck (same paths and 1.6 stroke), so the toolbox AP matches
@@ -2971,7 +3121,7 @@ window.fpEditor = {
                 };
                 div.innerHTML =
                     '<div class="fp-tool-group" data-group="walls">' + btn('pan', 'pan') + btn('select', 'select') + '</div>' +
-                    '<div class="fp-tool-group" data-group="draw">' + btn('draw', 'draw') + btn('stairs', 'stairs') + btn('undo', 'undo') + '</div>' +
+                    '<div class="fp-tool-group" data-group="draw">' + btn('draw', 'draw') + btn('stairs', 'stairs') + btn('cabinets', 'cabinets') + btn('undo', 'undo') + '</div>' +
                     '<div class="fp-tool-group" data-group="aps">' + btn('aps', 'aps') + btn('plan-aps', 'plan') + '</div>' +
                     '<div class="fp-tool-group" data-group="done">' + btn('done', 'done') + '</div>';
                 L.DomEvent.disableClickPropagation(div);
@@ -3011,7 +3161,7 @@ window.fpEditor = {
         var cw = this._currentWall;
         if (!cw || cw.points.length === 0) {
             // Undo Wall never touches stairs, and Undo Point with no stair in progress does nothing.
-            if (this._drawKind !== 'stairs') this.deleteLastWall();
+            if (this._drawKind === 'walls') this.deleteLastWall();
             return;
         }
         cw.points.pop();
@@ -3067,13 +3217,14 @@ window.fpEditor = {
         if (!m) return;
         var st = this._toolboxState;
         var self = this;
-        var stairsMode = st.mode === 'stairs';
-        var drawing = st.mode === 'walls' || stairsMode;
+        var stairsMode = st.mode === 'stairs', cabinetsMode = st.mode === 'cabinets';
+        var drawing = st.mode === 'walls' || stairsMode || cabinetsMode;
         var labels = {
             pan: drawing ? 'Pan: drag to move the map while drawing' : 'Pan',
             select: 'Select walls: drag a box (Shift adds), then click or right-click one to change material',
             draw: st.mode === 'walls' ? 'Done Drawing' : 'Draw Layout',
             stairs: stairsMode ? 'Done Drawing Stairs' : 'Draw Stairs',
+            cabinets: cabinetsMode ? 'Done Drawing Cabinets' : 'Draw Cabinets',
             undo: drawing ? 'Undo Point' : 'Undo Wall',
             aps: st.mode === 'aps' ? 'Done' : st.apLabel,
             'plan-aps': st.mode === 'plan-aps' ? 'Done' : st.planLabel,
@@ -3083,11 +3234,11 @@ window.fpEditor = {
         var active = {
             pan: drawing ? !!this._drawPan : (this._wallTool === 'pan' && st.mode !== 'aps' && st.mode !== 'plan-aps'),
             select: this._wallTool === 'select' && this._selectUsable,
-            draw: st.mode === 'walls', stairs: stairsMode, undo: false, aps: st.mode === 'aps', 'plan-aps': st.mode === 'plan-aps'
+            draw: st.mode === 'walls', stairs: stairsMode, cabinets: cabinetsMode, undo: false, aps: st.mode === 'aps', 'plan-aps': st.mode === 'plan-aps'
         };
         var disabled = {
             pan: false, select: !this._selectUsable,
-            draw: !st.floor, stairs: !st.floor, undo: !st.floor, aps: false, 'plan-aps': false
+            draw: !st.floor, stairs: !st.floor, cabinets: !st.floor, undo: !st.floor, aps: false, 'plan-aps': false
         };
         var el = this._wallToolbox && this._wallToolbox.getContainer();
         if (el) {
@@ -3767,13 +3918,14 @@ window.fpEditor = {
                     self._allWalls[w].points[k].lng += dLng;
                 }
             }
-            (self._stairs || []).forEach(function (s) {
+            (self._stairs || []).concat(self._cabinets || []).forEach(function (s) {
                 (s.points || []).forEach(function (p) { p.lat += dLat; p.lng += dLng; });
             });
 
             // Save this floor's walls and stairs, then tell Blazor to move the entire building
             self._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(self._allWalls));
             if ((self._stairs || []).length) self._dotNetRef.invokeMethodAsync('SaveStairsFromJs', JSON.stringify(self._stairs));
+            if ((self._cabinets || []).length) self._dotNetRef.invokeMethodAsync('SaveCabinetsFromJs', JSON.stringify(self._cabinets));
             self._dotNetRef.invokeMethodAsync('OnBuildingMoveFromJs', dLat, dLng);
         };
         self._activeMoveHandlers = { moveHandler: moveHandler, finishHandler: finishMove };
@@ -4022,13 +4174,14 @@ window.fpEditor = {
         return !!(this._currentWall && this._currentWall.points && this._currentWall.points.length > 0);
     },
 
-    // kind: 'walls' (Draw Layout) or 'stairs': both draw with the same points, snapping, preview, and Undo Point.
+    // kind: 'walls' (Draw Layout), 'stairs', or 'cabinets': all draw with the same points, snapping, preview, and Undo
+    // Point. A cabinet run is three clicks: the run along the wall, then its depth.
     enterDrawMode: function (wallsJson, kind) {
         var m = this._map;
         if (!m) return;
         var self = this;
 
-        this._drawKind = kind === 'stairs' ? 'stairs' : 'walls';
+        this._drawKind = kind === 'stairs' || kind === 'cabinets' ? kind : 'walls';
         this._isDrawing = true;
         if (!this._beforeUnload) {
             this._beforeUnload = function (e) {
@@ -4279,6 +4432,18 @@ window.fpEditor = {
             }
             var prev = self._currentWall.points[self._currentWall.points.length - 1];
 
+            if (self._drawKind === 'cabinets' && self._currentWall.points.length === 2) {
+                var r = self._cabinetRect(self._currentWall.points[0], self._currentWall.points[1], { lat: e.latlng.lat, lng: e.latlng.lng });
+                if (self._previewLine) { m.removeLayer(self._previewLine); self._previewLine = null; }
+                if (!r) return;
+                var ll = r.points.map(function (p) { return [p.lat, p.lng]; });
+                if (!self._cabinetPreview) {
+                    self._cabinetPreview = L.polygon(ll, { color: self._cabinetFill, weight: 2, dashArray: '6,4', fillColor: self._cabinetFill,
+                        fillOpacity: 0.25, interactive: false }).addTo(m);
+                } else self._cabinetPreview.setLatLngs(ll);
+                return;
+            }
+
             // Close-shape snap: if 3+ points and cursor is within 15px of first point
             var closeSnap = false;
             if (self._currentWall.points.length >= 3) {
@@ -4396,6 +4561,7 @@ window.fpEditor = {
 
         // Commit any in-progress wall or stair (reuses same logic as Finish Shape)
         this.commitCurrentWall();
+        if (this._cabinetPreview) { m.removeLayer(this._cabinetPreview); this._cabinetPreview = null; }
         this._drawKind = 'walls';
 
         // Tear down draw mode
@@ -4459,6 +4625,7 @@ window.fpEditor = {
         if (this._snapGuideLine) { m.removeLayer(this._snapGuideLine); this._snapGuideLine = null; }
         if (this._snapAngleMarker) { m.removeLayer(this._snapAngleMarker); this._snapAngleMarker = null; }
 
+        if (this._drawKind === 'cabinets' && this._currentWall.points.length >= 3) this._commitCabinet();
     },
 
     // Commit the current wall and reset for a new one, staying in draw mode.
@@ -4470,6 +4637,11 @@ window.fpEditor = {
 
         // A stair is never a wall: no materials cleanup, no auto-split of a wall it runs along, no join, and it
         // saves through SaveStairsFromJs.
+        if (this._drawKind === 'cabinets') {
+            this._clearShapeInProgress();
+            if (this._cabinetPreview) { m.removeLayer(this._cabinetPreview); this._cabinetPreview = null; }
+            return;
+        }
         if (this._drawKind === 'stairs') {
             var sw = this._currentWall;
             if (sw && sw.points.length >= 2) {

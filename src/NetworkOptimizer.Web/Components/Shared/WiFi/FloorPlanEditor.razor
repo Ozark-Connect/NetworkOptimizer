@@ -38,7 +38,7 @@
             @if (!IsReadOnly)
             {
                 <select class="fp-select" value="@_selectedBuildingId" @onchange="OnBuildingChanged"
-                        disabled="@(_mode is "walls" or "stairs")">
+                        disabled="@(_mode is "walls" or "stairs" or "cabinets")">
                     <option value="0">Select Building...</option>
                     @foreach (var b in _buildings)
                     {
@@ -67,14 +67,14 @@
                         <button class="fp-floor-btn @(f.Id == _selectedFloorId ? "active" : "")"
                                 @onclick="() => SelectFloor(f.Id)"
                                 data-tooltip="@f.Label" data-tooltip-hover-only
-                                disabled="@(_mode is "walls" or "stairs")">
+                                disabled="@(_mode is "walls" or "stairs" or "cabinets")">
                             @GetFloorLabel(f.FloorNumber)
                         </button>
                     }
                     @if (!IsReadOnly)
                     {
                         <button class="fp-floor-btn fp-floor-add" @onclick="ShowAddFloorDialog" data-tooltip="Add floor" data-tooltip-hover-only
-                                disabled="@(_mode is "walls" or "stairs")">+ Floor</button>
+                                disabled="@(_mode is "walls" or "stairs" or "cabinets")">+ Floor</button>
                     }
                 </div>
             }
@@ -274,7 +274,7 @@
             <div class="fp-edit-hint fp-wall-hint"><!--!--><span>Click Draw Layout to draw walls, windows, doors, etc.</span></div>
         }
 
-        @if (_mode == "walls" || _mode == "stairs")
+        @if (_mode is "walls" or "stairs" or "cabinets")
         {
             <div class="fp-edit-hint fp-wall-hint">
                 <span>Click to place points · Shift = free-form</span>
@@ -2109,7 +2109,8 @@
                     HasOverlayImages = f.Images.Count > 0,
                     FloorMaterial = f.FloorMaterial,
                     HeightM = f.HeightM,
-                    StairsJson = f.StairsJson
+                    StairsJson = f.StairsJson,
+                    CabinetsJson = f.CabinetsJson
                 }).ToList()
             }).ToList();
         }
@@ -2210,6 +2211,7 @@
                             .Where(m => !m.Key.StartsWith("floor_"))
                             .ToDictionary(m => m.Key, m => m.Value)));
                 await JS.InvokeVoidAsync("fpEditor.updateStairs", "[]", "[]", false);
+                await JS.InvokeVoidAsync("fpEditor.updateCabinets", "[]", false);
             }
             // Restore the map view from before the building was selected
             await JS.InvokeVoidAsync("fpEditor.restoreMapView");
@@ -3011,16 +3013,19 @@
                 swLat: floor.SwLatitude + dLat, swLng: floor.SwLongitude + dLng,
                 neLat: floor.NeLatitude + dLat, neLng: floor.NeLongitude + dLng);
 
-            // Shift walls and stairs on other floors (the current floor's were shifted and saved by JS).
+            // Shift walls, stairs, and cabinets on other floors (the current floor's were shifted and saved by JS).
             if (floor.Id == _selectedFloorId) continue;
             // Shifted in the JSON itself: a typed round trip dropped every field it did not model (spans, colors).
             var shiftedWalls = FloorPlanShift.ShiftPoints(floor.WallsJson, dLat, dLng);
             var shiftedStairs = FloorPlanShift.ShiftPoints(floor.StairsJson, dLat, dLng);
+            var shiftedCabinets = FloorPlanShift.ShiftPoints(floor.CabinetsJson, dLat, dLng);
             var wallsChanged = shiftedWalls != floor.WallsJson && !string.IsNullOrEmpty(shiftedWalls);
             var stairsChanged = shiftedStairs != floor.StairsJson && !string.IsNullOrEmpty(shiftedStairs);
-            if (wallsChanged || stairsChanged)
+            var cabinetsChanged = shiftedCabinets != floor.CabinetsJson && !string.IsNullOrEmpty(shiftedCabinets);
+            if (wallsChanged || stairsChanged || cabinetsChanged)
                 await FloorPlanAdmin.UpdateFloorAsync(floor.Id,
-                    wallsJson: wallsChanged ? shiftedWalls : null, stairsJson: stairsChanged ? shiftedStairs : null);
+                    wallsJson: wallsChanged ? shiftedWalls : null, stairsJson: stairsChanged ? shiftedStairs : null,
+                    cabinetsJson: cabinetsChanged ? shiftedCabinets : null);
         }
 
         // Shift APs that belong to this building (inside pre-move bounds and not
@@ -3258,7 +3263,10 @@
             case "stairs" when _selectedFloor != null:
                 await ToggleStairsDrawMode();
                 break;
-            case "undo" when _selectedFloor != null && _mode is not ("walls" or "stairs"):
+            case "cabinets" when _selectedFloor != null:
+                await ToggleCabinetsDrawMode();
+                break;
+            case "undo" when _selectedFloor != null && _mode is not ("walls" or "stairs" or "cabinets"):
                 await DeleteLastWall();
                 break;
             // The toolbox's Done: leaves the mode in progress, else the building's editing, like the
@@ -3268,6 +3276,9 @@
                 break;
             case "done" when _mode == "stairs":
                 await ToggleStairsDrawMode();
+                break;
+            case "done" when _mode == "cabinets":
+                await ToggleCabinetsDrawMode();
                 break;
             case "done" when _mode == "aps":
                 await ToggleApEditMode();
@@ -3282,6 +3293,7 @@
             case "plan-aps":
                 if (_mode == "walls") await ToggleWallDrawMode();
                 if (_mode == "stairs") await ToggleStairsDrawMode();
+                if (_mode == "cabinets") await ToggleCabinetsDrawMode();
                 if (action == "aps") await ToggleApEditMode(); else await TogglePlanApMode();
                 break;
         }
@@ -3411,6 +3423,7 @@
         });
         await JS.InvokeVoidAsync("fpEditor.updateWalls", wallsJson, colorsJson, labelsJson, !IsReadOnly, heightCfg);
         await UpdateStairs();
+        await UpdateCabinets();
     }
 
     private async Task UpdateBackgroundWalls()
@@ -3490,6 +3503,7 @@
     private async Task ToggleStairsDrawMode()
     {
         if (_mode == "walls") await ToggleWallDrawMode();
+        if (_mode == "cabinets") await ToggleCabinetsDrawMode();
         _mode = _mode == "stairs" ? "view" : "stairs";
         _isDrawingShape = false;
         if (_mode == "stairs")
@@ -3512,9 +3526,37 @@
         await UpdateApMarkers();
     }
 
+    // Draw Cabinets: the wall drawing path with a cabinet kind (three clicks: the run, then its depth).
+    private async Task ToggleCabinetsDrawMode()
+    {
+        if (_mode == "walls") await ToggleWallDrawMode();
+        if (_mode == "stairs") await ToggleStairsDrawMode();
+        _mode = _mode == "cabinets" ? "view" : "cabinets";
+        _isDrawingShape = false;
+        if (_mode == "cabinets")
+        {
+            await SetMapClickToPlaceMode(false);
+            _heatmapWasOn = _showHeatmap;
+            if (_showHeatmap)
+            {
+                _showHeatmap = false;
+                await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
+            }
+            await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
+            await JS.InvokeVoidAsync("fpEditor.enterDrawMode", _selectedFloor?.WallsJson ?? "[]", "cabinets");
+        }
+        else
+        {
+            await ExitDrawMode();
+            if (_showHeatmap) await ComputeHeatmap();
+        }
+        await UpdateApMarkers();
+    }
+
     private async Task ToggleWallDrawMode()
     {
         if (_mode == "stairs") await ToggleStairsDrawMode();
+        if (_mode == "cabinets") await ToggleCabinetsDrawMode();
         _mode = _mode == "walls" ? "view" : "walls";
         _isDrawingShape = false;
         if (_mode == "walls")
@@ -3545,8 +3587,8 @@
     [JSInvokable]
     public async Task OnMapClickForWall(double lat, double lng)
     {
-        if (_mode is not ("walls" or "stairs")) return;
-        var color = _mode == "stairs" ? "#a0a0a8" : MaterialAttenuation.MaterialColors.GetValueOrDefault(_wallMaterial, "#94a3b8");
+        if (_mode is not ("walls" or "stairs" or "cabinets")) return;
+        var color = _mode == "stairs" ? "#a0a0a8" : _mode == "cabinets" ? "#b08a5a" : MaterialAttenuation.MaterialColors.GetValueOrDefault(_wallMaterial, "#94a3b8");
         if (!_isDrawingShape) { _isDrawingShape = true; StateHasChanged(); }
         await JS.InvokeVoidAsync("fpEditor.addWallPoint", lat, lng, _wallMaterial, color);
     }
@@ -3584,13 +3626,13 @@
     [JSInvokable]
     public async Task OnMapDblClickFinishWall()
     {
-        if (_mode is not ("walls" or "stairs") || _selectedFloor == null) return;
+        if (_mode is not ("walls" or "stairs" or "cabinets") || _selectedFloor == null) return;
         await JS.InvokeVoidAsync("fpEditor.commitCurrentWall");
     }
 
     private async Task FinishCurrentWall()
     {
-        if (_mode is not ("walls" or "stairs") || _selectedFloor == null) return;
+        if (_mode is not ("walls" or "stairs" or "cabinets") || _selectedFloor == null) return;
         await JS.InvokeVoidAsync("fpEditor.commitCurrentWall");
     }
 
@@ -3604,7 +3646,26 @@
         await FloorPlanAdmin.UpdateFloorAsync(_selectedFloor.Id, stairsJson: stairsJson);
         HeatmapCache.Invalidate();
         await UpdateStairs();
-        if (_showHeatmap && _mode is not ("walls" or "stairs")) await ComputeHeatmap();
+        if (_showHeatmap && _mode is not ("walls" or "stairs" or "cabinets")) await ComputeHeatmap();
+    }
+
+    [JSInvokable]
+    public async Task SaveCabinetsFromJs(string cabinetsJson)
+    {
+        if (_selectedFloor == null) return;
+        _isDrawingShape = false;
+        StateHasChanged();
+        _selectedFloor.CabinetsJson = cabinetsJson;
+        await FloorPlanAdmin.UpdateFloorAsync(_selectedFloor.Id, cabinetsJson: cabinetsJson);
+        HeatmapCache.Invalidate();
+        await UpdateCabinets();
+        if (_showHeatmap && _mode is not ("walls" or "stairs" or "cabinets")) await ComputeHeatmap();
+    }
+
+    private async Task UpdateCabinets()
+    {
+        if (!_mapInitialized || _selectedFloor == null) return;
+        await JS.InvokeVoidAsync("fpEditor.updateCabinets", _selectedFloor.CabinetsJson ?? "[]", !IsReadOnly);
     }
 
     // This floor's stairs, and as ghosts the stairs that arrive here: the next floor below's going up and the next
@@ -4104,7 +4165,7 @@
 
     private async Task DeselectBuilding()
     {
-        if (_mode is "walls" or "stairs")
+        if (_mode is "walls" or "stairs" or "cabinets")
         {
             await ExitDrawMode();
             _mode = "view";
@@ -4291,7 +4352,7 @@
         _showDeleteFloor = false;
         // Exit draw/AP mode before deleting. ExitDrawMode, not the bare JS call: it turns back on the
         // heatmap that drawing paused and makes the overlays interactive again.
-        if (_mode is "walls" or "stairs")
+        if (_mode is "walls" or "stairs" or "cabinets")
         {
             await ExitDrawMode();
             _mode = "view";
@@ -4345,7 +4406,7 @@
         if (_selectedBuilding == null) return;
         _showDeleteBuilding = false;
         // Exit draw/AP mode before deleting, through ExitDrawMode so the heatmap drawing paused comes back.
-        if (_mode is "walls" or "stairs")
+        if (_mode is "walls" or "stairs" or "cabinets")
         {
             await ExitDrawMode();
             _mode = "view";
@@ -4443,6 +4504,8 @@
             await ToggleWallDrawMode();
         else if (_mode == "stairs")
             await ToggleStairsDrawMode();
+        else if (_mode == "cabinets")
+            await ToggleCabinetsDrawMode();
         else if (_mode == "aps")
             await ToggleApEditMode();
         else if (_mode == "plan-aps")
@@ -4534,7 +4597,7 @@
 
     private async Task OnEditorKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape" && (_mode is "walls" or "stairs") && _isDrawingShape)
+        if (e.Key == "Escape" && (_mode is "walls" or "stairs" or "cabinets") && _isDrawingShape)
         {
             // Same as Finish Shape - commit current wall and stay in draw mode
             await JS.InvokeVoidAsync("fpEditor.commitCurrentWall");
@@ -4658,6 +4721,7 @@
         /// <summary>The floor's real ceiling height when an import set it; null = the standard wall height.</summary>
         public double? HeightM { get; set; }
         public string? StairsJson { get; set; }
+        public string? CabinetsJson { get; set; }
     }
 
     private class FloorImageDto

@@ -124,6 +124,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Rendered look: sun shadows, ambient occlusion, soft room lighting on the floors, plank, concrete (basements and garages) or OSB (sheds) floors, and a see-through ground showing basements and buried runs
   - Dollhouse walls: walls facing the camera, and the roof seen from above, fade as you orbit, so you see into every room
   - Doors, windows, and glass walls as real 3D frames, leaves, glass, and hardware: entry double doors, carriage doors, sectional garage doors, sliders, french doors, double-hung windows
+  - Cabinets and countertops: base runs with drawers and a stone, wood, or laminate top, upper and tall cabinets, islands, in Shaker, Flat, Raised Panel, or Glass (uppers), in any color
   - Closets found from your walls get louvered bifolds; wide doors into rooms are interior double doors; wood doors in seven styles (Six-panel, Shaker, Two-panel, Flat, Louvered, Glass, Barn)
   - Partial-height walls, ceiling-hung walls, and guardrails (wood, metal, glass) at their set height; stairs with landings and switchbacks, opening the floor above
   - Wall textures with relief, wall colors per side, Unfinished walls (open studs on OSB), shed walls with exposed framing, and shingled roofs
@@ -603,6 +604,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Draw Stairs: straight, L-shaped, or switchback stairs, up or down, shown on the floors they join; the heatmap passes through their opening
     - A door or window's Width, resized about its middle; a wood door's Style, or Auto (louvered onto a closet, barn in a shed), for one door, a shape, or a selection
     - A change made from a wall's popup keeps the walls selected
+    - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths); Kind, Style, Countertop, Color, and Turn Front per run; the heatmap counts a cabinet only at its height
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace
     - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs (adopted APs by MAC, the rest as planned APs)
     - Custom materials named as railings import as guardrails; a custom material's height band becomes the wall's height (Fill Above & Below keeps it full height)

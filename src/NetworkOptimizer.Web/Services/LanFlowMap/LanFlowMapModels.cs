@@ -646,6 +646,7 @@ public class LanBuildingFloor
     public double Z { get; set; }
     public List<LanWall> Walls { get; set; } = new();
     public List<LanStair> Stairs { get; set; } = new();
+    public List<LanCabinet> Cabinets { get; set; } = new();
 }
 
 /// <summary>A stair on a floor, its points projected like wall points (PropagationStair).</summary>
@@ -673,6 +674,18 @@ public class LanWall
 
     /// <summary>Styles[i] = the wood door style of segment i (DoorStyles), null = Auto. Null when no segment has one.</summary>
     public List<string?>? Styles { get; set; }
+}
+
+/// <summary>A cabinet run for the 3D map: the rectangle in scene meters and what to build there.</summary>
+public class LanCabinet
+{
+    public List<LanWallPoint> Points { get; set; } = new();
+    public string Kind { get; set; } = "base";
+    public string? Style { get; set; }
+    public string? Color { get; set; }
+    public string? Counter { get; set; }
+    /// <summary>The front edge index; null = Auto (lan-flow-openings.js cabinetFront).</summary>
+    public int? Front { get; set; }
 }
 
 public class LanWallPoint

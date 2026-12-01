@@ -50,22 +50,24 @@ public sealed class HeatmapDataCache
         {
             foreach (var f in building.Floors)
             {
-                if (string.IsNullOrEmpty(f.WallsJson)) continue;
-                try
+                var floorWalls = new List<PropagationWall>();
+                if (!string.IsNullOrEmpty(f.WallsJson))
                 {
-                    var floorWalls = System.Text.Json.JsonSerializer.Deserialize<List<PropagationWall>>(
-                        f.WallsJson,
-                        new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                    if (floorWalls != null)
+                    try
                     {
-                        // A wall's height band is a share of its floor's height (WallHeights.Resolve).
-                        foreach (var w in floorWalls) w.FloorHeightM = f.HeightM;
-                        if (!wallsByFloor.ContainsKey(f.FloorNumber))
-                            wallsByFloor[f.FloorNumber] = new List<PropagationWall>();
-                        wallsByFloor[f.FloorNumber].AddRange(floorWalls);
+                        floorWalls.AddRange(System.Text.Json.JsonSerializer.Deserialize<List<PropagationWall>>(
+                            f.WallsJson,
+                            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new());
                     }
+                    catch { /* ignore bad JSON */ }
                 }
-                catch { /* ignore bad JSON */ }
+                floorWalls.AddRange(CabinetWalls(f.CabinetsJson, f.HeightM));
+                if (floorWalls.Count == 0) continue;
+                // A wall's height band is a share of its floor's height (WallHeights.Resolve).
+                foreach (var w in floorWalls) w.FloorHeightM = f.HeightM;
+                if (!wallsByFloor.ContainsKey(f.FloorNumber))
+                    wallsByFloor[f.FloorNumber] = new List<PropagationWall>();
+                wallsByFloor[f.FloorNumber].AddRange(floorWalls);
             }
         }
 
@@ -88,6 +90,37 @@ public sealed class HeatmapDataCache
         var data = new CachedData(snapshotVersion, allBuildings, wallsByFloor, apMarkers, plannedAps, buildingFloorInfos, radioFingerprint);
         _cached = data;
         return data;
+    }
+
+    /// <summary>
+    /// Each cabinet as a closed wood wall at its kind's height (CabinetKinds.Band), so a ray pays for it only where it
+    /// passes through the cabinet.
+    /// </summary>
+    internal static List<PropagationWall> CabinetWalls(string? cabinetsJson, double? floorHeightM)
+    {
+        var result = new List<PropagationWall>();
+        if (string.IsNullOrWhiteSpace(cabinetsJson)) return result;
+        List<PropagationCabinet>? cabinets;
+        try
+        {
+            cabinets = System.Text.Json.JsonSerializer.Deserialize<List<PropagationCabinet>>(cabinetsJson,
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (System.Text.Json.JsonException) { return result; }
+        var ceiling = floorHeightM ?? WallHeights.StandardWallHeightM;
+        foreach (var c in cabinets ?? new())
+        {
+            if (c.Points.Count != 4) continue;
+            var (bottom, top) = CabinetKinds.Band(c.Kind?.Trim().ToLowerInvariant(), ceiling);
+            var span = new WallSpanValue { Bottom = bottom > 0 ? bottom : null, Top = top };
+            result.Add(new PropagationWall
+            {
+                Points = c.Points.Append(c.Points[0]).Select(p => new LatLng { Lat = p.Lat, Lng = p.Lng }).ToList(),
+                Material = "wood",
+                Spans = Enumerable.Repeat<WallSpanValue?>(span, 4).ToList(),
+            });
+        }
+        return result;
     }
 
     /// <summary>

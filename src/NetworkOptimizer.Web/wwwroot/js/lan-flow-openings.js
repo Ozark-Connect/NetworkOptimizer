@@ -1012,3 +1012,119 @@ function _findHostSegment(walls, skipWi, p, q, kindOf, tol) {
     }
     return null;
 }
+
+// -- cabinets ------------------------------------------------------------------------------------------------------
+
+/** Cabinet kinds, styles, and countertops. KEEP IN SYNC: CabinetKinds, CabinetStyles, Countertops (C#), floorPlanEditor.js. */
+export const CABINET_KINDS = ['base', 'upper', 'tall'];
+export const CABINET_STYLES = ['shaker', 'flat', 'raised', 'glass'];
+export const COUNTERTOPS = ['stone', 'wood', 'laminate'];
+
+/** Heights in meters above the floor, by kind: [bottom, top] of the carcass. KEEP IN SYNC: CabinetHeights (C#). */
+export const CABINET_BANDS = { base: [0, 0.87], upper: [1.37, 2.13], tall: [0, 2.13] };
+const COUNTER_T = 0.03, COUNTER_OVER = 0.025, TOE_H = 0.1, TOE_IN = 0.075, FRONT_T = 0.02, FRONT_GAP = 0.004;
+const CAB_RAIL = 0.06, DRAWER_H = 0.15, PULL = { w: 0.012, len: 0.12, d: 0.025 };
+
+/** A cabinet's band in meters, capped 0.05 m under a ceiling of ceilingM. */
+export function cabinetBand(kind, ceilingM = 2.9) {
+    const [b, t] = CABINET_BANDS[kind] || CABINET_BANDS.base;
+    return [b, Math.min(t, ceilingM - 0.05)];
+}
+
+/**
+ * Which edge of a drawn cabinet faces the room: the one opposite its back, the edge nearest the floor's walls (on a
+ * tie, a long edge). An island, with no wall within 0.3 m of any edge, faces its first long edge.
+ * corners: the rectangle's four points in plan meters ({x, y}); segments: [{ a, b }] of the floor's walls.
+ */
+export function cabinetFront(corners, segments) {
+    const len = (i) => Math.hypot(corners[(i + 1) % 4].x - corners[i].x, corners[(i + 1) % 4].y - corners[i].y);
+    const longFirst = len(0) >= len(1) ? 0 : 1;
+    const gap = (i) => {
+        const p = corners[i], q = corners[(i + 1) % 4], m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+        let best = Infinity;
+        for (const s of segments) best = Math.min(best, _pointSegDist(m, s.a, s.b));
+        return best;
+    };
+    const gaps = [0, 1, 2, 3].map(gap);
+    let back = -1;
+    for (const i of [longFirst, longFirst + 2, (longFirst + 1) % 4, (longFirst + 3) % 4]) {
+        if (gaps[i] <= 0.3 && (back < 0 || gaps[i] < gaps[back] - 0.02)) back = i;
+    }
+    return back < 0 ? longFirst : (back + 2) % 4;
+}
+
+function _pointSegDist(p, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+    const t = L2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+// One front (a door or a drawer) in a style, on the face z = 0 standing proud to FRONT_T.
+function cabinetFrontPanel(out, style, x0, x1, y0, y1) {
+    const z0 = 0, z1 = FRONT_T, w = x1 - x0, h = y1 - y0, r = Math.min(CAB_RAIL, w * 0.22, h * 0.22);
+    if (style === 'flat' || w < 0.12 || h < 0.12) { out.push(box(x0, x1, y0, y1, z0, z1, 'front')); return; }
+    if (style === 'glass') {
+        out.push(box(x0, x0 + r, y0, y1, z0, z1, 'front'));
+        out.push(box(x1 - r, x1, y0, y1, z0, z1, 'front'));
+        out.push(box(x0 + r, x1 - r, y1 - r, y1, z0, z1, 'front', { uvRot: true }));
+        out.push(box(x0 + r, x1 - r, y0, y0 + r, z0, z1, 'front', { uvRot: true }));
+        out.push(box(x0 + r, x1 - r, y0 + r, y1 - r, z0 + 0.008, z0 + 0.012, 'glass'));
+        return;
+    }
+    // Shaker: a recessed center panel in a square frame. Raised: the center stands proud instead.
+    out.push(box(x0, x1, y0, y1, z0, z1 - 0.008, 'front'));
+    out.push(box(x0, x0 + r, y0, y1, z1 - 0.008, z1, 'front'));
+    out.push(box(x1 - r, x1, y0, y1, z1 - 0.008, z1, 'front'));
+    out.push(box(x0 + r, x1 - r, y1 - r, y1, z1 - 0.008, z1, 'front', { uvRot: true }));
+    out.push(box(x0 + r, x1 - r, y0, y0 + r, z1 - 0.008, z1, 'front', { uvRot: true }));
+    if (style === 'raised') out.push(box(x0 + r + 0.02, x1 - r - 0.02, y0 + r + 0.02, y1 - r - 0.02, z1 - 0.008, z1 + 0.006, 'front'));
+}
+
+function pull(out, x, y, vertical) {
+    const hl = PULL.len / 2, hw = PULL.w / 2;
+    out.push(vertical
+        ? box(x - hw, x + hw, y - hl, y + hl, FRONT_T, FRONT_T + PULL.d, 'metal')
+        : box(x - hl, x + hl, y - hw, y + hw, FRONT_T, FRONT_T + PULL.d, 'metal'));
+}
+
+/**
+ * A cabinet run as boxes in its front edge's frame: x along the front (0 to lengthM), y up, the body behind the front
+ * at z from -depthM to 0, fronts proud of it. spec: { kind, style, counter }. Parts: carcass, front, counter, dark,
+ * metal, glass. Fronts come in units of about 0.5 m.
+ */
+export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.9) {
+    const out = [], L = lengthM, D = depthM;
+    const kind = CABINET_KINDS.includes(spec.kind) ? spec.kind : 'base';
+    let style = CABINET_STYLES.includes(spec.style) ? spec.style : 'shaker';
+    if (style === 'glass' && kind !== 'upper') style = 'shaker';
+    const [y0, y1] = cabinetBand(kind, ceilingM);
+    const toe = kind !== 'upper';
+    const body0 = toe ? y0 + TOE_H : y0;
+    // The carcass, set back from the front at the toe kick.
+    out.push(box(0, L, body0, y1, -D, 0, 'carcass'));
+    if (toe) out.push(box(0, L, y0, body0, -D, -TOE_IN, 'dark'));
+    const n = Math.max(1, Math.round(L / 0.5)), u = L / n;
+    for (let i = 0; i < n; i++) {
+        const fx0 = i * u + FRONT_GAP, fx1 = (i + 1) * u - FRONT_GAP, cx = (fx0 + fx1) / 2;
+        // Doors pair up: an even unit hinges left (pull at its right edge), an odd one right.
+        const px = i % 2 === 0 ? fx1 - 0.05 : fx0 + 0.05;
+        if (kind === 'base') {
+            const dTop = y1 - FRONT_GAP, dBot = y1 - DRAWER_H;
+            cabinetFrontPanel(out, style, fx0, fx1, dBot + FRONT_GAP, dTop);
+            pull(out, cx, (dBot + dTop) / 2, false);
+            cabinetFrontPanel(out, style, fx0, fx1, body0 + FRONT_GAP, dBot - FRONT_GAP);
+            pull(out, px, dBot - 0.1, true);
+        } else if (kind === 'upper') {
+            cabinetFrontPanel(out, style, fx0, fx1, y0 + FRONT_GAP, y1 - FRONT_GAP);
+            pull(out, px, y0 + 0.1, true);
+        } else {
+            const split = Math.min(y1 - 0.4, body0 + 1.3);
+            cabinetFrontPanel(out, style, fx0, fx1, body0 + FRONT_GAP, split - FRONT_GAP);
+            cabinetFrontPanel(out, style, fx0, fx1, split + FRONT_GAP, y1 - FRONT_GAP);
+            pull(out, px, split - 0.12, true);
+            pull(out, px, split + 0.12, true);
+        }
+    }
+    if (kind === 'base') out.push(box(-COUNTER_OVER, L + COUNTER_OVER, y1, y1 + COUNTER_T, -D, COUNTER_OVER, 'counter'));
+    return { boxes: out };
+}

@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES } from './lan-flow-openings.js?v=8';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=9';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -235,6 +235,7 @@ export function buildBuildings(snap, opts = {}) {
             const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
             const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w)) };
             _buildWalls(built, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
+            _buildCabinets(built, scale, floorY, bGroup, reg);
         });
 
         const topIdx = building.floors.findIndex(f => f.floorNumber === maxFloorNum);
@@ -1964,6 +1965,65 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
         mesh.receiveShadow = true;
         parent.add(mesh);
         reg.solids.push(mesh);
+    }
+}
+
+// -- cabinets -----------------------------------------------------------------------------------------------------
+
+const CABINET_PAINT = '#e9e5dc';
+// Stone stays matte enough not to bloom under the room lights.
+const COUNTER_LOOKS = { stone: { color: '#d6d3cc', roughness: 0.55, envMapIntensity: 0.6 }, laminate: { color: '#c9c3b6', roughness: 0.65 } };
+
+// A floor's cabinet runs, as opaque solids: carcass and fronts in the run's paint, a countertop on a base run.
+// The front is the stored edge, else Auto (cabinetFront against the floor's walls).
+function _buildCabinets(floor, scale, floorY, parent, reg) {
+    const cabs = floor.cabinets || [];
+    if (!cabs.length) return;
+    const segs = [];
+    for (const w of floor.walls || []) {
+        const p = w.points || [];
+        for (let i = 0; i < p.length - 1; i++) segs.push({ a: p[i], b: p[i + 1] });
+    }
+    const solid = (o) => new THREE.MeshStandardMaterial({ metalness: 0, ...o });
+    for (const cab of cabs) {
+        const pts = cab.points;
+        if (!pts || pts.length !== 4) continue;
+        const f = cab.front >= 0 && cab.front <= 3 ? cab.front : cabinetFront(pts, segs);
+        const pa = pts[f], pb = pts[(f + 1) % 4], pc = pts[(f + 2) % 4];
+        const L = Math.hypot(pb.x - pa.x, pb.y - pa.y), D = Math.hypot(pc.x - pb.x, pc.y - pb.y);
+        if (L < 0.1 || D < 0.05) continue;
+        // The layout puts the body behind the front (local -z): order the front edge so the rectangle lies there.
+        let A = toScene(pa, scale), B = toScene(pb, scale);
+        const C = toScene({ x: pts.reduce((s, p) => s + p.x, 0) / 4, y: pts.reduce((s, p) => s + p.y, 0) / 4 }, scale);
+        if ((C.x - A.x) * -(B.z - A.z) + (C.z - A.z) * (B.x - A.x) > 0) [A, B] = [B, A];
+        const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, STANDARD_WALL_HEIGHT_M);
+        const SLOT = { carcass: 0, front: 1, counter: 2, dark: 3, metal: 4 };
+        const geo = new Geo(), glassGeo = new Geo();
+        for (const bx of lay.boxes) {
+            if (bx.part === 'glass') glassGeo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0);
+            else geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, SLOT[bx.part] ?? 0, 0.6, !!bx.uvRot);
+        }
+        const paint = new THREE.Color(cab.color && /^#[0-9a-f]{6}$/i.test(cab.color) ? cab.color : CABINET_PAINT);
+        let counter;
+        if (cab.counter === 'wood') {
+            const entry = _texEntry('leaf_grain');
+            counter = solid({ map: _tiledWallTex(entry), roughness: 0.5, color: new THREE.Color('#a8784a') });
+        } else counter = solid(COUNTER_LOOKS[cab.counter] || COUNTER_LOOKS.stone);
+        const mats = [solid({ color: paint.clone().multiplyScalar(0.94), roughness: 0.6 }), solid({ color: paint, roughness: 0.5 }), counter,
+            solid({ color: 0x1c1e22, roughness: 0.9 }), solid({ color: METAL_COLOR, ...METAL_FINISH })];
+        const M = _segmentFrame(A, B, floorY, scale);
+        const g = geo.build(); g.applyMatrix4(M);
+        const mesh = new THREE.Mesh(g, mats);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        reg.solids.push(mesh);
+        if (!glassGeo.empty) {
+            const gg = glassGeo.build(); gg.applyMatrix4(M);
+            const gm = new THREE.Mesh(gg, _partMaterial('glass'));
+            parent.add(gm);
+            reg.solids.push(gm);
+        }
     }
 }
 
