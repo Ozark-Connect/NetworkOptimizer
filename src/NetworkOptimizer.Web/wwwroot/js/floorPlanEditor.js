@@ -416,6 +416,10 @@ window.fpEditor = {
             self._bgWallLayer = L.layerGroup().addTo(m);
             self._wallLayer = L.layerGroup().addTo(m);
             self._allWalls = [];
+            // Every popup that never pans the map opens inside the visible part of it (_fitPopup).
+            m.on('popupopen', function (e) { self._fitPopup(e.popup); });
+            m.on('zoom', function () { self._updateLengthScale(); });
+            self._updateLengthScale();
 
             // Signal data cluster group with signal-based coloring
             self._signalClusterGroup = L.markerClusterGroup({
@@ -2002,7 +2006,7 @@ window.fpEditor = {
                 var midLat = (p1.lat + p2.lat) / 2;
                 var midLng = (p1.lng + p2.lng) / 2;
                 L.marker([midLat, midLng], {
-                    icon: L.divIcon({ className: 'fp-wall-length', html: label, iconSize: [50, 18], iconAnchor: [25, 9] }),
+                    icon: self._lengthIcon(label, false),
                     interactive: false
                 }).addTo(self._wallLayer);
             }
@@ -2042,9 +2046,79 @@ window.fpEditor = {
         }
     },
 
+    // A wall length label: a zero-size anchor at the point, the label centered on it and sized to its text. Its size
+    // follows the zoom through --fp-len-scale (_updateLengthScale).
+    _lengthIcon: function (label, live) {
+        return L.divIcon({ className: 'fp-wall-length-anchor', iconSize: [0, 0], iconAnchor: [0, 0],
+            html: '<span class="fp-wall-length' + (live ? ' fp-wall-length-live' : '') + '">' + label + '</span>' });
+    },
+
+    // Length labels shrink as the map zooms out, 12% a level below zoom 22 (a building fills the map from about 21 up);
+    // the CSS keeps them at 9 px or more.
+    _updateLengthScale: function () {
+        var m = this._map;
+        if (!m) return;
+        var s = Math.min(1, Math.pow(0.88, Math.max(0, 22 - m.getZoom())));
+        m.getContainer().style.setProperty('--fp-len-scale', s.toFixed(3));
+    },
+
     // Wall popups never auto-pan: moving the map under the pointer put the popup's close button
     // where the wall was, so "click again to select whole shape" closed the popup instead.
     _wallPopupOpts: { closeButton: true, autoPan: false },
+
+    // Places an open popup inside the visible part of the map: the map clips its overlays (contain: paint on .fp-map)
+    // and may sit partly outside the window. It never moves the map, so the clicked line stays under the pointer and
+    // the popup stays on one side of it: it slides sideways to fit, opens below the point when there is no room
+    // above, and scrolls its content when it fits neither way. The tip keeps pointing at the point.
+    _fitPopup: function (popup) {
+        var m = this._map, el = popup && popup.getElement && popup.getElement();
+        if (!m || !el || !popup.getLatLng() || popup.options.autoPan !== false) return;   // auto-pan popups: Leaflet fits them
+        var tip = el.querySelector('.leaflet-popup-tip-container'), wrap = el.querySelector('.leaflet-popup-content-wrapper');
+        if (!wrap) return;
+        // The default placement first: a reused popup keeps its last fit.
+        if (!popup._fpBase) popup._fpBase = { offset: L.point(popup.options.offset || [0, 7]), maxHeight: popup.options.maxHeight };
+        popup.options.offset = popup._fpBase.offset;
+        popup.options.maxHeight = popup._fpBase.maxHeight;
+        if (tip) { tip.style.display = ''; tip.style.marginLeft = ''; }
+        popup.update();
+
+        var pad = 8, mr = m.getContainer().getBoundingClientRect();
+        var v = { l: Math.max(mr.left, 0) + pad, t: Math.max(mr.top, 0) + pad,
+            r: Math.min(mr.right, window.innerWidth) - pad, b: Math.min(mr.bottom, window.innerHeight) - pad };
+        if (v.r - v.l < 40 || v.b - v.t < 40) return;
+        var a = m.latLngToContainerPoint(popup.getLatLng()), ax = mr.left + a.x, ay = mr.top + a.y;
+        // The box is the wrapper: the tip hangs below it, out of the popup's flow.
+        var r = wrap.getBoundingClientRect(), tipH = tip ? tip.offsetHeight : 0, box = r.height;
+        var above = ay - tipH - v.t, below = v.b - ay - tipH;
+        var flip = r.top < v.t && (box <= below || below > above);
+        var room = flip ? below : above;
+        if (box > room) {
+            // Too tall for its side: the content scrolls (Leaflet's maxHeight), the rest of the box keeps its size.
+            var content = el.querySelector('.leaflet-popup-content');
+            var chrome = box - (content ? content.offsetHeight : 0);
+            popup.options.maxHeight = Math.max(60, room - chrome);
+            popup.update();
+            r = wrap.getBoundingClientRect();
+            box = r.height;
+            // The scrolled content's own border and margin are not in that estimate: take off what still overflows.
+            if (box > room) {
+                popup.options.maxHeight = Math.max(60, popup.options.maxHeight - (box - room));
+                popup.update();
+                r = wrap.getBoundingClientRect();
+                box = r.height;
+            }
+        }
+        var dx = r.left < v.l ? v.l - r.left : r.right > v.r ? Math.max(v.l - r.left, v.r - r.right) : 0;
+        var dy = flip ? (ay + tipH) - r.top : 0;
+        if (!dx && !dy) return;
+        popup.options.offset = popup._fpBase.offset.add([dx, dy]);
+        popup.update();
+        if (!tip) return;
+        if (flip) { tip.style.display = 'none'; return; }
+        // The tip slides back along the box to the point, kept clear of the rounded corners.
+        var w = r.width, left = Math.max(12, Math.min(w - tip.offsetWidth - 12, ax - (r.left + dx) - tip.offsetWidth / 2));
+        tip.style.marginLeft = (left - w / 2) + 'px';
+    },
 
     // Click and right-click for a wall segment; also bound to the wider hit lines over selected
     // segments, so both behave the same.
@@ -4875,12 +4949,12 @@ window.fpEditor = {
         var midLng = (from.lng + to.lng) / 2;
         if (!this._previewLengthLabel) {
             this._previewLengthLabel = L.marker([midLat, midLng], {
-                icon: L.divIcon({ className: 'fp-wall-length fp-wall-length-live', html: label, iconSize: [50, 18], iconAnchor: [25, 9] }),
+                icon: this._lengthIcon(label, true),
                 interactive: false
             }).addTo(m);
         } else {
             this._previewLengthLabel.setLatLng([midLat, midLng]);
-            this._previewLengthLabel.setIcon(L.divIcon({ className: 'fp-wall-length fp-wall-length-live', html: label, iconSize: [50, 18], iconAnchor: [25, 9] }));
+            this._previewLengthLabel.setIcon(this._lengthIcon(label, true));
         }
     },
 
@@ -5378,7 +5452,7 @@ window.fpEditor = {
             var midLat = (p1.lat + p2.lat) / 2;
             var midLng = (p1.lng + p2.lng) / 2;
             L.marker([midLat, midLng], {
-                icon: L.divIcon({ className: 'fp-wall-length', html: label, iconSize: [50, 18], iconAnchor: [25, 9] }),
+                icon: this._lengthIcon(label, false),
                 interactive: false
             }).addTo(this._currentWallLabels);
         }

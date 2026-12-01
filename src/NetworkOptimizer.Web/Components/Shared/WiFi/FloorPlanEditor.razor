@@ -1308,24 +1308,34 @@
     }
 
     /* Wall length labels */
-    .fp-wall-length {
-        font-size: 11px;
-        font-weight: 700;
-        color: #1e293b;
-        background: rgba(255, 255, 255, 0.92) !important;
-        padding: 2px 6px;
-        border-radius: var(--border-radius);
-        border: 1px solid rgba(0, 0, 0, 0.25) !important;
-        white-space: nowrap;
-        text-align: center;
+    /* A length label's anchor: zero size at the segment's middle (fpEditor._lengthIcon). */
+    .fp-wall-length-anchor {
         pointer-events: none;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     }
 
-    .fp-wall-length-live {
-        background: rgba(129, 140, 248, 0.95) !important;
+    /* Sized to its text and centered on the anchor; shrinks as the map zooms out (--fp-len-scale), never under 9px. */
+    .fp-wall-length {
+        position: absolute;
+        left: 0;
+        top: 0;
+        transform: translate(-50%, -50%);
+        font-size: max(9px, calc(11px * var(--fp-len-scale, 1)));
+        line-height: 1.15;
+        font-weight: 700;
+        color: #1e293b;
+        background: rgba(255, 255, 255, 0.92);
+        padding: 0 0.3em;
+        border-radius: 3px;
+        border: 1px solid rgba(0, 0, 0, 0.25);
+        white-space: nowrap;
+        pointer-events: none;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    }
+
+    .fp-wall-length.fp-wall-length-live {
+        background: rgba(129, 140, 248, 0.95);
         color: #fff;
-        border-color: rgba(99, 102, 241, 0.6) !important;
+        border-color: rgba(99, 102, 241, 0.6);
     }
 
     /* Wall vertex dots during drawing */
