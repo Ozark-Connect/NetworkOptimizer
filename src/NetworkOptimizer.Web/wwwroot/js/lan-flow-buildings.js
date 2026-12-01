@@ -4023,8 +4023,11 @@ function _growFootprint(fp, run, m) {
         const e1 = edges[(i - 1 + n) % n], e2 = edges[i];
         const c1 = p.x * e1.nx + p.y * e1.ny + e1.o, c2 = p.x * e2.nx + p.y * e2.ny + e2.o;
         const det = e1.nx * e2.ny - e1.ny * e2.nx;
-        if (Math.abs(det) < 1e-6) return { x: p.x + e2.nx * e2.o, y: p.y + e2.ny * e2.o };
-        return { x: (c1 * e2.ny - c2 * e1.ny) / det, y: (e1.nx * c2 - e2.nx * c1) / det };
+        // Miter limit: edges nearly in line, or a corner flung further than 3 m, shift along the moved edge instead.
+        const shift = () => { const e = e2.o ? e2 : e1; return { x: p.x + e.nx * e.o, y: p.y + e.ny * e.o }; };
+        if (Math.abs(det) < 0.2) return shift();
+        const q = { x: (c1 * e2.ny - c2 * e1.ny) / det, y: (e1.nx * c2 - e2.nx * c1) / det };
+        return Math.hypot(q.x - p.x, q.y - p.y) > 3 * m ? shift() : q;
     });
 }
 
@@ -4043,8 +4046,10 @@ function _offsetRun(run, fpScene, d, loop) {
         const e1 = i > 0 ? legs[i - 1] : loop ? legs[legs.length - 1] : null, e2 = i < legs.length ? legs[i] : null;
         if (!e1 || !e2) { const e = e1 || e2; return { x: p.x + e.nx * d, z: p.z + e.nz * d }; }
         const det = e1.nx * e2.nz - e1.nz * e2.nx;
-        if (Math.abs(det) < 1e-6) return { x: p.x + e2.nx * d, z: p.z + e2.nz * d };
-        return { x: (e1.c * e2.nz - e2.c * e1.nz) / det, z: (e1.nx * e2.c - e2.nx * e1.c) / det };
+        // Miter limit, as _growFootprint: in line, or flung further than 3 d, the corner shifts along the next leg.
+        if (Math.abs(det) < 0.2) return { x: p.x + e2.nx * d, z: p.z + e2.nz * d };
+        const q = { x: (e1.c * e2.nz - e2.c * e1.nz) / det, z: (e1.nx * e2.c - e2.nx * e1.c) / det };
+        return Math.hypot(q.x - p.x, q.z - p.z) > 3 * Math.abs(d) ? { x: p.x + e2.nx * d, z: p.z + e2.nz * d } : q;
     });
 }
 
