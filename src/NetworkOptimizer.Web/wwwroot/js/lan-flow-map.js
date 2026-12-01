@@ -909,8 +909,16 @@ export class LanFlowMap {
         this._wakeEvents = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'input', 'change'];
         for (const ev of this._wakeEvents) document.addEventListener(ev, this._wake, { passive: true, capture: true });
 
-        // A finger shows a tooltip only by a tap (pointerup below), never while it drags to rotate.
-        this.canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this._onPointerMove(e); });
+        // A finger shows a tooltip only by a tap (pointerup below), never while it drags to rotate. A mouse with a
+        // button down is rotating or panning: no tooltip or hover glow then either, and one already open closes.
+        this.canvas.addEventListener('pointermove', (e) => {
+            if (e.pointerType !== 'mouse') return;
+            if (e.buttons) {
+                if (this._hoverTarget || this._hoverLink) { this._clearHover(); this._hoverLinkAt(null); }
+                return;
+            }
+            this._onPointerMove(e);
+        });
         // A touch fires pointerleave on every lift: a tapped tooltip stays until the next press, as on the 2D map.
         this.canvas.addEventListener('pointerleave', (e) => {
             if (e.pointerType !== 'mouse') return;

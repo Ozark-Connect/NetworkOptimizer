@@ -960,6 +960,8 @@ class LanFlowMap2D {
         if(this._dragging&&this._dragStart){
             if(this._tapStart&&Math.hypot(e.clientX-this._tapStart.x,e.clientY-this._tapStart.y)>=8)
                 this._tapStart=null;
+            // A pan shows no tooltip: one open under the pointer closes as the drag moves.
+            if(this._hoverNode||this._hoverLink||this._hoverCloud)this._hideTooltip();
             const dx=(e.clientX-this._dragStart.x)/this._scale;
             const dy=(e.clientY-this._dragStart.y)/this._scale;
             this._ox=this._dragStart.ox-dx;
