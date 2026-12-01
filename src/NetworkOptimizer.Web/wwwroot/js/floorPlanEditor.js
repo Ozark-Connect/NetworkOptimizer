@@ -4129,10 +4129,38 @@ window.fpEditor = {
             var p0 = cur.points[0];
             cur.points[cur.points.length - 1] = { lat: p0.lat, lng: p0.lng };
         }
+        if (cur !== wall) this._doorsTakePartialSpan(cur, wall.points);
         this._collapseMaterials(cur);
         if (!cur.spans || !cur.spans.some(function (s) { return s; })) delete cur.spans;
         if (!cur.colors || !cur.colors.some(function (c) { return c; })) delete cur.colors;
         if (!cur.styles || !cur.styles.some(function (s) { return s; })) delete cur.styles;
+    },
+
+    // A door just drawn into a partial wall (both its ends among the drawn wall's points) fills that wall's extent,
+    // as a door cut into it does: a crawl space access door, not a full door from the floor. Its neighbors' spans,
+    // averaged when both are partial.
+    _doorsTakePartialSpan: function (wall, drawnPts) {
+        var self = this, n = wall.points.length - 1;
+        var isClosed = n >= 3 && wall.points[0].lat === wall.points[n].lat && wall.points[0].lng === wall.points[n].lng;
+        var partial = function (k) {
+            if (k < 0 || k >= n) return null;
+            var s = self._segSpan(wall, k);
+            return self._wallKind(self._segMaterial(wall, k)) === 'wall' && s && (s.bottom != null || s.top != null) ? s : null;
+        };
+        var avg = function (x, y) { return x == null ? y : y == null ? x : (x + y) / 2; };
+        // By place, within 5 cm: closing the loop replaces its last point with a copy of the first.
+        var drawn = function (p) {
+            return drawnPts.some(function (q) { return self._map.distance(L.latLng(p.lat, p.lng), L.latLng(q.lat, q.lng)) <= 0.05; });
+        };
+        for (var k = 0; k < n; k++) {
+            if (!drawn(wall.points[k]) || !drawn(wall.points[k + 1])) continue;
+            if (this._wallKind(this._segMaterial(wall, k)) !== 'door' || this._segSpan(wall, k)) continue;
+            var l = partial(k > 0 ? k - 1 : isClosed ? n - 1 : -1), r = partial(k < n - 1 ? k + 1 : isClosed ? 0 : -1);
+            if (!l && !r) continue;
+            var span = l && r ? { bottom: avg(l.bottom, r.bottom), top: l.top != null && r.top != null ? avg(l.top, r.top) : null } : (l || r);
+            if (!wall.spans) { wall.spans = []; for (var j = 0; j < n; j++) wall.spans.push(null); }
+            wall.spans[k] = { bottom: span.bottom, top: span.top };
+        }
     },
 
     // 'door', 'window', or 'wall'. A guardrail is a wall here: a wall turned guardrail keeps the height it was given.
