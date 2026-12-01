@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS } from './lan-flow-openings.js?v=18';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS } from './lan-flow-openings.js?v=19';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -1978,6 +1978,20 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     const toY = ([lo, hi]) => [floorY + lo * wallH, floorY + hi * wallH];
     // Guardrail joints that already have a post: two segments meeting share one.
     const railPosts = new Set();
+    // Guardrail segments by joint, so a top rail is mitred to the one it turns into.
+    const railsAt = new Map();
+    for (const s of segs) if (s.kind === 'guardrail') for (const p of [s.a, s.b]) {
+        if (!railsAt.has(key(p))) railsAt.set(key(p), []);
+        railsAt.get(key(p)).push(s);
+    }
+    const mitreAt = (s, p, q) => {
+        const other = (railsAt.get(key(p)) || []).find((o) => o !== s);
+        if (!other || railsAt.get(key(p)).length !== 2) return null;
+        const far = key(other.a) === key(p) ? other.b : other.a;
+        const intoS = new THREE.Vector3(p.x - q.x, 0, p.z - q.z).normalize(), intoO = new THREE.Vector3(p.x - far.x, 0, p.z - far.z).normalize();
+        if (intoS.dot(intoO) < -0.999) return null;   // straight on: a square butt over the shared post
+        return intoS.sub(intoO).normalize();
+    };
     // Every prism's face ends first: a stem records its notch on the wall it meets, which may be built before it.
     for (const s of segs) {
         if (s.kind === 'guardrail' || s.kind === 'open' || isStorefront(s)) continue;
@@ -1991,7 +2005,8 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         if (kind === 'guardrail') {
             const skipStart = railPosts.has(key(a)), skipEnd = railPosts.has(key(b));
             railPosts.add(key(a)); railPosts.add(key(b));
-            _buildGuardrail(s, wall, scale, floorY + (lifts.get(wall) || 0), parent, reg, { skipStart, skipEnd });
+            _buildGuardrail(s, wall, scale, floorY + (lifts.get(wall) || 0), parent, reg, { skipStart, skipEnd,
+                mitreA: mitreAt(s, a, b), mitreB: mitreAt(s, b, a) });
             continue;
         }
         const dx = b.x - a.x, dz = b.z - a.z, segLen = Math.hypot(dx, dz);
@@ -2334,7 +2349,8 @@ function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn,
 
 // A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. Opaque (only the glass
 // infill is see-through), never part of the cutaway: it is low and never hides a room. It casts its own shadow.
-function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd }) {
+// mitreA / mitreB: the scene cut planes' normals where the top rail turns into another run's (null: square).
+function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd, mitreA = null, mitreB = null }) {
     const H = _wallH;
     const lay = layoutGuardrail(s.mat, s.segLenM, s.band[1] * H, WALL_THICKNESS_M, { y0M: s.band[0] * H, skipStart, skipEnd });
     const [colorA, colorB] = _segColors(wall, s.i);
@@ -2348,13 +2364,30 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
         solid = new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH });
     }
     const geo = new Geo(), glassGeo = new Geo();
+    const mitred = !!(mitreA || mitreB);
     for (const bx of lay.boxes) {
+        if (bx.topRail && mitred) continue;
         if (bx.part === 'glass') glassGeo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0);
         else geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0, 0.6, !!bx.uvRot);
     }
     const M = _segmentFrame(s.a, s.b, floorY, scale);
-    if (!geo.empty) {
-        const g = geo.build(); g.applyMatrix4(M);
+    // A top rail turning a corner runs to the joint and is cut on the bisector, meeting the other run's in a miter.
+    const rail = mitred ? lay.boxes.find((bx) => bx.topRail) : null;
+    let railGeo = null;
+    if (rail) {
+        const ang = Math.atan2(s.b.z - s.a.z, s.b.x - s.a.x), Y = new THREE.Vector3(0, 1, 0);
+        const local = (m) => m && m.clone().applyAxisAngle(Y, ang);
+        const yc = (rail.y0 + rail.y1) / 2, hw = (rail.z1 - rail.z0) / 2, hh = (rail.y1 - rail.y0) / 2;
+        railGeo = _sweep([new THREE.Vector3(mitreA ? 0 : rail.x0, yc, 0), new THREE.Vector3(mitreB ? s.segLenM : rail.x1, yc, 0)],
+            [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]],
+            { across: () => new THREE.Vector3(0, 0, 1), mitreA: local(mitreA), mitreB: local(mitreB), caps: true });
+        railGeo?.applyMatrix4(M);
+    }
+    if (!geo.empty || railGeo) {
+        const parts = [];
+        if (!geo.empty) { const g = geo.build(); g.applyMatrix4(M); parts.push(railGeo ? g.toNonIndexed() : g); }
+        if (railGeo) parts.push(railGeo.index ? railGeo.toNonIndexed() : railGeo);
+        const g = parts.length > 1 ? _mergeGeometries(parts) : parts[0];
         const mesh = new THREE.Mesh(g, solid);
         mesh.castShadow = true;
         mesh.receiveShadow = true;

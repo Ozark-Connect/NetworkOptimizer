@@ -969,7 +969,7 @@ export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart 
     // (overlapping it z-fought).
     // The other run's post reaches half a post into this one at a corner.
     const rx0 = skipStart ? ph : 0, rx1 = skipEnd ? w - ph : w;
-    if (rx1 > rx0) out.push(box(rx0, rx1, top - r.top.h, top, -r.top.w / 2, r.top.w / 2, part, { uvRot: true }));
+    if (rx1 > rx0) out.push(box(rx0, rx1, top - r.top.h, top, -r.top.w / 2, r.top.w / 2, part, { uvRot: true, topRail: true }));
     const by = y0M + 0.1;
     for (let k = 0; k < n; k++) {
         const x0 = k === 0 && skipStart ? ph : posts[k] + ph, x1 = k === n - 1 && skipEnd ? w - ph : posts[k + 1] - ph;
