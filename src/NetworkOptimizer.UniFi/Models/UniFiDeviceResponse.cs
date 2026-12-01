@@ -445,6 +445,14 @@ public class UniFiDeviceResponse
     [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? WanNetworkgroup { get; set; }
 
+    /// <summary>
+    /// On a cellular modem plugged into a gateway WAN port: that gateway's MAC, written by the
+    /// console together with <see cref="WanNetworkgroup"/>.
+    /// </summary>
+    [JsonPropertyName("uci_connect_to")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? UciConnectTo { get; set; }
+
     /// <summary>A gateway's LAN networks, each with the IPv6 prefixes it hands out.</summary>
     [JsonPropertyName("network_table")]
     public List<GatewayNetworkTableEntry>? NetworkTable { get; set; }

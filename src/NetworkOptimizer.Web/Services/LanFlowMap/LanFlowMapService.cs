@@ -2502,9 +2502,11 @@ public class LanFlowMapService
     /// <summary>
     /// Which cellular modem carries a WAN, and whether the gateway reports the WAN as cellular.
     /// A modem is named only on proof: the WAN's network config names it as its LAN tunnel device
-    /// (Tunnel), or the modem's uplink lands on the gateway port this WAN is on, the port carries a
-    /// WAN network, and the gateway's wanN object sits on that port (direct). Any one of those alone
-    /// could be coincidence; a guess drawn as fact would show a wrong topology no one reports.
+    /// (Tunnel); or the modem's own record names this gateway and WAN group, which the console writes
+    /// for a modem on a gateway WAN port (direct); or, failing that, the modem's uplink lands on the
+    /// gateway port this WAN is on, the port carries a WAN network, and the gateway's wanN object sits
+    /// on that port. Any one of those three alone could be coincidence; a guess drawn as fact would
+    /// show a wrong topology no one reports.
     /// </summary>
     internal static (string? ViaMac, bool Tunnel, string? CellularKind) ResolveWanCarrier(
         string wanInterface, string gatewayMac, string? lanTunnelWanDevice,
@@ -2518,6 +2520,15 @@ public class LanFlowMapService
         if (!string.IsNullOrEmpty(lanTunnelWanDevice))
             return (NormalizeMac(lanTunnelWanDevice), true, kind);
 
+        // A modem on a gateway WAN port: the console writes the gateway and the WAN group on the modem's record.
+        var recorded = rawByMac.Values.FirstOrDefault(d =>
+            d.DeviceType == DeviceType.CellularModem
+            && string.Equals(d.WanNetworkgroup?.Trim(), wanInterface, StringComparison.OrdinalIgnoreCase)
+            && NormalizeMac(d.UciConnectTo) is var host
+            && (host == gwMac || (rawByMac.TryGetValue(host, out var named) && named.DeviceType == DeviceType.Gateway)));
+        if (recorded != null) return (NormalizeMac(recorded.Mac), false, kind);
+
+        // Fallback when the record carries neither field: the modem's uplink and the gateway's port agree.
         if (gw != null && gwWan?.PortIdx is int wanPort
             && gw.PortTable?.Any(p => p.PortIdx == wanPort
                 && p.NetworkName?.StartsWith("wan", StringComparison.OrdinalIgnoreCase) == true) == true)

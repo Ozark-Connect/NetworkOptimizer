@@ -154,14 +154,50 @@ public class WanCarrierTests
         result.Should().NotContainKey(2);
     }
 
-    private static UniFiDeviceResponse ModemAt(string ip, string? wanGroup = null) => Device($$"""
+    // A modem as the console lists it. wanGroup: the fields the console writes on a modem plugged into
+    // a gateway WAN port. uplinkPort: an uplink that names the gateway and that port.
+    private static UniFiDeviceResponse ModemAt(string ip, string? wanGroup = null, int? uplinkPort = null) => Device($$"""
         {
           "mac": "{{ModemMac}}", "ip": "{{ip}}", "type": "umbb", "model": "UMBBE630", "shortname": "U5GMAX"
           {{(wanGroup == null ? "" : $", \"uci_connect_to\": \"{GwMac}\", \"wan_port\": \"eth4\", \"wan_networkgroup\": \"{wanGroup}\"")}}
+          {{(uplinkPort == null ? "" : $", \"uplink\": {{ \"uplink_mac\": \"{GwMac}\", \"uplink_remote_port\": {uplinkPort}, \"type\": \"wire\" }}")}}
+        }
+        """);
+
+    // A gateway with a built-in modem on WAN2 and a second cellular WAN, WAN3.
+    private static UniFiDeviceResponse CellularGateway() => Device($$"""
+        {
+          "mac": "{{GwMac}}", "type": "udm", "model": "UDMA6B9",
+          "wan1": { "type": "ethernet", "ifname": "eth4", "port_idx": 5, "up": true },
+          "wan2": { "type": "wireless_5g", "ifname": "wwan0", "port_idx": null, "up": true },
+          "wan3": { "type": "wireless_5g", "ifname": "gre1", "port_idx": null, "up": true }
         }
         """);
 
     private static readonly (string?, string?)[] PlainWans = [("WAN", null), ("WAN3", null)];
+
+    [Fact]
+    public void WanPortModem_IsNamedByTheGroupTheConsoleWroteOnIt()
+    {
+        // No uplink on the modem's record: the console's own fields are enough.
+        var raw = Raw(Gateway("ethernet", 5), ModemAt("192.0.2.5", wanGroup: "WAN3"));
+
+        var (via, tunnel, _) = LanFlowMapService.ResolveWanCarrier("wan3", GwMac, null, raw);
+
+        via.Should().Be(ModemMac);
+        tunnel.Should().BeFalse();
+        LanFlowMapService.ResolveWanCarrier("wan", GwMac, null, raw).ViaMac.Should().BeNull();
+    }
+
+    [Fact]
+    public void WanPortModem_RecordedOnAnotherGateway_IsNotNamed()
+    {
+        var modem = Device($$"""
+            { "mac": "{{ModemMac}}", "type": "umbb", "model": "UMBBE630", "uci_connect_to": "{{SwitchMac}}", "wan_networkgroup": "WAN3" }
+            """);
+
+        LanFlowMapService.ResolveWanCarrier("wan3", GwMac, null, Raw(Gateway("ethernet", 5), modem)).ViaMac.Should().BeNull();
+    }
 
     [Fact]
     public void ModemWan_IsTheWanTunneledThroughIt()
@@ -175,7 +211,15 @@ public class WanCarrierTests
     [Fact]
     public void ModemWan_IsTheGroupTheConsoleWroteOnAWanPortModem()
     {
-        var devices = new[] { Gateway("wireless_5g", 5), ModemAt("192.0.2.5", wanGroup: "WAN3") };
+        var devices = new[] { Gateway("ethernet", 5), ModemAt("192.0.2.5", wanGroup: "WAN3") };
+
+        WanDataUsageService.ResolveModemWanGroup("qmicli", "192.0.2.5", devices, PlainWans).Should().Be("WAN3");
+    }
+
+    [Fact]
+    public void ModemWan_FallsBackToTheGatewayPortTheModemPlugsInto()
+    {
+        var devices = new[] { Gateway("wireless_lte", 5), ModemAt("192.0.2.5", uplinkPort: 5) };
 
         WanDataUsageService.ResolveModemWanGroup("qmicli", "192.0.2.5", devices, PlainWans).Should().Be("WAN3");
     }
@@ -189,9 +233,9 @@ public class WanCarrierTests
     }
 
     [Fact]
-    public void ModemWan_IsUnknown_WithNoTunnelAndNoRecordedGroup()
+    public void ModemWan_IsUnknown_WithNothingTyingItToAWan()
     {
-        // The gateway reports a cellular WAN, but nothing the console wrote ties it to this modem.
+        // The gateway reports a cellular WAN, but no tunnel, no recorded group, and no uplink name this modem.
         var devices = new[] { Gateway("wireless_5g", 5), ModemAt("192.0.2.5") };
 
         WanDataUsageService.ResolveModemWanGroup("qmicli", "192.0.2.5", devices, PlainWans).Should().BeNull();
@@ -207,9 +251,36 @@ public class WanCarrierTests
     }
 
     [Fact]
-    public void GatewayModemWan_IsNeverMatched()
+    public void GatewayModemWan_IsTheGatewaysOnlyCellularWan()
     {
         var devices = new[] { Gateway("wireless_5g", 5) };
+
+        WanDataUsageService.ResolveModemWanGroup("unifi-gateway", "192.0.2.1", devices, PlainWans).Should().Be("WAN3");
+    }
+
+    [Fact]
+    public void GatewayModemWan_SkipsTheCellularWanADiscreteModemCarries()
+    {
+        var devices = new[] { CellularGateway(), ModemAt("192.0.2.5") };
+        var wans = new (string?, string?)[] { ("WAN", null), ("WAN2", null), ("WAN3", ModemMac) };
+
+        WanDataUsageService.ResolveModemWanGroup("unifi-gateway", "192.0.2.1", devices, wans).Should().Be("WAN2");
+        WanDataUsageService.ResolveModemWanGroup("qmicli", "192.0.2.5", devices, wans).Should().Be("WAN3");
+    }
+
+    [Fact]
+    public void GatewayModemWan_IsUnknown_WithTwoCellularWansAndNoneClaimed()
+    {
+        var devices = new[] { CellularGateway() };
+        var wans = new (string?, string?)[] { ("WAN", null), ("WAN2", null), ("WAN3", null) };
+
+        WanDataUsageService.ResolveModemWanGroup("unifi-gateway", "192.0.2.1", devices, wans).Should().BeNull();
+    }
+
+    [Fact]
+    public void GatewayModemWan_IsUnknown_WithoutACellularWan()
+    {
+        var devices = new[] { Gateway("ethernet", 5) };
 
         WanDataUsageService.ResolveModemWanGroup("unifi-gateway", "192.0.2.1", devices, PlainWans).Should().BeNull();
     }
