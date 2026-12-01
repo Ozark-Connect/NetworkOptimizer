@@ -1094,6 +1094,10 @@ function _findHostSegment(walls, skipWi, p, q, kindOf, tol) {
 // -- attached extensions: carports, porches, decks, balconies ------------------------------------------------------
 
 export const EXT_END_TOL_M = 0.15;
+/** A run's end may stop this far short of the outline: the gap is an opening (a stair or a walk-off). */
+export const EXT_GAP_MAX_M = 2.0;
+/** A run's end may reach this far inside the outline and still count as on it. */
+const EXT_END_IN_M = 0.5;
 /** An extension's roof and floor values. KEEP IN SYNC: ExtensionKinds (C#), floorPlanEditor.js _extRowsHtml. */
 export const EXT_ROOFS = ['lean-to', 'none'];
 export const EXT_SURFACES = ['concrete', 'deck'];
@@ -1101,7 +1105,8 @@ export const EXT_SURFACES = ['concrete', 'deck'];
 export const EXT_OFFSET_MAX_M = 2.9;
 
 const _segKindOf = (w, i, kindOf) => kindOf((w.materials && w.materials[i]) || w.material);
-const _closed = (p) => p.length >= 4 && Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) <= 1e-6;
+// Closed as the builder's outline and the editor's joins read it: ends within 5 cm (a drawn loop can close short).
+const _closed = (p) => p.length >= 4 && Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) <= 0.05;
 
 function _areaXY(loop) {
     let a = 0;
@@ -1131,7 +1136,7 @@ function _loopDistXY(pt, loop) {
 const _outside = (pt, loop) => !_insideXY(pt, loop) && _loopDistXY(pt, loop) > EXT_END_TOL_M;
 
 /**
- * A floor's main loop: the largest closed wall (4 or more points, first and last within 1e-6) that is not all
+ * A floor's main loop: the largest closed wall (4 or more points, first and last within 5 cm) that is not all
  * guardrail. Its points without the repeated last one, or null. walls and kindOf as for extensionRuns.
  */
 export function floorMainLoop(walls, kindOf) {
@@ -1160,10 +1165,13 @@ function _projectOnLoop(pt, loop) {
     return best;
 }
 
-// A run's footprint: its points, then the loop's vertices from its last end back to its first, the way round that
-// encloses the smaller area. Points within 1e-6 of the one before are dropped.
-function _runFootprint(pts, loop) {
-    const n = loop.length, e0 = _projectOnLoop(pts[0], loop), e1 = _projectOnLoop(pts[pts.length - 1], loop);
+// A run's footprint: its points, then each end's nearest point on the loop and the loop's vertices between them,
+// from its last end back to its first, the way round that encloses the smaller area. An end short of the loop (an
+// opening) closes to the loop across the gap. Points within 1e-6 of the one before are dropped.
+function _runFootprint(wallPts, loop) {
+    const n = loop.length, e0 = _projectOnLoop(wallPts[0], loop), e1 = _projectOnLoop(wallPts[wallPts.length - 1], loop);
+    const on = (e) => { const a = loop[e.k], b = loop[(e.k + 1) % n]; return { x: a.x + (b.x - a.x) * e.t, y: a.y + (b.y - a.y) * e.t }; };
+    const pts = [...wallPts, on(e1)], start = on(e0);
     const mod = (v) => ((v % n) + n) % n;
     const same = e0.k === e1.k;
     // Forward from the last end: loop[k1 + 1] .. loop[k0]. Backward: loop[k1] .. loop[k0 + 1].
@@ -1184,10 +1192,10 @@ function _runFootprint(pts, loop) {
         return out;
     };
     const fw = way(fwd, 1), bw = way(back, -1);
-    const a = clean([...pts, ...fw]), b = clean([...pts, ...bw]);
+    const a = clean([...pts, ...fw, start]), b = clean([...pts, ...bw, start]);
     const useA = Math.abs(_areaXY(a)) <= Math.abs(_areaXY(b));
     // The ledger: the longest stretch of the building's side between the two ends.
-    const side = [pts[pts.length - 1], ...(useA ? fw : bw), pts[0]];
+    const side = [pts[pts.length - 1], ...(useA ? fw : bw), start];
     let ledger = { a: side[0], b: side[side.length - 1] }, best = -1;
     for (let i = 0; i < side.length - 1; i++) {
         const L = Math.hypot(side[i + 1].x - side[i].x, side[i + 1].y - side[i].y);
@@ -1203,8 +1211,10 @@ function _runFootprint(pts, loop) {
  * Returns Map(wall -> { shape: 'run' | 'span' | 'loop', roof: 'lean-to' | 'none', surface: 'concrete' | 'deck',
  *                       rails: boolean, offsetM, footprint: [{x, y}], ledger: { a, b } }), the footprint not repeated
  *                       at its end. ledger: the line deck boards run along, the longest stretch of the building's
- *                       side between a run's or span's ends, or a loop's longest segment.
- *   run:  an open run of 3 or more points off the outline, every inner vertex outside it.
+ *                       side between a run's or span's ends, or a loop's longest segment. attached: [first, last],
+ *                       whether each end is on the outline (a run's end may stop short of it: an opening).
+ *   run:  an open run of 3 or more points off the outline, every inner vertex outside it, each end on the outline or
+ *         outside it within EXT_GAP_MAX_M (the gap is an opening in the railing).
  *   span: one straight segment across an alcove of the outline, its midpoint outside it. Never roofed.
  *   loop: a closed guardrail loop clear of the outline, or on a floor with no outline (a freestanding deck). Never roofed.
  * Run and span footprints: the wall's points, then the outline's points from its last end back to its first.
@@ -1223,7 +1233,7 @@ export function extensionRuns(walls, kindOf) {
         }
         if (!light) continue;
         const first = p[0], last = p[nSeg];
-        let shape = null;
+        let shape = null, attached = [true, true];
         if (_closed(p)) {
             if (!allRails) continue;
             const pts = p.slice(0, -1);
@@ -1231,13 +1241,20 @@ export function extensionRuns(walls, kindOf) {
             shape = 'loop';
         } else {
             if (!main || Math.hypot(first.x - last.x, first.y - last.y) <= EXT_END_TOL_M) continue;
-            if (_loopDistXY(first, main) > EXT_END_TOL_M || _loopDistXY(last, main) > EXT_END_TOL_M) continue;
+            const d0 = _loopDistXY(first, main), d1 = _loopDistXY(last, main);
             if (p.length === 2) {
+                if (d0 > EXT_END_TOL_M || d1 > EXT_END_TOL_M) continue;
                 if (!_outside({ x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 }, main)) continue;
                 shape = 'span';
             } else {
+                // An end may stop short of the outline, outside it (the gap is an opening in the railing), or run a little
+                // past it into the wall (snapped to an interior wall's end): that end is on the building.
+                const on = (q, d) => d <= EXT_END_TOL_M || (d <= EXT_END_IN_M && _insideXY(q, main));
+                const endOk = (q, d) => on(q, d) || (d <= EXT_GAP_MAX_M && !_insideXY(q, main));
+                if (!endOk(first, d0) || !endOk(last, d1)) continue;
                 if (!p.slice(1, -1).every((q) => _outside(q, main))) continue;
                 shape = 'run';
+                attached = [on(first, d0), on(last, d1)];
             }
         }
         const surface = EXT_SURFACES.includes(w.surface) ? w.surface : rails ? 'deck' : 'concrete';
@@ -1252,7 +1269,7 @@ export function extensionRuns(walls, kindOf) {
                 if (L > best) { best = L; ledger = { a: { x: p[i].x, y: p[i].y }, b: { x: p[i + 1].x, y: p[i + 1].y } }; }
             }
         } else ({ footprint, ledger } = _runFootprint(p, main));
-        out.set(w, { shape, roof, surface, rails, offsetM: off, footprint, ledger });
+        out.set(w, { shape, roof, surface, rails, offsetM: off, footprint, ledger, attached });
     }
     return out;
 }

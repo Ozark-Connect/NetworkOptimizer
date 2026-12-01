@@ -2968,7 +2968,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=16');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=17');
         return this._openingsMod;
     },
 
@@ -4080,6 +4080,10 @@ window.fpEditor = {
                     else { a = this._asRun(cur, true); b = this._asRun(o, false); }
                 }
                 if (!a) continue;
+                // A railing or Open (Posts) run never joins a wall at its end: a deck drawn onto the end of an interior
+                // wall became one wall of both, which is neither a deck nor part of the house.
+                var light = function (mat) { return self._isGuardrail(mat) || mat === 'open_posts'; };
+                if (light(a.mats[a.mats.length - 1]) !== light(b.mats[0])) continue;
                 joined = {
                     points: a.points.concat(b.points.slice(1)),
                     material: a.mats[0],

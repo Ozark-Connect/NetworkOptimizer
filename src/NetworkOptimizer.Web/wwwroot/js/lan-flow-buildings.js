@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS } from './lan-flow-openings.js?v=16';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS } from './lan-flow-openings.js?v=17';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -3027,35 +3027,39 @@ function _buildExtensions(floor, ext, scale, floorY, groundY, wallH, building, p
             }
         }
 
-        // Under the surface, by its height over the ground: nothing when flush, a skirt board when low, a rim (or a
-        // balcony's slab edge) when raised, and on a raised deck posts down to the ground.
+        // Under the surface, by its height over the ground: raised (over DECK_RAISED_M), a rim (a balcony's slab edge)
+        // and, under a deck, posts down to the ground. Lower, a slab above the ground shows a skirt down to it, and a
+        // deck always shows its edge, at least DECK_GRADE_M deep, even when set at or below the ground.
         const h = (surfY - groundY) / sy, under = [];
-        if (h > 0.02) {
-            if (h <= DECK_RAISED_M) {
+        const band = (depthM) => {
+            const cy = surfY - depthM * sy / 2;
+            for (const s of segs) {
+                under.push({ a: new THREE.Vector3(s.a.x, cy, s.a.z), b: new THREE.Vector3(s.b.x, cy, s.b.z), n: up, size: { w: DECK_RIM.w, d: depthM * 0.8 } });
+            }
+        };
+        if (h <= DECK_RAISED_M) {
+            if (deck) band(Math.max(h, DECK_GRADE_M));
+            else if (h > 0.02) band(h);
+        } else {
+            const rim = deck ? DECK_RIM : SLAB_EDGE, ry = surfY - rim.d * sy / 2;
+            for (const s of segs) {
+                under.push({ a: new THREE.Vector3(s.a.x, ry, s.a.z), b: new THREE.Vector3(s.b.x, ry, s.b.z), n: up, size: { w: rim.w, d: rim.d * 0.8 } });
+            }
+            if (deck) {
+                // Every vertex and at most DECK_POST_SPACING_M apart; an end on the building sits on it (an end at an
+                // opening stands on a post).
+                const top = surfY - DECK_RIM.d * sy, seen = new Set();
+                const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]].filter((e, i) => !x.attached || x.attached[i]);
                 for (const s of segs) {
-                    under.push({ a: new THREE.Vector3(s.a.x, groundY + h * sy / 2, s.a.z), b: new THREE.Vector3(s.b.x, groundY + h * sy / 2, s.b.z),
-                        n: up, size: { w: DECK_RIM.w, d: h * 0.8 } });
-                }
-            } else {
-                const rim = deck ? DECK_RIM : SLAB_EDGE, ry = surfY - rim.d * sy / 2;
-                for (const s of segs) {
-                    under.push({ a: new THREE.Vector3(s.a.x, ry, s.a.z), b: new THREE.Vector3(s.b.x, ry, s.b.z), n: up, size: { w: rim.w, d: rim.d * 0.8 } });
-                }
-                if (deck) {
-                    // Every vertex and at most DECK_POST_SPACING_M apart; a run's or span's two ends sit on the building.
-                    const top = surfY - DECK_RIM.d * sy, seen = new Set();
-                    const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]];
-                    for (const s of segs) {
-                        const n = Math.max(1, Math.ceil(s.len / (DECK_POST_SPACING_M * scale)));
-                        for (let k = 0; k <= n; k++) {
-                            const p = { x: s.a.x + (s.b.x - s.a.x) * k / n, z: s.a.z + (s.b.z - s.a.z) * k / n };
-                            if (ends.some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 0.01 * scale)) continue;
-                            const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
-                            if (seen.has(id)) continue;
-                            seen.add(id);
-                            under.push({ a: new THREE.Vector3(p.x, groundY, p.z), b: new THREE.Vector3(p.x, top, p.z), n: s.dir,
-                                size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
-                        }
+                    const n = Math.max(1, Math.ceil(s.len / (DECK_POST_SPACING_M * scale)));
+                    for (let k = 0; k <= n; k++) {
+                        const p = { x: s.a.x + (s.b.x - s.a.x) * k / n, z: s.a.z + (s.b.z - s.a.z) * k / n };
+                        if (ends.some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 0.01 * scale)) continue;
+                        const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
+                        if (seen.has(id)) continue;
+                        seen.add(id);
+                        under.push({ a: new THREE.Vector3(p.x, groundY, p.z), b: new THREE.Vector3(p.x, top, p.z), n: s.dir,
+                            size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
                     }
                 }
             }
