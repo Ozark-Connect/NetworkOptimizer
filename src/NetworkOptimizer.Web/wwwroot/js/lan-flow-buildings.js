@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs } from './lan-flow-openings.js?v=20';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs } from './lan-flow-openings.js?v=21';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -342,7 +342,20 @@ export function buildBuildings(snap, opts = {}) {
         const surface = _buildingFloorKind(structural);
         const grain = _buildingGrain(structural, scale);
         // Stairs first: each one opens the floor above it, so every floor's holes must be known before its plane.
-        const holes = _buildStairs(building, scale, bGroup, reg);
+        // Each floor's decks and patios (scene heights), as the floor loop below lifts them: a stair lands on one under
+        // its end, and starts on one under its start.
+        const groundFloorY = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
+        const decks = [];
+        building.floors.forEach((f, fi) => {
+            const fy = f.z * scale, gy = (groundFloorY ? groundFloorY.z : f.z) * scale;
+            const c = f.floorNumber < 1 ? _crawlSpace(structural.floors[fi], scale, fy, (f.wallHeightM > 0.5 ? f.wallHeightM : STOREY_M) * scale) : null;
+            for (const x of extensionRuns(f.walls || [], _kindOf).values()) {
+                const m = x.footprint.reduce((s, p) => ({ x: s.x + p.x / x.footprint.length, y: s.y + p.y / x.footprint.length }), { x: 0, y: 0 });
+                const sc = toScene(m, scale), base = c ? c.y(sc.x, sc.z) : fy, ground = c ? base : gy;
+                decks.push({ floorNumber: f.floorNumber, footprint: x.footprint, y: base + _extLift(x, base, ground, scale) });
+            }
+        });
+        const holes = _buildStairs(building, scale, bGroup, reg, { decks, groundAt: groundAtXZ, main: mains[bi] });
         // The ground under this building: its lowest floor at or above 1 (floor 1 is flush with the ground).
         const groundFloor = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
 
@@ -2650,7 +2663,10 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
 // opening it cuts in the floor above. Returns that opening per floor number, in plan meters ({x, z}, z = plan y).
 // The other end goes to the building's next existing floor that way (floor 0 often does not exist: 1 goes down to
 // -1), or one wall height when there is none.
-function _buildStairs(building, scale, parent, reg) {
+// where: { decks: [{ floorNumber, footprint (plan), y (scene) }], groundAt(x, z), main (the building's outline, scene) }.
+// A stair starting on a deck starts at its surface. Going down it lands on the highest deck of a lower floor under its
+// end, else outside the building on the ground there, else on the next floor down.
+function _buildStairs(building, scale, parent, reg, where = {}) {
     const holes = new Map();
     const floors = [...(building.floors || [])].sort((a, b) => a.floorNumber - b.floorNumber);
     // Each floor's outline and extensions, for a stair's Auto material (raw walls: both ignore doors and windows).
@@ -2661,10 +2677,34 @@ function _buildStairs(building, scale, parent, reg) {
             if (!st.points || st.points.length < 2) continue;
             const up = st.to !== 'down';
             const target = up ? floors.find((f) => f.floorNumber > floor.floorNumber) : [...floors].reverse().find((f) => f.floorNumber < floor.floorNumber);
-            const riseM = target ? target.z - floor.z : (up ? 1 : -1) * STOREY_M;
             let pts = st.points.map((p) => ({ x: p.x, z: p.y }));
             if (st.floorEnd === 1) pts = pts.reverse();
-            const lay = layoutStairs(pts, st.widthM, riseM, st.shape, st.turn, st.rails !== false);
+            const inFp = (fp, p) => _insidePoly(fp.map((q) => ({ x: q.x, z: q.y })), p.x, p.z);
+            const onDeck = (num, p) => (where.decks || []).filter((d) => d.floorNumber === num && inFp(d.footprint, p)).sort((a, b) => b.y - a.y)[0];
+            const s = pts[0], e = pts[pts.length - 1];
+            const startDeck = onDeck(floor.floorNumber, s), startY = startDeck ? startDeck.y : floor.z * scale;
+            let endY = target ? target.z * scale : startY + (up ? 1 : -1) * STOREY_M * scale;
+            if (!up) {
+                const below = (where.decks || []).filter((d) => d.floorNumber < floor.floorNumber && d.y < startY - 0.2 * scale && inFp(d.footprint, e))
+                    .sort((a, b) => b.y - a.y)[0];
+                const es = toScene({ x: e.x, y: e.z }, scale);
+                if (below) endY = below.y;
+                else if (where.groundAt && where.main && !_insidePoly(where.main, es.x, es.z)) endY = where.groundAt(es.x, es.z);
+            }
+            const riseM = (endY - startY) / scale;
+            // A side running against a wall (on this floor or the one it reaches) needs no rail: at least 3 of 5 points
+            // along it lie within STAIR_WALL_M of one.
+            const segs = [floor, target].filter(Boolean).flatMap((f) => (f.walls || []).flatMap((wl) =>
+                (wl.points || []).slice(1).map((q, i) => ({ a: wl.points[i], b: q, k: _kindOf(_segMat(wl, i)) }))))
+                .filter((sg) => sg.k !== 'open');
+            const nearWall = (p) => segs.some((sg) => {
+                const dx = sg.b.x - sg.a.x, dy = sg.b.y - sg.a.y, l2 = dx * dx + dy * dy;
+                const t = l2 ? Math.max(0, Math.min(1, ((p.x - sg.a.x) * dx + (p.z - sg.a.y) * dy) / l2)) : 0;
+                return Math.hypot(p.x - (sg.a.x + dx * t), p.z - (sg.a.y + dy * t)) < STAIR_WALL_M;
+            });
+            const railed = st.rails === false ? false
+                : (a, b) => [0.1, 0.3, 0.5, 0.7, 0.9].filter((k) => nearWall({ x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k })).length < 3;
+            const lay = layoutStairs(pts, st.widthM, riseM, st.shape, st.turn, railed);
             // The upper floor of the pair gets the opening.
             const upperNum = up ? (target ? target.floorNumber : null) : floor.floorNumber;
             if (upperNum != null) {
@@ -2687,7 +2727,7 @@ function _buildStairs(building, scale, parent, reg) {
             const g = geo.build();
             // Plan meters to the scene: x mirrors (toScene). A mirror turns every face inside
             // out, so the winding flips back.
-            g.applyMatrix4(new THREE.Matrix4().makeTranslation(0, floor.z * scale, 0).multiply(new THREE.Matrix4().makeScale(-scale, scale, scale)));
+            g.applyMatrix4(new THREE.Matrix4().makeTranslation(0, startY, 0).multiply(new THREE.Matrix4().makeScale(-scale, scale, scale)));
             _flipWinding(g);
             const mesh = new THREE.Mesh(g, looks.get(look));
             mesh.castShadow = true;
@@ -4575,6 +4615,7 @@ const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
 const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 0.235 }, SLAB_EDGE = { w: 0.04, d: 0.2 };
 const DECK_RAISED_M = 0.5;   // higher above the ground than this, a slab shows its edge rather than a skirt
 const DECK_JOIST = { w: 0.038, d: 0.184 }, DECK_JOIST_M = 0.41, DECK_BOARD_T_M = 0.025;   // 2x8 joists at 16 in, 1 in boards
+const STAIR_WALL_M = 0.2;   // a stair side this close to a wall runs against it: no rail on that side
 const DECK_CLEAR_M = 0.1, DECK_CEILING_RISE = 0.5;   // the ground at least 10 cm under a deck's rim, rising 1 in 2 from its edge
 const DECK_FOOTING = { w: 0.3, h: 0.05, depth: 0.15 };   // a 12 in concrete footing, 6 in tall, 2 in out of the ground
 const DECK_GRADE_M = 0.2;    // a deck at grade stands on its joists: its boards at least this far above the ground

@@ -797,7 +797,8 @@ function rectAlong(a, b, w, shrink = 0) {
  * { part, cx, cy, cz, len, h, w, yaw, pitch }: centered at (cx, cy, cz) (cy = height), len along the plan direction
  * yaw (radians from +x toward +z), w across, h vertical, its length axis tilted up by pitch. part: 'tread', 'trim'
  * (risers and stringers), or 'rail' (handrails, posts, balusters).
- * footprints: polygons for the floor opening above (shrunk 0.01 m, so two never touch).
+ * footprints: polygons for the floor opening above (shrunk 0.01 m, so two never touch). rails: true / false for both
+ * sides, or a test (a, b) => boolean on each flight side's line in plan meters ({x, z}), false leaving that side bare.
  */
 export function layoutStairs(points, widthM, riseM, shape = 'straight', turn = 'right', rails = true) {
     const w = Math.max(0.6, Math.min(3, widthM || 0.91));
@@ -913,7 +914,7 @@ function _flightBoxes(out, f, w, rails = true) {
     for (const side of [1, -1]) {
         const across = side * (w / 2 + STAIR.stringer.w / 2);
         B('trim', L / 2, (h0 + h1) / 2 - STAIR.stringer.h / 4, slopeLen, STAIR.stringer.h, STAIR.stringer.w, across, pitch);
-        if (!rails) continue;
+        if (!rails || (typeof rails === 'function' && !rails(at(0, across), at(L, across)))) continue;
         // Handrail 0.91 m above the nosing line, on posts at the flight's ends, a baluster per tread.
         const railY = (h0 + h1) / 2 + STAIR.rail.above;
         B('rail', L / 2, railY, slopeLen, STAIR.rail.h, STAIR.rail.w, across, pitch);
