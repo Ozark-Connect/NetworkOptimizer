@@ -3000,7 +3000,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY,
     const fd = FASCIA.d * scale, fw = FASCIA.w * scale;
     for (const b of fascia) {
         parts.trim.push(_sweep([b.a, b.b], [[-fw / 2, -fd], [fw / 2, -fd], [fw / 2, 0], [-fw / 2, 0]],
-            { across: (u) => new THREE.Vector3().crossVectors(u, b.n), mitreA: b.mitreA, mitreB: b.mitreB, caps: true }));
+            { across: (u) => new THREE.Vector3().crossVectors(u, b.n), upAxis: b.n, mitreA: b.mitreA, mitreB: b.mitreB, caps: true }));
     }
     // Ridge and hip caps: a strip bent over the edge, down both planes, ending flush with the roof.
     const cw = RIDGE_CAP.w * scale / 2, ct = RIDGE_CAP.t * scale, lift = 0.004 * scale;
