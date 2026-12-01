@@ -213,9 +213,11 @@ public class WanDataUsageService : BackgroundService
 
     /// <summary>
     /// The network group ("WAN", "WAN2") of the WAN a configured cellular modem carries, or null.
-    /// A gateway's built-in modem carries the gateway's cellular WAN when it has exactly one. A UniFi
-    /// modem carries the WAN the LAN map draws from it. A third-party modem is an Ethernet WAN like
-    /// any other to the console, so it is never matched: a guess would show another WAN's usage.
+    /// A UniFi modem carries the WAN the LAN map draws from it (ResolveWanCarrier: tunneled over the
+    /// LAN, or on a gateway WAN port). A gateway's built-in modem carries the gateway's one cellular WAN
+    /// that no discrete modem carries; that rests on the gateway reporting a cellular type for it, and
+    /// shows nothing when it does not. A third-party modem is an Ethernet WAN like any other to the
+    /// console, so it is never matched: a guess would show another WAN's usage.
     /// </summary>
     internal static string? ResolveModemWanGroup(
         string? provider, string? host,
@@ -225,12 +227,22 @@ public class WanDataUsageService : BackgroundService
         var gateways = devices.Where(d => d.DeviceType == DeviceType.Gateway).ToList();
         if (gateways.Count == 0) return null;
 
+        static string Norm(string? mac) => (mac ?? "").ToLowerInvariant().Replace("-", ":");
+        var rawByMac = devices.GroupBy(d => Norm(d.Mac)).ToDictionary(g => g.Key, g => g.First());
+        var tunnelByGroup = wanNetworks.Where(n => !string.IsNullOrEmpty(n.Group))
+            .GroupBy(n => n.Group!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().TunnelDevice, StringComparer.OrdinalIgnoreCase);
+        string? Carrier(UniFi.Models.UniFiDeviceResponse gw, string group) =>
+            LanFlowMap.LanFlowMapService.ResolveWanCarrier(group, gw.Mac, tunnelByGroup.GetValueOrDefault(group), rawByMac).ViaMac;
+
         if (CellularModemProviders.ModemProviderKeys.UsesGatewaySsh(provider))
         {
             // An HA pair reports the same WANs on both gateways.
-            var cellular = gateways.SelectMany(g => g.GetWanInterfaces())
-                .Where(w => w.IsCellular)
-                .Select(w => UniFi.GatewayWanHelper.WanNetworkGroupFromKey(w.Key))
+            var cellular = gateways.SelectMany(g => g.GetWanInterfaces()
+                    .Where(w => w.IsCellular)
+                    .Select(w => (Gateway: g, Group: UniFi.GatewayWanHelper.WanNetworkGroupFromKey(w.Key))))
+                .Where(x => Carrier(x.Gateway, x.Group) == null)
+                .Select(x => x.Group)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             return cellular.Count == 1 ? cellular[0] : null;
@@ -241,15 +253,12 @@ public class WanDataUsageService : BackgroundService
             d.DeviceType == DeviceType.CellularModem && string.Equals(d.Ip, h, StringComparison.OrdinalIgnoreCase));
         if (modem == null) return null;
 
-        static string Norm(string? mac) => (mac ?? "").ToLowerInvariant().Replace("-", ":");
-        var rawByMac = devices.GroupBy(d => Norm(d.Mac)).ToDictionary(g => g.Key, g => g.First());
+        var modemMac = Norm(modem.Mac);
         foreach (var gw in gateways)
         {
-            foreach (var (group, tunnelDevice) in wanNetworks)
+            foreach (var group in tunnelByGroup.Keys)
             {
-                if (string.IsNullOrEmpty(group)) continue;
-                var via = LanFlowMap.LanFlowMapService.ResolveWanCarrier(group, gw.Mac, tunnelDevice, rawByMac).ViaMac;
-                if (via != null && via == Norm(modem.Mac)) return group;
+                if (Carrier(gw, group) == modemMac) return group;
             }
         }
         return null;
