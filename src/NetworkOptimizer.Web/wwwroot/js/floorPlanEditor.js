@@ -3172,10 +3172,10 @@ window.fpEditor = {
         if (this._cabinetPopupAt) this._openCabinetPopup(idx, this._cabinetPopupAt);
     },
 
-    // Resizes a run along its front, toward its empty side: each end's free room is how far it can go straight out
-    // along the run before a wall or a same-height cabinet. Growing fills the roomier end first, up to its room, then
-    // the other, and stops at what fits; shrinking pulls in the roomier (free) end, so an end against something stays put. Never measure an
-    // end's distance to any wall: the back wall is within a run's depth of both ends.
+    // Resizes a run along its front: each end's free room is how far it can go straight out along the run before a wall
+    // or a same-height cabinet. Growing closes the nearer gap first, then the other end, and stops at what fits;
+    // shrinking pulls in the roomier (free) end, so an end against something stays put. Never measure an end's
+    // distance to any wall: the back wall is within a run's depth of both ends.
     changeCabinetWidth: function (idx) {
         var self = this, cab = this._cabinets && this._cabinets[idx], input = document.getElementById('fp-cab-w');
         var run = this._cabinetRun(cab), ft = input && parseFloat(input.value);
@@ -3210,7 +3210,11 @@ window.fpEditor = {
         var roomA = room([pts[f], back(pts[(f + 3) % 4])], -1), roomB = room([pts[(f + 1) % 4], back(pts[(f + 2) % 4])], 1);
         var moveA, moveB;
         if (delta > 0) {
-            var first = roomB >= roomA ? 'B' : 'A';
+            // Growing closes the nearer gap first (up to flush with what is there), then extends the other end; an end
+            // already touching something takes none. Never the roomier end first: two runs facing each other across a
+            // room grew toward each other and left the gaps by their neighbors open.
+            var openA = roomA > 0.005, openB = roomB > 0.005;
+            var first = openA && openB ? (roomA <= roomB ? 'A' : 'B') : openA ? 'A' : 'B';
             var r1 = first === 'B' ? roomB : roomA, r2 = first === 'B' ? roomA : roomB;
             // A width past the room on both sides stops at what fits: a run never grows into a wall or cabinet.
             var g1 = Math.min(delta, r1), g2 = Math.min(delta - g1, r2);
