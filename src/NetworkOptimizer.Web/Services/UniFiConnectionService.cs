@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Alerts.Events;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Core.Interfaces;
 using NetworkOptimizer.Storage.Interfaces;
 using NetworkOptimizer.Storage.Models;
@@ -1774,7 +1773,8 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
             WanLoadBalanceType = n.WanLoadBalanceType,
             WanLoadBalanceWeight = n.WanLoadBalanceWeight,
             WanFailoverPriority = n.WanFailoverPriority,
-            WanIfname = n.WanIfname
+            WanIfname = n.WanIfname,
+            LanTunnelWanDevice = n.LanTunnelWanDevice
         }).ToList();
         _networkCacheTime = DateTime.UtcNow;
 
