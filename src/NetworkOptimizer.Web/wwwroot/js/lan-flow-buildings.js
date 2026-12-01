@@ -3370,14 +3370,27 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
         if (!(bottom - groundY > 0.8 * sy)) continue;
         const mid = new THREE.Vector3().addVectors(r.e0, r.e1).multiplyScalar(0.5);
         const overhang = outline ? Math.min(1.2 * scale, _distToLoop({ x: mid.x, z: mid.z }, outline)) : 0.3 * scale;
+        // A run short enough for one downspout drains at its end on an outside corner of the outline (the building's
+        // edge), else the end farther from the building's middle: never an inside corner when an outside one is there.
+        const area = outline ? _signedArea(outline) : 0;
+        const mid0 = outline ? outline.reduce((s, v) => ({ x: s.x + v.x / outline.length, z: s.z + v.z / outline.length }), { x: 0, z: 0 }) : null;
         const ends = [[r.e0, 1], [r.e1, -1]].map(([g, sgn]) => {
-            let c = null, cd = Infinity;
-            for (const v of outline || []) { const dd = Math.hypot(v.x - g.x, v.z - g.z); if (dd < cd) { cd = dd; c = v; } }
-            const wall = c && cd < 2.5 * scale
+            let c = null, ci = -1, cd = Infinity;
+            (outline || []).forEach((v, i) => { const dd = Math.hypot(v.x - g.x, v.z - g.z); if (dd < cd) { cd = dd; c = v; ci = i; } });
+            const near = c && cd < 2.5 * scale;
+            const wall = near
                 ? new THREE.Vector3(c.x, 0, c.z).addScaledVector(r.out, clear).addScaledVector(r.dir, sgn * (DOWNSPOUT.w / 2 + 0.05) * scale)
                 : g.clone().addScaledVector(r.dir, sgn * overhang).addScaledVector(r.out, -overhang + clear);
-            return { wall, sgn };
-        }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline));
+            let outside = false;
+            if (near) {
+                const a = outline[(ci - 1 + outline.length) % outline.length], b = outline[(ci + 1) % outline.length];
+                const turn = (c.x - a.x) * (b.z - c.z) - (c.z - a.z) * (b.x - c.x);
+                outside = Math.sign(turn) === Math.sign(area);
+            }
+            const far = mid0 ? Math.hypot(wall.x - mid0.x, wall.z - mid0.z) : 0;
+            return { wall, sgn, outside, far };
+        }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline))
+            .sort((p, q) => (q.outside - p.outside) || (q.far - p.far));
         for (const { wall } of r.len > DOWNSPOUT_SPAN_M * scale ? ends : ends.slice(0, 1)) {
             if (spoutsAt.some((q) => Math.hypot(q.x - wall.x, q.z - wall.z) < DOWNSPOUT_SHARE_M * scale)) continue;
             // The outlet under the gutter's bottom, centered in the channel, at the wall point's place along the run.
