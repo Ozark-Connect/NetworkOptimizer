@@ -2404,10 +2404,10 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
 
     const see = { transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.DoubleSide };
     let mat;
+    let frame = null;
     if (covering === 'glass') {
-        // Greenhouse glazing: the texture's alpha carries the glass's see-through and the bars' solid frame.
-        mat = new THREE.MeshStandardMaterial({ ...see, opacity: 1, map: _tiledWallTex(_glassRoofEntry()), roughness: 0.12,
-            metalness: 0.2, envMapIntensity: 1.4 });
+        mat = new THREE.MeshStandardMaterial({ ...see, opacity: GLASS_ROOF_OPACITY, color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.4 });
+        frame = _glassRoofFrame(pos, roofIdx.length, scale);
     } else {
         const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
         mat = new THREE.MeshStandardMaterial({ ...see, map: _tiledWallTex(shingles), roughness: 0.9,
@@ -2427,6 +2427,14 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     reg.wallStates.push(state);
     reg.walls.push(mesh);
     parent.add(mesh);
+    // The glass roof's frame fades with its glass in the cutaway (its own material: the shared frame one must not).
+    if (frame) {
+        frame.material.userData.base = frame.material.opacity;
+        frame.userData.wall = state;
+        state.meshes.push(frame);
+        reg.walls.push(frame);
+        parent.add(frame);
+    }
 }
 
 // The gable ends' look: the top floor's outline material (its exterior look), and the exterior color that covers the
@@ -2586,25 +2594,79 @@ function _shingleEntry() {
     return _shingles;
 }
 
-let _glassRoof = null;
-// A glass roof on the shingles' 3 m tile (u along the eaves, v up the slope): dark aluminum glazing bars running up the
-// slope every 0.6 m and a purlin across every 1.5 m, over clear glass at GLASS_ROOF_OPACITY.
-function _glassRoofEntry() {
-    const size = _tier === 'low' ? 512 : 1024;
-    if (_glassRoof && _glassRoof.size === size) return _glassRoof;
-    const c = document.createElement('canvas');
-    c.width = c.height = size;
-    const g = c.getContext('2d'), px = size / SHINGLE_TILE_M, bar = Math.max(2, Math.round(0.05 * px));
-    g.fillStyle = `rgba(159,196,216,${GLASS_ROOF_OPACITY})`;
-    g.fillRect(0, 0, size, size);
-    g.fillStyle = 'rgb(58,61,66)';
-    for (let x = 0; x < SHINGLE_TILE_M - 1e-6; x += 0.6) g.fillRect(Math.round(x * px - bar / 2), 0, bar, size);
-    for (let y = 0; y < SHINGLE_TILE_M - 1e-6; y += 1.5) g.fillRect(0, Math.round(y * px - bar / 2), size, bar);
-    // The bars at 0 straddle the tile's edge: their other half on the far side.
-    g.fillRect(size - Math.ceil(bar / 2), 0, Math.ceil(bar / 2), size);
-    g.fillRect(0, size - Math.ceil(bar / 2), size, Math.ceil(bar / 2));
-    _glassRoof = { canvas: c, size };
-    return _glassRoof;
+// A greenhouse roof's aluminum frame, as boxes on the glass (scene units, roof triangles first in pos): a glazing bar
+// up each slope every GLAZING_BAR_M, a purlin across every PURLIN_M, and a frame member on every edge of a roof plane
+// (eaves, ridges, hips, valleys, rakes); the diagonal two triangles of one plane share gets none. One InstancedMesh.
+const GLAZING_BAR_M = 0.6, PURLIN_M = 1.2;
+const ROOF_BAR = { w: 0.045, d: 0.06 }, ROOF_EDGE = { w: 0.08, d: 0.08 };
+function _glassRoofFrame(pos, roofTris, scale) {
+    const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    const up = new THREE.Vector3(0, 1, 0), bars = [];
+    const planeKey = (n, d) => `${n.x.toFixed(3)},${n.y.toFixed(3)},${n.z.toFixed(3)},${(d / scale).toFixed(2)}`;
+    const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
+    const edges = new Map();
+    for (let t = 0; t < roofTris; t++) {
+        const tri = [V(t * 3), V(t * 3 + 1), V(t * 3 + 2)];
+        const n = new THREE.Vector3().subVectors(tri[1], tri[0]).cross(new THREE.Vector3().subVectors(tri[2], tri[0]));
+        if (n.lengthSq() < 1e-12) continue;
+        n.normalize();
+        if (n.y < 0) n.negate();
+        const h = Math.abs(n.y) > 0.999 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3().crossVectors(up, n).normalize();
+        const s = new THREE.Vector3().crossVectors(n, h).normalize();
+        const off = tri[0].dot(n), key = planeKey(n, off);
+        // Edges: one shared by two triangles of the same plane is the plane's internal diagonal.
+        for (let k = 0; k < 3; k++) {
+            const a = tri[k], b = tri[(k + 1) % 3], ka = ptKey(a), kb = ptKey(b);
+            const ek = (ka < kb ? ka + '|' + kb : kb + '|' + ka) + '|' + key;
+            const e = edges.get(ek);
+            if (e) e.n++; else edges.set(ek, { a, b, nrm: n, n: 1 });
+        }
+        // Bars clipped to the triangle: lines u = const (glazing bars) and v = const (purlins), on global grids so
+        // the triangles of one plane line up.
+        const uv = tri.map((p) => [p.dot(h), p.dot(s)]);
+        const clip = (axis, c) => {
+            const hits = [];
+            for (let k = 0; k < 3; k++) {
+                const p = uv[k], q = uv[(k + 1) % 3], dp = p[axis] - c, dq = q[axis] - c;
+                if ((dp < 0) === (dq < 0) || Math.abs(dp - dq) < 1e-9) continue;
+                const f = dp / (dp - dq);
+                hits.push(p[1 - axis] + f * (q[1 - axis] - p[1 - axis]));
+            }
+            return hits.length >= 2 ? [Math.min(...hits), Math.max(...hits)] : null;
+        };
+        const at = (u, v) => new THREE.Vector3().addScaledVector(h, u).addScaledVector(s, v).addScaledVector(n, off);
+        for (const [axis, step] of [[0, GLAZING_BAR_M * scale], [1, PURLIN_M * scale]]) {
+            const lo = Math.min(...uv.map((p) => p[axis])), hi = Math.max(...uv.map((p) => p[axis]));
+            for (let c = Math.ceil(lo / step) * step; c < hi; c += step) {
+                const seg = clip(axis, c);
+                if (!seg || seg[1] - seg[0] < 0.05 * scale) continue;
+                const a = axis === 0 ? at(c, seg[0]) : at(seg[0], c), b = axis === 0 ? at(c, seg[1]) : at(seg[1], c);
+                bars.push({ a, b, n, size: ROOF_BAR });
+            }
+        }
+    }
+    for (const e of edges.values()) if (e.n === 1) bars.push({ a: e.a, b: e.b, n: e.nrm, size: ROOF_EDGE });
+    if (!bars.length) return null;
+
+    const mat = _partMaterial('frame');
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, bars.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), basis = new THREE.Matrix4();
+    bars.forEach((bar, i) => {
+        const along = new THREE.Vector3().subVectors(bar.b, bar.a), len = along.length();
+        along.normalize();
+        // A right-handed basis (x along the bar, y off the glass, z = x cross y): a reflection would twist the box.
+        const normal = bar.n.clone().addScaledVector(along, -bar.n.dot(along)).normalize();
+        const across = new THREE.Vector3().crossVectors(along, normal);
+        basis.makeBasis(along, normal, across);
+        q.setFromRotationMatrix(basis);
+        // Sits on the glass: its underside on the glass plane.
+        const c = new THREE.Vector3().addVectors(bar.a, bar.b).multiplyScalar(0.5).addScaledVector(normal, bar.size.d * scale / 2);
+        m4.compose(c, q, new THREE.Vector3(len + bar.size.w * scale, bar.size.d * scale, bar.size.w * scale));
+        mesh.setMatrixAt(i, m4);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
+    return mesh;
 }
 
 let _archShingles = null;
