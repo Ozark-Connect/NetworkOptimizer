@@ -5141,7 +5141,7 @@ window.fpEditor = {
         // deck wrapping a building ends flush with the building's far side). ux, uy: the drawing direction in the
         // snap's units (lng scaled by cos(lat)); curLen: how far the cursor is along it. The snapped length, or null.
         this._snapToOutlineLine = function (prev, ux, uy, curLen) {
-            if (self._drawKind === 'cabinets' || !self._allWalls) return null;
+            if (self._drawKind === 'cabinets' || self._drawingOpening() || !self._allWalls) return null;
             var cosLat = Math.cos(prev.lat * Math.PI / 180), reach = 0.3 / 111320, best = null, bestD = reach;
             self._allWalls.forEach(function (w) {
                 var p = w.points;
@@ -5160,12 +5160,18 @@ window.fpEditor = {
             return best;
         };
 
+        // A door or window is drawn to its own width: its length never snaps.
+        this._drawingOpening = function () {
+            var k = self._wallKind(self._currentWall && self._currentWall.material);
+            return k === 'door' || k === 'window';
+        };
+
         // End alignment: the line ends square across from a nearby wall's corner (within 6 m to the side), so it lines
         // up with something: two opposite walls of a room come out equal, and an end stops flush with a wall beside it.
         // Corners of this floor's walls and of the shape being drawn; on an empty floor, the floors above and below
         // (an outline drawn over the one below). Within 1 m of the cursor; the nearest wins. The snapped length, or null.
         this._snapAlignEnd = function (prev, ux, uy, curLen) {
-            if (self._drawKind === 'cabinets') return null;
+            if (self._drawKind === 'cabinets' || self._drawingOpening()) return null;
             var cosLat = Math.cos(prev.lat * Math.PI / 180), k = 111320;
             var reach = 1.0 / k, side = 6.0 / k, best = null, bestD = reach;
             // A door's or window's edge is no corner to line up with: a wall stopping short of one (a buffer) draws free.
