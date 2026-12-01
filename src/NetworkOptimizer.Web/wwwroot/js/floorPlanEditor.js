@@ -2132,7 +2132,7 @@ window.fpEditor = {
         });
         // Right-click: group popup on a selected segment, else that segment's own popup
         layer.on('contextmenu', function (e) {
-            if (self._drawing()) return;
+            if (self._drawing() && !(self._shiftSelects() && self._inMultiSel(wi, si))) return;
             L.DomEvent.stopPropagation(e);
             if (e.originalEvent) e.originalEvent.preventDefault();
             if (self._inMultiSel(wi, si)) {
@@ -3544,7 +3544,11 @@ window.fpEditor = {
         if (!this._shiftCursorBound) {
             this._shiftCursorBound = true;
             var setShiftCursor = function (on) {
-                if (self._map) self._map.getContainer().classList.toggle('fp-shift-select', on && !!self._selectUsable);
+                if (!self._map) return;
+                var c = self._map.getContainer();
+                c.classList.toggle('fp-shift-select', on && !!self._selectUsable);
+                // Drawing, the arrow while Shift selects (as in Select walls), else the tool's own cursor back.
+                if (self._drawing()) c.style.cursor = on && self._shiftSelects() ? 'default' : self._drawPan ? '' : 'crosshair';
             };
             document.addEventListener('keydown', function (e) { if (e.key === 'Shift') setShiftCursor(true); });
             document.addEventListener('keyup', function (e) { if (e.key === 'Shift') setShiftCursor(false); });
@@ -3582,7 +3586,7 @@ window.fpEditor = {
             var touch = usePointer && e.pointerType === 'touch';
             if (touch && !self._selectActive()) return;
             if (e.button !== 0 || !(e.shiftKey || self._selectActive())) return;
-            if (!self._wallsEditable || self._drawing() || self._placementActive || self._activeMoveHandlers || self._moveMarker) return;
+            if (!self._wallsEditable || (self._drawing() && !(e.shiftKey && self._shiftSelects())) || self._placementActive || self._activeMoveHandlers || self._moveMarker) return;
             if (!self._allWalls || self._allWalls.length === 0 || !self._wallLayer || self._wallLayer.getLayers().length === 0) return;
             if (e.target.closest && e.target.closest('.leaflet-popup, .leaflet-control, .leaflet-marker-icon')) return;
             e.stopPropagation();
@@ -3723,6 +3727,11 @@ window.fpEditor = {
     // Select stacks on a draw mode: drawing pauses while it is on, and Done, Esc, Select, or Pan returns to drawing.
     // _drawing() is true only while a draw mode takes map clicks.
     _drawing: function () { return !!this._isDrawing && !this._drawSelect; },
+    // Shift while drawing, between shapes: selects walls (a click, or a box) as Select walls does. Mid-shape Shift stays
+    // free-form.
+    _shiftSelects: function () {
+        return this._drawing() && !!this._selectOffered && !(this._currentWall && this._currentWall.points.length > 0);
+    },
     _selectActive: function () {
         return !!this._selectUsable && (this._isDrawing ? !!this._drawSelect : this._wallTool === 'select');
     },
@@ -5173,6 +5182,14 @@ window.fpEditor = {
         // Click handler
         this._wallClickHandler = function (e) {
             if (self._drawSelect) return;
+            // Walls Shift-selected while drawing: a plain click drops the selection, and the next one draws.
+            if (!e.originalEvent.shiftKey && self._multiSel && self._multiSel.length) {
+                self._clearMultiSel();
+                self._wallSelection = { wallIdx: null, segIdx: null };
+                if (self._wallHighlightLayer) self._wallHighlightLayer.clearLayers();
+                self._map.closePopup();
+                return;
+            }
             // A click within 15 cm of the shape's own first point closes it, at any zoom (the pixel snap below misses a
             // near miss when zoomed out, and the outline was left a few centimeters open).
             if (!e.originalEvent.shiftKey && self._drawKind === 'walls' && self._currentWall && self._currentWall.points.length >= 3) {
