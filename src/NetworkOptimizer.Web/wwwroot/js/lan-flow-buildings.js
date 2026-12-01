@@ -2709,7 +2709,7 @@ function _barsMesh(bars, mat, scale) {
     return mesh;
 }
 
-// A floor's attached lean-tos (_annexWalls): wood posts at most POST_SPACING_M apart along the open run, a header
+// A floor's attached lean-tos (_annexWalls): wood posts at most ANNEX_BAY_M apart along the front, a header
 // following the roof's slope, a lean-to roof falling from the building's eave at the outline to the posts (the
 // building's covering), and a concrete slab. The roof is in the cutaway like the main roof.
 function _buildAnnexes(floor, scale, floorY, wallH, building, parent, reg) {
@@ -3070,7 +3070,7 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale) {
 const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
 
 // A floor's open sides: 4x4 posts at the ends of every Open (Posts) or guardrail segment of its outline and at most
-// POST_SPACING_M apart, and a header beam under the eave along each. Wood, or metal along a metal guardrail.
+// ANNEX_BAY_M (open) or POST_SPACING_M (guardrail) apart, and a header beam under the eave along each. Wood, or metal along a metal guardrail.
 function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
     let outline = null, area = 0;
     for (const w of sFloor.walls || []) {
@@ -3089,7 +3089,9 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
         const geo = mat === 'guardrail_metal' ? geos.metal : geos.wood;
         const p = pts[i], q = pts[i + 1], L = Math.hypot(q.x - p.x, q.y - p.y);
         if (L < 0.05) continue;
-        const n = Math.max(1, Math.ceil(L / POST_SPACING_M));
+        // An Open (Posts) side spans up to a car bay between posts (a drive-in end stays open); a guardrail's run
+        // keeps the closer spacing.
+        const n = Math.max(1, Math.ceil(L / (kind === 'open' ? ANNEX_BAY_M : POST_SPACING_M)));
         for (let k = 0; k <= n; k++) {
             const pt = { x: p.x + (q.x - p.x) * k / n, y: p.y + (q.y - p.y) * k / n };
             const id = `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)}`;
