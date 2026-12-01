@@ -123,6 +123,10 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Wired links run like real cabling from your floor plans' walls: down the wall, under the floor or over the ceiling, and up to the other device; underground between buildings, through the soffit to an eave device, up to a satellite dish in the attic; desk switches lay their devices' cables out in nested lanes; cables to devices sitting together run as one bundle off the wall and split there; tidy right angles where no walls are drawn but devices are placed; straight links on a site with no walls and no placed devices
   - Rendered look: sun shadows, ambient occlusion, soft room lighting on the floors, plank, concrete (basements and garages) or OSB (sheds) floors, and a see-through ground showing basements and buried runs
   - Dollhouse walls: walls facing the camera, and the roof seen from above, fade as you orbit, so you see into every room
+  - Doors, windows, and glass walls as real 3D frames, leaves, glass, and hardware: entry double doors, carriage doors, sectional garage doors, sliders, french doors, double-hung windows
+  - Partial-height walls, ceiling-hung walls, and guardrails (wood, metal, glass) at their set height; stairs with landings and switchbacks, opening the floor above
+  - Wall textures with relief, wall colors per side, Unfinished walls (open studs on OSB), shed walls with exposed framing, and shingled roofs
+  - **High detail** in **Overlays** switches between full and lighter rendering; phones fall back to the lighter one when full detail fails
   - **Mode** switch (**Map** / **Orbit**) in **Controls** (atop **Overlays** on a phone), remembered per user on every site: Orbit restores drag-to-rotate
   - **Reposition Device** and **Reset Position** (back to automatic placement; not for APs, whose position is their Signal Map place); **Hide Device** takes a client out of your own view of the map, and **Hide Group** removes a multi-client port's group node so its members draw from the device upstream, with **Hidden Devices** in Overlays to bring either back; run Upstream Discovery from a WAN globe, or move it with **Reposition ISP** (saved per WAN and ISP: a new ISP starts from the automatic spot) and **Reset Position**
   - Double-click a client for Client Performance, an access point for its clients in Wi-Fi Optimizer's Client Stats, a UniFi cellular modem monitored in Cellular Stats for its series there, a switch or gateway for Port Statistics, or a WAN globe for its ISP Health
@@ -592,8 +596,13 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Leaving the page while a wall is half drawn asks first
     - Deleting a segment from a closed outline keeps it one wall; redrawing the gap joins it back up and closes the outline, with the new piece facing the right way
     - Selecting segments that run in one straight line in one material offers **Merge**, which makes them one segment
+    - A wall's height as a percent from the floor or from the ceiling; partial walls attenuate the heatmap only where a signal passes through them
+    - Guardrail (Wood), Guardrail (Metal), and Guardrail (Glass) materials, and Exterior (Shed)
+    - A color per side of a wall, from paint and stain presets or any color, or Unfinished
+    - Draw Stairs: straight, L-shaped, or switchback stairs, up or down, shown on the floors they join; the heatmap passes through their opening
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace
     - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs (adopted APs by MAC, the rest as planned APs)
+    - Custom materials named as railings import as guardrails; a custom material's height band becomes the wall's height (Fill Above & Below keeps it full height)
     - Laid down as a template: drag and rotate on the map, or snap onto an existing building's outline as a new or replaced floor
     - Floors aligned in InnerSpace import as one building; each floor can be added as a new floor, mapped over an existing floor, or left out, and APs can be left out
     - Separate outlines on one floor import as separate buildings, or together with Import as one building
