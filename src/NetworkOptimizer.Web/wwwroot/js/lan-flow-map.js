@@ -171,7 +171,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=39';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=40';
 
 const COLORS = {
     background: 0x1c2128,
@@ -3593,6 +3593,8 @@ export class LanFlowMap {
             metre: scale, planMetre: scale, wallHeightM: CEILING_M, slack: 0.35 * scale, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
             // The wall's drawn face plus a cable's width: a drop behind a wall-hung device clears the wall.
             face: DRAWN_WALL_M * scale / 2 + CABLE_INSET / 3 + WALL_CLEAR_M * scale,
+            // The buildings' terrain (lan-flow-buildings.js), read when a cable is planned: it is rebuilt with them.
+            groundAt: (x, z) => this.buildingGroup?.userData?.groundAt?.(x, z) ?? null,
         });
     }
 
