@@ -241,7 +241,7 @@ window.fpEditor = {
             }
 
             // Priority 4: Finish/cancel current shape being drawn (stay in draw mode)
-            if (self._isDrawing && self._currentWall) {
+            if (self._drawing() && self._currentWall) {
                 // >= 2 points: commit the wall; < 2 points: just cancel and clean up
                 self.commitCurrentWall();
                 return;
@@ -255,6 +255,12 @@ window.fpEditor = {
             if (self._wallSelection && (self._wallSelection.wallIdx !== null || self._wallSelection.segIdx !== null)) {
                 self._wallSelection = { wallIdx: null, segIdx: null };
                 if (self._wallHighlightLayer) self._wallHighlightLayer.clearLayers();
+                return;
+            }
+
+            // Priority 5b: Select stacked on a draw mode goes back to drawing
+            if (self._drawSelect) {
+                self._setDrawSelect(false);
                 return;
             }
 
@@ -360,7 +366,7 @@ window.fpEditor = {
                     exempt: function () { return !!container.closest('.fp-fullscreen'); },
                     touch: true,
                     // Select keeps map dragging on, but a finger draws its box, not a page scroll.
-                    touchExempt: function () { return self._wallTool === 'select' && !!self._selectUsable; }
+                    touchExempt: function () { return self._selectActive(); }
                 });
             }
 
@@ -1611,7 +1617,7 @@ window.fpEditor = {
                 marker.on('contextmenu', function (e) {
                     L.DomEvent.stopPropagation(e);
                     if (e.originalEvent) e.originalEvent.preventDefault();
-                    if (!self._toolboxState.editable || self._isDrawing) return;
+                    if (!self._toolboxState.editable || self._drawing()) return;
                     m.closePopup();
                     L.popup({ closeButton: false, autoPan: false, offset: [0, -14] })
                         .setLatLng(e.target.getLatLng())
@@ -2025,14 +2031,14 @@ window.fpEditor = {
     _bindSegEvents: function (layer, wi, si) {
         var self = this;
         layer.on('click', function (e) {
-            if (self._isDrawing) return; // Don't intercept clicks during wall drawing
+            if (self._drawing()) return; // Don't intercept clicks during wall drawing
             L.DomEvent.stopPropagation(e);
             if (Date.now() < self._suppressClickUntil) return;
             self._handleSegClick(e, wi, si);
         });
         // Right-click: group popup on a selected segment, else that segment's own popup
         layer.on('contextmenu', function (e) {
-            if (self._isDrawing) return;
+            if (self._drawing()) return;
             L.DomEvent.stopPropagation(e);
             if (e.originalEvent) e.originalEvent.preventDefault();
             if (self._inMultiSel(wi, si)) {
@@ -2147,7 +2153,7 @@ window.fpEditor = {
             : '';
         if (this._wallsEditable)
             hintHtml += '<div style="font-size:11px;color:#94a3b8;margin-bottom:4px">' +
-                (this._wallTool === 'select' ? 'Drag a box or Shift+click to select several' : 'Shift+click or Shift+drag to select several') +
+                (this._selectActive() ? 'Drag a box or Shift+click to select several' : 'Shift+click or Shift+drag to select several') +
                 '</div>';
 
         // Popup with material dropdown, split, and delete buttons
@@ -2695,7 +2701,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=11');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=12');
         return this._openingsMod;
     },
 
@@ -2770,7 +2776,7 @@ window.fpEditor = {
         if (!ghost && this._stairsEditable) {
             shapes.forEach(function (p) {
                 p.on('click', function (e) {
-                    if (self._isDrawing) return;
+                    if (self._drawing()) return;
                     L.DomEvent.stopPropagation(e);
                     self._openStairPopup(idx, e.latlng);
                 });
@@ -2905,7 +2911,7 @@ window.fpEditor = {
         L.polyline([ll[f], ll[(f + 1) % 4]], { color: '#ededef', weight: 3, opacity: 0.9, interactive: false }).addTo(this._cabinetLayer);
         if (this._cabinetsEditable) {
             poly.on('click', function (e) {
-                if (self._isDrawing) return;
+                if (self._drawing()) return;
                 L.DomEvent.stopPropagation(e);
                 self._openCabinetPopup(idx, e.latlng);
             });
@@ -3048,9 +3054,9 @@ window.fpEditor = {
         container.addEventListener(DOWN, function (e) {
             // Touch has no Shift: a finger draws the box only with the Select tool on, else it pans.
             var touch = usePointer && e.pointerType === 'touch';
-            if (touch && self._wallTool !== 'select') return;
-            if (e.button !== 0 || !(e.shiftKey || self._wallTool === 'select')) return;
-            if (!self._wallsEditable || self._isDrawing || self._placementActive || self._activeMoveHandlers || self._moveMarker) return;
+            if (touch && !self._selectActive()) return;
+            if (e.button !== 0 || !(e.shiftKey || self._selectActive())) return;
+            if (!self._wallsEditable || self._drawing() || self._placementActive || self._activeMoveHandlers || self._moveMarker) return;
             if (!self._allWalls || self._allWalls.length === 0 || !self._wallLayer || self._wallLayer.getLayers().length === 0) return;
             if (e.target.closest && e.target.closest('.leaflet-popup, .leaflet-control, .leaflet-marker-icon')) return;
             e.stopPropagation();
@@ -3188,7 +3194,52 @@ window.fpEditor = {
         this._updateWallToolbox();
     },
 
+    // Select stacks on a draw mode: drawing pauses while it is on, and Done, Esc, Select, or Pan returns to drawing.
+    // _drawing() is true only while a draw mode takes map clicks.
+    _drawing: function () { return !!this._isDrawing && !this._drawSelect; },
+    _selectActive: function () {
+        return !!this._selectUsable && (this._isDrawing ? !!this._drawSelect : this._wallTool === 'select');
+    },
+
+    _setDrawSelect: function (on, skipToolbox) {
+        var m = this._map;
+        on = !!on && !!this._isDrawing;
+        if (!m || on === !!this._drawSelect) return;
+        if (on) {
+            // A shape in progress finishes first, as Esc would; selecting never edits a half-drawn shape.
+            if (this._currentWall && this._currentWall.points.length > 0) this.commitCurrentWall();
+            this._clearDrawPreviews();
+            this._stopEdgePan();
+            this._drawSelect = true;
+            m.dragging.enable();
+            m.getContainer().style.cursor = '';
+        } else {
+            this._drawSelect = false;
+            this._clearMultiSel();
+            this._wallSelection = { wallIdx: null, segIdx: null };
+            if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
+            m.closePopup();
+            if (this._isDrawing) {
+                if (this._drawPan) m.dragging.enable(); else m.dragging.disable();
+                m.getContainer().style.cursor = this._drawPan ? '' : 'crosshair';
+                this._startEdgePan();
+            }
+        }
+        if (!skipToolbox) this._updateWallToolbox();
+    },
+
+    _clearDrawPreviews: function () {
+        var m = this._map;
+        ['_previewLine', '_previewLengthLabel', '_snapIndicator', '_snapGuideLine', '_snapAngleMarker', '_cabinetPreview'].forEach(function (k) {
+            if (this[k]) { m.removeLayer(this[k]); this[k] = null; }
+        }, this);
+        this._snapToClose = false;
+    },
+
     _onToolboxClick: function (tool) {
+        if (this._drawSelect && (tool === 'select' || tool === 'done')) { this._setDrawSelect(false); return; }
+        if (this._drawSelect && tool === 'pan') { this._setDrawSelect(false); this._setDrawPan(true); return; }
+        if (tool === 'select' && this._isDrawing) { this._setDrawSelect(true); return; }
         if (tool === 'pan' && this._isDrawing) { this._setDrawPan(!this._drawPan); return; }
         if (tool === 'pan' || tool === 'select') { this._setWallTool(tool); return; }
         if (tool === 'undo' && this._isDrawing) { this._undoLastPoint(); return; }
@@ -3252,7 +3303,10 @@ window.fpEditor = {
         if (st.editable && !added) this._wallToolbox.addTo(m);
         if (!st.editable && added) this._wallToolbox.remove();
         var hasWalls = this._wallLayer && this._wallLayer.getLayers().length > 0;
-        this._selectUsable = st.editable && st.floor && this._wallsEditable && hasWalls && !this._isDrawing && !this._placementActive;
+        this._selectOffered = !!(st.editable && st.floor && this._wallsEditable && hasWalls && !this._placementActive);
+        // Select stacked on a draw mode ends with the draw mode, or when nothing is left to select.
+        if (this._drawSelect && (!this._isDrawing || !this._selectOffered)) this._setDrawSelect(false, true);
+        this._selectUsable = this._selectOffered && (!this._isDrawing || !!this._drawSelect);
         if (!this._selectUsable && !this._isDrawing) this._wallTool = 'pan';
         this._renderToolbox();
     },
@@ -3270,20 +3324,23 @@ window.fpEditor = {
             draw: st.mode === 'walls' ? 'Done Drawing' : 'Draw Layout',
             stairs: stairsMode ? 'Done Drawing Stairs' : 'Draw Stairs',
             cabinets: cabinetsMode ? 'Done Drawing Cabinets' : 'Draw Cabinets',
-            undo: drawing ? 'Undo Point' : 'Undo Wall',
+            // While selecting there is no point to undo: Undo removes the last wall, as outside drawing.
+            undo: drawing && !this._drawSelect ? 'Undo Point' : 'Undo Wall',
             aps: st.mode === 'aps' ? 'Done' : st.apLabel,
             'plan-aps': st.mode === 'plan-aps' ? 'Done' : st.planLabel,
-            done: drawing ? (st.shape ? 'Finish Shape' : 'Done Drawing')
+            done: this._drawSelect ? 'Done Selecting'
+                : drawing ? (st.shape ? 'Finish Shape' : 'Done Drawing')
                 : (st.mode === 'aps' || st.mode === 'plan-aps') ? 'Done' : 'Done Editing'
         };
         var active = {
-            pan: drawing ? !!this._drawPan : (this._wallTool === 'pan' && st.mode !== 'aps' && st.mode !== 'plan-aps'),
-            select: this._wallTool === 'select' && this._selectUsable,
+            pan: drawing ? !!this._drawPan && !this._drawSelect : (this._wallTool === 'pan' && st.mode !== 'aps' && st.mode !== 'plan-aps'),
+            select: this._selectActive(),
             draw: st.mode === 'walls', stairs: stairsMode, cabinets: cabinetsMode, undo: false, aps: st.mode === 'aps', 'plan-aps': st.mode === 'plan-aps'
         };
         var disabled = {
-            pan: false, select: !this._selectUsable,
-            draw: !st.floor, stairs: !st.floor, cabinets: !st.floor, undo: !st.floor, aps: false, 'plan-aps': false
+            pan: false, select: !this._selectOffered,
+            draw: !st.floor, stairs: !st.floor, cabinets: !st.floor, aps: false, 'plan-aps': false,
+            undo: !st.floor || (!!this._drawSelect && this._drawKind !== 'walls')
         };
         var el = this._wallToolbox && this._wallToolbox.getContainer();
         if (el) {
@@ -3300,7 +3357,7 @@ window.fpEditor = {
             el.querySelector('[data-group="done"]').style.display = editing ? '' : 'none';
             el.querySelector('[data-group="walls"] [data-tool="select"]').style.display = st.floor ? '' : 'none';
         }
-        m.getContainer().classList.toggle('fp-tool-select', this._wallTool === 'select' && self._selectUsable);
+        m.getContainer().classList.toggle('fp-tool-select', this._selectActive());
     },
 
     // Liang-Barsky clip: true when segment a-b touches the box (container pixels).
@@ -4228,6 +4285,9 @@ window.fpEditor = {
 
         this._drawKind = kind === 'stairs' || kind === 'cabinets' ? kind : 'walls';
         this._isDrawing = true;
+        this._drawSelect = false;
+        this._wallSelection = { wallIdx: null, segIdx: null };
+        if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
         if (!this._beforeUnload) {
             this._beforeUnload = function (e) {
                 if (self.hasPendingWall()) { e.preventDefault(); e.returnValue = ''; }
@@ -4330,6 +4390,7 @@ window.fpEditor = {
 
         // Click handler
         this._wallClickHandler = function (e) {
+            if (self._drawSelect) return;
             // Close-shape snap
             if (self._snapToClose && self._currentWall && self._currentWall.points.length >= 3) {
                 var fp = self._currentWall.points[0];
@@ -4428,6 +4489,7 @@ window.fpEditor = {
         // The second click already queued an addWallPoint via async C# interop,
         // so we delay briefly to let that point arrive before committing.
         this._wallDblClickHandler = function (e) {
+            if (self._drawSelect) return;
             L.DomEvent.stopPropagation(e);
             L.DomEvent.preventDefault(e);
             // The dblclick includes two click events that each add a point.
@@ -4466,6 +4528,7 @@ window.fpEditor = {
         this._snapIndicator = null;
 
         this._wallMoveHandler = function (e) {
+            if (self._drawSelect) return;
             // Show vertex snap indicator even before first point is placed
             if (!self._currentWall || self._currentWall.points.length === 0) {
                 // Wider bg snap (50ft/15m) for cornerstone (empty floor)
@@ -4600,6 +4663,8 @@ window.fpEditor = {
     exitDrawMode: function () {
         var m = this._map;
         if (!m) return;
+        // Select stacked on the draw mode ends with it; its selection goes too.
+        if (this._drawSelect) this._setDrawSelect(false, true);
         this._isDrawing = false;
         if (this._beforeUnload) {
             window.removeEventListener('beforeunload', this._beforeUnload);
