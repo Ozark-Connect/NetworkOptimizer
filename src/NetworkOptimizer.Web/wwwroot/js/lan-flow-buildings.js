@@ -185,6 +185,80 @@ function _structural(building) {
     }) };
 }
 
+// A crawl space: a floor below ground whose whole outline hangs from the ceiling (every outline segment a plain wall
+// whose band starts above the floor and reaches the ceiling). Its floor is the ground under the house, which those
+// walls' bottom edges trace at differing heights where the grade slopes: a plane fitted through them (least squares
+// over each segment's midpoint, weighted by length). Returns { y(x, z) in scene units, outline } or null. Every other
+// floor, a basement with full-height walls included, is null and builds as before.
+function _crawlSpace(floor, scale, floorY, wallH) {
+    if (!floor || floor.floorNumber >= 1) return null;
+    let outline = null, best = 0;
+    for (const w of floor.walls || []) {
+        const p = w.points || [];
+        if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 0.05) continue;
+        const a = Math.abs(_signedArea(p.map((q) => ({ x: q.x, z: q.y }))));
+        if (a > best) { best = a; outline = w; }
+    }
+    if (!outline) return null;
+    const s = [];
+    const pts = outline.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+        const lenM = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+        if (lenM < 0.01) continue;
+        const mat = _segMat(outline, i), band = _segBand(outline, i, mat, lenM);
+        if (_kindOf(mat) !== 'wall' || !(band[0] > 0.02 && band[1] >= 0.98)) return null;
+        const a = toScene(pts[i], scale), b = toScene(pts[i + 1], scale);
+        s.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, y: floorY + band[0] * wallH, w: lenM });
+    }
+    if (s.length < 3) return null;
+    // Weighted least squares for y = c0 + c1 dx + c2 dz about the weighted centroid (well conditioned).
+    const W = s.reduce((t, q) => t + q.w, 0);
+    const mx = s.reduce((t, q) => t + q.w * q.x, 0) / W, mz = s.reduce((t, q) => t + q.w * q.z, 0) / W;
+    const my = s.reduce((t, q) => t + q.w * q.y, 0) / W;
+    let sxx = 0, sxz = 0, szz = 0, sxy = 0, szy = 0;
+    for (const q of s) {
+        const dx = q.x - mx, dz = q.z - mz, dy = q.y - my;
+        sxx += q.w * dx * dx; sxz += q.w * dx * dz; szz += q.w * dz * dz; sxy += q.w * dx * dy; szy += q.w * dz * dy;
+    }
+    const det = sxx * szz - sxz * sxz;
+    const c1 = Math.abs(det) > 1e-9 ? (sxy * szz - szy * sxz) / det : 0, c2 = Math.abs(det) > 1e-9 ? (szy * sxx - sxy * sxz) / det : 0;
+    const lo = floorY, hi = floorY + wallH * 0.95;
+    return { outline, y: (x, z) => Math.max(lo, Math.min(hi, my + c1 * (x - mx) + c2 * (z - mz))) };
+}
+
+// The crawl space's outline built floor to ceiling: _warpToCrawl brings its bottom down onto the crawl floor.
+function _fullHeight(wall) {
+    const n = (wall.points || []).length - 1, bands = [];
+    for (let i = 0; i < n; i++) {
+        const p = wall.points[i], q = wall.points[i + 1], mat = _segMat(wall, i);
+        bands.push([0, _segBand(wall, i, mat, Math.hypot(q.x - p.x, q.y - p.y))[1]]);
+    }
+    return { ...wall, bands };
+}
+
+// Moves a crawl space's wall geometry down onto its floor: a height y between the floor and the ceiling maps
+// linearly so the floor lands on the crawl floor there and the ceiling stays. The meshes are built in scene units
+// (identity transforms); a geometry two meshes share moves once.
+function _warpToCrawl(objects, crawl, floorY, ceilY) {
+    const done = new Set(), eps = 1e-4;
+    for (const o of objects) o.traverse((m) => {
+        if (!m.isMesh || m.isInstancedMesh || done.has(m.geometry)) return;
+        m.updateMatrix();
+        if (!m.matrix.equals(new THREE.Matrix4())) return;
+        const pos = m.geometry.attributes.position;
+        if (!pos) return;
+        done.add(m.geometry);
+        for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+            if (y < floorY - eps || y > ceilY + eps) continue;
+            pos.setY(i, ceilY - (ceilY - y) * (ceilY - crawl.y(x, z)) / (ceilY - floorY));
+        }
+        pos.needsUpdate = true;
+        m.geometry.computeBoundingBox();
+        m.geometry.computeBoundingSphere();
+    });
+}
+
 // An attached run's lean-to keeps ANNEX_CLEAR_M under its header and a post at most ANNEX_BAY_M apart along its front.
 const ANNEX_CLEAR_M = 2.4, ANNEX_BAY_M = 3.6;
 
@@ -247,23 +321,34 @@ export function buildBuildings(snap, opts = {}) {
             // An unfinished building's floor set to Concrete Slab shows the slab, not OSB; a finished one keeps its finished
             // floor over the slab (Concrete Slab is the construction, as the heatmap reads it).
             const slab = floor.floorNumber < 1 || (floor.floorMaterial === 'floor_concrete' && surface === 'osb');
+            const crawl = _crawlSpace(sFloor, scale, floorY, wallHScene);
             _buildFloorPlane(sFloor, scale, floorY, bGroup, slab ? 'concrete' : surface, grain,
-                (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
+                (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))),
+                { heightAt: crawl ? crawl.y : null });
             // A door or window drawn over a wall is built as an opening in it.
             // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
             const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
             // An attached extension is built on its own (_buildExtensions): never part of the outline the walls and posts read.
             const ext = extensionRuns(built.walls, _kindOf);
-            const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w) && !ext.has(w)) };
+            let builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w) && !ext.has(w)) };
             // A roofed run's railings are built per bay between its roof posts (_buildExtensions), never here. A run
             // with no roof stays: its guardrail segments build as railings (lifted by its offset), its Open (Posts)
             // segments as gaps.
-            const wallFloor = { ...built, walls: built.walls.filter((w) => ext.get(w)?.roof !== 'lean-to') };
+            let wallFloor = { ...built, walls: built.walls.filter((w) => ext.get(w)?.roof !== 'lean-to') };
+            // A crawl space's outline is built floor to ceiling, then the floor's walls are warped down onto its floor.
+            const crawlWall = crawl && builtStructural.walls.includes(crawl.outline) ? _fullHeight(crawl.outline) : null;
+            if (crawlWall) {
+                const swap = (w) => (w === crawl.outline ? crawlWall : w);
+                builtStructural = { ...builtStructural, walls: builtStructural.walls.map(swap) };
+                wallFloor = { ...wallFloor, walls: wallFloor.walls.map(swap) };
+            }
             const groundY = (groundFloor ? groundFloor.z : floor.z) * scale * 0.8;
             const lifts = new Map();
             for (const [w, x] of ext) { const l = _extLift(x, floorY, groundY, scale); if (l) lifts.set(w, l); }
+            const firstWallMesh = bGroup.children.length;
             _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
             _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
+            if (crawlWall) _warpToCrawl(bGroup.children.slice(firstWallMesh), crawl, floorY, floorY + wallHScene);
             _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg);
             _buildCabinets(built, scale, floorY, bGroup, reg);
         });
@@ -1131,7 +1216,8 @@ function _trimMaterial() {
 // -- floor plane (convex hull of wall points, not axis-aligned bbox) ----------
 
 // kind: 'planks', 'osb', 'concrete', or 'deck'. light: false for a surface under the open sky (no ceiling light).
-function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0, holes = [], { light = true } = {}) {
+// heightAt(x, z): the surface's height there in scene units, for a sloped floor (a crawl space); else floorY.
+function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0, holes = [], { light = true, heightAt = null } = {}) {
     const pts = [];
     for (const wall of floor.walls) {
         for (const pt of wall.points) {
@@ -1167,9 +1253,10 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     for (let i = 0; i < triCount; i++) {
         const [a, b, c] = tris[i];
         const off = i * 9;
-        verts[off]     = a.x; verts[off + 1] = floorY; verts[off + 2] = a.z;
-        verts[off + 3] = b.x; verts[off + 4] = floorY; verts[off + 5] = b.z;
-        verts[off + 6] = c.x; verts[off + 7] = floorY; verts[off + 8] = c.z;
+        const y = heightAt || (() => floorY);
+        verts[off]     = a.x; verts[off + 1] = y(a.x, a.z); verts[off + 2] = a.z;
+        verts[off + 3] = b.x; verts[off + 4] = y(b.x, b.z); verts[off + 5] = b.z;
+        verts[off + 6] = c.x; verts[off + 7] = y(c.x, c.z); verts[off + 8] = c.z;
     }
 
     const geo = new THREE.BufferGeometry();
