@@ -4167,17 +4167,18 @@
             // Load live WAN up/down status from device API
             _wanUpStatus = await DataUsageService.GetWanStatusAsync();
 
-            // Skip config/summary reload when user has unsaved edits to avoid clobbering them
+            // Summaries and history come from saved state and hold no edits, so they always reload.
+            _wanUsageSummaries = await DataUsageService.GetCurrentUsageAsync();
+            var history = await DataUsageService.GetUsageHistoryAsync();
+            _wanUsageHistory = history
+                .GroupBy(h => h.WanKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+            // Skip config reload when user has unsaved edits to avoid clobbering them
             if (_dirtyConfigs.Count == 0)
             {
                 var configs = await DataUsageService.GetAllConfigsAsync();
                 _dataUsageConfigs = configs.ToDictionary(c => c.WanKey);
-                _wanUsageSummaries = await DataUsageService.GetCurrentUsageAsync();
-
-                var history = await DataUsageService.GetUsageHistoryAsync();
-                _wanUsageHistory = history
-                    .GroupBy(h => h.WanKey, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
                 // Sync stored WAN names with live names from UniFi console
                 foreach (var wan in _dataUsageWanNetworks)
@@ -4220,6 +4221,9 @@
             }
 
             await DataUsageService.SaveConfigAsync(config);
+
+            // The reload below skips configs while another WAN has unsaved edits, so track this one here.
+            _dataUsageConfigs[wanKey] = config;
 
             if (enabled)
             {
