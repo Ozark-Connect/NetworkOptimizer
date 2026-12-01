@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=13';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=14';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -2398,7 +2398,9 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     const see = { transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.DoubleSide };
     let mat;
     if (covering === 'glass') {
-        mat = new THREE.MeshStandardMaterial({ ...see, opacity: GLASS_ROOF_OPACITY, color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.4 });
+        // Greenhouse glazing: the texture's alpha carries the glass's see-through and the bars' solid frame.
+        mat = new THREE.MeshStandardMaterial({ ...see, opacity: 1, map: _tiledWallTex(_glassRoofEntry()), roughness: 0.12,
+            metalness: 0.2, envMapIntensity: 1.4 });
     } else {
         const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
         mat = new THREE.MeshStandardMaterial({ ...see, map: _tiledWallTex(shingles), roughness: 0.9,
@@ -2575,6 +2577,27 @@ function _shingleEntry() {
     });
     _shingles = { canvas: _downsized(c, size), tileSizeM: SHINGLE_TILE_M, size, heightSrc: hc };
     return _shingles;
+}
+
+let _glassRoof = null;
+// A glass roof on the shingles' 3 m tile (u along the eaves, v up the slope): dark aluminum glazing bars running up the
+// slope every 0.6 m and a purlin across every 1.5 m, over clear glass at GLASS_ROOF_OPACITY.
+function _glassRoofEntry() {
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_glassRoof && _glassRoof.size === size) return _glassRoof;
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d'), px = size / SHINGLE_TILE_M, bar = Math.max(2, Math.round(0.05 * px));
+    g.fillStyle = `rgba(159,196,216,${GLASS_ROOF_OPACITY})`;
+    g.fillRect(0, 0, size, size);
+    g.fillStyle = 'rgb(58,61,66)';
+    for (let x = 0; x < SHINGLE_TILE_M - 1e-6; x += 0.6) g.fillRect(Math.round(x * px - bar / 2), 0, bar, size);
+    for (let y = 0; y < SHINGLE_TILE_M - 1e-6; y += 1.5) g.fillRect(0, Math.round(y * px - bar / 2), size, bar);
+    // The bars at 0 straddle the tile's edge: their other half on the far side.
+    g.fillRect(size - Math.ceil(bar / 2), 0, Math.ceil(bar / 2), size);
+    g.fillRect(0, size - Math.ceil(bar / 2), size, Math.ceil(bar / 2));
+    _glassRoof = { canvas: c, size };
+    return _glassRoof;
 }
 
 let _archShingles = null;

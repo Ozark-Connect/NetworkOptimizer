@@ -703,15 +703,15 @@ function layoutWindow(spec, w, y0, y1, T, extSign, sheets) {
     out.push(box(fr, w - fr, y1 - fr, y1, -zd, zd, part, { uvRot: true }));
     out.push(box(fr, w - fr, y0, y0 + fr, -zd, zd, part, { uvRot: true }));
     if (storefront) {
-        const n = Math.max(1, Math.round(w / 1.2)), step = w / n;
+        const n = Math.max(1, Math.round(w / (spec.every || 1.2))), step = w / n;
         for (let k = 1; k < n; k++) out.push(box(k * step - fr / 2, k * step + fr / 2, y0 + fr, y1 - fr, -zd, zd, part));
-        const rail = spec.rail != null && spec.rail > y0 + fr && spec.rail < y1 - fr ? spec.rail : null;
-        if (rail != null) out.push(box(fr, w - fr, rail - fr / 2, rail + fr / 2, -zd, zd, part, { uvRot: true }));
+        const rails = (spec.rails || []).filter((r) => r > y0 + fr * 2 && r < y1 - fr * 2).sort((a, b) => a - b);
+        for (const r of rails) out.push(box(fr, w - fr, r - fr / 2, r + fr / 2, -zd, zd, part, { uvRot: true }));
+        // Glass in each bay between the posts and the rails.
+        const edges = [y0 + fr, ...rails.flatMap((r) => [r - fr / 2, r + fr / 2]), y1 - fr];
         for (let k = 0; k < n; k++) {
             const gx0 = k === 0 ? fr : k * step + fr / 2, gx1 = k === n - 1 ? w - fr : (k + 1) * step - fr / 2;
-            for (const [gy0, gy1] of rail != null ? [[y0 + fr, rail - fr / 2], [rail + fr / 2, y1 - fr]] : [[y0 + fr, y1 - fr]]) {
-                glass(out, gx0, gx1, gy0, gy1, 0, 1);
-            }
+            for (let e = 0; e < edges.length; e += 2) glass(out, gx0, gx1, edges[e], edges[e + 1], 0, 1);
         }
         return { boxes: out, knobs };
     }
@@ -754,11 +754,12 @@ function layoutWindow(spec, w, y0, y1, T, extSign, sheets) {
 }
 
 /**
- * A full-height glass wall (glass, glass_thin) as storefront framing: a post every ~1.2 m, one rail at 2.1 m when
- * the band reaches above 2.4 m, no sill or casing.
+ * A full-height glass wall (glass, glass_thin) as greenhouse framing: a post every ~0.75 m, a knee rail at 0.9 m when
+ * the glass starts at the floor, and a rail at 2.1 m when the band reaches above 2.4 m; no sill or casing.
  */
 export function layoutStorefront(material, widthM, y0M, y1M, T) {
-    const spec = { type: 'storefront', frame: material === 'glass_thin' ? 0.035 : 0.05, rail: y1M > 2.4 ? 2.1 : null };
+    const rails = [y0M < 0.3 ? 0.9 : null, y1M > 2.4 ? 2.1 : null].filter((r) => r != null);
+    const spec = { type: 'storefront', frame: material === 'glass_thin' ? 0.035 : 0.05, every: 0.75, rails };
     return layoutWindow(spec, widthM, y0M, y1M, T, 0, 1);
 }
 
