@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind } from './lan-flow-openings.js?v=3';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind } from './lan-flow-openings.js?v=4';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -1462,6 +1462,24 @@ function _uncovered(band, cover) {
 
 // `reg` collects what the cutaway and the sun need: walls (every see-through mesh, for _fitSun), wallStates (one per
 // segment or roof, for updateWallCutaway), solids (opaque builds: guardrails, stairs).
+// A lone door or window line (no wall beside it in its own line) takes the material of the plain wall nearest its
+// ends, within 0.6 m, for the wall above and below it: the rooms it joins, not drywall by default.
+function _nearestWallMat(s, segs) {
+    const ends = [s.wall.points[s.i], s.wall.points[s.i + 1]];
+    let best = null, bestD = 0.6;
+    for (const o of segs) {
+        if (o.kind !== 'wall' || o.wall === s.wall) continue;
+        const p = o.wall.points[o.i], q = o.wall.points[o.i + 1];
+        const dx = q.x - p.x, dy = q.y - p.y, L2 = dx * dx + dy * dy;
+        for (const e of ends) {
+            const t = L2 ? Math.max(0, Math.min(1, ((e.x - p.x) * dx + (e.y - p.y) * dy) / L2)) : 0;
+            const d = Math.hypot(e.x - p.x - t * dx, e.y - p.y - t * dy);
+            if (d < bestD) { bestD = d; best = o.mat; }
+        }
+    }
+    return best;
+}
+
 function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent, reg) {
     // Outward is away from the middle of the floor's walls, for interior walls as for the shell (the cutaway's side
     // test). From the structural walls: a deck railing must not pull the middle out of the house.
@@ -1514,7 +1532,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // A wide wood door opening onto a closet gets bifolds (classifyOpening); probed against the floor's walls in plan.
     const planSegs = segs.filter((s) => s.kind !== 'guardrail').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
     for (const s of segs) {
-        if (s.mat === 'door_wood' && s.segLenM > 1.0) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
+        if (s.mat === 'door_wood' && s.segLenM >= 0.75) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
     }
 
     // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
@@ -1607,7 +1625,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             }
             if (!hostMat) {
                 const k = _kindOf(wall.material);
-                hostMat = k !== 'door' && k !== 'window' ? wall.material : 'drywall';
+                hostMat = k !== 'door' && k !== 'window' ? wall.material : _nearestWallMat(s, segs) || 'drywall';
                 hostIdx = -1;
             }
         }

@@ -48,11 +48,14 @@ export const WIDE_DOOR_M = 2.2;
 const DOUBLE_DOOR_M = 1.25;
 const SLIDER_DOOR_M = 1.9;
 const FRENCH_DOUBLE_M = 1.1;
-// An interior wood door wider than one leaf (a 36 in door is 0.91 m, jambs included about 0.97): closet bifolds
-// or an interior double door, by what is behind it (closetBehind).
+// An interior wood door onto a closet (closetBehind) from this width gets bifolds; narrower ones stay single.
+const CLOSET_DOOR_MIN_M = 0.75;
+// Wider than one leaf (a 36 in door is 0.91 m, jambs included about 0.97) and not onto a closet: an interior double.
 const INTERIOR_WIDE_M = 1.0;
-// A reach-in closet is 0.6 to 0.75 m deep; a hallway is 0.9 m or more. Deeper than this behind the door: a room.
-const CLOSET_DEPTH_M = 0.85;
+// A closet: the space behind the door is no deeper and no wider than these. Reach-in closets run 0.6 to 0.75 m deep,
+// a hall closet about 1.4; a hallway is as shallow but runs long, so the width tells them apart.
+const CLOSET_DEPTH_M = 1.6;
+const CLOSET_SPAN_M = 3.0;
 const BIFOLD_RAIL = 0.07;
 
 /**
@@ -78,9 +81,9 @@ export function classifyOpening(material, widthM, heightM, { exterior = false, c
         return { kind: 'door', type: 'french-single', leaves: 1, exterior };
     }
     if (material === 'door_metal' && w >= WIDE_DOOR_M) return { kind: 'door', type: 'garage', leaves: 0, exterior };
-    if (material === 'door_wood' && !exterior && w > INTERIOR_WIDE_M && w < WIDE_DOOR_M) {
-        if (closet) return { kind: 'door', type: 'bifold', leaves: 0, panels: w <= 1.25 ? 2 : 4, exterior };
-        return { kind: 'door', type: 'interior-double', leaves: 2, exterior };
+    if (material === 'door_wood' && !exterior && w < WIDE_DOOR_M) {
+        if (closet && w >= CLOSET_DOOR_MIN_M) return { kind: 'door', type: 'bifold', leaves: 0, panels: w <= 1.25 ? 2 : 4, exterior };
+        if (w > INTERIOR_WIDE_M) return { kind: 'door', type: 'interior-double', leaves: 2, exterior };
     }
     if (material === 'door_wood' && w >= WIDE_DOOR_M) return { kind: 'door', type: 'carriage', leaves: 2, exterior };
     if (material === 'door_wood' && w > DOUBLE_DOOR_M) return { kind: 'door', type: 'entry-double', leaves: 2, exterior };
@@ -286,28 +289,31 @@ function layoutBifold(out, knobs, n, x0, x1, y0, y1) {
 }
 
 /**
- * Whether a door opens onto a closet: the floor's walls stand within CLOSET_DEPTH_M of the door on one side, all along
- * it. Probes go straight out from the door at a quarter, a half, and three quarters of its width. a, b: the door's
- * ends; segments: [{ a, b }] of the floor's walls; all plan points { x, y } in meters.
+ * Whether a door opens onto a closet: on one side, the floor's walls close in within CLOSET_DEPTH_M behind it (all
+ * along its width: probes at a quarter, a half, and three quarters) and within CLOSET_SPAN_M across (probes along the
+ * door's line from a point just behind its middle). a, b: the door's ends; segments: [{ a, b }] of the floor's walls;
+ * all plan points { x, y } in meters.
  */
 export function closetBehind(a, b, segments) {
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
     if (L < 0.1) return false;
-    const nx = -dy / L, ny = dx / L;
-    const depth = (s) => {
-        let worst = 0;
-        for (const f of [0.25, 0.5, 0.75]) {
-            const ox = a.x + dx * f, oy = a.y + dy * f;
-            let hit = Infinity;
-            for (const g of segments) {
-                const t = _rayHit(ox, oy, s * nx, s * ny, g.a, g.b);
-                if (t > 0.05 && t < hit) hit = t;
-            }
-            worst = Math.max(worst, hit);
+    const ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
+    const nearest = (ox, oy, rx, ry, min) => {
+        let hit = Infinity;
+        for (const g of segments) {
+            const t = _rayHit(ox, oy, rx, ry, g.a, g.b);
+            if (t > min && t < hit) hit = t;
         }
-        return worst;
+        return hit;
     };
-    return Math.min(depth(1), depth(-1)) <= CLOSET_DEPTH_M;
+    const closetOn = (s) => {
+        let depth = 0;
+        for (const f of [0.25, 0.5, 0.75]) depth = Math.max(depth, nearest(a.x + dx * f, a.y + dy * f, s * nx, s * ny, 0.05));
+        if (depth > CLOSET_DEPTH_M) return false;
+        const k = Math.min(depth / 2, 0.4), ox = (a.x + b.x) / 2 + s * nx * k, oy = (a.y + b.y) / 2 + s * ny * k;
+        return nearest(ox, oy, ux, uy, 0.01) + nearest(ox, oy, -ux, -uy, 0.01) <= CLOSET_SPAN_M;
+    };
+    return closetOn(1) || closetOn(-1);
 }
 
 // Distance along the ray (ox, oy) + t (rx, ry) to segment p..q, or Infinity.
