@@ -187,7 +187,7 @@ function _structural(building) {
 // An attached lean-to drawn on a floor (a carport or porch off a wall): an open run of Open (Posts) segments, both
 // ends on the floor's outline (the largest closed wall). It is built on its own (posts, header, a lean-to roof off the
 // outline, a slab) and left out of the building's shape, or its corners outside the outline spoil the roof.
-const ANNEX_END_TOL_M = 0.15, ANNEX_CLEAR_M = 2.4;
+const ANNEX_END_TOL_M = 0.15, ANNEX_CLEAR_M = 2.4, ANNEX_BAY_M = 3.6;
 function _annexWalls(walls) {
     const out = new Set();
     let main = null, area = 0;
@@ -2741,7 +2741,10 @@ function _buildAnnexes(floor, scale, floorY, wallH, building, parent, reg) {
             const a = loop[i], b = loop[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
             if (len < 0.05 * scale) continue;
             const dir = new THREE.Vector3((b.x - a.x) / len, 0, (b.z - a.z) / len);
-            const n = Math.max(1, Math.ceil(len / (POST_SPACING_M * scale)));
+            // A side running out from the wall is a drive-in opening: its header spans it on the corner posts alone.
+            // The front, along the wall, takes a post at most ANNEX_BAY_M apart (a car bay each).
+            const side = Math.abs(dir.x * dx / L + dir.z * dz / L) < 0.5;
+            const n = side ? 1 : Math.max(1, Math.ceil(len / (ANNEX_BAY_M * scale)));
             for (let k = 0; k <= n; k++) {
                 const p = { x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n };
                 const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
