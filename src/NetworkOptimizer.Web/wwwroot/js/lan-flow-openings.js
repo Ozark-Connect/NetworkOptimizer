@@ -795,7 +795,8 @@ function rectAlong(a, b, w, shrink = 0) {
  * 'right' | 'left', the return flight's side seen from the floor end.
  * Returns { flights: [{ a, b, h0, h1, risers }], landings: [{ poly, h }], boxes, footprints }. A box is
  * { part, cx, cy, cz, len, h, w, yaw, pitch }: centered at (cx, cy, cz) (cy = height), len along the plan direction
- * yaw (radians from +x toward +z), w across, h vertical, its length axis tilted up by pitch. part: 'tread' or 'trim'.
+ * yaw (radians from +x toward +z), w across, h vertical, its length axis tilted up by pitch. part: 'tread', 'trim'
+ * (risers and stringers), or 'rail' (handrails, posts, balusters).
  * footprints: polygons for the floor opening above (shrunk 0.01 m, so two never touch).
  */
 export function layoutStairs(points, widthM, riseM, shape = 'straight', turn = 'right', rails = true) {
@@ -915,14 +916,14 @@ function _flightBoxes(out, f, w, rails = true) {
         if (!rails) continue;
         // Handrail 0.91 m above the nosing line, on posts at the flight's ends, a baluster per tread.
         const railY = (h0 + h1) / 2 + STAIR.rail.above;
-        B('trim', L / 2, railY, slopeLen, STAIR.rail.h, STAIR.rail.w, across, pitch);
+        B('rail', L / 2, railY, slopeLen, STAIR.rail.h, STAIR.rail.w, across, pitch);
         for (const [s, hy] of [[0, h0], [L, h1]]) {
-            B('trim', Math.min(L - STAIR.post / 2, Math.max(STAIR.post / 2, s)), hy + (STAIR.rail.above) / 2, STAIR.post, STAIR.rail.above, STAIR.post, across);
+            B('rail', Math.min(L - STAIR.post / 2, Math.max(STAIR.post / 2, s)), hy + (STAIR.rail.above) / 2, STAIR.post, STAIR.rail.above, STAIR.post, across);
         }
         for (let j = 1; j < n; j++) {
             const s = (j - 0.5) * d, base = h0 + j * rise;
             const top = h0 + (s / L) * (h1 - h0) + STAIR.rail.above;
-            if (top - base > 0.1) B('trim', s, (base + top) / 2, STAIR.baluster, top - base, STAIR.baluster, across);
+            if (top - base > 0.1) B('rail', s, (base + top) / 2, STAIR.baluster, top - base, STAIR.baluster, across);
         }
     }
 }
@@ -935,7 +936,7 @@ function _landingBoxes(out, l, rails = true) {
     out.push({ part: 'tread', cx: c.x, cy: l.h - STAIR.landingT / 2, cz: c.z, len, h: STAIR.landingT, w: wid, yaw, pitch: 0 });
     if (l.outer && rails) for (const p of l.poly) {
         const q = add2(p, mul(unit(sub(c, p)), STAIR.post * 0.75));
-        out.push({ part: 'trim', cx: q.x, cy: l.h + STAIR.rail.above / 2, cz: q.z, len: STAIR.post, h: STAIR.rail.above, w: STAIR.post, yaw, pitch: 0 });
+        out.push({ part: 'rail', cx: q.x, cy: l.h + STAIR.rail.above / 2, cz: q.z, len: STAIR.post, h: STAIR.rail.above, w: STAIR.post, yaw, pitch: 0 });
     }
 }
 
@@ -1088,6 +1089,208 @@ function _findHostSegment(walls, skipWi, p, q, kindOf, tol) {
         }
     }
     return null;
+}
+
+// -- attached extensions: carports, porches, decks, balconies ------------------------------------------------------
+
+export const EXT_END_TOL_M = 0.15;
+/** An extension's roof and floor values. KEEP IN SYNC: ExtensionKinds (C#), floorPlanEditor.js _extRowsHtml. */
+export const EXT_ROOFS = ['lean-to', 'none'];
+export const EXT_SURFACES = ['concrete', 'deck'];
+/** The furthest an extension sits above or below its floor (one wall height). KEEP IN SYNC: ExtensionKinds.OffsetMaxM (C#). */
+export const EXT_OFFSET_MAX_M = 2.9;
+
+const _segKindOf = (w, i, kindOf) => kindOf((w.materials && w.materials[i]) || w.material);
+const _closed = (p) => p.length >= 4 && Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) <= 1e-6;
+
+function _areaXY(loop) {
+    let a = 0;
+    for (let i = 0; i < loop.length; i++) {
+        const p = loop[i], q = loop[(i + 1) % loop.length];
+        a += p.x * q.y - q.x * p.y;
+    }
+    return a / 2;
+}
+
+function _insideXY(pt, loop) {
+    let inside = false;
+    for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+        const a = loop[i], b = loop[j];
+        if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+}
+
+function _loopDistXY(pt, loop) {
+    let best = Infinity;
+    for (let i = 0; i < loop.length; i++) best = Math.min(best, _pointSegDist(pt, loop[i], loop[(i + 1) % loop.length]));
+    return best;
+}
+
+// Clear of the loop: not inside it, and more than the end tolerance from its edge.
+const _outside = (pt, loop) => !_insideXY(pt, loop) && _loopDistXY(pt, loop) > EXT_END_TOL_M;
+
+/**
+ * A floor's main loop: the largest closed wall (4 or more points, first and last within 1e-6) that is not all
+ * guardrail. Its points without the repeated last one, or null. walls and kindOf as for extensionRuns.
+ */
+export function floorMainLoop(walls, kindOf) {
+    let best = null, area = 0;
+    for (const w of walls || []) {
+        const p = w.points || [];
+        if (!_closed(p)) continue;
+        let rails = true;
+        for (let i = 0; i < p.length - 1 && rails; i++) if (_segKindOf(w, i, kindOf) !== 'guardrail') rails = false;
+        if (rails) continue;
+        const a = Math.abs(_areaXY(p.slice(0, -1)));
+        if (a > area) { area = a; best = p.slice(0, -1); }
+    }
+    return best;
+}
+
+// The nearest point of the loop to pt: { k, t } on edge k (loop[k] to loop[k + 1]), t from 0 to 1.
+function _projectOnLoop(pt, loop) {
+    let best = { k: 0, t: 0, d: Infinity };
+    for (let k = 0; k < loop.length; k++) {
+        const a = loop[k], b = loop[(k + 1) % loop.length], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+        const t = L2 ? Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / L2)) : 0;
+        const d = Math.hypot(pt.x - a.x - t * dx, pt.y - a.y - t * dy);
+        if (d < best.d) best = { k, t, d };
+    }
+    return best;
+}
+
+// A run's footprint: its points, then the loop's vertices from its last end back to its first, the way round that
+// encloses the smaller area. Points within 1e-6 of the one before are dropped.
+function _runFootprint(pts, loop) {
+    const n = loop.length, e0 = _projectOnLoop(pts[0], loop), e1 = _projectOnLoop(pts[pts.length - 1], loop);
+    const mod = (v) => ((v % n) + n) % n;
+    const same = e0.k === e1.k;
+    // Forward from the last end: loop[k1 + 1] .. loop[k0]. Backward: loop[k1] .. loop[k0 + 1].
+    let fwd = mod(e0.k - e1.k), back = mod(e1.k - e0.k);
+    if (same) { fwd = e1.t <= e0.t ? 0 : n; back = e1.t >= e0.t ? 0 : n; }
+    const way = (count, step) => {
+        const out = [];
+        for (let j = 0; j < count; j++) out.push(loop[mod(step > 0 ? e1.k + 1 + j : e1.k - j)]);
+        return out;
+    };
+    const clean = (poly) => {
+        const out = [];
+        for (const p of poly) {
+            const last = out[out.length - 1];
+            if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 1e-6) out.push({ x: p.x, y: p.y });
+        }
+        while (out.length > 1 && Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) <= 1e-6) out.pop();
+        return out;
+    };
+    const fw = way(fwd, 1), bw = way(back, -1);
+    const a = clean([...pts, ...fw]), b = clean([...pts, ...bw]);
+    const useA = Math.abs(_areaXY(a)) <= Math.abs(_areaXY(b));
+    // The ledger: the longest stretch of the building's side between the two ends.
+    const side = [pts[pts.length - 1], ...(useA ? fw : bw), pts[0]];
+    let ledger = { a: side[0], b: side[side.length - 1] }, best = -1;
+    for (let i = 0; i < side.length - 1; i++) {
+        const L = Math.hypot(side[i + 1].x - side[i].x, side[i + 1].y - side[i].y);
+        if (L > best) { best = L; ledger = { a: { x: side[i].x, y: side[i].y }, b: { x: side[i + 1].x, y: side[i + 1].y } }; }
+    }
+    return { footprint: useA ? a : b, ledger };
+}
+
+/**
+ * The attached extensions among a floor's walls: carports, porches, decks, balconies.
+ * walls: [{ points: [{x, y}] in plan meters, material, materials?, roof?, surface?, offsetM? }], not changed.
+ * kindOf(material): 'door' | 'window' | 'guardrail' | 'open' | 'wall'.
+ * Returns Map(wall -> { shape: 'run' | 'span' | 'loop', roof: 'lean-to' | 'none', surface: 'concrete' | 'deck',
+ *                       rails: boolean, offsetM, footprint: [{x, y}], ledger: { a, b } }), the footprint not repeated
+ *                       at its end. ledger: the line deck boards run along, the longest stretch of the building's
+ *                       side between a run's or span's ends, or a loop's longest segment.
+ *   run:  an open run of 3 or more points off the outline, every inner vertex outside it.
+ *   span: one straight segment across an alcove of the outline, its midpoint outside it. Never roofed.
+ *   loop: a closed guardrail loop clear of the outline, or on a floor with no outline (a freestanding deck). Never roofed.
+ * Run and span footprints: the wall's points, then the outline's points from its last end back to its first.
+ */
+export function extensionRuns(walls, kindOf) {
+    const out = new Map();
+    const main = floorMainLoop(walls, kindOf);
+    for (const w of walls || []) {
+        const p = w.points || [], nSeg = p.length - 1;
+        if (nSeg < 1) continue;
+        let rails = false, light = true, allRails = true;
+        for (let i = 0; i < nSeg; i++) {
+            const k = _segKindOf(w, i, kindOf);
+            if (k === 'guardrail') rails = true; else allRails = false;
+            if (k !== 'guardrail' && k !== 'open') light = false;
+        }
+        if (!light) continue;
+        const first = p[0], last = p[nSeg];
+        let shape = null;
+        if (_closed(p)) {
+            if (!allRails) continue;
+            const pts = p.slice(0, -1);
+            if (main && (pts.some((q) => _insideXY(q, main) && _loopDistXY(q, main) > EXT_END_TOL_M) || main.some((q) => _insideXY(q, pts)))) continue;
+            shape = 'loop';
+        } else {
+            if (!main || Math.hypot(first.x - last.x, first.y - last.y) <= EXT_END_TOL_M) continue;
+            if (_loopDistXY(first, main) > EXT_END_TOL_M || _loopDistXY(last, main) > EXT_END_TOL_M) continue;
+            if (p.length === 2) {
+                if (!_outside({ x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 }, main)) continue;
+                shape = 'span';
+            } else {
+                if (!p.slice(1, -1).every((q) => _outside(q, main))) continue;
+                shape = 'run';
+            }
+        }
+        const surface = EXT_SURFACES.includes(w.surface) ? w.surface : rails ? 'deck' : 'concrete';
+        const roof = shape !== 'run' ? 'none' : EXT_ROOFS.includes(w.roof) ? w.roof : rails ? 'none' : 'lean-to';
+        const off = typeof w.offsetM === 'number' && Number.isFinite(w.offsetM) ? Math.max(-EXT_OFFSET_MAX_M, Math.min(EXT_OFFSET_MAX_M, w.offsetM)) : 0;
+        let footprint, ledger;
+        if (shape === 'loop') {
+            footprint = p.slice(0, -1).map((q) => ({ x: q.x, y: q.y }));
+            let best = -1;
+            for (let i = 0; i < nSeg; i++) {
+                const L = Math.hypot(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y);
+                if (L > best) { best = L; ledger = { a: { x: p[i].x, y: p[i].y }, b: { x: p[i + 1].x, y: p[i + 1].y } }; }
+            }
+        } else ({ footprint, ledger } = _runFootprint(p, main));
+        out.set(w, { shape, roof, surface, rails, offsetM: off, footprint, ledger });
+    }
+    return out;
+}
+
+/** A stair's materials. KEEP IN SYNC: StairMaterials (C#), floorPlanEditor.js _stairMaterials. */
+export const STAIR_MATERIALS = ['painted', 'wood', 'metal', 'concrete'];
+const STAIR_JOIN_M = 0.3;
+
+/**
+ * A stair's Auto material. points: its center line, floor end first ({x, y} plan meters). here / there: { main,
+ * extensions } for the stair's floor and the floor its other end reaches (there null when none): main from
+ * floorMainLoop, extensions the values of extensionRuns. An end that joins an extension (inside its footprint or
+ * within 0.3 m of it; the nearest wins) takes its look: Deck Boards 'wood', Concrete Slab 'concrete'. Else a stair
+ * outside its floor's outline is 'wood', and one inside it keeps 'painted'.
+ */
+export function stairAutoMaterial(points, here, there) {
+    if (!points || points.length < 2) return 'painted';
+    const joined = (pt, ctx) => {
+        let best = null, bestD = Infinity;
+        for (const x of (ctx && ctx.extensions) || []) {
+            if (!x.footprint || x.footprint.length < 3) continue;
+            const d = _insideXY(pt, x.footprint) ? 0 : _loopDistXY(pt, x.footprint);
+            if (d <= STAIR_JOIN_M && d < bestD) { bestD = d; best = x; }
+        }
+        return best ? (best.surface === 'deck' ? 'wood' : 'concrete') : null;
+    };
+    const look = joined(points[0], here) || joined(points[points.length - 1], there);
+    if (look) return look;
+    // The middle of the center line, by length.
+    let total = 0;
+    for (let i = 1; i < points.length; i++) total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    let mid = points[0], walked = 0;
+    for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i], L = Math.hypot(b.x - a.x, b.y - a.y);
+        if (walked + L >= total / 2 && L > 0) { const t = (total / 2 - walked) / L; mid = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; break; }
+        walked += L;
+    }
+    return here && here.main && !_insideXY(mid, here.main) ? 'wood' : 'painted';
 }
 
 // -- cabinets ------------------------------------------------------------------------------------------------------

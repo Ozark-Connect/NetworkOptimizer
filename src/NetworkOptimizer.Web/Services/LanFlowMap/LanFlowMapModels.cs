@@ -663,6 +663,8 @@ public class LanStair
     public string Turn { get; set; } = "right";
     /// <summary>False for a stair with no handrails (one enclosed by walls).</summary>
     public bool Rails { get; set; } = true;
+    /// <summary>The stair's material (StairMaterials); null = Auto (lan-flow-openings.js stairAutoMaterial).</summary>
+    public string? Material { get; set; }
 }
 
 public class LanWall
@@ -679,6 +681,15 @@ public class LanWall
 
     /// <summary>Styles[i] = the wood door style of segment i (DoorStyles), null = Auto. Null when no segment has one.</summary>
     public List<string?>? Styles { get; set; }
+
+    /// <summary>An attached run's roof (ExtensionKinds.Roofs); null = Auto (lan-flow-openings.js extensionRuns decides).</summary>
+    public string? Roof { get; set; }
+
+    /// <summary>An attached run's floor surface (ExtensionKinds.Surfaces); null = Auto (lan-flow-openings.js extensionRuns decides).</summary>
+    public string? Surface { get; set; }
+
+    /// <summary>An attached run's height above its floor in meters; null = at the floor's level.</summary>
+    public double? OffsetM { get; set; }
 }
 
 /// <summary>A cabinet run for the 3D map: the rectangle in scene meters and what to build there.</summary>

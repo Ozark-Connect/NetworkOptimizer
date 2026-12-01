@@ -148,7 +148,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=56';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=57';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=10';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -3454,11 +3454,19 @@ export class LanFlowMap {
     // the caller falls back to the ring.
     _buildRoomWalls(snap, scale, anyPlaced) {
         this._wallSegs = [];
-        const segMat = (w, i) => (w.materials && w.materials[i]) || w.material;
-        const guardrailOnly = (w) => {
-            const n = (w.points || []).length - 1;
-            for (let i = 0; i < n; i++) if (!String(segMat(w, i) || '').startsWith('guardrail_')) return false;
-            return n > 0;
+        // Never the building's outline: a guardrail-only wall, or an open run of guardrail and Open (Posts) segments
+        // (a deck, porch, or carport drawn off the outline).
+        const nonStructural = (w) => {
+            const pts = w.points || [], n = pts.length - 1;
+            if (n < 1) return false;
+            let rails = true, light = true;
+            for (let i = 0; i < n; i++) {
+                const k = _segKind(w, i);
+                if (k !== 'guardrail') rails = false;
+                if (k !== 'guardrail' && k !== 'open') light = false;
+            }
+            const open = Math.hypot(pts[0].x - pts[n].x, pts[0].y - pts[n].y) > 0.15;
+            return rails || (light && open);
         };
         (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
@@ -3473,8 +3481,7 @@ export class LanFlowMap {
                         // stay in it (part of the wall line; without them the graph breaks at every doorway).
                         if (_cableWall(w, i - 1)) cableSegs.push([pts[i - 1], pts[i]]);
                     }
-                    // A guardrail is never the building's outline (a deck railing round the house).
-                    if (pts.length < 3 || guardrailOnly(w)) continue;
+                    if (pts.length < 3 || nonStructural(w)) continue;
                     let a = 0;
                     for (let i = 0; i < pts.length; i++) {
                         const p = pts[i], q = pts[(i + 1) % pts.length];

@@ -1596,6 +1596,13 @@ public class LanFlowMapService
         catch (JsonException) { return new(); }
     }
 
+    /// <summary>The value trimmed and lower-cased when <paramref name="set"/> holds it; else null (Auto).</summary>
+    private static string? Known(string? value, IReadOnlySet<string> set)
+    {
+        var v = value?.Trim().ToLowerInvariant();
+        return v != null && set.Contains(v) ? v : null;
+    }
+
     /// <summary>One stored stair as the 3D map draws it: points projected, width clamped, enums normalized.</summary>
     internal static LanStair ToLanStair(PropagationStair stair, Func<double, double, (double X, double Y)> project)
     {
@@ -1607,6 +1614,7 @@ public class LanFlowMapService
             Shape = string.Equals(stair.Shape, "switchback", StringComparison.OrdinalIgnoreCase) && stair.Points.Count == 2 ? "switchback" : "straight",
             Turn = string.Equals(stair.Turn, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right",
             Rails = stair.Rails != false,
+            Material = Known(stair.Material, StairMaterials.All),
         };
         foreach (var pt in stair.Points)
         {
@@ -1623,13 +1631,12 @@ public class LanFlowMapService
     internal static LanCabinet? ToLanCabinet(PropagationCabinet cab, Func<double, double, (double X, double Y)> project)
     {
         if (cab.Points.Count != 4) return null;
-        string? Pick(string? v, IReadOnlySet<string> set) { var s = v?.Trim().ToLowerInvariant(); return s != null && set.Contains(s) ? s : null; }
         var color = cab.Color?.Trim().ToLowerInvariant();
         var lan = new LanCabinet
         {
-            Kind = Pick(cab.Kind, CabinetKinds.All) ?? "base",
-            Style = Pick(cab.Style, CabinetKinds.Styles),
-            Counter = Pick(cab.Counter, CabinetKinds.Countertops),
+            Kind = Known(cab.Kind, CabinetKinds.All) ?? "base",
+            Style = Known(cab.Style, CabinetKinds.Styles),
+            Counter = Known(cab.Counter, CabinetKinds.Countertops),
             Color = color != null && HexColor.IsMatch(color) ? color : null,
             Front = cab.Front is >= 0 and <= 3 ? cab.Front : null,
         };
@@ -1647,10 +1654,16 @@ public class LanFlowMapService
     /// </summary>
     internal static LanWall ToLanWall(PropagationWall wall, double? floorHeightM, Func<double, double, (double X, double Y)> project)
     {
+        // Whether the wall is an attached run is the 3D map's call (extensionRuns): these pass through for any wall.
+        var offset = wall.OffsetM is { } o && double.IsFinite(o) && o != 0
+            ? Math.Clamp(o, -ExtensionKinds.OffsetMaxM, ExtensionKinds.OffsetMaxM) : (double?)null;
         var lanWall = new LanWall
         {
             Material = wall.Material,
             Materials = wall.Materials?.Select(m => (string?)m).ToList(),
+            Roof = Known(wall.Roof, ExtensionKinds.Roofs),
+            Surface = Known(wall.Surface, ExtensionKinds.Surfaces),
+            OffsetM = offset,
         };
         foreach (var pt in wall.Points)
         {

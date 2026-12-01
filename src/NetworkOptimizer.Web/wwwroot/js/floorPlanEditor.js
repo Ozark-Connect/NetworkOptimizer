@@ -1973,6 +1973,7 @@ window.fpEditor = {
         var walls = JSON.parse(wallsJson);
         var colors = JSON.parse(colorsJson);
         var labels = JSON.parse(labelsJson);
+        this._extCache = null;
         this._allWalls = walls;
         this._materialLabels = labels;
         this._materialColors = colors;
@@ -2016,6 +2017,13 @@ window.fpEditor = {
         });
 
         this._updateWallToolbox();
+
+        // Attached extensions' fills, once the shared module is loaded (it decides what attached).
+        if (this._openingsReady) this._drawExtFills();
+        else this._stairsModule().then(function (mod) {
+            self._openingsReady = mod;
+            if (self._allWalls === walls) self._drawExtFills();
+        });
 
         // A change made from a selection's popup saved and came back here: select the same walls again.
         var keep = this._pendingSel;
@@ -2139,7 +2147,7 @@ window.fpEditor = {
                 wallOpts + '</select><br/>' +
                 (this._wallsEditable ? this._groupExtrasHtml(allSegs, 'fpEditor.changeWallHeight(' + wi + ')', function (key, hex) {
                     return 'fpEditor.changeWallColor(' + wi + ',\'' + key + '\',' + hex + ')';
-                }, 'fpEditor.changeWallStyle(' + wi + ',this.value)') : '') +
+                }, 'fpEditor.changeWallStyle(' + wi + ',this.value)') + this._extRowsHtml(wi) : '') +
                 '<span style="font-size:11px;color:#94a3b8">' + (wall.points.length - 1) + ' segment' + (wall.points.length > 2 ? 's' : '') + '</span>' +
                 this._popupButtons(
                     '<button onclick="fpEditor.moveWall(' + wi + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Move</button>' +
@@ -2174,7 +2182,8 @@ window.fpEditor = {
             '<select style="width:100%;padding:3px;margin-bottom:6px;background:#1e293b;color:#e0e0e0;border:1px solid #475569;border-radius:3px" ' +
             'onchange="fpEditor.changeSegMat(' + wi + ',' + si + ',this.value)">' +
             opts + '</select><br/>' +
-            (this._wallsEditable ? this._segExtrasHtml(wall, wi, si) : '') +
+            // A one-segment wall has no whole-shape popup: an alcove span's rows go here.
+            (this._wallsEditable ? this._segExtrasHtml(wall, wi, si) + (wall.points.length === 2 ? this._extRowsHtml(wi) : '') : '') +
             this._popupButtons(
                 '<button onclick="fpEditor.splitSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Split</button>' +
                 '<button onclick="fpEditor.deleteSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete Seg</button>') + '</div>';
@@ -2371,6 +2380,91 @@ window.fpEditor = {
         var keep = this._captureSel();
         this._clearMultiSel();
         this._saveWallsAndClose(touched, keep);
+    },
+
+    // ── Attached extensions: carports, porches, decks, balconies ──────────────────────
+
+    // The floor's attached extensions (lan-flow-openings.js extensionRuns): [{ wi, shape, roof, surface, rails,
+    // footprint: [{lat, lng}] }]. Empty until the module has loaded; cached until updateWalls.
+    _extRuns: function () {
+        var mod = this._openingsReady, walls = this._allWalls;
+        if (!mod || !walls || !walls.length || !walls[0].points || !walls[0].points.length) return [];
+        if (this._extCache && this._extCache.walls === walls) return this._extCache.list;
+        var self = this, o = walls[0].points[0], kx = 111320 * Math.cos(o.lat * Math.PI / 180), ky = 110540;
+        var list = walls.map(function (w) {
+            return {
+                points: (w.points || []).map(function (p) { return { x: (p.lng - o.lng) * kx, y: (p.lat - o.lat) * ky }; }),
+                material: w.material, materials: w.materials, roof: w.roof, surface: w.surface, offsetM: w.offsetM,
+            };
+        });
+        var kindOf = function (m) { return self._isGuardrail(m) ? 'guardrail' : m === 'open_posts' ? 'open' : self._wallKind(m); };
+        var found = mod.extensionRuns(list, kindOf), out = [];
+        list.forEach(function (w, wi) {
+            var x = found.get(w);
+            if (!x) return;
+            out.push({
+                wi: wi, shape: x.shape, roof: x.roof, surface: x.surface, rails: x.rails,
+                footprint: x.footprint.map(function (q) { return { lat: o.lat + q.y / ky, lng: o.lng + q.x / kx }; }),
+            });
+        });
+        this._extCache = { walls: walls, list: out };
+        return out;
+    },
+
+    _extOf: function (wi) {
+        return this._extRuns().filter(function (e) { return e.wi === wi; })[0] || null;
+    },
+
+    // Each extension's footprint, faintly filled under the wall lines: the cue that a run attached to the outline.
+    _drawExtFills: function () {
+        var self = this;
+        this._extRuns().forEach(function (e) {
+            L.polygon(e.footprint.map(function (p) { return [p.lat, p.lng]; }), {
+                stroke: false, fillColor: e.surface === 'deck' ? self._cabinetFill : '#a8a29e', fillOpacity: 0.18,
+                interactive: false, pane: 'wallPane',
+            }).addTo(self._wallLayer).bringToBack();
+        });
+    },
+
+    // The Roof, Floor, and Vertical Offset rows of an extension's popup. Only a run takes a roof: an alcove span and a
+    // freestanding loop get no Roof row. KEEP IN SYNC: lan-flow-openings.js EXT_ROOFS and EXT_SURFACES, ExtensionKinds (C#).
+    _extRowsHtml: function (wi) {
+        var wall = this._allWalls[wi], ext = this._extOf(wi), st = this._popupInputStyle;
+        if (!wall || !ext) return '';
+        var sel = function (key, opts) {
+            return '<select style="' + st + '" onchange="fpEditor.changeWallExt(' + wi + ',\'' + key + '\',this.value)">' +
+                '<option value="auto"' + (!wall[key] ? ' selected' : '') + '>Auto</option>' +
+                opts.map(function (o) { return '<option value="' + o[0] + '"' + (wall[key] === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+                '</select>';
+        };
+        var ft = Math.round((wall.offsetM || 0) * 3.28084 * 10) / 10;
+        return '<div class="fp-ext-rows">' +
+            (ext.shape === 'run' ? this._fieldRow('Roof', sel('roof', [['lean-to', 'Lean-to'], ['none', 'None']])) : '') +
+            this._fieldRow('Floor', sel('surface', [['concrete', 'Concrete Slab'], ['deck', 'Deck Boards']])) +
+            this._fieldRow('Vertical Offset', '<input id="fp-ext-off" type="number" min="-9.5" max="9.5" step="0.5" value="' + ft + '" ' +
+                'style="width:60px;' + st + '" onchange="fpEditor.changeWallOffset(' + wi + ',this.value)"><span>ft</span>') +
+            '</div>';
+    },
+
+    changeWallExt: function (wi, key, v) {
+        var wall = this._allWalls[wi];
+        var ok = { roof: ['lean-to', 'none'], surface: ['concrete', 'deck'] }[key];
+        if (!wall || !ok) return;
+        if (v === 'auto') delete wall[key];
+        else if (ok.indexOf(v) >= 0) wall[key] = v;
+        else return;
+        this._saveWallsAndClose([wall], this._captureSel());
+    },
+
+    // Feet in the field, meters stored (to 3 decimals), within one wall height either way; 0 removes it.
+    // KEEP IN SYNC: lan-flow-openings.js EXT_OFFSET_MAX_M, ExtensionKinds.OffsetMaxM (C#).
+    changeWallOffset: function (wi, v) {
+        var wall = this._allWalls[wi], ft = parseFloat(v);
+        if (!wall || !isFinite(ft)) return;
+        var m = Math.round(Math.max(-2.9, Math.min(2.9, ft / 3.28084)) * 1000) / 1000;
+        if (m === 0) delete wall.offsetM;
+        else wall.offsetM = m;
+        this._saveWallsAndClose([wall], this._captureSel());
     },
 
     // ── Door and window width ──────────────────────
@@ -2787,7 +2881,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=15');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=16');
         return this._openingsMod;
     },
 
@@ -2906,8 +3000,11 @@ window.fpEditor = {
             shape: 'straight', turn: 'right' }, -1, this._stairPreviewLayer);
     },
 
-    // The stair popup: width (in feet, like the wall labels), which end is on this floor, up or down, and for a
-    // two-point stair the shape and the switchback's turn. Each change saves at once.
+    // KEEP IN SYNC: lan-flow-openings.js STAIR_MATERIALS, StairMaterials (C#). Unset = Auto (stairAutoMaterial).
+    _stairMaterials: [['painted', 'Painted Wood'], ['wood', 'Wood'], ['metal', 'Metal'], ['concrete', 'Concrete']],
+
+    // The stair popup: width (in feet, like the wall labels), material, which end is on this floor, up or down, and
+    // for a two-point stair the shape and the switchback's turn. Each change saves at once.
     _openStairPopup: function (idx, latlng) {
         var s = this._stairs[idx];
         if (!s) return;
@@ -2918,6 +3015,10 @@ window.fpEditor = {
         var html = '<div style="text-align:center;min-width:190px;padding-top:14px;font-size:12px;color:#cbd5e1">' +
             this._fieldRow('Width', '<input type="number" min="2" max="9.8" step="0.5" value="' + ft + '" style="width:60px;' + st + '" ' +
                 'onchange="fpEditor.changeStair(' + idx + ',\'widthFt\',this.value)"><span>ft</span>') +
+            this._fieldRow('Material', '<select style="' + st + '" onchange="fpEditor.changeStair(' + idx + ',\'material\',this.value)">' +
+                '<option value="auto"' + (!s.material ? ' selected' : '') + '>Auto</option>' +
+                this._stairMaterials.map(function (o) { return '<option value="' + o[0] + '"' + (s.material === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+                '</select>') +
             '<select style="width:100%;margin-bottom:6px;' + st + '" onchange="fpEditor.changeStair(' + idx + ',\'to\',this.value)">' +
             '<option value="up"' + (s.to !== 'down' ? ' selected' : '') + '>Goes up</option>' +
             '<option value="down"' + (s.to === 'down' ? ' selected' : '') + '>Goes down</option></select>' +
@@ -2948,6 +3049,11 @@ window.fpEditor = {
         else if (field === 'turn') s.turn = s.turn === 'left' ? 'right' : 'left';
         // Off for a stair enclosed by walls (a basement stair); absent means on.
         else if (field === 'rails') { if (value) delete s.rails; else s.rails = false; }
+        else if (field === 'material') {
+            if (value === 'auto') delete s.material;
+            else if (this._stairMaterials.some(function (o) { return o[0] === value; })) s.material = value;
+            else return;
+        }
         this._saveStairs();
         // Reopen with the new values: the footprint redraws under it, so the return flight is seen landing.
         if (this._stairPopupAt) this._openStairPopup(idx, this._stairPopupAt);
@@ -3895,6 +4001,11 @@ window.fpEditor = {
                     colors: a.colors.concat(b.colors),
                     styles: a.styles.concat(b.styles)
                 };
+                // An attached run's settings carry over; the first wall's win.
+                ['roof', 'surface', 'offsetM'].forEach(function (k) {
+                    var v = cur[k] != null ? cur[k] : o[k];
+                    if (v != null) joined[k] = v;
+                });
                 this._allWalls = this._allWalls.filter(function (w) { return w !== cur && w !== o; });
                 this._allWalls.push(joined);
                 cur = joined;

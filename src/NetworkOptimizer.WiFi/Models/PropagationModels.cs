@@ -126,6 +126,34 @@ public class PropagationWall
     /// the 3D map only; RF ignores them.
     /// </summary>
     public List<string?>? Styles { get; set; }
+
+    /// <summary>
+    /// An attached run's roof (<see cref="ExtensionKinds.Roofs"/>); null = Auto. Drawn by the 3D map only; RF ignores it.
+    /// </summary>
+    public string? Roof { get; set; }
+
+    /// <summary>
+    /// An attached run's floor surface (<see cref="ExtensionKinds.Surfaces"/>); null = Auto. Drawn by the 3D map only;
+    /// RF ignores it.
+    /// </summary>
+    public string? Surface { get; set; }
+
+    /// <summary>
+    /// An attached run's height above its floor in meters (up to <see cref="ExtensionKinds.OffsetMaxM"/> either way);
+    /// null = at the floor's level. Drawn by the 3D map only; RF ignores it.
+    /// </summary>
+    public double? OffsetM { get; set; }
+}
+
+/// <summary>
+/// An attached run's roof, floor, and offset on the 3D map. KEEP IN SYNC: lan-flow-openings.js EXT_ROOFS, EXT_SURFACES,
+/// EXT_OFFSET_MAX_M, floorPlanEditor.js _extRowsHtml.
+/// </summary>
+public static class ExtensionKinds
+{
+    public static readonly IReadOnlySet<string> Roofs = new HashSet<string>(StringComparer.Ordinal) { "lean-to", "none" };
+    public static readonly IReadOnlySet<string> Surfaces = new HashSet<string>(StringComparer.Ordinal) { "concrete", "deck" };
+    public const double OffsetMaxM = 2.9;
 }
 
 /// <summary>
@@ -179,6 +207,12 @@ public static class DoorStyles
     };
 }
 
+/// <summary>Stair materials for the 3D map. KEEP IN SYNC: lan-flow-openings.js STAIR_MATERIALS, floorPlanEditor.js _stairMaterials.</summary>
+public static class StairMaterials
+{
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { "painted", "wood", "metal", "concrete" };
+}
+
 /// <summary>
 /// A stair drawn on a floor (FloorPlan.StairsJson): its center line, the end on this floor, and where the other end
 /// goes. A switchback is two flights per floor with a landing at half the rise; the drawn line is its first flight.
@@ -199,6 +233,8 @@ public class PropagationStair
     public string Turn { get; set; } = "right";
     /// <summary>False for a stair with no handrails (one enclosed by walls); null or true = handrails. 3D map only.</summary>
     public bool? Rails { get; set; }
+    /// <summary>The stair's material (<see cref="StairMaterials"/>); null = Auto. 3D map only.</summary>
+    public string? Material { get; set; }
 }
 
 /// <summary>Vertical extent of a wall segment in metres above the floor; null = the floor or the ceiling.</summary>

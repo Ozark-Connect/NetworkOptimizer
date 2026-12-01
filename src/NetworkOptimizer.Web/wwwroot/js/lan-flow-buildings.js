@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=15';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS } from './lan-flow-openings.js?v=16';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -174,43 +174,19 @@ function _isGuardrailOnly(wall) {
     return true;
 }
 
-// The building without its guardrail-only walls, for everything that reads the building's shape: outlines, roof,
-// floor, winding, floor surface, ground cut-out. A deck railing outside the house would otherwise null the outline
-// (roof and floor fall back to a box and a hull), and a closed railing loop would get a roof of its own.
+// The building without its guardrail-only walls and attached extensions, for everything that reads the building's
+// shape: outlines, roof, floor, winding, floor surface, ground cut-out. A deck railing outside the house would
+// otherwise null the outline (roof and floor fall back to a box and a hull), and a closed railing loop would get a
+// roof of its own.
 function _structural(building) {
     return { ...building, floors: (building.floors || []).map((f) => {
-        const annexes = _annexWalls(f.walls || []);
-        return { ...f, walls: (f.walls || []).filter((w) => !_isGuardrailOnly(w) && !annexes.has(w)) };
+        const ext = extensionRuns(f.walls || [], _kindOf);
+        return { ...f, walls: (f.walls || []).filter((w) => !_isGuardrailOnly(w) && !ext.has(w)) };
     }) };
 }
 
-// An attached lean-to drawn on a floor (a carport or porch off a wall): an open run of Open (Posts) segments, both
-// ends on the floor's outline (the largest closed wall). It is built on its own (posts, header, a lean-to roof off the
-// outline, a slab) and left out of the building's shape, or its corners outside the outline spoil the roof.
-const ANNEX_END_TOL_M = 0.15, ANNEX_CLEAR_M = 2.4, ANNEX_BAY_M = 3.6;
-function _annexWalls(walls) {
-    const out = new Set();
-    let main = null, area = 0;
-    for (const w of walls) {
-        const p = w.points || [];
-        if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 1e-6) continue;
-        const a = Math.abs(_signedArea(p.map((q) => ({ x: q.x, z: q.y }))));
-        if (a > area) { area = a; main = w; }
-    }
-    if (!main) return out;
-    const loop = main.points.slice(0, -1).map((q) => ({ x: q.x, z: q.y }));
-    for (const w of walls) {
-        const p = w.points || [];
-        if (w === main || p.length < 3) continue;
-        let open = true;
-        for (let i = 0; i < p.length - 1; i++) if (_kindOf(_segMat(w, i)) !== 'open') { open = false; break; }
-        const ends = [p[0], p[p.length - 1]].map((q) => ({ x: q.x, z: q.y }));
-        // An open run only: a closed loop that starts on the wall (a porch drawn as its own shape) stays a shape.
-        const runOpen = Math.hypot(ends[0].x - ends[1].x, ends[0].z - ends[1].z) > ANNEX_END_TOL_M;
-        if (open && runOpen && ends.every((e) => _distToLoop(e, loop) <= ANNEX_END_TOL_M)) out.add(w);
-    }
-    return out;
-}
+// An attached run's lean-to keeps ANNEX_CLEAR_M under its header and a post at most ANNEX_BAY_M apart along its front.
+const ANNEX_CLEAR_M = 2.4, ANNEX_BAY_M = 3.6;
 
 const _interiorTexCache = new Map();
 
@@ -259,6 +235,8 @@ export function buildBuildings(snap, opts = {}) {
         const grain = _buildingGrain(structural, scale);
         // Stairs first: each one opens the floor above it, so every floor's holes must be known before its plane.
         const holes = _buildStairs(building, scale, bGroup, reg);
+        // The ground under this building: its lowest floor at or above 1 (floor 1 is flush with the ground).
+        const groundFloor = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
 
         building.floors.forEach((floor, fi) => {
             // The roof sits on the top floor with walls: a floor holding only stairs or cabinets never lifts it.
@@ -274,12 +252,19 @@ export function buildBuildings(snap, opts = {}) {
             // A door or window drawn over a wall is built as an opening in it.
             // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
             const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
-            // An attached lean-to is built on its own (_buildAnnexes): never part of the outline the walls and posts read.
-            const annexes = _annexWalls(built.walls);
-            const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w) && !annexes.has(w)) };
-            _buildWalls(built, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
+            // An attached extension is built on its own (_buildExtensions): never part of the outline the walls and posts read.
+            const ext = extensionRuns(built.walls, _kindOf);
+            const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w) && !ext.has(w)) };
+            // A roofed run's railings are built per bay between its roof posts (_buildExtensions), never here. A run
+            // with no roof stays: its guardrail segments build as railings (lifted by its offset), its Open (Posts)
+            // segments as gaps.
+            const wallFloor = { ...built, walls: built.walls.filter((w) => ext.get(w)?.roof !== 'lean-to') };
+            const lifts = new Map();
+            for (const [w, x] of ext) if (x.offsetM) lifts.set(w, x.offsetM * scale * 0.8);
+            _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
             _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
-            _buildAnnexes(floor, scale, floorY, wallHScene, building, bGroup, reg);
+            const groundY = (groundFloor ? groundFloor.z : floor.z) * scale * 0.8;
+            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg);
             _buildCabinets(built, scale, floorY, bGroup, reg);
         });
 
@@ -419,7 +404,7 @@ function _texEntry(look, neutral = false) {
 const NORMAL_SCALE = {
     brick: 0.9, exterior_residential: 1.0, exterior: 1.0, wood_paneling: 0.7, interior_wood: 0.7, wood: 1.0,
     concrete: 0.35, exterior_commercial: 0.35, interior_drywall: 0.15, exterior_shed: 0.8, interior_osb: 0.35,
-    shingles: 0.8, 'architectural-shingles': 0.8, planks: 0.5, osb_floor: 0.35, concrete_floor: 0.35,
+    shingles: 0.8, 'architectural-shingles': 0.8, planks: 0.5, osb_floor: 0.35, concrete_floor: 0.35, deck: 0.6,
 };
 
 // A height canvas (white = high) for a look, from the same layout its color painter draws. Looks with no strong
@@ -1145,7 +1130,8 @@ function _trimMaterial() {
 
 // -- floor plane (convex hull of wall points, not axis-aligned bbox) ----------
 
-function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0, holes = []) {
+// kind: 'planks', 'osb', 'concrete', or 'deck'. light: false for a surface under the open sky (no ceiling light).
+function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0, holes = [], { light = true } = {}) {
     const pts = [];
     for (const wall of floor.walls) {
         for (const pt of wall.points) {
@@ -1193,7 +1179,8 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
 
     // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan meters.
     const basement = kind === 'concrete';
-    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : _floorTexture();
+    const deck = kind === 'deck';
+    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : deck ? _deckFloorTexture() : _floorTexture();
     // Laid along the building's grain (_buildingGrain), not the map's axes (TJ: planks ran diagonally in a rotated plan).
     const ca = Math.cos(-grain), sa = Math.sin(-grain);
     const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
@@ -1210,21 +1197,21 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     const uv1 = new Float32Array(triCount * 6);
     for (let i = 0; i < triCount * 3; i++) { uv1[i * 2] = (verts[i * 3] - x0) / Math.max(1e-6, x1 - x0); uv1[i * 2 + 1] = (verts[i * 3 + 2] - z0) / Math.max(1e-6, z1 - z0); }
     geo.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
-    const glow = _ceilingLightMap(outlines, x0, x1, z0, z1, scale);
+    const glow = light ? _ceilingLightMap(outlines, x0, x1, z0, z1, scale) : null;
     const mat = new THREE.MeshStandardMaterial({
-        color: basement ? 0x9a9a98 : kind === 'osb' ? 0xc8b08a : FLOOR_COLOR,
+        color: basement ? 0x9a9a98 : kind === 'osb' ? 0xc8b08a : deck ? 0xffffff : FLOOR_COLOR,
         map: surface.tex,
         transparent: true,
         opacity: FLOOR_OPACITY,
         depthWrite: false,
         side: THREE.DoubleSide,
-        roughness: basement ? 0.9 : 0.75,
+        roughness: basement ? 0.9 : deck ? 0.8 : 0.75,
         emissive: glow ? new THREE.Color(0xffe0b8) : new THREE.Color(0x000000),
         emissiveMap: glow,
         emissiveIntensity: glow ? 0.45 : 0,
     });
     surface.tex.anisotropy = Math.min(_tier === 'high' ? 8 : 2, _maxAniso);
-    _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : 'planks', surface.heightSrc || surface.tex.image);
+    _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : deck ? 'deck' : 'planks', surface.heightSrc || surface.tex.image);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     parent.add(mesh);
@@ -1307,6 +1294,66 @@ function _floorTexture() {
     tex.anisotropy = 4;
     _floorTex = { tex, tileM: PLANK_TILE_M, heightSrc: hc, size };
     return _floorTex;
+}
+
+let _deckTex = null;
+// Deck boards on a DECK_TILE_M tile: 5.5-inch boards 1.2 to 2.4 m long with staggered butt joints and a dark gap
+// between boards, a tone per board around the railings' wood, grain and the odd knot. { tex, tileM, heightSrc } per
+// tier size.
+function _deckFloorTexture() {
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_deckTex && _deckTex.size === size) return _deckTex;
+    const W = 1024, px = W / DECK_TILE_M;
+    const c = document.createElement('canvas'), hc = document.createElement('canvas');
+    c.width = c.height = hc.width = hc.height = W;
+    const ctx = c.getContext('2d'), hx = hc.getContext('2d');
+    const prev = _rand;
+    _rand = _mulberry32(_hash('deck'));
+    const rows = Math.round(DECK_TILE_M / DECK_BOARD_M), bh = W / rows, gap = 2;
+    ctx.fillStyle = 'rgb(58,44,32)';
+    ctx.fillRect(0, 0, W, W);
+    hx.fillStyle = '#000';
+    hx.fillRect(0, 0, W, W);
+    for (let row = 0; row < rows; row++) {
+        const y = row * bh;
+        _blockRow(W, 1.2 * px, 2.4 * px, (x, w) => {
+            const v = (_rand() - 0.5) * 20, warm = (_rand() - 0.5) * 6;
+            const bx = x + gap, by = y + gap, bw = w - 2 * gap, bhh = bh - 2 * gap;
+            if (bw <= 0) return;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(bx, by, bw, bhh);
+            ctx.clip();
+            ctx.fillStyle = `rgb(${Math.round(138 + v + warm)},${Math.round(106 + v)},${Math.round(72 + v - warm)})`;
+            ctx.fillRect(bx, by, bw, bhh);
+            const lines = 5 + Math.floor(_rand() * 5), phase = _rand() * 6.28;
+            for (let l = 0; l < lines; l++) {
+                const gy = by + 2 + _rand() * (bhh - 4), amp = 0.6 + _rand() * 1.6, freq = 0.004 + _rand() * 0.01;
+                ctx.strokeStyle = `rgba(80,56,36,${0.08 + _rand() * 0.1})`;
+                ctx.lineWidth = 0.8 + _rand() * 1.4;
+                ctx.beginPath();
+                for (let k = 0; k <= bw; k += 16) ctx[k ? 'lineTo' : 'moveTo'](bx + k, gy + Math.sin(phase + k * freq + l) * amp);
+                ctx.stroke();
+            }
+            if (_rand() < 0.1) {
+                ctx.fillStyle = 'rgba(70,46,28,0.35)';
+                ctx.beginPath();
+                ctx.ellipse(bx + _rand() * bw, by + bhh * (0.3 + _rand() * 0.4), 4 + _rand() * 5, 2 + _rand() * 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+            hx.fillStyle = '#fff';
+            hx.fillRect(bx, by, bw, bhh);
+        });
+    }
+    _grainNoise(ctx, W, 4, 0);
+    _rand = prev;
+    const tex = new THREE.CanvasTexture(_downsized(c, size));
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    _deckTex = { tex, tileM: DECK_TILE_M, heightSrc: hc, size };
+    return _deckTex;
 }
 
 // A building's floors (TJ): concrete for a garage, carport, shop or the like by name; OSB for a shed, a building
@@ -1626,7 +1673,8 @@ function _nearestWallMat(s, segs) {
     return best;
 }
 
-function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent, reg) {
+// lifts: wall -> scene height its guardrails stand above floorY (an attached deck's offset).
+function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent, reg, lifts = new Map()) {
     // Outward is away from the middle of the floor's walls, for interior walls as for the shell (the cutaway's side
     // test). From the structural walls: a deck railing must not pull the middle out of the house.
     let cx = 0, cz = 0, cn = 0;
@@ -1819,7 +1867,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         if (kind === 'guardrail') {
             const skipStart = railPosts.has(key(a)), skipEnd = railPosts.has(key(b));
             railPosts.add(key(a)); railPosts.add(key(b));
-            _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd });
+            _buildGuardrail(s, wall, scale, floorY + (lifts.get(wall) || 0), parent, reg, { skipStart, skipEnd });
             continue;
         }
         const dx = b.x - a.x, dz = b.z - a.z, segLen = Math.hypot(dx, dz);
@@ -2323,7 +2371,9 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
 function _buildStairs(building, scale, parent, reg) {
     const holes = new Map();
     const floors = [...(building.floors || [])].sort((a, b) => a.floorNumber - b.floorNumber);
-    let tread = null, trim = null;
+    // Each floor's outline and extensions, for a stair's Auto material (raw walls: both ignore doors and windows).
+    const ctx = new Map(floors.map((f) => [f.floorNumber, { main: floorMainLoop(f.walls || [], _kindOf), extensions: [...extensionRuns(f.walls || [], _kindOf).values()] }]));
+    const looks = new Map();
     for (const floor of floors) {
         for (const st of floor.stairs || []) {
             if (!st.points || st.points.length < 2) continue;
@@ -2339,15 +2389,16 @@ function _buildStairs(building, scale, parent, reg) {
                 if (!holes.has(upperNum)) holes.set(upperNum, []);
                 holes.get(upperNum).push(...lay.footprints);
             }
-            tread ??= _stairTreadMaterial();
-            trim ??= new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0 });
+            const look = STAIR_MATERIALS.includes(st.material) ? st.material
+                : stairAutoMaterial(pts.map((p) => ({ x: p.x, y: p.z })), ctx.get(floor.floorNumber), target ? ctx.get(target.floorNumber) : null);
+            if (!looks.has(look)) looks.set(look, _stairMaterials(look));
             const geo = new Geo();
             for (const b of lay.boxes) {
                 const g = new THREE.BoxGeometry(b.len, b.h, b.w);
                 const m = new THREE.Matrix4().makeTranslation(b.cx, b.cy, b.cz)
                     .multiply(new THREE.Matrix4().makeRotationY(-b.yaw))
                     .multiply(new THREE.Matrix4().makeRotationZ(b.pitch || 0));
-                geo.append(g, m, b.part === 'tread' ? 0 : 1);
+                geo.append(g, m, b.part === 'tread' ? 0 : b.part === 'rail' ? 2 : 1);
                 g.dispose();
             }
             if (geo.empty) continue;
@@ -2356,7 +2407,7 @@ function _buildStairs(building, scale, parent, reg) {
             // out, so the winding flips back.
             g.applyMatrix4(new THREE.Matrix4().makeTranslation(0, floor.z * scale * 0.8, 0).multiply(new THREE.Matrix4().makeScale(-scale, scale * 0.8, scale)));
             _flipWinding(g);
-            const mesh = new THREE.Mesh(g, [tread, trim]);
+            const mesh = new THREE.Mesh(g, looks.get(look));
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             parent.add(mesh);
@@ -2364,6 +2415,24 @@ function _buildStairs(building, scale, parent, reg) {
         }
     }
     return holes;
+}
+
+// A stair look's [tread, trim, rail] materials: trim is the risers and stringers, rail the handrails, posts, and
+// balusters. Painted Wood is wood treads with white paint; Concrete takes metal rails.
+function _stairMaterials(look) {
+    const metal = () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH });
+    switch (look) {
+        case 'wood': { const t = _stairTreadMaterial(); return [t, t, t]; }
+        case 'metal': { const m = metal(); return [m, m, m]; }
+        case 'concrete': {
+            const c = new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0, map: _tiledWallTex(_texEntry('concrete')) });
+            return [c, c, metal()];
+        }
+        default: {
+            const trim = new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0 });
+            return [_stairTreadMaterial(), trim, trim];
+        }
+    }
 }
 
 function _stairTreadMaterial() {
@@ -2882,64 +2951,130 @@ function _barsMesh(bars, mat, scale) {
     return mesh;
 }
 
-// A floor's attached lean-tos (_annexWalls): wood posts at most ANNEX_BAY_M apart along the front, a header
-// following the roof's slope, a lean-to roof falling from the building's eave at the outline to the posts (the
-// building's covering), and a concrete slab. The roof is in the cutaway like the main roof.
-function _buildAnnexes(floor, scale, floorY, wallH, building, parent, reg) {
-    // On the ground floor only: a run off an upper floor or a basement has no ground for a slab and posts.
-    if (floor.floorNumber !== 1) return;
-    const annexes = _annexWalls(floor.walls || []);
-    if (!annexes.size) return;
-    const highY = floorY + wallH, maxRise = 1.2 * scale * 0.8;
+// A floor's attached extensions (extensionRuns): a carport, porch, deck, or balcony drawn as a run out from the outline
+// and back, a straight span across an alcove, or a freestanding guardrail loop. Each gets its surface (a concrete slab
+// or deck boards over its footprint) at its floor's level plus its offset, and under it a skirt, or a rim and posts,
+// by its height above the ground. A roofed run also gets a lean-to falling from the building's eave to wood posts and
+// a header, its railings built per bay between those posts. On a run with no roof an Open (Posts) segment is an
+// opening in the railing: never give it posts. The roof is in the cutaway like the main roof.
+function _buildExtensions(floor, ext, scale, floorY, groundY, wallH, building, parent, reg) {
+    // A basement run builds nothing: no ground for a slab and posts.
+    if (floor.floorNumber < 1 || !ext.size) return;
+    const sy = scale * 0.8, highY = floorY + wallH, maxRise = 1.2 * sy;
     const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
-    for (const w of annexes) {
-        const loop = w.points.map((p) => toScene(p, scale));
-        const edge = { a: loop[loop.length - 1], b: loop[0] };
+    const wood = () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 });
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const [w, x] of ext) {
+        const pts = w.points.map((p) => toScene(p, scale));
+        // The roof's high edge: a run's closing line, its last point to its first.
+        const edge = { a: pts[pts.length - 1], b: pts[0] };
         const dx = edge.b.x - edge.a.x, dz = edge.b.z - edge.a.z, L = Math.hypot(dx, dz);
-        if (L < 1e-6) continue;
-        let nx = -dz / L, nz = dx / L;
-        const c = loop.reduce((s, p) => ({ x: s.x + p.x / loop.length, z: s.z + p.z / loop.length }), { x: 0, z: 0 });
-        if ((c.x - edge.a.x) * nx + (c.z - edge.a.z) * nz < 0) { nx = -nx; nz = -nz; }
-        const d = (p) => (p.x - edge.a.x) * nx + (p.z - edge.a.z) * nz;
-        const depth = Math.max(...loop.map(d));
-        if (depth <= 1e-6) continue;
-        // The fall keeps ANNEX_CLEAR_M under the header at the posts (a vehicle's clearance), so a deep run off a
-        // standard eave gets a low-slope roof (about 1 in 12), as attached carports are built.
-        const headerH = HEADER_H_M * scale * 0.8;
-        const clearFall = Math.max(0, highY - floorY - headerH - ANNEX_CLEAR_M * scale * 0.8);
-        const rise = Math.min(depth * LEAN_TO_PITCH, maxRise, clearFall);
-        const y = (p) => highY - rise * Math.max(0, Math.min(1, d(p) / depth));
-
-        // Posts and the header along the open run.
-        const bars = [], seen = new Set();
-        for (let i = 0; i < loop.length - 1; i++) {
-            const a = loop[i], b = loop[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
-            if (len < 0.05 * scale) continue;
-            const dir = new THREE.Vector3((b.x - a.x) / len, 0, (b.z - a.z) / len);
-            // A side running out from the wall is a drive-in opening: its header spans it on the corner posts alone.
-            // The front, along the wall, takes a post at most ANNEX_BAY_M apart (a car bay each).
-            const side = Math.abs(dir.x * dx / L + dir.z * dz / L) < 0.5;
-            const n = side ? 1 : Math.max(1, Math.ceil(len / (ANNEX_BAY_M * scale)));
-            for (let k = 0; k <= n; k++) {
-                const p = { x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n };
-                const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
-                if (seen.has(id)) continue;
-                seen.add(id);
-                bars.push({ a: new THREE.Vector3(p.x, floorY, p.z), b: new THREE.Vector3(p.x, y(p) - headerH, p.z), n: dir,
-                    size: { w: POST_W_M, d: POST_W_M } });
-            }
-            bars.push({ a: new THREE.Vector3(a.x, y(a) - headerH / 2, a.z), b: new THREE.Vector3(b.x, y(b) - headerH / 2, b.z),
-                n: new THREE.Vector3(0, 1, 0), size: { w: POST_W_M, d: HEADER_H_M } });
+        if (x.shape !== 'loop' && L < 1e-6) continue;
+        const surfY = floorY + x.offsetM * sy;
+        const deck = x.surface === 'deck';
+        const segs = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i], b = pts[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
+            if (len >= 0.05 * scale) segs.push({ i, a, b, len, dir: new THREE.Vector3((b.x - a.x) / len, 0, (b.z - a.z) / len) });
         }
-        const posts = _barsMesh(bars, new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 }), scale);
-        parent.add(posts);
-        reg.solids.push(posts);
 
-        // The slab, then the roof (a plane over the run's footprint, its eaves overhanging the posts).
-        const closed = [...w.points, w.points[0]];
-        _buildFloorPlane({ walls: [{ points: closed }] }, scale, floorY, parent, 'concrete');
-        const verts = _planeRoof(loop, _overhangLoop(loop, 0.3 * scale), y, highY);
-        _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg, { covering, verts });
+        // A roofed run: posts and a header along the run, the roof falling from the eave at the outline to them.
+        let roofVerts = null;
+        const bays = [];
+        if (x.roof === 'lean-to') {
+            let nx = -dz / L, nz = dx / L;
+            const c = pts.reduce((s, p) => ({ x: s.x + p.x / pts.length, z: s.z + p.z / pts.length }), { x: 0, z: 0 });
+            if ((c.x - edge.a.x) * nx + (c.z - edge.a.z) * nz < 0) { nx = -nx; nz = -nz; }
+            const d = (p) => (p.x - edge.a.x) * nx + (p.z - edge.a.z) * nz;
+            const depth = Math.max(...pts.map(d));
+            if (depth > 1e-6) {
+                // The fall keeps ANNEX_CLEAR_M under the header at the posts (a vehicle's clearance), so a deep run off
+                // a standard eave gets a low-slope roof (about 1 in 12), as attached carports are built.
+                const headerH = HEADER_H_M * sy;
+                const clearFall = Math.max(0, highY - surfY - headerH - ANNEX_CLEAR_M * sy);
+                const rise = Math.min(depth * LEAN_TO_PITCH, maxRise, clearFall);
+                const y = (p) => highY - rise * Math.max(0, Math.min(1, d(p) / depth));
+                const bars = [], seen = new Set();
+                for (const s of segs) {
+                    const { a, b, len, dir } = s;
+                    // A side running out from the wall is a drive-in opening: its header spans it on the corner posts
+                    // alone. The front, along the wall, takes a post at most ANNEX_BAY_M apart (a car bay each).
+                    const side = Math.abs(dir.x * dx / L + dir.z * dz / L) < 0.5;
+                    const n = side ? 1 : Math.max(1, Math.ceil(len / (ANNEX_BAY_M * scale)));
+                    const at = (k) => ({ x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n });
+                    for (let k = 0; k <= n; k++) {
+                        const p = at(k);
+                        const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
+                        if (seen.has(id)) continue;
+                        seen.add(id);
+                        bars.push({ a: new THREE.Vector3(p.x, surfY, p.z), b: new THREE.Vector3(p.x, y(p) - headerH, p.z), n: dir,
+                            size: { w: POST_W_M, d: POST_W_M } });
+                    }
+                    bars.push({ a: new THREE.Vector3(a.x, y(a) - headerH / 2, a.z), b: new THREE.Vector3(b.x, y(b) - headerH / 2, b.z),
+                        n: up, size: { w: POST_W_M, d: HEADER_H_M } });
+                    // A guardrail segment's railing stands between the roof posts, a panel per bay.
+                    const mat = _segMat(w, s.i);
+                    if (_kindOf(mat) === 'guardrail') {
+                        const p0 = w.points[s.i], p1 = w.points[s.i + 1], segLenM = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+                        const band = _segBand(w, s.i, mat, segLenM);
+                        for (let k = 0; k < n; k++) bays.push({ a: at(k), b: at(k + 1), mat, i: s.i, segLenM: segLenM / n, band });
+                    }
+                }
+                const posts = _barsMesh(bars, wood(), scale);
+                parent.add(posts);
+                reg.solids.push(posts);
+                roofVerts = _planeRoof(pts, _overhangLoop(pts, 0.3 * scale), y, highY);
+            }
+        }
+
+        // Under the surface, by its height over the ground: nothing when flush, a skirt board when low, a rim (or a
+        // balcony's slab edge) when raised, and on a raised deck posts down to the ground.
+        const h = (surfY - groundY) / sy, under = [];
+        if (h > 0.02) {
+            if (h <= DECK_RAISED_M) {
+                for (const s of segs) {
+                    under.push({ a: new THREE.Vector3(s.a.x, groundY + h * sy / 2, s.a.z), b: new THREE.Vector3(s.b.x, groundY + h * sy / 2, s.b.z),
+                        n: up, size: { w: DECK_RIM.w, d: h * 0.8 } });
+                }
+            } else {
+                const rim = deck ? DECK_RIM : SLAB_EDGE, ry = surfY - rim.d * sy / 2;
+                for (const s of segs) {
+                    under.push({ a: new THREE.Vector3(s.a.x, ry, s.a.z), b: new THREE.Vector3(s.b.x, ry, s.b.z), n: up, size: { w: rim.w, d: rim.d * 0.8 } });
+                }
+                if (deck) {
+                    // Every vertex and at most DECK_POST_SPACING_M apart; a run's or span's two ends sit on the building.
+                    const top = surfY - DECK_RIM.d * sy, seen = new Set();
+                    const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]];
+                    for (const s of segs) {
+                        const n = Math.max(1, Math.ceil(s.len / (DECK_POST_SPACING_M * scale)));
+                        for (let k = 0; k <= n; k++) {
+                            const p = { x: s.a.x + (s.b.x - s.a.x) * k / n, z: s.a.z + (s.b.z - s.a.z) * k / n };
+                            if (ends.some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 0.01 * scale)) continue;
+                            const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
+                            if (seen.has(id)) continue;
+                            seen.add(id);
+                            under.push({ a: new THREE.Vector3(p.x, groundY, p.z), b: new THREE.Vector3(p.x, top, p.z), n: s.dir,
+                                size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
+                        }
+                    }
+                }
+            }
+        }
+        if (under.length) {
+            const mat = deck ? wood() : new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0 });
+            const mesh = _barsMesh(under, mat, scale);
+            parent.add(mesh);
+            reg.solids.push(mesh);
+        }
+
+        // The surface over the footprint: deck boards along the ledger (parallel to the building's wall); a ceiling
+        // light only under a roof.
+        const closed = [...x.footprint, x.footprint[0]];
+        const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
+        _buildFloorPlane({ walls: [{ points: closed }] }, scale, surfY, parent, deck ? 'deck' : 'concrete',
+            deck ? Math.atan2(lb.z - la.z, lb.x - la.x) : 0, [], { light: x.roof === 'lean-to' });
+        for (const s of bays) _buildGuardrail(s, w, scale, surfY, parent, reg, { skipStart: true, skipEnd: true });
+        if (roofVerts) _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg, { covering, verts: roofVerts });
     }
 }
 
@@ -3243,6 +3378,10 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale) {
 // -- posts, lean-to and flat roofs ----------------------------------------------------------------------------------
 
 const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
+// A raised deck: 6x6 posts at most 2.4 m apart under a 2x10 rim. A balcony's slab edge is 0.2 m.
+const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 0.235 }, SLAB_EDGE = { w: 0.04, d: 0.2 };
+const DECK_RAISED_M = 0.5;   // higher above the ground than this, a deck gets a rim and posts
+const DECK_TILE_M = 2.4, DECK_BOARD_M = 0.14;
 
 // A floor's open sides: 4x4 posts at the ends of every Open (Posts) or guardrail segment of its outline and at most
 // ANNEX_BAY_M (open) or POST_SPACING_M (guardrail) apart, and a header beam under the eave along each. Wood, or metal along a metal guardrail.
