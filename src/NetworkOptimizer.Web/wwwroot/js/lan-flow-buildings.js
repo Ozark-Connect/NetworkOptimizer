@@ -4189,7 +4189,9 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 const cuts = decks.filter((dk) => dk.floorNumber > floor.floorNumber).map((dk) => ({ dk, loop: dk.footprint.map((q) => toScene(q, scale)) }))
                     .filter(({ dk, loop }) => loop.some((q) => _insidePoly(fpS, q.x, q.z) && y(q) > dk.y - 0.05 * sy && y(q) < dk.y + head))
                     .map(({ loop }) => loop);
-                roofVerts = _planeRoof(fpS, _overhangLoop(fpS, 0.3 * scale), y, top, cuts);
+                // The eaves overhang the run's own edges only; the edges along the building meet its wall.
+                const eaves = _growFootprint(x.footprint, pts.map((q) => ({ x: -q.x / scale, y: q.z / scale })), 0.3).map((q) => toScene(q, scale));
+                roofVerts = _planeRoof(fpS, eaves, y, top, cuts);
             }
         }
 
