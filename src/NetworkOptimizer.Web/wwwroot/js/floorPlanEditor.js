@@ -2881,7 +2881,26 @@ window.fpEditor = {
         if (side <= len) {
             this._cabinetDepths.forEach(function (snap) { if (Math.abs(side - snap) <= 0.06) side = snap; });
             side = Math.max(0.2, Math.min(1.5, side));
-        } else side = Math.min(side, 30);
+        } else {
+            side = Math.min(side, 30);
+            // A run's length stops at the first wall either long edge meets, and snaps flush within 0.3 m of it.
+            // Shift draws free, as it does for walls.
+            if (!this._cabinetFree) {
+                var dirX = nx * s, dirZ = nz * s, stop = Infinity;
+                (this._allWalls || []).forEach(function (w) {
+                    for (var i = 0; i < w.points.length - 1; i++) {
+                        var P = fr.to(w.points[i]), Q = fr.to(w.points[i + 1]), ex = Q.x - P.x, ez = Q.z - P.z;
+                        var den = dirX * ez - dirZ * ex;
+                        if (Math.abs(den) < 1e-6 * Math.hypot(ex, ez)) continue; // parallel: the wall the run backs onto
+                        [A, B].forEach(function (O) {
+                            var t = ((P.x - O.x) * ez - (P.z - O.z) * ex) / den, u = ((P.x - O.x) * dirZ - (P.z - O.z) * dirX) / den;
+                            if (t > 0.05 && u >= -1e-6 && u <= 1 + 1e-6) stop = Math.min(stop, t);
+                        });
+                    }
+                });
+                if (side > stop || stop - side <= 0.3) side = stop;
+            }
+        }
         var depth = Math.min(len, side);
         var off = { x: nx * side * s, z: nz * side * s };
         var pts = [A, B, { x: B.x + off.x, z: B.z + off.z }, { x: A.x + off.x, z: A.z + off.z }].map(function (q) {
@@ -4478,6 +4497,7 @@ window.fpEditor = {
                 // Only apply angle snap if we didn't snap to an existing wall and shift isn't held
                 // A cabinet run's last click needs no angle or length snap: the rectangle squares itself off.
                 var cabinetCorner = self._drawKind === 'cabinets' && self._currentWall.points.length === 2;
+                if (cabinetCorner) self._cabinetFree = e.originalEvent.shiftKey;
                 if (!didSnapToWall && !e.originalEvent.shiftKey && !cabinetCorner) {
                     var snapped = self._snapPoint(prev, lat, lng, false);
                     lat = snapped.lat;
@@ -4563,6 +4583,7 @@ window.fpEditor = {
             var prev = self._currentWall.points[self._currentWall.points.length - 1];
 
             if (self._drawKind === 'cabinets' && self._currentWall.points.length === 2) {
+                self._cabinetFree = e.originalEvent.shiftKey;
                 var r = self._cabinetRect(self._currentWall.points[0], self._currentWall.points[1], { lat: e.latlng.lat, lng: e.latlng.lng });
                 if (self._previewLine) { m.removeLayer(self._previewLine); self._previewLine = null; }
                 if (!r) return;
