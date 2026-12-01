@@ -442,10 +442,17 @@ function _heightCanvas(look, src) {
             for (let x0 = 0, k = 0; x0 < w; x0 += step, k++) ctx.fillRect(x0, 0, k === 0 ? 8 : 5, h);
             break;
         }
-        default:
+        default: {
+            // Blurred from a 3 x 3 wrap of the tile, never the tile alone: a blur at the edge pulls in the black
+            // outside it, and that dark rim showed as a seam at every tile boundary (on finished drywall too).
+            const wrap = document.createElement('canvas');
+            wrap.width = w * 3; wrap.height = h * 3;
+            const wctx = wrap.getContext('2d');
+            for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) wctx.drawImage(src, i * w, j * h);
             ctx.filter = 'blur(1px) grayscale(1)';
-            ctx.drawImage(src, 0, 0);
+            ctx.drawImage(wrap, -w, -h);
             ctx.filter = 'none';
+        }
     }
     return c;
 }
