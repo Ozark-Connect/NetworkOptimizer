@@ -245,14 +245,26 @@ function shedLeaf(out, x0, x1, y0, y1, face, hingeLeft, lites) {
         const [gz0, gz1] = fz(0.01, 0.014);
         out.push(box(ix0, ix1, ly0, ly1, gz0, gz1, 'glass'));
     }
-    // T-strap hinges over the trim: a strap reaching in from the hinge edge and a plate on the jamb side.
-    const [hz0, hz1] = fz(0.022, 0.03);
-    const hx = hingeLeft ? x0 : x1, dir = hingeLeft ? 1 : -1;
-    for (const fy of [0.16, h * 0.48, h - 0.16]) {
-        const y = y0 + fy;
-        out.push(box(Math.min(hx, hx + dir * 0.32), Math.max(hx, hx + dir * 0.32), y - 0.018, y + 0.018, hz0, hz1, 'iron'));
-        out.push(box(Math.min(hx, hx - dir * 0.05), Math.max(hx, hx - dir * 0.05), y - 0.06, y + 0.06, hz0, hz1, 'iron'));
+    // Near the top rail, on the middle rail, near the bottom.
+    for (const fy of [h - 0.13, h * 0.48, 0.07]) tStrap(out, hingeLeft ? x0 : x1, hingeLeft ? 1 : -1, y0 + fy, fz);
+}
+
+// A black T-strap hinge on a shed door's outside face: a short wedge from the hinge line tapering to a point across
+// the leaf, a knuckle on the hinge line, and a tall narrow plate on the jamb side. hx: the hinge line; dir: into
+// the leaf.
+function tStrap(out, hx, dir, y, fz) {
+    const [z0, z1] = fz(0.022, 0.028), [k0, k1] = fz(0.022, 0.033);
+    const span = (a, b) => [Math.min(hx + dir * a, hx + dir * b), Math.max(hx + dir * a, hx + dir * b)];
+    // The wedge: [from, to, half height] along the leaf, stepping down to a point.
+    for (const [a, b, hh] of [[0, 0.04, 0.017], [0.04, 0.075, 0.013], [0.075, 0.105, 0.009], [0.105, 0.13, 0.0055], [0.13, 0.145, 0.0025]]) {
+        const [xa, xb] = span(a, b);
+        out.push(box(xa, xb, y - hh, y + hh, z0, z1, 'iron'));
     }
+    // The knuckle on the hinge line, standing proud.
+    out.push(box(hx - 0.007, hx + 0.007, y - 0.022, y + 0.022, k0, k1, 'iron'));
+    // The plate on the jamb side: tall and narrow.
+    const [pa, pb] = span(-0.035, -0.005);
+    out.push(box(pa, pb, y - 0.045, y + 0.045, z0, z1, 'iron'));
 }
 
 // A steel leaf: the slab with a lite near the top, and two raised panels below it on both faces.
