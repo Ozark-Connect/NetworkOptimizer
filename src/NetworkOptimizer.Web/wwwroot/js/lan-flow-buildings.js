@@ -2714,6 +2714,7 @@ export function updateWallCutaway(group, camera, dt = 0) {
     if (!last || Math.abs(last.x - c.x) + Math.abs(last.y - c.y) + Math.abs(last.z - c.z) >= 1e-3) {
         group.userData.cutCam = { x: c.x, y: c.y, z: c.z };
         for (const w of states) {
+            w.onCamera?.(c);
             const front = w.roof ? c.y > w.eaveY : (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
             if (front === w.front) continue;
             w.front = front;
@@ -2806,7 +2807,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
 
     const see = { transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.DoubleSide };
     let mat;
-    let frame = null, trims = [], trusses = [], underside = null;
+    let frame = null, trims = [], trusses = [], underside = null, ceiling = null;
     if (covering === 'glass') {
         mat = new THREE.MeshStandardMaterial({ ...see, opacity: GLASS_ROOF_OPACITY, color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.4 });
         frame = _glassRoofFrame(pos, roofIdx.length, scale);
@@ -2829,6 +2830,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
             outline: topLoop, groundY: (ground ? ground.z : topFloor.z) * scale * 0.8, eaveY, overhangs,
         }));
         underside = _roofUnderside(pos, uv, roofIdx.length, scale);
+        ceiling = topLoop ? _ceiling(topLoop, eaveY - 0.005 * scale, scale) : null;
         const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
         mat = new THREE.MeshStandardMaterial({ ...see, side: THREE.FrontSide, map: _tiledWallTex(shingles), roughness: 0.9,
             emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
@@ -2848,8 +2850,8 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     reg.walls.push(mesh);
     parent.add(mesh);
     // The glass roof's frame fades with its glass in the cutaway (its own material: the shared frame one must not).
-    // The glass roof's frame and the deck's OSB underside fade with the roof in the cutaway.
-    for (const part of [frame, underside]) {
+    // The glass roof's frame, the deck's OSB underside, and the ceiling fade with the roof in the cutaway.
+    for (const part of [frame, underside, ceiling]) {
         if (!part) continue;
         part.material.userData.base = part.material.opacity;
         part.userData.wall = state;
@@ -2868,11 +2870,19 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
                 part.material.opacity = o;
                 part.material.depthWrite = o > 0.99;
             }
+            const v = Math.min(f, state.trussH ?? 1);
             for (const part of trusses) {
-                part.material.opacity = TRUSS_OPACITY * f;
+                part.material.opacity = TRUSS_OPACITY * v;
                 part.material.depthWrite = false;
-                part.visible = f > 0.01;
+                part.visible = v > 0.01;
             }
+        };
+        // Below the eaves the trusses fade in as the camera descends, never at once at the eave line.
+        if (trusses.length) state.onCamera = (c) => {
+            const h = Math.max(0, Math.min(1, (eaveY - c.y) / (TRUSS_FADE_M * scale * 0.8)));
+            if (h === state.trussH) return;
+            state.trussH = h;
+            state.apply(state.k);
         };
         for (const part of [...trims, ...trusses]) {
             part.userData.wall = state;
@@ -2890,7 +2900,9 @@ const DOWNSPOUT = { w: 0.075, d: 0.05 };          // a 2x3 rectangular downspout
 const DOWNSPOUT_SPAN_M = 6;                         // an eave run longer than this drains at both ends
 const GUTTER_COLOR = 0xe9e7e1;
 const TRIM_CUT_OPACITY = 0.12;
-const TRUSS_OPACITY = 0.55;      // trusses seen through the see-through roof: present, never over it   // roof trim's opacity while its roof is cut away
+const TRUSS_OPACITY = 0.55;
+const CEILING_OPACITY = 0.8;
+const TRUSS_FADE_M = 1.5;      // below the eaves the trusses fade in over this much of the camera's descent      // trusses seen through the see-through roof: present, never over it   // roof trim's opacity while its roof is cut away
 // A 5-inch K-style gutter's wall, in (out from the fascia, up from its bottom) meters: the back, the flat bottom, the
 // ogee front with its step, and the rolled lip, 5 mm thick. Its outline (for the end caps) closes the channel's top.
 const GUTTER_W = 0.127, GUTTER_H = 0.127, GT = 0.005;
@@ -3129,6 +3141,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY,
     if (parts.truss.length) {
         const m = _barsMesh(parts.truss, mat(0xd2b27a, { roughness: 0.85, opacity: TRUSS_OPACITY, depthWrite: false }), scale);
         m.castShadow = true;
+        m.renderOrder = -1;   // before the ceiling and the roof, which lie over them
         trusses.push(m);
     }
     return { trim: out, trusses };
@@ -3270,6 +3283,34 @@ function _soffitTexture() {
     normal.colorSpace = THREE.NoColorSpace;
     _soffitTex = { map, normal };
     return _soffitTex;
+}
+
+// The top floor's ceiling under the roof: drywall across its outline at the wall tops, facing down (seen from the rooms
+// and from below, never from above), mostly opaque. It hides the attic's trusses from the rooms.
+function _ceiling(loop, y, scale) {
+    if (!loop || loop.length < 3) return null;
+    const tris = THREE.ShapeUtils.triangulateShape(loop.map((p) => new THREE.Vector2(p.x, p.z)), []);
+    if (!tris.length) return null;
+    const P = [];
+    for (const [i, j, k] of tris) {
+        const a = loop[i], b = loop[j], c = loop[k];
+        // Wound to face down.
+        const ny = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+        for (const q of ny > 0 ? [a, c, b] : [a, b, c]) P.push(q.x, y, q.z);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.computeVertexNormals();
+    _fixNormals(geo);
+    // Lit as a room's ceiling is (a face-down surface takes only the dim ground light), and mostly opaque: the
+    // trusses above show through only faintly.
+    const mat = new THREE.MeshStandardMaterial({ color: LOOK_BASE.interior_drywall, roughness: 0.95, metalness: 0,
+        emissive: new THREE.Color(0x8a857c), emissiveIntensity: 0.55, transparent: true, opacity: CEILING_OPACITY, depthWrite: false, side: THREE.FrontSide });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    // Drawn after the trusses (see-through, neither writes depth): it lies over them from the rooms below.
+    mesh.renderOrder = 1;
+    return mesh;
 }
 
 // The roof deck's underside, OSB, seen from inside and below: the roof faces copied 2 cm down, facing down. pos / uv:
