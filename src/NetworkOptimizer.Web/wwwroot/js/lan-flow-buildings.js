@@ -1704,7 +1704,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) {
             const k = key(p);
             if (!ends.has(k)) ends.set(k, []);
-            ends.get(k).push({ p, q, band, mat: s.mat });
+            ends.get(k).push({ p, q, band, mat: s.mat, seg: s });
         }
     }
     // Where this segment's two faces end at point p (q its other end): mitred with the one segment meeting it there
@@ -1714,17 +1714,20 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // there: the end face draws only where they leave this segment's band open.
     const halfD = wallD / 2;
     const prisms = segs.filter((s) => s.kind !== 'guardrail' && s.kind !== 'open' && !isStorefront(s))
-        .map((s) => ({ a: s.a, b: s.b, band: s.kind === 'wall' ? s.band : [0, 1] }));
+        .map((s) => ({ a: s.a, b: s.b, band: s.kind === 'wall' ? s.band : [0, 1], mat: s.mat, seg: s }));
     const covers = (outer, inner) => outer[0] <= inner[0] + 0.01 && outer[1] >= inner[1] - 0.01;
     // A wall ending against the side of another (a T: on a vertex two collinear walls share, or part way along one)
-    // stops at that wall's near face, never at its center line: there its top and ends would show inside the other
-    // wall. Only against a wall at least as tall; null when this is no such stem.
+    // stops at that wall's core, through its near skin, never at its center line: there its top and ends would show
+    // inside the other wall, and at its face the other's skin would show between the two cores. Only against a wall at
+    // least as tall; null when this is no such stem.
     const teeEnds = (p, q, band, others, d, n) => {
-        let e = null, through = null;
+        let e = null, through = null, throughMat = null, throughSegs = [];
         for (let x = 0; x < others.length && !e; x++) for (let y = x + 1; y < others.length; y++) {
             const o1 = others[x], o2 = others[y], l1 = Math.hypot(o1.q.x - p.x, o1.q.z - p.z), l2 = Math.hypot(o2.q.x - p.x, o2.q.z - p.z);
             const e1 = { x: (o1.q.x - p.x) / l1, z: (o1.q.z - p.z) / l1 }, e2 = { x: (o2.q.x - p.x) / l2, z: (o2.q.z - p.z) / l2 };
-            if (e1.x * e2.x + e1.z * e2.z < -0.98 && covers(o1.band, band) && covers(o2.band, band)) { e = e1; through = [o1.band, o2.band]; break; }
+            if (e1.x * e2.x + e1.z * e2.z < -0.98 && covers(o1.band, band) && covers(o2.band, band)) {
+                e = e1; through = [o1.band, o2.band]; throughMat = o1.mat; throughSegs = [o1.seg, o2.seg]; break;
+            }
         }
         if (!e) {
             const tol = 0.01 * (wallD / WALL_THICKNESS_M);
@@ -1734,19 +1737,29 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
                 const t = ((p.x - w.a.x) * vx + (p.z - w.a.z) * vz) / L2, L = Math.sqrt(L2);
                 if (t * L <= halfD || (1 - t) * L <= halfD) continue;
                 if (Math.hypot(w.a.x + vx * t - p.x, w.a.z + vz * t - p.z) > tol) continue;
-                e = { x: vx / L, z: vz / L }; through = [w.band];
+                e = { x: vx / L, z: vz / L }; through = [w.band]; throughMat = w.mat; throughSegs = [w.seg];
                 break;
             }
         }
         if (!e) return null;
         const m = { x: -e.z, z: e.x }, dm = d.x * m.x + d.z * m.z;
         if (Math.abs(dm) < 0.2) return null;   // nearly along the other wall: no stem
+        // The other wall's skin on this side (a framed wall's drywall or sheathing): the stem reaches its core.
+        const skin = FRAMED_WALL.has(throughMat) ? 0.013 * (wallD / WALL_THICKNESS_M) : 0;
         const side = Math.sign(dm), at = (s) => {
             const p1 = { x: p.x + n.x * s * halfD, z: p.z + n.z * s * halfD };
-            const k = (side * halfD - ((p1.x - p.x) * m.x + (p1.z - p.z) * m.z)) / dm;
+            const k = (side * (halfD - skin) - ((p1.x - p.x) * m.x + (p1.z - p.z) * m.z)) / dm;
             return { x: p1.x + d.x * k, z: p1.z + d.z * k };
         };
-        return { plus: at(1), minus: at(-1), cover: [...others.map((o) => o.band), ...through] };
+        const plus = at(1), minus = at(-1);
+        // The other wall's top leaves out its skin strip under this stem (walls are see-through: two tops would blend).
+        if (skin > 0) for (const t of throughSegs) {
+            const tl = Math.hypot(t.b.x - t.a.x, t.b.z - t.a.z), td = { x: (t.b.x - t.a.x) / tl, z: (t.b.z - t.a.z) / tl };
+            const tn = { x: -td.z, z: td.x }, u = (P) => (P.x - t.a.x) * td.x + (P.z - t.a.z) * td.z;
+            const tSide = Math.sign((q.x - p.x) * tn.x + (q.z - p.z) * tn.z);
+            (t.notches ??= []).push({ side: tSide, from: Math.min(u(plus), u(minus)), to: Math.max(u(plus), u(minus)) });
+        }
+        return { plus, minus, cover: [...others.map((o) => o.band), ...through] };
     };
     const faceEnds = (p, q, band) => {
         const len = Math.hypot(q.x - p.x, q.z - p.z), d = { x: (q.x - p.x) / len, z: (q.z - p.z) / len };
@@ -1777,6 +1790,12 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     const toY = ([lo, hi]) => [floorY + lo * wallH, floorY + hi * wallH];
     // Guardrail joints that already have a post: two segments meeting share one.
     const railPosts = new Set();
+    // Every prism's face ends first: a stem records its notch on the wall it meets, which may be built before it.
+    for (const s of segs) {
+        if (s.kind === 'guardrail' || s.kind === 'open' || isStorefront(s)) continue;
+        const band = s.kind === 'door' || s.kind === 'window' ? [0, 1] : s.band;
+        s.fe = [faceEnds(s.a, s.b, band), faceEnds(s.b, s.a, band)];
+    }
 
     for (const s of segs) {
         const { wall, i, a, b, segLenM, mat, kind } = s;
@@ -1847,10 +1866,24 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             : { solid: _lookColor(extLook, side > 0 ? colorB : colorA) });
         const materials = [mEnd, mEnd, mEnd, mEnd, fm(look4, colorB), fm(look5, colorA)];
         const uvc = { unit: false, section: true, s0: s.s0, scale, floorY, tile4: _lookTile(look4), tile5: _lookTile(look5), tileEnd: _lookTile(extLook) };
+        // Stems meeting this wall's side: its top leaves out the skin strip under each (fractions as the texture rows).
+        if (s.notches?.length && FRAMED_WALL.has(hostMat)) {
+            const f = (look) => Math.max(1, Math.round(_skinM(look) / WALL_THICKNESS_M * 64)) / 64;
+            uvc.notches = s.notches;
+            uvc.skins = { plus: f(look4), minus: f(look5) };
+        }
 
         const band = opening ? [0, 1] : s.band;
-        const eA = faceEnds(a, b, band), eB = faceEnds(b, a, band);
+        const [eA, eB] = s.fe;
         const openA = _uncovered(band, eA.cover), openB = _uncovered(band, eB.cover);
+        // Where the framing on one face runs (meters along the segment, from a): that face's own trimmed ends. At a
+        // corner the segment ending there butts its framing against the other's, which runs through: never a cross.
+        const frameSpan = (fs) => {
+            const P0 = fs > 0 ? eA.plus : eA.minus, P1 = fs > 0 ? eB.minus : eB.plus;
+            const along = (P) => ((P.x - a.x) * dx + (P.z - a.z) * dz) / (segLen * scale);
+            const cornerB = (ends.get(key(b)) || []).length === 2;
+            return [Math.max(0, along(P0)), along(P1) - (cornerB ? STUD.d : 0)];
+        };
 
         const geo = new Geo();
         // The prism's pieces: the whole band for a wall; for an opening, the host wall below and above it.
@@ -1881,12 +1914,12 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
                 return ((o.q.x - p.x) * n.x + (o.q.z - p.z) * n.z) / ol * outSign < -0.3;
             };
             _buildShedFraming(s, scale, floorY, outSign, opening, { a: corner(a, b), b: corner(b, a) },
-                outSign > 0 ? colorA : colorB, add);
+                outSign > 0 ? colorA : colorB, add, frameSpan(-outSign));
         }
         // Open framing on an Unfinished side. The framing goes on the face opposite outSign: side a is -z (outSign 1).
         else {
-            if (unA) _buildShedFraming(s, scale, floorY, 1, opening, { a: false, b: false }, null, add);
-            if (unB) _buildShedFraming(s, scale, floorY, -1, opening, { a: false, b: false }, null, add);
+            if (unA) _buildShedFraming(s, scale, floorY, 1, opening, { a: false, b: false }, null, add, frameSpan(-1));
+            if (unB) _buildShedFraming(s, scale, floorY, -1, opening, { a: false, b: false }, null, add, frameSpan(1));
         }
     }
 }
@@ -2059,13 +2092,16 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
 // board at each outside corner. Built in the segment's frame, part of the wall (it fades with it). colorIn: the
 // inside face's picked color, which tints the lumber too.
 const STUD = { w: 0.038, d: 0.089, every: 0.406 };
-function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn, add) {
-    const H = STANDARD_WALL_HEIGHT_M, T = WALL_THICKNESS_M, w = s.segLenM;
+// span: [from, to] in meters along the segment, the framed face's own trimmed run (corners and T's); default the whole
+// segment.
+function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn, add, span = null) {
+    const H = STANDARD_WALL_HEIGHT_M, T = WALL_THICKNESS_M;
+    const [fx0, fx1] = span && span[1] - span[0] > 2 * STUD.w ? span : [0, s.segLenM], w = fx1 - fx0;
     const [b0, b1] = opening ? [0, 1] : s.band;
     const y0 = b0 * H, y1 = b1 * H;
     const zf = -outSign * T / 2, z0 = Math.min(zf, zf - outSign * STUD.d), z1 = Math.max(zf, zf - outSign * STUD.d);
     const geo = new Geo(), trim = new Geo();
-    const bx = (x0, x1, ya, yb, rot = false) => geo.box(x0, x1, ya, yb, z0, z1, 0, 0.6, rot);
+    const bx = (x0, x1, ya, yb, rot = false) => geo.box(fx0 + x0, fx0 + x1, ya, yb, z0, z1, 0, 0.6, rot);
     if (opening) {
         const head = s.band[1] * H, sill = s.band[0] * H;
         if (head + 0.14 < y1 - 2 * STUD.w) bx(0, w, head, head + 0.14, true);
@@ -2086,7 +2122,7 @@ function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn,
     // Corner boards, 0.09 x 0.02, on the outside face at an outside corner (the mitred face runs T/2 past the point).
     const zo = outSign * T / 2, zo0 = Math.min(zo, zo + outSign * 0.02), zo1 = Math.max(zo, zo + outSign * 0.02);
     if (corners.a) trim.box(-T / 2, -T / 2 + 0.09, y0, y1, zo0, zo1, 0);
-    if (corners.b) trim.box(w + T / 2 - 0.09, w + T / 2, y0, y1, zo0, zo1, 0);
+    if (corners.b) trim.box(s.segLenM + T / 2 - 0.09, s.segLenM + T / 2, y0, y1, zo0, zo1, 0);
 
     const M = _segmentFrame(s.a, s.b, floorY, scale);
     const entry = _texEntry('leaf_grain');
@@ -2419,8 +2455,34 @@ function _wallPrism(geo, a, b, endA, endB, openA, openB, y0, h, uvc) {
     // 5: the other side.
     geo.quad([at(B.m, y0), at(A.m, y0), at(A.m, y1), at(B.m, y1)], { x: -n.x, y: 0, z: -n.z },
         [uv5(B.m, y0), uv5(A.m, y0), uv5(A.m, y1), uv5(B.m, y1)], 5);
-    geo.quad([at(A.p, y1), at(B.p, y1), at(B.m, y1), at(A.m, y1)], { x: 0, y: 1, z: 0 },
-        [uvTop(A.p, 1), uvTop(B.p, 1), uvTop(B.m, -1), uvTop(A.m, -1)], 2);
+    if (uvc.notches && uvc.skins) {
+        // The top in three strips across the thickness (minus skin, core, plus skin); a skin strip leaves out each
+        // notch (the span a stem's top covers on that side).
+        const lerp = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t });
+        const P = (t, f) => lerp(lerp(A.m, A.p, f), lerp(B.m, B.p, f), t);
+        const strip = (f0, f1, cutSide) => {
+            const s0 = lerp(A.m, A.p, (f0 + f1) / 2), s1 = lerp(B.m, B.p, (f0 + f1) / 2);
+            const u0 = (s0.x - a.x) * d.x + (s0.z - a.z) * d.z, u1 = (s1.x - a.x) * d.x + (s1.z - a.z) * d.z;
+            const tOf = (u) => Math.max(0, Math.min(1, (u - u0) / (u1 - u0 || 1)));
+            let pieces = [[0, 1]];
+            if (cutSide) for (const nt of uvc.notches) {
+                if (nt.side !== cutSide) continue;
+                const c0 = tOf(nt.from), c1 = tOf(nt.to);
+                pieces = pieces.flatMap(([t0, t1]) => [[t0, Math.min(t1, c0)], [Math.max(t0, c1), t1]]).filter(([t0, t1]) => t1 - t0 > 1e-4);
+            }
+            for (const [t0, t1] of pieces) {
+                const c = [P(t0, f1), P(t1, f1), P(t1, f0), P(t0, f0)];
+                geo.quad(c.map((q) => at(q, y1)), { x: 0, y: 1, z: 0 }, c.map((q) => uvTop(q)), 2);
+            }
+        };
+        const { plus, minus } = uvc.skins;
+        strip(0, minus, -1);
+        strip(minus, 1 - plus, 0);
+        strip(1 - plus, 1, 1);
+    } else {
+        geo.quad([at(A.p, y1), at(B.p, y1), at(B.m, y1), at(A.m, y1)], { x: 0, y: 1, z: 0 },
+            [uvTop(A.p, 1), uvTop(B.p, 1), uvTop(B.m, -1), uvTop(A.m, -1)], 2);
+    }
     geo.quad([at(A.m, y0), at(B.m, y0), at(B.p, y0), at(A.p, y0)], { x: 0, y: -1, z: 0 },
         [uvBottom(A.m, -1), uvBottom(B.m, -1), uvBottom(B.p, 1), uvBottom(A.p, 1)], 3);
     for (const [lo, hi] of openB) {
