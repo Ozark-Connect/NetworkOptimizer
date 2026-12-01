@@ -187,6 +187,16 @@ public class WanDataUsageService : BackgroundService
             var networks = await GetWanNetworksAsync(ct);
             var group = ResolveModemWanGroup(provider, host, devices,
                 networks.Select(n => (n.WanNetworkgroup, n.LanTunnelWanDevice)));
+            // The shape of a miss, so a report can carry it; once per site and modem.
+            if (group == null && UnmatchedModemsLogged.TryAdd($"{_siteSlug}|{host}", 0))
+            {
+                _logger.LogDebug(
+                    "Data usage [{Site}]: modem {Provider} at {Host} matches no WAN; {Devices} devices, modems: {Modems}; WANs: {Wans}",
+                    _siteSlug, provider, host, devices.Count,
+                    string.Join("; ", devices.Where(d => d.DeviceType == DeviceType.CellularModem)
+                        .Select(d => $"{d.Model} {d.Ip} {d.Mac}").DefaultIfEmpty("none")),
+                    string.Join("; ", networks.Select(n => $"{n.WanNetworkgroup} tunnel={n.LanTunnelWanDevice ?? "none"}").DefaultIfEmpty("none")));
+            }
             return group == null
                 ? null
                 : summaries.FirstOrDefault(s => string.Equals(s.WanKey, group, StringComparison.OrdinalIgnoreCase));
@@ -197,6 +207,9 @@ public class WanDataUsageService : BackgroundService
             return null;
         }
     }
+
+    // Site|host pairs whose unmatched modem shape has been logged this process.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> UnmatchedModemsLogged = new();
 
     /// <summary>
     /// The network group ("WAN", "WAN2") of the WAN a configured cellular modem carries, or null.

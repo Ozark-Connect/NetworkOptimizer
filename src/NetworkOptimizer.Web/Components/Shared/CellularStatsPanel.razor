@@ -1070,7 +1070,8 @@
             return;
         }
         var modem = configuredModems[currentModemIndex];
-        if (_usageModemId == modem.Id && DateTime.UtcNow - _usageLoadedAt < UsageRefresh) return;
+        // A miss retries on the next tick: the console may not be connected yet on a page opened at startup.
+        if (_usage != null && _usageModemId == modem.Id && DateTime.UtcNow - _usageLoadedAt < UsageRefresh) return;
         try { _usage = await DataUsage.GetUsageForModemAsync(modem.Provider, modem.Host); }
         catch { _usage = null; }
         _usageModemId = modem.Id;
