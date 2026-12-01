@@ -3044,6 +3044,9 @@ window.fpEditor = {
             cab.front = (this._cabinetFrontOf(mod, cab) + 1) % 4;
         }
         else return;
+        // The look the next run drawn takes, as a wall's last material carries to the next wall.
+        if (field === 'style' || field === 'counter' || field === 'color')
+            this._lastCabinetLook = { style: cab.style || null, counter: cab.counter || (this._lastCabinetLook && this._lastCabinetLook.counter) || null, color: cab.color || null };
         this._saveCabinets();
         if (this._cabinetPopupAt) this._openCabinetPopup(idx, this._cabinetPopupAt);
     },
@@ -3095,6 +3098,19 @@ window.fpEditor = {
         if (this._cabinetPopupAt) this._openCabinetPopup(idx, this._cabinetPopupAt);
     },
 
+    // A new run's style, countertop, and color: as last set on a cabinet in this session, else as the newest run of
+    // its kind on the floor (else the newest run at all), the way a new wall takes the last material. Glass stays on
+    // an upper run and a countertop on a base run.
+    _applyCabinetLook: function (cab) {
+        var runs = this._cabinets || [], src = this._lastCabinetLook || null;
+        for (var i = runs.length - 1; !src && i >= 0; i--) if ((runs[i].kind || 'base') === cab.kind) src = runs[i];
+        if (!src && runs.length) src = runs[runs.length - 1];
+        if (!src) return;
+        if (src.style && (src.style !== 'glass' || cab.kind === 'upper')) cab.style = src.style;
+        if (src.color) cab.color = src.color;
+        if (src.counter && cab.kind === 'base') cab.counter = src.counter;
+    },
+
     deleteCabinet: function (idx) {
         if (!this._cabinets || idx < 0 || idx >= this._cabinets.length) return;
         this._cabinets.splice(idx, 1);
@@ -3114,7 +3130,9 @@ window.fpEditor = {
             var r = this._cabinetRect(pts[0], pts[1], pts[2]);
             if (r) {
                 this._cabinets = this._cabinets || [];
-                this._cabinets.push({ points: r.points, kind: r.depth < 0.45 ? 'upper' : 'base' });
+                var cab = { points: r.points, kind: r.depth < 0.45 ? 'upper' : 'base' };
+                this._applyCabinetLook(cab);
+                this._cabinets.push(cab);
                 this._saveCabinets();
             }
         }
@@ -4333,6 +4351,21 @@ window.fpEditor = {
 
     // Find the angle of the nearest background wall segment (unlimited distance).
     // Used for cornerstone placement to align new buildings to neighbors.
+    // The direction of the floor's wall segment nearest a point (point to segment), or null with no walls.
+    _nearestWallAngle: function (lat, lng) {
+        var self = this, o = { lat: lat, lng: lng }, best = Infinity, angle = null;
+        (this._allWalls || []).forEach(function (w) {
+            for (var i = 0; i < (w.points || []).length - 1; i++) {
+                var a = self._segMeters(o, w.points[i]), b = self._segMeters(o, w.points[i + 1]);
+                var ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
+                if (L2 < 1e-6) continue;
+                var t = Math.max(0, Math.min(1, -(a.x * ex + a.y * ey) / L2)), d = Math.hypot(a.x + t * ex, a.y + t * ey);
+                if (d < best) { best = d; angle = Math.atan2(ey, ex); }
+            }
+        });
+        return angle;
+    },
+
     _nearestBgWallAngle: function (lat, lng) {
         var m = this._map;
         if (!m || !this._bgWalls || this._bgWalls.length === 0) return null;
@@ -4490,7 +4523,8 @@ window.fpEditor = {
 
         // Length snap: find matching parallel segment lengths in current wall + all existing walls
         this._snapLength = function (curLen, isRefDir) {
-            if (self._refAngle === null) return null;
+            // A cabinet run's length has nothing to match in the walls: it stops at the wall or cabinet it meets.
+            if (self._refAngle === null || self._drawKind === 'cabinets') return null;
             var refA = self._refAngle;
             var curMeters = curLen * 111320;
             var bestDiff = 1.0; // snap threshold in meters
@@ -4599,6 +4633,14 @@ window.fpEditor = {
                 if (self._refAngle === null && isCornerstone) {
                     var bgAngle = self._nearestBgWallAngle(lat, lng);
                     if (bgAngle !== null) self._refAngle = bgAngle;
+                }
+                // A cabinet run started away from the walls (an island) squares to the nearest wall on the floor.
+                if (self._refAngle === null && self._drawKind === 'cabinets' && (!self._currentWall || self._currentWall.points.length === 0)) {
+                    var wallAngle = self._nearestWallAngle(lat, lng);
+                    if (wallAngle !== null) {
+                        // _snapPoint works in degrees (lat, lng scaled by cos lat); the angle above is in meters.
+                        self._refAngle = Math.atan2(Math.sin(wallAngle) / 110540, Math.cos(wallAngle) / 111320);
+                    }
                 }
             }
 
