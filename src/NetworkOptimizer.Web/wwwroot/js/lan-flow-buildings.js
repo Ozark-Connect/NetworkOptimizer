@@ -417,7 +417,7 @@ export function buildBuildings(snap, opts = {}) {
                 _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
                 _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
             }
-            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, groundAtXZ, deckCeilings);
+            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, groundAtXZ, deckCeilings, decks);
             _buildCabinets(built, scale, floorY, bGroup, reg);
             // Under a floor above: a drywall ceiling in a finished room, the floor's OSB subfloor over bare walls.
             if (building.floors.some((f) => f.floorNumber > floor.floorNumber)) {
@@ -4109,7 +4109,8 @@ function _offsetRun(run, fpScene, d, loop) {
 // slopeAt(x, z): the terrain's height at a point (_terrain), so each post's footing stands on the ground at its own spot;
 // without it every post stands on the extension's ground.
 // ceilings: the decks' caps on the ground (see buildBuildings); each deck adds its own before standing its posts.
-function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null, ceilings = null) {
+// decks: the building's decks on every floor (buildBuildings); a roof stops round a higher one it would cut through.
+function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null, ceilings = null, decks = []) {
     if (!ext.size) return;
     const sy = scale, highY = floorY + wallH, maxRise = 1.2 * sy;
     const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
@@ -4182,7 +4183,13 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 // Over the whole footprint, which closes across a railing's opening to the building (an exit-way), not
                 // only the railing's own line.
                 const fpS = x.footprint.map((q) => toScene(q, scale));
-                roofVerts = _planeRoof(fpS, _overhangLoop(fpS, 0.3 * scale), y, top);
+                // A deck on a higher floor under this roof whose headroom the roof would pass through (someone standing
+                // on it) is cut out: the roof ends round its edge.
+                const head = (DECK_HEADROOM_M + HEADER_H_M) * sy;
+                const cuts = decks.filter((dk) => dk.floorNumber > floor.floorNumber).map((dk) => ({ dk, loop: dk.footprint.map((q) => toScene(q, scale)) }))
+                    .filter(({ dk, loop }) => loop.some((q) => _insidePoly(fpS, q.x, q.z) && y(q) > dk.y - 0.05 * sy && y(q) < dk.y + head))
+                    .map(({ loop }) => loop);
+                roofVerts = _planeRoof(fpS, _overhangLoop(fpS, 0.3 * scale), y, top, cuts);
             }
         }
 
@@ -4728,11 +4735,13 @@ function _overhangLoop(loop, d) {
 
 // Triangles of a roof plane over loop at heights y(p), plus vertical closing faces from the eave up to it along every
 // edge where it stands above the eave (a lean-to's sides). Flat array of x, y, z per vertex.
-function _planeRoof(loop, roofLoop, y, eaveY) {
+// holes: loops (scene) the roof plane leaves open.
+function _planeRoof(loop, roofLoop, y, eaveY, holes = []) {
     const out = [];
     const contour = roofLoop.map((p) => new THREE.Vector2(p.x, p.z));
-    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contour, [])) {
-        for (const p of [roofLoop[i], roofLoop[j], roofLoop[k]]) out.push(p.x, y(p), p.z);
+    const all = [...roofLoop, ...holes.flat()];
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contour, holes.map((h) => h.map((p) => new THREE.Vector2(p.x, p.z))))) {
+        for (const p of [all[i], all[j], all[k]]) out.push(p.x, y(p), p.z);
     }
     for (let i = 0; i < loop.length; i++) {
         const a = loop[i], b = loop[(i + 1) % loop.length], ya = y(a), yb = y(b);
