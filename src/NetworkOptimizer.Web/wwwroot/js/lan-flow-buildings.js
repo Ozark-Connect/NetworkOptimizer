@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind } from './lan-flow-openings.js?v=5';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind } from './lan-flow-openings.js?v=6';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -1796,6 +1796,8 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
     const { a, b, segLenM, mat, band } = s;
     const H = STANDARD_WALL_HEIGHT_M, y0M = band[0] * H, y1M = band[1] * H;
     const spec = classifyOpening(mat, segLenM, y1M - y0M, { exterior: extSign !== 0, closet: !!s.closet });
+    // The closet's face in the opening's frame: plan left of travel is side a, the -z face.
+    if (s.closet) spec.closetZ = -s.closet;
     // A single door hinges at the end nearer the wall's corner (a door beside a corner swings against that wall).
     const hingeAtEnd = _distToCorner(wall, s.i, +1) < _distToCorner(wall, s.i, -1);
     const lay = layoutOpening(spec, segLenM, y0M, y1M, WALL_THICKNESS_M, extSign, { hingeAtEnd, sheets: _tier === 'low' ? 1 : undefined });

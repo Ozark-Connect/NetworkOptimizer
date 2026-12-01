@@ -249,7 +249,7 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
             hardware(out, knobs, lx1, mid + LEAF_GAP / 2, ly0, ly1, extSign, {});
             break;
         }
-        case 'bifold': layoutBifold(out, knobs, spec.panels, lx0, lx1, ly0, ly1); break;
+        case 'bifold': layoutBifold(out, knobs, spec.panels, lx0, lx1, ly0, ly1, spec.closetZ || 0); break;
         case 'french-single': {
             frenchLeaf(out, lx0, lx1, ly0, ly1, panes);
             hardware(out, knobs, hingeAtEnd ? lx1 : lx0, hingeAtEnd ? lx0 : lx1, ly0, ly1, extSign, { lever: true, deadbolt: exterior });
@@ -268,9 +268,10 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
     return { boxes: out, knobs };
 }
 
-// Closet bifolds, closed: panels in pairs, each pair hinged to the jamb and folding toward the middle. Each panel is a
-// slab with a frame proud on both faces and a mid rail; a knob on the leading panel of each pair; a track at the head.
-function layoutBifold(out, knobs, n, x0, x1, y0, y1) {
+// Closet bifolds, closed: louvered panels in pairs, each pair pivoting at its jamb with its joint folding out into the
+// room. closetZ: the closet's face (+1 / -1; 0 = unknown, both faces). The hinges show on the closet face (its faces
+// close together when folded); the knobs only on the room face. A track at the head.
+function layoutBifold(out, knobs, n, x0, x1, y0, y1, closetZ) {
     const pw = (x1 - x0 - (n - 1) * LEAF_GAP) / n, zt = 0.016, h = y1 - y0;
     const BOTTOM = 0.12, MID_Y = y0 + h * 0.42;
     for (let i = 0; i < n; i++) {
@@ -292,11 +293,12 @@ function layoutBifold(out, knobs, n, x0, x1, y0, y1) {
             }
         }
     }
-    // Hinges between the two panels of each pair, both faces.
+    // Hinges between the two panels of each pair, on the closet face.
+    const hingeFaces = closetZ ? [closetZ] : [1, -1], knobFaces = closetZ ? [-closetZ] : [1, -1];
     for (let p = 0; p + 1 < n; p += 2) {
         const hx = x0 + (p + 1) * pw + p * LEAF_GAP + LEAF_GAP / 2;
         for (const fy of [0.2, h / 2, h - 0.2]) {
-            for (const s of [1, -1]) {
+            for (const s of hingeFaces) {
                 const z0 = s > 0 ? zt : -zt - HINGE.d, z1 = s > 0 ? zt + HINGE.d : -zt;
                 out.push(box(hx - HINGE.w / 2, hx + HINGE.w / 2, y0 + fy - HINGE.h / 2, y0 + fy + HINGE.h / 2, z0, z1, 'metal'));
             }
@@ -307,7 +309,7 @@ function layoutBifold(out, knobs, n, x0, x1, y0, y1) {
     for (const i of leads) {
         const px0 = x0 + i * (pw + LEAF_GAP), px1 = px0 + pw;
         const left = i < n / 2, kx = left ? px1 - 0.05 : px0 + 0.05;
-        for (const s of [1, -1]) knobs.push({ kind: 'knob', x: kx, y: KNOB_Y, z: s * zt, dir: s, toward: left ? -1 : 1 });
+        for (const s of knobFaces) knobs.push({ kind: 'knob', x: kx, y: KNOB_Y, z: s * zt, dir: s, toward: left ? -1 : 1 });
     }
     out.push(box(x0, x1, y1 + LEAF_GAP, y1 + LEAF_GAP + 0.012, -0.02, 0.02, 'metal'));
 }
@@ -316,11 +318,11 @@ function layoutBifold(out, knobs, n, x0, x1, y0, y1) {
  * Whether a door opens onto a closet: on one side, the floor's walls close in within CLOSET_DEPTH_M behind it (all
  * along its width: probes at a quarter, a half, and three quarters) and within CLOSET_SPAN_M across (probes along the
  * door's line from a point just behind its middle). a, b: the door's ends; segments: [{ a, b }] of the floor's walls;
- * all plan points { x, y } in meters.
+ * all plan points { x, y } in meters. Returns the closet's side: 1 = left of a -> b in plan, -1 = right, 0 = none.
  */
 export function closetBehind(a, b, segments) {
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
-    if (L < 0.1) return false;
+    if (L < 0.1) return 0;
     const ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
     const nearest = (ox, oy, rx, ry, min) => {
         let hit = Infinity;
@@ -337,7 +339,7 @@ export function closetBehind(a, b, segments) {
         const k = Math.min(depth / 2, 0.4), ox = (a.x + b.x) / 2 + s * nx * k, oy = (a.y + b.y) / 2 + s * ny * k;
         return nearest(ox, oy, ux, uy, 0.01) + nearest(ox, oy, -ux, -uy, 0.01) <= CLOSET_SPAN_M;
     };
-    return closetOn(1) || closetOn(-1);
+    return closetOn(1) ? 1 : closetOn(-1) ? -1 : 0;
 }
 
 // Distance along the ray (ox, oy) + t (rx, ry) to segment p..q, or Infinity.
