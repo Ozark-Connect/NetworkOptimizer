@@ -3739,6 +3739,7 @@ window.fpEditor = {
             this._drawSelect = true;
             m.dragging.enable();
             m.getContainer().style.cursor = '';
+            this._reportDrawTool();
         } else {
             this._drawSelect = false;
             this._clearMultiSel();
@@ -3750,6 +3751,7 @@ window.fpEditor = {
                 m.getContainer().style.cursor = this._drawPan ? '' : 'crosshair';
                 this._startEdgePan();
             }
+            this._reportDrawTool();
         }
         if (!skipToolbox) this._updateWallToolbox();
     },
@@ -3803,9 +3805,18 @@ window.fpEditor = {
 
     // Pan during Draw Layout: drag moves the map, a click still adds a point. Leaflet drops the
     // click that ends a drag, so panning never places a point.
+    // Tells the page which tool is active while drawing ('select', 'pan', or 'draw'), so its hint fits it.
+    _reportDrawTool: function () {
+        var tool = this._drawSelect ? 'select' : this._drawPan ? 'pan' : 'draw';
+        if (tool === this._reportedDrawTool) return;
+        this._reportedDrawTool = tool;
+        if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('OnDrawToolChanged', tool);
+    },
+
     _setDrawPan: function (on) {
         var m = this._map;
         this._drawPan = !!on;
+        this._reportDrawTool();
         if (m && this._isDrawing) {
             if (this._drawPan) m.dragging.enable(); else m.dragging.disable();
             m.getContainer().style.cursor = this._drawPan ? '' : 'crosshair';
@@ -5021,6 +5032,7 @@ window.fpEditor = {
         this._distanceWarnShown = false;
         m.dragging.disable();
         this._drawPan = false;
+        this._reportDrawTool();
         this._startEdgePan();
         m.getContainer().style.cursor = 'crosshair';
 
@@ -5436,6 +5448,7 @@ window.fpEditor = {
         this._stopEdgePan();
         m.dragging.enable();
         this._drawPan = false;
+        this._reportDrawTool();
         m.getContainer().style.cursor = '';
         if (this._wallClickHandler) { m.off('click', this._wallClickHandler); this._wallClickHandler = null; }
         if (this._wallDblClickHandler) { m.off('dblclick', this._wallDblClickHandler); this._wallDblClickHandler = null; }
@@ -6405,6 +6418,7 @@ window.fpEditor = {
         this._drawSelect = false;
         this._drawKind = 'walls';
         this._drawPan = false;
+        this._reportDrawTool();
         this._currentWall = null;
         this._wallClickHandler = this._wallDblClickHandler = this._wallMoveHandler = null;
         this._wallSelection = { wallIdx: null, segIdx: null };

@@ -276,7 +276,9 @@
             <div class="fp-edit-hint fp-wall-hint"><!--!--><span>Click Draw Layout to draw walls, windows, doors, etc.</span></div>
         }
 
-        @if (_mode is "walls" or "stairs" or "cabinets")
+        @* Select walls (a click picks a wall, never places a point) has no hint, as outside drawing; with Pan on a click still
+           places a point. *@
+        @if (_mode is "walls" or "stairs" or "cabinets" && _drawTool != "select")
         {
             <div class="fp-edit-hint fp-wall-hint">
                 <span>Click to place points · Shift = free-form@(_isDrawingShape ? "" : " · Esc or Done Drawing to finish")</span>
@@ -3696,6 +3698,16 @@
         if (_selectedBuilding == null) return FloorPlanWallMaterials.DefaultExterior;
         _outlineMaterialByBuilding.TryGetValue(_selectedBuilding.Id, out var picked);
         return FloorPlanWallMaterials.BuildingOutlineMaterial(picked, _selectedBuilding.Floors.Select(f => f.WallsJson));
+    }
+
+    // The tool in use while drawing (floorPlanEditor.js _reportDrawTool): 'draw', 'select', or 'pan'.
+    private string _drawTool = "draw";
+
+    [JSInvokable]
+    public void OnDrawToolChanged(string tool)
+    {
+        _drawTool = tool is "select" or "pan" ? tool : "draw";
+        StateHasChanged();
     }
 
     [JSInvokable]
