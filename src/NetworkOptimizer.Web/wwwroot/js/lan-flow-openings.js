@@ -1237,6 +1237,65 @@ function _runFootprint(wallPts, loop) {
 }
 
 /**
+ * Railing lines whose free ends meet in the open, within EXT_GAP_MAX_M (an opening left in a deck's railing), joined
+ * into one wall with an Open (Posts) piece across the gap, so the run reads as one deck. walls: as extensionRuns takes
+ * them; returns a new list (the walls joined are replaced, every other wall is the same object). A joined wall's
+ * `_from` holds the walls it was made of. An end nearer the building than the other line stays as it is (its gap is
+ * the run's opening at the building).
+ */
+export function joinRailGaps(walls, kindOf) {
+    const list = (walls || []).slice();
+    const main = floorMainLoop(list, kindOf);
+    const isRail = (w) => {
+        const p = w && w.points || [], n = p.length - 1;
+        if (n < 1 || _closed(p)) return false;
+        let rails = false;
+        for (let i = 0; i < n; i++) if (_segKindOf(w, i, kindOf) === 'guardrail') rails = true;
+        if (!rails) return false;
+        for (let i = 0; i < n; i++) { const k = _segKindOf(w, i, kindOf); if (k !== 'guardrail' && k !== 'open' && k !== 'door') return false; }
+        return true;
+    };
+    // An end nearer the building than the other line is the run's own opening at the building: never joined across.
+    const free = (q, gap) => !main || _loopDistXY(q, main) > gap;
+    const KEYS = ['materials', 'bands', 'spans', 'colors', 'styles'];
+    const seg = (w, key, i) => key === 'materials' ? ((w.materials && w.materials[i]) || w.material) : (w[key] ? w[key][i] ?? null : null);
+    // A wall's points and per-segment values, reversed when asked (a color's two sides swap with the direction).
+    const run = (w, rev) => {
+        const n = w.points.length - 1, idx = Array.from({ length: n }, (_, i) => (rev ? n - 1 - i : i));
+        const out = { points: rev ? w.points.slice().reverse() : w.points.slice() };
+        for (const k of KEYS) out[k] = idx.map((i) => {
+            const v = seg(w, k, i);
+            return rev && k === 'colors' && v ? (Array.isArray(v) ? [v[1], v[0]] : { a: v.b, b: v.a }) : v;
+        });
+        return out;
+    };
+    for (let joined = true; joined;) {
+        joined = false;
+        for (let i = 0; i < list.length && !joined; i++) for (let j = 0; j < list.length && !joined; j++) {
+            const A = list[i], B = list[j];
+            if (i === j || !isRail(A) || !isRail(B)) continue;
+            for (const ra of [false, true]) for (const rb of [false, true]) {
+                if (joined) break;
+                const ea = ra ? A.points[0] : A.points[A.points.length - 1], eb = rb ? B.points[B.points.length - 1] : B.points[0];
+                const gap = Math.hypot(ea.x - eb.x, ea.y - eb.y);
+                if (gap <= EXT_END_TOL_M || gap > EXT_GAP_MAX_M || !free(ea, gap) || !free(eb, gap)) continue;
+                const a = run(A, ra), b = run(B, rb);
+                const w = { ...A, points: a.points.concat(b.points), material: a.materials[0], _from: [...(A._from || [A]), ...(B._from || [B])] };
+                // A run's settings: the first line's, else the second's (either line's popup may have set them).
+                for (const k of ['roof', 'surface', 'offsetM']) if (w[k] == null && B[k] != null) w[k] = B[k];
+                for (const k of KEYS) {
+                    const vals = a[k].concat([k === 'materials' ? 'open_posts' : null], b[k]);
+                    if (k === 'materials' || vals.some((v) => v != null)) w[k] = vals; else delete w[k];
+                }
+                list.splice(Math.max(i, j), 1); list.splice(Math.min(i, j), 1, w);
+                joined = true;
+            }
+        }
+    }
+    return list;
+}
+
+/**
  * The attached extensions among a floor's walls: carports, porches, decks, balconies.
  * walls: [{ points: [{x, y}] in plan meters, material, materials?, roof?, surface?, offsetM? }], not changed.
  * kindOf(material): 'door' | 'window' | 'guardrail' | 'open' | 'wall'.

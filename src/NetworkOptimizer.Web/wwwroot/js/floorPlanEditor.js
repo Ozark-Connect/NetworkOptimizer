@@ -2465,20 +2465,24 @@ window.fpEditor = {
         if (!mod || !walls || !walls.length || !walls[0].points || !walls[0].points.length) return [];
         if (this._extCache && this._extCache.walls === walls) return this._extCache.list;
         var self = this, o = walls[0].points[0], kx = 111320 * Math.cos(o.lat * Math.PI / 180), ky = 110540;
-        var list = walls.map(function (w) {
+        var list = walls.map(function (w, wi) {
             return {
                 points: (w.points || []).map(function (p) { return { x: (p.lng - o.lng) * kx, y: (p.lat - o.lat) * ky }; }),
-                material: w.material, materials: w.materials, roof: w.roof, surface: w.surface, offsetM: w.offsetM,
+                material: w.material, materials: w.materials, roof: w.roof, surface: w.surface, offsetM: w.offsetM, _wi: wi,
             };
         });
         var kindOf = function (m) { return self._isGuardrail(m) ? 'guardrail' : m === 'open_posts' ? 'open' : self._wallKind(m); };
-        var found = mod.extensionRuns(list, kindOf), out = [];
-        list.forEach(function (w, wi) {
+        // Railing lines with an opening between them read as one deck (joinRailGaps): each line gets the deck's entry.
+        var joinedList = mod.joinRailGaps(list, kindOf);
+        var found = mod.extensionRuns(joinedList, kindOf), out = [];
+        joinedList.forEach(function (w) {
             var x = found.get(w);
             if (!x) return;
-            out.push({
-                wi: wi, shape: x.shape, roof: x.roof, surface: x.surface, rails: x.rails,
-                footprint: x.footprint.map(function (q) { return { lat: o.lat + q.y / ky, lng: o.lng + q.x / kx }; }),
+            (w._from || [w]).forEach(function (src) {
+                out.push({
+                    wi: src._wi, shape: x.shape, roof: x.roof, surface: x.surface, rails: x.rails,
+                    footprint: x.footprint.map(function (q) { return { lat: o.lat + q.y / ky, lng: o.lng + q.x / kx }; }),
+                });
             });
         });
         this._extCache = { walls: walls, list: out };
@@ -2968,7 +2972,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=24');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=25');
         return this._openingsMod;
     },
 

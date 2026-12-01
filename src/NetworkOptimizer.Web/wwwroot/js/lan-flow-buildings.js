@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs } from './lan-flow-openings.js?v=24';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps } from './lan-flow-openings.js?v=25';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -301,8 +301,9 @@ export function buildBuildings(snap, opts = {}) {
     _tier = opts.tier === 'low' ? 'low' : 'high';
     _maxAniso = Math.max(1, opts.maxAnisotropy || 1);
 
-    const buildings = snap.buildings;
-    if (!buildings || buildings.length === 0) return group;
+    // A deck's railing drawn as two lines with an opening between them is one run (joinRailGaps), for every reader below.
+    const buildings = (snap.buildings || []).map((b) => ({ ...b, floors: (b.floors || []).map((f) => ({ ...f, walls: joinRailGaps(f.walls || [], _kindOf) })) }));
+    if (buildings.length === 0) return group;
 
     const bounds = snap.bounds || { radius: 1.0, anchorCount: 0 };
     if (bounds.anchorCount === 0) return group;
