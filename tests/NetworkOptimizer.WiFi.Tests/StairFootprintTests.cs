@@ -16,6 +16,16 @@ public class StairFootprintTests
 
     private static PropagationStair Stair(params LatLng[] pts) => new() { Points = pts.ToList(), WidthM = 1.0 };
 
+    [Theory]
+    [InlineData(new[] { -1, 1 }, 1, "down")]    // a ground floor over a basement, nothing above
+    [InlineData(new[] { 1, 2 }, 1, "up")]        // a floor above
+    [InlineData(new[] { -1, 1, 2 }, 1, "up")]    // both: up, the common case
+    [InlineData(new[] { 1, 2 }, 2, "down")]      // the top floor
+    [InlineData(new[] { 1 }, 1, "up")]           // a single floor: nothing to go to either way
+    [InlineData(new[] { -1, 1 }, -1, "up")]      // the basement goes up
+    public void DefaultDirection_DownOnlyFromATopFloorWithAFloorBelow(int[] floors, int floor, string expected) =>
+        StairFootprint.DefaultDirection(floors, floor).Should().Be(expected);
+
     [Fact]
     public void Straight_IsOneRectangleAroundItsRun()
     {

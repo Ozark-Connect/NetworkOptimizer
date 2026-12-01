@@ -603,7 +603,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - A wall's height as a percent from the floor or from the ceiling; partial walls attenuate the heatmap only where a signal passes through them
     - Guardrail (Wood), Guardrail (Metal), and Guardrail (Glass) materials, and Exterior (Shed)
     - A color per side of a wall, from paint and stain presets or any color, or Unfinished
-    - Draw Stairs: straight, L-shaped, or switchback stairs, up or down, shown on the floors they join; the heatmap passes through their opening
+    - Draw Stairs: straight, L-shaped, or switchback stairs, up or down (down by default on a top floor over a basement), drawn live under the cursor and shown on the floors they join; the heatmap passes through their opening
     - A door or window's Width, resized about its middle, and **Center** on its wall; a wood door's Style, or Auto (louvered onto a closet, Shed with Glass in a shed over 15 m2, Shed in a smaller one), for one door, a shape, or a selection
     - A change made from a wall's popup keeps the walls selected
     - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths), or out from the wall and then along it; a run stops at the wall or same-height cabinet it meets, an island squares to the nearest wall (Shift draws free), and a new run takes the last style, countertop, and color; Width, Kind, Style, Countertop, Color, and Turn Front per run (Width keeps the end against a wall in place); the heatmap counts a cabinet only at its height

@@ -3543,6 +3543,10 @@
                 await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
             }
             await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
+            // A new stair on a top floor over a basement goes down by default; elsewhere up.
+            var stairTo = _selectedFloor == null ? "up"
+                : NetworkOptimizer.WiFi.Data.StairFootprint.DefaultDirection(_floors.Select(f => f.FloorNumber), _selectedFloor.FloorNumber);
+            await JS.InvokeVoidAsync("fpEditor.setStairDefaultTo", stairTo);
             await JS.InvokeVoidAsync("fpEditor.enterDrawMode", _selectedFloor?.WallsJson ?? "[]", "stairs");
         }
         else

@@ -2804,8 +2804,9 @@ window.fpEditor = {
 
     // One stair: its flights and landings (switchback return flight included), a tread line every 0.28 m, an arrow
     // up the stair, and a dot at the end that is on this floor. idx < 0 draws a ghost.
-    _drawStair: function (mod, s, idx) {
-        var self = this, ghost = idx < 0, op = ghost ? 0.35 : 1;
+    _drawStair: function (mod, s, idx, into) {
+        // into: another layer (the live preview while drawing), drawn see-through and never clickable.
+        var self = this, layer = into || this._stairLayer, ghost = idx < 0, op = into ? 0.6 : ghost ? 0.35 : 1;
         if (!s.points || s.points.length < 2) return;
         var pts = s.points.slice();
         if (s.floorEnd === 1) pts.reverse();
@@ -2819,28 +2820,28 @@ window.fpEditor = {
             return [{ x: a.x + rx, z: a.z + rz }, { x: b.x + rx, z: b.z + rz }, { x: b.x - rx, z: b.z - rz }, { x: a.x - rx, z: a.z - rz }];
         };
         lay.flights.forEach(function (f) {
-            shapes.push(L.polygon(rect(f.a, f.b).map(fr.from), style).addTo(self._stairLayer));
+            shapes.push(L.polygon(rect(f.a, f.b).map(fr.from), style).addTo(layer));
             var dx = f.b.x - f.a.x, dz = f.b.z - f.a.z, l = Math.hypot(dx, dz) || 1, rx = dz / l * w / 2, rz = -dx / l * w / 2;
             for (var t = 0.28; t < l - 0.05; t += 0.28) {
                 var c = { x: f.a.x + dx / l * t, z: f.a.z + dz / l * t };
                 L.polyline([fr.from({ x: c.x + rx, z: c.z + rz }), fr.from({ x: c.x - rx, z: c.z - rz })],
-                    { color: '#a0a0a8', weight: 1, opacity: 0.8 * op, interactive: false }).addTo(self._stairLayer);
+                    { color: '#a0a0a8', weight: 1, opacity: 0.8 * op, interactive: false }).addTo(layer);
             }
         });
-        lay.landings.forEach(function (l) { shapes.push(L.polygon(l.poly.map(fr.from), style).addTo(self._stairLayer)); });
-        // The arrow runs up the stair: from the floor end on an up stair, toward it on a down stair.
+        lay.landings.forEach(function (l) { shapes.push(L.polygon(l.poly.map(fr.from), style).addTo(layer)); });
+        // The arrow runs from this floor's end the way you walk from here, up or down alike: the stair starts on this
+        // floor. Never point a down stair's arrow back at this floor: it read as starting at the far end.
         var path = [];
         lay.flights.forEach(function (f) { path.push(f.a, f.b); });
-        if (s.to === 'down') path.reverse();
         var ll = path.map(fr.from);
-        L.polyline(ll, { color: '#ededef', weight: 2, opacity: 0.9 * op, interactive: false }).addTo(this._stairLayer);
+        L.polyline(ll, { color: '#ededef', weight: 2, opacity: 0.9 * op, interactive: false }).addTo(layer);
         var tip = path[path.length - 1], prev = path[path.length - 2];
         var ux = tip.x - prev.x, uz = tip.z - prev.z, ul = Math.hypot(ux, uz) || 1, h = Math.min(0.35, ul / 2);
         ux /= ul; uz /= ul;
         L.polyline([fr.from({ x: tip.x - ux * h + uz * h * 0.6, z: tip.z - uz * h - ux * h * 0.6 }), fr.from(tip),
             fr.from({ x: tip.x - ux * h - uz * h * 0.6, z: tip.z - uz * h + ux * h * 0.6 })],
-            { color: '#ededef', weight: 2, opacity: 0.9 * op, interactive: false }).addTo(this._stairLayer);
-        L.circleMarker(fr.from(lay.flights[0].a), { radius: 4, color: '#ededef', fillColor: '#ededef', fillOpacity: op, opacity: op, weight: 1, interactive: false }).addTo(this._stairLayer);
+            { color: '#ededef', weight: 2, opacity: 0.9 * op, interactive: false }).addTo(layer);
+        L.circleMarker(fr.from(lay.flights[0].a), { radius: 4, color: '#ededef', fillColor: '#ededef', fillOpacity: op, opacity: op, weight: 1, interactive: false }).addTo(layer);
         if (!ghost && this._stairsEditable) {
             shapes.forEach(function (p) {
                 p.on('click', function (e) {
@@ -2850,6 +2851,26 @@ window.fpEditor = {
                 });
             });
         }
+    },
+
+    // Which way a new stair goes: "down" on a top floor over a floor below, else "up" (FloorPlanEditor.razor decides).
+    setStairDefaultTo: function (to) {
+        this._stairDefaultTo = to === 'down' ? 'down' : 'up';
+    },
+
+    // While drawing a stair: the stair the next click would make (flights, landings, treads, the arrow), drawn under the
+    // cursor so the layout is clear before it is placed.
+    _previewStair: function (cursor) {
+        var m = this._map, cw = this._currentWall, mod = this._openingsReady;
+        if (!m) return;
+        if (!this._stairPreviewLayer) this._stairPreviewLayer = L.layerGroup().addTo(m);
+        this._stairPreviewLayer.clearLayers();
+        if (!mod) { var self = this; this._stairsModule().then(function (x) { self._openingsReady = x; }); return; }
+        if (!cw || !cw.points.length) return;
+        var pts = cw.points.concat([cursor]), last = this._segMeters(pts[pts.length - 2], cursor);
+        if (Math.hypot(last.x, last.y) < 0.05) return;
+        this._drawStair(mod, { points: pts, widthM: 0.91, floorEnd: 0, to: this._stairDefaultTo === 'down' ? 'down' : 'up',
+            shape: 'straight', turn: 'right' }, -1, this._stairPreviewLayer);
     },
 
     // The stair popup: width (in feet, like the wall labels), which end is on this floor, up or down, and for a
@@ -3483,7 +3504,7 @@ window.fpEditor = {
 
     _clearDrawPreviews: function () {
         var m = this._map;
-        ['_previewLine', '_previewLengthLabel', '_snapIndicator', '_snapGuideLine', '_snapAngleMarker', '_cabinetPreview'].forEach(function (k) {
+        ['_previewLine', '_previewLengthLabel', '_snapIndicator', '_snapGuideLine', '_snapAngleMarker', '_cabinetPreview', '_stairPreviewLayer'].forEach(function (k) {
             if (this[k]) { m.removeLayer(this[k]); this[k] = null; }
         }, this);
         this._snapToClose = false;
@@ -4895,6 +4916,7 @@ window.fpEditor = {
                     self._previewLine.setLatLngs([[prev.lat, prev.lng], [snapTarget.lat, snapTarget.lng]]);
                     self._previewLine.setStyle(lineStyle);
                 }
+                if (self._drawKind === 'stairs') self._previewStair({ lat: snapTarget.lat, lng: snapTarget.lng });
                 // Show guide line along target wall for any segment snap
                 if (vtxSnap.type === 'segment' && vtxSnap.segA && vtxSnap.segB) {
                     if (!self._snapGuideLine) {
@@ -4957,6 +4979,7 @@ window.fpEditor = {
                 self._previewLine.setLatLngs([[prev.lat, prev.lng], [lat, lng]]);
             }
             self._updatePreviewLength(prev, { lat: lat, lng: lng });
+            if (self._drawKind === 'stairs') self._previewStair({ lat: lat, lng: lng });
         };
 
         m.on('mousemove', this._wallMoveHandler);
@@ -4976,6 +4999,7 @@ window.fpEditor = {
         // Commit any in-progress wall or stair (reuses same logic as Finish Shape)
         this.commitCurrentWall();
         if (this._cabinetPreview) { m.removeLayer(this._cabinetPreview); this._cabinetPreview = null; }
+        if (this._stairPreviewLayer) { m.removeLayer(this._stairPreviewLayer); this._stairPreviewLayer = null; }
         this._drawKind = 'walls';
 
         // Tear down draw mode
@@ -5062,10 +5086,11 @@ window.fpEditor = {
                 this._stairs = this._stairs || [];
                 this._stairs.push({
                     points: sw.points.map(function (p) { return { lat: p.lat, lng: p.lng }; }),
-                    widthM: 0.91, floorEnd: 0, to: 'up', shape: 'straight', turn: 'right'
+                    widthM: 0.91, floorEnd: 0, to: this._stairDefaultTo === 'down' ? 'down' : 'up', shape: 'straight', turn: 'right'
                 });
             }
             this._dotNetRef.invokeMethodAsync('SaveStairsFromJs', JSON.stringify(this._stairs || []));
+            if (this._stairPreviewLayer) this._stairPreviewLayer.clearLayers();
             this._clearShapeInProgress();
             return;
         }

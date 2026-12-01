@@ -11,6 +11,16 @@ public static class StairFootprint
 {
     private const double Well = 0.1;
 
+    /// <summary>
+    /// Which way a new stair drawn on <paramref name="floorNumber"/> goes by default: "down" when the building has a
+    /// floor below it and none above (a top floor over a basement), else "up".
+    /// </summary>
+    public static string DefaultDirection(IEnumerable<int> buildingFloorNumbers, int floorNumber)
+    {
+        var floors = buildingFloorNumbers.ToList();
+        return !floors.Any(f => f > floorNumber) && floors.Any(f => f < floorNumber) ? "down" : "up";
+    }
+
     public static List<List<LatLng>> Polygons(PropagationStair stair)
     {
         var result = new List<List<LatLng>>();
