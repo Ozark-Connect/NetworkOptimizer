@@ -216,6 +216,8 @@ const CABLE_REST_OPACITY = 0.7;
 
 // A switch, gateway or AP this close to a wall (metres) locks parallel to it instead of facing the camera.
 const NET_WALL_LOCK_M = 1.0;
+// How long a still (paused) scene keeps drawing every frame after input or new data: hover glows and eased moves settle.
+const STILL_WAKE_MS = 1500;
 
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
 const ROAM_FADE_MS = 350;
@@ -882,6 +884,11 @@ export class LanFlowMap {
             firstSeen = false;
         });
         this._visibilityObserver.observe(this.canvas);
+        // Any input on the page wakes a still scene (render loop above): a hover, a click, a scroll, a key, or a panel
+        // control changing what the map shows.
+        this._wake = () => { this._wakeUntil = performance.now() + STILL_WAKE_MS; };
+        this._wakeEvents = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'input', 'change'];
+        for (const ev of this._wakeEvents) document.addEventListener(ev, this._wake, { passive: true, capture: true });
 
         // A finger shows a tooltip only by a tap (pointerup below), never while it drags to rotate.
         this.canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this._onPointerMove(e); });
@@ -1091,6 +1098,7 @@ export class LanFlowMap {
         if (this._healthUnsub) { this._healthUnsub(); this._healthUnsub = null; }
         // Leaving the page saves the view (pagehide); unmounting does too, before the listeners go.
         this._saveCameraOnLeave?.();
+        if (this._wake) for (const ev of this._wakeEvents) document.removeEventListener(ev, this._wake, { capture: true });
         if (this._saveCameraOnHide) document.removeEventListener('visibilitychange', this._saveCameraOnHide);
         if (this._saveCameraOnLeave) window.removeEventListener('pagehide', this._saveCameraOnLeave);
         this._destroyed = true;
@@ -1194,6 +1202,7 @@ export class LanFlowMap {
     async _loadSnapshot(prefetched = null) {
         try {
             const raw = prefetched ?? await this._fetchSnapshot();
+            this._wake?.();
             flowData.publishSnapshot(raw);
             const snap = this._collapseHidden(raw);
             this._snapshot = snap;
@@ -3064,6 +3073,20 @@ export class LanFlowMap {
             // Everything above stays live while unseen: the fly-in must land even for a map
             // mounted below the fold, and arrow-key scrubbing drives the timeline both maps share.
             if (!this._onScreen || document.hidden) return;
+
+            // A still scene is not redrawn: while paused (no particles move), a frame draws only when the camera moved,
+            // a fade, fly-in, nudge, or shadow is under way, or the viewer or new data touched it in the last
+            // STILL_WAKE_MS; otherwise once a second, so a change no one flagged still shows. Live or playing, every
+            // frame draws, up to the cap.
+            const cam = this.camera, tgt = this.controls?.target;
+            const sig = [cam.position.x, cam.position.y, cam.position.z, cam.quaternion.x, cam.quaternion.y, cam.quaternion.z,
+                cam.quaternion.w, tgt?.x, tgt?.y, tgt?.z, this.canvas.width, this.canvas.height].map((v) => (v ?? 0).toFixed(5)).join();
+            const keyHeld = !!this._keys && Object.keys(this._keys).some((k) => this._keys[k]);
+            const busy = !this._paused || keyHeld || !!this._flyInWait || now < (this._flyInUntil || 0) || !!this._repositionMode
+                || !!this._wallsFading || this._shadowDirty || sig !== this._stillSig || now < (this._wakeUntil || 0);
+            this._stillSig = sig;
+            if (!busy && now - (this._lastDrawAt || 0) < 1000) return;
+            this._lastDrawAt = now;
 
             // Freeze particle motion while paused (Live or Historic) so the
             // dots visibly stop with the polling; otherwise they keep flowing
