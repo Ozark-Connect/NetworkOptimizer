@@ -1558,10 +1558,8 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // A wood door onto a closet gets bifolds from 0.75 m (classifyOpening); probed against the floor's walls in plan.
     // Its style: the one set in the editor, else Auto by context (onto a closet: Louvered; in a shed: Barn).
     const planSegs = segs.filter((s) => s.kind !== 'guardrail').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
-    // A shed: every plain wall segment of the outline is Exterior (Shed), read by segment (the wall's own material
-    // can be stale).
-    const shed = !!outlineWall && segs.some((s) => s.wall === outlineWall && s.kind === 'wall')
-        && segs.every((s) => s.wall !== outlineWall || s.kind !== 'wall' || s.mat === 'exterior_shed');
+    // A shed: Exterior (Shed) covers most of the outline's length. One odd segment does not change the building.
+    const shed = !!outlineWall && _mainWallMat(outlineWall) === 'exterior_shed';
     for (const s of segs) {
         if (s.mat !== 'door_wood') continue;
         if (s.segLenM >= 0.45) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
