@@ -309,9 +309,9 @@
                 @if (_usage != null)
                 {
                     var manual = _usage.ResetMode == NetworkOptimizer.Storage.Models.DataUsageResetMode.Manual;
-                    <div class="cell-usage">
+                    <a class="cell-usage" href="/alerts?tab=data-usage" @onclick:stopPropagation>
                         <div class="cell-usage-row">
-                            <span class="cell-usage-label">Data Usage</span>
+                            <span class="cell-usage-label cell-usage-title">Data Usage</span>
                             @if (manual)
                             {
                                 <span><span class="cell-usage-label">Counting since:</span> <span class="info-value">@DateTime.SpecifyKind(_usage.BillingCycleStart, DateTimeKind.Utc).ToLocalTime(DisplayTime).ToString(DisplayTime.Format.Date, DisplayFormat.Culture)</span></span>
@@ -345,7 +345,7 @@
                                 <span><span class="cell-usage-label">Billing cycle:</span> <span class="info-value">@WanDataUsageService.BillingDate(_usage.BillingCycleStart, BillingCalendar).ToString(DisplayTime.Format.Day, DisplayFormat.Culture) - @WanDataUsageService.BillingDate(_usage.BillingCycleEnd.Value, BillingCalendar).ToString(DisplayTime.Format.Day, DisplayFormat.Culture)</span></span>
                             </div>
                         }
-                    </div>
+                    </a>
                 }
             </div>
         }
@@ -625,6 +625,12 @@
         gap: 0.4rem;
         padding-left: 1.25rem;
         border-left: 1px solid var(--border-color);
+        color: inherit;
+        text-decoration: none;
+    }
+
+    .cell-usage:hover .cell-usage-title {
+        color: var(--text-primary);
     }
 
     .cell-usage-row {
