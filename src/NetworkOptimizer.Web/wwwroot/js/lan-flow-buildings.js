@@ -334,9 +334,9 @@ export function buildBuildings(snap, opts = {}) {
             // floor over the slab (Concrete Slab is the construction, as the heatmap reads it).
             const slab = floor.floorNumber < 1 || (floor.floorMaterial === 'floor_concrete' && surface === 'osb');
             const crawl = _crawlSpace(sFloor, scale, floorY, wallHScene);
-            _buildFloorPlane(sFloor, scale, floorY, bGroup, slab ? 'concrete' : surface, grain,
-                (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))),
-                { heightAt: crawl ? crawl.y : null });
+            // A crawl space has no floor: its ground is dirt.
+            if (!crawl) _buildFloorPlane(sFloor, scale, floorY, bGroup, slab ? 'concrete' : surface, grain,
+                (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
             // A door or window drawn over a wall is built as an opening in it.
             // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
             const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
