@@ -1832,6 +1832,7 @@
     private bool _showAddFloor;
     private string _newBuildingName = "";
     private ElementReference _newBuildingInput;
+    private bool _creatingBuilding, _creatingFloor;
     private bool _focusNewBuilding;
     private int _newFloorNumber;
     private string _newFloorLabel = "";
@@ -4293,7 +4294,15 @@
     private async Task CreateBuilding()
     {
         _newBuildingName = _newBuildingName.Trim();
-        if (string.IsNullOrWhiteSpace(_newBuildingName)) return;
+        // One building per dialog: a second Enter or click while the first create awaits does nothing.
+        if (string.IsNullOrWhiteSpace(_newBuildingName) || !_showAddBuilding || _creatingBuilding) return;
+        _creatingBuilding = true;
+        try { await CreateBuildingCore(); }
+        finally { _creatingBuilding = false; }
+    }
+
+    private async Task CreateBuildingCore()
+    {
         // Seed the new building at a real location so its floors don't inherit a placeholder
         // center: a placed AP first, otherwise wherever the user has the map pointed. Only
         // fall back to the default when nothing better is available (genuinely empty map).
@@ -4319,7 +4328,7 @@
         _newFloorNumber = 1;
         _newFloorLabel = GetDefaultFloorLabel(1);
         _newFloorMaterial = "floor_wood";
-        await CreateFloor();
+        await CreateFloorCore();   // no Add Floor dialog here: the dialog guard does not apply
     }
 
     private async Task StartBuildingMove()
@@ -4381,6 +4390,15 @@
     }
 
     private async Task CreateFloor()
+    {
+        // One floor per dialog, as for a building.
+        if (_selectedBuilding == null || !_showAddFloor || _creatingFloor) return;
+        _creatingFloor = true;
+        try { await CreateFloorCore(); }
+        finally { _creatingFloor = false; }
+    }
+
+    private async Task CreateFloorCore()
     {
         if (_selectedBuilding == null) return;
         var lat = _selectedBuilding.CenterLatitude;

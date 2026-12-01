@@ -738,7 +738,12 @@ export class LanFlowMap {
         });
         this.controls.addEventListener('end', saveCamera);
         this._saveCameraOnHide = () => { if (document.visibilityState === 'hidden') saveCamera(); };
-        this._saveCameraOnLeave = saveCamera;
+        // Leaving cleanly (pagehide, or unmount in destroy) proves the high start did not crash, even if the map never
+        // drew (scrolled below the fold, or paused): the crash guard's boot flag goes. A tab the OS kills fires neither.
+        this._saveCameraOnLeave = () => {
+            saveCamera();
+            if (this._guardFrames > 0) { this._guardFrames = 0; try { localStorage.removeItem(DETAIL_BOOT_KEY); } catch { } }
+        };
         document.addEventListener('visibilitychange', this._saveCameraOnHide);
         window.addEventListener('pagehide', this._saveCameraOnLeave);
 
@@ -1142,6 +1147,7 @@ export class LanFlowMap {
         const disposeGroup = (g) => {
             g.traverse((obj) => {
                 if (obj.geometry) obj.geometry.dispose();
+                if (obj.isInstancedMesh) obj.dispose();   // its instance buffers (a glass roof's frame)
                 if (obj.material) {
                     if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
                     else disposeMat(obj.material);
@@ -1236,6 +1242,7 @@ export class LanFlowMap {
         const disposeGroup = (g) => {
             g.traverse((obj) => {
                 if (obj.geometry) obj.geometry.dispose();
+                if (obj.isInstancedMesh) obj.dispose();   // its instance buffers (a glass roof's frame)
                 if (obj.material) {
                     if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
                     else disposeMat(obj.material);
