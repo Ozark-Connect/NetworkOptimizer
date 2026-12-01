@@ -149,7 +149,7 @@ class MapAOPass extends GTAOPass {
     }
 }
 import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=42';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=9';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=10';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -1646,8 +1646,8 @@ export class LanFlowMap {
             : isSlimModel(node.model) ? DEPTH.wallPlate
             : node.kind !== NODE_KIND.AccessPoint ? DEPTH.chassis
             : isStandMountModel(node.model) ? DEPTH.wallPlate : DEPTH.accessPoint;
-        // An access point's back (its mounting side) is grey, as the hardware's is; the icon shows only its face.
-        return { url, shape: { depth, greyBack: node.kind === NODE_KIND.AccessPoint } };
+        // An indoor access point's back (its mounting side) is grey, as the hardware's is; an outdoor one is white all around.
+        return { url, shape: { depth, greyBack: node.kind === NODE_KIND.AccessPoint && !isOutdoorApModel(node.model) } };
     }
 
     // Swap a node's primitive core for its icon body: at once when the body is cached, else

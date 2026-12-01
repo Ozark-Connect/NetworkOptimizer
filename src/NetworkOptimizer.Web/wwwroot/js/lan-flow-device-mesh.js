@@ -34,6 +34,12 @@ export function isPanelModel(model) {
     return /^(u-?lte|u5g)/.test((model || '').toLowerCase().replace(/ /g, '-'));
 }
 
+/** Whether an access point model is an outdoor one (white all around, no grey mounting back). */
+export function isOutdoorApModel(model) {
+    const m = (model || '').toLowerCase().replace(/ /g, '-');
+    return !m.includes('indoor') && /outdoor|mesh|industrial|^uap-ac-m(-pro)?$|^e7-(campus|audience)/.test(m);
+}
+
 /** Whether a model is a slim plate (the UDB Device Bridges): the map counts it as a switch, but it is no chassis. */
 export function isSlimModel(model) {
     return /^udb/.test((model || '').toLowerCase().replace(/ /g, '-'));
