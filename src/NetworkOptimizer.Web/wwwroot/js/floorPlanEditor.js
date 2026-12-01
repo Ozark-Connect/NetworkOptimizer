@@ -2130,7 +2130,7 @@ window.fpEditor = {
 
     // ── Height and color controls (wall popups) ──────────────────────
 
-    // Presets per material family (D8): paint for drywall, masonry, and siding; stain for wood and wood doors.
+    // Presets per material family: paint for drywall, masonry, and siding; stain for wood and wood doors.
     _paintPresets: ['#e8e0d8', '#d9d2c4', '#c9cfc8', '#b8c4cc', '#a9b7a4', '#d8c3a5', '#8c9aa0', '#5b7a8c', '#6e7f5e', '#7d3b33', '#3d4a57', '#2f3133'],
     _stainPresets: ['#a67c52', '#7a4a2a', '#5c3a1e', '#3b2a1e', '#8a8f8a'],
     _presetsFor: function (mat) {
@@ -2659,7 +2659,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=7');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=8');
         return this._openingsMod;
     },
 

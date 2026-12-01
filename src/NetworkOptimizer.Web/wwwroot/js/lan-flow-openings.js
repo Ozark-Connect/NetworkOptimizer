@@ -379,7 +379,11 @@ function layoutBarn(out, spec, w, y0, y1, T) {
     const zIn = s * (T / 2 + CASING_PROUD + 0.015), zOut = zIn + s * BARN_T;
     const sz0 = Math.min(zIn, zOut), sz1 = Math.max(zIn, zOut);
     const top = y1 + CASING + 0.02, railY = top + 0.06;
-    const slabs = spec.leaves === 2 ? [[-over, w / 2, -1], [w / 2, w + over, 1]] : [[-over, w + over, 1]];
+    // barnRoom: the wall in line before x = 0 and after x = w (none given: room enough). A single slab slides the
+    // roomier way; dir is each slab's slide direction, and its pull bar sits at the trailing edge.
+    const [room0, room1] = spec.barnRoom || [Infinity, Infinity];
+    const right = room1 >= room0;
+    const slabs = spec.leaves === 2 ? [[-over, w / 2, -1], [w / 2, w + over, 1]] : [[-over, w + over, right ? 1 : -1]];
     for (const [a, b, dir] of slabs) {
         out.push(box(a, b, y0 + 0.01, top, sz0, sz1, 'leaf', { split: true }));
         // Board seams on the outer face, every 0.15 m.
@@ -400,8 +404,9 @@ function layoutBarn(out, spec, w, y0, y1, T) {
         const px = dir > 0 ? a + 0.1 : b - 0.1;
         out.push(box(px - 0.012, px + 0.012, y0 + 0.85, y0 + 1.2, hz0, hz1, 'iron'));
     }
-    // The rail, on the wall above the opening, long enough for each slab to slide clear.
-    const rx0 = spec.leaves === 2 ? -w / 2 - over : -over, rx1 = spec.leaves === 2 ? w * 1.5 + over : 2 * w + over;
+    // The rail, on the wall above the opening, long enough for each slab to slide clear but never past the wall.
+    const slide0 = spec.leaves === 2 ? w / 2 : right ? 0 : w, slide1 = spec.leaves === 2 ? w / 2 : right ? w : 0;
+    const rx0 = -over - Math.min(slide0, Math.max(0, room0 - over)), rx1 = w + over + Math.min(slide1, Math.max(0, room1 - over));
     const rz0 = s > 0 ? T / 2 + 0.005 : -T / 2 - 0.035, rz1 = s > 0 ? T / 2 + 0.035 : -T / 2 - 0.005;
     out.push(box(rx0, rx1, railY - 0.02, railY + 0.02, Math.min(rz0, rz1), Math.max(rz0, rz1), 'iron', { uvRot: true }));
     return { boxes: out, knobs: [] };

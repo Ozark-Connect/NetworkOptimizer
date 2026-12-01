@@ -146,7 +146,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=27';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=28';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -769,7 +769,7 @@ export class LanFlowMap {
     // -- detail tiers (high / low) ----------------------------------------------------------------------------------
 
     // The tier at load: ?detail=high|low in the page URL, else the one saved in this browser (the right tier belongs
-    // to the device, not the user), else high. A touch device tries high (TJ) behind a crash guard: a high start that
+    // to the device, not the user), else high. A touch device tries high behind a crash guard: a high start that
     // never finished (the tab killed for memory) falls back to low, and stays there.
     _pickTier() {
         const forced = new URLSearchParams(window.location.search).get('detail');

@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES } from './lan-flow-openings.js?v=7';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES } from './lan-flow-openings.js?v=8';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -231,8 +231,10 @@ export function buildBuildings(snap, opts = {}) {
             _buildFloorPlane(sFloor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain,
                 (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
             // A door or window drawn over a wall is built as an opening in it.
+            // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
             const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
-            _buildWalls(built, sFloor, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
+            const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w)) };
+            _buildWalls(built, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
         });
 
         const topIdx = building.floors.findIndex(f => f.floorNumber === maxFloorNum);
@@ -1197,7 +1199,22 @@ function _buildingFloorKind(building) {
     if (CONCRETE_BUILDING.test(building.name || '')) return 'concrete';
     let outer = null;
     for (const f of building.floors || []) for (const w of f.walls || []) if (!outer || (w.points?.length ?? 0) > outer.points.length) outer = w;
-    return outer && outer.material && !FINISHED_EXTERIOR.has(outer.material) ? 'osb' : 'planks';
+    const mat = outer && _mainWallMat(outer);
+    return mat && !FINISHED_EXTERIOR.has(mat) ? 'osb' : 'planks';
+}
+
+// The plain-wall material covering most of a wall's length (doors, windows, and guardrails left out). A wall's own
+// material can be stale: the editor keeps it while per-segment materials differ.
+function _mainWallMat(wall) {
+    const pts = wall.points || [], len = new Map();
+    for (let i = 0; i < pts.length - 1; i++) {
+        const m = _segMat(wall, i);
+        if (_kindOf(m) !== 'wall') continue;
+        len.set(m, (len.get(m) || 0) + Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y));
+    }
+    let best = null, bestL = -1;
+    for (const [m, l] of len) if (l > bestL) { bestL = l; best = m; }
+    return best || wall.material;
 }
 
 let _osbTex = null;
@@ -1496,8 +1513,11 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // direction, so the building's one winding put the siding inside on some floors.
     const shell = [];
     for (const wall of floor.walls) {
-        if (!EXTERIOR_SHELL.has(wall.material)) continue;
+        // By segment: a wall's own material can be stale while per-segment materials differ.
         const pts = wall.points || [];
+        let exterior = false;
+        for (let i = 0; i < pts.length - 1 && !exterior; i++) exterior = EXTERIOR_SHELL.has(_segMat(wall, i));
+        if (!exterior) continue;
         for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
     }
     // The floor's outline loop (closed, four or more points, the largest area among its structural walls): a brick,
@@ -1538,15 +1558,18 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // A wood door onto a closet gets bifolds from 0.75 m (classifyOpening); probed against the floor's walls in plan.
     // Its style: the one set in the editor, else Auto by context (onto a closet: Louvered; in a shed: Barn).
     const planSegs = segs.filter((s) => s.kind !== 'guardrail').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
-    const shed = !!outlineWall && outlineWall.material === 'exterior_shed';
+    // A shed: every plain wall segment of the outline is Exterior (Shed), read by segment (the wall's own material
+    // can be stale).
+    const shed = !!outlineWall && segs.some((s) => s.wall === outlineWall && s.kind === 'wall')
+        && segs.every((s) => s.wall !== outlineWall || s.kind !== 'wall' || s.mat === 'exterior_shed');
     for (const s of segs) {
         if (s.mat !== 'door_wood') continue;
         if (s.segLenM >= 0.45) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
         s.doorStyle = _segStyle(s.wall, s.i) || (s.closet ? 'louvered' : shed ? 'barn' : null);
     }
 
-    // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
-    // vertical seam at every joint (TJ: beside doors and windows). Only prism-built segments count: guardrails and
+    // Wall points shared by two segments: there neither segment draws its end face (two coplanar end faces show as a
+    // seam). Only prism-built segments count: guardrails and
     // glass storefronts are no mitre partners and cover nothing, so a wall meeting one ends square with its end face
     // showing (the guardrail's post or the storefront's end post stands against it). An opening counts as full
     // height (its frame closes the wall end).
@@ -1809,12 +1832,16 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
     // The closet's face in the opening's frame: plan left of travel is side a, the -z face.
     if (s.closet) spec.closetZ = -s.closet;
     // A barn door hangs outside on an exterior wall, in the room off a closet, else on the +z face.
-    if (spec.type === 'barn') spec.barnFace = extSign || (s.closet ? s.closet : 1);
+    if (spec.type === 'barn') {
+        spec.barnFace = extSign || (s.closet ? s.closet : 1);
+        // The wall in line past each end: the rail stops there, and a single slab slides the roomier way.
+        spec.barnRoom = [_distToCorner(wall, s.i, -1), _distToCorner(wall, s.i, +1)];
+    }
     // A single door hinges at the end nearer the wall's corner (a door beside a corner swings against that wall).
     const hingeAtEnd = _distToCorner(wall, s.i, +1) < _distToCorner(wall, s.i, -1);
     const lay = layoutOpening(spec, segLenM, y0M, y1M, WALL_THICKNESS_M, extSign, { hingeAtEnd, sheets: _tier === 'low' ? 1 : undefined });
 
-    // A door's leaf look (D5, 17.3): stained wood grain, or painted steel. Its two faces take the segment's colors:
+    // A door's leaf look (plan.md 17.3): stained wood grain, or painted steel. Its two faces take the segment's colors:
     // +z (the +normal side) is side b, -z side a.
     const [colorA, colorB] = PAINTABLE.has(mat) ? _segColors(wall, s.i).map((c) => (c === UNFINISHED ? null : c)) : [null, null];
     const look = spec.type === 'garage' ? { color: '#c9cac6', roughness: 0.55, metalness: 0.15 }
@@ -2230,7 +2257,8 @@ function _roofGableLook(topFloor, scale) {
         const a = Math.abs(_signedArea(pts.map((p) => toScene(p, scale))));
         if (a > area) { area = a; outline = w; }
     }
-    const mat = outline?.material && _kindOf(outline.material) === 'wall' ? outline.material : 'exterior_residential';
+    const main = outline && _mainWallMat(outline);
+    const mat = main && _kindOf(main) === 'wall' ? main : 'exterior_residential';
     if (!outline || !PAINTABLE.has(mat)) return { look: mat, color: null };
     const pts = outline.points, shell = [];
     for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
