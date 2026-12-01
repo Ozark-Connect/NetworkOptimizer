@@ -596,6 +596,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Map toolbox: Pan, Select, Draw Layout, Undo, and AP and planned AP placement, with a Done button at the bottom that finishes one step at a time (Finish Shape, Done Drawing, Done, Done Editing)
     - Draw Layout starts on the building's outline material (any material, so a metal shed counts) until the floor's outline is closed, then on the last interior material used in that building; new floors take the building's outline material
     - The Select tool (or Shift+drag) draws a box to select several wall segments, and Shift+click adds one; click or right-click a selected segment to change their material or delete them together
+    - Select works during Draw Layout, Draw Stairs, and Draw Cabinets: drawing pauses, and Done Selecting or Esc goes back to it
     - Leaving the page while a wall is half drawn asks first
     - Deleting a segment from a closed outline keeps it one wall; redrawing the gap joins it back up and closes the outline, with the new piece facing the right way
     - Selecting segments that run in one straight line in one material offers **Merge**, which makes them one segment
@@ -603,7 +604,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Guardrail (Wood), Guardrail (Metal), and Guardrail (Glass) materials, and Exterior (Shed)
     - A color per side of a wall, from paint and stain presets or any color, or Unfinished
     - Draw Stairs: straight, L-shaped, or switchback stairs, up or down, shown on the floors they join; the heatmap passes through their opening
-    - A door or window's Width, resized about its middle; a wood door's Style, or Auto (louvered onto a closet, Shed with Glass in a shed over 15 m2, Shed in a smaller one), for one door, a shape, or a selection
+    - A door or window's Width, resized about its middle, and **Center** on its wall; a wood door's Style, or Auto (louvered onto a closet, Shed with Glass in a shed over 15 m2, Shed in a smaller one), for one door, a shape, or a selection
     - A change made from a wall's popup keeps the walls selected
     - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths); Kind, Style, Countertop, Color, and Turn Front per run; the heatmap counts a cabinet only at its height
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace

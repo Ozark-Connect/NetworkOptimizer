@@ -2387,9 +2387,29 @@ window.fpEditor = {
         var r = this._resizeRoom(wall, si);
         if (!r) return '';
         var ft = Math.round(r.len * 3.28084 * 10) / 10, max = Math.floor((r.len + r.slackA + r.slackB) * 3.28084 * 10) / 10;
+        // Center needs an in-line wall on both sides to center between.
+        var center = r.slackA > 0 && r.slackB > 0
+            ? ' <button onclick="fpEditor.centerSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-left:4px">Center</button>'
+            : '';
         return '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px;font-size:12px;color:#cbd5e1">Width ' +
             '<input id="fp-w-ft" type="number" min="1" max="' + max + '" step="0.5" value="' + ft + '" style="width:60px;' + this._popupInputStyle + '" ' +
-            'onchange="fpEditor.changeSegWidth(' + wi + ',' + si + ')"> ft</div>';
+            'onchange="fpEditor.changeSegWidth(' + wi + ',' + si + ')"> ft' + center + '</div>';
+    },
+
+    // Slides a door or window along its wall so the in-line wall pieces on either side match; its width stays.
+    centerSeg: function (wi, si) {
+        var wall = this._allWalls[wi];
+        if (!wall) return;
+        var r = this._resizeRoom(wall, si);
+        if (!r || !(r.slackA > 0 && r.slackB > 0)) return;
+        var shift = (r.slackB - r.slackA) / 2;
+        if (Math.abs(shift) < 0.005) return;
+        [wall.points[si], wall.points[si + 1]].forEach(function (p) {
+            var kx = 111320 * Math.cos(p.lat * Math.PI / 180);
+            p.lat += r.uy * shift / 110540;
+            p.lng += r.ux * shift / kx;
+        });
+        this._saveWallsAndClose([wall], this._captureSel());
     },
 
     // Resizes a door or window about its middle; an end that cannot move gives its share to the other end.
