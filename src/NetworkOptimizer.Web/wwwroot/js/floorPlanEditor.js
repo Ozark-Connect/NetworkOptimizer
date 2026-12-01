@@ -5169,11 +5169,11 @@ window.fpEditor = {
         // End alignment: the line ends square across from a nearby wall's corner (within 6 m to the side), so it lines
         // up with something: two opposite walls of a room come out equal, and an end stops flush with a wall beside it.
         // Corners of this floor's walls and of the shape being drawn; on an empty floor, the floors above and below
-        // (an outline drawn over the one below). Within 1 m of the cursor; the nearest wins. The snapped length, or null.
+        // (an outline drawn over the one below). Within 0.3 m of the cursor; the nearest wins. The snapped length, or null.
         this._snapAlignEnd = function (prev, ux, uy, curLen) {
             if (self._drawKind === 'cabinets' || self._drawingOpening()) return null;
             var cosLat = Math.cos(prev.lat * Math.PI / 180), k = 111320;
-            var reach = 1.0 / k, side = 6.0 / k, best = null, bestD = reach;
+            var reach = 0.3 / k, side = 6.0 / k, best = null, bestD = reach;
             // A door's or window's edge is no corner to line up with: a wall stopping short of one (a buffer) draws free.
             var opening = function (w, si) {
                 if (!w || si < 0 || si >= w.points.length - 1) return false;
