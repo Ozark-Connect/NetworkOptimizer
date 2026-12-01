@@ -607,7 +607,12 @@
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         align-items: center;
-        gap: 0 1.25rem;
+        gap: 0;
+    }
+
+    /* Padding, not a column gap, so the divider sits on the box's center line. */
+    .cell-info.has-usage .cell-info-list {
+        padding-right: 1.25rem;
     }
 
     .cell-info.has-usage .info-label {
@@ -667,6 +672,10 @@
         .cell-info.has-usage {
             grid-template-columns: minmax(0, 1fr);
             gap: 0.6rem 0;
+        }
+
+        .cell-info.has-usage .cell-info-list {
+            padding-right: 0;
         }
 
         .cell-info.has-usage .info-label {
