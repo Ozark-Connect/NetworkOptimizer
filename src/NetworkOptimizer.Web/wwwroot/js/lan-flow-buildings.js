@@ -2768,11 +2768,28 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
 
     const see = { transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.DoubleSide };
     let mat;
-    let frame = null;
+    let frame = null, trims = [];
     if (covering === 'glass') {
         mat = new THREE.MeshStandardMaterial({ ...see, opacity: GLASS_ROOF_OPACITY, color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.4 });
         frame = _glassRoofFrame(pos, roofIdx.length, scale);
     } else {
+        // Fascia and ridge caps on every shingle roof; gutters and downspouts on a residential exterior's main roof, or
+        // as the building's Gutters setting says ('on' / 'off'; KEEP IN SYNC: RoofShapes.Gutters, C#).
+        const residential = outlineLook.look === 'exterior_residential' || outlineLook.look === 'exterior';
+        const gutters = building.gutters === 'on' || (building.gutters !== 'off' && residential);
+        const ground = (building.floors || []).filter((f) => f.floorNumber >= 1).sort((p, q) => p.floorNumber - q.floorNumber)[0];
+        // The walls the eaves overhang: the top floor's own outline (the merged outlines may hold a larger floor's).
+        let topLoop = null, topArea = 0;
+        for (const w of topFloor.walls || []) {
+            const p = w.points || [];
+            if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 0.05) continue;
+            const loop = p.slice(0, -1).map((q) => toScene(q, scale)), a = Math.abs(_signedArea(loop));
+            if (a > topArea) { topArea = a; topLoop = loop; }
+        }
+        trims = _roofTrim(pos, roofIdx.length, scale, {
+            trimColor: residential ? TRIM_COLOR : 0x5c626c, gutters: gutters && !given,
+            outline: topLoop, groundY: (ground ? ground.z : topFloor.z) * scale * 0.8,
+        });
         const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
         mat = new THREE.MeshStandardMaterial({ ...see, map: _tiledWallTex(shingles), roughness: 0.9,
             emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
@@ -2792,13 +2809,132 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     reg.walls.push(mesh);
     parent.add(mesh);
     // The glass roof's frame fades with its glass in the cutaway (its own material: the shared frame one must not).
-    if (frame) {
-        frame.material.userData.base = frame.material.opacity;
-        frame.userData.wall = state;
-        state.meshes.push(frame);
-        reg.walls.push(frame);
-        parent.add(frame);
+    for (const part of frame ? [frame, ...trims] : trims) {
+        part.material.userData.base = part.material.opacity;
+        part.userData.wall = state;
+        state.meshes.push(part);
+        reg.walls.push(part);
+        parent.add(part);
     }
+}
+
+// A shingle roof's edges and drainage (sizes in meters): a fascia board under every open edge (eaves, rakes, a lean-to's
+// high edge) that gives the roof its thickness, a cap over each ridge and hip, and on a residential exterior a K-style
+// gutter along every eave with a downspout from each end down the wall to the ground.
+const FASCIA = { w: 0.04, d: 0.19 }, RIDGE_CAP = { w: 0.16, d: 0.025 }, GUTTER = { w: 0.13, d: 0.11 };
+const DOWNSPOUT_M = 0.075, DOWNSPOUT_SPAN_M = 6;   // an eave longer than this drains at both ends
+const GUTTER_COLOR = 0xe9e7e1;
+
+// pos / roofTris: the roof's triangles (scene units), roof faces first. opts: { trimColor, gutters, outline (the top
+// floor's loop, for how far the eaves overhang the wall), groundY }. Returns the meshes (one per material).
+function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY }) {
+    const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
+    const edges = new Map();
+    for (let t = 0; t < roofTris; t++) {
+        const tri = [V(t * 3), V(t * 3 + 1), V(t * 3 + 2)];
+        const n = new THREE.Vector3().subVectors(tri[1], tri[0]).cross(new THREE.Vector3().subVectors(tri[2], tri[0]));
+        if (n.lengthSq() < 1e-12) continue;
+        n.normalize();
+        if (n.y < 0) n.negate();
+        if (n.y < 0.2) continue;   // a near-vertical face is a gable end, not roofing
+        const plane = `${n.x.toFixed(3)},${n.y.toFixed(3)},${n.z.toFixed(3)},${(tri[0].dot(n) / scale).toFixed(2)}`;
+        for (let k = 0; k < 3; k++) {
+            const a = tri[k], b = tri[(k + 1) % 3], other = tri[(k + 2) % 3], ka = ptKey(a), kb = ptKey(b);
+            const ek = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+            if (!edges.has(ek)) edges.set(ek, { a, b, faces: [] });
+            edges.get(ek).faces.push({ n, plane, other });
+        }
+    }
+    const trim = [], caps = [], drain = [], eaves = [], up = new THREE.Vector3(0, 1, 0), sy = scale * 0.8;
+    const flat = (v) => new THREE.Vector3(v.x, 0, v.z);
+    for (const e of edges.values()) {
+        const planes = [...new Set(e.faces.map((f) => f.plane))];
+        if (planes.length === 1 && e.faces.length > 1) continue;   // the diagonal two triangles of one plane share
+        if (planes.length > 1) {
+            // Two planes meet: a ridge or hip caps over (each plane's far corner falls away below the other plane), a
+            // valley gets nothing.
+            const [f1, f2] = [e.faces.find((f) => f.plane === planes[0]), e.faces.find((f) => f.plane === planes[1])];
+            const mid = new THREE.Vector3().addVectors(e.a, e.b).multiplyScalar(0.5);
+            if (f1.n.dot(new THREE.Vector3().subVectors(f2.other, mid)) < 0) {
+                caps.push({ a: e.a, b: e.b, n: new THREE.Vector3().addVectors(f1.n, f2.n).normalize(), size: RIDGE_CAP, lift: true });
+            }
+            continue;
+        }
+        // An open edge: a fascia hanging under it, across the roof's thickness.
+        const f = e.faces[0], drop = f.n.clone().multiplyScalar(-FASCIA.d * scale / 2);
+        trim.push({ a: e.a.clone().add(drop), b: e.b.clone().add(drop), n: f.n, size: FASCIA });
+        // An eave: level, with its plane rising away from it. Gathered, then joined into runs below.
+        const level = Math.abs(e.a.y - e.b.y) < 0.02 * scale, low = f.other.y > Math.max(e.a.y, e.b.y) + 0.05 * scale;
+        if (gutters && level && low) eaves.push({ a: e.a, b: e.b, f });
+    }
+    // One gutter per eave run: in-line eave edges that touch (an eave split at the outline's vertices, a door's corner)
+    // join, so the gutter is continuous and the downspouts stand at the run's ends, not at every split.
+    const runs = [];
+    for (const v of eaves) {
+        const along = flat(new THREE.Vector3().subVectors(v.b, v.a));
+        if (along.lengthSq() < 1e-12) continue;
+        along.normalize();
+        const out = new THREE.Vector3(-along.z, 0, along.x);
+        if (out.dot(flat(new THREE.Vector3().subVectors(v.f.other, v.a))) > 0) out.negate();
+        const dir = new THREE.Vector3(out.z, 0, -out.x);   // one along-direction per side, whichever way the edge ran
+        const s0 = v.a.x * dir.x + v.a.z * dir.z, s1 = v.b.x * dir.x + v.b.z * dir.z, c = v.a.x * out.x + v.a.z * out.z;
+        const run = runs.find((r) => r.out.dot(out) > 0.999 && Math.abs(r.c - c) < 0.05 * scale && Math.abs(r.y - v.a.y) < 0.05 * scale
+            && Math.min(s0, s1) <= r.s1 + 0.05 * scale && Math.max(s0, s1) >= r.s0 - 0.05 * scale);
+        if (run) { run.s0 = Math.min(run.s0, s0, s1); run.s1 = Math.max(run.s1, s0, s1); }
+        else runs.push({ out, dir, c, y: v.a.y, ny: v.f.n.y, s0: Math.min(s0, s1), s1: Math.max(s0, s1) });
+    }
+    // A run joined after a later edge bridged two earlier ones: merge again until nothing changes.
+    for (let merged = true; merged;) {
+        merged = false;
+        for (let i = 0; i < runs.length && !merged; i++) for (let j = i + 1; j < runs.length && !merged; j++) {
+            const r = runs[i], q = runs[j];
+            if (r.out.dot(q.out) > 0.999 && Math.abs(r.c - q.c) < 0.05 * scale && Math.abs(r.y - q.y) < 0.05 * scale
+                && q.s0 <= r.s1 + 0.05 * scale && q.s1 >= r.s0 - 0.05 * scale) {
+                r.s0 = Math.min(r.s0, q.s0); r.s1 = Math.max(r.s1, q.s1); runs.splice(j, 1); merged = true;
+            }
+        }
+    }
+    for (const r of runs) {
+        const len = r.s1 - r.s0;
+        if (len < 0.5 * scale) continue;
+        const along = r.dir, out = r.out;
+        const at = (s) => new THREE.Vector3().addScaledVector(out, r.c).addScaledVector(along, s);
+        // The gutter: outside the fascia, its top just under the shingles' edge.
+        const gy = r.y - FASCIA.d * scale * r.ny * 0.5, gOut = (FASCIA.w + GUTTER.w / 2) * scale;
+        const g0 = at(r.s0).addScaledVector(out, gOut).setY(gy), g1 = at(r.s1).addScaledVector(out, gOut).setY(gy);
+        drain.push({ a: g0, b: g1, n: up, size: { w: GUTTER.w, d: GUTTER.d * 0.8 } });
+        // Downspouts: at the run's ends, set in by the overhang to the wall's corner, hugging the wall to the ground.
+        const mid = new THREE.Vector3().addVectors(g0, g1).multiplyScalar(0.5);
+        const overhang = outline ? Math.min(1.2 * scale, Math.max(0, _distToLoop({ x: mid.x, z: mid.z }, outline) - gOut)) : 0.3 * scale;
+        const bottom = gy - GUTTER.d * sy / 2;
+        if (!(bottom - groundY > 0.5 * sy)) continue;
+        // Each end's downspout stands at the wall corner under it (a gable's rake overhangs further than the eave), just
+        // clear of both walls, and the gutter drops to it. An end in a valley (a wing's inside corner) would come down
+        // through a room: that eave drains at its other end.
+        const clear = (DOWNSPOUT_M / 2 + 0.03) * scale;
+        const spouts = [[g0, 1], [g1, -1]].map(([g, sgn]) => {
+            let c = null, cd = Infinity;
+            for (const v of outline || []) { const d = Math.hypot(v.x - g.x, v.z - g.z); if (d < cd) { cd = d; c = v; } }
+            let wall;
+            if (c && cd < 2.5 * scale) wall = new THREE.Vector3(c.x, 0, c.z).addScaledVector(out, clear).addScaledVector(along, sgn * clear);
+            else wall = g.clone().addScaledVector(along, sgn * overhang).addScaledVector(out, -(gOut + overhang) + clear);
+            const top = g0.clone().addScaledVector(along, new THREE.Vector3().subVectors(wall, g0).dot(along)).setY(bottom);
+            return { top, wall: wall.setY(bottom) };
+        }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline));
+        for (const { top, wall } of len > DOWNSPOUT_SPAN_M * scale ? spouts : spouts.slice(0, 1)) {
+            const elbow = wall.clone().setY(bottom - 0.35 * sy);
+            drain.push({ a: top, b: elbow, n: along, size: { w: DOWNSPOUT_M, d: DOWNSPOUT_M } });
+            drain.push({ a: elbow, b: wall.clone().setY(groundY), n: along, size: { w: DOWNSPOUT_M, d: DOWNSPOUT_M } });
+        }
+    }
+    const fade = { transparent: true, opacity: 0.9 };
+    const out = [];
+    const add = (bars, mat) => { if (bars.length) out.push(_barsMesh(bars, mat, scale)); };
+    add(trim, new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.6, metalness: 0, ...fade }));
+    add(caps, new THREE.MeshStandardMaterial({ color: ROOF_COLOR, roughness: 0.9, metalness: 0, transparent: true, opacity: 0.7 }));
+    add(drain, new THREE.MeshStandardMaterial({ color: GUTTER_COLOR, roughness: 0.45, metalness: 0.3, ...fade }));
+    return out;
 }
 
 // The gable ends' look: the top floor's outline material (its exterior look), and the exterior color that covers the

@@ -406,6 +406,12 @@
                         <option value="architectural-shingles">Architectural Shingles</option>
                         <option value="glass">Glass</option>
                     </select>
+                    @* Auto: gutters and downspouts on a residential exterior's roof. *@
+                    <select class="fp-select fp-select-sm" value="@(_selectedBuilding?.Gutters ?? "")" @onchange="OnGuttersChange">
+                        <option value="">Gutters: Auto</option>
+                        <option value="on">Gutters</option>
+                        <option value="off">No Gutters</option>
+                    </select>
                 </div>
                 <button class="fp-btn fp-btn-danger" @onclick="() => _showDeleteFloor = true">Delete Floor</button>
                 <button class="fp-btn" @onclick="StartBuildingMove">Move Building</button>
@@ -2148,7 +2154,7 @@
             {
                 Id = b.Id, Name = b.Name,
                 CenterLatitude = b.CenterLatitude, CenterLongitude = b.CenterLongitude,
-                RoofShape = b.RoofShape, RoofCovering = b.RoofCovering,
+                RoofShape = b.RoofShape, RoofCovering = b.RoofCovering, Gutters = b.Gutters,
                 Floors = b.Floors.Select(f => new FloorDto
                 {
                     Id = f.Id, BuildingId = f.BuildingId, FloorNumber = f.FloorNumber, Label = f.Label,
@@ -4167,7 +4173,16 @@
         var v = e.Value?.ToString();
         if (string.IsNullOrEmpty(v)) v = null;
         if (covering) _selectedBuilding.RoofCovering = v; else _selectedBuilding.RoofShape = v;
-        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering);
+        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering, _selectedBuilding.Gutters);
+    }
+
+    // Gutters and downspouts on the 3D map: on, off, or empty for Auto.
+    private async Task OnGuttersChange(ChangeEventArgs e)
+    {
+        if (_selectedBuilding == null) return;
+        var v = e.Value?.ToString();
+        _selectedBuilding.Gutters = string.IsNullOrEmpty(v) ? null : v;
+        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering, _selectedBuilding.Gutters);
     }
 
     private async Task OnFloorMaterialChange(ChangeEventArgs e)
@@ -4805,6 +4820,7 @@
         public double CenterLongitude { get; set; }
         public string? RoofShape { get; set; }
         public string? RoofCovering { get; set; }
+        public string? Gutters { get; set; }
         public List<FloorDto> Floors { get; set; } = new();
     }
 

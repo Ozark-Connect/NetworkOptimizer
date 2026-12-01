@@ -635,6 +635,8 @@ public class LanBuilding
     /// <summary>Roof shape (RoofShapes) and covering; null = Auto (lan-flow-buildings.js decides).</summary>
     public string? RoofShape { get; set; }
     public string? RoofCovering { get; set; }
+    /// <summary>Gutters and downspouts (RoofShapes.Gutters): on or off; null = Auto (on a residential exterior).</summary>
+    public string? Gutters { get; set; }
     public List<LanBuildingFloor> Floors { get; set; } = new();
 }
 

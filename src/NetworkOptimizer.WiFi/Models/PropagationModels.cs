@@ -196,6 +196,8 @@ public static class RoofShapes
 {
     public static readonly IReadOnlySet<string> Shapes = new HashSet<string>(StringComparer.Ordinal) { "gable", "lean-to", "flat" };
     public static readonly IReadOnlySet<string> Coverings = new HashSet<string>(StringComparer.Ordinal) { "shingles", "architectural-shingles", "glass" };
+    /// <summary>Gutters and downspouts; null = Auto (on a residential exterior). KEEP IN SYNC: lan-flow-buildings.js _buildRoof.</summary>
+    public static readonly IReadOnlySet<string> Gutters = new HashSet<string>(StringComparer.Ordinal) { "on", "off" };
 }
 
 /// <summary>Wood door styles for the 3D map. KEEP IN SYNC: lan-flow-openings.js DOOR_STYLES, floorPlanEditor.js _doorStyles.</summary>
