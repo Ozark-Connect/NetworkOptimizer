@@ -22,6 +22,7 @@ const LIGHT_POOL_M = 4.2;
 // updateWallCutaway applies it as the camera moves.
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
+const EXT_CUT_OPACITY = 0.4;                         // a deck, its railings, and stairs cut away less: outdoors, nothing hides behind them but the house
 const CUT_FADE_S = 1.0;
 const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
@@ -4497,7 +4498,7 @@ function _extCutaway(parts, x, scale, reg) {
     }
     let solid = true;
     reg.wallStates.push({
-        x: mx, z: mz, ox: ox / len, oz: oz / len, front: false, k: 1, kFront: CUT_OPACITY, meshes: parts,
+        x: mx, z: mz, ox: ox / len, oz: oz / len, front: false, k: 1, kFront: EXT_CUT_OPACITY, meshes: parts,
         apply: (k) => {
             const now = k > 0.999;
             if (now === solid) return;
