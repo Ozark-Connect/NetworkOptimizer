@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings } from './lan-flow-openings.js?v=2';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind } from './lan-flow-openings.js?v=3';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -1511,6 +1511,11 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         }
     }
     const isStorefront = (s) => s.kind === 'wall' && (s.mat === 'glass' || s.mat === 'glass_thin');
+    // A wide wood door opening onto a closet gets bifolds (classifyOpening); probed against the floor's walls in plan.
+    const planSegs = segs.filter((s) => s.kind !== 'guardrail').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
+    for (const s of segs) {
+        if (s.mat === 'door_wood' && s.segLenM > 1.0) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
+    }
 
     // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
     // vertical seam at every joint (TJ: beside doors and windows). Only prism-built segments count: guardrails and
@@ -1772,7 +1777,7 @@ function _appendKnob(geo, k, slot) {
 function _buildOpening(s, wall, scale, floorY, extSign, add) {
     const { a, b, segLenM, mat, band } = s;
     const H = STANDARD_WALL_HEIGHT_M, y0M = band[0] * H, y1M = band[1] * H;
-    const spec = classifyOpening(mat, segLenM, y1M - y0M, { exterior: extSign !== 0 });
+    const spec = classifyOpening(mat, segLenM, y1M - y0M, { exterior: extSign !== 0, closet: !!s.closet });
     // A single door hinges at the end nearer the wall's corner (a door beside a corner swings against that wall).
     const hingeAtEnd = _distToCorner(wall, s.i, +1) < _distToCorner(wall, s.i, -1);
     const lay = layoutOpening(spec, segLenM, y0M, y1M, WALL_THICKNESS_M, extSign, { hingeAtEnd, sheets: _tier === 'low' ? 1 : undefined });

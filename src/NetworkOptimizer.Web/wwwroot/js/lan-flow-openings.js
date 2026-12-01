@@ -48,13 +48,20 @@ export const WIDE_DOOR_M = 2.2;
 const DOUBLE_DOOR_M = 1.25;
 const SLIDER_DOOR_M = 1.9;
 const FRENCH_DOUBLE_M = 1.1;
+// An interior wood door wider than one leaf (a 36 in door is 0.91 m, jambs included about 0.97): closet bifolds
+// or an interior double door, by what is behind it (closetBehind).
+const INTERIOR_WIDE_M = 1.0;
+// A reach-in closet is 0.6 to 0.75 m deep; a hallway is 0.9 m or more. Deeper than this behind the door: a room.
+const CLOSET_DEPTH_M = 0.85;
+const BIFOLD_RAIL = 0.07;
 
 /**
  * What an opening is: { kind: 'door' | 'window', type, leaves, panels, units, style, panes, exterior }.
- * Door types: garage, carriage, entry-double, double, single, slider, french-double, french-single.
+ * Door types: garage, carriage, entry-double, double, single, slider, french-double, french-single, and on an
+ * interior wall bifold (closet: true, from closetBehind) and interior-double.
  * Window styles: double-hung, fixed, slider. panes = glazing layers (window_2_pane: 2), never the mullion count.
  */
-export function classifyOpening(material, widthM, heightM, { exterior = false } = {}) {
+export function classifyOpening(material, widthM, heightM, { exterior = false, closet = false } = {}) {
     const w = widthM, h = heightM;
     if (typeof material === 'string' && material.startsWith('window_')) {
         const units = w <= 1.1 ? 1 : Math.max(2, Math.round(w / 0.95));
@@ -71,6 +78,10 @@ export function classifyOpening(material, widthM, heightM, { exterior = false } 
         return { kind: 'door', type: 'french-single', leaves: 1, exterior };
     }
     if (material === 'door_metal' && w >= WIDE_DOOR_M) return { kind: 'door', type: 'garage', leaves: 0, exterior };
+    if (material === 'door_wood' && !exterior && w > INTERIOR_WIDE_M && w < WIDE_DOOR_M) {
+        if (closet) return { kind: 'door', type: 'bifold', leaves: 0, panels: w <= 1.25 ? 2 : 4, exterior };
+        return { kind: 'door', type: 'interior-double', leaves: 2, exterior };
+    }
     if (material === 'door_wood' && w >= WIDE_DOOR_M) return { kind: 'door', type: 'carriage', leaves: 2, exterior };
     if (material === 'door_wood' && w > DOUBLE_DOOR_M) return { kind: 'door', type: 'entry-double', leaves: 2, exterior };
     if (material === 'door_metal' && w > DOUBLE_DOOR_M) return { kind: 'door', type: 'double', leaves: 2, exterior };
@@ -225,6 +236,14 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
             hardware(out, knobs, lx1, mid + LEAF_GAP / 2, ly0, ly1, extSign, {});
             break;
         }
+        case 'interior-double': {
+            woodLeaf(out, lx0, mid - LEAF_GAP / 2, ly0, ly1);
+            woodLeaf(out, mid + LEAF_GAP / 2, lx1, ly0, ly1);
+            hardware(out, knobs, lx0, mid - LEAF_GAP / 2, ly0, ly1, extSign, {});
+            hardware(out, knobs, lx1, mid + LEAF_GAP / 2, ly0, ly1, extSign, {});
+            break;
+        }
+        case 'bifold': layoutBifold(out, knobs, spec.panels, lx0, lx1, ly0, ly1); break;
         case 'french-single': {
             frenchLeaf(out, lx0, lx1, ly0, ly1, panes);
             hardware(out, knobs, hingeAtEnd ? lx1 : lx0, hingeAtEnd ? lx0 : lx1, ly0, ly1, extSign, { lever: true, deadbolt: exterior });
@@ -241,6 +260,63 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
         case 'carriage': layoutCarriage(out, knobs, lx0, lx1, ly0, ly1, T, extSign, panes); break;
     }
     return { boxes: out, knobs };
+}
+
+// Closet bifolds, closed: panels in pairs, each pair hinged to the jamb and folding toward the middle. Each panel is a
+// slab with a frame proud on both faces and a mid rail; a knob on the leading panel of each pair; a track at the head.
+function layoutBifold(out, knobs, n, x0, x1, y0, y1) {
+    const pw = (x1 - x0 - (n - 1) * LEAF_GAP) / n, zt = 0.016, mid = (y0 + y1) / 2;
+    for (let i = 0; i < n; i++) {
+        const px0 = x0 + i * (pw + LEAF_GAP), px1 = px0 + pw;
+        out.push(box(px0, px1, y0, y1, -zt, zt, 'leaf', { split: true }));
+        for (const s of [1, -1]) {
+            const z0 = s > 0 ? zt : -zt - RELIEF, z1 = s > 0 ? zt + RELIEF : -zt;
+            frame(out, px0, px1, y0, y1, z0, z1, BIFOLD_RAIL, 'leaf', { face: s });
+            out.push(box(px0 + BIFOLD_RAIL, px1 - BIFOLD_RAIL, mid - BIFOLD_RAIL / 2, mid + BIFOLD_RAIL / 2, z0, z1, 'leaf', { face: s, uvRot: true }));
+        }
+    }
+    // The leading panel of each pair is the one away from its jamb: panels 1 and n-2 (n = 2: panel 1 only).
+    const leads = n === 2 ? [1] : [1, n - 2];
+    for (const i of leads) {
+        const px0 = x0 + i * (pw + LEAF_GAP), px1 = px0 + pw;
+        const left = i < n / 2, kx = left ? px1 - 0.05 : px0 + 0.05;
+        for (const s of [1, -1]) knobs.push({ kind: 'knob', x: kx, y: KNOB_Y, z: s * zt, dir: s, toward: left ? -1 : 1 });
+    }
+    out.push(box(x0, x1, y1 + LEAF_GAP, y1 + LEAF_GAP + 0.012, -0.02, 0.02, 'metal'));
+}
+
+/**
+ * Whether a door opens onto a closet: the floor's walls stand within CLOSET_DEPTH_M of the door on one side, all along
+ * it. Probes go straight out from the door at a quarter, a half, and three quarters of its width. a, b: the door's
+ * ends; segments: [{ a, b }] of the floor's walls; all plan points { x, y } in meters.
+ */
+export function closetBehind(a, b, segments) {
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+    if (L < 0.1) return false;
+    const nx = -dy / L, ny = dx / L;
+    const depth = (s) => {
+        let worst = 0;
+        for (const f of [0.25, 0.5, 0.75]) {
+            const ox = a.x + dx * f, oy = a.y + dy * f;
+            let hit = Infinity;
+            for (const g of segments) {
+                const t = _rayHit(ox, oy, s * nx, s * ny, g.a, g.b);
+                if (t > 0.05 && t < hit) hit = t;
+            }
+            worst = Math.max(worst, hit);
+        }
+        return worst;
+    };
+    return Math.min(depth(1), depth(-1)) <= CLOSET_DEPTH_M;
+}
+
+// Distance along the ray (ox, oy) + t (rx, ry) to segment p..q, or Infinity.
+function _rayHit(ox, oy, rx, ry, p, q) {
+    const ex = q.x - p.x, ey = q.y - p.y, den = rx * ey - ry * ex;
+    if (Math.abs(den) < 1e-12) return Infinity;
+    const wx = p.x - ox, wy = p.y - oy;
+    const t = (wx * ey - wy * ex) / den, u = (wx * ry - wy * rx) / den;
+    return t >= 0 && u >= 0 && u <= 1 ? t : Infinity;
 }
 
 // A sliding glass door: panels overlapping in alternating planes, a pull on the active one, a track at the floor.
