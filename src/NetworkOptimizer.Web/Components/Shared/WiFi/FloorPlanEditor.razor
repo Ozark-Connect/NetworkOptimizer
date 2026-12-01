@@ -449,7 +449,8 @@
             <h3>Add Building</h3>
             <div class="fp-form-group">
                 <label>Name</label>
-                <input type="text" @bind="_newBuildingName" class="fp-input" placeholder="e.g. Main House" />
+                <input type="text" @bind="_newBuildingName" @bind:event="oninput" @ref="_newBuildingInput"
+                       @onkeydown="OnNewBuildingKey" @onkeydown:stopPropagation class="fp-input" placeholder="e.g. Main House" />
             </div>
             <div class="fp-dialog-actions">
                 <button class="fp-btn" @onclick="() => _showAddBuilding = false">Cancel</button>
@@ -1829,6 +1830,8 @@
     private (double Lat, double Lng)? _lastMapCenter;
     private bool _showAddFloor;
     private string _newBuildingName = "";
+    private ElementReference _newBuildingInput;
+    private bool _focusNewBuilding;
     private int _newFloorNumber;
     private string _newFloorLabel = "";
     private string _newFloorMaterial = "floor_wood";
@@ -1976,6 +1979,12 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender && _mapInitialized) await SyncToolbox();
+        if (_focusNewBuilding && _showAddBuilding)
+        {
+            _focusNewBuilding = false;
+            try { await JS.InvokeVoidAsync("fpEditor.focusUnlessTouch", _newBuildingInput); }
+            catch (Exception ex) when (ex is InvalidOperationException or JSException) { /* dialog closed before it rendered */ }
+        }
         if (_focusCatalogSearch)
         {
             _focusCatalogSearch = false;
@@ -4270,6 +4279,14 @@
     {
         _newBuildingName = "";
         _showAddBuilding = true;
+        _focusNewBuilding = true;
+    }
+
+    // Enter creates the building as Create does (a blank name does nothing); Escape cancels.
+    private async Task OnNewBuildingKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await CreateBuilding();
+        else if (e.Key == "Escape") _showAddBuilding = false;
     }
 
     private async Task CreateBuilding()
