@@ -3106,7 +3106,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
     const gs = (p) => p.map(([w, h]) => [w * scale, (h - GUTTER_H) * sy]);   // (out, up) about the gutter's top back corner
     const clear = (DOWNSPOUT.d / 2 + 0.03) * scale;
     if (outline && soffits) _soffits(parts.soffit, live, fascia, outline, scale, sy, fw, fd, parts.frieze);
-    if (outline && eaveY != null) _trusses(parts.truss, caps, outline, scale, sy, overhangs.eave, hidden);
+    if (outline && eaveY != null) _trusses(parts.truss, caps, outline, scale, sy, overhangs.eave, hidden, runs, fw);
     for (const r of gutters ? live : []) {
         const across = () => r.out, upAxis = up;
         parts.gutter.push(_sweep([r.g0, r.g1], gs(GUTTER_WALL), { across, upAxis, mitreA: r.m0, mitreB: r.m1, caps: false }));
@@ -3272,7 +3272,18 @@ function _soffits(out, runs, fascia, outline, scale, sy, fw, fd, frieze) {
 // Fink (W-web) trusses at 24 in on center under each level ridge: a bottom chord on the wall plates, top chords from
 // the ridge down each plane past the wall to the fascia (the rafter tails), and webs from the bottom chord's thirds up
 // to the peak and to each top chord's middle. 2x4 lumber, its thin side along the ridge. Bars go into out.
-function _trusses(out, caps, outline, scale, sy, eave, hidden) {
+// Each rafter tail ends at the fascia's back face: at the nearest eave line along it (runs), else the nominal eave.
+function _trusses(out, caps, outline, scale, sy, eave, hidden, runs = [], fw = 0) {
+    const toEave = (o, d) => {
+        let best = Infinity;
+        for (const r of runs) {
+            const k = d.x * r.out.x + d.z * r.out.z;
+            if (k < 0.5) continue;
+            const t = (r.c - (o.x * r.out.x + o.z * r.out.z)) / k;
+            if (t > 0) best = Math.min(best, t);
+        }
+        return best;
+    };
     const T = { w: 0.089, d: 0.038 }, deck = 0.02 * sy, half = 0.045 * sy;
     const rayToWall = (o, d) => {
         let best = Infinity;
@@ -3309,7 +3320,10 @@ function _trusses(out, caps, outline, scale, sy, eave, hidden) {
             const heels = sides.map((sd, i) => chord(sd, ws[i]));
             const yb = Math.min(heels[0].y, heels[1].y) - 2 * half;
             const B = sides.map((sd, i) => R.clone().addScaledVector(sd.d, ws[i]).setY(yb));
-            for (let i = 0; i < 2; i++) add(top, chord(sides[i], ws[i] + eave * scale));   // top chord and its tail
+            for (let i = 0; i < 2; i++) {   // top chord and its tail, to the fascia's back face
+                const edge = toEave(R, sides[i].d);
+                add(top, chord(sides[i], Number.isFinite(edge) ? Math.max(ws[i], edge - fw) : ws[i] + eave * scale));
+            }
             add(B[0], B[1]);
             // Webbing by span: a narrow building's rafters need only the tie; a mid span a king post; a house span the
             // Fink W from the bottom chord's thirds.
