@@ -178,7 +178,36 @@ function _isGuardrailOnly(wall) {
 // floor, winding, floor surface, ground cut-out. A deck railing outside the house would otherwise null the outline
 // (roof and floor fall back to a box and a hull), and a closed railing loop would get a roof of its own.
 function _structural(building) {
-    return { ...building, floors: (building.floors || []).map((f) => ({ ...f, walls: (f.walls || []).filter((w) => !_isGuardrailOnly(w)) })) };
+    return { ...building, floors: (building.floors || []).map((f) => {
+        const annexes = _annexWalls(f.walls || []);
+        return { ...f, walls: (f.walls || []).filter((w) => !_isGuardrailOnly(w) && !annexes.has(w)) };
+    }) };
+}
+
+// An attached lean-to drawn on a floor (a carport or porch off a wall): an open run of Open (Posts) segments, both
+// ends on the floor's outline (the largest closed wall). It is built on its own (posts, header, a lean-to roof off the
+// outline, a slab) and left out of the building's shape, or its corners outside the outline spoil the roof.
+const ANNEX_END_TOL_M = 0.15;
+function _annexWalls(walls) {
+    const out = new Set();
+    let main = null, area = 0;
+    for (const w of walls) {
+        const p = w.points || [];
+        if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 1e-6) continue;
+        const a = Math.abs(_signedArea(p.map((q) => ({ x: q.x, z: q.y }))));
+        if (a > area) { area = a; main = w; }
+    }
+    if (!main) return out;
+    const loop = main.points.slice(0, -1).map((q) => ({ x: q.x, z: q.y }));
+    for (const w of walls) {
+        const p = w.points || [];
+        if (w === main || p.length < 3) continue;
+        let open = true;
+        for (let i = 0; i < p.length - 1; i++) if (_kindOf(_segMat(w, i)) !== 'open') { open = false; break; }
+        const ends = [p[0], p[p.length - 1]].map((q) => ({ x: q.x, z: q.y }));
+        if (open && ends.every((e) => _distToLoop(e, loop) <= ANNEX_END_TOL_M)) out.add(w);
+    }
+    return out;
 }
 
 const _interiorTexCache = new Map();
@@ -246,6 +275,7 @@ export function buildBuildings(snap, opts = {}) {
             const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w)) };
             _buildWalls(built, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
             _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
+            _buildAnnexes(floor, scale, floorY, wallHScene, building, bGroup, reg);
             _buildCabinets(built, scale, floorY, bGroup, reg);
         });
 
@@ -2353,15 +2383,17 @@ export function updateWallCutaway(group, camera, dt = 0) {
 
 // -- pitched roof -------------------------------------------------------------
 
-function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null } = {}) {
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null } = {}) {
     const eaveY = topFloor.z * scale * 0.8 + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale * 0.8;
 
     // A right-angle footprint gets a gable per wing. Anything else keeps the single gable
     // over the bounding rectangle. A lean-to slopes down from its high edge; a flat roof is a slab.
-    const outlines = _outlines(building.floors, scale);
-    let verts = null;
-    if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, eaveY, maxRidgeScene, scale);
+    // `given` verts (an attached lean-to's plane) skip all of that.
+    const outlines = given ? null : _outlines(building.floors, scale);
+    let verts = given;
+    if (verts) { /* given */ }
+    else if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, eaveY, maxRidgeScene, scale);
     else if (outlines && shape === 'flat') verts = _flatVerts(outlines[0], eaveY, scale);
     verts ??= (outlines && _crossGableVerts(outlines, eaveY, maxRidgeScene, scale))
         || _boxGableVerts(building, scale, eaveY, maxRidgeScene);
@@ -2648,28 +2680,85 @@ function _glassRoofFrame(pos, roofTris, scale) {
             }
         }
     }
-    for (const e of edges.values()) if (e.n === 1) bars.push({ a: e.a, b: e.b, n: e.nrm, size: ROOF_EDGE });
-    if (!bars.length) return null;
+    for (const e of edges.values()) if (e.n === 1) bars.push({ a: e.a, b: e.b, n: e.nrm, size: ROOF_EDGE, lift: true });
+    return bars.length ? _barsMesh(bars, _partMaterial('frame'), scale) : null;
+}
 
-    const mat = _partMaterial('frame');
+// Boxes from a to b (scene units) as one InstancedMesh: size.w across, size.d along n (meters). lift: the box sits on
+// the surface n points away from (its underside on the line); else it is centered on the line. A post: along up, n
+// any horizontal direction.
+function _barsMesh(bars, mat, scale) {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, bars.length);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), basis = new THREE.Matrix4();
     bars.forEach((bar, i) => {
         const along = new THREE.Vector3().subVectors(bar.b, bar.a), len = along.length();
         along.normalize();
-        // A right-handed basis (x along the bar, y off the glass, z = x cross y): a reflection would twist the box.
+        // A right-handed basis (x along the bar, y along n, z = x cross y): a reflection would twist the box.
         const normal = bar.n.clone().addScaledVector(along, -bar.n.dot(along)).normalize();
         const across = new THREE.Vector3().crossVectors(along, normal);
         basis.makeBasis(along, normal, across);
         q.setFromRotationMatrix(basis);
-        // Sits on the glass: its underside on the glass plane.
-        const c = new THREE.Vector3().addVectors(bar.a, bar.b).multiplyScalar(0.5).addScaledVector(normal, bar.size.d * scale / 2);
-        m4.compose(c, q, new THREE.Vector3(len + bar.size.w * scale, bar.size.d * scale, bar.size.w * scale));
+        const c = new THREE.Vector3().addVectors(bar.a, bar.b).multiplyScalar(0.5);
+        if (bar.lift) c.addScaledVector(normal, bar.size.d * scale / 2);
+        m4.compose(c, q, new THREE.Vector3(len + (bar.lift ? bar.size.w * scale : 0), bar.size.d * scale, bar.size.w * scale));
         mesh.setMatrixAt(i, m4);
     });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.castShadow = true;
+    mesh.receiveShadow = true;
     return mesh;
+}
+
+// A floor's attached lean-tos (_annexWalls): wood posts at most POST_SPACING_M apart along the open run, a header
+// following the roof's slope, a lean-to roof falling from the building's eave at the outline to the posts (the
+// building's covering), and a concrete slab. The roof is in the cutaway like the main roof.
+function _buildAnnexes(floor, scale, floorY, wallH, building, parent, reg) {
+    const annexes = _annexWalls(floor.walls || []);
+    if (!annexes.size) return;
+    const highY = floorY + wallH, maxRise = 1.2 * scale * 0.8;
+    const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
+    for (const w of annexes) {
+        const loop = w.points.map((p) => toScene(p, scale));
+        const edge = { a: loop[loop.length - 1], b: loop[0] };
+        const dx = edge.b.x - edge.a.x, dz = edge.b.z - edge.a.z, L = Math.hypot(dx, dz);
+        if (L < 1e-6) continue;
+        let nx = -dz / L, nz = dx / L;
+        const c = loop.reduce((s, p) => ({ x: s.x + p.x / loop.length, z: s.z + p.z / loop.length }), { x: 0, z: 0 });
+        if ((c.x - edge.a.x) * nx + (c.z - edge.a.z) * nz < 0) { nx = -nx; nz = -nz; }
+        const d = (p) => (p.x - edge.a.x) * nx + (p.z - edge.a.z) * nz;
+        const depth = Math.max(...loop.map(d));
+        if (depth <= 1e-6) continue;
+        const rise = Math.min(depth * LEAN_TO_PITCH, maxRise);
+        const y = (p) => highY - rise * Math.max(0, Math.min(1, d(p) / depth));
+
+        // Posts and the header along the open run.
+        const bars = [], seen = new Set(), headerH = HEADER_H_M * scale * 0.8;
+        for (let i = 0; i < loop.length - 1; i++) {
+            const a = loop[i], b = loop[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
+            if (len < 0.05 * scale) continue;
+            const dir = new THREE.Vector3((b.x - a.x) / len, 0, (b.z - a.z) / len);
+            const n = Math.max(1, Math.ceil(len / (POST_SPACING_M * scale)));
+            for (let k = 0; k <= n; k++) {
+                const p = { x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n };
+                const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                bars.push({ a: new THREE.Vector3(p.x, floorY, p.z), b: new THREE.Vector3(p.x, y(p) - headerH, p.z), n: dir,
+                    size: { w: POST_W_M, d: POST_W_M } });
+            }
+            bars.push({ a: new THREE.Vector3(a.x, y(a) - headerH / 2, a.z), b: new THREE.Vector3(b.x, y(b) - headerH / 2, b.z),
+                n: new THREE.Vector3(0, 1, 0), size: { w: POST_W_M, d: HEADER_H_M } });
+        }
+        const posts = _barsMesh(bars, new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 }), scale);
+        parent.add(posts);
+        reg.solids.push(posts);
+
+        // The slab, then the roof (a plane over the run's footprint, its eaves overhanging the posts).
+        const closed = [...w.points, w.points[0]];
+        _buildFloorPlane({ walls: [{ points: closed }] }, scale, floorY, parent, 'concrete');
+        const verts = _planeRoof(loop, _overhangLoop(loop, 0.3 * scale), y, highY);
+        _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg, { covering, verts });
+    }
 }
 
 let _archShingles = null;
