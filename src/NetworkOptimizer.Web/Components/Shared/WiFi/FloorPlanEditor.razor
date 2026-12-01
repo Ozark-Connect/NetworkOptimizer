@@ -1841,8 +1841,9 @@
     private int _globalActiveFloor = 1;
     private string _heatmapBand = "5";
     private string _wallMaterial = "drywall";
-    // A material picked since the last line was saved: the next line keeps it, whatever wall it starts on.
-    private bool _materialPickedForLine;
+    // The building a wall material was picked in: while it stays selected, lines keep the user's pick and nothing is
+    // inferred from the wall a line starts on; selecting another building starts inferring again.
+    private int? _materialPickedInBuilding;
     // Last interior material (wall, door, window) picked per building; the default once a floor has its outline.
     // Another building starts again at drywall.
     private readonly Dictionary<int, string> _interiorMaterialByBuilding = new();
@@ -3663,8 +3664,8 @@
     public async Task OnMapClickForWall(double lat, double lng, string? startOn = null)
     {
         if (_mode is not ("walls" or "stairs" or "cabinets")) return;
-        // A new line starting on a wall takes its material from that wall unless a material was picked for it.
-        if (_mode == "walls" && !_isDrawingShape && startOn != null && !_materialPickedForLine)
+        // A new line starting on a wall takes its material from that wall unless one was picked in this building.
+        if (_mode == "walls" && !_isDrawingShape && startOn != null && _materialPickedInBuilding != _selectedBuilding?.Id)
             _wallMaterial = FloorPlanWallMaterials.LineStartMaterial(startOn,
                 FloorPlanWallMaterials.HasOutline(_selectedFloor?.WallsJson), LastInteriorMaterial) ?? _wallMaterial;
         var color = _mode == "stairs" ? "#a0a0a8" : _mode == "cabinets" ? "#b08a5a" : MaterialAttenuation.MaterialColors.GetValueOrDefault(_wallMaterial, "#94a3b8");
@@ -3677,8 +3678,8 @@
     // is an addition to the outline rather than the next door or window.
     private void OnWallMaterialPicked()
     {
-        _materialPickedForLine = true;
         if (_selectedBuilding == null) return;
+        _materialPickedInBuilding = _selectedBuilding.Id;
         // A guardrail is neither the outline nor the interior material: drawing never starts on one by itself.
         if (_wallMaterial.StartsWith("guardrail_", StringComparison.OrdinalIgnoreCase)) return;
         if (!FloorPlanWallMaterials.HasOutline(_selectedFloor?.WallsJson))
@@ -3780,7 +3781,6 @@
     {
         if (_selectedFloor == null) return;
         _isDrawingShape = false;
-        _materialPickedForLine = false;
         // The outline just closed: switch to interior drawing with the last interior material.
         if (_mode == "walls" && FloorPlanWallMaterials.OutlineJustClosed(_selectedFloor.WallsJson, wallsJson))
             _wallMaterial = LastInteriorMaterial ?? FloorPlanWallMaterials.DefaultInterior;

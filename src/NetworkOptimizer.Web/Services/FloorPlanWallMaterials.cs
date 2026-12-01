@@ -103,7 +103,7 @@ public static class FloorPlanWallMaterials
         HasOutline(floorWallsJson) ? (lastInterior ?? DefaultInterior) : buildingOutline;
 
     /// <summary>
-    /// The material a new line takes from the wall it starts on (startOn): on the outline once the floor has one, the
+    /// The material a new line takes from the wall it starts on (startOn), while no material was picked in this building: on the outline once the floor has one, the
     /// interior material (the building's last, else drywall); on the outline of a floor still being drawn, that
     /// exterior; on an interior wall or a guardrail, that wall's material. Null on a door, window, or open posts (no
     /// change).
