@@ -3395,8 +3395,15 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             .sort((p, q) => (q.outside - p.outside) || (q.far - p.far));
         for (const { wall } of r.len > DOWNSPOUT_SPAN_M * scale ? ends : ends.slice(0, 1)) {
             if (spoutsAt.some((q) => Math.hypot(q.x - wall.x, q.z - wall.z) < DOWNSPOUT_SHARE_M * scale)) continue;
-            // The outlet under the gutter's bottom, centered in the channel, at the wall point's place along the run.
-            const s = new THREE.Vector3().subVectors(wall, r.g0).dot(r.dir);
+            // The outlet under the gutter's bottom, centered in the channel, at the wall point's place along the run, kept
+            // inside the gutter: at an inside corner the wall's corner lies past this run's mitred end, so the pipe slides
+            // along its wall to where the gutter is.
+            let s = new THREE.Vector3().subVectors(wall, r.g0).dot(r.dir);
+            const glen = new THREE.Vector3().subVectors(r.g1, r.g0).dot(r.dir), edge = (GUTTER_W + DOWNSPOUT.w / 2 + 0.02) * scale;
+            if (glen > 2 * edge) {
+                const sc = Math.min(glen - edge, Math.max(edge, s));
+                if (sc !== s) { wall.addScaledVector(r.dir, sc - s); s = sc; }
+            }
             const outlet = r.g0.clone().addScaledVector(r.dir, s).addScaledVector(r.out, 0.06 * scale).setY(bottom);
             const back = outlet.distanceTo(new THREE.Vector3(wall.x, outlet.y, wall.z));
             // Outlet, a short drop, an offset back to the wall at about 50 degrees, straight down, and a kick-out at the
