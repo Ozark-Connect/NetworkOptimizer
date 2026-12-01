@@ -4902,25 +4902,30 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
     if (!outline) return;
     const H = _wallH, top = floorY + H * scale, half = POST_W_M * scale / 2;
     const geos = { wood: new Geo(), metal: new Geo() }, seen = new Set();
-    const pts = outline.points;
-    for (let i = 0; i < pts.length - 1; i++) {
-        const mat = _segMat(outline, i), kind = _kindOf(mat);
-        if (kind !== 'open' && kind !== 'guardrail') continue;
-        const geo = mat === 'guardrail_metal' ? geos.metal : geos.wood;
-        const p = pts[i], q = pts[i + 1], L = Math.hypot(q.x - p.x, q.y - p.y);
-        if (L < 0.05) continue;
-        // An Open (Posts) side spans up to a car bay between posts (a drive-in end stays open); a guardrail's run
-        // keeps the closer spacing.
-        const n = Math.max(1, Math.ceil(L / (kind === 'open' ? ANNEX_BAY_M : POST_SPACING_M)));
-        for (let k = 0; k <= n; k++) {
-            const pt = { x: p.x + (q.x - p.x) * k / n, y: p.y + (q.y - p.y) * k / n };
-            const id = `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)}`;
-            if (seen.has(id)) continue;
-            seen.add(id);
-            const s = toScene(pt, scale);
-            geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0);
+    // The outline's open sides and guardrails, and any other building wall's Open (Posts) (a line of posts out from
+    // the house holding a porch roof's front).
+    for (const wall of sFloor.walls || []) {
+        if (wall !== outline && !(wall.points || []).some((_, i) => i < wall.points.length - 1 && _kindOf(_segMat(wall, i)) === 'open')) continue;
+        const pts = wall.points;
+        for (let i = 0; i < pts.length - 1; i++) {
+            const mat = _segMat(wall, i), kind = _kindOf(mat);
+            if (kind !== 'open' && (kind !== 'guardrail' || wall !== outline)) continue;
+            const geo = mat === 'guardrail_metal' ? geos.metal : geos.wood;
+            const p = pts[i], q = pts[i + 1], L = Math.hypot(q.x - p.x, q.y - p.y);
+            if (L < 0.05) continue;
+            // An Open (Posts) side spans up to a car bay between posts (a drive-in end stays open); a guardrail's run
+            // keeps the closer spacing.
+            const n = Math.max(1, Math.ceil(L / (kind === 'open' ? ANNEX_BAY_M : POST_SPACING_M)));
+            for (let k = 0; k <= n; k++) {
+                const pt = { x: p.x + (q.x - p.x) * k / n, y: p.y + (q.y - p.y) * k / n };
+                const id = `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)}`;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                const s = toScene(pt, scale);
+                geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0);
+            }
+            _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale, top, 0);
         }
-        _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale, top, 0);
     }
     const mats = { wood: () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 }),
         metal: () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH }) };
