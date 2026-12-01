@@ -4,12 +4,12 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=14';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
 const FLOOR_OPACITY = 0.55;
 const GROUND_OPACITY = 0.35;
-const FLOOR_TILE_M = 1.0;
 // Overhead lighting: a soft pool of light every LIGHT_GRID_M across each floor (TJ: every room gets basic, nicely
 // diffused overhead light), each LIGHT_POOL_M across.
 const LIGHT_GRID_M = 2.6;
@@ -24,6 +24,10 @@ const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
 const FLOOR_COLOR = 0x8a7a68;
 const ROOF_PITCH = 0.28;
+const LEAN_TO_PITCH = 0.18;             // a lean-to's shallower slope (about 2 in 12)
+const GLASS_ROOF_OPACITY = 0.22;
+/** Roof shapes a building can set. KEEP IN SYNC: RoofShapes (C#), FloorPlanEditor.razor Roof select. */
+const ROOF_SHAPES = ['gable', 'lean-to', 'flat'];
 const MAX_RIDGE_M = 3.0;
 
 // Realistic colors for 3D rendering - muted real-world tones instead of
@@ -47,23 +51,19 @@ const REALISTIC_COLORS = {
     exterior:             '#C0B49C',
     exterior_residential: '#C0B49C',
     exterior_commercial:  '#707068',
+    exterior_shed:        '#a89f8c',
     floor_wood:           '#6B5540',
     floor_concrete:       '#8A8A8A',
+    guardrail_wood:       '#8a6a48',
+    guardrail_metal:      '#b8b4ac',
+    guardrail_glass:      '#9fc4d8',
 };
 
 // Materials that get procedural textures
 const TEXTURED = new Set([
     'brick', 'concrete', 'exterior_commercial',
     'exterior_residential', 'exterior',
-    'wood', 'wood_paneling',
-    'glass', 'glass_thin',
-]);
-
-// Materials drawn per-segment (no tiling). Each segment gets a fresh canvas
-// sized to its real-world proportions.
-const PER_SEGMENT = new Set([
-    'window_1_pane', 'window_2_pane', 'window_3_pane',
-    'door_wood', 'door_metal', 'door_glass',
+    'wood', 'wood_paneling', 'exterior_shed',
 ]);
 
 // Materials that look different on the interior face. Value is the
@@ -73,15 +73,158 @@ const INTERIOR_LOOK = {
     exterior_residential: 'interior_drywall',
     exterior: 'interior_drywall',
     exterior_commercial: 'interior_drywall',
+    exterior_shed: 'interior_osb',
 };
+
+// Default heights in meters. KEEP IN SYNC: WallHeights.cs (C#).
+const STANDARD_WALL_HEIGHT_M = 2.9;
+const GUARDRAIL_HEIGHT_M = 0.91;
+const DOOR_HEAD_M = 2.03;
+const GARAGE_DOOR_HEAD_M = 2.13;
+const GARAGE_DOOR_MIN_WIDTH_M = 2.2;
+const WINDOW_SILL_M = 0.9;
+const WINDOW_HEAD_M = 2.1;
+
+// Materials a wall color can be picked for. KEEP IN SYNC: MaterialAttenuation.Paintable (C#), floorPlanEditor.js.
+const PAINTABLE = new Set(['drywall', 'drywall_heavy', 'wood', 'wood_paneling', 'brick', 'concrete', 'exterior',
+    'exterior_residential', 'exterior_commercial', 'exterior_shed', 'guardrail_wood', 'door_wood', 'door_metal']);
+
+// Painted trim: casings, jambs, sills, the cap on a low wall.
+const TRIM_COLOR = 0xcfcfca;
+const METAL_COLOR = 0xa8a49c;
+const METAL_FINISH = { roughness: 0.5, metalness: 0.8, envMapIntensity: 0.6 };
+
+// The detail tier this build is for (lan-flow-map.js picks it): 'high' or 'low'. Set by buildBuildings.
+let _tier = 'high';
+let _maxAniso = 1;
+
+// Seeded randomness for the canvas painters, so a texture is the same on every load (and in every render).
+let _rand = Math.random;
+function _mulberry32(seed) {
+    return () => {
+        seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+function _hash(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return h >>> 0;
+}
+
+// 'door', 'window', 'guardrail', or 'wall', by the material's prefix. KEEP IN SYNC: WallHeights.KindOf (C#).
+function _kindOf(mat) {
+    if (typeof mat !== 'string') return 'wall';
+    if (mat.startsWith('door_')) return 'door';
+    if (mat.startsWith('window_')) return 'window';
+    if (mat.startsWith('guardrail_')) return 'guardrail';
+    if (mat === 'open_posts') return 'open';
+    return 'wall';
+}
+
+function _segMat(wall, i) {
+    return (wall.materials && wall.materials[i]) || wall.material;
+}
+
+// A wood door segment's style set in the editor (DOOR_STYLES), or null for Auto.
+function _segStyle(wall, i) {
+    const v = wall.styles && wall.styles[i];
+    return typeof v === 'string' && DOOR_STYLES.includes(v) ? v : null;
+}
+
+// A segment's band [bottom, top] as fractions of the wall height: the snapshot's, else the kind's default (an older
+// server sends none). Same numbers as WallHeights.Resolve with no span.
+function _segBand(wall, i, mat, segLenM) {
+    const b = wall.bands && wall.bands[i];
+    if (Array.isArray(b) && b.length === 2 && b[1] > b[0]) return [Math.max(0, b[0]), Math.min(1, b[1])];
+    const H = STANDARD_WALL_HEIGHT_M;
+    switch (_kindOf(mat)) {
+        case 'guardrail': return [0, GUARDRAIL_HEIGHT_M / H];
+        case 'window': return [WINDOW_SILL_M / H, WINDOW_HEAD_M / H];
+        case 'door': return [0, (segLenM >= GARAGE_DOOR_MIN_WIDTH_M && (mat === 'door_metal' || mat === 'door_wood') ? GARAGE_DOOR_HEAD_M : DOOR_HEAD_M) / H];
+        default: return [0, 1];
+    }
+}
+
+// A segment's colors as [a, b] (#rrggbb or null): a is the left of travel on the map. The snapshot sends [a, b].
+function _segColors(wall, i) {
+    const c = wall.colors && wall.colors[i];
+    if (!c) return [null, null];
+    const ok = (v) => (v === UNFINISHED ? v : typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
+    return Array.isArray(c) ? [ok(c[0]), ok(c[1])] : [ok(c.a), ok(c.b)];
+}
+
+// A side's finish in place of a color: open framing over bare sheathing (an unfinished garage or basement wall).
+// KEEP IN SYNC: floorPlanEditor.js _unfinishedOk, LanFlowMapService.ToLanWall (C#).
+const UNFINISHED = 'unfinished';
+// The framed materials that can show it, and what their bare face is: OSB sheathing behind siding, the back of the
+// drywall on a partition.
+const UNFINISHED_LOOK = {
+    exterior: 'interior_osb', exterior_residential: 'interior_osb', exterior_commercial: 'interior_osb',
+    drywall: 'drywall', drywall_heavy: 'drywall', wood_paneling: 'drywall',
+};
+
+// A wall made only of guardrail segments: not part of the building's shell.
+function _isGuardrailOnly(wall) {
+    const n = (wall.points || []).length - 1;
+    if (n < 1) return false;
+    for (let i = 0; i < n; i++) if (_kindOf(_segMat(wall, i)) !== 'guardrail') return false;
+    return true;
+}
+
+// The building without its guardrail-only walls, for everything that reads the building's shape: outlines, roof,
+// floor, winding, floor surface, ground cut-out. A deck railing outside the house would otherwise null the outline
+// (roof and floor fall back to a box and a hull), and a closed railing loop would get a roof of its own.
+function _structural(building) {
+    return { ...building, floors: (building.floors || []).map((f) => {
+        const annexes = _annexWalls(f.walls || []);
+        return { ...f, walls: (f.walls || []).filter((w) => !_isGuardrailOnly(w) && !annexes.has(w)) };
+    }) };
+}
+
+// An attached lean-to drawn on a floor (a carport or porch off a wall): an open run of Open (Posts) segments, both
+// ends on the floor's outline (the largest closed wall). It is built on its own (posts, header, a lean-to roof off the
+// outline, a slab) and left out of the building's shape, or its corners outside the outline spoil the roof.
+const ANNEX_END_TOL_M = 0.15, ANNEX_CLEAR_M = 2.4, ANNEX_BAY_M = 3.6;
+function _annexWalls(walls) {
+    const out = new Set();
+    let main = null, area = 0;
+    for (const w of walls) {
+        const p = w.points || [];
+        if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 1e-6) continue;
+        const a = Math.abs(_signedArea(p.map((q) => ({ x: q.x, z: q.y }))));
+        if (a > area) { area = a; main = w; }
+    }
+    if (!main) return out;
+    const loop = main.points.slice(0, -1).map((q) => ({ x: q.x, z: q.y }));
+    for (const w of walls) {
+        const p = w.points || [];
+        if (w === main || p.length < 3) continue;
+        let open = true;
+        for (let i = 0; i < p.length - 1; i++) if (_kindOf(_segMat(w, i)) !== 'open') { open = false; break; }
+        const ends = [p[0], p[p.length - 1]].map((q) => ({ x: q.x, z: q.y }));
+        // An open run only: a closed loop that starts on the wall (a porch drawn as its own shape) stays a shape.
+        const runOpen = Math.hypot(ends[0].x - ends[1].x, ends[0].z - ends[1].z) > ANNEX_END_TOL_M;
+        if (open && runOpen && ends.every((e) => _distToLoop(e, loop) <= ANNEX_END_TOL_M)) out.add(w);
+    }
+    return out;
+}
 
 const _interiorTexCache = new Map();
 
 const _texCache = new Map();
 
-export function buildBuildings(snap) {
+/**
+ * Builds the buildings group. opts: { tier: 'high' | 'low', maxAnisotropy } (lan-flow-map.js). The low tier draws
+ * the same geometry with smaller textures and fewer glass sheets.
+ */
+export function buildBuildings(snap, opts = {}) {
     const group = new THREE.Group();
     group.name = 'buildings';
+    _tier = opts.tier === 'low' ? 'low' : 'high';
+    _maxAniso = Math.max(1, opts.maxAnisotropy || 1);
 
     const buildings = snap.buildings;
     if (!buildings || buildings.length === 0) return group;
@@ -94,36 +237,67 @@ export function buildBuildings(snap) {
     const scale = (sceneRadius / Math.max(bounds.radius, 1.0)) * spreadFactor;
 
     group.userData.walls = [];
+    group.userData.wallStates = [];
+    group.userData.solids = [];
+    const reg = { walls: group.userData.walls, wallStates: group.userData.wallStates, solids: group.userData.solids };
     const wallHScene = WALL_HEIGHT_M * scale * 0.8;
     const wallDScene = WALL_THICKNESS_M * scale;
+    const structurals = buildings.map(_structural);
+    // Each building's main outline in the scene, for Auto roofs: a lean-to against the building it runs along.
+    const mains = structurals.map((s) => { const o = _outlines(s.floors, scale); return o ? o[0] : null; });
 
-    for (const building of buildings) {
+    buildings.forEach((building, bi) => {
+        const structural = structurals[bi];
         const bGroup = new THREE.Group();
         bGroup.name = `building-${building.id}`;
         let maxFloorNum = -Infinity;
 
         // Determine winding direction from the longest wall loop to decide
         // which BoxGeometry face (+Z or -Z) is the exterior.
-        const winding = _detectWinding(building, scale);
-        const surface = _buildingFloorKind(building);
-        const grain = _buildingGrain(building, scale);
+        const winding = _detectWinding(structural, scale);
+        const surface = _buildingFloorKind(structural);
+        const grain = _buildingGrain(structural, scale);
+        // Stairs first: each one opens the floor above it, so every floor's holes must be known before its plane.
+        const holes = _buildStairs(building, scale, bGroup, reg);
 
-        for (const floor of building.floors) {
-            if (floor.floorNumber > maxFloorNum) maxFloorNum = floor.floorNumber;
+        building.floors.forEach((floor, fi) => {
+            // The roof sits on the top floor with walls: a floor holding only stairs or cabinets never lifts it.
+            if (floor.floorNumber > maxFloorNum && (structural.floors[fi]?.walls || []).length) maxFloorNum = floor.floorNumber;
             const floorY = floor.z * scale * 0.8;
+            const sFloor = structural.floors[fi];
 
-            _buildFloorPlane(floor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain);
-            _buildWalls(floor, scale, floorY, wallHScene, wallDScene, winding, bGroup, group.userData.walls);
-        }
+            // An unfinished building's floor set to Concrete Slab shows the slab, not OSB; a finished one keeps its finished
+            // floor over the slab (Concrete Slab is the construction, as the heatmap reads it).
+            const slab = floor.floorNumber < 1 || (floor.floorMaterial === 'floor_concrete' && surface === 'osb');
+            _buildFloorPlane(sFloor, scale, floorY, bGroup, slab ? 'concrete' : surface, grain,
+                (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
+            // A door or window drawn over a wall is built as an opening in it.
+            // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
+            const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
+            // An attached lean-to is built on its own (_buildAnnexes): never part of the outline the walls and posts read.
+            const annexes = _annexWalls(built.walls);
+            const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w) && !annexes.has(w)) };
+            _buildWalls(built, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
+            _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
+            _buildAnnexes(floor, scale, floorY, wallHScene, building, bGroup, reg);
+            _buildCabinets(built, scale, floorY, bGroup, reg);
+        });
 
-        const topFloor = building.floors.find(f => f.floorNumber === maxFloorNum);
-        if (topFloor) {
-            _buildRoof(topFloor, building, scale, wallHScene, bGroup, group.userData.walls);
+        const topIdx = building.floors.findIndex(f => f.floorNumber === maxFloorNum);
+        if (topIdx >= 0) {
+            // Only a building against a larger one leans on it: the patio, never the house.
+            const area = (m) => (m ? Math.abs(_signedArea(m)) : 0);
+            const shared = mains[bi] ? _sharedEdge(mains[bi], mains.filter((m, j) => j !== bi && m && area(m) > area(mains[bi])), 0.3 * scale) : null;
+            const shape = ROOF_SHAPES.includes(building.roofShape) ? building.roofShape : shared ? 'lean-to' : 'gable';
+            const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering
+                : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
+            _buildRoof(structural.floors[topIdx], structural, scale, wallHScene, bGroup, reg,
+                { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])) });
         }
 
         group.add(bGroup);
-    }
-    _buildGroundShadow(buildings, scale, group);
+    });
+    _buildGroundShadow(structurals, scale, group);
 
     return group;
 }
@@ -166,6 +340,223 @@ function _detectWinding(building, scale) {
 // texture is cached; per-segment materials clone it with repeat set from
 // the wall's actual meter dimensions.
 
+// A look's painted canvas (a wall material or an interior look), at its painter's own size: { canvas, tileSizeM }.
+// Seeded from the look's name, so it is the same on every load. Null for an untextured look.
+function _paintLook(look, neutral = false) {
+    const prev = _rand;
+    _rand = _mulberry32(_hash(look));
+    try {
+        if (neutral && look === 'brick') {
+            if (_texCache.has('brick|neutral-native')) return _texCache.get('brick|neutral-native');
+            const canvas = document.createElement('canvas');
+            _drawBrick(canvas, canvas.getContext('2d'), true);
+            const e = { canvas, tileSizeM: 1.0 };
+            _texCache.set('brick|neutral-native', e);
+            return e;
+        }
+        return look.startsWith('interior_') ? _getInteriorTexCanvas(look) : _getTexCanvas(look);
+    } finally {
+        _rand = prev;
+    }
+}
+
+// The same layout in near-white values with no hue (mean about #f2f2f2, darker only where the look is darker), so a
+// picked color multiplied onto it keeps its value. Brick paints its own (mortar stays a little darker than brick).
+function _neutralize(src) {
+    const c = document.createElement('canvas');
+    c.width = src.width; c.height = src.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(src, 0, 0);
+    const img = ctx.getImageData(0, 0, c.width, c.height), d = img.data;
+    let sum = 0;
+    const n = d.length / 4;
+    for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const mean = Math.max(1, sum / n);
+    for (let i = 0; i < d.length; i += 4) {
+        const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        // Above the mean compresses toward white; below keeps its relative depth (grooves, grain).
+        const v = l >= mean ? 242 + (l - mean) / Math.max(1, 255 - mean) * 13 : 242 * Math.pow(l / mean, 1.3);
+        d[i] = d[i + 1] = d[i + 2] = Math.max(0, Math.min(255, Math.round(v)));
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+}
+
+function _meanLuminance(canvas) {
+    const s = 32, c = document.createElement('canvas');
+    c.width = c.height = s;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(canvas, 0, 0, s, s);
+    const d = ctx.getImageData(0, 0, s, s).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += Math.max(d[i], d[i + 1], d[i + 2]);
+    return sum / (d.length / 4) / 255;
+}
+
+// A look's texture entry for this tier: { canvas, tileSizeM, mean } at 512 (high) or 256 (low), neutral or in its
+// own colors. Cached per look, size, and neutral flag, so a tier switch never reuses the other tier's canvas.
+function _texEntry(look, neutral = false) {
+    const size = _tier === 'low' ? 256 : 512;
+    const key = `${look}|${size}|${neutral ? 'n' : 'c'}`;
+    if (_texCache.has(key)) return _texCache.get(key);
+    const base = _paintLook(look, neutral);
+    if (!base) { _texCache.set(key, null); return null; }
+    let canvas = neutral && look !== 'brick' ? _neutralize(base.canvas) : base.canvas;
+    if (canvas.width > size) {
+        const c = document.createElement('canvas');
+        c.width = c.height = size;
+        c.getContext('2d').drawImage(canvas, 0, 0, size, size);
+        canvas = c;
+    }
+    const entry = { canvas, tileSizeM: base.tileSizeM, mean: _meanLuminance(canvas) };
+    _texCache.set(key, entry);
+    return entry;
+}
+
+// -- relief (normal maps, high tier only) -----------------------------------------------------------------------------
+
+// How strongly each look's relief shows (MeshStandardMaterial.normalScale).
+const NORMAL_SCALE = {
+    brick: 0.9, exterior_residential: 1.0, exterior: 1.0, wood_paneling: 0.7, interior_wood: 0.7, wood: 1.0,
+    concrete: 0.35, exterior_commercial: 0.35, interior_drywall: 0.15, exterior_shed: 0.8, interior_osb: 0.35,
+    shingles: 0.8, 'architectural-shingles': 0.8, planks: 0.5, osb_floor: 0.35, concrete_floor: 0.35,
+};
+
+// A height canvas (white = high) for a look, from the same layout its color painter draws. Looks with no strong
+// shape (concrete, drywall, OSB) take a softened luminance of their own canvas.
+function _heightCanvas(look, src) {
+    const w = src.width, h = src.height, c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, h);
+    switch (look) {
+        case 'brick': {
+            // _drawBrick's layout: 99 x 29 bricks, 5 px mortar, every other course offset half a brick.
+            const bw = 99, bh = 29, gap = 5, course = bh + gap, half = Math.floor((bw + gap) / 2);
+            ctx.fillStyle = '#fff';
+            for (let y = 0, row = 0; y < h; y += course, row++) {
+                const off = row % 2 ? half : 0;
+                for (let x = -off; x < w; x += bw + gap) ctx.fillRect(x + 1, y + 1, bw - 2, bh - 2);
+            }
+            break;
+        }
+        case 'exterior_residential':
+        case 'exterior': {
+            // Lap siding: each 40 px board slopes from its top (tucked under the board above) out to its butt.
+            for (let y = 0; y < h; y += 40) {
+                const g = ctx.createLinearGradient(0, y, 0, y + 40);
+                g.addColorStop(0, '#303030');
+                g.addColorStop(1, '#ffffff');
+                ctx.fillStyle = g;
+                ctx.fillRect(0, y, w, 40);
+            }
+            break;
+        }
+        case 'wood_paneling':
+        case 'interior_wood': {
+            const bw = 62, gap = look === 'interior_wood' ? 3 : 4;
+            ctx.fillStyle = '#fff';
+            for (let x = 0; x < w; x += bw + gap) ctx.fillRect(x + 1, 0, bw - 2, h);
+            break;
+        }
+        case 'wood': {
+            // Logs: a half-round per 36 px course, the chinking low between them.
+            for (let y = 0; y < h; y += 36) {
+                for (let k = 0; k < 32; k++) {
+                    const v = Math.round(255 * Math.sin(Math.PI * (k + 0.5) / 32));
+                    ctx.fillStyle = `rgb(${v},${v},${v})`;
+                    ctx.fillRect(0, y + k, w, 1);
+                }
+            }
+            break;
+        }
+        case 'exterior_shed': {
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, w, h);
+            const step = 0.203 * w / 1.22;
+            ctx.fillStyle = '#000';
+            for (let x0 = 0, k = 0; x0 < w; x0 += step, k++) ctx.fillRect(x0, 0, k === 0 ? 8 : 5, h);
+            break;
+        }
+        default: {
+            // Blurred from a 3 x 3 wrap of the tile, never the tile alone: a blur at the edge pulls in the black
+            // outside it, and that dark rim showed as a seam at every tile boundary (on finished drywall too).
+            const wrap = document.createElement('canvas');
+            wrap.width = w * 3; wrap.height = h * 3;
+            const wctx = wrap.getContext('2d');
+            for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) wctx.drawImage(src, i * w, j * h);
+            ctx.filter = 'blur(1px) grayscale(1)';
+            ctx.drawImage(wrap, -w, -h);
+            ctx.filter = 'none';
+        }
+    }
+    return c;
+}
+
+// A tangent-space normal map from a height canvas: a wrapped Sobel, so it tiles like its color texture.
+function _normalFromHeight(hc) {
+    const w = hc.width, h = hc.height, src = hc.getContext('2d').getImageData(0, 0, w, h).data;
+    const H = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) H[i] = src[i * 4] / 255;
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const octx = out.getContext('2d'), img = octx.createImageData(w, h), d = img.data;
+    const at = (x, y) => H[((y + h) % h) * w + ((x + w) % w)];
+    const k = 2.0;
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            const dx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
+            const dy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
+            // Canvas y runs down and the texture's v up (flipY), so a rise down the canvas tilts the normal toward +v.
+            let nx = -dx * k, ny = dy * k, nz = 1;
+            const l = Math.hypot(nx, ny, nz);
+            nx /= l; ny /= l; nz /= l;
+            const o = (y * w + x) * 4;
+            d[o] = Math.round((nx * 0.5 + 0.5) * 255);
+            d[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+            d[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+            d[o + 3] = 255;
+        }
+    }
+    octx.putImageData(img, 0, 0);
+    return out;
+}
+
+const _normalCache = new Map();
+// A look's normal texture (one per look and tier size; meshes clone it), or null on the low tier or for a look with
+// no relief. src: the look's color canvas when the look is not a wall look (floors, shingles).
+function _normalTexture(look, src) {
+    if (_tier !== 'high' || !(look in NORMAL_SCALE)) return null;
+    const key = look + '|512';
+    if (_normalCache.has(key)) return _normalCache.get(key);
+    const base = src || _paintLook(look)?.canvas;
+    if (!base) { _normalCache.set(key, null); return null; }
+    let hc = _heightCanvas(look, base);
+    if (hc.width > 512) {
+        const c = document.createElement('canvas');
+        c.width = c.height = 512;
+        c.getContext('2d').drawImage(hc, 0, 0, 512, 512);
+        hc = c;
+    }
+    const tex = new THREE.CanvasTexture(_normalFromHeight(hc));
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.anisotropy = Math.min(8, _maxAniso);
+    _normalCache.set(key, tex);
+    return tex;
+}
+
+// Puts a look's relief on a material: a clone of the shared normal texture (the cutaway's rebuild disposes clones).
+function _applyRelief(m, look, src) {
+    const nt = _normalTexture(look, src);
+    if (!nt) return m;
+    m.normalMap = nt.clone();
+    const s = NORMAL_SCALE[look];
+    m.normalScale.set(s, s);
+    return m;
+}
+
 function _getTexCanvas(matKey) {
     if (_texCache.has(matKey)) return _texCache.get(matKey);
     const canvas = document.createElement('canvas');
@@ -195,19 +586,21 @@ function _getTexCanvas(matKey) {
             _drawWoodVertical(canvas, ctx);
             tileSizeM = 0.6;
             break;
-        case 'glass':
-        case 'glass_thin':
-            _drawGlassWall(canvas, ctx, matKey === 'glass_thin');
-            tileSizeM = 1.0;
+        case 'leaf_grain':
+            _drawLeafGrain(canvas, ctx);
+            tileSizeM = 0.6;
+            break;
+        case 'exterior_shed':
+            _drawShedSiding(canvas, ctx);
+            tileSizeM = 1.22;
             break;
         default:
             _texCache.set(matKey, null);
             return null;
     }
 
-    // Cache the raw canvas and tile size - NOT the Three.js texture.
-    // CanvasTexture.clone() doesn't reliably transfer image data to the GPU,
-    // so each wall segment creates a fresh texture from the cached canvas.
+    // The canvas and its tile size are cached here; _tiledWallTex caches one texture per look and size on its
+    // _texEntry, and every wall segment takes a clone of it (clones share the uploaded image).
     _texCache.set(matKey, { canvas, tileSizeM });
     return _texCache.get(matKey);
 }
@@ -216,7 +609,7 @@ function _getTexCanvas(matKey) {
 // 3/8" (10mm) mortar joints. 512px canvas = 1m tile.
 // At 0.512 px/mm: brick = 99px x 29px, mortar = 5px, course = 34px.
 // ~5 bricks wide, ~15 courses tall per 1m tile.
-function _drawBrick(canvas, ctx) {
+function _drawBrick(canvas, ctx, neutral = false) {
     canvas.width = 512;
     canvas.height = 512;
     const brickW = 99;
@@ -224,40 +617,41 @@ function _drawBrick(canvas, ctx) {
     const mortarGap = 5;
     const courseH = brickH + mortarGap;
     const halfBrick = Math.floor((brickW + mortarGap) / 2);
-    const brickColors = [
-        '#8B4225', '#7E3B20', '#96482A', '#6E3320',
-        '#A0502E', '#844028', '#924530', '#7A3822',
-    ];
+    // Neutral (a painted brick wall): near-white bricks, mortar a little darker, so it reads as painted brick.
+    const brickColors = neutral
+        ? ['#f4f4f4', '#efefef', '#f6f6f6', '#ebebeb', '#f2f2f2', '#eeeeee', '#f3f3f3', '#ececec']
+        : ['#8B4225', '#7E3B20', '#96482A', '#6E3320', '#A0502E', '#844028', '#924530', '#7A3822'];
 
     // Mortar fill
-    ctx.fillStyle = '#C0B8A8';
+    ctx.fillStyle = neutral ? '#d2d2d2' : '#C0B8A8';
     ctx.fillRect(0, 0, 512, 512);
 
     let row = 0;
     for (let y = 0; y < 512; y += courseH) {
         const offset = (row % 2) ? halfBrick : 0;
         for (let x = -offset; x < 512; x += brickW + mortarGap) {
-            const ci = (row * 7 + Math.floor((x + offset) / 50)) % brickColors.length;
+            // A color per brick from the blend, a shade either way, and the odd dark clinker.
+            const ci = Math.floor(_rand() * brickColors.length);
             ctx.fillStyle = brickColors[ci];
             const bx = Math.max(x, 0);
             const bw = Math.min(x + brickW, 512) - bx;
             if (bw <= 0) continue;
             ctx.fillRect(bx, y, bw, brickH);
-
-            // Subtle per-brick shade variation
-            ctx.fillStyle = `rgba(0,0,0,${0.02 + ((row * 3 + x) % 5) * 0.012})`;
+            const shade = (_rand() - 0.5) * 0.16 - (_rand() < 0.05 ? 0.18 : 0);
+            ctx.fillStyle = shade < 0 ? `rgba(0,0,0,${-shade})` : `rgba(255,255,255,${shade * 0.6})`;
             ctx.fillRect(bx, y, bw, brickH);
 
             // Fine surface texture
             for (let t = 0; t < 3; t++) {
-                const tx = bx + Math.random() * bw;
-                const ty = y + Math.random() * brickH;
-                ctx.fillStyle = `rgba(0,0,0,${0.03 + Math.random() * 0.04})`;
-                ctx.fillRect(tx, ty, 1 + Math.random() * 3, 1);
+                const tx = bx + _rand() * bw;
+                const ty = y + _rand() * brickH;
+                ctx.fillStyle = `rgba(0,0,0,${0.03 + _rand() * 0.04})`;
+                ctx.fillRect(tx, ty, 1 + _rand() * 3, 1);
             }
         }
         row++;
     }
+    _mottle(ctx, 512, 8, 60, 200, 0.05);
 }
 
 function _drawConcrete(canvas, ctx, matKey) {
@@ -268,10 +662,10 @@ function _drawConcrete(canvas, ctx, matKey) {
     ctx.fillRect(0, 0, 256, 256);
     // Subtle noise
     for (let i = 0; i < 800; i++) {
-        const x = Math.random() * 256;
-        const y = Math.random() * 256;
-        const s = 1 + Math.random() * 3;
-        ctx.fillStyle = `rgba(${Math.random() > 0.5 ? '255,255,255' : '0,0,0'},${0.03 + Math.random() * 0.04})`;
+        const x = _rand() * 256;
+        const y = _rand() * 256;
+        const s = 1 + _rand() * 3;
+        ctx.fillStyle = `rgba(${_rand() > 0.5 ? '255,255,255' : '0,0,0'},${0.03 + _rand() * 0.04})`;
         ctx.fillRect(x, y, s, s);
     }
     // Form lines (horizontal joints in poured/block concrete)
@@ -314,12 +708,12 @@ function _drawLogCabin(canvas, ctx) {
 
         // Horizontal grain lines
         for (let g = 0; g < 3; g++) {
-            const gy = y + 6 + Math.random() * (logH - 12);
-            ctx.strokeStyle = `rgba(0,0,0,${0.04 + Math.random() * 0.05})`;
+            const gy = y + 6 + _rand() * (logH - 12);
+            ctx.strokeStyle = `rgba(0,0,0,${0.04 + _rand() * 0.05})`;
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(0, gy);
-            ctx.lineTo(256, gy + (Math.random() - 0.5) * 2);
+            ctx.lineTo(256, gy + (_rand() - 0.5) * 2);
             ctx.stroke();
         }
 
@@ -358,25 +752,25 @@ function _drawSiding(canvas, ctx) {
         // Horizontal wood grain showing through - the defining texture of
         // engineered wood siding vs vinyl
         for (let gi = 0; gi < 14; gi++) {
-            const gy = y + 2 + (gi / 14) * (boardH - 6) + (Math.random() - 0.5) * 1.5;
-            const darkness = 0.03 + Math.random() * 0.06;
+            const gy = y + 2 + (gi / 14) * (boardH - 6) + (_rand() - 0.5) * 1.5;
+            const darkness = 0.03 + _rand() * 0.06;
             ctx.strokeStyle = `rgba(30,30,35,${darkness})`;
-            ctx.lineWidth = 0.5 + Math.random() * 0.8;
+            ctx.lineWidth = 0.5 + _rand() * 0.8;
             ctx.beginPath();
             let gx = 0;
             ctx.moveTo(gx, gy);
             for (let sx = 30; sx <= 512; sx += 30) {
                 gx = sx;
-                ctx.lineTo(gx, gy + (Math.random() - 0.5) * 0.8);
+                ctx.lineTo(gx, gy + (_rand() - 0.5) * 0.8);
             }
             ctx.stroke();
         }
 
         // Wider grain bands - slightly darker sweeps across the board
         for (let si = 0; si < 3; si++) {
-            const sy = y + 4 + Math.random() * (boardH - 10);
-            ctx.fillStyle = `rgba(25,25,30,${0.025 + Math.random() * 0.035})`;
-            ctx.fillRect(0, sy, 512, 1 + Math.random() * 2.5);
+            const sy = y + 4 + _rand() * (boardH - 10);
+            ctx.fillStyle = `rgba(25,25,30,${0.025 + _rand() * 0.035})`;
+            ctx.fillRect(0, sy, 512, 1 + _rand() * 2.5);
         }
 
         // Pronounced overlap shadow at bottom - crisp dark line
@@ -432,14 +826,14 @@ function _drawWoodVertical(canvas, ctx) {
 
         // Subtle grain showing through paint - very faint vertical lines
         for (let gi = 0; gi < 6; gi++) {
-            const gx = x + 4 + (gi / 6) * (boardW - 8) + (Math.random() - 0.5) * 3;
-            ctx.strokeStyle = `rgba(20,25,35,${0.02 + Math.random() * 0.03})`;
-            ctx.lineWidth = 0.5 + Math.random() * 0.5;
+            const gx = x + 4 + (gi / 6) * (boardW - 8) + (_rand() - 0.5) * 3;
+            ctx.strokeStyle = `rgba(20,25,35,${0.02 + _rand() * 0.03})`;
+            ctx.lineWidth = 0.5 + _rand() * 0.5;
             ctx.beginPath();
             let cx = gx;
             ctx.moveTo(cx, 0);
             for (let y = 40; y <= 512; y += 40) {
-                cx += (Math.random() - 0.5) * 1;
+                cx += (_rand() - 0.5) * 1;
                 ctx.lineTo(cx, y);
             }
             ctx.stroke();
@@ -457,281 +851,81 @@ function _drawWoodVertical(canvas, ctx) {
     }
 }
 
-// -- glass walls --------------------------------------------------------------
-// Full glass curtain wall or storefront glazing. Thin dark frame grid with
-// large glass panels.
-function _drawGlassWall(canvas, ctx, thin) {
+// Wood grain for door leaves, near white with no hue: the leaf's stain (or a picked color) is its material color,
+// multiplied onto this. Vertical grain; a rail turns it (Geo.box uvRot).
+function _drawLeafGrain(canvas, ctx) {
     canvas.width = 256;
     canvas.height = 256;
-    const frameColor = thin ? '#505058' : '#3A3A3E';
-    const frameW = thin ? 3 : 5;
-
-    // Glass base with sky reflection
-    const glassGrad = ctx.createLinearGradient(0, 0, 256, 256);
-    glassGrad.addColorStop(0, thin ? '#A0C0D8' : '#88AACC');
-    glassGrad.addColorStop(0.5, thin ? '#90B0C8' : '#7898B8');
-    glassGrad.addColorStop(1, thin ? '#80A8C0' : '#6888A8');
-    ctx.fillStyle = glassGrad;
+    ctx.fillStyle = '#f0f0f0';
     ctx.fillRect(0, 0, 256, 256);
-
-    // Reflection
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(120, 0);
-    ctx.lineTo(0, 160);
-    ctx.closePath();
-    ctx.fill();
-
-    // Grid frame
-    ctx.fillStyle = frameColor;
-    for (let x = 0; x < 256; x += 128) {
-        ctx.fillRect(x - frameW / 2, 0, frameW, 256);
-    }
-    for (let y = 0; y < 256; y += 128) {
-        ctx.fillRect(0, y - frameW / 2, 256, frameW);
-    }
-}
-
-// -- doors and windows (per-segment, not tiled) -------------------------------
-// These draw a single unit sized to the actual wall segment dimensions.
-// The adjacent wall's texture is tiled as the background so the material
-// pattern (siding, brick, etc.) flows continuously through the segment.
-
-// Tiles the adjacent wall texture across the canvas as background, or
-// falls back to a solid color if no texture is available.
-function _fillWallBackground(ctx, w, h, widthM, heightM, bgTex, fallback) {
-    if (bgTex && bgTex.canvas) {
-        const tileW = w * (bgTex.tileSizeM / widthM);
-        const tileH = h * (bgTex.tileSizeM / heightM);
-        // From the floor up, as a plain wall's repeating texture runs: tiled from the top, the pattern sat out of
-        // phase with the walls beside it (TJ: a seam above doors and windows).
-        for (let ty = h - tileH; ty > -tileH; ty -= tileH) {
-            for (let tx = 0; tx < w; tx += tileW) {
-                ctx.drawImage(bgTex.canvas, tx, ty, tileW, tileH);
-            }
+    for (let gi = 0; gi < 46; gi++) {
+        const gx = _rand() * 256;
+        ctx.strokeStyle = `rgba(60,60,60,${0.05 + _rand() * 0.09})`;
+        ctx.lineWidth = 0.6 + _rand() * 1.4;
+        ctx.beginPath();
+        let cx = gx;
+        ctx.moveTo(cx, 0);
+        for (let y = 16; y <= 256; y += 16) {
+            cx += (_rand() - 0.5) * 1.6;
+            ctx.lineTo(cx, y);
         }
-    } else {
-        ctx.fillStyle = fallback || '#6E6E72';
-        ctx.fillRect(0, 0, w, h);
+        ctx.stroke();
+    }
+    for (let i = 0; i < 4; i++) {
+        ctx.fillStyle = `rgba(80,80,80,${0.04 + _rand() * 0.05})`;
+        ctx.fillRect(_rand() * 256, 0, 3 + _rand() * 6, 256);
     }
 }
 
-// Residential window proportioned to segment width. Wider segments get taller
-// windows, narrow segments get squarer windows.
-function _drawWindow(canvas, ctx, panes, widthM, heightM, bgTex, fallback) {
-    const w = 256, h = Math.min(2048, Math.round(256 * (heightM / widthM)));
-    canvas.width = w;
-    canvas.height = h;
-
-    // Tile adjacent wall texture as continuous background
-    _fillWallBackground(ctx, w, h, widthM, heightM, bgTex, fallback);
-
-    // Window proportions: width fills ~80% of segment. Height scales with
-    // width but stays proportionate - not floor to ceiling.
-    const winW = w * 0.8;
-    const winH = h * 0.38 + Math.min(winW * 0.4, h * 0.2);
-    const winL = (w - winW) / 2;
-    // Vertically center the window in the upper portion of the wall
-    const winT = (h - winH) * 0.35;
-
-    const trimW = Math.max(3, w * 0.025);
-    const frameW = Math.max(4, w * 0.04);
-
-    // White trim casing
-    ctx.fillStyle = '#D8D8D8';
-    ctx.fillRect(winL - trimW, winT - trimW, winW + trimW * 2, winH + trimW * 2);
-
-    // Dark frame
-    ctx.fillStyle = '#3A3A3E';
-    ctx.fillRect(winL, winT, winW, winH);
-
-    // Glass area
-    const gL = winL + frameW, gT = winT + frameW;
-    const gW = winW - frameW * 2, gH = winH - frameW * 2;
-
-    const glassGrad = ctx.createLinearGradient(gL, gT, gL + gW, gT + gH);
-    glassGrad.addColorStop(0, '#8AAEC8');
-    glassGrad.addColorStop(0.3, '#7BA0BC');
-    glassGrad.addColorStop(0.7, '#6890AE');
-    glassGrad.addColorStop(1, '#5A82A0');
-    ctx.fillStyle = glassGrad;
-    ctx.fillRect(gL, gT, gW, gH);
-
-    // Reflection highlight
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.beginPath();
-    ctx.moveTo(gL, gT);
-    ctx.lineTo(gL + gW * 0.35, gT);
-    ctx.lineTo(gL, gT + gH * 0.45);
-    ctx.closePath();
-    ctx.fill();
-
-    // Mullions
-    ctx.fillStyle = '#3A3A3E';
-    const mullW = Math.max(2, frameW * 0.6);
-    if (panes >= 2) {
-        ctx.fillRect(gL, gT + gH / 2 - mullW / 2, gW, mullW);
-    }
-    if (panes >= 3) {
-        ctx.fillRect(gL + gW / 2 - mullW / 2, gT, mullW, gH);
-    }
-
-    // Sill
-    ctx.fillStyle = '#C0C0C0';
-    ctx.fillRect(winL - 3, winT + winH + trimW, winW + 6, Math.max(3, h * 0.012));
-}
-
-// Raised-panel residential wood door - sits in the lower portion of the wall.
-function _drawDoorWood(canvas, ctx, widthM, heightM, bgTex, fallback) {
-    const w = 256, h = Math.min(2048, Math.round(256 * (heightM / widthM)));
-    canvas.width = w;
-    canvas.height = h;
-
-    _fillWallBackground(ctx, w, h, widthM, heightM, bgTex, fallback);
-
-    // Standard US door: 6'8" (2.032 m) height, fixed regardless of width.
-    const doorW = w * 0.85;
-    const doorH = h * (2.032 / heightM);
-    const doorL = (w - doorW) / 2;
-    const doorB = h * 0.97;
-    const doorT = doorB - doorH;
-
-    const trim = Math.max(3, w * 0.03);
-
-    // Trim casing
-    ctx.fillStyle = '#D8D8D8';
-    ctx.fillRect(doorL - trim, doorT - trim, doorW + trim * 2, doorH + trim);
-
-    // Door face
-    ctx.fillStyle = '#5C4030';
-    ctx.fillRect(doorL, doorT, doorW, doorH);
-
-    // 6-panel layout (2 cols x 3 rows)
-    const pad = doorW * 0.07;
-    const gapX = doorW * 0.04, gapY = doorH * 0.02;
-    const pw = (doorW - pad * 2 - gapX) / 2;
-    const ph = (doorH - pad * 2 - gapY * 2) / 3;
-
-    for (let row = 0; row < 3; row++) {
-        for (let col = 0; col < 2; col++) {
-            const px = doorL + pad + col * (pw + gapX);
-            const py = doorT + pad + row * (ph + gapY);
-            ctx.fillStyle = 'rgba(0,0,0,0.15)';
-            ctx.fillRect(px, py, pw, ph);
-            ctx.fillStyle = '#6B4E3A';
-            ctx.fillRect(px + 3, py + 3, pw - 6, ph - 6);
-            ctx.fillStyle = 'rgba(255,255,255,0.06)';
-            ctx.fillRect(px + 3, py + 3, pw - 6, 2);
+// Engineered-wood panel siding (LP SmartSide style), one 4 ft panel per tile (1.22 m): vertical grooves every 8 in
+// (0.203 m), a wider groove at the panel seam, embossed cedar grain between.
+function _drawShedSiding(canvas, ctx) {
+    canvas.width = 512;
+    canvas.height = 512;
+    const pxPerM = 512 / 1.22, step = 0.203 * pxPerM, groove = Math.max(3, Math.round(0.012 * pxPerM));
+    ctx.fillStyle = '#a89f8c';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let x0 = 0, k = 0; x0 < 512; x0 += step, k++) {
+        const shift = ((k * 7) % 5) - 2;
+        ctx.fillStyle = `rgb(${168 + shift},${159 + shift},${140 + shift})`;
+        ctx.fillRect(x0, 0, step, 512);
+        // Embossed cedar grain: fine, slightly wavy vertical streaks.
+        for (let g = 0; g < 9; g++) {
+            const gx = x0 + groove + _rand() * (step - groove * 2);
+            ctx.strokeStyle = `rgba(70,60,45,${0.05 + _rand() * 0.07})`;
+            ctx.lineWidth = 0.5 + _rand() * 1.0;
+            ctx.beginPath();
+            let cx = gx;
+            ctx.moveTo(cx, 0);
+            for (let y = 24; y <= 512; y += 24) { cx += (_rand() - 0.5) * 2; ctx.lineTo(cx, y); }
+            ctx.stroke();
         }
+        // The groove: a dark channel with a lit edge.
+        const w = k === 0 ? groove + 3 : groove;
+        ctx.fillStyle = 'rgba(40,34,26,0.55)';
+        ctx.fillRect(x0, 0, w, 512);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(x0 + w, 0, 1, 512);
     }
-
-    // Handle
-    ctx.fillStyle = '#B0A898';
-    const handleY = doorT + doorH * 0.52;
-    ctx.fillRect(doorL + doorW - doorW * 0.14, handleY, doorW * 0.04, doorH * 0.04);
 }
 
-// Steel entry door with half-lite window.
-function _drawDoorMetal(canvas, ctx, widthM, heightM, bgTex, fallback) {
-    const w = 256, h = Math.min(2048, Math.round(256 * (heightM / widthM)));
-    canvas.width = w;
-    canvas.height = h;
-
-    _fillWallBackground(ctx, w, h, widthM, heightM, bgTex, fallback);
-
-    const doorW = w * 0.85;
-    const doorH = h * (2.032 / heightM);
-    const doorL = (w - doorW) / 2;
-    const doorB = h * 0.97;
-    const doorT = doorB - doorH;
-    const trim = Math.max(3, w * 0.03);
-
-    ctx.fillStyle = '#D8D8D8';
-    ctx.fillRect(doorL - trim, doorT - trim, doorW + trim * 2, doorH + trim);
-
-    ctx.fillStyle = '#6A6A6E';
-    ctx.fillRect(doorL, doorT, doorW, doorH);
-
-    // Embossed panel lines
-    ctx.strokeStyle = 'rgba(0,0,0,0.1)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(doorL + doorW * 0.08, doorT + doorH * 0.05, doorW * 0.84, doorH * 0.25);
-    ctx.strokeRect(doorL + doorW * 0.08, doorT + doorH * 0.35, doorW * 0.84, doorH * 0.58);
-
-    // Half-lite window
-    const liteL = doorL + doorW * 0.2, liteT = doorT + doorH * 0.07;
-    const liteW = doorW * 0.6, liteH = doorH * 0.18;
-    ctx.fillStyle = '#3A3A3E';
-    ctx.fillRect(liteL, liteT, liteW, liteH);
-    const lGrad = ctx.createLinearGradient(liteL, liteT, liteL + liteW, liteT + liteH);
-    lGrad.addColorStop(0, '#7898B0');
-    lGrad.addColorStop(1, '#5A7A92');
-    ctx.fillStyle = lGrad;
-    ctx.fillRect(liteL + 3, liteT + 3, liteW - 6, liteH - 6);
-
-    // Handle
-    ctx.fillStyle = '#B0A898';
-    ctx.fillRect(doorL + doorW * 0.82, doorT + doorH * 0.52, doorW * 0.04, doorH * 0.04);
-}
-
-// Glass/French door - mostly glass with grid.
-function _drawDoorGlass(canvas, ctx, widthM, heightM, bgTex, fallback) {
-    const w = 256, h = Math.min(2048, Math.round(256 * (heightM / widthM)));
-    canvas.width = w;
-    canvas.height = h;
-
-    _fillWallBackground(ctx, w, h, widthM, heightM, bgTex, fallback);
-
-    const doorW = w * 0.85;
-    const doorH = h * (2.032 / heightM);
-    const doorL = (w - doorW) / 2;
-    const doorB = h * 0.97;
-    const doorT = doorB - doorH;
-    const trim = Math.max(3, w * 0.03);
-
-    ctx.fillStyle = '#D8D8D8';
-    ctx.fillRect(doorL - trim, doorT - trim, doorW + trim * 2, doorH + trim);
-
-    ctx.fillStyle = '#3A3A3E';
-    ctx.fillRect(doorL, doorT, doorW, doorH);
-
-    // Glass area (leave bottom rail ~15%)
-    const railH = doorH * 0.12;
-    const gL = doorL + doorW * 0.04, gT = doorT + doorW * 0.04;
-    const gW = doorW * 0.92, gH = doorH - railH - doorW * 0.08;
-
-    const gGrad = ctx.createLinearGradient(gL, gT, gL + gW, gT + gH);
-    gGrad.addColorStop(0, '#8AAEC8');
-    gGrad.addColorStop(0.4, '#7898B0');
-    gGrad.addColorStop(1, '#6088A0');
-    ctx.fillStyle = gGrad;
-    ctx.fillRect(gL, gT, gW, gH);
-
-    // Reflection
-    ctx.fillStyle = 'rgba(255,255,255,0.1)';
-    ctx.beginPath();
-    ctx.moveTo(gL, gT);
-    ctx.lineTo(gL + gW * 0.3, gT);
-    ctx.lineTo(gL, gT + gH * 0.4);
-    ctx.closePath();
-    ctx.fill();
-
-    // French door grid
-    const mullW = Math.max(2, doorW * 0.02);
-    ctx.fillStyle = '#3A3A3E';
-    ctx.fillRect(gL + gW / 2 - mullW / 2, gT, mullW, gH);
-    for (let r = 1; r < 3; r++) {
-        ctx.fillRect(gL, gT + (gH / 3) * r - mullW / 2, gW, mullW);
+// Oriented strand board for a shed's inside walls: lighter than the shed floor, one 4 ft sheet per tile with a seam.
+function _drawOsbWall(canvas, ctx) {
+    canvas.width = 512;
+    canvas.height = 512;
+    ctx.fillStyle = '#d6bd94';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 2600; i++) {
+        const x = _rand() * 512, y = _rand() * 512, len = 10 + _rand() * 30, a = _rand() * Math.PI, tone = 165 + _rand() * 70;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(a);
+        ctx.fillStyle = `rgba(${tone},${tone * 0.82},${tone * 0.58},0.5)`;
+        ctx.fillRect(-len / 2, -2, len, 4);
+        ctx.restore();
     }
-
-    // Bottom rail
-    ctx.fillStyle = '#4A4A4E';
-    ctx.fillRect(doorL, doorT + doorH - railH, doorW, railH);
-
-    // Handle
-    ctx.fillStyle = '#B0A898';
-    ctx.fillRect(doorL + doorW * 0.82, doorT + doorH * 0.48, doorW * 0.03, doorH * 0.05);
+    ctx.fillStyle = 'rgba(70,50,30,0.35)';
+    ctx.fillRect(0, 0, 2, 512);
 }
 
 // -- interior textures --------------------------------------------------------
@@ -752,6 +946,10 @@ function _getInteriorTexCanvas(interiorKey) {
         case 'interior_drywall':
             _drawDrywallInterior(canvas, ctx);
             tileSizeM = 1.0;
+            break;
+        case 'interior_osb':
+            _drawOsbWall(canvas, ctx);
+            tileSizeM = 1.22;
             break;
         default:
             _interiorTexCache.set(interiorKey, null);
@@ -786,14 +984,14 @@ function _drawWoodPanelingInterior(canvas, ctx) {
 
         // Vertical grain lines
         for (let gi = 0; gi < 6; gi++) {
-            const gx = x + 3 + (gi / 6) * (boardW - 6) + (Math.random() - 0.5) * 4;
-            ctx.strokeStyle = `rgba(40,25,10,${0.04 + Math.random() * 0.06})`;
-            ctx.lineWidth = 0.5 + Math.random() * 0.8;
+            const gx = x + 3 + (gi / 6) * (boardW - 6) + (_rand() - 0.5) * 4;
+            ctx.strokeStyle = `rgba(40,25,10,${0.04 + _rand() * 0.06})`;
+            ctx.lineWidth = 0.5 + _rand() * 0.8;
             ctx.beginPath();
             let cx = gx;
             ctx.moveTo(cx, 0);
             for (let y = 32; y <= 512; y += 32) {
-                cx += (Math.random() - 0.5) * 1.5;
+                cx += (_rand() - 0.5) * 1.5;
                 ctx.lineTo(cx, y);
             }
             ctx.stroke();
@@ -801,16 +999,16 @@ function _drawWoodPanelingInterior(canvas, ctx) {
 
         // Wider grain bands
         for (let si = 0; si < 2; si++) {
-            const sx = x + 8 + Math.random() * (boardW - 16);
-            ctx.fillStyle = `rgba(30,18,8,${0.04 + Math.random() * 0.05})`;
-            ctx.fillRect(sx, 0, 2 + Math.random() * 3, 512);
+            const sx = x + 8 + _rand() * (boardW - 16);
+            ctx.fillStyle = `rgba(30,18,8,${0.04 + _rand() * 0.05})`;
+            ctx.fillRect(sx, 0, 2 + _rand() * 3, 512);
         }
 
         // Knot on every third board
         if (boardIdx % 3 === 0) {
             const ky = 80 + ((boardIdx * 137) % 300);
-            const kx = x + boardW / 2 + (Math.random() - 0.5) * 10;
-            const kr = 4 + Math.random() * 3;
+            const kx = x + boardW / 2 + (_rand() - 0.5) * 10;
+            const kr = 4 + _rand() * 3;
             ctx.strokeStyle = 'rgba(60,35,15,0.35)';
             ctx.lineWidth = 2;
             ctx.beginPath();
@@ -839,10 +1037,10 @@ function _drawDrywallInterior(canvas, ctx) {
 
     // Subtle roller texture - tiny stipple noise
     for (let i = 0; i < 600; i++) {
-        const x = Math.random() * 256;
-        const y = Math.random() * 256;
-        const s = 0.5 + Math.random() * 1.5;
-        ctx.fillStyle = `rgba(${Math.random() > 0.5 ? '255,255,255' : '0,0,0'},${0.01 + Math.random() * 0.02})`;
+        const x = _rand() * 256;
+        const y = _rand() * 256;
+        const s = 0.5 + _rand() * 1.5;
+        ctx.fillStyle = `rgba(${_rand() > 0.5 ? '255,255,255' : '0,0,0'},${0.01 + _rand() * 0.02})`;
         ctx.fillRect(x, y, s, s);
     }
 }
@@ -852,149 +1050,66 @@ function _drawDrywallInterior(canvas, ctx) {
 // to the wall's real-world dimensions. Solid materials use realistic muted colors.
 // Materials in INTERIOR_LOOK return [exteriorMat, interiorMat] for two-sided rendering.
 
-// A wall's tiled texture, repeated to its length. Every wall of one look clones one texture, so they share one
-// uploaded image (three.js uploads per Source): a new CanvasTexture per wall uploaded its own copy of the canvas.
-function _tiledWallTex(cached, segLenM) {
+// A wall's tiled texture. Every wall of one look clones one texture, so they share one uploaded image (three.js
+// uploads per Source): a new CanvasTexture per wall uploaded its own copy of the canvas. The wall's UVs are in tile
+// units (_wallPrism), so the clone's repeat stays 1. A rebuild disposes each clone; the upload goes with the last.
+function _tiledWallTex(cached) {
     if (!cached.tex) {
         cached.tex = new THREE.CanvasTexture(cached.canvas);
         cached.tex.wrapS = THREE.RepeatWrapping;
         cached.tex.wrapT = THREE.RepeatWrapping;
         cached.tex.colorSpace = THREE.SRGBColorSpace;
+        cached.tex.anisotropy = Math.min(_tier === 'high' ? 8 : 2, _maxAniso);
     }
-    const tex = cached.tex.clone();
-    tex.repeat.set(segLenM / cached.tileSizeM, WALL_HEIGHT_M / cached.tileSizeM);
-    return tex;
+    return cached.tex.clone();
 }
 
-function _createWallMaterial(matKey, segLenM, winding, adjacentMat) {
-    const hex = REALISTIC_COLORS[matKey] || '#94a3b8';
+// The texture look of one face: a wall material key, or the interior look its INTERIOR_LOOK names.
+function _isTexturedLook(look) {
+    return TEXTURED.has(look) || look === 'interior_wood' || look === 'interior_drywall' || look === 'interior_osb';
+}
 
-    // Per-segment materials (doors, windows) - drawn fresh with real dimensions,
-    // no tiling. The adjacent wall texture is tiled as the background so the
-    // siding/brick pattern flows continuously through the opening.
-    if (PER_SEGMENT.has(matKey)) {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        // Get the adjacent wall's texture canvas to tile as background
-        const bgTex = TEXTURED.has(adjacentMat) ? _getTexCanvas(adjacentMat) : null;
-        // The surround is the neighboring wall itself, in its own color and lit the same way, so the wall runs on
-        // unbroken round the opening (TJ: a step in shade beside and above a door).
-        const adjHex = REALISTIC_COLORS[adjacentMat] || '#94a3b8';
-        const fallback = adjHex;
-        const plainLook = bgTex ? { roughness: 0.85 } : { roughness: 0.7, emissive: new THREE.Color(adjHex), emissiveIntensity: 0.05 };
-        const drawFn = {
-            window_1_pane: (c, x) => _drawWindow(c, x, 1, segLenM, WALL_HEIGHT_M, bgTex, fallback),
-            window_2_pane: (c, x) => _drawWindow(c, x, 2, segLenM, WALL_HEIGHT_M, bgTex, fallback),
-            window_3_pane: (c, x) => _drawWindow(c, x, 3, segLenM, WALL_HEIGHT_M, bgTex, fallback),
-            door_wood: (c, x) => _drawDoorWood(c, x, segLenM, WALL_HEIGHT_M, bgTex, fallback),
-            door_metal: (c, x) => _drawDoorMetal(c, x, segLenM, WALL_HEIGHT_M, bgTex, fallback),
-            door_glass: (c, x) => _drawDoorGlass(c, x, segLenM, WALL_HEIGHT_M, bgTex, fallback),
-        }[matKey];
-        if (drawFn) drawFn(canvas, ctx);
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        const exteriorMat = new THREE.MeshStandardMaterial({
-            map: tex,
-            transparent: WALL_OPACITY < 1.0,
-            opacity: WALL_OPACITY,
-            depthWrite: WALL_OPACITY >= 1.0,
-            ...plainLook,
-        });
+function _lookTile(look) {
+    return _isTexturedLook(look) ? (_texEntry(look)?.tileSizeM || 1) : 1;
+}
 
-        // If the adjacent wall has an interior look, build a second canvas
-        // with the interior background for the back face.
-        const intKey = INTERIOR_LOOK[adjacentMat];
-        if (intKey) {
-            const intCanvas = document.createElement('canvas');
-            const intCtx = intCanvas.getContext('2d');
-            const intBg = _getInteriorTexCanvas(intKey);
-            const intFallback = REALISTIC_COLORS.drywall;
-            if (drawFn === null) return exteriorMat;
-            // Re-draw the same door/window but with interior background
-            const intDrawFn = {
-                window_1_pane: (c, x) => _drawWindow(c, x, 1, segLenM, WALL_HEIGHT_M, intBg, intFallback),
-                window_2_pane: (c, x) => _drawWindow(c, x, 2, segLenM, WALL_HEIGHT_M, intBg, intFallback),
-                window_3_pane: (c, x) => _drawWindow(c, x, 3, segLenM, WALL_HEIGHT_M, intBg, intFallback),
-                door_wood: (c, x) => _drawDoorWood(c, x, segLenM, WALL_HEIGHT_M, intBg, intFallback),
-                door_metal: (c, x) => _drawDoorMetal(c, x, segLenM, WALL_HEIGHT_M, intBg, intFallback),
-                door_glass: (c, x) => _drawDoorGlass(c, x, segLenM, WALL_HEIGHT_M, intBg, intFallback),
-            }[matKey];
-            if (intDrawFn) intDrawFn(intCanvas, intCtx);
-            const intTex = new THREE.CanvasTexture(intCanvas);
-            intTex.colorSpace = THREE.SRGBColorSpace;
-            const interiorMat = new THREE.MeshStandardMaterial({
-                map: intTex,
-                transparent: WALL_OPACITY < 1.0,
-                opacity: WALL_OPACITY,
-                depthWrite: WALL_OPACITY >= 1.0,
-                roughness: 0.85,
-            });
-            const face4 = winding > 0 ? exteriorMat : interiorMat;
-            const face5 = winding > 0 ? interiorMat : exteriorMat;
-            return [exteriorMat, exteriorMat, exteriorMat, exteriorMat, face4, face5];
-        }
+// A picked color for a face, scaled (hue kept) so color x texture stays at or under #cf on every channel: a sunlit
+// pale wall would pass the bloom threshold and glow. Never darker than the look's own default, which already passes.
+function _paintColor(hex, mean, look) {
+    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+    const def = _isTexturedLook(look) ? (_texEntry(look)?.mean ?? 1) * 255 : Math.max(...(REALISTIC_COLORS[look] || '#cfcfcf').match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16)));
+    const limit = Math.max(207, def), top = Math.max(r, g, b) * mean;
+    const f = top > limit ? limit / top : 1;
+    return new THREE.Color().setRGB(r * f / 255, g * f / 255, b * f / 255, THREE.SRGBColorSpace);
+}
 
-        // FrontSide like every wall: a box has its own back face, and DoubleSide drew its inside too, darker.
-        return exteriorMat;
+// One face's material: the look's texture (or its flat color), tinted by a picked color through the neutral texture.
+function _wallFaceMaterial(look, color) {
+    const common = { transparent: WALL_OPACITY < 1.0, opacity: WALL_OPACITY, depthWrite: WALL_OPACITY >= 1.0, side: THREE.FrontSide };
+    if (_isTexturedLook(look)) {
+        const entry = _texEntry(look, !!color);
+        const m = new THREE.MeshStandardMaterial({ ...common, map: _tiledWallTex(entry), roughness: 0.85 });
+        if (color) m.color.copy(_paintColor(color, entry.mean, look));
+        return _applyRelief(m, look);
     }
+    // A metal wall is real metal: no emissive lift.
+    if (look === 'metal') return new THREE.MeshStandardMaterial({ ...common, color: 0x9a9a9a, roughness: 0.4, metalness: 0.85, envMapIntensity: 0.8 });
+    const c = color ? _paintColor(color, 1, look) : new THREE.Color(REALISTIC_COLORS[look] || '#94a3b8');
+    const m = new THREE.MeshStandardMaterial({ ...common, color: c, emissive: c.clone(), emissiveIntensity: 0.05, roughness: 0.7 });
+    // Painted drywall has a fine texture of its own.
+    return look === 'drywall' || look === 'drywall_heavy' ? _applyRelief(m, 'interior_drywall') : m;
+}
 
-    const cached = TEXTURED.has(matKey) ? _getTexCanvas(matKey) : null;
-
-    // Build the exterior (primary) material
-    let exteriorMat;
-    if (cached) {
-        exteriorMat = new THREE.MeshStandardMaterial({
-            map: _tiledWallTex(cached, segLenM),
-            transparent: WALL_OPACITY < 1.0,
-            opacity: WALL_OPACITY,
-            depthWrite: WALL_OPACITY >= 1.0,
-            side: THREE.FrontSide,
-            roughness: 0.85,
-        });
-    } else {
-        exteriorMat = new THREE.MeshStandardMaterial({
-            color: new THREE.Color(hex),
-            transparent: WALL_OPACITY < 1.0,
-            opacity: WALL_OPACITY,
-            depthWrite: WALL_OPACITY >= 1.0,
-            side: THREE.FrontSide,
-            emissive: new THREE.Color(hex),
-            emissiveIntensity: 0.05,
-            roughness: 0.7,
-        });
-    }
-
-    // If this material has a different interior look, return a 6-material array
-    // for BoxGeometry face groups: [+X, -X, +Y, -Y, +Z front, -Z back].
-    // Front face (+Z, group 4) gets the exterior, back face (-Z, group 5) gets interior.
-    const interiorKey = INTERIOR_LOOK[matKey];
-    if (interiorKey) {
-        const intCached = _getInteriorTexCanvas(interiorKey);
-        let interiorMat;
-        if (intCached) {
-            interiorMat = new THREE.MeshStandardMaterial({
-                map: _tiledWallTex(intCached, segLenM),
-                transparent: WALL_OPACITY < 1.0,
-                opacity: WALL_OPACITY,
-                depthWrite: WALL_OPACITY >= 1.0,
-                roughness: 0.85,
-            });
-        } else {
-            interiorMat = exteriorMat;
-        }
-        // BoxGeometry groups: [+X, -X, +Y, -Y, +Z(front), -Z(back)]
-        // Winding determines which face is exterior: 1 = +Z is exterior, -1 = -Z is exterior
-        const face4 = winding > 0 ? exteriorMat : interiorMat;
-        const face5 = winding > 0 ? interiorMat : exteriorMat;
-        return [exteriorMat, exteriorMat, exteriorMat, exteriorMat, face4, face5];
-    }
-
-    return exteriorMat;
+function _trimMaterial() {
+    return new THREE.MeshStandardMaterial({
+        color: TRIM_COLOR, roughness: 0.55, metalness: 0,
+        transparent: WALL_OPACITY < 1.0, opacity: WALL_OPACITY, depthWrite: WALL_OPACITY >= 1.0,
+    });
 }
 
 // -- floor plane (convex hull of wall points, not axis-aligned bbox) ----------
 
-function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0) {
+function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain = 0, holes = []) {
     const pts = [];
     for (const wall of floor.walls) {
         for (const pt of wall.points) {
@@ -1009,8 +1124,14 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     if (outlines) {
         tris = [];
         for (const outline of outlines) {
+            // A stair's opening belongs to the loop that holds all four of its corners; one inside no loop (an
+            // exterior stair) cuts nothing. Holes never touch (layoutStairs shrinks them), which earcut needs.
+            const own = holes.filter((h) => h.every((p) => _inPoly(p.x, p.z, outline)));
             const contour = outline.map(p => new THREE.Vector2(p.x, p.z));
-            for (const t of THREE.ShapeUtils.triangulateShape(contour, [])) tris.push(t.map(i => outline[i]));
+            const holeVecs = own.map((h) => h.map((p) => new THREE.Vector2(p.x, p.z)));
+            // Triangle indices run over the contour, then each hole in order.
+            const all = [...outline, ...own.flat()];
+            for (const t of THREE.ShapeUtils.triangulateShape(contour, holeVecs)) tris.push(t.map(i => all[i]));
         }
     } else {
         const hull = _convexHull(pts);
@@ -1036,7 +1157,7 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
 
     // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan meters.
     const basement = kind === 'concrete';
-    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : { tex: _floorTexture(), tileM: FLOOR_TILE_M };
+    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : _floorTexture();
     // Laid along the building's grain (_buildingGrain), not the map's axes (TJ: planks ran diagonally in a rotated plan).
     const ca = Math.cos(-grain), sa = Math.sin(-grain);
     const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
@@ -1066,6 +1187,8 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
         emissiveMap: glow,
         emissiveIntensity: glow ? 0.45 : 0,
     });
+    surface.tex.anisotropy = Math.min(_tier === 'high' ? 8 : 2, _maxAniso);
+    _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : 'planks', surface.heightSrc || surface.tex.image);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     parent.add(mesh);
@@ -1091,28 +1214,62 @@ function _wallShadowDepth(opacity) {
 
 let _floorTex = null;
 // Light planks, one tile a meter square: a few boards with soft seams and a little grain.
+const PLANK_TILE_M = 2.4;
+// Strip flooring on a 2.4 m tile: 5-inch boards 0.5 to 1.8 m long with staggered end joints, a tone per board (the
+// odd darker one), running grain and the occasional knot, and broad wear. { tex, tileM, heightSrc } per tier size.
 function _floorTexture() {
-    if (_floorTex) return _floorTex;
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const ctx = c.getContext('2d');
-    const boards = 5, h = 256 / boards;
-    for (let i = 0; i < boards; i++) {
-        const shade = 200 + Math.round((Math.sin(i * 12.9898) * 43758.5453 % 1 + 1) % 1 * 30);
-        ctx.fillStyle = `rgb(${shade},${shade - 8},${shade - 18})`;
-        ctx.fillRect(0, i * h, 256, h);
-        for (let g = 0; g < 40; g++) {
-            ctx.fillStyle = `rgba(90,70,50,${0.03 + (g % 5) * 0.01})`;
-            ctx.fillRect(0, i * h + ((g * 37) % h), 256, 1);
-        }
-        ctx.fillStyle = 'rgba(60,45,35,0.35)';
-        ctx.fillRect(0, i * h, 256, 1);
-        ctx.fillRect(((i * 97) % 256), i * h, 1, h);
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_floorTex && _floorTex.size === size) return _floorTex;
+    const W = 1024, px = W / PLANK_TILE_M;
+    const c = document.createElement('canvas'), hc = document.createElement('canvas');
+    c.width = c.height = hc.width = hc.height = W;
+    const ctx = c.getContext('2d'), hx = hc.getContext('2d');
+    const prev = _rand;
+    _rand = _mulberry32(_hash('planks'));
+    const rows = Math.round(PLANK_TILE_M / 0.127), bh = W / rows;
+    ctx.fillStyle = 'rgb(118,100,84)';
+    ctx.fillRect(0, 0, W, W);
+    hx.fillStyle = '#000';
+    hx.fillRect(0, 0, W, W);
+    for (let row = 0; row < rows; row++) {
+        const y = row * bh;
+        _blockRow(W, 0.5 * px, 1.8 * px, (x, w) => {
+            const s = 212 + (_rand() - 0.5) * 16 - (_rand() < 0.07 ? 11 : 0), warm = (_rand() - 0.5) * 5;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(x + 1, y + 1, w - 1.5, bh - 1.5);
+            ctx.clip();
+            ctx.fillStyle = `rgb(${Math.round(s + warm)},${Math.round(s - 9)},${Math.round(s - 20 - warm)})`;
+            ctx.fillRect(x, y, w, bh);
+            // Grain: long, gently wavering lines along the board.
+            const lines = 6 + Math.floor(_rand() * 6), phase = _rand() * 6.28;
+            for (let l = 0; l < lines; l++) {
+                const gy = y + 2 + _rand() * (bh - 4), amp = 0.6 + _rand() * 1.6, freq = 0.004 + _rand() * 0.01;
+                ctx.strokeStyle = `rgba(95,68,46,${0.05 + _rand() * 0.09})`;
+                ctx.lineWidth = 0.8 + _rand() * 1.4;
+                ctx.beginPath();
+                for (let k = 0; k <= w; k += 16) ctx[k ? 'lineTo' : 'moveTo'](x + k, gy + Math.sin(phase + k * freq + l) * amp);
+                ctx.stroke();
+            }
+            if (_rand() < 0.08) {
+                ctx.fillStyle = 'rgba(85,58,38,0.28)';
+                ctx.beginPath();
+                ctx.ellipse(x + _rand() * w, y + bh * (0.3 + _rand() * 0.4), 4 + _rand() * 5, 2 + _rand() * 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+            hx.fillStyle = '#fff';
+            hx.fillRect(x + 1, y + 1, w - 1.5, bh - 1.5);
+        });
     }
-    _floorTex = new THREE.CanvasTexture(c);
-    _floorTex.wrapS = _floorTex.wrapT = THREE.RepeatWrapping;
-    _floorTex.colorSpace = THREE.SRGBColorSpace;
-    _floorTex.anisotropy = 4;
+    _mottle(ctx, W, 14, 0.3 * px, 1.0 * px, 0.06);
+    _grainNoise(ctx, W, 4, 0);
+    _rand = prev;
+    const tex = new THREE.CanvasTexture(_downsized(c, size));
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    _floorTex = { tex, tileM: PLANK_TILE_M, heightSrc: hc, size };
     return _floorTex;
 }
 
@@ -1120,11 +1277,31 @@ function _floorTexture() {
 // whose outer walls are not residential, commercial or generic exterior; planks otherwise. Basements are concrete.
 const CONCRETE_BUILDING = /garage|carport|work\s*shop|\bshop\b|barn|warehouse|hangar/i;
 const FINISHED_EXTERIOR = new Set(['exterior', 'exterior_residential', 'exterior_commercial']);
+// The walls whose outside is the building's outside, for which face of a wall faces out. A shed's panel siding
+// is one; it is not a finished exterior for the floor surface (a shed keeps its OSB floor).
+// KEEP IN SYNC: floorPlanEditor.js _segExtSide (every material starting with "exterior").
+const EXTERIOR_SHELL = new Set([...FINISHED_EXTERIOR, 'exterior_shed']);
 function _buildingFloorKind(building) {
     if (CONCRETE_BUILDING.test(building.name || '')) return 'concrete';
     let outer = null;
     for (const f of building.floors || []) for (const w of f.walls || []) if (!outer || (w.points?.length ?? 0) > outer.points.length) outer = w;
-    return outer && outer.material && !FINISHED_EXTERIOR.has(outer.material) ? 'osb' : 'planks';
+    const mat = outer && _mainWallMat(outer);
+    if (mat === 'open_posts') return 'concrete';
+    return mat && !FINISHED_EXTERIOR.has(mat) ? 'osb' : 'planks';
+}
+
+// The plain-wall or Open (Posts) material covering most of a wall's length (doors, windows, and guardrails left out). A wall's own
+// material can be stale: the editor keeps it while per-segment materials differ.
+function _mainWallMat(wall) {
+    const pts = wall.points || [], len = new Map();
+    for (let i = 0; i < pts.length - 1; i++) {
+        const m = _segMat(wall, i), k = _kindOf(m);
+        if (k !== 'wall' && k !== 'open') continue;
+        len.set(m, (len.get(m) || 0) + Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y));
+    }
+    let best = null, bestL = -1;
+    for (const [m, l] of len) if (l > bestL) { bestL = l; best = m; }
+    return best || wall.material;
 }
 
 let _osbTex = null;
@@ -1180,7 +1357,7 @@ let _concreteTex = null;
 // Plain concrete for a basement floor, from the walls' own concrete canvas.
 function _concreteFloorTexture() {
     if (!_concreteTex) {
-        const c = _getTexCanvas('concrete');
+        const c = _paintLook('concrete');
         _concreteTex = { tex: new THREE.CanvasTexture(c.canvas), tileM: c.tileSizeM };
         _concreteTex.tex.wrapS = _concreteTex.tex.wrapT = THREE.RepeatWrapping;
         _concreteTex.tex.colorSpace = THREE.SRGBColorSpace;
@@ -1201,7 +1378,7 @@ function _insidePoly(poly, x, z) {
 // LIGHT_GRID_M inside the outline, painted into a map that spans the floor's extent (its uv1). Null without an outline.
 function _ceilingLightMap(outlines, x0, x1, z0, z1, scale) {
     if (!outlines || !(x1 > x0) || !(z1 > z0)) return null;
-    const px = 512 / Math.max(x1 - x0, z1 - z0);
+    const px = (_tier === 'low' ? 256 : 512) / Math.max(x1 - x0, z1 - z0);
     const c = document.createElement('canvas');
     c.width = Math.max(8, Math.round((x1 - x0) * px));
     c.height = Math.max(8, Math.round((z1 - z0) * px));
@@ -1295,46 +1472,218 @@ function _shellSide(a, b, shell) {
     return plus === minus ? 0 : (plus ? 1 : -1);
 }
 
-function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls) {
-    // Outward is away from the middle of the floor's walls, for interior walls as for the shell.
+// -- geometry builder ---------------------------------------------------------
+
+// Accumulates quads, boxes, and appended geometries into one BufferGeometry with one group per material slot, so a
+// mesh costs one draw call per material. BufferGeometryUtils is not shipped, hence this.
+class Geo {
+    constructor() { this.parts = []; }
+
+    // Four corners {x, y, z}, counterclockwise seen from the side the normal points to, and their four [u, v].
+    quad(c, n, uvs, slot) {
+        this.parts.push({
+            slot,
+            pos: [c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z, c[2].x, c[2].y, c[2].z, c[3].x, c[3].y, c[3].z],
+            nor: [n.x, n.y, n.z, n.x, n.y, n.z, n.x, n.y, n.z, n.x, n.y, n.z],
+            uv: [uvs[0][0], uvs[0][1], uvs[1][0], uvs[1][1], uvs[2][0], uvs[2][1], uvs[3][0], uvs[3][1]],
+            idx: [0, 1, 2, 0, 2, 3],
+        });
+    }
+
+    // An axis-aligned box in the caller's frame, six quads. UVs are the face's own coordinates over uvScale (so
+    // texture grain lines up across boxes); uvRot swaps u and v (horizontal grain on a rail). zSlots: [slot of the
+    // +z face, slot of the -z face] when those differ from the rest (a door slab's two faces, each its own color).
+    box(x0, x1, y0, y1, z0, z1, slot, uvScale = 1, uvRot = false, zSlots = null) {
+        if (!(x1 > x0 && y1 > y0 && z1 > z0)) return;
+        const face = (o, U, V, n) => {
+            const fslot = zSlots && n.z > 0 ? zSlots[0] : zSlots && n.z < 0 ? zSlots[1] : slot;
+            const c = [o, { x: o.x + U.x, y: o.y + U.y, z: o.z + U.z }, { x: o.x + U.x + V.x, y: o.y + U.y + V.y, z: o.z + U.z + V.z }, { x: o.x + V.x, y: o.y + V.y, z: o.z + V.z }];
+            const lu = Math.hypot(U.x, U.y, U.z), lv = Math.hypot(V.x, V.y, V.z);
+            const ou = (o.x * U.x + o.y * U.y + o.z * U.z) / (lu || 1), ov = (o.x * V.x + o.y * V.y + o.z * V.z) / (lv || 1);
+            let uvs = [[ou, ov], [ou + lu, ov], [ou + lu, ov + lv], [ou, ov + lv]].map(([u, v]) => [u / uvScale, v / uvScale]);
+            if (uvRot) uvs = uvs.map(([u, v]) => [v, u]);
+            this.quad(c, n, uvs, fslot);
+        };
+        const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+        face({ x: x1, y: y0, z: z1 }, { x: 0, y: 0, z: -dz }, { x: 0, y: dy, z: 0 }, { x: 1, y: 0, z: 0 });
+        face({ x: x0, y: y0, z: z0 }, { x: 0, y: 0, z: dz }, { x: 0, y: dy, z: 0 }, { x: -1, y: 0, z: 0 });
+        face({ x: x0, y: y0, z: z1 }, { x: dx, y: 0, z: 0 }, { x: 0, y: dy, z: 0 }, { x: 0, y: 0, z: 1 });
+        face({ x: x1, y: y0, z: z0 }, { x: -dx, y: 0, z: 0 }, { x: 0, y: dy, z: 0 }, { x: 0, y: 0, z: -1 });
+        face({ x: x0, y: y1, z: z1 }, { x: dx, y: 0, z: 0 }, { x: 0, y: 0, z: -dz }, { x: 0, y: 1, z: 0 });
+        face({ x: x0, y: y0, z: z0 }, { x: dx, y: 0, z: 0 }, { x: 0, y: 0, z: dz }, { x: 0, y: -1, z: 0 });
+    }
+
+    // Another geometry (a sphere, a cylinder) transformed by matrix4 into this one.
+    append(src, matrix4, slot) {
+        const g = src.index ? src.toNonIndexed() : src.clone();
+        g.applyMatrix4(matrix4);
+        const p = g.attributes.position, n = g.attributes.normal, t = g.attributes.uv;
+        const part = { slot, pos: Array.from(p.array), nor: n ? Array.from(n.array) : new Array(p.count * 3).fill(0), uv: t ? Array.from(t.array) : new Array(p.count * 2).fill(0), idx: [] };
+        for (let i = 0; i < p.count; i++) part.idx.push(i);
+        this.parts.push(part);
+        g.dispose();
+    }
+
+    get empty() { return this.parts.length === 0; }
+
+    // One BufferGeometry, its parts sorted by slot (stable), one group per slot.
+    build() {
+        const parts = this.parts.map((p, i) => ({ p, i })).sort((a, b) => a.p.slot - b.p.slot || a.i - b.i).map((x) => x.p);
+        const pos = [], nor = [], uv = [], idx = [], groups = [];
+        for (const part of parts) {
+            const base = pos.length / 3, start = idx.length;
+            pos.push(...part.pos); nor.push(...part.nor); uv.push(...part.uv);
+            for (const k of part.idx) idx.push(base + k);
+            const last = groups[groups.length - 1];
+            if (last && last.slot === part.slot) last.count += part.idx.length;
+            else groups.push({ start, count: part.idx.length, slot: part.slot });
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        geo.setIndex(idx);
+        for (const g of groups) geo.addGroup(g.start, g.count, g.slot);
+        return geo;
+    }
+}
+
+// -- walls --------------------------------------------------------------------
+
+// Materials that get a trim cap on a low wall (a half wall's top board).
+const LOW_WALL_CAP = new Set(['drywall', 'drywall_heavy', 'wood_paneling', 'brick', 'concrete']);
+const CAP_THICK_M = 0.03;
+const CAP_OVERHANG_M = 0.012;
+
+// The parts of a band [b, t] that none of the cover bands overlaps.
+function _uncovered(band, cover) {
+    let parts = [[band[0], band[1]]];
+    for (const [cb, ct] of cover) {
+        parts = parts.flatMap(([pb, pt]) => {
+            if (ct <= pb + 1e-4 || cb >= pt - 1e-4) return [[pb, pt]];
+            const out = [];
+            if (cb > pb + 1e-4) out.push([pb, cb]);
+            if (ct < pt - 1e-4) out.push([ct, pt]);
+            return out;
+        });
+    }
+    return parts;
+}
+
+// `reg` collects what the cutaway and the sun need: walls (every see-through mesh, for _fitSun), wallStates (one per
+// segment or roof, for updateWallCutaway), solids (opaque builds: guardrails, stairs).
+// A lone door or window line (no wall beside it in its own line) takes the material of the plain wall nearest its
+// ends, within 0.6 m, for the wall above and below it: the rooms it joins, not drywall by default.
+function _nearestWallMat(s, segs) {
+    const ends = [s.wall.points[s.i], s.wall.points[s.i + 1]];
+    let best = null, bestD = 0.6;
+    for (const o of segs) {
+        if (o.kind !== 'wall' || o.wall === s.wall) continue;
+        const p = o.wall.points[o.i], q = o.wall.points[o.i + 1];
+        const dx = q.x - p.x, dy = q.y - p.y, L2 = dx * dx + dy * dy;
+        for (const e of ends) {
+            const t = L2 ? Math.max(0, Math.min(1, ((e.x - p.x) * dx + (e.y - p.y) * dy) / L2)) : 0;
+            const d = Math.hypot(e.x - p.x - t * dx, e.y - p.y - t * dy);
+            if (d < bestD) { bestD = d; best = o.mat; }
+        }
+    }
+    return best;
+}
+
+function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent, reg) {
+    // Outward is away from the middle of the floor's walls, for interior walls as for the shell (the cutaway's side
+    // test). From the structural walls: a deck railing must not pull the middle out of the house.
     let cx = 0, cz = 0, cn = 0;
-    for (const wall of floor.walls) for (const pt of wall.points || []) { const p = toScene(pt, scale); cx += p.x; cz += p.z; cn++; }
+    for (const wall of sFloor.walls) for (const pt of wall.points || []) { const p = toScene(pt, scale); cx += p.x; cz += p.z; cn++; }
     if (cn) { cx /= cn; cz /= cn; }
     // The floor's exterior walls, for which side of each segment faces out: a floor's walls may be drawn in either
     // direction, so the building's one winding put the siding inside on some floors.
     const shell = [];
     for (const wall of floor.walls) {
-        if (!FINISHED_EXTERIOR.has(wall.material)) continue;
+        // By segment: a wall's own material can be stale while per-segment materials differ.
         const pts = wall.points || [];
+        let exterior = false;
+        for (let i = 0; i < pts.length - 1 && !exterior; i++) exterior = EXTERIOR_SHELL.has(_segMat(wall, i));
+        if (!exterior) continue;
         for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
     }
-    // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
-    // vertical seam at every joint (TJ: beside doors and windows).
-    const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
-    // Every segment end by its point, so a joint knows the segment on its other side.
-    const ends = new Map();
-    for (const wall of floor.walls) {
+    // The floor's outline loop (closed, four or more points, the largest area among its structural walls): a brick,
+    // concrete, or log outline is no FINISHED_EXTERIOR shell, but its doors still need an outside.
+    let outlineWall = null, outlineArea = 0;
+    for (const wall of sFloor.walls) {
         const pts = wall.points || [];
+        if (pts.length < 4) continue;
+        const f = pts[0], l = pts[pts.length - 1];
+        if (Math.hypot(f.x - l.x, f.y - l.y) > 0.05) continue;
+        const area = Math.abs(_signedArea(pts.map((p) => toScene(p, scale))));
+        if (area > outlineArea) { outlineArea = area; outlineWall = wall; }
+    }
+    const outlineSegs = [];
+    if (outlineWall) {
+        const pts = outlineWall.points;
+        for (let i = 0; i < pts.length - 1; i++) outlineSegs.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
+    }
+
+    // Every segment, with its kind, its band, and how far along its wall it starts (s0, meters): textures run on
+    // from one segment to the next, so brick courses and siding laps carry through joints.
+    const segs = [];
+    for (const wall of floor.walls) {
+        const pts = wall.points;
+        if (!pts || pts.length < 2) continue;
+        let s0 = 0;
         for (let i = 0; i < pts.length - 1; i++) {
             const a = toScene(pts[i], scale), b = toScene(pts[i + 1], scale);
-            if (Math.hypot(b.x - a.x, b.z - a.z) < 0.001) continue;
-            for (const [p, q] of [[a, b], [b, a]]) {
-                const k = key(p);
-                if (!ends.has(k)) ends.set(k, []);
-                ends.get(k).push({ p, q });
+            const segLenM = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+            if (Math.hypot(b.x - a.x, b.z - a.z) >= 0.001) {
+                const mat = _segMat(wall, i), kind = _kindOf(mat);
+                segs.push({ wall, i, a, b, segLenM, s0, mat, kind, band: _segBand(wall, i, mat, segLenM) });
             }
+            s0 += segLenM;
         }
     }
-    // Where this segment's two faces end at point p (q its other end): mitred with the one segment meeting it
-    // there, so an outside corner closes and an inside one does not overlap; square at a free end, a junction
-    // of three or more, or a corner too sharp to mitre.
+    const isStorefront = (s) => s.kind === 'wall' && (s.mat === 'glass' || s.mat === 'glass_thin');
+    // A wood door onto a closet gets bifolds from 0.75 m (classifyOpening); probed against the floor's walls in plan.
+    // Its style: the one set in the editor, else Auto by context (onto a closet: Louvered; in a shed: Barn).
+    const planSegs = segs.filter((s) => s.kind !== 'guardrail' && s.kind !== 'open').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
+    // A shed: Exterior (Shed) covers most of the outline's length. One odd segment does not change the building.
+    // Its doors default to Shed with Glass, or plain Shed on a small one (15 m2 and under).
+    const shed = !!outlineWall && _mainWallMat(outlineWall) === 'exterior_shed';
+    const shedStyle = shed ? (Math.abs(_signedArea(outlineWall.points.map((p) => ({ x: p.x, z: p.y })))) > 15 ? 'shed-glass' : 'shed') : null;
+    for (const s of segs) {
+        if (s.mat !== 'door_wood') continue;
+        if (s.segLenM >= 0.45) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
+        s.doorStyle = _segStyle(s.wall, s.i) || (s.closet ? 'louvered' : shedStyle);
+    }
+
+    // Wall points shared by two segments: there neither segment draws its end face (two coplanar end faces show as a
+    // seam). Only prism-built segments count: guardrails and
+    // glass storefronts are no mitre partners and cover nothing, so a wall meeting one ends square with its end face
+    // showing (the guardrail's post or the storefront's end post stands against it). An opening counts as full
+    // height (its frame closes the wall end).
+    const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
+    const ends = new Map();
+    for (const s of segs) {
+        if (s.kind === 'guardrail' || s.kind === 'open' || isStorefront(s)) continue;
+        const band = s.kind === 'wall' ? s.band : [0, 1];
+        for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) {
+            const k = key(p);
+            if (!ends.has(k)) ends.set(k, []);
+            ends.get(k).push({ p, q, band, mat: s.mat });
+        }
+    }
+    // Where this segment's two faces end at point p (q its other end): mitred with the one segment meeting it there
+    // when that one has the same band, so an outside corner closes and an inside one does not overlap; square at a
+    // free end, a junction of three or more, a corner too sharp to mitre, or beside a wall of another height (a
+    // mitred tall wall would keep a diagonal end above its short partner). `cover` is the union of the other bands
+    // there: the end face draws only where they leave this segment's band open.
     const halfD = wallD / 2;
-    const faceEnds = (p, q) => {
+    const faceEnds = (p, q, band) => {
         const len = Math.hypot(q.x - p.x, q.z - p.z), d = { x: (q.x - p.x) / len, z: (q.z - p.z) / len };
         const n = { x: -d.z, z: d.x };
         const square = { plus: { x: p.x + n.x * halfD, z: p.z + n.z * halfD }, minus: { x: p.x - n.x * halfD, z: p.z - n.z * halfD } };
         const others = (ends.get(key(p)) || []).filter((o) => !(Math.abs(o.q.x - q.x) < 1e-6 && Math.abs(o.q.z - q.z) < 1e-6));
-        if (others.length !== 1) return { ...square, joined: others.length > 0 };
+        const cover = others.map((o) => o.band);
+        if (others.length !== 1 || Math.abs(others[0].band[0] - band[0]) > 0.01 || Math.abs(others[0].band[1] - band[1]) > 0.01) return { ...square, cover };
         const o = others[0], ol = Math.hypot(o.q.x - p.x, o.q.z - p.z), e = { x: (o.q.x - p.x) / ol, z: (o.q.z - p.z) / ol };
         const m = { x: -e.z, z: e.x };
         const meet = (s) => {
@@ -1350,93 +1699,654 @@ function _buildWalls(floor, scale, floorY, wallH, wallD, winding, parent, walls)
             return Math.hypot(x.x - p.x, x.z - p.z) > halfD * 4 ? null : x;
         };
         const plus = meet(1), minus = meet(-1);
-        return plus && minus ? { plus, minus, joined: true } : { ...square, joined: true };
+        return plus && minus ? { plus, minus, cover } : { ...square, cover };
     };
-    for (const wall of floor.walls) {
-        const pts = wall.points;
-        if (!pts || pts.length < 2) continue;
+    const toY = ([lo, hi]) => [floorY + lo * wallH, floorY + hi * wallH];
+    // Guardrail joints that already have a post: two segments meeting share one.
+    const railPosts = new Set();
 
-        for (let i = 0; i < pts.length - 1; i++) {
-            const a = toScene(pts[i], scale);
-            const b = toScene(pts[i + 1], scale);
+    for (const s of segs) {
+        const { wall, i, a, b, segLenM, mat, kind } = s;
+        if (kind === 'open') continue;   // posts and a header only (_buildPosts)
+        if (kind === 'guardrail') {
+            const skipStart = railPosts.has(key(a)), skipEnd = railPosts.has(key(b));
+            railPosts.add(key(a)); railPosts.add(key(b));
+            _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd });
+            continue;
+        }
+        const dx = b.x - a.x, dz = b.z - a.z, segLen = Math.hypot(dx, dz);
+        const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+        let ox = -dz / segLen, oz = dx / segLen;
+        if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
+        // The exterior texture side: 1 = the +normal face (slot 4) is outside. Never by the centroid: on a concave
+        // outline that put siding inside.
+        const shellSide = _shellSide(a, b, shell);
+        const side = shellSide || winding;
+        // Which face of an opening is outside, for its one-sided parts (sill, threshold, deadbolt): the shell's
+        // answer, else the outline loop's for a segment of that loop, else 0 (an interior wall: symmetric parts).
+        const extSign = shellSide || (wall === outlineWall ? _shellSide(a, b, outlineSegs) : 0);
+        const state = { x: mx, z: mz, ox, oz, front: false, k: 1, kFront: CUT_OPACITY / WALL_OPACITY, shade: _wallShadowDepth(WALL_OPACITY), meshes: [] };
+        reg.wallStates.push(state);
+        const add = (mesh, cast = true) => _addWallMesh(mesh, state, parent, reg, cast);
+        const opening = kind === 'door' || kind === 'window';
 
-            const dx = b.x - a.x;
-            const dz = b.z - a.z;
-            const segLen = Math.sqrt(dx * dx + dz * dz);
-            if (segLen < 0.001) continue;
+        if (isStorefront(s)) {
+            _buildStorefront(s, scale, floorY, add);
+            continue;
+        }
 
-            // Real-world segment length from meter-space points
-            const mDx = pts[i + 1].x - pts[i].x;
-            const mDy = pts[i + 1].y - pts[i].y;
-            const segLenM = Math.sqrt(mDx * mDx + mDy * mDy);
-
-            const angle = Math.atan2(dz, dx);
-            const mx = (a.x + b.x) / 2;
-            const mz = (a.z + b.z) / 2;
-
-            const segMat = (wall.materials && wall.materials[i]) || wall.material;
-            // For doors/windows, find the adjacent wall material for the surround
-            let adjacentMat = wall.material;
-            if (PER_SEGMENT.has(segMat) && wall.materials) {
-                // Look at previous then next segment for a non-door/window material
-                for (const adj of [i - 1, i + 1]) {
-                    if (adj >= 0 && adj < wall.materials.length) {
-                        const m = wall.materials[adj] || wall.material;
-                        if (!PER_SEGMENT.has(m)) { adjacentMat = m; break; }
-                    }
-                }
+        // The look of a plain wall or of an opening's host wall: its material, its interior look, its colors.
+        let hostMat = mat, hostIdx = i;
+        if (opening) {
+            hostMat = null;
+            for (const adj of [i - 1, i + 1]) {
+                if (adj < 0 || adj >= wall.points.length - 1) continue;
+                const m = _segMat(wall, adj), k = _kindOf(m);
+                if (k !== 'door' && k !== 'window') { hostMat = m; hostIdx = adj; break; }
             }
-            let ox = -dz / segLen, oz = dx / segLen;
-            if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
-            // An array, one per face: three.js applies geometry groups (which faces draw) only then.
-            let material = _createWallMaterial(segMat, segLenM, _shellSide(a, b, shell) || winding, adjacentMat);
-            if (!Array.isArray(material)) material = Array(6).fill(material);
-            // Faces: 0 the end at b, 1 the end at a (each only at a free end), 2 top, 3 bottom, 4 and 5 the sides.
-            const mesh = new THREE.Mesh(_wallPrism(a, b, faceEnds(a, b), faceEnds(b, a), floorY, wallH), material);
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            const shade = _wallShadowDepth(WALL_OPACITY);
-            mesh.customDepthMaterial = shade.material;
-            mesh.userData.wall = { x: mx, z: mz, ox, oz, front: false, shade };
-            parent.add(mesh);
-            walls.push(mesh);
+            if (!hostMat) {
+                const k = _kindOf(wall.material);
+                hostMat = k !== 'door' && k !== 'window' ? wall.material : _nearestWallMat(s, segs) || 'drywall';
+                hostIdx = -1;
+            }
+        }
+        const extLook = hostMat, intLook = INTERIOR_LOOK[hostMat] || hostMat;
+        let look4 = side > 0 ? extLook : intLook, look5 = side > 0 ? intLook : extLook;
+        // Side a is the left of travel on the map. The scene mirrors x (toScene), which puts the left of travel on
+        // the -normal side: a colors slot 5, b colors slot 4.
+        const [rawA, rawB] = PAINTABLE.has(hostMat) && hostIdx >= 0 ? _segColors(wall, hostIdx) : [null, null];
+        // A side set Unfinished (a framed wall only): bare sheathing or drywall back with open framing on it.
+        const unA = rawA === UNFINISHED && UNFINISHED_LOOK[hostMat], unB = rawB === UNFINISHED && UNFINISHED_LOOK[hostMat];
+        const colorA = rawA === UNFINISHED ? null : rawA, colorB = rawB === UNFINISHED ? null : rawB;
+        const memo = new Map();
+        const fm = (look, color) => {
+            const k = look + '|' + (color || '');
+            if (!memo.has(k)) memo.set(k, _wallFaceMaterial(look, color));
+            return memo.get(k);
+        };
+        if (unA) look5 = unA;
+        if (unB) look4 = unB;
+        // Top and ends take the exterior face's paint: a painted brick wall has a painted top course.
+        const mEnd = fm(extLook, side > 0 ? colorB : colorA);
+        const materials = [mEnd, mEnd, mEnd, mEnd, fm(look4, colorB), fm(look5, colorA)];
+        const uvc = { unit: false, s0: s.s0, scale, floorY, tile4: _lookTile(look4), tile5: _lookTile(look5), tileEnd: _lookTile(extLook) };
+
+        const band = opening ? [0, 1] : s.band;
+        const eA = faceEnds(a, b, band), eB = faceEnds(b, a, band);
+        const openA = _uncovered(band, eA.cover), openB = _uncovered(band, eB.cover);
+
+        const geo = new Geo();
+        // The prism's pieces: the whole band for a wall; for an opening, the host wall below and above it.
+        // 2 mm clear of the opening's frame: coplanar faces there shimmered with shadow acne.
+        const gap = 0.002 / STANDARD_WALL_HEIGHT_M;
+        const pieces = opening ? [[0, s.band[0] - gap], [s.band[1] + gap, 1]].filter(([lo, hi]) => hi - lo > 0.002) : [band];
+        for (const [lo, hi] of pieces) {
+            const clip = (parts) => parts.map(([pl, ph]) => [Math.max(pl, lo), Math.min(ph, hi)]).filter(([pl, ph]) => ph - pl > 1e-4).map(toY);
+            const [y0, y1] = toY([lo, hi]);
+            _wallPrism(geo, a, b, eA, eB, clip(openA), clip(openB), y0, y1 - y0, uvc);
+        }
+        // A low wall's top board, in trim, overhanging both faces.
+        if (kind === 'wall' && band[0] <= 0.001 && band[1] < 0.95 && LOW_WALL_CAP.has(mat)) {
+            const yTop = toY(band)[1];
+            _orientedBox(geo, a, b, halfD + CAP_OVERHANG_M * scale, yTop, yTop + CAP_THICK_M * scale * 0.8, 6);
+            materials[6] = _trimMaterial();
+        }
+        if (!geo.empty) add(new THREE.Mesh(geo.build(), materials));
+
+        if (opening) _buildOpening(s, wall, scale, floorY, extSign, add);
+        if (hostMat === 'exterior_shed') {
+            // An outside corner where this shed wall meets another: the next wall turns away from this one's outside.
+            const outSign = extSign || side, n = { x: -dz / segLen, z: dx / segLen };
+            const corner = (p, q) => {
+                const others = (ends.get(key(p)) || []).filter((o) => !(Math.abs(o.q.x - q.x) < 1e-6 && Math.abs(o.q.z - q.z) < 1e-6));
+                if (others.length !== 1 || others[0].mat !== 'exterior_shed') return false;
+                const o = others[0], ol = Math.hypot(o.q.x - p.x, o.q.z - p.z);
+                return ((o.q.x - p.x) * n.x + (o.q.z - p.z) * n.z) / ol * outSign < -0.3;
+            };
+            _buildShedFraming(s, scale, floorY, outSign, opening, { a: corner(a, b), b: corner(b, a) },
+                outSign > 0 ? colorA : colorB, add);
+        }
+        // Open framing on an Unfinished side. The framing goes on the face opposite outSign: side a is -z (outSign 1).
+        else {
+            if (unA) _buildShedFraming(s, scale, floorY, 1, opening, { a: false, b: false }, null, add);
+            if (unB) _buildShedFraming(s, scale, floorY, -1, opening, { a: false, b: false }, null, add);
         }
     }
 }
 
-// A wall segment from a to b as a prism between y0 and y0 + h, its ends where faceEnds put them (an end`s
-// `plus` corner on the side of the segment's left normal), laid out like a BoxGeometry along a to b: the same
-// face order and material slots, the same UVs on its sides (u along a to b on the +normal side, mirrored on the
-// other), and an end face only where the wall ends free.
-function _wallPrism(a, b, endA, endB, y0, h) {
+// A mesh that is part of one segment's wall: it fades with the segment (updateWallCutaway sets every material's
+// opacity to its base times the segment's k) and casts the segment's dithered shadow.
+function _addWallMesh(mesh, state, parent, reg, cast = true) {
+    mesh.userData.wall = state;
+    state.meshes.push(mesh);
+    for (const m of [].concat(mesh.material)) if (m && m.userData.base == null) m.userData.base = m.opacity;
+    mesh.castShadow = cast;
+    mesh.receiveShadow = true;
+    if (cast) mesh.customDepthMaterial = state.shade.material;
+    parent.add(mesh);
+    reg.walls.push(mesh);
+}
+
+// The segment's local frame (plan.md 7.1): origin at a on the floor, +x toward b, +y up, +z the left normal (the
+// +normal side, slot 4), in meters. The scene squashes height by 0.8, so a sphere comes out 20% flat, like the rest.
+function _segmentFrame(a, b, floorY, scale) {
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    return new THREE.Matrix4().compose(new THREE.Vector3(a.x, floorY, a.z),
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -ang), new THREE.Vector3(scale, scale * 0.8, scale));
+}
+
+// Material slots of an assembly mesh, in draw order. Slot 0 is never glass (MapAOPass judges a mesh by material[0]),
+// and glass is a mesh of its own (it casts no shadow and draws after the frame).
+const PART_SLOTS = ['trim', 'leaf', 'leaf+', 'leaf-', 'panel', 'panel+', 'panel-', 'metal', 'dark', 'iron'];
+const STAINS = { 'entry-double': '#7a4a2a', carriage: '#6b4e3a', single: '#6b4e3a' };
+
+function _partMaterial(part, opts = {}) {
+    const see = (base) => ({ transparent: true, opacity: base, depthWrite: true, side: THREE.FrontSide });
+    switch (part) {
+        case 'trim': return new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0, ...see(WALL_OPACITY) });
+        // Brushed metal (knobs, hinges, thresholds). Rougher and dimmer in the environment than polished: at
+        // roughness 0.35 a sunlit rail caught the room light's panels and bloomed.
+        case 'metal': return new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH, ...see(0.9) });
+        case 'dark': return new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.9, metalness: 0, ...see(WALL_OPACITY) });
+        case 'iron': return new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 0.6, metalness: 0.6, ...see(0.9) });
+        // Storefront framing: dark anodized aluminum. Bright metal along a glass wall's head bloomed in the sun.
+        case 'frame': return new THREE.MeshStandardMaterial({ color: 0x46484c, roughness: 0.5, metalness: 0.5, ...see(0.9) });
+        case 'glass': return new THREE.MeshStandardMaterial({
+            color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.6,
+            transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
+        });
+        default: {
+            // A leaf or panel: wood grain under its stain (or a picked color), or painted steel.
+            const { look, color } = opts;
+            if (look.grain) {
+                const entry = _texEntry('leaf_grain');
+                const m = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0, ...see(WALL_OPACITY) });
+                m.color.copy(color ? _paintColor(color, entry.mean, look.stain) : new THREE.Color(look.stain));
+                if (look.darker) m.color.multiplyScalar(0.78);
+                return m;
+            }
+            const c = color ? _paintColor(color, 1, look.color) : new THREE.Color(look.color);
+            return new THREE.MeshStandardMaterial({ color: c, roughness: look.roughness, metalness: look.metalness, ...see(WALL_OPACITY) });
+        }
+    }
+}
+
+let _knobParts = null;
+// Shared knob shapes, axis along +z from z = 0 (the face) outward.
+function _knobGeometries() {
+    if (_knobParts) return _knobParts;
+    const cyl = (r, len) => {
+        const g = new THREE.CylinderGeometry(r, r, len, 16);
+        g.rotateX(Math.PI / 2);
+        g.translate(0, 0, len / 2);
+        return g;
+    };
+    const ball = new THREE.SphereGeometry(0.028, 12, 8);
+    ball.translate(0, 0, 0.008 + 0.04 + 0.02);
+    const neck = cyl(0.012, 0.04);
+    neck.translate(0, 0, 0.008);
+    const bar = new THREE.BoxGeometry(0.12, 0.02, 0.015);
+    _knobParts = { rosette: cyl(0.03, 0.008), neck, ball, bolt: cyl(0.022, 0.01), bar, pullBar: new THREE.CylinderGeometry(0.01, 0.01, 0.2, 10), stand: cyl(0.008, 0.04) };
+    return _knobParts;
+}
+
+// One knob, lever, deadbolt, or pull into geo (the segment's local frame, meters).
+function _appendKnob(geo, k, slot) {
+    const p = _knobGeometries();
+    const at = (z) => new THREE.Matrix4().makeTranslation(k.x, k.y, k.z).multiply(k.dir < 0 ? new THREE.Matrix4().makeRotationY(Math.PI) : new THREE.Matrix4()).multiply(new THREE.Matrix4().makeTranslation(0, 0, z));
+    if (k.kind === 'deadbolt') { geo.append(p.bolt, at(0), slot); return; }
+    if (k.kind === 'pull') {
+        geo.append(p.stand, at(0).multiply(new THREE.Matrix4().makeTranslation(0, 0.08, 0)), slot);
+        geo.append(p.stand, at(0).multiply(new THREE.Matrix4().makeTranslation(0, -0.08, 0)), slot);
+        geo.append(p.pullBar, at(0.04), slot);
+        return;
+    }
+    geo.append(p.rosette, at(0), slot);
+    geo.append(p.neck, at(0), slot);
+    if (k.kind === 'lever') {
+        const toward = k.toward ?? 1;
+        geo.append(p.bar, new THREE.Matrix4().makeTranslation(k.x + toward * 0.055, k.y, k.z + k.dir * 0.05), slot);
+    } else {
+        geo.append(p.ball, at(0), slot);
+    }
+}
+
+// A door or window: its frame, leaves or sashes, trim, hardware, and glass, as one mesh plus a glass mesh, both part
+// of the segment's wall (they fade with it).
+function _buildOpening(s, wall, scale, floorY, extSign, add) {
+    const { a, b, segLenM, mat, band } = s;
+    const H = STANDARD_WALL_HEIGHT_M, y0M = band[0] * H, y1M = band[1] * H;
+    const spec = classifyOpening(mat, segLenM, y1M - y0M, { exterior: extSign !== 0, closet: !!s.closet, doorStyle: s.doorStyle });
+    // The closet's face in the opening's frame: plan left of travel is side a, the -z face.
+    if (s.closet) spec.closetZ = -s.closet;
+    // A barn door hangs outside on an exterior wall, in the room off a closet, else on the +z face.
+    if (spec.type === 'barn') {
+        spec.barnFace = extSign || (s.closet ? s.closet : 1);
+        // The wall in line past each end: the rail stops there, and a single slab slides the roomier way.
+        spec.barnRoom = [_distToCorner(wall, s.i, -1), _distToCorner(wall, s.i, +1)];
+    }
+    // A single door hinges at the end nearer the wall's corner (a door beside a corner swings against that wall).
+    const hingeAtEnd = _distToCorner(wall, s.i, +1) < _distToCorner(wall, s.i, -1);
+    const lay = layoutOpening(spec, segLenM, y0M, y1M, WALL_THICKNESS_M, extSign, { hingeAtEnd, sheets: _tier === 'low' ? 1 : undefined });
+
+    // A door's leaf look (plan.md 17.3): stained wood grain, or painted steel. Its two faces take the segment's colors:
+    // +z (the +normal side) is side b, -z side a.
+    const [colorA, colorB] = PAINTABLE.has(mat) ? _segColors(wall, s.i).map((c) => (c === UNFINISHED ? null : c)) : [null, null];
+    const look = spec.type === 'garage' ? { color: '#c9cac6', roughness: 0.55, metalness: 0.15 }
+        : spec.type === 'shed' ? { color: REALISTIC_COLORS.exterior_shed, roughness: 0.85, metalness: 0 }
+        : mat === 'door_metal' ? { color: '#7a7d82', roughness: 0.5, metalness: 0.3 }
+        : { grain: true, stain: STAINS[spec.type] || '#6b4e3a' };
+    const mats = new Map();
+    const matFor = (key) => {
+        if (mats.has(key)) return mats.get(key);
+        const part = key.replace(/[+-]$/, ''), face = key.endsWith('+') ? 1 : key.endsWith('-') ? -1 : 0;
+        const color = face > 0 ? colorB : face < 0 ? colorA : null;
+        const m = part === 'leaf' || part === 'panel'
+            ? _partMaterial(part, { look: { ...look, darker: part === 'panel' }, color })
+            : _partMaterial(part);
+        mats.set(key, m);
+        return m;
+    };
+    const slotOf = (part, face) => PART_SLOTS.indexOf(face && (part === 'leaf' || part === 'panel') ? part + (face > 0 ? '+' : '-') : part);
+
+    const geo = new Geo(), glassGeo = new Geo();
+    for (const bx of lay.boxes) {
+        if (bx.part === 'glass') { glassGeo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0); continue; }
+        const slot = slotOf(bx.part, bx.face);
+        if (bx.rot) {
+            // A board turned about z (a carriage door's brace).
+            const g = new THREE.BoxGeometry(bx.len, bx.thick, bx.z1 - bx.z0);
+            geo.append(g, new THREE.Matrix4().makeTranslation(bx.cx, bx.cy, (bx.z0 + bx.z1) / 2).multiply(new THREE.Matrix4().makeRotationZ(bx.rot)), slot);
+            g.dispose();
+            continue;
+        }
+        const zSlots = bx.split ? [slotOf(bx.part, 1), slotOf(bx.part, -1)] : null;
+        geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, slot, 0.6, !!bx.uvRot, zSlots);
+    }
+    for (const k of lay.knobs) _appendKnob(geo, k, PART_SLOTS.indexOf(spec.type === 'carriage' && k.kind === 'pull' ? 'iron' : 'metal'));
+    const M = _segmentFrame(a, b, floorY, scale);
+    if (!geo.empty) {
+        const g = geo.build();
+        g.applyMatrix4(M);
+        add(new THREE.Mesh(g, PART_SLOTS.map(matFor)));
+    }
+    if (!glassGeo.empty) {
+        const g = glassGeo.build();
+        g.applyMatrix4(M);
+        add(new THREE.Mesh(g, [_partMaterial('glass')]), false);
+    }
+}
+
+// A shed wall's framing on its inside face (it has no drywall): a bottom plate, a double top plate, 2x4 studs every
+// 16 in with one at each end; over a door or window a header and no studs in the span. On the outside, a corner
+// board at each outside corner. Built in the segment's frame, part of the wall (it fades with it). colorIn: the
+// inside face's picked color, which tints the lumber too.
+const STUD = { w: 0.038, d: 0.089, every: 0.406 };
+function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn, add) {
+    const H = STANDARD_WALL_HEIGHT_M, T = WALL_THICKNESS_M, w = s.segLenM;
+    const [b0, b1] = opening ? [0, 1] : s.band;
+    const y0 = b0 * H, y1 = b1 * H;
+    const zf = -outSign * T / 2, z0 = Math.min(zf, zf - outSign * STUD.d), z1 = Math.max(zf, zf - outSign * STUD.d);
+    const geo = new Geo(), trim = new Geo();
+    const bx = (x0, x1, ya, yb, rot = false) => geo.box(x0, x1, ya, yb, z0, z1, 0, 0.6, rot);
+    if (opening) {
+        const head = s.band[1] * H, sill = s.band[0] * H;
+        if (head + 0.14 < y1 - 2 * STUD.w) bx(0, w, head, head + 0.14, true);
+        if (s.kind === 'window' && sill > y0 + STUD.w + 0.02) {
+            bx(0, w, y0, y0 + STUD.w, true);
+            bx(0, w, sill - STUD.w, sill, true);
+        }
+    } else {
+        bx(0, w, y0, y0 + STUD.w, true);
+        const n = Math.max(1, Math.round((w - STUD.w) / STUD.every));
+        for (let k = 0; k <= n; k++) {
+            const x = Math.min(w - STUD.w, k * (w - STUD.w) / n);
+            bx(x, x + STUD.w, y0 + STUD.w, y1 - 2 * STUD.w);
+        }
+    }
+    bx(0, w, y1 - 2 * STUD.w, y1 - STUD.w, true);
+    bx(0, w, y1 - STUD.w, y1, true);
+    // Corner boards, 0.09 x 0.02, on the outside face at an outside corner (the mitred face runs T/2 past the point).
+    const zo = outSign * T / 2, zo0 = Math.min(zo, zo + outSign * 0.02), zo1 = Math.max(zo, zo + outSign * 0.02);
+    if (corners.a) trim.box(-T / 2, -T / 2 + 0.09, y0, y1, zo0, zo1, 0);
+    if (corners.b) trim.box(w + T / 2 - 0.09, w + T / 2, y0, y1, zo0, zo1, 0);
+
+    const M = _segmentFrame(s.a, s.b, floorY, scale);
+    const entry = _texEntry('leaf_grain');
+    const lumber = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.7, metalness: 0,
+        transparent: true, opacity: WALL_OPACITY, depthWrite: true });
+    lumber.color.copy(colorIn ? _paintColor(colorIn, entry.mean, 'exterior_shed') : new THREE.Color('#d9c49a'));
+    if (!geo.empty) { const g = geo.build(); g.applyMatrix4(M); add(new THREE.Mesh(g, lumber)); }
+    if (!trim.empty) { const g = trim.build(); g.applyMatrix4(M); add(new THREE.Mesh(g, _partMaterial('trim'))); }
+}
+
+// A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. Opaque (only the glass
+// infill is see-through), never part of the cutaway: it is low and never hides a room. It casts its own shadow.
+function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd }) {
+    const H = STANDARD_WALL_HEIGHT_M;
+    const lay = layoutGuardrail(s.mat, s.segLenM, s.band[1] * H, WALL_THICKNESS_M, { y0M: s.band[0] * H, skipStart, skipEnd });
+    const [colorA, colorB] = _segColors(wall, s.i);
+    const color = [colorA, colorB].find((c) => c && c !== UNFINISHED) || null;
+    let solid;
+    if (s.mat === 'guardrail_wood') {
+        const entry = _texEntry('leaf_grain');
+        solid = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0 });
+        solid.color.copy(color ? _paintColor(color, entry.mean, 'guardrail_wood') : new THREE.Color(REALISTIC_COLORS.guardrail_wood));
+    } else {
+        solid = new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH });
+    }
+    const geo = new Geo(), glassGeo = new Geo();
+    for (const bx of lay.boxes) {
+        if (bx.part === 'glass') glassGeo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0);
+        else geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0, 0.6, !!bx.uvRot);
+    }
+    const M = _segmentFrame(s.a, s.b, floorY, scale);
+    if (!geo.empty) {
+        const g = geo.build(); g.applyMatrix4(M);
+        const mesh = new THREE.Mesh(g, solid);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        reg.solids.push(mesh);
+    }
+    if (!glassGeo.empty) {
+        const g = glassGeo.build(); g.applyMatrix4(M);
+        const mesh = new THREE.Mesh(g, _partMaterial('glass'));
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        reg.solids.push(mesh);
+    }
+}
+
+// -- cabinets -----------------------------------------------------------------------------------------------------
+
+const CABINET_PAINT = '#e9e5dc';
+// The editor's stain swatches: a cabinet in one of these is stained wood (grain), any other color is paint.
+// KEEP IN SYNC: floorPlanEditor.js _stainPresets.
+const CABINET_STAINS = new Set(['#a67c52', '#7a4a2a', '#5c3a1e', '#3b2a1e', '#8a8f8a']);
+// Stone stays matte enough not to bloom under the room lights.
+const COUNTER_LOOKS = { stone: { color: '#d6d3cc', roughness: 0.55, envMapIntensity: 0.6 }, laminate: { color: '#c9c3b6', roughness: 0.65 } };
+
+// A floor's cabinet runs, as opaque solids: carcass and fronts in the run's paint, a countertop on a base run.
+// The front is the stored edge, else Auto (cabinetFront against the floor's walls).
+function _buildCabinets(floor, scale, floorY, parent, reg) {
+    const cabs = floor.cabinets || [];
+    if (!cabs.length) return;
+    const segs = [];
+    for (const w of floor.walls || []) {
+        const p = w.points || [];
+        for (let i = 0; i < p.length - 1; i++) segs.push({ a: p[i], b: p[i + 1] });
+    }
+    const solid = (o) => new THREE.MeshStandardMaterial({ metalness: 0, ...o });
+    for (const cab of cabs) {
+        const pts = cab.points;
+        if (!pts || pts.length !== 4) continue;
+        // A stored front is 0 to 3; the server sends null for Auto (and null >= 0 is true in JS).
+        const f = Number.isInteger(cab.front) && cab.front >= 0 && cab.front <= 3 ? cab.front : cabinetFront(pts, segs);
+        const pa = pts[f], pb = pts[(f + 1) % 4], pc = pts[(f + 2) % 4];
+        const L = Math.hypot(pb.x - pa.x, pb.y - pa.y), D = Math.hypot(pc.x - pb.x, pc.y - pb.y);
+        if (L < 0.1 || D < 0.05) continue;
+        // The layout puts the body behind the front (local -z): order the front edge so the rectangle lies there.
+        let A = toScene(pa, scale), B = toScene(pb, scale);
+        const C = toScene({ x: pts.reduce((s, p) => s + p.x, 0) / 4, y: pts.reduce((s, p) => s + p.y, 0) / 4 }, scale);
+        if ((C.x - A.x) * -(B.z - A.z) + (C.z - A.z) * (B.x - A.x) > 0) [A, B] = [B, A];
+        const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, STANDARD_WALL_HEIGHT_M);
+        const SLOT = { carcass: 0, front: 1, counter: 2, dark: 3, metal: 4 };
+        const geo = new Geo(), glassGeo = new Geo();
+        for (const bx of lay.boxes) {
+            if (bx.part === 'glass') glassGeo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0);
+            else geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, SLOT[bx.part] ?? 0, 0.6, !!bx.uvRot);
+        }
+        const paint = new THREE.Color(cab.color && /^#[0-9a-f]{6}$/i.test(cab.color) ? cab.color : CABINET_PAINT);
+        let counter;
+        if (cab.counter === 'wood') {
+            const entry = _texEntry('leaf_grain');
+            counter = solid({ map: _tiledWallTex(entry), roughness: 0.5, color: new THREE.Color('#a8784a') });
+        } else counter = solid(COUNTER_LOOKS[cab.counter] || COUNTER_LOOKS.stone);
+        // A stain is wood grain in that color (the neutral grain tinted, as a stained wall is); a paint is flat.
+        const stained = !!cab.color && CABINET_STAINS.has(cab.color.toLowerCase());
+        const grain = stained ? _texEntry('leaf_grain', true) : null;
+        const finish = (k, roughness) => grain
+            ? solid({ map: _tiledWallTex(grain), color: paint.clone().multiplyScalar(k), roughness })
+            : solid({ color: paint.clone().multiplyScalar(k), roughness });
+        const mats = [finish(0.94, 0.6), finish(1, 0.5), counter,
+            solid({ color: 0x1c1e22, roughness: 0.9 }), solid({ color: METAL_COLOR, ...METAL_FINISH })];
+        const M = _segmentFrame(A, B, floorY, scale);
+        const g = geo.build(); g.applyMatrix4(M);
+        const mesh = new THREE.Mesh(g, mats);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        reg.solids.push(mesh);
+        const cut = _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg);
+        if (!glassGeo.empty) {
+            const gg = glassGeo.build(); gg.applyMatrix4(M);
+            // Its own copy of the glass when the run fades: the shared glass would stay behind, floating.
+            const glass = cut ? _partMaterial('glass').clone() : _partMaterial('glass');
+            const gm = new THREE.Mesh(gg, glass);
+            parent.add(gm);
+            reg.solids.push(gm);
+            if (cut) {
+                glass.userData.base = glass.opacity;
+                cut.meshes.push(gm);
+            }
+        }
+    }
+}
+
+// Dollhouse treatment for a cabinet run against a wall: it fades with the cutaway while the camera is beyond the wall it
+// stands against (that wall has faded then), and is solid again from the room side. Opaque while solid (its own faces
+// must hide each other), see-through only while fading.
+function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
+    // The edge that stands against a wall: its back when that touches one, else whichever edge touches (a peninsula's
+    // end on the wall). A run touching no wall (an island) stays solid.
+    const edgeMid = (e) => ({ x: (pts[e].x + pts[(e + 1) % 4].x) / 2, y: (pts[e].y + pts[(e + 1) % 4].y) / 2 });
+    const gapOf = (p) => {
+        let gap = Infinity;
+        for (const s of segs) {
+            const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, L2 = dx * dx + dy * dy;
+            const t = L2 ? Math.max(0, Math.min(1, ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / L2)) : 0;
+            gap = Math.min(gap, Math.hypot(p.x - s.a.x - t * dx, p.y - s.a.y - t * dy));
+        }
+        return gap;
+    };
+    const backEdge = (f + 2) % 4;
+    let wallEdge = gapOf(edgeMid(backEdge)) <= 0.3 ? backEdge : -1;
+    if (wallEdge < 0) {
+        let best = 0.3;
+        for (let e = 0; e < 4; e++) { const g = gapOf(edgeMid(e)); if (g <= best) { best = g; wallEdge = e; } }
+    }
+    if (wallEdge < 0) return null;
+    // That edge's middle and the direction out through it, in the scene: the run fades while the camera is beyond it.
+    const c = { x: pts.reduce((s, p) => s + p.x, 0) / 4, y: pts.reduce((s, p) => s + p.y, 0) / 4 };
+    const em = toScene(edgeMid(wallEdge), scale), cs = toScene(c, scale);
+    const mid = new THREE.Vector3(em.x, 0, em.z);
+    const back = new THREE.Vector3(em.x - cs.x, 0, em.z - cs.z);
+    const len = Math.hypot(back.x, back.z) || 1;
+    for (const m of mats) m.userData.base = 1;
+    let solid = true;
+    const state = {
+        x: mid.x, z: mid.z, ox: back.x / len, oz: back.z / len, front: false, k: 1, kFront: CUT_OPACITY, meshes: [mesh],
+        apply: (k) => {
+            const now = k > 0.999;
+            if (now === solid) return;
+            solid = now;
+            for (const m of mats) { m.transparent = !now; m.depthWrite = now; m.needsUpdate = true; }
+        },
+    };
+    reg.wallStates.push(state);
+    return state;
+}
+
+// -- stairs -------------------------------------------------------------------------------------------------------
+
+// Every stair of the building: its flight (treads, risers, stringers, rails) as one opaque mesh on its floor, and the
+// opening it cuts in the floor above. Returns that opening per floor number, in plan meters ({x, z}, z = plan y).
+// The other end goes to the building's next existing floor that way (floor 0 often does not exist: 1 goes down to
+// -1), or one wall height when there is none.
+function _buildStairs(building, scale, parent, reg) {
+    const holes = new Map();
+    const floors = [...(building.floors || [])].sort((a, b) => a.floorNumber - b.floorNumber);
+    let tread = null, trim = null;
+    for (const floor of floors) {
+        for (const st of floor.stairs || []) {
+            if (!st.points || st.points.length < 2) continue;
+            const up = st.to !== 'down';
+            const target = up ? floors.find((f) => f.floorNumber > floor.floorNumber) : [...floors].reverse().find((f) => f.floorNumber < floor.floorNumber);
+            const riseM = target ? target.z - floor.z : (up ? 1 : -1) * STANDARD_WALL_HEIGHT_M;
+            let pts = st.points.map((p) => ({ x: p.x, z: p.y }));
+            if (st.floorEnd === 1) pts = pts.reverse();
+            const lay = layoutStairs(pts, st.widthM, riseM, st.shape, st.turn, st.rails !== false);
+            // The upper floor of the pair gets the opening.
+            const upperNum = up ? (target ? target.floorNumber : null) : floor.floorNumber;
+            if (upperNum != null) {
+                if (!holes.has(upperNum)) holes.set(upperNum, []);
+                holes.get(upperNum).push(...lay.footprints);
+            }
+            tread ??= _stairTreadMaterial();
+            trim ??= new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0 });
+            const geo = new Geo();
+            for (const b of lay.boxes) {
+                const g = new THREE.BoxGeometry(b.len, b.h, b.w);
+                const m = new THREE.Matrix4().makeTranslation(b.cx, b.cy, b.cz)
+                    .multiply(new THREE.Matrix4().makeRotationY(-b.yaw))
+                    .multiply(new THREE.Matrix4().makeRotationZ(b.pitch || 0));
+                geo.append(g, m, b.part === 'tread' ? 0 : 1);
+                g.dispose();
+            }
+            if (geo.empty) continue;
+            const g = geo.build();
+            // Plan meters to the scene: x mirrors (toScene), height squashes by 0.8. A mirror turns every face inside
+            // out, so the winding flips back.
+            g.applyMatrix4(new THREE.Matrix4().makeTranslation(0, floor.z * scale * 0.8, 0).multiply(new THREE.Matrix4().makeScale(-scale, scale * 0.8, scale)));
+            _flipWinding(g);
+            const mesh = new THREE.Mesh(g, [tread, trim]);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            parent.add(mesh);
+            reg.solids.push(mesh);
+        }
+    }
+    return holes;
+}
+
+function _stairTreadMaterial() {
+    const entry = _texEntry('leaf_grain');
+    const m = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0 });
+    m.color.set(REALISTIC_COLORS.guardrail_wood);
+    return m;
+}
+
+// Reverses every triangle of an indexed geometry (after a mirroring transform).
+function _flipWinding(geo) {
+    const idx = geo.index;
+    for (let i = 0; i < idx.count; i += 3) {
+        const b = idx.getX(i + 1);
+        idx.setX(i + 1, idx.getX(i + 2));
+        idx.setX(i + 2, b);
+    }
+    idx.needsUpdate = true;
+}
+
+// A glass wall as storefront framing: posts, an optional rail, glass; no prism.
+function _buildStorefront(s, scale, floorY, add) {
+    const H = STANDARD_WALL_HEIGHT_M;
+    const lay = layoutStorefront(s.mat, s.segLenM, s.band[0] * H, s.band[1] * H, WALL_THICKNESS_M);
+    const geo = new Geo(), glassGeo = new Geo();
+    for (const bx of lay.boxes) {
+        if (bx.part === 'glass') glassGeo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0);
+        else geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0, 0.6, !!bx.uvRot);
+    }
+    const M = _segmentFrame(s.a, s.b, floorY, scale);
+    const g = geo.build(); g.applyMatrix4(M);
+    add(new THREE.Mesh(g, [_partMaterial('frame')]));
+    const gg = glassGeo.build(); gg.applyMatrix4(M);
+    add(new THREE.Mesh(gg, [_partMaterial('glass')]), false);
+}
+
+// Meters from segment i's end (dir +1: its second point, -1: its first) along the wall to the nearest corner (a
+// turn over 20 degrees) or the wall's own end.
+function _distToCorner(wall, i, dir) {
+    const pts = wall.points, n = pts.length - 1;
+    const closed = n >= 3 && Math.hypot(pts[0].x - pts[n].x, pts[0].y - pts[n].y) < 0.05;
+    let d = 0, j = i;
+    for (let guard = 0; guard < n; guard++) {
+        const v = dir > 0 ? j + 1 : j;                        // the vertex at this end of segment j
+        let nj = j + dir;
+        if (nj < 0 || nj >= n) { if (!closed) return d; nj = (nj + n) % n; }
+        const p = pts[v % (n + 1)], before = dir > 0 ? pts[j] : pts[j + 1], after = dir > 0 ? pts[nj + 1] : pts[nj];
+        const ux = p.x - before.x, uy = p.y - before.y, vx = after.x - p.x, vy = after.y - p.y;
+        const cos = (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1);
+        if (cos < Math.cos(20 * Math.PI / 180)) return d;
+        d += Math.hypot(vx, vy);
+        j = nj;
+    }
+    return d;
+}
+
+// A box along a to b, halfW to each side of the line, from y0 to y1: square ends, plain UVs.
+function _orientedBox(geo, a, b, halfW, y0, y1, slot) {
+    const len = Math.hypot(b.x - a.x, b.z - a.z), d = { x: (b.x - a.x) / len, z: (b.z - a.z) / len }, n = { x: -d.z, z: d.x };
+    const P = (p, s, y) => ({ x: p.x + n.x * halfW * s, y, z: p.z + n.z * halfW * s });
+    const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    geo.quad([P(a, 1, y0), P(b, 1, y0), P(b, 1, y1), P(a, 1, y1)], { x: n.x, y: 0, z: n.z }, uv, slot);
+    geo.quad([P(b, -1, y0), P(a, -1, y0), P(a, -1, y1), P(b, -1, y1)], { x: -n.x, y: 0, z: -n.z }, uv, slot);
+    geo.quad([P(a, 1, y1), P(b, 1, y1), P(b, -1, y1), P(a, -1, y1)], { x: 0, y: 1, z: 0 }, uv, slot);
+    geo.quad([P(a, -1, y0), P(b, -1, y0), P(b, 1, y0), P(a, 1, y0)], { x: 0, y: -1, z: 0 }, uv, slot);
+    geo.quad([P(b, 1, y0), P(b, -1, y0), P(b, -1, y1), P(b, 1, y1)], { x: d.x, y: 0, z: d.z }, uv, slot);
+    geo.quad([P(a, -1, y0), P(a, 1, y0), P(a, 1, y1), P(a, -1, y1)], { x: -d.x, y: 0, z: -d.z }, uv, slot);
+}
+
+// A wall segment from a to b as a prism between y0 and y0 + h, its ends where faceEnds put them (an end's `plus`
+// corner on the side of the segment's left normal), in BoxGeometry's face order and material slots: 0 the end at b,
+// 1 the end at a, 2 top, 3 bottom, 4 the +normal side, 5 the other. An end face draws only over `openA` / `openB`
+// (scene y intervals no other segment covers there).
+// UVs: `unit` spans 0..1 per face (a painted door or window). Otherwise they are in tile units and run on along
+// the wall (s0 + meters along) and up from the floor, so textures tile through joints; the -normal side runs its u
+// backwards, so neither side reads mirrored.
+function _wallPrism(geo, a, b, endA, endB, openA, openB, y0, h, uvc) {
     const len = Math.hypot(b.x - a.x, b.z - a.z), d = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
     const n = { x: -d.z, z: d.x };
     // At b the far end's corners swap sides: faceEnds(b, a) measured its normal along b to a.
     const A = { p: endA.plus, m: endA.minus }, B = { p: endB.minus, m: endB.plus };
     const y1 = y0 + h, u = (pt) => ((pt.x - a.x) * d.x + (pt.z - a.z) * d.z) / len;
-    const pos = [], nor = [], uv = [], idx = [], groups = [];
-    const quad = (corners, normal, uvs, slot) => {
-        const s = pos.length / 3, start = idx.length;
-        corners.forEach((c, i) => { pos.push(c.x, c.y, c.z); nor.push(normal.x, normal.y, normal.z); uv.push(uvs[i][0], uvs[i][1]); });
-        idx.push(s, s + 1, s + 2, s, s + 2, s + 3);
-        groups.push({ start, count: 6, materialIndex: slot });
-    };
     const at = (p, y) => ({ x: p.x, y, z: p.z });
+    let uv4, uv5, uvTop, uvBottom, uvEnd;
+    if (uvc.unit) {
+        const fy = (y) => (y - y0) / (h || 1);
+        uv4 = (p, y) => [u(p), fy(y)];
+        uv5 = (p, y) => [1 - u(p), fy(y)];
+        uvTop = (p, s) => [u(p), s > 0 ? 1 : 0];
+        uvBottom = uvTop;
+        uvEnd = (s, y) => [s > 0 ? 0 : 1, fy(y)];
+    } else {
+        const { s0, scale, floorY, tile4, tile5, tileEnd } = uvc;
+        const along = (p) => s0 + u(p) * len / scale, up = (y) => (y - floorY) / (scale * 0.8);
+        const across = (p) => ((p.x - a.x) * n.x + (p.z - a.z) * n.z) / scale;
+        uv4 = (p, y) => [along(p) / tile4, up(y) / tile4];
+        uv5 = (p, y) => [-along(p) / tile5, up(y) / tile5];
+        uvTop = (p) => [along(p) / tileEnd, across(p) / tileEnd];
+        uvBottom = uvTop;
+        uvEnd = (s, y, p) => [across(p) / tileEnd, up(y) / tileEnd];
+    }
     // 4: the +normal side, seen from outside it, u running a to b.
-    quad([at(A.p, y0), at(B.p, y0), at(B.p, y1), at(A.p, y1)], { x: n.x, y: 0, z: n.z }, [[u(A.p), 0], [u(B.p), 0], [u(B.p), 1], [u(A.p), 1]], 4);
-    // 5: the other side, u running b to a.
-    quad([at(B.m, y0), at(A.m, y0), at(A.m, y1), at(B.m, y1)], { x: -n.x, y: 0, z: -n.z }, [[1 - u(B.m), 0], [1 - u(A.m), 0], [1 - u(A.m), 1], [1 - u(B.m), 1]], 5);
-    quad([at(A.p, y1), at(B.p, y1), at(B.m, y1), at(A.m, y1)], { x: 0, y: 1, z: 0 }, [[0, 1], [1, 1], [1, 0], [0, 0]], 2);
-    quad([at(A.m, y0), at(B.m, y0), at(B.p, y0), at(A.p, y0)], { x: 0, y: -1, z: 0 }, [[0, 0], [1, 0], [1, 1], [0, 1]], 3);
-    if (!endB.joined) quad([at(B.p, y0), at(B.m, y0), at(B.m, y1), at(B.p, y1)], { x: d.x, y: 0, z: d.z }, [[0, 0], [1, 0], [1, 1], [0, 1]], 0);
-    if (!endA.joined) quad([at(A.m, y0), at(A.p, y0), at(A.p, y1), at(A.m, y1)], { x: -d.x, y: 0, z: -d.z }, [[0, 0], [1, 0], [1, 1], [0, 1]], 1);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(idx);
-    for (const g of groups) geo.addGroup(g.start, g.count, g.materialIndex);
-    return geo;
+    geo.quad([at(A.p, y0), at(B.p, y0), at(B.p, y1), at(A.p, y1)], { x: n.x, y: 0, z: n.z },
+        [uv4(A.p, y0), uv4(B.p, y0), uv4(B.p, y1), uv4(A.p, y1)], 4);
+    // 5: the other side.
+    geo.quad([at(B.m, y0), at(A.m, y0), at(A.m, y1), at(B.m, y1)], { x: -n.x, y: 0, z: -n.z },
+        [uv5(B.m, y0), uv5(A.m, y0), uv5(A.m, y1), uv5(B.m, y1)], 5);
+    geo.quad([at(A.p, y1), at(B.p, y1), at(B.m, y1), at(A.m, y1)], { x: 0, y: 1, z: 0 },
+        [uvTop(A.p, 1), uvTop(B.p, 1), uvTop(B.m, -1), uvTop(A.m, -1)], 2);
+    geo.quad([at(A.m, y0), at(B.m, y0), at(B.p, y0), at(A.p, y0)], { x: 0, y: -1, z: 0 },
+        [uvBottom(A.m, -1), uvBottom(B.m, -1), uvBottom(B.p, 1), uvBottom(A.p, 1)], 3);
+    for (const [lo, hi] of openB) {
+        geo.quad([at(B.p, lo), at(B.m, lo), at(B.m, hi), at(B.p, hi)], { x: d.x, y: 0, z: d.z },
+            [uvEnd(1, lo, B.p), uvEnd(-1, lo, B.m), uvEnd(-1, hi, B.m), uvEnd(1, hi, B.p)], 0);
+    }
+    for (const [lo, hi] of openA) {
+        geo.quad([at(A.m, lo), at(A.p, lo), at(A.p, hi), at(A.m, hi)], { x: -d.x, y: 0, z: -d.z },
+            [uvEnd(1, lo, A.m), uvEnd(-1, lo, A.p), uvEnd(-1, hi, A.p), uvEnd(1, hi, A.m)], 1);
+    }
 }
 
 
@@ -1444,70 +2354,437 @@ function _wallPrism(a, b, endA, endB, y0, h) {
  * Dollhouse walls: a wall whose outer face looks at the camera (between it and the rooms) fades to CUT_OPACITY;
  * the walls behind stay at WALL_OPACITY. A roof fades the same way while the camera is above its eaves, back to
  * ROOF_OPACITY below them. Only walls and roofs that change side are touched.
+ * One state per segment (or roof) carries the fade as k (1 behind, kFront in front): every mesh of the segment (the
+ * prism, an opening's host pieces, its frame and glass) and every material on it takes opacity = its base x k.
  */
 export function updateWallCutaway(group, camera, dt = 0) {
-    const walls = group?.userData.walls;
-    if (!walls?.length) return false;
+    const states = group?.userData.wallStates;
+    if (!states?.length) return false;
     const fading = (group.userData.fading ??= new Set());
     const c = camera.position, last = group.userData.cutCam;
     if (!last || Math.abs(last.x - c.x) + Math.abs(last.y - c.y) + Math.abs(last.z - c.z) >= 1e-3) {
         group.userData.cutCam = { x: c.x, y: c.y, z: c.z };
-        for (const mesh of walls) {
-            const w = mesh.userData.wall;
+        for (const w of states) {
             const front = w.roof ? c.y > w.eaveY : (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
             if (front === w.front) continue;
             w.front = front;
-            w.target = front ? CUT_OPACITY : (w.roof ? ROOF_OPACITY : WALL_OPACITY);
-            fading.add(mesh);
+            w.target = front ? w.kFront : 1;
+            fading.add(w);
         }
     }
     // A wall changing side fades over CUT_FADE_S rather than switching (TJ). True when a wall changed (its shadow too).
     if (!fading.size) return false;
-    const stepBy = dt > 0 ? (WALL_OPACITY - CUT_OPACITY) * dt / CUT_FADE_S : Infinity;
-    for (const mesh of fading) {
-        const w = mesh.userData.wall, mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        const now = mats[0].opacity, next = now + Math.sign(w.target - now) * Math.min(Math.abs(w.target - now), stepBy);
-        for (const m of mats) m.opacity = next;
-        w.shade?.set(next);
-        if (next === w.target) fading.delete(mesh);
+    for (const w of fading) {
+        const stepBy = dt > 0 ? (1 - w.kFront) * dt / CUT_FADE_S : Infinity;
+        w.k += Math.sign(w.target - w.k) * Math.min(Math.abs(w.target - w.k), stepBy);
+        for (const mesh of w.meshes) for (const m of [].concat(mesh.material)) m.opacity = m.userData.base * w.k;
+        w.shade?.set(WALL_OPACITY * w.k);
+        w.apply?.(w.k);
+        if (w.k === w.target) fading.delete(w);
     }
     return true;
 }
 
 // -- pitched roof -------------------------------------------------------------
 
-function _buildRoof(topFloor, building, scale, wallH, parent, walls) {
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null } = {}) {
     const eaveY = topFloor.z * scale * 0.8 + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale * 0.8;
 
     // A right-angle footprint gets a gable per wing. Anything else keeps the single gable
-    // over the bounding rectangle.
-    const outlines = _outlines(building.floors, scale);
-    const verts = (outlines && _crossGableVerts(outlines, eaveY, maxRidgeScene, scale))
+    // over the bounding rectangle. A lean-to slopes down from its high edge; a flat roof is a slab.
+    // `given` verts (an attached lean-to's plane) skip all of that.
+    const outlines = given ? null : _outlines(building.floors, scale);
+    let verts = given;
+    if (verts) { /* given */ }
+    else if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, eaveY, maxRidgeScene, scale);
+    else if (outlines && shape === 'flat') verts = _flatVerts(outlines[0], eaveY, scale);
+    verts ??= (outlines && _crossGableVerts(outlines, eaveY, maxRidgeScene, scale))
         || _boxGableVerts(building, scale, eaveY, maxRidgeScene);
     if (!verts) return;
 
+    // Split the triangles: roof faces get shingles, gable ends (near-vertical) the outline wall's look. UVs in meters
+    // (the scene squashes height by 0.8; the texture must not be): shingle courses run parallel to the eaves, up the
+    // real slope; a gable continues the wall below it, measured up from the top floor.
+    const tri = verts.length / 9, roofIdx = [], gableIdx = [];
+    const uvs = new Float32Array(tri * 6);
+    const topY = topFloor.z;
+    const outlineLook = _roofGableLook(topFloor, scale);
+    const gableTile = _lookTile(outlineLook.look);
+    const P = (i) => new THREE.Vector3(verts[i * 3] / scale, verts[i * 3 + 1] / (scale * 0.8), verts[i * 3 + 2] / scale);
+    for (let t = 0; t < tri; t++) {
+        const a = P(t * 3), b = P(t * 3 + 1), c = P(t * 3 + 2);
+        const nrm = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+        if (nrm.lengthSq() < 1e-12) { roofIdx.push(t); continue; }
+        nrm.normalize();
+        const up = new THREE.Vector3(0, 1, 0);
+        if (Math.abs(nrm.y) < 0.2) {
+            const hdir = new THREE.Vector3().crossVectors(up, nrm).normalize();
+            [a, b, c].forEach((p, k) => { uvs[(t * 3 + k) * 2] = p.dot(hdir) / gableTile; uvs[(t * 3 + k) * 2 + 1] = (p.y - topY) / gableTile; });
+            gableIdx.push(t);
+        } else {
+            const hdir = new THREE.Vector3().crossVectors(up, nrm).normalize();
+            const sdir = new THREE.Vector3().crossVectors(nrm, hdir).normalize();
+            if (sdir.y < 0) sdir.negate();
+            [a, b, c].forEach((p, k) => { uvs[(t * 3 + k) * 2] = p.dot(hdir) / SHINGLE_TILE_M; uvs[(t * 3 + k) * 2 + 1] = p.dot(sdir) / SHINGLE_TILE_M; });
+            roofIdx.push(t);
+        }
+    }
+    // Reorder: roof triangles, then gable triangles, one group each.
+    const order = [...roofIdx, ...gableIdx], pos = new Float32Array(verts.length), uv = new Float32Array(uvs.length);
+    order.forEach((t, k) => { pos.set(verts.subarray(t * 9, t * 9 + 9), k * 9); uv.set(uvs.subarray(t * 6, t * 6 + 6), k * 6); });
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.computeVertexNormals();
     _fixNormals(geo);
+    geo.addGroup(0, roofIdx.length * 3, 0);
+    if (gableIdx.length) geo.addGroup(roofIdx.length * 3, gableIdx.length * 3, 1);
 
-    const mat = new THREE.MeshStandardMaterial({
-        color: ROOF_COLOR,
-        transparent: true,
-        opacity: ROOF_OPACITY,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        emissive: new THREE.Color(ROOF_COLOR),
-        emissiveIntensity: 0.03,
-    });
+    const see = { transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.DoubleSide };
+    let mat;
+    let frame = null;
+    if (covering === 'glass') {
+        mat = new THREE.MeshStandardMaterial({ ...see, opacity: GLASS_ROOF_OPACITY, color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.4 });
+        frame = _glassRoofFrame(pos, roofIdx.length, scale);
+    } else {
+        const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
+        mat = new THREE.MeshStandardMaterial({ ...see, map: _tiledWallTex(shingles), roughness: 0.9,
+            emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
+        _applyRelief(mat, covering === 'architectural-shingles' ? covering : 'shingles', shingles.heightSrc);
+    }
+    const gable = _wallFaceMaterial(outlineLook.look, outlineLook.color);
+    Object.assign(gable, see);
 
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, [mat, gable]);
     // Part of the cutaway (TJ): from above its eaves the roof stands between the camera and every room, so it fades
     // to CUT_OPACITY like a wall on the camera's side, and back to ROOF_OPACITY below them.
-    mesh.userData.wall = { roof: true, eaveY, front: false, target: ROOF_OPACITY };
-    walls?.push(mesh);
+    const state = { roof: true, eaveY, front: false, k: 1, kFront: CUT_OPACITY / ROOF_OPACITY, meshes: [mesh] };
+    mesh.userData.wall = state;
+    mat.userData.base = mat.opacity;
+    gable.userData.base = ROOF_OPACITY;
+    reg.wallStates.push(state);
+    reg.walls.push(mesh);
     parent.add(mesh);
+    // The glass roof's frame fades with its glass in the cutaway (its own material: the shared frame one must not).
+    if (frame) {
+        frame.material.userData.base = frame.material.opacity;
+        frame.userData.wall = state;
+        state.meshes.push(frame);
+        reg.walls.push(frame);
+        parent.add(frame);
+    }
+}
+
+// The gable ends' look: the top floor's outline material (its exterior look), and the exterior color that covers the
+// most of that outline's length.
+function _roofGableLook(topFloor, scale) {
+    let outline = null, area = 0;
+    for (const w of topFloor.walls || []) {
+        const pts = w.points || [];
+        if (pts.length < 4) continue;
+        const a = Math.abs(_signedArea(pts.map((p) => toScene(p, scale))));
+        if (a > area) { area = a; outline = w; }
+    }
+    const main = outline && _mainWallMat(outline);
+    const mat = main === 'open_posts' ? 'wood_paneling' : main && _kindOf(main) === 'wall' ? main : 'exterior_residential';
+    if (!outline || !PAINTABLE.has(mat)) return { look: mat, color: null };
+    const pts = outline.points, shell = [];
+    for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
+    const byColor = new Map();
+    for (let i = 0; i < pts.length - 1; i++) {
+        const [ca, cb] = _segColors(outline, i);
+        // The outside face: the +normal side (b) when it is outside the loop, else a.
+        const ext = _shellSide(shell[i].a, shell[i].b, shell) > 0 ? cb : ca;
+        if (!ext || ext === UNFINISHED) continue;
+        const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+        byColor.set(ext, (byColor.get(ext) || 0) + len);
+    }
+    let color = null, best = 0;
+    for (const [c, l] of byColor) if (l > best) { best = l; color = c; }
+    return { look: mat, color };
+}
+
+// -- block surfaces (shingles, planks) ------------------------------------------------------------------------------
+// One large tile per look, shared by every building: pieces of random length in exact rows, so the tile wraps on both
+// axes, with a tone per piece, broad mottling, and grain noise, so the repeat is not visible across a roof or a room.
+
+// Lays one row of pieces across a W-wide tile from a random start: draw(x, w) for each, again at x - W where a piece
+// wraps past the edge. The last piece closes the row exactly.
+function _blockRow(W, minW, maxW, draw) {
+    const start = _rand() * W;
+    for (let x = start; x < start + W - 1;) {
+        let w = minW + _rand() * (maxW - minW);
+        if (start + W - (x + w) < minW * 0.6) w = start + W - x;
+        const wx = x % W;
+        draw(wx, w);
+        if (wx + w > W) draw(wx - W, w);
+        x += w;
+    }
+}
+
+// Broad soft light and dark patches (alpha up to `strength`), wrapped so the tile stays seamless.
+function _mottle(ctx, W, n, minR, maxR, strength) {
+    for (let i = 0; i < n; i++) {
+        const x = _rand() * W, y = _rand() * W, r = minR + _rand() * (maxR - minR), a = strength * (0.4 + _rand() * 0.6);
+        const tone = _rand() < 0.5 ? '0,0,0' : '255,255,255';
+        for (const dx of [-W, 0, W]) for (const dy of [-W, 0, W]) {
+            if (x + dx + r < 0 || x + dx - r > W || y + dy + r < 0 || y + dy - r > W) continue;
+            const g = ctx.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+            g.addColorStop(0, `rgba(${tone},${a})`);
+            g.addColorStop(1, `rgba(${tone},0)`);
+            ctx.fillStyle = g;
+            ctx.fillRect(x + dx - r, y + dy - r, 2 * r, 2 * r);
+        }
+    }
+}
+
+// Per-pixel grain: each pixel's value nudged up to +/- amp, a few brighter flecks.
+function _grainNoise(ctx, W, amp, flecks) {
+    const img = ctx.getImageData(0, 0, W, W), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const n = (_rand() - 0.5) * 2 * amp + (_rand() < flecks ? amp * 2.5 : 0);
+        d[i] = Math.max(0, Math.min(255, d[i] + n));
+        d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+        d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+    }
+    ctx.putImageData(img, 0, 0);
+}
+
+function _downsized(c, size) {
+    if (c.width <= size) return c;
+    const o = document.createElement('canvas');
+    o.width = o.height = size;
+    o.getContext('2d').drawImage(c, 0, 0, size, size);
+    return o;
+}
+
+const SHINGLE_TILE_M = 3.0;
+// Asphalt shingle granule blend, slate gray-blue round the old flat roof color (ROOF_COLOR): charcoal at the roof's 45%
+// vanished on the dark map.
+const SHINGLE_BLEND = [[88, 95, 108], [96, 102, 113], [80, 87, 100], [103, 107, 115], [92, 95, 101], [85, 91, 99]];
+
+// A shingle roof on a 3 m tile, 0.14 m courses. row(y, course, px, tab) lays one course through tab(x, w, rgb, shadow),
+// which paints a tab and its relief (high toward its butt edge, the cuts and the course step low). Broad weathering
+// and granule noise go over the whole tile.
+function _shingleTile(seed, row) {
+    const W = 1024, px = W / SHINGLE_TILE_M;
+    const c = document.createElement('canvas'), hc = document.createElement('canvas');
+    c.width = c.height = hc.width = hc.height = W;
+    const ctx = c.getContext('2d'), hx = hc.getContext('2d');
+    const prev = _rand;
+    _rand = _mulberry32(_hash(seed));
+    const rows = Math.round(SHINGLE_TILE_M / 0.14), course = W / rows;
+    ctx.fillStyle = '#23272e';
+    ctx.fillRect(0, 0, W, W);
+    hx.fillStyle = '#000';
+    hx.fillRect(0, 0, W, W);
+    for (let r = 0; r < rows; r++) {
+        const y = r * course;
+        row(r, (x, w, rgb, shadow) => {
+            ctx.fillStyle = `rgb(${rgb.map((v) => Math.round(v)).join(',')})`;
+            ctx.fillRect(x + 1.5, y, w - 3, course - 2);
+            if (shadow) {
+                ctx.fillStyle = 'rgba(0,0,0,0.16)';
+                ctx.fillRect(x + 1.5, y + course * 0.58, w - 3, course * 0.42 - 2);
+            }
+            const g = hx.createLinearGradient(0, y, 0, y + course);
+            g.addColorStop(0, '#404040');
+            g.addColorStop(1, '#ffffff');
+            hx.fillStyle = g;
+            hx.fillRect(x + 1.5, y, w - 3, course - 2);
+        }, px, W);
+        // The butt edge of each course throws a thin shadow on the one below.
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(0, y + course - 2, W, 2);
+    }
+    _mottle(ctx, W, 18, 0.25 * px, 1.1 * px, 0.08);
+    _grainNoise(ctx, W, 9, 0.01);
+    _rand = prev;
+    return { c, hc };
+}
+
+// A blend tone with a small shift, and the odd tab or strip a shade off.
+function _shingleTone(spread, oddDark, oddLight) {
+    const base = SHINGLE_BLEND[Math.floor(_rand() * SHINGLE_BLEND.length)], odd = _rand();
+    const k = (odd < oddDark ? 0.82 : odd > 1 - oddLight ? 1.12 : 1) * (1 - spread / 2 + _rand() * spread);
+    return base.map((v) => v * k);
+}
+
+let _shingles = null;
+// Three-tab asphalt shingles, the common roof: strips of three equal tabs a third of a meter wide, each course offset
+// half a tab, so the layout is as regular as the real thing. Only the color varies: a tone per strip from the granule
+// blend, a smaller shift per tab, the odd strip a shade off, and weathering across the roof.
+function _shingleEntry() {
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_shingles && _shingles.size === size) return _shingles;
+    const { c, hc } = _shingleTile('shingles', (r, tab, px, W) => {
+        const tw = W / 9, off = (r % 2) * tw / 2;
+        for (let s = 0; s < 3; s++) {
+            const strip = _shingleTone(0.08, 0.05, 0.04);
+            for (let t = 0; t < 3; t++) {
+                const x = (off + (s * 3 + t) * tw) % W, k = 0.96 + _rand() * 0.08, rgb = strip.map((v) => v * k);
+                tab(x, tw, rgb, false);
+                if (x + tw > W) tab(x - W, tw, rgb, false);
+            }
+        }
+    });
+    _shingles = { canvas: _downsized(c, size), tileSizeM: SHINGLE_TILE_M, size, heightSrc: hc };
+    return _shingles;
+}
+
+// A greenhouse roof's aluminum frame, as boxes on the glass (scene units, roof triangles first in pos): a glazing bar
+// up each slope every GLAZING_BAR_M, a purlin across every PURLIN_M, and a frame member on every edge of a roof plane
+// (eaves, ridges, hips, valleys, rakes); the diagonal two triangles of one plane share gets none. One InstancedMesh.
+const GLAZING_BAR_M = 0.6, PURLIN_M = 1.2;
+const ROOF_BAR = { w: 0.045, d: 0.06 }, ROOF_EDGE = { w: 0.08, d: 0.08 };
+function _glassRoofFrame(pos, roofTris, scale) {
+    const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    const up = new THREE.Vector3(0, 1, 0), bars = [];
+    const planeKey = (n, d) => `${n.x.toFixed(3)},${n.y.toFixed(3)},${n.z.toFixed(3)},${(d / scale).toFixed(2)}`;
+    const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
+    const edges = new Map();
+    for (let t = 0; t < roofTris; t++) {
+        const tri = [V(t * 3), V(t * 3 + 1), V(t * 3 + 2)];
+        const n = new THREE.Vector3().subVectors(tri[1], tri[0]).cross(new THREE.Vector3().subVectors(tri[2], tri[0]));
+        if (n.lengthSq() < 1e-12) continue;
+        n.normalize();
+        if (n.y < 0) n.negate();
+        const h = Math.abs(n.y) > 0.999 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3().crossVectors(up, n).normalize();
+        const s = new THREE.Vector3().crossVectors(n, h).normalize();
+        const off = tri[0].dot(n), key = planeKey(n, off);
+        // Edges: one shared by two triangles of the same plane is the plane's internal diagonal.
+        for (let k = 0; k < 3; k++) {
+            const a = tri[k], b = tri[(k + 1) % 3], ka = ptKey(a), kb = ptKey(b);
+            const ek = (ka < kb ? ka + '|' + kb : kb + '|' + ka) + '|' + key;
+            const e = edges.get(ek);
+            if (e) e.n++; else edges.set(ek, { a, b, nrm: n, n: 1 });
+        }
+        // Bars clipped to the triangle: lines u = const (glazing bars) and v = const (purlins), on global grids so
+        // the triangles of one plane line up.
+        const uv = tri.map((p) => [p.dot(h), p.dot(s)]);
+        const clip = (axis, c) => {
+            const hits = [];
+            for (let k = 0; k < 3; k++) {
+                const p = uv[k], q = uv[(k + 1) % 3], dp = p[axis] - c, dq = q[axis] - c;
+                if ((dp < 0) === (dq < 0) || Math.abs(dp - dq) < 1e-9) continue;
+                const f = dp / (dp - dq);
+                hits.push(p[1 - axis] + f * (q[1 - axis] - p[1 - axis]));
+            }
+            return hits.length >= 2 ? [Math.min(...hits), Math.max(...hits)] : null;
+        };
+        const at = (u, v) => new THREE.Vector3().addScaledVector(h, u).addScaledVector(s, v).addScaledVector(n, off);
+        for (const [axis, step] of [[0, GLAZING_BAR_M * scale], [1, PURLIN_M * scale]]) {
+            const lo = Math.min(...uv.map((p) => p[axis])), hi = Math.max(...uv.map((p) => p[axis]));
+            for (let c = Math.ceil(lo / step) * step; c < hi; c += step) {
+                const seg = clip(axis, c);
+                if (!seg || seg[1] - seg[0] < 0.05 * scale) continue;
+                const a = axis === 0 ? at(c, seg[0]) : at(seg[0], c), b = axis === 0 ? at(c, seg[1]) : at(seg[1], c);
+                bars.push({ a, b, n, size: ROOF_BAR });
+            }
+        }
+    }
+    for (const e of edges.values()) if (e.n === 1) bars.push({ a: e.a, b: e.b, n: e.nrm, size: ROOF_EDGE, lift: true });
+    return bars.length ? _barsMesh(bars, _partMaterial('frame'), scale) : null;
+}
+
+// Boxes from a to b (scene units) as one InstancedMesh: size.w across, size.d along n (meters). lift: the box sits on
+// the surface n points away from (its underside on the line); else it is centered on the line. A post: along up, n
+// any horizontal direction.
+function _barsMesh(bars, mat, scale) {
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, bars.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), basis = new THREE.Matrix4();
+    bars.forEach((bar, i) => {
+        const along = new THREE.Vector3().subVectors(bar.b, bar.a), len = along.length();
+        along.normalize();
+        // A right-handed basis (x along the bar, y along n, z = x cross y): a reflection would twist the box.
+        const normal = bar.n.clone().addScaledVector(along, -bar.n.dot(along)).normalize();
+        const across = new THREE.Vector3().crossVectors(along, normal);
+        basis.makeBasis(along, normal, across);
+        q.setFromRotationMatrix(basis);
+        const c = new THREE.Vector3().addVectors(bar.a, bar.b).multiplyScalar(0.5);
+        if (bar.lift) c.addScaledVector(normal, bar.size.d * scale / 2);
+        m4.compose(c, q, new THREE.Vector3(len + (bar.lift ? bar.size.w * scale : 0), bar.size.d * scale, bar.size.w * scale));
+        mesh.setMatrixAt(i, m4);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+}
+
+// A floor's attached lean-tos (_annexWalls): wood posts at most ANNEX_BAY_M apart along the front, a header
+// following the roof's slope, a lean-to roof falling from the building's eave at the outline to the posts (the
+// building's covering), and a concrete slab. The roof is in the cutaway like the main roof.
+function _buildAnnexes(floor, scale, floorY, wallH, building, parent, reg) {
+    // On the ground floor only: a run off an upper floor or a basement has no ground for a slab and posts.
+    if (floor.floorNumber !== 1) return;
+    const annexes = _annexWalls(floor.walls || []);
+    if (!annexes.size) return;
+    const highY = floorY + wallH, maxRise = 1.2 * scale * 0.8;
+    const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
+    for (const w of annexes) {
+        const loop = w.points.map((p) => toScene(p, scale));
+        const edge = { a: loop[loop.length - 1], b: loop[0] };
+        const dx = edge.b.x - edge.a.x, dz = edge.b.z - edge.a.z, L = Math.hypot(dx, dz);
+        if (L < 1e-6) continue;
+        let nx = -dz / L, nz = dx / L;
+        const c = loop.reduce((s, p) => ({ x: s.x + p.x / loop.length, z: s.z + p.z / loop.length }), { x: 0, z: 0 });
+        if ((c.x - edge.a.x) * nx + (c.z - edge.a.z) * nz < 0) { nx = -nx; nz = -nz; }
+        const d = (p) => (p.x - edge.a.x) * nx + (p.z - edge.a.z) * nz;
+        const depth = Math.max(...loop.map(d));
+        if (depth <= 1e-6) continue;
+        // The fall keeps ANNEX_CLEAR_M under the header at the posts (a vehicle's clearance), so a deep run off a
+        // standard eave gets a low-slope roof (about 1 in 12), as attached carports are built.
+        const headerH = HEADER_H_M * scale * 0.8;
+        const clearFall = Math.max(0, highY - floorY - headerH - ANNEX_CLEAR_M * scale * 0.8);
+        const rise = Math.min(depth * LEAN_TO_PITCH, maxRise, clearFall);
+        const y = (p) => highY - rise * Math.max(0, Math.min(1, d(p) / depth));
+
+        // Posts and the header along the open run.
+        const bars = [], seen = new Set();
+        for (let i = 0; i < loop.length - 1; i++) {
+            const a = loop[i], b = loop[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
+            if (len < 0.05 * scale) continue;
+            const dir = new THREE.Vector3((b.x - a.x) / len, 0, (b.z - a.z) / len);
+            // A side running out from the wall is a drive-in opening: its header spans it on the corner posts alone.
+            // The front, along the wall, takes a post at most ANNEX_BAY_M apart (a car bay each).
+            const side = Math.abs(dir.x * dx / L + dir.z * dz / L) < 0.5;
+            const n = side ? 1 : Math.max(1, Math.ceil(len / (ANNEX_BAY_M * scale)));
+            for (let k = 0; k <= n; k++) {
+                const p = { x: a.x + (b.x - a.x) * k / n, z: a.z + (b.z - a.z) * k / n };
+                const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                bars.push({ a: new THREE.Vector3(p.x, floorY, p.z), b: new THREE.Vector3(p.x, y(p) - headerH, p.z), n: dir,
+                    size: { w: POST_W_M, d: POST_W_M } });
+            }
+            bars.push({ a: new THREE.Vector3(a.x, y(a) - headerH / 2, a.z), b: new THREE.Vector3(b.x, y(b) - headerH / 2, b.z),
+                n: new THREE.Vector3(0, 1, 0), size: { w: POST_W_M, d: HEADER_H_M } });
+        }
+        const posts = _barsMesh(bars, new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 }), scale);
+        parent.add(posts);
+        reg.solids.push(posts);
+
+        // The slab, then the roof (a plane over the run's footprint, its eaves overhanging the posts).
+        const closed = [...w.points, w.points[0]];
+        _buildFloorPlane({ walls: [{ points: closed }] }, scale, floorY, parent, 'concrete');
+        const verts = _planeRoof(loop, _overhangLoop(loop, 0.3 * scale), y, highY);
+        _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg, { covering, verts });
+    }
+}
+
+let _archShingles = null;
+// Architectural (laminated) shingles: tabs of random width, 0.16 to 0.4 m, a laminate shadow on about half, and a
+// tone per tab. Its relief has its own NORMAL_SCALE key: the normal cache is per look, and 'shingles' holds three-tab.
+function _architecturalShingleEntry() {
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_archShingles && _archShingles.size === size) return _archShingles;
+    const { c, hc } = _shingleTile('architectural-shingles', (r, tab, px, W) => {
+        _blockRow(W, 0.16 * px, 0.4 * px, (x, w) => tab(x, w, _shingleTone(0.12, 0.06, 0.05), _rand() < 0.5));
+    });
+    _archShingles = { canvas: _downsized(c, size), tileSizeM: SHINGLE_TILE_M, size, heightSrc: hc };
+    return _archShingles;
 }
 
 // -- footprint ----------------------------------------------------------------
@@ -1793,6 +3070,136 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale) {
 }
 
 // -- single gable over the bounding rectangle ---------------------------------
+
+// -- posts, lean-to and flat roofs ----------------------------------------------------------------------------------
+
+const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
+
+// A floor's open sides: 4x4 posts at the ends of every Open (Posts) or guardrail segment of its outline and at most
+// ANNEX_BAY_M (open) or POST_SPACING_M (guardrail) apart, and a header beam under the eave along each. Wood, or metal along a metal guardrail.
+function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
+    let outline = null, area = 0;
+    for (const w of sFloor.walls || []) {
+        const pts = w.points || [];
+        if (pts.length < 4) continue;
+        const a = Math.abs(_signedArea(pts.map((p) => toScene(p, scale))));
+        if (a > area) { area = a; outline = w; }
+    }
+    if (!outline) return;
+    const H = STANDARD_WALL_HEIGHT_M, top = floorY + H * scale * 0.8, half = POST_W_M * scale / 2;
+    const geos = { wood: new Geo(), metal: new Geo() }, seen = new Set();
+    const pts = outline.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+        const mat = _segMat(outline, i), kind = _kindOf(mat);
+        if (kind !== 'open' && kind !== 'guardrail') continue;
+        const geo = mat === 'guardrail_metal' ? geos.metal : geos.wood;
+        const p = pts[i], q = pts[i + 1], L = Math.hypot(q.x - p.x, q.y - p.y);
+        if (L < 0.05) continue;
+        // An Open (Posts) side spans up to a car bay between posts (a drive-in end stays open); a guardrail's run
+        // keeps the closer spacing.
+        const n = Math.max(1, Math.ceil(L / (kind === 'open' ? ANNEX_BAY_M : POST_SPACING_M)));
+        for (let k = 0; k <= n; k++) {
+            const pt = { x: p.x + (q.x - p.x) * k / n, y: p.y + (q.y - p.y) * k / n };
+            const id = `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)}`;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const s = toScene(pt, scale);
+            geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0);
+        }
+        _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale * 0.8, top, 0);
+    }
+    const mats = { wood: () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 }),
+        metal: () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH }) };
+    for (const k of ['wood', 'metal']) {
+        if (geos[k].empty) continue;
+        const mesh = new THREE.Mesh(geos[k].build(), mats[k]());
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+        reg.solids.push(mesh);
+    }
+}
+
+// The edge of loop (scene points) that runs along one of the other loops: both ends and its middle within tol of
+// it. The longest such edge, or null.
+function _sharedEdge(loop, others, tol) {
+    let best = null, bestL = 0;
+    for (let i = 0; i < loop.length; i++) {
+        const a = loop[i], b = loop[(i + 1) % loop.length], m = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+        const L = Math.hypot(b.x - a.x, b.z - a.z);
+        if (L <= bestL) continue;
+        if (others.some((o) => [a, b, m].every((p) => _distToLoop(p, o) <= tol))) { best = { a, b }; bestL = L; }
+    }
+    return best;
+}
+
+function _longestEdge(loop) {
+    let best = null, bestL = 0;
+    for (let i = 0; i < loop.length; i++) {
+        const a = loop[i], b = loop[(i + 1) % loop.length], L = Math.hypot(b.x - a.x, b.z - a.z);
+        if (L > bestL) { best = { a, b }; bestL = L; }
+    }
+    return best;
+}
+
+// A greenhouse: every plain wall segment of the top floor's walls is glass.
+function _allGlass(floor) {
+    let any = false;
+    for (const w of floor.walls || []) {
+        for (let i = 0; i < (w.points || []).length - 1; i++) {
+            const m = _segMat(w, i), k = _kindOf(m);
+            if (k !== 'wall') continue;
+            if (m !== 'glass' && m !== 'glass_thin') return false;
+            any = true;
+        }
+    }
+    return any;
+}
+
+// The loop pushed out from its centroid by d (scene units): the eaves' overhang.
+function _overhangLoop(loop, d) {
+    const c = loop.reduce((s, p) => ({ x: s.x + p.x / loop.length, z: s.z + p.z / loop.length }), { x: 0, z: 0 });
+    return loop.map((p) => _extend(p, c, d));
+}
+
+// Triangles of a roof plane over loop at heights y(p), plus vertical closing faces from the eave up to it along every
+// edge where it stands above the eave (a lean-to's sides). Flat array of x, y, z per vertex.
+function _planeRoof(loop, roofLoop, y, eaveY) {
+    const out = [];
+    const contour = roofLoop.map((p) => new THREE.Vector2(p.x, p.z));
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contour, [])) {
+        for (const p of [roofLoop[i], roofLoop[j], roofLoop[k]]) out.push(p.x, y(p), p.z);
+    }
+    for (let i = 0; i < loop.length; i++) {
+        const a = loop[i], b = loop[(i + 1) % loop.length], ya = y(a), yb = y(b);
+        if (ya <= eaveY + 1e-4 && yb <= eaveY + 1e-4) continue;
+        out.push(a.x, eaveY, a.z, b.x, eaveY, b.z, b.x, yb, b.z, a.x, eaveY, a.z, b.x, yb, b.z, a.x, ya, a.z);
+    }
+    return new Float32Array(out);
+}
+
+// A lean-to: one plane, highest along edge, falling at LEAN_TO_PITCH to the far side of the outline.
+function _leanToVerts(loop, edge, eaveY, maxRiseScene, scale) {
+    const dx = edge.b.x - edge.a.x, dz = edge.b.z - edge.a.z, L = Math.hypot(dx, dz);
+    if (L < 1e-6) return null;
+    let nx = -dz / L, nz = dx / L;
+    const c = loop.reduce((s, p) => ({ x: s.x + p.x / loop.length, z: s.z + p.z / loop.length }), { x: 0, z: 0 });
+    if ((c.x - edge.a.x) * nx + (c.z - edge.a.z) * nz < 0) { nx = -nx; nz = -nz; }
+    const d = (p) => (p.x - edge.a.x) * nx + (p.z - edge.a.z) * nz;
+    const depth = Math.max(...loop.map(d));
+    if (depth <= 1e-6) return null;
+    const rise = Math.min(depth * LEAN_TO_PITCH, maxRiseScene);
+    const y = (p) => eaveY + rise * Math.max(0, Math.min(1, 1 - d(p) / depth));
+    return _planeRoof(loop, _overhangLoop(loop, 0.3 * scale), y, eaveY);
+}
+
+// A flat roof: a slab just over the eave, with a fascia round it.
+function _flatVerts(loop, eaveY, scale) {
+    const t = 0.15 * scale * 0.8;
+    const roofLoop = _overhangLoop(loop, 0.2 * scale);
+    const top = _planeRoof(roofLoop, roofLoop, () => eaveY + t, eaveY);
+    return top;
+}
 
 function _boxGableVerts(building, scale, eaveY, maxRidgeScene) {
     const allPts = [];

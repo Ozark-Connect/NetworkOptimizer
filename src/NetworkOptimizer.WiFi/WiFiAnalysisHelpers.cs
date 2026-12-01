@@ -247,6 +247,7 @@ public static class WiFiAnalysisHelpers
                     AntennaGainDbi = antennaGain,
                     OrientationDeg = propAp.OrientationDeg,
                     MountType = propAp.MountType,
+                    HeightM = propAp.HeightM,
                     AntennaMode = propAp.AntennaMode
                 };
                 placed.Add((ap, clone));

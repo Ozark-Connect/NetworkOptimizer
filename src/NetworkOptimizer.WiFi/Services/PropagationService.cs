@@ -15,6 +15,24 @@ public class PropagationService
 
     private const double DefaultFloorHeightMeters = 3.0;
 
+    /// <summary>A client's height above its floor: the ray ends here unless the caller says otherwise.</summary>
+    internal const double ReceiverHeightMeters = 1.0;
+
+    /// <summary>
+    /// An AP's height above its floor: the height saved on the 3D map (clamped to a floor), else by mount (ceiling just
+    /// under the ceiling, wall 2.1 m, desktop 0.8 m).
+    /// </summary>
+    internal static double ResolveApHeight(PropagationAp ap)
+    {
+        if (ap.HeightM is double h && double.IsFinite(h)) return Math.Clamp(h, 0, DefaultFloorHeightMeters);
+        return ap.MountType switch
+        {
+            "wall" => 2.1,
+            "desktop" => 0.8,
+            _ => DefaultFloorHeightMeters - 0.1,
+        };
+    }
+
     // ITU-R P.1238 indoor path loss exponent (2.8 for residential/office at 5 GHz)
     private const double IndoorPathLossExponent = 2.8;
 
@@ -331,10 +349,13 @@ public class PropagationService
         }
 
         // Compute signal in both directions
+        // The "point" is the other AP: its height, not a client's (two ceiling APs pass over a wall hung below them).
         var signalAtAp2 = ComputeSignalAtPoint(
-            ap1, ap2.Latitude, ap2.Longitude, ap2.Floor, band, freqMhz, segmentsByFloor, buildings);
+            ap1, ap2.Latitude, ap2.Longitude, ap2.Floor, band, freqMhz, segmentsByFloor, buildings,
+            receiverHeightM: ResolveApHeight(ap2));
         var signalAtAp1 = ComputeSignalAtPoint(
-            ap2, ap1.Latitude, ap1.Longitude, ap1.Floor, band, freqMhz, segmentsByFloor, buildings);
+            ap2, ap1.Latitude, ap1.Longitude, ap1.Floor, band, freqMhz, segmentsByFloor, buildings,
+            receiverHeightM: ResolveApHeight(ap1));
 
         var result = signalAtAp2 >= thresholdDbm || signalAtAp1 >= thresholdDbm;
 
@@ -352,7 +373,8 @@ public class PropagationService
         string band, double freqMhz,
         Dictionary<int, List<WallSegment>> segmentsByFloor,
         List<BuildingFloorInfo>? buildings,
-        double receiverDeficitDb = 0.0)
+        double receiverDeficitDb = 0.0,
+        double receiverHeightM = ReceiverHeightMeters)
     {
         // 2D distance from AP to point
         var distance2d = HaversineDistance(ap.Latitude, ap.Longitude, pointLat, pointLng);
@@ -363,10 +385,19 @@ public class PropagationService
         var spansZero = Math.Min(ap.Floor, activeFloor) < 0 && Math.Max(ap.Floor, activeFloor) > 0;
         if (spansZero && !HasFloorZero(buildings, pointLat, pointLng, ap))
             floorSeparation--;
+        // The ray's heights, from the base of the lower of the two floors: a wall with a height band (a half wall, a
+        // ceiling-hung wall, a guardrail) attenuates only where the ray crosses it inside that band, and a slab not at
+        // all where the ray passes through a stair's opening in it.
+        var apUpper = floorSeparation > 0 && ap.Floor > activeFloor;
+        var rxUpper = floorSeparation > 0 && activeFloor > ap.Floor;
+        var apBase = apUpper ? floorSeparation * DefaultFloorHeightMeters : 0;
+        var rxBase = rxUpper ? floorSeparation * DefaultFloorHeightMeters : 0;
+        var zAp = apBase + ResolveApHeight(ap);
+        var zRx = rxBase + receiverHeightM;
         var floorLoss = 0.0;
         if (floorSeparation > 0)
         {
-            floorLoss = ComputeFloorLoss(ap, pointLat, pointLng, activeFloor, band, buildings);
+            floorLoss = ComputeFloorLoss(ap, pointLat, pointLng, activeFloor, band, buildings, zAp, zRx);
         }
 
         // 3D distance including floor separation
@@ -481,11 +512,11 @@ public class PropagationService
         var wallLoss = 0.0;
         if (segmentsByFloor.TryGetValue(activeFloor, out var activeFloorSegments))
         {
-            wallLoss += ComputeWallLoss(ap.Latitude, ap.Longitude, pointLat, pointLng, band, activeFloorSegments);
+            wallLoss += ComputeWallLoss(ap.Latitude, ap.Longitude, pointLat, pointLng, band, activeFloorSegments, zAp, zRx, rxBase);
         }
         if (floorSeparation > 0 && segmentsByFloor.TryGetValue(ap.Floor, out var apFloorSegments))
         {
-            wallLoss += ComputeWallLoss(ap.Latitude, ap.Longitude, pointLat, pointLng, band, apFloorSegments);
+            wallLoss += ComputeWallLoss(ap.Latitude, ap.Longitude, pointLat, pointLng, band, apFloorSegments, zAp, zRx, apBase);
         }
 
         // Signal = TX power + antenna gain - FSPL - wall loss - floor loss - receiver deficit
@@ -503,7 +534,7 @@ public class PropagationService
     /// </summary>
     private static double ComputeFloorLoss(
         PropagationAp ap, double pointLat, double pointLng,
-        int activeFloor, string band, List<BuildingFloorInfo>? buildings)
+        int activeFloor, string band, List<BuildingFloorInfo>? buildings, double zAp, double zRx)
     {
         if (buildings == null || buildings.Count == 0)
         {
@@ -535,11 +566,29 @@ public class PropagationService
         var minFloor = Math.Min(ap.Floor, activeFloor);
         var maxFloor = Math.Max(ap.Floor, activeFloor);
 
+        var k = 0;
         for (var f = minFloor + 1; f <= maxFloor; f++)
         {
             // Skip floor 0 if it doesn't exist (US residential: B1 is directly below 1st)
             if (f == 0 && !building.FloorMaterials.ContainsKey(0))
                 continue;
+
+            // The k-th slab up sits at k floor heights. Where the ray crosses it inside a stair's opening, it costs
+            // nothing. A crossing outside the ray (the two floor-0 tests can disagree) charges the slab as before.
+            k++;
+            if (building.Openings.TryGetValue(f, out var openings) && openings.Count > 0 && Math.Abs(zRx - zAp) > 1e-9)
+            {
+                var t = (k * DefaultFloorHeightMeters - zAp) / (zRx - zAp);
+                if (t >= 0 && t <= 1)
+                {
+                    var lat = ap.Latitude + t * (pointLat - ap.Latitude);
+                    var lng = ap.Longitude + t * (pointLng - ap.Longitude);
+                    var throughOpening = false;
+                    foreach (var o in openings)
+                        if (StairFootprint.Contains(o, lat, lng)) { throughOpening = true; break; }
+                    if (throughOpening) continue;
+                }
+            }
 
             var material = building.FloorMaterials.GetValueOrDefault(f, "floor_wood");
             totalLoss += MaterialAttenuation.GetAttenuation(material, band);
@@ -548,25 +597,51 @@ public class PropagationService
         return totalLoss;
     }
 
+    // zAp, zRx: the ray's two heights; floorBase: the base height of the floor these segments stand on (same frame).
     private double ComputeWallLoss(
         double apLat, double apLng,
         double pointLat, double pointLng,
         string band,
-        List<WallSegment> wallSegments)
+        List<WallSegment> wallSegments,
+        double zAp, double zRx, double floorBase)
     {
         var totalLoss = 0.0;
 
         foreach (var wall in wallSegments)
         {
-            if (LineSegmentsIntersect(
-                apLat, apLng, pointLat, pointLng,
-                wall.Lat1, wall.Lng1, wall.Lat2, wall.Lng2))
+            if (!wall.Banded)
             {
-                totalLoss += MaterialAttenuation.GetAttenuation(wall.Material, band);
+                // Full-height walls, doors, and windows: the plain 2D test, unchanged.
+                if (LineSegmentsIntersect(apLat, apLng, pointLat, pointLng, wall.Lat1, wall.Lng1, wall.Lat2, wall.Lng2))
+                    totalLoss += MaterialAttenuation.GetAttenuation(wall.Material, band);
+                continue;
             }
+            if (!TryIntersect(apLat, apLng, pointLat, pointLng, wall.Lat1, wall.Lng1, wall.Lat2, wall.Lng2, out var t))
+                continue;
+            var z = zAp + t * (zRx - zAp);
+            if (z >= floorBase + wall.Bottom && z <= floorBase + wall.Top)
+                totalLoss += MaterialAttenuation.GetAttenuation(wall.Material, band);
         }
 
         return totalLoss;
+    }
+
+    /// <summary>
+    /// <see cref="LineSegmentsIntersect"/> that also gives where: t along the first segment (0 at its start, 1 at its end).
+    /// </summary>
+    private static bool TryIntersect(
+        double ax1, double ay1, double ax2, double ay2,
+        double bx1, double by1, double bx2, double by2, out double t)
+    {
+        var d1 = CrossProduct(bx1, by1, bx2, by2, ax1, ay1);
+        var d2 = CrossProduct(bx1, by1, bx2, by2, ax2, ay2);
+        var d3 = CrossProduct(ax1, ay1, ax2, ay2, bx1, by1);
+        var d4 = CrossProduct(ax1, ay1, ax2, ay2, bx2, by2);
+        t = 0;
+        if (!(((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))))
+            return false;
+        t = d1 / (d1 - d2);
+        return true;
     }
 
     internal List<WallSegment> PrecomputeWallSegments(List<PropagationWall> walls)
@@ -579,6 +654,14 @@ public class PropagationService
                 var material = wall.Materials != null && i < wall.Materials.Count && wall.Materials[i] != null
                     ? wall.Materials[i]
                     : wall.Material;
+                var span = wall.Spans != null && i < wall.Spans.Count ? wall.Spans[i] : null;
+                var lengthM = HaversineDistance(wall.Points[i].Lat, wall.Points[i].Lng, wall.Points[i + 1].Lat, wall.Points[i + 1].Lng);
+                var (bottom, top) = WallHeights.Resolve(material, span, wall.FloorHeightM, lengthM);
+                var kind = WallHeights.KindOf(material);
+                // Only walls and guardrails go by their band; doors and windows keep their full loss.
+                var banded = kind is WallKind.Wall or WallKind.Guardrail && (bottom > 0 || top < 1);
+                // In meters on the floor's own height, as AP and receiver heights are: never the 3 m slab spacing.
+                var floorH = wall.FloorHeightM is > 0.5 ? wall.FloorHeightM.Value : WallHeights.StandardWallHeightM;
 
                 segments.Add(new WallSegment
                 {
@@ -586,7 +669,10 @@ public class PropagationService
                     Lng1 = wall.Points[i].Lng,
                     Lat2 = wall.Points[i + 1].Lat,
                     Lng2 = wall.Points[i + 1].Lng,
-                    Material = material
+                    Material = material,
+                    Banded = banded,
+                    Bottom = bottom * floorH,
+                    Top = top * floorH,
                 });
             }
         }
@@ -725,5 +811,9 @@ public class PropagationService
     {
         public double Lat1, Lng1, Lat2, Lng2;
         public string Material;
+        /// <summary>A wall or guardrail with a height band: attenuates only where the ray crosses inside it.</summary>
+        public bool Banded;
+        /// <summary>The band in meters above its floor (the fractions times the floor's own height), the frame AP heights use.</summary>
+        public double Bottom, Top;
     }
 }

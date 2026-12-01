@@ -20989,6 +20989,35 @@ tr.stats-row-filtered {
     background: rgba(51,56,68,0.9);
     color: var(--text-primary);
 }
+/* A Leaflet map's buttons under its address search (Signal Map, Speed Map), in the 2D LAN map's column:
+   4px apart, 4px under the search (not Leaflet's 10px), centered under the 36px search box. */
+.fp-view-controls {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+}
+.fp-view-controls .lan-flow-map-fullscreen-btn {
+    position: static;
+}
+.leaflet-top .leaflet-control.fp-view-controls {
+    margin-top: 4px;
+    margin-right: 12px;
+}
+.fp-view-controls a.lfm2d-btn {
+    text-decoration: none;
+    color: var(--text-secondary);
+}
+.fp-view-controls a.lfm2d-btn:hover {
+    color: var(--text-primary);
+}
+.lfm2d-btn.disabled,
+.lfm2d-btn.disabled:hover {
+    opacity: 0.4;
+    cursor: not-allowed;
+    background: rgba(26,29,35,0.9);
+    color: var(--text-secondary);
+}
 @media (max-width: 768px) {
     .lan-flow-map-2d-stage {
         height: auto;

@@ -954,6 +954,14 @@ namespace NetworkOptimizer.Storage.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("RoofCovering")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RoofShape")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.ToTable("Buildings", (string)null);
@@ -2352,6 +2360,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<int>("BuildingId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("CabinetsJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -2392,6 +2403,9 @@ namespace NetworkOptimizer.Storage.Migrations
 
                     b.Property<string>("SourceRef")
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StairsJson")
                         .HasColumnType("TEXT");
 
                     b.Property<double>("SwLatitude")

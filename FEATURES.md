@@ -116,13 +116,20 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **3D LAN Flow Map** - live 3D topology with animated download and upload flows for all LAN traffic
   - Overlays: Wi-Fi clients, wired clients, WAN globes, buildings and floor plans from the Signal Map
   - UniFi devices and clients drawn as 3D bodies built from their icons; a placed access point sits as it is mounted (ceiling, wall, or desktop) and faces the way its orientation arrow points on the Signal Map
-  - Clients sized and shaped by what they are (phone, laptop, TV, desktop, appliance), relative to each other rather than to scale; a TV sits parallel to the nearest wall
+  - Clients sized and shaped by what they are (phone, laptop, TV, desktop, appliance), relative to each other rather than to scale; a TV, a sound bar, or a big appliance (washer, dryer, range, fridge) sits parallel to the nearest wall
   - Buildings with wings get a gable roof per wing, joined in valleys, and floors that follow the drawn outline
   - Search by name or MAC, filter by band, WASD and mouse camera, fullscreen
   - Moves like a map: one finger or a left-drag moves across the site, a pinch or the wheel zooms toward your fingers or cursor, two fingers or a right-drag turn and tilt around the view's center
   - Wired links run like real cabling from your floor plans' walls: down the wall, under the floor or over the ceiling, and up to the other device; underground between buildings, through the soffit to an eave device, up to a satellite dish in the attic; desk switches lay their devices' cables out in nested lanes; cables to devices sitting together run as one bundle off the wall and split there; tidy right angles where no walls are drawn but devices are placed; straight links on a site with no walls and no placed devices
   - Rendered look: sun shadows, ambient occlusion, soft room lighting on the floors, plank, concrete (basements and garages) or OSB (sheds) floors, and a see-through ground showing basements and buried runs
   - Dollhouse walls: walls facing the camera, and the roof seen from above, fade as you orbit, so you see into every room
+  - Doors, windows, and glass walls as real 3D frames, leaves, glass, and hardware: entry double doors, carriage doors, sectional garage doors, sliders, french doors, double-hung windows
+  - Patios, covered decks, carports, sunrooms, and greenhouses: Open (Posts) sides with 4x4 posts and a header, guardrails, and a roof per building (Gable, Lean-to, or Flat, in Shingles, Architectural Shingles, or Glass; Auto leans an attached building against the larger one and roofs an all-glass building in glass); a run of Open (Posts) drawn out from a building's outline is an attached carport or porch, with a slab and its own lean-to roof off that wall
+  - Cabinets and countertops: base runs with drawers and a stone, wood, or laminate top, upper and tall cabinets, islands, in Shaker, Flat, Raised Panel, or Glass (uppers), painted any color or stained wood (grain)
+  - Closets found from your walls get louvered bifolds; wide doors into rooms are interior double doors; wood doors in nine styles (Six-panel, Shaker, Two-panel, Flat, Louvered, Glass, Barn, Shed, Shed with Glass); shed buildings default to shed doors
+  - Partial-height walls, ceiling-hung walls, and guardrails (wood, metal, glass) at their set height; stairs with landings and switchbacks, opening the floor above
+  - Wall textures with relief, wall colors per side, Unfinished walls (open studs on OSB), shed walls with exposed framing, and shingled roofs
+  - **High detail** in **Overlays** switches between full and lighter rendering; phones fall back to the lighter one when full detail fails; a paused map redraws only when something changes
   - **Mode** switch (**Map** / **Orbit**) in **Controls** (atop **Overlays** on a phone), remembered per user on every site: Orbit restores drag-to-rotate
   - **Reposition Device** and **Reset Position** (back to automatic placement; not for APs, whose position is their Signal Map place); **Hide Device** takes a client out of your own view of the map, and **Hide Group** removes a multi-client port's group node so its members draw from the device upstream, with **Hidden Devices** in Overlays to bring either back; run Upstream Discovery from a WAN globe, or move it with **Reposition ISP** (saved per WAN and ISP: a new ISP starts from the automatic spot) and **Reset Position**
   - Double-click a client for Client Performance, an access point for its clients in Wi-Fi Optimizer's Client Stats, a UniFi cellular modem monitored in Cellular Stats for its series there, a switch or gateway for Port Statistics, or a WAN globe for its ISP Health
@@ -588,12 +595,24 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Walls and doors from a material list (drywall to metal), drawn with snapping
     - Map toolbox: Pan, Select, Draw Layout, Undo, and AP and planned AP placement, with a Done button at the bottom that finishes one step at a time (Finish Shape, Done Drawing, Done, Done Editing)
     - Draw Layout starts on the building's outline material (any material, so a metal shed counts) until the floor's outline is closed, then on the last interior material used in that building; new floors take the building's outline material
-    - The Select tool (or Shift+drag) draws a box to select several wall segments, and Shift+click adds one; click or right-click a selected segment to change their material or delete them together
+    - The Select tool (or Shift+drag) draws a box to select several wall segments, and Shift+click adds one; click or right-click a selected segment to change their material, style, or colors, or delete them together
+    - Select works during Draw Layout, Draw Stairs, and Draw Cabinets: drawing pauses, and Done Selecting or Esc goes back to it
+    - A wall point placed within 15 cm of another wall's open end, or of its own shape's first point, lands on it exactly at any zoom, so walls join and outlines close (Shift places it freely)
     - Leaving the page while a wall is half drawn asks first
     - Deleting a segment from a closed outline keeps it one wall; redrawing the gap joins it back up and closes the outline, with the new piece facing the right way
     - Selecting segments that run in one straight line in one material offers **Merge**, which makes them one segment
+    - Selecting two segments on one line with a gap between them offers **Join**, which closes the gap: alike pieces merge into one segment, unlike ones keep their own with a fill between; two segments at a corner whose ends stop short (within 0.5 m) meet at the corner, closing an outline left open
+    - A wall's height as a percent from the floor or from the ceiling; partial walls attenuate the heatmap only where a signal passes through them
+    - Guardrail (Wood), Guardrail (Metal), and Guardrail (Glass) materials, and Exterior (Shed)
+    - A color per side of a wall, from paint and stain presets or any color, or Unfinished
+    - Draw Stairs: straight, L-shaped, or switchback stairs, up or down (down by default on a top floor over a basement), drawn live under the cursor and shown on the floors they join, with handrails or without (a stair enclosed by walls); the heatmap passes through their opening
+    - A door or window's Width, resized about its middle, and **Center** on its wall; a wood door's Style, or Auto (louvered onto a closet, Shed with Glass in a shed over 15 m2, Shed in a smaller one), for one door, a shape, or a selection
+    - A change made from a wall's popup keeps the walls selected
+    - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths), or out from the wall and then along it; a run stops at the wall or same-height cabinet it meets, a run drawn over another takes the other height and lines up with its ends, an island squares to the nearest wall (Shift draws free), and a new run takes the last style, countertop, and color; Width, Depth, Kind, Style, Countertop, Color, and Turn Front per run (Width fills the nearer gap first and keeps an end against a wall or cabinet in place; Depth keeps the back on the wall); the heatmap counts a cabinet only at its height
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace
     - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs (adopted APs by MAC, the rest as planned APs)
+    - Custom materials named as railings import as guardrails; a custom material's height band becomes the wall's height (Fill Above & Below keeps it full height)
+    - Cabinets a scan finds (and its sinks and dishwashers) import as cabinet runs: Base, Upper, or Tall by their height
     - Laid down as a template: drag and rotate on the map, or snap onto an existing building's outline as a new or replaced floor
     - Floors aligned in InnerSpace import as one building; each floor can be added as a new floor, mapped over an existing floor, or left out, and APs can be left out
     - Separate outlines on one floor import as separate buildings, or together with Import as one building

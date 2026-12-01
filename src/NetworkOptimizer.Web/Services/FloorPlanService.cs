@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.WiFi.Models;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -29,6 +30,11 @@ public interface IFloorPlanAdminService
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
     Task<Building?> UpdateBuildingAsync(int id, string name, double centerLat, double centerLng);
 
+    /// <summary>The building's roof shape and covering for the 3D map (RoofShapes); null or unknown = Auto.</summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
+    Task<Building?> UpdateBuildingRoofAsync(int id, string? shape, string? covering);
+
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
     Task<bool> DeleteBuildingAsync(int id);
@@ -42,7 +48,7 @@ public interface IFloorPlanAdminService
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
     Task<FloorPlan?> UpdateFloorAsync(int floorId, double? swLat = null, double? swLng = null,
         double? neLat = null, double? neLng = null, double? opacity = null, string? wallsJson = null,
-        string? label = null, string? floorMaterial = null);
+        string? label = null, string? floorMaterial = null, string? stairsJson = null, string? cabinetsJson = null);
 
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
@@ -74,14 +80,17 @@ public class FloorPlanService : IFloorPlanAdminService
     private readonly SiteContextService _siteContext;
     private readonly ILogger<FloorPlanService> _logger;
     private readonly string _floorPlanDirectory;
+    private readonly LanFlowMap.LanFlowMapCache? _lanMapCache;
 
     public FloorPlanService(
         NetworkOptimizer.Storage.Services.SiteDbContextFactory siteDbFactory,
         SiteContextService siteContext,
-        ILogger<FloorPlanService> logger)
+        ILogger<FloorPlanService> logger,
+        LanFlowMap.LanFlowMapCache lanMapCache)
         : this(siteDbFactory, siteContext, logger,
             GetFloorPlanDirectory(siteContext.Slug, siteContext.IsDefault))
     {
+        _lanMapCache = lanMapCache;
     }
 
     /// <summary>
@@ -105,8 +114,13 @@ public class FloorPlanService : IFloorPlanAdminService
     /// images are per-site rows; the main-DB factory would show the main site's
     /// buildings on every site's WiFi optimizer / floor plan / heatmap.
     /// </summary>
-    private NetworkOptimizerDbContext CreateSiteDb() =>
-        _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
+    private NetworkOptimizerDbContext CreateSiteDb()
+    {
+        var db = _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
+        // Any saved change to buildings or floors rebuilds the 3D map's snapshot on its next fetch, not up to 30 s later.
+        if (_lanMapCache != null) db.SavedChanges += (_, _) => _lanMapCache.MarkStale();
+        return db;
+    }
 
     /// <summary>A site's floor plan directory. The default site's is the floor plan root itself.</summary>
     internal static string GetFloorPlanDirectory(string slug, bool isDefault)
@@ -183,6 +197,17 @@ public class FloorPlanService : IFloorPlanAdminService
         return building;
     }
 
+    public async Task<Building?> UpdateBuildingRoofAsync(int id, string? shape, string? covering)
+    {
+        using var db = CreateSiteDb();
+        var building = await db.Buildings.FindAsync(id);
+        if (building == null) return null;
+        building.RoofShape = RoofShapes.Shapes.Contains(shape ?? "") ? shape : null;
+        building.RoofCovering = RoofShapes.Coverings.Contains(covering ?? "") ? covering : null;
+        await db.SaveChangesAsync();
+        return building;
+    }
+
     public async Task<bool> DeleteBuildingAsync(int id)
     {
         using var db = CreateSiteDb();
@@ -253,7 +278,7 @@ public class FloorPlanService : IFloorPlanAdminService
 
     public async Task<FloorPlan?> UpdateFloorAsync(int floorId, double? swLat = null, double? swLng = null,
         double? neLat = null, double? neLng = null, double? opacity = null, string? wallsJson = null,
-        string? label = null, string? floorMaterial = null)
+        string? label = null, string? floorMaterial = null, string? stairsJson = null, string? cabinetsJson = null)
     {
         using var db = CreateSiteDb();
         var floor = await db.FloorPlans.FindAsync(floorId);
@@ -265,6 +290,8 @@ public class FloorPlanService : IFloorPlanAdminService
         if (neLng.HasValue) floor.NeLongitude = neLng.Value;
         if (opacity.HasValue) floor.Opacity = opacity.Value;
         if (wallsJson != null) floor.WallsJson = wallsJson;
+        if (stairsJson != null) floor.StairsJson = stairsJson;
+        if (cabinetsJson != null) floor.CabinetsJson = cabinetsJson;
         if (label != null) floor.Label = label;
         if (floorMaterial != null) floor.FloorMaterial = floorMaterial;
         floor.UpdatedAt = DateTime.UtcNow;

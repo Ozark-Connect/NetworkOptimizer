@@ -944,6 +944,23 @@ else
                     if (window.MapAddressSearch) {{
                         window._speedTestMaps['{mapId}'].addrSearch = window.MapAddressSearch.add(map, {{ position: 'topright' }});
                     }}
+
+                    // Signal Map, under the search: where the floor plans and AP spots on this map are edited.
+                    const SignalLink = L.Control.extend({{
+                        options: {{ position: 'topright' }},
+                        onAdd: function () {{
+                            const col = L.DomUtil.create('div', 'fp-view-controls');
+                            const a = L.DomUtil.create('a', 'lfm2d-btn', col);
+                            a.href = '/wifi-optimizer?tab=floorplan';
+                            a.setAttribute('data-tooltip', 'Open Signal Map to Edit Floorplan');
+                            a.setAttribute('data-tooltip-hover-only', '');
+                            a.setAttribute('aria-label', 'Open Signal Map to Edit Floorplan');
+                            a.innerHTML = '<svg xmlns=""http://www.w3.org/2000/svg"" width=""16"" height=""16"" viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round"" stroke-linejoin=""round""><path d=""M12 2H3.5A1.5 1.5 0 0 0 2 3.5v17A1.5 1.5 0 0 0 3.5 22h17a1.5 1.5 0 0 0 1.5-1.5V12""/><circle cx=""6"" cy=""18"" r=""1.4"" fill=""currentColor"" stroke=""none""/><path d=""M6 13a5 5 0 0 1 5 5""/><path d=""M6 8.5a9.5 9.5 0 0 1 9.5 9.5""/><path d=""M15.6 6.1 19.2 2.5a1.7 1.7 0 0 1 2.4 2.4L18 8.5l-3.6 1.1Z""/></svg>';
+                            L.DomEvent.disableClickPropagation(col);
+                            return col;
+                        }}
+                    }});
+                    new SignalLink().addTo(map);
                 }})();
             ");
 

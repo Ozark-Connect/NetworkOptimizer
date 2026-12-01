@@ -98,7 +98,46 @@ function offsetPolyline(pts, a, b) {
     return out;
 }
 
+// A wall segment's kind by its material prefix (WallHeights.KindOf) and its band [bottom, top] as fractions of the wall
+// height: the snapshot's, else full height for a wall and 0.91 m of 2.9 for a guardrail (an older server sends none).
+function _segKind(w, i) {
+    const m = String((w.materials && w.materials[i]) || w.material || '');
+    return m.startsWith('door_') ? 'door' : m.startsWith('window_') ? 'window' : m.startsWith('guardrail_') ? 'guardrail'
+        : m === 'open_posts' ? 'open' : 'wall';
+}
+function _segBand(w, i) {
+    const b = w.bands && w.bands[i];
+    if (Array.isArray(b) && b.length === 2 && b[1] > b[0]) return b;
+    return _segKind(w, i) === 'guardrail' ? [0, 0.91 / 2.9] : [0, 1];
+}
+// True for a segment cables route along: any opening, and a wall or guardrail that runs floor to (near) ceiling.
+function _cableWall(w, i) {
+    const k = _segKind(w, i);
+    if (k === 'door' || k === 'window') return true;
+    if (k === 'open') return false;
+    const [b0, b1] = _segBand(w, i);
+    return b0 <= 0.02 && b1 >= 0.9;
+}
+
+// The detail tier saved per browser (not per site: it belongs to the device), and the crash guard's boot flag.
+const DETAIL_KEY = 'lanFlowMapDetail';
+const DETAIL_BOOT_KEY = 'lanFlowMapDetailBoot';
+
+// A material and every texture it holds. A shared texture (wall looks clone one) is freed when its last clone goes.
+function _disposeMaterial(m) {
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap']) if (m[k]) m[k].dispose();
+    m.dispose();
+}
+
 class MapAOPass extends GTAOPass {
+    // three r167's GTAOPass.dispose leaves gtaoMaterial and blendMaterial: two shader programs leaked on every switch
+    // from the low detail tier back to high.
+    dispose() {
+        super.dispose();
+        this.gtaoMaterial?.dispose();
+        this.blendMaterial?.dispose();
+    }
+
     overrideVisibility() {
         super.overrideVisibility();
         for (const g of this.skip || []) if (g) g.visible = false;
@@ -109,8 +148,8 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=20';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=8';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=52';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=10';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -177,6 +216,8 @@ const CABLE_REST_OPACITY = 0.7;
 
 // A switch, gateway or AP this close to a wall (metres) locks parallel to it instead of facing the camera.
 const NET_WALL_LOCK_M = 1.0;
+// How long a still (paused) scene keeps drawing every frame after input or new data: hover glows and eased moves settle.
+const STILL_WAKE_MS = 1500;
 
 // Fade-in (ms) applied to a client re-attached to a different AP during roam playback.
 const ROAM_FADE_MS = 350;
@@ -529,19 +570,26 @@ export class LanFlowMap {
         const rect = this.canvas.getBoundingClientRect();
         const width = Math.max(rect.width || this.canvas.clientWidth || 800, 320);
         const height = Math.max(rect.height || this.canvas.clientHeight || 480, 240);
-        // A touch device (a phone, a tablet) gets a smaller GPU budget: at full quality iOS killed the tab for memory
-        // on load (a blank page, then a reload). No ambient occlusion, a smaller shadow map, 2x MSAA in the composer
-        // only, and a lower pixel ratio.
-        const touch = !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
-        this._pixelRatio = Math.min(window.devicePixelRatio || 1, touch ? 1.5 : 2);
+        // The detail tier (_pickTier): the low tier is a smaller GPU budget, because at full quality iOS killed the tab
+        // for memory on load (a blank page, then a reload). No ambient occlusion, a smaller shadow map, 2x MSAA in the
+        // composer only, a lower pixel ratio, smaller textures, and no relief.
+        this._isTouch = !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+        this._tier = this._pickTier();
+        const low = this._tier === 'low';
+        this._pixelRatio = Math.min(window.devicePixelRatio || 1, low ? 1.5 : 2);
+        this._frameMs = 1000 / (low ? 60 : 120);
 
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.canvas,
-            // The composer's multisampled target antialiases the scene; the canvas only shows its output.
-            antialias: !touch,
+            // The composer's multisampled target antialiases the scene; the canvas only shows its output. Fixed when
+            // the context is made: a later tier switch keeps it, and needs not change it.
+            antialias: !low,
             alpha: false,
             powerPreference: 'high-performance',
         });
+        // A lost context (the browser reclaiming GPU memory) means this device cannot hold the high tier.
+        this.canvas.addEventListener('webglcontextlost', () => { try { localStorage.setItem(DETAIL_KEY, 'low'); } catch { } });
+        this.canvas.addEventListener('webglcontextrestored', () => this._applyTier('low'));
         this.renderer.setPixelRatio(this._pixelRatio);
         this.renderer.setSize(width, height, false);
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -549,7 +597,7 @@ export class LanFlowMap {
         this.renderer.toneMappingExposure = 1.0;
         // Soft sun shadows, rendered only when something that casts one changes (_shadowDirty), never per frame.
         this.renderer.shadowMap.enabled = true;
-        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.shadowMap.type = low ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
         this.renderer.shadowMap.autoUpdate = false;
         this._shadowDirty = true;
 
@@ -569,17 +617,12 @@ export class LanFlowMap {
         // A multisampled target: the composer's own buffers otherwise drop the renderer's antialiasing.
         // A stencil buffer for the cables' depth-only passes (_pipeDepthMesh). Only the color is resolved: no pass reads
         // this target's depth, and resolving multisampled depth and stencil cost ~25 ms a frame at 1440p (ANGLE, D3D11).
-        this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(width, height, {
-            type: THREE.HalfFloatType, samples: touch ? 2 : 4, stencilBuffer: true, resolveDepthBuffer: false, resolveStencilBuffer: false,
-        }));
+        this.composer = new EffectComposer(this.renderer, this._composerTarget(width, height));
         this.composer.setPixelRatio(this._pixelRatio);
         this.composer.setSize(width, height);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
-        // Ambient occlusion: soft darkening where things meet. Its radius follows the map's meters (_rebuildBuildings).
-        if (!touch) {
-            this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
-            this.composer.addPass(this.aoPass);
-        }
+        // Ambient occlusion: soft darkening where things meet. Its radius follows the map's meters (_setupAoPass).
+        if (!low) this._setupAoPass(width, height);
         this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(width, height),
             0.45,   // strength (0.85 was too intense, 0.21 was too tame, this is the middle)
@@ -695,7 +738,12 @@ export class LanFlowMap {
         });
         this.controls.addEventListener('end', saveCamera);
         this._saveCameraOnHide = () => { if (document.visibilityState === 'hidden') saveCamera(); };
-        this._saveCameraOnLeave = saveCamera;
+        // Leaving cleanly (pagehide, or unmount in destroy) proves the high start did not crash, even if the map never
+        // drew (scrolled below the fold, or paused): the crash guard's boot flag goes. A tab the OS kills fires neither.
+        this._saveCameraOnLeave = () => {
+            saveCamera();
+            if (this._guardFrames > 0) { this._guardFrames = 0; try { localStorage.removeItem(DETAIL_BOOT_KEY); } catch { } }
+        };
         document.addEventListener('visibilitychange', this._saveCameraOnHide);
         window.addEventListener('pagehide', this._saveCameraOnLeave);
 
@@ -710,7 +758,7 @@ export class LanFlowMap {
         const key = new THREE.DirectionalLight(0xfff4e6, 1.1);
         key.position.set(40, 60, 30);
         key.castShadow = true;
-        key.shadow.mapSize.setScalar(touch ? 1024 : 2048);
+        key.shadow.mapSize.setScalar(low ? 1024 : 2048);
         key.shadow.bias = -0.0004;
         key.shadow.normalBias = 0.02;
         this._sun = key;
@@ -725,6 +773,103 @@ export class LanFlowMap {
         this.labelGroup = new THREE.Group();
         this.scene.add(this.buildingGroup, this.nodeGroup, this.linkGroup, this.cloudGroup, this.particleGroup, this.labelGroup);
         if (this.aoPass) this.aoPass.skip = [this.linkGroup, this.particleGroup, this.labelGroup, this.cloudGroup];
+    }
+
+    // -- detail tiers (high / low) ----------------------------------------------------------------------------------
+
+    // The tier at load: ?detail=high|low in the page URL, else the one saved in this browser (the right tier belongs
+    // to the device, not the user), else high. A touch device tries high behind a crash guard: a high start that
+    // never finished (the tab killed for memory) falls back to low, and stays there.
+    _pickTier() {
+        const forced = new URLSearchParams(window.location.search).get('detail');
+        if (forced === 'high' || forced === 'low') return forced;
+        let saved = null;
+        try { saved = localStorage.getItem(DETAIL_KEY); } catch { return this._isTouch ? 'low' : 'high'; }
+        if (saved === 'low') return 'low';
+        if (!this._isTouch) return 'high';
+        return this._bootGuard();
+    }
+
+    // A touch device starting high: the boot flag, set until 120 frames have rendered. Found set, the last high
+    // start never finished.
+    _bootGuard() {
+        try {
+            if (localStorage.getItem(DETAIL_BOOT_KEY)) {
+                localStorage.setItem(DETAIL_KEY, 'low');
+                localStorage.removeItem(DETAIL_BOOT_KEY);
+                return 'low';
+            }
+            localStorage.setItem(DETAIL_BOOT_KEY, '1');
+            this._guardFrames = 120;
+            return 'high';
+        } catch {
+            return 'low';   // storage blocked (private mode): the guard cannot work
+        }
+    }
+
+    // The composer's target. One helper for init and every tier switch, so the options cannot drift: the stencil
+    // buffer carries the cables' depth passes, and resolving multisampled depth and stencil cost ~25 ms a frame.
+    _composerTarget(width, height) {
+        return new THREE.WebGLRenderTarget(width, height, {
+            type: THREE.HalfFloatType, samples: this._tier === 'low' ? 2 : 4, stencilBuffer: true,
+            resolveDepthBuffer: false, resolveStencilBuffer: false,
+        });
+    }
+
+    _setupAoPass(width, height) {
+        this.aoPass = new MapAOPass(this.scene, this.camera, width, height);
+        this.composer.insertPass(this.aoPass, 1);   // right after the RenderPass
+        if (this.linkGroup) this.aoPass.skip = [this.linkGroup, this.particleGroup, this.labelGroup, this.cloudGroup];
+        this._setAoRadius();
+    }
+
+    // AO in the map's meters: a contact shadow about half a meter deep.
+    _setAoRadius() {
+        const s = Number.isFinite(this._anchorScale) ? this._anchorScale : 1;
+        this.aoPass?.updateGtaoMaterial({ radius: 0.5 * s, thickness: 0.5 * s, distanceExponent: 1.5, scale: 1 });
+    }
+
+    // Switches the detail tier in place (the Overlays toggle, a lost context). Saved only from the toggle.
+    _applyTier(tier, fromToggle = false) {
+        if (!this.renderer || this._destroyed) return;
+        this._tier = tier === 'low' ? 'low' : 'high';
+        const low = this._tier === 'low';
+        if (fromToggle) {
+            try { localStorage.setItem(DETAIL_KEY, this._tier); } catch { }
+            // Choosing high again on a touch device re-arms the crash guard.
+            if (!low && this._isTouch) { try { localStorage.setItem(DETAIL_BOOT_KEY, '1'); this._guardFrames = 120; } catch { } }
+        }
+        const rect = this.canvas.getBoundingClientRect();
+        const width = Math.max(rect.width || this.canvas.clientWidth || 800, 320);
+        const height = Math.max(rect.height || this.canvas.clientHeight || 480, 240);
+        this._pixelRatio = Math.min(window.devicePixelRatio || 1, low ? 1.5 : 2);
+        this.renderer.setPixelRatio(this._pixelRatio);
+        // reset() disposes the old pair and clones this target for the second buffer; it keeps its stored size, so
+        // the size is set again after it.
+        this.composer.reset(this._composerTarget(width, height));
+        this.composer.setPixelRatio(this._pixelRatio);
+        this.composer.setSize(width, height);
+        if (low && this.aoPass) {
+            // A disabled GTAO pass still holds its full-resolution targets: take it out.
+            this.composer.removePass(this.aoPass);
+            this.aoPass.dispose();
+            this.aoPass = null;
+        } else if (!low && !this.aoPass) {
+            this._setupAoPass(width, height);
+        }
+        this.renderer.shadowMap.type = low ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+        const n = low ? 1024 : 2048;
+        this._sun.shadow.mapSize.set(n, n);
+        this._sun.shadow.map?.dispose();
+        this._sun.shadow.map = null;
+        // A shadow type change needs every lit material recompiled.
+        this.scene.traverse((o) => { for (const m of [].concat(o.material || [])) m.needsUpdate = true; });
+        this._shadowDirty = true;
+        this._frameMs = 1000 / (low ? 60 : 120);
+        if (this._lastSnap) this._rebuildBuildings(this._lastSnap);
+        // Last: composer.setSize resizes every pass, bloom included, and _handleResize sets bloom's tier size.
+        this._handleResize();
+        this._panels?.detailRow?.classList.toggle('is-on', !low);
     }
 
     _initInteractions() {
@@ -744,6 +889,11 @@ export class LanFlowMap {
             firstSeen = false;
         });
         this._visibilityObserver.observe(this.canvas);
+        // Any input on the page wakes a still scene (render loop above): a hover, a click, a scroll, a key, or a panel
+        // control changing what the map shows.
+        this._wake = () => { this._wakeUntil = performance.now() + STILL_WAKE_MS; };
+        this._wakeEvents = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'input', 'change'];
+        for (const ev of this._wakeEvents) document.addEventListener(ev, this._wake, { passive: true, capture: true });
 
         // A finger shows a tooltip only by a tap (pointerup below), never while it drags to rotate.
         this.canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this._onPointerMove(e); });
@@ -910,9 +1060,18 @@ export class LanFlowMap {
         const rect = this.canvas.getBoundingClientRect();
         const width = Math.max(rect.width || this.canvas.clientWidth || 800, 320);
         const height = Math.max(rect.height || this.canvas.clientHeight || 480, 240);
+        // The crash guard covers Fullscreen too: a canvas growing past 1.5x on a touch device in the high tier re-arms
+        // it, so a tab killed for memory there comes back low.
+        if (this._isTouch && this._tier === 'high') {
+            const px = width * height;
+            if (this._lastPx && px > this._lastPx * 1.5) { try { localStorage.setItem(DETAIL_BOOT_KEY, '1'); this._guardFrames = 120; } catch { } }
+            this._lastPx = px;
+        }
         this.renderer.setSize(width, height, false);
         this.composer?.setSize(width, height);
-        this.bloomPass?.setSize(width, height);
+        // After the composer (it resizes every pass): bloom at half size on the low tier.
+        const f = this._tier === 'low' ? 0.5 : 1;
+        this.bloomPass?.setSize(width * f, height * f);
         this.camera.aspect = width / height;
         this.camera.updateProjectionMatrix();
     }
@@ -944,6 +1103,7 @@ export class LanFlowMap {
         if (this._healthUnsub) { this._healthUnsub(); this._healthUnsub = null; }
         // Leaving the page saves the view (pagehide); unmounting does too, before the listeners go.
         this._saveCameraOnLeave?.();
+        if (this._wake) for (const ev of this._wakeEvents) document.removeEventListener(ev, this._wake, { capture: true });
         if (this._saveCameraOnHide) document.removeEventListener('visibilitychange', this._saveCameraOnHide);
         if (this._saveCameraOnLeave) window.removeEventListener('pagehide', this._saveCameraOnLeave);
         this._destroyed = true;
@@ -983,17 +1143,16 @@ export class LanFlowMap {
     }
 
     _disposeScene() {
-        const disposeMat = (m) => {
-            if (m.map) m.map.dispose();
-            m.dispose();
-        };
+        const disposeMat = _disposeMaterial;
         const disposeGroup = (g) => {
             g.traverse((obj) => {
                 if (obj.geometry) obj.geometry.dispose();
+                if (obj.isInstancedMesh) obj.dispose();   // its instance buffers (a glass roof's frame)
                 if (obj.material) {
                     if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
                     else disposeMat(obj.material);
                 }
+                if (obj.customDepthMaterial) disposeMat(obj.customDepthMaterial);
             });
             while (g.children.length) g.remove(g.children[0]);
         };
@@ -1050,6 +1209,7 @@ export class LanFlowMap {
     async _loadSnapshot(prefetched = null) {
         try {
             const raw = prefetched ?? await this._fetchSnapshot();
+            this._wake?.();
             flowData.publishSnapshot(raw);
             const snap = this._collapseHidden(raw);
             this._snapshot = snap;
@@ -1078,14 +1238,18 @@ export class LanFlowMap {
     }
 
     _rebuildBuildings(snap) {
-        const disposeMat = (m) => { if (m.map) m.map.dispose(); m.dispose(); };
+        const disposeMat = _disposeMaterial;
         const disposeGroup = (g) => {
             g.traverse((obj) => {
                 if (obj.geometry) obj.geometry.dispose();
+                if (obj.isInstancedMesh) obj.dispose();   // its instance buffers (a glass roof's frame)
                 if (obj.material) {
                     if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
                     else disposeMat(obj.material);
                 }
+                // A wall's dithered shadow material (and its 1x1 alpha texture): left alive, every rebuild kept the
+                // last build's shadow materials and their shader programs in use.
+                if (obj.customDepthMaterial) disposeMat(obj.customDepthMaterial);
             });
             while (g.children.length) g.remove(g.children[0]);
         };
@@ -1093,13 +1257,13 @@ export class LanFlowMap {
             disposeGroup(this.buildingGroup);
             this.scene.remove(this.buildingGroup);
         }
-        this.buildingGroup = buildBuildings(snap);
+        // Kept so a tier switch can rebuild the buildings with its textures.
+        this._lastSnap = snap;
+        this.buildingGroup = buildBuildings(snap, { tier: this._tier, maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy() });
         this.buildingGroup.visible = this._overlays.buildings;
         this.scene.add(this.buildingGroup);
         this._fitSun();
-        // AO in the map's meters: a contact shadow about half a meter deep.
-        const s = Number.isFinite(this._anchorScale) ? this._anchorScale : 1;
-        this.aoPass?.updateGtaoMaterial({ radius: 0.5 * s, thickness: 0.5 * s, distanceExponent: 1.5, scale: 1 });
+        this._setAoRadius();
         this._shadowDirty = true;
     }
 
@@ -1111,6 +1275,8 @@ export class LanFlowMap {
         // out stretched one shadow map so thin that a device's shadow was a texel or two and blurred away (TJ).
         const box = new THREE.Box3();
         for (const wall of this.buildingGroup?.userData.walls || []) box.expandByObject(wall);
+        // Opaque builds (guardrails, stairs) too: a deck railing outside the walls keeps its shadow.
+        for (const solid of this.buildingGroup?.userData.solids || []) box.expandByObject(solid);
         for (const [id, p] of this._positions) if (!this._cloudMeshes?.has(id)) box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z));
         if (box.isEmpty()) return;
         const c = box.getCenter(new THREE.Vector3()), r = Math.max(10, box.getSize(new THREE.Vector3()).length() / 2);
@@ -1487,7 +1653,8 @@ export class LanFlowMap {
             : isSlimModel(node.model) ? DEPTH.wallPlate
             : node.kind !== NODE_KIND.AccessPoint ? DEPTH.chassis
             : isStandMountModel(node.model) ? DEPTH.wallPlate : DEPTH.accessPoint;
-        return { url, shape: { depth } };
+        // An indoor access point's back (its mounting side) is grey, as the hardware's is; an outdoor one is white all around.
+        return { url, shape: { depth, greyBack: node.kind === NODE_KIND.AccessPoint && !isOutdoorApModel(node.model) } };
     }
 
     // Swap a node's primitive core for its icon body: at once when the body is cached, else
@@ -1610,6 +1777,14 @@ export class LanFlowMap {
                 for (const wall of floor.walls || []) {
                     const pts = wall.points || [];
                     for (let i = 0; i < pts.length - 1; i++) {
+                        // A device hangs on no guardrail, and on a partial wall only within its height (a TV never
+                        // floats above a railing).
+                        const kind = _segKind(wall, i);
+                        if (kind === 'guardrail' || kind === 'open') continue;
+                        if (kind === 'wall') {
+                            const [b0, b1] = _segBand(wall, i), h = (pos.y - floorY) / wallH;
+                            if (h < b0 - 0.02 || h > b1 + 0.02) continue;
+                        }
                         const ax = -pts[i].x * scale, az = pts[i].y * scale;
                         const dx = -pts[i + 1].x * scale - ax, dz = pts[i + 1].y * scale - az;
                         const len2 = dx * dx + dz * dz;
@@ -2737,8 +2912,7 @@ export class LanFlowMap {
         // 240+ Hz monitors we run at 120 instead of burning GPU for an
         // essentially-static scene. 120 over the more usual 60 because the
         // particle streams look noticeably smoother at the higher cap.
-        const TARGET_FPS = 120;
-        const FRAME_MS = 1000 / TARGET_FPS;
+        // The cap is per tier (this._frameMs): 120 fps high, 60 low.
         let lastTickMs = 0;
         let accumulator = 0;
 
@@ -2753,7 +2927,7 @@ export class LanFlowMap {
             const rawDelta = lastTickMs ? Math.min(now - lastTickMs, 100) : 0;
             lastTickMs = now;
             accumulator += rawDelta;
-            if (accumulator < FRAME_MS) return;
+            if (accumulator < this._frameMs) return;
             // dt = time since the last ACCEPTED render, not since the last RAF
             // callback. Otherwise on a 240 Hz monitor with a 120 fps cap, we'd
             // advance particles by ~4 ms of physics while ~8 ms of wall-clock
@@ -2762,7 +2936,7 @@ export class LanFlowMap {
             const dt = Math.min(accumulator / 1000, 0.1);
             // Use modulo (not reset) to preserve leftover time and avoid drift
             // that would settle the effective cap below the target.
-            accumulator = accumulator % FRAME_MS;
+            accumulator = accumulator % this._frameMs;
 
             // The fly-in waits for two smooth frames in a row (under 50 ms), or 3 s at most; a touch from the viewer
             // while it waits cancels it, so it never pulls the view away from them.
@@ -2907,6 +3081,24 @@ export class LanFlowMap {
             // mounted below the fold, and arrow-key scrubbing drives the timeline both maps share.
             if (!this._onScreen || document.hidden) return;
 
+            // A still scene is not redrawn: while paused (no particles move), a frame draws only when the camera moved,
+            // a fade, fly-in, nudge, or shadow is under way, or the viewer or new data touched it in the last
+            // STILL_WAKE_MS; otherwise once a second, so a change no one flagged still shows. Live or playing, every
+            // frame draws, up to the cap.
+            if (this._paused) {
+                const cam = this.camera, tgt = this.controls?.target;
+                const v = [cam.position.x, cam.position.y, cam.position.z, cam.quaternion.x, cam.quaternion.y, cam.quaternion.z,
+                    cam.quaternion.w, tgt?.x ?? 0, tgt?.y ?? 0, tgt?.z ?? 0, this.canvas.width, this.canvas.height];
+                const last = this._stillSig || (this._stillSig = new Float64Array(12).fill(NaN));
+                let moved = false;
+                for (let i = 0; i < 12; i++) { if (!(Math.abs(v[i] - last[i]) < 1e-5)) moved = true; last[i] = v[i]; }
+                const keyHeld = !!this._keys && Object.keys(this._keys).some((k) => this._keys[k]);
+                const busy = moved || keyHeld || !!this._flyInWait || now < (this._flyInUntil || 0) || !!this._repositionMode
+                    || !!this._wallsFading || this._shadowDirty || now < (this._wakeUntil || 0);
+                if (!busy && now - (this._lastDrawAt || 0) < 1000) return;
+            }
+            this._lastDrawAt = now;
+
             // Freeze particle motion while paused (Live or Historic) so the
             // dots visibly stop with the polling; otherwise they keep flowing
             // off whatever the last rate snapshot was.
@@ -2936,7 +3128,11 @@ export class LanFlowMap {
 
             // Camera-distance size compensation for devices, pipes, particles.
             this._applyZoomScaling();
-            if (updateWallCutaway(this.buildingGroup, this.camera, dt)) this._shadowDirty = true;
+            // A fading wall dims its shadow every frame on the high tier; the low tier redraws the shadow once, when
+            // the fade ends.
+            const fadingNow = updateWallCutaway(this.buildingGroup, this.camera, dt);
+            if (this._tier === 'low' ? (this._wallsFading && !fadingNow) : fadingNow) this._shadowDirty = true;
+            this._wallsFading = fadingNow;
             if (this._shadowDirty) {
                 this._shadowDirty = false;
                 this._refreshShadowCasters();
@@ -2945,6 +3141,9 @@ export class LanFlowMap {
 
             // Render through the composer so bloom + tone mapping apply.
             this.composer.render();
+            // The crash guard's boot flag clears once 120 frames have actually drawn on the high tier (never counting
+            // ticks skipped off screen or while still).
+            if (this._guardFrames > 0 && --this._guardFrames === 0) { try { localStorage.removeItem(DETAIL_BOOT_KEY); } catch { } }
             // After the render we have up-to-date matrixWorld for every node group;
             // project them to screen space for the floating DOM labels and WAN pills.
             this._updateFloatingLabels();
@@ -3255,15 +3454,27 @@ export class LanFlowMap {
     // the caller falls back to the ring.
     _buildRoomWalls(snap, scale, anyPlaced) {
         this._wallSegs = [];
+        const segMat = (w, i) => (w.materials && w.materials[i]) || w.material;
+        const guardrailOnly = (w) => {
+            const n = (w.points || []).length - 1;
+            for (let i = 0; i < n; i++) if (!String(segMat(w, i) || '').startsWith('guardrail_')) return false;
+            return n > 0;
+        };
         (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
-                const segs = [];
+                const segs = [], cableSegs = [];
                 // The building's outline on this floor: the wall loop enclosing the most area.
                 let outline = null, outlineArea = 0;
                 for (const w of f.walls || []) {
                     const pts = (w.points || []).map(pt => ({ x: -pt.x * scale, z: pt.y * scale }));
-                    for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i]]);
-                    if (pts.length < 3) continue;
+                    for (let i = 1; i < pts.length; i++) {
+                        segs.push([pts[i - 1], pts[i]]);
+                        // A cable climbs no guardrail or half wall: those leave the cable graph. Doors and windows
+                        // stay in it (part of the wall line; without them the graph breaks at every doorway).
+                        if (_cableWall(w, i - 1)) cableSegs.push([pts[i - 1], pts[i]]);
+                    }
+                    // A guardrail is never the building's outline (a deck railing round the house).
+                    if (pts.length < 3 || guardrailOnly(w)) continue;
                     let a = 0;
                     for (let i = 0; i < pts.length; i++) {
                         const p = pts[i], q = pts[(i + 1) % pts.length];
@@ -3271,13 +3482,15 @@ export class LanFlowMap {
                     }
                     if (Math.abs(a) / 2 > outlineArea) { outlineArea = Math.abs(a) / 2; outline = pts; }
                 }
-                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, level: f.floorNumber, segs, outline, building });
+                if (segs.length) this._wallSegs.push({ z: f.z ?? 0, level: f.floorNumber, segs, cableSegs, outline, building });
             }
         });
         // Wired cables route beside these walls (lan-flow-cable-route.js). Floor heights and the
-        // slack match _placeInRoom, so a cable and its devices agree on which floor they are on.
+        // slack match _placeInRoom, so a cable and its devices agree on which floor they are on. A floor with only
+        // guardrails and half walls keeps them all: a floor with no segments drops out of the graph (floorAt).
         const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
-            baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building, segs: f.segs, outline: f.outline,
+            baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building,
+            segs: f.cableSegs.length ? f.cableSegs : f.segs, outline: f.outline,
         })), 0.15 * scale);
         // No walls and no placed device: only the auto layout, whose tiers sit far apart, so a routed cable dropped
         // deep under the lower end. Its links draw straight instead.
@@ -4062,6 +4275,13 @@ export class LanFlowMap {
             });
             controlsBody.appendChild(row);
         }
+        // The detail tier: on = high (relief, ambient occlusion, full textures), off = low. Saved per browser.
+        const detailRow = document.createElement('div');
+        detailRow.className = `lan-flow-map-toggle ${this._tier === 'high' ? 'is-on' : ''}`;
+        detailRow.innerHTML = '<span>High detail</span><span class="lan-flow-map-toggle-pill"></span>';
+        detailRow.addEventListener('click', () => this._applyTier(this._tier === 'high' ? 'low' : 'high', true));
+        controlsBody.appendChild(detailRow);
+        this._panels.detailRow = detailRow;
         // Clients taken out with Hide Device: the count, and the way to bring them back.
         const hiddenRow = document.createElement('div');
         hiddenRow.className = 'lan-flow-map-toggle lan-flow-map-hidden-row';

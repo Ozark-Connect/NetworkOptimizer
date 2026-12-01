@@ -126,7 +126,7 @@ public class LanNode
     /// <summary>A client's depth class on the 3D map (<see cref="ClientIcons.ClientBodyDepth"/>). Null as <see cref="BodySizeM"/>.</summary>
     public int? BodyDepth { get; set; }
 
-    /// <summary>Whether a client is a big flat panel (a TV) the 3D map turns parallel to the nearest wall.</summary>
+    /// <summary>Whether a client stands or hangs against a wall (a TV, a sound bar, a big appliance): the 3D map turns it parallel to the nearest one.</summary>
     public bool WallFlat { get; set; }
 
     /// <summary>Whether the device responded to our last poll (for dimming offline nodes).</summary>
@@ -632,6 +632,9 @@ public class LanBuilding
 {
     public int Id { get; set; }
     public string Name { get; set; } = "";
+    /// <summary>Roof shape (RoofShapes) and covering; null = Auto (lan-flow-buildings.js decides).</summary>
+    public string? RoofShape { get; set; }
+    public string? RoofCovering { get; set; }
     public List<LanBuildingFloor> Floors { get; set; } = new();
 }
 
@@ -645,6 +648,21 @@ public class LanBuildingFloor
     public double NeY { get; set; }
     public double Z { get; set; }
     public List<LanWall> Walls { get; set; } = new();
+    public List<LanStair> Stairs { get; set; } = new();
+    public List<LanCabinet> Cabinets { get; set; } = new();
+}
+
+/// <summary>A stair on a floor, its points projected like wall points (PropagationStair).</summary>
+public class LanStair
+{
+    public List<LanWallPoint> Points { get; set; } = new();
+    public double WidthM { get; set; } = 0.91;
+    public int FloorEnd { get; set; }
+    public string To { get; set; } = "up";
+    public string Shape { get; set; } = "straight";
+    public string Turn { get; set; } = "right";
+    /// <summary>False for a stair with no handrails (one enclosed by walls).</summary>
+    public bool Rails { get; set; } = true;
 }
 
 public class LanWall
@@ -652,6 +670,27 @@ public class LanWall
     public List<LanWallPoint> Points { get; set; } = new();
     public string Material { get; set; } = "drywall";
     public List<string?>? Materials { get; set; }
+
+    /// <summary>Bands[i] = [bottom, top] of segment i as fractions of the wall height, resolved by WallHeights.</summary>
+    public List<double[]> Bands { get; set; } = new();
+
+    /// <summary>Colors[i] = [a, b] of segment i (#rrggbb or null per side). Null when no segment has a color.</summary>
+    public List<string?[]>? Colors { get; set; }
+
+    /// <summary>Styles[i] = the wood door style of segment i (DoorStyles), null = Auto. Null when no segment has one.</summary>
+    public List<string?>? Styles { get; set; }
+}
+
+/// <summary>A cabinet run for the 3D map: the rectangle in scene meters and what to build there.</summary>
+public class LanCabinet
+{
+    public List<LanWallPoint> Points { get; set; } = new();
+    public string Kind { get; set; } = "base";
+    public string? Style { get; set; }
+    public string? Color { get; set; }
+    public string? Counter { get; set; }
+    /// <summary>The front edge index; null = Auto (lan-flow-openings.js cabinetFront).</summary>
+    public int? Front { get; set; }
 }
 
 public class LanWallPoint

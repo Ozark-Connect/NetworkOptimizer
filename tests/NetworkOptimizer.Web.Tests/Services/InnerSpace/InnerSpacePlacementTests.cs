@@ -204,6 +204,79 @@ public class RoomPlanWindowsTests
     [Fact]
     public void Read_MissingArchive_ReturnsNothing() =>
         RoomPlanWindows.Read(null, "{}").Should().BeEmpty();
+
+    // A RoomPlan object as the capture writes it: a single-key category, attributes, size, and a pose at (x, y, z).
+    private static string Obj(string category, string attributes, double w, double h, double d, double x, double y, double z) =>
+        "{\"category\":{\"" + category + "\":{}},\"attributes\":{" + attributes + "},\"dimensions\":[" + Num(w, h, d) +
+        "],\"transform\":[1,0,0,0,0,1,0,0,0,0,1,0," + Num(x, y, z) + ",1]}";
+
+    private static string Num(params double[] v) =>
+        string.Join(",", v.Select(n => n.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+    private static RoomPlanCapture Parse(params string[] objects) =>
+        JsonSerializer.Deserialize<RoomPlanCapture>(
+            "{\"floors\":[{\"dimensions\":[5,5,0],\"transform\":[1,0,0,0,0,1,0,0,0,0,1,0,0,-1.2,0,1]}],\"objects\":[" +
+            string.Join(",", objects) + "]}")!;
+
+    [Fact]
+    public void Cabinets_StorageCabinetsSinksAndDishwashers_KindFromHeight()
+    {
+        var capture = Parse(
+            Obj("storage", "\"StorageType\":\"cabinet\"", 2, 0.9, 0.6, 1, -0.75, 0),   // floor to 0.9 m
+            Obj("storage", "\"StorageType\":\"cabinet\"", 1.5, 0.7, 0.35, 1, 0.55, 0), // 1.4 to 2.1 m
+            Obj("storage", "\"StorageType\":\"cabinet\"", 0.8, 2.1, 0.6, 4, -0.15, 0), // floor to 2.1 m
+            Obj("sink", "", 0.8, 0.9, 0.6, 3, -0.75, 0),
+            Obj("dishwasher", "", 0.6, 0.85, 0.6, 3.7, -0.775, 0),
+            Obj("storage", "\"StorageType\":\"shelf\"", 1, 1.8, 0.4, 0, -0.3, 2),     // a shelf is no cabinet
+            Obj("chair", "", 0.6, 1, 0.6, 0, -0.7, 3));
+
+        var cabs = RoomPlanWindows.CabinetsFromCapture(capture, Identity);
+
+        cabs.Select(c => c.Kind).Should().Equal("base", "upper", "tall", "base", "base");
+        var (min, max) = PlanGeometry.Bounds(cabs[0].Corners);
+        min.X.Should().BeApproximately(0, 1e-9);
+        max.X.Should().BeApproximately(2, 1e-9);
+        min.Y.Should().BeApproximately(-0.3, 1e-9);
+        max.Y.Should().BeApproximately(0.3, 1e-9);
+    }
+
+    [Fact]
+    public void Cabinets_ATurnedBox_KeepsItsLengthAlongItsOwnAxis()
+    {
+        // Turned a quarter about the vertical: the box's local x runs along the capture's -z, so plan y.
+        var capture = new RoomPlanCapture
+        {
+            Floors = { new RoomPlanSurface { Transform = At(0, -1.2, 0), Dimensions = new() { 5, 5, 0 } } },
+        };
+        capture.Objects.Add(new RoomPlanObject
+        {
+            Dimensions = new() { 2, 0.9, 0.6 },
+            Transform = new() { 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, -0.75, 0, 1 },
+            Category = new() { ["sink"] = JsonDocument.Parse("{}").RootElement },
+        });
+
+        var (min, max) = PlanGeometry.Bounds(RoomPlanWindows.CabinetsFromCapture(capture, Identity).Single().Corners);
+
+        (max.X - min.X).Should().BeApproximately(0.6, 1e-9);
+        (max.Y - min.Y).Should().BeApproximately(2, 1e-9);
+    }
+
+    [Fact]
+    public void CabinetsJson_WritesPointsAndKind_NullWhenNone()
+    {
+        var floor = new ImportFloor();
+        TemplatePlacer.CabinetsJson(floor, new Placement(10, 20, 0)).Should().BeNull();
+
+        var cab = new ImportCabinet { Kind = "upper" };
+        cab.Corners.AddRange(new[] { new Vec2(0, 0), new Vec2(2, 0), new Vec2(2, 0.35), new Vec2(0, 0.35) });
+        floor.Cabinets.Add(cab);
+        using var doc = JsonDocument.Parse(TemplatePlacer.CabinetsJson(floor, new Placement(10, 20, 0))!);
+
+        var c = doc.RootElement.EnumerateArray().Single();
+        c.GetProperty("kind").GetString().Should().Be("upper");
+        c.GetProperty("points").GetArrayLength().Should().Be(4);
+        c.GetProperty("points")[0].GetProperty("lat").GetDouble().Should().BeApproximately(10, 1e-9);
+    }
 }
 
 public class SiteExteriorMaterialTests

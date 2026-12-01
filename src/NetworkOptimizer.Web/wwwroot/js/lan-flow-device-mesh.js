@@ -11,8 +11,10 @@ import * as THREE from 'three';
 /** Slab thickness as a share of the device's longest side. */
 export const DEPTH = { accessPoint: 0.20, wallPlate: 0.14, chassis: 0.60, panel: 0.24, client: 0.10, clientMid: 0.30 };
 
-// Width in texels of the solid body-colour strip beside the icon. Sides and back sample it.
+// Width in texels of the solid body-colour strip beside the icon. Sides and back sample it; a grey-backed body's back
+// samples the second strip, BACK_GREY.
 const STRIP = 8;
+const BACK_GREY = 'rgb(92,94,100)';
 
 const _cache = new Map();   // key -> { state: 'loading' | 'ready' | 'failed', promise, entry }
 
@@ -30,6 +32,12 @@ export function isRoundBody(model) {
 /** Whether a model is a flat panel whose icon is its broad face (the U-LTE and U5G cellular modems), not a chassis front. */
 export function isPanelModel(model) {
     return /^(u-?lte|u5g)/.test((model || '').toLowerCase().replace(/ /g, '-'));
+}
+
+/** Whether an access point model is an outdoor one (white all around, no grey mounting back). */
+export function isOutdoorApModel(model) {
+    const m = (model || '').toLowerCase().replace(/ /g, '-');
+    return !m.includes('indoor') && /outdoor|mesh|industrial|^uap-ac-m(-pro)?$|^e7-(campus|audience)/.test(m);
 }
 
 /** Whether a model is a slim plate (the UDB Device Bridges): the map counts it as a switch, but it is no chassis. */
@@ -135,7 +143,7 @@ export function poseQuaternion(mount, headingDeg, { round = false, stand = false
 }
 
 function _key(url, shape) {
-    return `${url}|${shape?.round ? 'round' : (shape?.depth ?? DEPTH.client)}`;
+    return `${url}|${shape?.round ? 'round' : (shape?.depth ?? DEPTH.client)}${shape?.greyBack ? '|grey' : ''}`;
 }
 
 function _loadImage(url) {
@@ -151,7 +159,7 @@ function _build(img, shape) {
     const w = img.naturalWidth, h = img.naturalHeight;
     if (!w || !h) return null;
     const canvas = document.createElement('canvas');
-    canvas.width = w + STRIP;
+    canvas.width = w + STRIP * 2;
     canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0);
@@ -183,24 +191,26 @@ function _build(img, shape) {
     ctx.fillStyle = body;
     ctx.fillRect(0, 0, w + STRIP, h);
     ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = BACK_GREY;
+    ctx.fillRect(w + STRIP, 0, STRIP, h);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
 
     const s = { rows: rows.filter((_, i) => i % 2 === 0 || i === rows.length - 1), w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) };
-    const geometry = shape?.round ? _lathe(s) : _slab(s, shape?.depth ?? DEPTH.client);
+    const geometry = shape?.round ? _lathe(s) : _slab(s, shape?.depth ?? DEPTH.client, !!shape?.greyBack);
 
     geometry.computeBoundingBox();
     return { geometry, texture, bounds: geometry.boundingBox.clone() };
 }
 
-// UV of a point on the icon plane; `plain` sends it to the body-colour strip instead.
+// UV of a point on the icon plane; `plain` sends it to the body-colour strip instead, 'back' to the grey one.
 function _setUv(uv, i, s, x, y, plain) {
     if (plain) {
-        uv[i * 2] = (s.w + STRIP / 2) / (s.w + STRIP);
+        uv[i * 2] = (s.w + (plain === 'back' ? STRIP * 1.5 : STRIP / 2)) / (s.w + STRIP * 2);
         uv[i * 2 + 1] = 0.5;
     } else {
-        uv[i * 2] = (x * s.size + s.cx) / (s.w + STRIP);
+        uv[i * 2] = (x * s.size + s.cx) / (s.w + STRIP * 2);
         uv[i * 2 + 1] = 1 - (s.cy - y * s.size) / s.h;
     }
 }
@@ -216,7 +226,7 @@ function _fixNormals(geo, fallback) {
     }
 }
 
-function _slab(s, depth) {
+function _slab(s, depth, greyBack) {
     const X = x => (x - s.cx) / s.size, Y = y => (s.cy - y) / s.size;
     const ring = [];
     s.rows.forEach((r, i) => ring.push([X(r.l), i === 0 ? Y(r.y) : Y(r.y + 0.5)]));
@@ -242,8 +252,9 @@ function _slab(s, depth) {
     const uv = new Float32Array(pos.count * 2);
     const caps = geo.groups.find(g => g.materialIndex === 0);
     for (let i = 0; i < pos.count; i++) {
-        const front = caps && i >= caps.start && i < caps.start + caps.count && pos.getZ(i) > 0;
-        _setUv(uv, i, s, pos.getX(i), pos.getY(i), !front);
+        const cap = caps && i >= caps.start && i < caps.start + caps.count;
+        const front = cap && pos.getZ(i) > 0;
+        _setUv(uv, i, s, pos.getX(i), pos.getY(i), front ? false : cap && greyBack ? 'back' : true);
     }
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.clearGroups();

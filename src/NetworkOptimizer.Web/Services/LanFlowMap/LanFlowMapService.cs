@@ -1,11 +1,14 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services.Monitoring;
+using NetworkOptimizer.WiFi.Data;
 using NetworkOptimizer.WiFi.Models;
 
 namespace NetworkOptimizer.Web.Services.LanFlowMap;
@@ -1336,7 +1339,8 @@ public class LanFlowMapService
     // ---------------------------------------------------------------------------------
 
     private const double EarthRadiusMetres = 6_371_000.0;
-    private const double FloorHeightMetres = 2.9;
+    // Floor spacing. KEEP IN SYNC with WallHeights.StandardWallHeightM: the 3D map stacks floors one wall height apart.
+    private const double FloorHeightMetres = WallHeights.StandardWallHeightM;
 
     /// <summary>
     /// The placements-table key of a WAN globe: the WAN's UniFi network key and the ISP's ASN (the one its
@@ -1525,23 +1529,17 @@ public class LanFlowMapService
                 {
                     Id = building.Id,
                     Name = building.Name,
+                    RoofShape = RoofShapes.Shapes.Contains(building.RoofShape ?? "") ? building.RoofShape : null,
+                    RoofCovering = RoofShapes.Coverings.Contains(building.RoofCovering ?? "") ? building.RoofCovering : null,
                 };
 
                 foreach (var floor in building.Floors)
                 {
-                    if (string.IsNullOrWhiteSpace(floor.WallsJson) || floor.WallsJson == "[]")
-                        continue;
-
-                    List<PropagationWall>? walls;
-                    try
-                    {
-                        walls = JsonSerializer.Deserialize<List<PropagationWall>>(floor.WallsJson, jsonOptions);
-                    }
-                    catch
-                    {
-                        continue;
-                    }
-                    if (walls == null || walls.Count == 0) continue;
+                    // A floor with stairs or cabinets and no walls still draws them.
+                    var walls = Parse<PropagationWall>(floor.WallsJson, jsonOptions);
+                    var stairs = Parse<PropagationStair>(floor.StairsJson, jsonOptions);
+                    var cabinets = Parse<PropagationCabinet>(floor.CabinetsJson, jsonOptions);
+                    if (walls.Count == 0 && stairs.Count == 0 && cabinets.Count == 0) continue;
 
                     var (swX, swY) = ProjectLatLng(floor.SwLatitude, floor.SwLongitude, centerLat, centerLng, lngScale);
                     var (neX, neY) = ProjectLatLng(floor.NeLatitude, floor.NeLongitude, centerLat, centerLng, lngScale);
@@ -1560,17 +1558,18 @@ public class LanFlowMapService
                     foreach (var wall in walls)
                     {
                         if (wall.Points.Count < 2) continue;
-                        var lanWall = new LanWall
-                        {
-                            Material = wall.Material,
-                            Materials = wall.Materials?.Select(m => (string?)m).ToList(),
-                        };
-                        foreach (var pt in wall.Points)
-                        {
-                            var (px, py) = ProjectLatLng(pt.Lat, pt.Lng, centerLat, centerLng, lngScale);
-                            lanWall.Points.Add(new LanWallPoint { X = px, Y = py });
-                        }
-                        lanFloor.Walls.Add(lanWall);
+                        lanFloor.Walls.Add(ToLanWall(wall, floor.HeightM,
+                            (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
+                    }
+                    foreach (var stair in stairs)
+                    {
+                        if (stair.Points.Count < 2) continue;
+                        lanFloor.Stairs.Add(ToLanStair(stair, (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
+                    }
+                    foreach (var cab in cabinets)
+                    {
+                        var lanCab = ToLanCabinet(cab, (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale));
+                        if (lanCab != null) lanFloor.Cabinets.Add(lanCab);
                     }
 
                     lanBuilding.Floors.Add(lanFloor);
@@ -1585,6 +1584,114 @@ public class LanFlowMapService
             _logger.LogDebug(ex, "Failed to load buildings for 3D map");
         }
         return result;
+    }
+
+    private static readonly Regex HexColor = new("^#[0-9a-f]{6}$", RegexOptions.Compiled);
+
+    // A floor's stored JSON array, or empty when it is missing or does not parse.
+    private static List<T> Parse<T>(string? json, JsonSerializerOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json == "[]") return new();
+        try { return JsonSerializer.Deserialize<List<T>>(json, options) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
+    /// <summary>One stored stair as the 3D map draws it: points projected, width clamped, enums normalized.</summary>
+    internal static LanStair ToLanStair(PropagationStair stair, Func<double, double, (double X, double Y)> project)
+    {
+        var lan = new LanStair
+        {
+            WidthM = Math.Clamp(stair.WidthM > 0 ? stair.WidthM : 0.91, 0.6, 3.0),
+            FloorEnd = stair.FloorEnd == 1 ? 1 : 0,
+            To = string.Equals(stair.To, "down", StringComparison.OrdinalIgnoreCase) ? "down" : "up",
+            Shape = string.Equals(stair.Shape, "switchback", StringComparison.OrdinalIgnoreCase) && stair.Points.Count == 2 ? "switchback" : "straight",
+            Turn = string.Equals(stair.Turn, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right",
+            Rails = stair.Rails != false,
+        };
+        foreach (var pt in stair.Points)
+        {
+            var (x, y) = project(pt.Lat, pt.Lng);
+            lan.Points.Add(new LanWallPoint { X = x, Y = y });
+        }
+        return lan;
+    }
+
+    /// <summary>
+    /// One stored cabinet as the 3D map draws it, or null when it is not a rectangle (four corners). Unknown kinds
+    /// read as base; unknown styles, countertops, colors, and fronts as Auto.
+    /// </summary>
+    internal static LanCabinet? ToLanCabinet(PropagationCabinet cab, Func<double, double, (double X, double Y)> project)
+    {
+        if (cab.Points.Count != 4) return null;
+        string? Pick(string? v, IReadOnlySet<string> set) { var s = v?.Trim().ToLowerInvariant(); return s != null && set.Contains(s) ? s : null; }
+        var color = cab.Color?.Trim().ToLowerInvariant();
+        var lan = new LanCabinet
+        {
+            Kind = Pick(cab.Kind, CabinetKinds.All) ?? "base",
+            Style = Pick(cab.Style, CabinetKinds.Styles),
+            Counter = Pick(cab.Counter, CabinetKinds.Countertops),
+            Color = color != null && HexColor.IsMatch(color) ? color : null,
+            Front = cab.Front is >= 0 and <= 3 ? cab.Front : null,
+        };
+        foreach (var pt in cab.Points)
+        {
+            var (x, y) = project(pt.Lat, pt.Lng);
+            lan.Points.Add(new LanWallPoint { X = x, Y = y });
+        }
+        return lan;
+    }
+
+    /// <summary>
+    /// One stored wall as the 3D map draws it: points projected by <paramref name="project"/>, and per segment its
+    /// band (resolved by <see cref="WallHeights"/>) and its two side colors.
+    /// </summary>
+    internal static LanWall ToLanWall(PropagationWall wall, double? floorHeightM, Func<double, double, (double X, double Y)> project)
+    {
+        var lanWall = new LanWall
+        {
+            Material = wall.Material,
+            Materials = wall.Materials?.Select(m => (string?)m).ToList(),
+        };
+        foreach (var pt in wall.Points)
+        {
+            var (px, py) = project(pt.Lat, pt.Lng);
+            lanWall.Points.Add(new LanWallPoint { X = px, Y = py });
+        }
+
+        // A side's color, or "unfinished" (open framing over bare sheathing) in its place.
+        string? Color(string? hex)
+        {
+            var v = hex?.Trim().ToLowerInvariant();
+            return v != null && (HexColor.IsMatch(v) || v == WallColorValue.Unfinished) ? v : null;
+        }
+
+        var anyColor = false;
+        var colors = new List<string?[]>();
+        var anyStyle = false;
+        var styles = new List<string?>();
+        for (var i = 0; i < wall.Points.Count - 1; i++)
+        {
+            var mat = wall.Materials != null && i < wall.Materials.Count && !string.IsNullOrEmpty(wall.Materials[i])
+                ? wall.Materials[i] : wall.Material;
+            var span = wall.Spans != null && i < wall.Spans.Count ? wall.Spans[i] : null;
+            var lengthM = GeoDistance.Meters(wall.Points[i].Lat, wall.Points[i].Lng, wall.Points[i + 1].Lat, wall.Points[i + 1].Lng);
+            var (b, t) = WallHeights.Resolve(mat, span, floorHeightM, lengthM);
+            lanWall.Bands.Add(new[] { b, t });
+
+            var c = wall.Colors != null && i < wall.Colors.Count ? wall.Colors[i] : null;
+            var pair = new[] { Color(c?.A), Color(c?.B) };
+            anyColor |= pair[0] != null || pair[1] != null;
+            colors.Add(pair);
+
+            // A style only on a wood door, and only a known one: anything else draws as Auto.
+            var st = wall.Styles != null && i < wall.Styles.Count ? wall.Styles[i]?.Trim().ToLowerInvariant() : null;
+            st = mat == "door_wood" && st != null && DoorStyles.All.Contains(st) ? st : null;
+            anyStyle |= st != null;
+            styles.Add(st);
+        }
+        if (anyColor) lanWall.Colors = colors;
+        if (anyStyle) lanWall.Styles = styles;
+        return lanWall;
     }
 
     private static void CompactBuildingFloors(

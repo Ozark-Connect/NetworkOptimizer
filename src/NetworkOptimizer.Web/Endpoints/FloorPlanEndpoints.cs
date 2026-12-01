@@ -54,6 +54,8 @@ public static class FloorPlanEndpoints
                 b.Name,
                 b.CenterLatitude,
                 b.CenterLongitude,
+                b.RoofShape,
+                b.RoofCovering,
                 b.CreatedAt,
                 Floors = b.Floors.Select(f => new
                 {
@@ -68,6 +70,9 @@ public static class FloorPlanEndpoints
                     f.Opacity,
                     f.WallsJson,
                     f.FloorMaterial,
+                    f.HeightM,
+                    f.StairsJson,
+                    f.CabinetsJson,
                     HasImage = !string.IsNullOrEmpty(f.ImagePath),
                     f.CreatedAt,
                     f.UpdatedAt
@@ -116,6 +121,9 @@ public static class FloorPlanEndpoints
                 f.Opacity,
                 f.WallsJson,
                 f.FloorMaterial,
+                f.HeightM,
+                f.StairsJson,
+                f.CabinetsJson,
                 HasImage = !string.IsNullOrEmpty(f.ImagePath),
                 f.CreatedAt,
                 f.UpdatedAt
@@ -138,7 +146,8 @@ public static class FloorPlanEndpoints
             if (request == null) return Results.BadRequest(new { error = "Request body is required" });
             var floor = await floorAdmin.UpdateFloorAsync(id,
                 request.SwLatitude, request.SwLongitude, request.NeLatitude, request.NeLongitude,
-                request.Opacity, request.WallsJson, request.Label, floorMaterial: request.FloorMaterial);
+                request.Opacity, request.WallsJson, request.Label, floorMaterial: request.FloorMaterial,
+                stairsJson: request.StairsJson, cabinetsJson: request.CabinetsJson);
             await heatmapCache.InvalidateAndReloadAsync(svc, apMapSvc, plannedApSvc);
             return floor != null ? Results.Ok(new { success = true }) : Results.NotFound();
         });
@@ -311,6 +320,7 @@ public static class FloorPlanEndpoints
                         Floor = a.Floor ?? 1,
                         OrientationDeg = a.OrientationDeg,
                         MountType = a.MountType,
+                        HeightM = a.HeightM,
                         AntennaMode = radio.AntennaMode,
                         TxPowerDbm = radio.TxPowerDbm ?? 20,
                         AntennaGainDbi = (radio.Eirp ?? 23) - (radio.TxPowerDbm ?? 20)
