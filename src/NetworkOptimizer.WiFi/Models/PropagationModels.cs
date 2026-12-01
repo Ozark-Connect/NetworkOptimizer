@@ -197,6 +197,8 @@ public class PropagationStair
     public string Shape { get; set; } = "straight";
     /// <summary>"right" or "left": the side the switchback's return flight is on, seen from the floor end.</summary>
     public string Turn { get; set; } = "right";
+    /// <summary>False for a stair with no handrails (one enclosed by walls); null or true = handrails. 3D map only.</summary>
+    public bool? Rails { get; set; }
 }
 
 /// <summary>Vertical extent of a wall segment in metres above the floor; null = the floor or the ceiling.</summary>

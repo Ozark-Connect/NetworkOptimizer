@@ -15,7 +15,7 @@ public class LanStairTests
         var stair = new PropagationStair
         {
             Points = new() { new LatLng { Lat = 1, Lng = 2 }, new LatLng { Lat = 3, Lng = 4 } },
-            WidthM = 1.1, FloorEnd = 1, To = "down", Shape = "switchback", Turn = "left",
+            WidthM = 1.1, FloorEnd = 1, To = "down", Shape = "switchback", Turn = "left", Rails = false,
         };
 
         var lan = LanFlowMapService.ToLanStair(stair, Project);
@@ -28,6 +28,7 @@ public class LanStairTests
         lan.To.Should().Be("down");
         lan.Shape.Should().Be("switchback");
         lan.Turn.Should().Be("left");
+        lan.Rails.Should().BeFalse();
     }
 
     [Fact]
@@ -46,5 +47,6 @@ public class LanStairTests
         lan.To.Should().Be("up");
         lan.Shape.Should().Be("straight");   // a switchback is a two-point stair only
         lan.Turn.Should().Be("right");
+        lan.Rails.Should().BeTrue();   // unset: handrails
     }
 }

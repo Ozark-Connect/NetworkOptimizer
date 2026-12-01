@@ -2784,7 +2784,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=12');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=13');
         return this._openingsMod;
     },
 
@@ -2921,6 +2921,8 @@ window.fpEditor = {
             (two ? '<select style="width:100%;margin-bottom:6px;' + st + '" onchange="fpEditor.changeStair(' + idx + ',\'shape\',this.value)">' +
                 '<option value="straight"' + (s.shape !== 'switchback' ? ' selected' : '') + '>Straight</option>' +
                 '<option value="switchback"' + (s.shape === 'switchback' ? ' selected' : '') + '>Switchback</option></select>' : '') +
+            '<label style="display:flex;align-items:center;gap:6px;margin-bottom:6px;cursor:pointer"><input type="checkbox"' + (s.rails !== false ? ' checked' : '') +
+                ' onchange="fpEditor.changeStair(' + idx + ',\'rails\',this.checked)"><span>Handrails</span></label>' +
             '<button onclick="fpEditor.changeStair(' + idx + ',\'floorEnd\')" style="' + btnStyle + '">Swap Ends</button>' +
             (two && s.shape === 'switchback' ? '<button onclick="fpEditor.changeStair(' + idx + ',\'turn\')" style="' + btnStyle + '">Swap Turn</button>' : '') +
             this._popupButtons('<button onclick="fpEditor.deleteStair(' + idx + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
@@ -2941,6 +2943,8 @@ window.fpEditor = {
         else if (field === 'shape') s.shape = value === 'switchback' && s.points.length === 2 ? 'switchback' : 'straight';
         else if (field === 'floorEnd') s.floorEnd = s.floorEnd === 1 ? 0 : 1;
         else if (field === 'turn') s.turn = s.turn === 'left' ? 'right' : 'left';
+        // Off for a stair enclosed by walls (a basement stair); absent means on.
+        else if (field === 'rails') { if (value) delete s.rails; else s.rails = false; }
         this._saveStairs();
         // Reopen with the new values: the footprint redraws under it, so the return flight is seen landing.
         if (this._stairPopupAt) this._openStairPopup(idx, this._stairPopupAt);

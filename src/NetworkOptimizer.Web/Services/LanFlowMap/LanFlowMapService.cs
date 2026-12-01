@@ -1606,6 +1606,7 @@ public class LanFlowMapService
             To = string.Equals(stair.To, "down", StringComparison.OrdinalIgnoreCase) ? "down" : "up",
             Shape = string.Equals(stair.Shape, "switchback", StringComparison.OrdinalIgnoreCase) && stair.Points.Count == 2 ? "switchback" : "straight",
             Turn = string.Equals(stair.Turn, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right",
+            Rails = stair.Rails != false,
         };
         foreach (var pt in stair.Points)
         {

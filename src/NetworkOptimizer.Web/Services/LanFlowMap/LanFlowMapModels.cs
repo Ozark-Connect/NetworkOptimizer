@@ -661,6 +661,8 @@ public class LanStair
     public string To { get; set; } = "up";
     public string Shape { get; set; } = "straight";
     public string Turn { get; set; } = "right";
+    /// <summary>False for a stair with no handrails (one enclosed by walls).</summary>
+    public bool Rails { get; set; } = true;
 }
 
 public class LanWall

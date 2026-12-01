@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=12';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=13';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -2152,7 +2152,7 @@ function _buildStairs(building, scale, parent, reg) {
             const riseM = target ? target.z - floor.z : (up ? 1 : -1) * STANDARD_WALL_HEIGHT_M;
             let pts = st.points.map((p) => ({ x: p.x, z: p.y }));
             if (st.floorEnd === 1) pts = pts.reverse();
-            const lay = layoutStairs(pts, st.widthM, riseM, st.shape, st.turn);
+            const lay = layoutStairs(pts, st.widthM, riseM, st.shape, st.turn, st.rails !== false);
             // The upper floor of the pair gets the opening.
             const upperNum = up ? (target ? target.floorNumber : null) : floor.floorNumber;
             if (upperNum != null) {

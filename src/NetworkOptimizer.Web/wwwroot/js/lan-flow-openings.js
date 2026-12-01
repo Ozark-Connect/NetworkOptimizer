@@ -797,7 +797,7 @@ function rectAlong(a, b, w, shrink = 0) {
  * yaw (radians from +x toward +z), w across, h vertical, its length axis tilted up by pitch. part: 'tread' or 'trim'.
  * footprints: polygons for the floor opening above (shrunk 0.01 m, so two never touch).
  */
-export function layoutStairs(points, widthM, riseM, shape = 'straight', turn = 'right') {
+export function layoutStairs(points, widthM, riseM, shape = 'straight', turn = 'right', rails = true) {
     const w = Math.max(0.6, Math.min(3, widthM || 0.91));
     const pts = points.map((p) => ({ x: p.x, z: p.z }));
     const flights = [], landings = [], footprints = [];
@@ -875,8 +875,8 @@ export function layoutStairs(points, widthM, riseM, shape = 'straight', turn = '
     }
 
     const boxes = [];
-    for (const f of flights) _flightBoxes(boxes, f, w);
-    for (const l of landings) _landingBoxes(boxes, l);
+    for (const f of flights) _flightBoxes(boxes, f, w, rails);
+    for (const l of landings) _landingBoxes(boxes, l, rails);
     return { flights, landings, boxes, footprints, widthM: w };
 }
 
@@ -891,7 +891,7 @@ function _shrinkPoly(poly, d) {
 
 // One flight's treads, risers, stringers, handrails, posts, and balusters. Built going up: a flight going down is
 // the same flight walked from its low end.
-function _flightBoxes(out, f, w) {
+function _flightBoxes(out, f, w, rails = true) {
     let a = f.a, b = f.b, h0 = f.h0, h1 = f.h1;
     if (h1 < h0) { [a, b] = [b, a]; [h0, h1] = [h1, h0]; }
     const L = len2(sub(b, a)), u = unit(sub(b, a)), r = rightOf(u), yaw = Math.atan2(u.z, u.x);
@@ -911,6 +911,7 @@ function _flightBoxes(out, f, w) {
     for (const side of [1, -1]) {
         const across = side * (w / 2 + STAIR.stringer.w / 2);
         B('trim', L / 2, (h0 + h1) / 2 - STAIR.stringer.h / 4, slopeLen, STAIR.stringer.h, STAIR.stringer.w, across, pitch);
+        if (!rails) continue;
         // Handrail 0.91 m above the nosing line, on posts at the flight's ends, a baluster per tread.
         const railY = (h0 + h1) / 2 + STAIR.rail.above;
         B('trim', L / 2, railY, slopeLen, STAIR.rail.h, STAIR.rail.w, across, pitch);
@@ -926,12 +927,12 @@ function _flightBoxes(out, f, w) {
 }
 
 // A landing slab at its height, with a post at each corner.
-function _landingBoxes(out, l) {
+function _landingBoxes(out, l, rails = true) {
     const [p0, p1, p2, p3] = l.poly;
     const u = unit(sub(p1, p0)), len = len2(sub(p1, p0)), wid = len2(sub(p3, p0));
     const c = { x: (p0.x + p2.x) / 2, z: (p0.z + p2.z) / 2 }, yaw = Math.atan2(u.z, u.x);
     out.push({ part: 'tread', cx: c.x, cy: l.h - STAIR.landingT / 2, cz: c.z, len, h: STAIR.landingT, w: wid, yaw, pitch: 0 });
-    if (l.outer) for (const p of l.poly) {
+    if (l.outer && rails) for (const p of l.poly) {
         const q = add2(p, mul(unit(sub(c, p)), STAIR.post * 0.75));
         out.push({ part: 'trim', cx: q.x, cy: l.h + STAIR.rail.above / 2, cz: q.z, len: STAIR.post, h: STAIR.rail.above, w: STAIR.post, yaw, pitch: 0 });
     }
