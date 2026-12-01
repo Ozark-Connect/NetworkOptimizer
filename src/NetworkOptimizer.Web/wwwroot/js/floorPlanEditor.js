@@ -5117,6 +5117,10 @@ window.fpEditor = {
         this._snapLength = function (curLen, isRefDir) {
             // A cabinet run's length has nothing to match in the walls: it stops at the wall or cabinet it meets.
             if (self._refAngle === null || self._drawKind === 'cabinets') return null;
+            // A guardrail or Open (Posts) run (a deck, a porch) is drawn to its own length: matching the building's
+            // walls locked a railing off a corner to the building's width.
+            var mat = self._currentWall && self._currentWall.material;
+            if (self._isGuardrail(mat) || mat === 'open_posts') return null;
             var refA = self._refAngle;
             var curMeters = curLen * 111320;
             var bestDiff = 1.0; // snap threshold in meters
