@@ -2831,6 +2831,19 @@ export class LanFlowMap {
 
     // Rebuild a link's pipe and particle streams between two placed nodes (geometry is baked,
     // so a moved endpoint means new meshes). Keeps the link object, so rates still key off it.
+    // Plans every cable again from the devices' current spots (_planCables) and rebuilds each wired pipe on its new route.
+    _replanCables() {
+        this._planCables({ links: [...this._linkMeshes.values()].map((o) => o.link) });
+        for (const [linkId, { link }] of [...this._linkMeshes]) {
+            if (!(link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient || this._isWiredWan(link) || this._isRoofWan(link))) continue;
+            const fromId = link.fromNodeId, toId = this._linkDrawnToId(link);
+            const a = this._positions.get(fromId), b = this._positions.get(toId);
+            if (!a || !b) continue;
+            const ends = this._pipeEnds(link, a, b);
+            this._rebuildLinkPipe(linkId, fromId, toId, ends.a, ends.b);
+        }
+    }
+
     _rebuildLinkPipe(linkId, fromId, toId, fromPos = this._positions.get(fromId), toPos = this._positions.get(toId)) {
         const old = this._linkMeshes.get(linkId);
         if (!old || !fromPos || !toPos) return;
@@ -6564,6 +6577,11 @@ export class LanFlowMap {
         this._positions.set(node.id, {
             x: pos.x, y: pos.y, z: pos.z, pinned: true,
         });
+        // A bundled cable's split and fan lanes were planned from where its devices were: re-plan them all, or the
+        // moved device's cable kept running to its old spot until a reload.
+        const bundled = [...this._linkMeshes.values()].some(({ link }) => (link.fromNodeId === node.id || this._linkDrawnToId(link) === node.id)
+            && (link.bundle || this._cableBundle?.get(link.id)));
+        if (bundled) this._replanCables();
 
         // Reverse-project 3D scene coords back to geo
         const bounds = this._snapshot?.bounds;
