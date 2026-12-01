@@ -2441,35 +2441,32 @@ function _downsized(c, size) {
     return o;
 }
 
-let _shingles = null;
 const SHINGLE_TILE_M = 3.0;
-// Architectural (laminated) asphalt shingles on a 3 m tile: 0.14 m courses of tabs 0.16 to 0.4 m wide, a granule blend
-// per tab with the odd off-shade one, a laminate shadow on about half, and broad weathering. Slate gray-blue round
-// the old flat roof color (ROOF_COLOR): charcoal at the roof's 45% vanished on the dark map. heightSrc is its relief
-// layout (tabs high toward their butt edge, the cuts and the course step low).
-function _shingleEntry() {
-    const size = _tier === 'low' ? 512 : 1024;
-    if (_shingles && _shingles.size === size) return _shingles;
+// Asphalt shingle granule blend, slate gray-blue round the old flat roof color (ROOF_COLOR): charcoal at the roof's 45%
+// vanished on the dark map.
+const SHINGLE_BLEND = [[88, 95, 108], [96, 102, 113], [80, 87, 100], [103, 107, 115], [92, 95, 101], [85, 91, 99]];
+
+// A shingle roof on a 3 m tile, 0.14 m courses. row(y, course, px, tab) lays one course through tab(x, w, rgb, shadow),
+// which paints a tab and its relief (high toward its butt edge, the cuts and the course step low). Broad weathering
+// and granule noise go over the whole tile.
+function _shingleTile(seed, row) {
     const W = 1024, px = W / SHINGLE_TILE_M;
     const c = document.createElement('canvas'), hc = document.createElement('canvas');
     c.width = c.height = hc.width = hc.height = W;
     const ctx = c.getContext('2d'), hx = hc.getContext('2d');
     const prev = _rand;
-    _rand = _mulberry32(_hash('shingles'));
+    _rand = _mulberry32(_hash(seed));
     const rows = Math.round(SHINGLE_TILE_M / 0.14), course = W / rows;
-    const blend = [[88, 95, 108], [96, 102, 113], [80, 87, 100], [103, 107, 115], [92, 95, 101], [85, 91, 99]];
     ctx.fillStyle = '#23272e';
     ctx.fillRect(0, 0, W, W);
     hx.fillStyle = '#000';
     hx.fillRect(0, 0, W, W);
-    for (let row = 0; row < rows; row++) {
-        const y = row * course;
-        _blockRow(W, 0.16 * px, 0.4 * px, (x, w) => {
-            const base = blend[Math.floor(_rand() * blend.length)];
-            const odd = _rand(), k = (odd < 0.06 ? 0.78 : odd > 0.95 ? 1.16 : 1) * (0.94 + _rand() * 0.12);
-            ctx.fillStyle = `rgb(${base.map((v) => Math.round(v * k)).join(',')})`;
+    for (let r = 0; r < rows; r++) {
+        const y = r * course;
+        row(r, (x, w, rgb, shadow) => {
+            ctx.fillStyle = `rgb(${rgb.map((v) => Math.round(v)).join(',')})`;
             ctx.fillRect(x + 1.5, y, w - 3, course - 2);
-            if (_rand() < 0.5) {
+            if (shadow) {
                 ctx.fillStyle = 'rgba(0,0,0,0.16)';
                 ctx.fillRect(x + 1.5, y + course * 0.58, w - 3, course * 0.42 - 2);
             }
@@ -2478,7 +2475,7 @@ function _shingleEntry() {
             g.addColorStop(1, '#ffffff');
             hx.fillStyle = g;
             hx.fillRect(x + 1.5, y, w - 3, course - 2);
-        });
+        }, px, W);
         // The butt edge of each course throws a thin shadow on the one below.
         ctx.fillStyle = 'rgba(0,0,0,0.3)';
         ctx.fillRect(0, y + course - 2, W, 2);
@@ -2486,8 +2483,50 @@ function _shingleEntry() {
     _mottle(ctx, W, 18, 0.25 * px, 1.1 * px, 0.08);
     _grainNoise(ctx, W, 9, 0.01);
     _rand = prev;
+    return { c, hc };
+}
+
+// A blend tone with a small shift, and the odd tab or strip a shade off.
+function _shingleTone(spread, oddDark, oddLight) {
+    const base = SHINGLE_BLEND[Math.floor(_rand() * SHINGLE_BLEND.length)], odd = _rand();
+    const k = (odd < oddDark ? 0.82 : odd > 1 - oddLight ? 1.12 : 1) * (1 - spread / 2 + _rand() * spread);
+    return base.map((v) => v * k);
+}
+
+let _shingles = null;
+// Three-tab asphalt shingles, the common roof: strips of three equal tabs a third of a meter wide, each course offset
+// half a tab, so the layout is as regular as the real thing. Only the color varies: a tone per strip from the granule
+// blend, a smaller shift per tab, the odd strip a shade off, and weathering across the roof.
+function _shingleEntry() {
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_shingles && _shingles.size === size) return _shingles;
+    const { c, hc } = _shingleTile('shingles', (r, tab, px, W) => {
+        const tw = W / 9, off = (r % 2) * tw / 2;
+        for (let s = 0; s < 3; s++) {
+            const strip = _shingleTone(0.08, 0.05, 0.04);
+            for (let t = 0; t < 3; t++) {
+                const x = (off + (s * 3 + t) * tw) % W, k = 0.96 + _rand() * 0.08, rgb = strip.map((v) => v * k);
+                tab(x, tw, rgb, false);
+                if (x + tw > W) tab(x - W, tw, rgb, false);
+            }
+        }
+    });
     _shingles = { canvas: _downsized(c, size), tileSizeM: SHINGLE_TILE_M, size, heightSrc: hc };
     return _shingles;
+}
+
+let _archShingles = null;
+// Architectural (laminated) shingles: tabs of random width, 0.16 to 0.4 m, a laminate shadow on about half, and a
+// tone per tab. Not yet offered as a roof covering; wired in, its relief needs its own NORMAL_SCALE key (the normal
+// cache is per look, and 'shingles' holds the three-tab layout).
+function _architecturalShingleEntry() {
+    const size = _tier === 'low' ? 512 : 1024;
+    if (_archShingles && _archShingles.size === size) return _archShingles;
+    const { c, hc } = _shingleTile('architectural-shingles', (r, tab, px, W) => {
+        _blockRow(W, 0.16 * px, 0.4 * px, (x, w) => tab(x, w, _shingleTone(0.12, 0.06, 0.05), _rand() < 0.5));
+    });
+    _archShingles = { canvas: _downsized(c, size), tileSizeM: SHINGLE_TILE_M, size, heightSrc: hc };
+    return _archShingles;
 }
 
 // -- footprint ----------------------------------------------------------------
