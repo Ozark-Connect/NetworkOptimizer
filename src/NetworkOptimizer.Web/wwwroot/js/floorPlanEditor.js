@@ -2968,7 +2968,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=22');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=23');
         return this._openingsMod;
     },
 
@@ -4147,7 +4147,9 @@ window.fpEditor = {
     // head, a wall re-surfaced keeps its height, but a window turned door or wall loses it.
     _keepSpanIfSameKind: function (wall, si, oldMat, newMat) {
         if (!wall.spans) return;
-        if (this._wallKind(oldMat) !== this._wallKind(newMat)) wall.spans[si] = null;
+        // A wall turned door keeps a partial wall's extent (a crawl space access door), as a door cut into it does.
+        var keep = this._wallKind(oldMat) === 'wall' && this._wallKind(newMat) === 'door';
+        if (this._wallKind(oldMat) !== this._wallKind(newMat) && !keep) wall.spans[si] = null;
         if (!wall.spans.some(function (s) { return s; })) delete wall.spans;
     },
 
@@ -5628,7 +5630,11 @@ window.fpEditor = {
                     if (targetWall.spans) {
                         var origSpan = targetWall.spans[targetSi] || null;
                         targetWall.spans.splice(targetSi, 0, origSpan, origSpan);
-                        targetWall.spans[targetSi + 1] = null;
+                        // A door cut into a partial wall (a crawl space wall hanging from the ceiling, a knee wall) fills
+                        // that wall's extent; a full wall's door keeps the standard head, and a window its sill and head.
+                        var partial = origSpan && this._wallKind(origMat) === 'wall' && (origSpan.bottom != null || origSpan.top != null);
+                        targetWall.spans[targetSi + 1] = partial && this._wallKind(cw.material) === 'door'
+                            ? { bottom: origSpan.bottom, top: origSpan.top } : null;
                     }
                     // The two outer pieces keep the wall's colors; the new middle piece starts with none.
                     if (targetWall.colors) {

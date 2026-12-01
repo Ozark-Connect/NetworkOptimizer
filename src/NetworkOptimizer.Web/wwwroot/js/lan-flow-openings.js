@@ -17,6 +17,10 @@ const CASING = 0.07;           // casing width, both faces
 const CASING_PROUD = 0.015;
 const LEAF_GAP = 0.003;
 const LEAF_FLOOR = 0.01;       // gap under a hinged leaf
+// A leaf shorter than SHORT_LEAF_M (a crawl space access door) keeps a standard leaf's panel size and drops rows,
+// never squashing them; a standard-height leaf draws exactly as before. LEAF_STD_M: a 6 ft 8 in door's leaf.
+const SHORT_LEAF_M = 1.7, LEAF_STD_M = 1.98;
+const rowsFor = (nStd, h) => (h >= SHORT_LEAF_M ? nStd : Math.max(1, Math.round(nStd * h / LEAF_STD_M)));
 const LEAF_T = 0.045;
 const PANEL_STILE = 0.11;      // six-panel wood door: stiles and rails
 const PANEL_BOTTOM = 0.2;
@@ -139,9 +143,9 @@ function frame(out, x0, x1, y0, y1, z0, z1, bar, part, extra = {}) {
 function woodLeaf(out, x0, x1, y0, y1, part = 'leaf') {
     const zt = LEAF_T / 2;
     out.push(box(x0, x1, y0, y1, -zt, zt, part, { split: true }));
-    const h = y1 - y0, cxm = (x0 + x1) / 2;
-    const rails = [[y0, y0 + PANEL_BOTTOM], [y0 + h * 0.4 - PANEL_STILE / 2, y0 + h * 0.4 + PANEL_STILE / 2],
-        [y0 + h * 0.7 - PANEL_STILE / 2, y0 + h * 0.7 + PANEL_STILE / 2], [y1 - PANEL_STILE, y1]];
+    const h = y1 - y0, cxm = (x0 + x1) / 2, rows = rowsFor(3, h);
+    const mids = rows === 3 ? [0.4, 0.7] : rows === 2 ? [0.5] : [];
+    const rails = [[y0, y0 + PANEL_BOTTOM], ...mids.map((f) => [y0 + h * f - PANEL_STILE / 2, y0 + h * f + PANEL_STILE / 2]), [y1 - PANEL_STILE, y1]];
     for (const s of [1, -1]) {
         const z0 = s > 0 ? zt : -zt - RELIEF, z1 = s > 0 ? zt + RELIEF : -zt;
         out.push(box(x0, x0 + PANEL_STILE, y0, y1, z0, z1, part, { face: s }));
@@ -159,6 +163,11 @@ function woodLeaf(out, x0, x1, y0, y1, part = 'leaf') {
 function framedLeaf(out, x0, x1, y0, y1, rails, { stile = 0.11, top = 0.11, bottom = 0.2 } = {}) {
     const zt = LEAF_T / 2, w = x1 - x0, h = y1 - y0, st = Math.min(stile, w * 0.2);
     const ix0 = x0 + st, ix1 = x1 - st;
+    if (rails.length && h < SHORT_LEAF_M) {
+        // Fewer panels, evenly between the bottom and top rails.
+        const n = rowsFor(rails.length + 1, h), field = h - bottom - top;
+        rails = Array.from({ length: n - 1 }, (_, k) => (bottom + field * (k + 1) / n) / h);
+    }
     out.push(box(x0, ix0, y0, y1, -zt, zt, 'leaf', { split: true }));
     out.push(box(ix1, x1, y0, y1, -zt, zt, 'leaf', { split: true }));
     out.push(box(ix0, ix1, y1 - top, y1, -zt, zt, 'leaf', { split: true, uvRot: true }));
@@ -225,13 +234,14 @@ function shedLeaf(out, x0, x1, y0, y1, face, hingeLeft, lites) {
         for (let x = x0 + 0.2; x < x1 - 0.05; x += 0.2) out.push(box(x - 0.003, x + 0.003, y0, y1, gz0, gz1, 'dark'));
     }
     const [tz0, tz1] = fz(0.002, 0.022);
-    const ix0 = x0 + ST, ix1 = x1 - ST, midY = y0 + h * 0.48;
+    // A short leaf (an access door) has no middle rail: one field between the top and bottom rails.
+    const ix0 = x0 + ST, ix1 = x1 - ST, midY = y0 + h * 0.48, middle = rowsFor(2, h) > 1;
     out.push(box(x0, ix0, y0, y1, tz0, tz1, 'trim'));
     out.push(box(ix1, x1, y0, y1, tz0, tz1, 'trim'));
     out.push(box(ix0, ix1, y1 - ST, y1, tz0, tz1, 'trim', { uvRot: true }));
-    out.push(box(ix0, ix1, midY - ST / 2, midY + ST / 2, tz0, tz1, 'trim', { uvRot: true }));
+    if (middle) out.push(box(ix0, ix1, midY - ST / 2, midY + ST / 2, tz0, tz1, 'trim', { uvRot: true }));
     out.push(box(ix0, ix1, y0, y0 + BOT, tz0, tz1, 'trim', { uvRot: true }));
-    if (lites) {
+    if (lites && h >= 0.8) {
         // A row of lites under the top rail: dark panes with white muntins, a rail under them.
         const ly1 = y1 - ST, ly0 = ly1 - 0.2;
         out.push(box(ix0, ix1, ly0 - 0.07, ly0, tz0, tz1, 'trim', { uvRot: true }));
@@ -246,7 +256,7 @@ function shedLeaf(out, x0, x1, y0, y1, face, hingeLeft, lites) {
         out.push(box(ix0, ix1, ly0, ly1, gz0, gz1, 'glass'));
     }
     // Near the top rail, on the middle rail, near the bottom.
-    for (const fy of [h - 0.13, h * 0.48, 0.07]) tStrap(out, hingeLeft ? x0 : x1, hingeLeft ? 1 : -1, y0 + fy, fz);
+    for (const fy of middle ? [h - 0.13, h * 0.48, 0.07] : [h - 0.13, 0.07]) tStrap(out, hingeLeft ? x0 : x1, hingeLeft ? 1 : -1, y0 + fy, fz);
 }
 
 // A black T-strap hinge on a shed door's outside face: a short wedge from the hinge line tapering to a point across
@@ -270,6 +280,16 @@ function tStrap(out, hx, dir, y, fz) {
 // A steel leaf: the slab with a lite near the top, and two raised panels below it on both faces.
 function metalLeaf(out, x0, x1, y0, y1, sheets) {
     const zt = LEAF_T / 2, h = y1 - y0, w = x1 - x0;
+    if (h < SHORT_LEAF_M) {
+        // A short steel leaf: no lite, its raised panels the standard ones' height, as many as fit.
+        out.push(box(x0, x1, y0, y1, -zt, zt, 'leaf', { split: true }));
+        const n = rowsFor(3, h), px0 = x0 + 0.08, px1 = x1 - 0.08, m = 0.06 * h, gap = 0.04 * h, ph = (h - 2 * m - (n - 1) * gap) / n;
+        for (const s of [1, -1]) {
+            const z0 = s > 0 ? zt : -zt - METAL_RELIEF, z1 = s > 0 ? zt + METAL_RELIEF : -zt;
+            for (let k = 0; k < n; k++) out.push(box(px0, px1, y0 + m + k * (ph + gap), y0 + m + k * (ph + gap) + ph, z0, z1, 'leaf', { face: s }));
+        }
+        return;
+    }
     const lx0 = x0 + Math.min(0.12, w * 0.2), lx1 = x1 - Math.min(0.12, w * 0.2), ly0 = y0 + h * 0.6, ly1 = y0 + h * 0.88;
     // The slab round the lite's hole.
     out.push(box(x0, x1, y0, ly0, -zt, zt, 'leaf', { split: true }));
@@ -298,8 +318,9 @@ function frenchLeaf(out, x0, x1, y0, y1, sheets) {
     const mz = MUNTIN / 2;
     const xm = (gx0 + gx1) / 2;
     out.push(box(xm - MUNTIN / 2, xm + MUNTIN / 2, gy0, gy1, -mz, mz, 'trim'));
-    for (let r = 1; r < 5; r++) {
-        const y = gy0 + (gy1 - gy0) * r / 5;
+    const rows = rowsFor(5, y1 - y0);
+    for (let r = 1; r < rows; r++) {
+        const y = gy0 + (gy1 - gy0) * r / rows;
         out.push(box(gx0, gx1, y - MUNTIN / 2, y + MUNTIN / 2, -mz, mz, 'trim', { uvRot: true }));
     }
 }
@@ -310,9 +331,13 @@ function hardware(out, knobs, hingeX, latchX, y0, y1, extSign, { lever = false, 
     const zt = LEAF_T / 2;
     const dirIn = latchX > hingeX ? -1 : 1;
     const kx = latchX + dirIn * KNOB_IN;
+    // From the opening's bottom (a raised door, a crawl space access, carries its hardware with it); a short leaf
+    // takes its knob at mid height and no deadbolt.
+    const base = y0 - LEAF_FLOOR, short = y1 - y0 < SHORT_LEAF_M;
+    const ky = short ? (y0 + y1) / 2 : base + KNOB_Y;
     for (const s of [1, -1]) {
-        knobs.push({ kind: lever ? 'lever' : 'knob', x: kx, y: KNOB_Y, z: s * zt, dir: s, toward: dirIn });
-        if (deadbolt) knobs.push({ kind: 'deadbolt', x: kx, y: deadboltY, z: s * zt, dir: s });
+        knobs.push({ kind: lever ? 'lever' : 'knob', x: kx, y: ky, z: s * zt, dir: s, toward: dirIn });
+        if (deadbolt && !short) knobs.push({ kind: 'deadbolt', x: kx, y: base + deadboltY, z: s * zt, dir: s });
     }
     const hs = extSign !== 0 ? -extSign : -1;   // hinges show on the interior face
     const hx0 = hingeX > latchX ? hingeX - HINGE.w : hingeX, hz0 = hs > 0 ? zt : -zt - HINGE.d, hz1 = hs > 0 ? zt + HINGE.d : -zt;
@@ -388,12 +413,12 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
                 shedLeaf(out, mid + LEAF_GAP / 2, lx1, ly0, ly1, face, false, spec.lites);
                 // A lever on the active (right-hand from outside) leaf at the meeting edge, both faces.
                 const right = face > 0 ? mid + LEAF_GAP / 2 + 0.07 : mid - LEAF_GAP / 2 - 0.07;
-                for (const s of [1, -1]) knobs.push({ kind: 'lever', x: right, y: ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: right > mid ? 1 : -1 });
+                for (const s of [1, -1]) knobs.push({ kind: 'lever', x: right, y: ly1 - ly0 < SHORT_LEAF_M ? (ly0 + ly1) / 2 : ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: right > mid ? 1 : -1 });
             } else {
                 const hingeLeft = !hingeAtEnd;
                 shedLeaf(out, lx0, lx1, ly0, ly1, face, hingeLeft, spec.lites);
                 const kx = hingeLeft ? lx1 - KNOB_IN : lx0 + KNOB_IN;
-                for (const s of [1, -1]) knobs.push({ kind: 'knob', x: kx, y: ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: hingeLeft ? -1 : 1 });
+                for (const s of [1, -1]) knobs.push({ kind: 'knob', x: kx, y: ly1 - ly0 < SHORT_LEAF_M ? (ly0 + ly1) / 2 : ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: hingeLeft ? -1 : 1 });
             }
             break;
         }

@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs } from './lan-flow-openings.js?v=22';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs } from './lan-flow-openings.js?v=23';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -2213,10 +2213,11 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         };
 
         const geo = new Geo();
-        // The prism's pieces: the whole band for a wall; for an opening, the host wall below and above it.
+        // The prism's pieces: the whole band for a wall; for a window, the host wall below and above it; for a door,
+        // above it only (a raised door, a crawl space access, stands on what is under it: a wall hanging to its sill).
         // 2 mm clear of the opening's frame: coplanar faces there shimmered with shadow acne.
         const gap = 0.002 / _wallH;
-        const pieces = opening ? [[0, s.band[0] - gap], [s.band[1] + gap, 1]].filter(([lo, hi]) => hi - lo > 0.002) : [band];
+        const pieces = opening ? [[0, s.band[0] - gap], [s.band[1] + gap, 1]].filter(([lo, hi], k) => hi - lo > 0.002 && !(k === 0 && kind === 'door')) : [band];
         for (const [lo, hi] of pieces) {
             const clip = (parts) => parts.map(([pl, ph]) => [Math.max(pl, lo), Math.min(ph, hi)]).filter(([pl, ph]) => ph - pl > 1e-4).map(toY);
             const [y0, y1] = toY([lo, hi]);
