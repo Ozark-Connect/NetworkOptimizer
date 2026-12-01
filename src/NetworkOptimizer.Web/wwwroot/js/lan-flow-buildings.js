@@ -2936,10 +2936,11 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
 // A shingle roof's edges and drainage (sizes in meters): a fascia board under every open edge (eaves, rakes, a lean-to's
 // high edge) that gives the roof its thickness, a bent cap over each ridge and hip, and on a residential exterior a
 // K-style gutter along every eave run with a 2x3 downspout from each run's end down the wall corner to the ground.
-const FASCIA = { w: 0.04, d: 0.19 }, RIDGE_CAP = { w: 0.3, t: 0.012 };
+const FASCIA = { w: 0.04, d: 0.14 }, RIDGE_CAP = { w: 0.3, t: 0.012 };
 const DOWNSPOUT = { w: 0.075, d: 0.05 };          // a 2x3 rectangular downspout: 3 in along the wall, 2 in out from it
 const DOWNSPOUT_SPAN_M = 6;                         // an eave run longer than this drains at both ends
 const GUTTER_COLOR = 0xe9e7e1;
+const SOFFIT_LIP_M = 0.03;                          // the fascia's lip below a boxed soffit
 const TRIM_CUT_OPACITY = 0.12;
 const TRUSS_OPACITY = 0.55;
 const TRUSS_NO_WEB_M = 3.6, TRUSS_KING_POST_M = 6;   // spans under these: rafters and a tie only; a king post; else a Fink W
@@ -3217,8 +3218,8 @@ function _soffits(out, runs, fascia, outline, scale, sy, fw, fd) {
         const mid = new THREE.Vector3().addVectors(r.e0, r.e1).multiplyScalar(0.5);
         const k0 = fw / 2, k1 = Math.min(1.2 * scale, _distToLoop({ x: mid.x, z: mid.z }, outline));
         if (k1 - k0 < 0.05 * scale) continue;
-        // Level under the rafter tails, just below the deck at the eave: the fascia hangs on below it.
-        const ys = r.y - 0.035 * sy;
+        // Level under the rafter tails, SOFFIT_LIP_M above the fascia's bottom edge.
+        const ys = r.y - fd * r.ny + SOFFIT_LIP_M * scale;
         const at = (k, s) => new THREE.Vector3().addScaledVector(r.out, r.c - k).addScaledVector(r.dir, s);
         const ends = [[r.e0, r.s0], [r.e1, r.s1]].map(([e, s]) => {
             const q = runs.find((o) => o !== r && Math.abs(o.out.dot(r.out)) < 0.9 && (near(o.e0, e) || near(o.e1, e)));
@@ -3240,7 +3241,8 @@ function _soffits(out, runs, fascia, outline, scale, sy, fw, fd) {
         if (d < 0.05 * scale || d > 1.2 * scale) continue;
         const p = new THREE.Vector3(-h.z, 0, h.x);
         if (_distToLoop({ x: mid.x + p.x * d * 0.5, z: mid.z + p.z * d * 0.5 }, outline) > d) p.negate();
-        const n = b.n, drop = 0.05 * sy;
+        // Parallel to the roof, SOFFIT_LIP_M above the rake board's bottom edge.
+        const n = b.n, drop = (fd - SOFFIT_LIP_M * scale) / n.y;
         const onPlane = (q) => new THREE.Vector3(q.x, b.a.y - (n.x * (q.x - b.a.x) + n.z * (q.z - b.a.z)) / n.y - drop, q.z);
         quad([onPlane(b.a.clone().addScaledVector(p, fw / 2)), onPlane(b.b.clone().addScaledVector(p, fw / 2)),
             onPlane(b.b.clone().addScaledVector(p, d)), onPlane(b.a.clone().addScaledVector(p, d))], (q) => q.dot(h), (q) => q.dot(p));
