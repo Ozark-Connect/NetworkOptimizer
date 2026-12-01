@@ -235,7 +235,10 @@ export function buildBuildings(snap, opts = {}) {
             const floorY = floor.z * scale * 0.8;
             const sFloor = structural.floors[fi];
 
-            _buildFloorPlane(sFloor, scale, floorY, bGroup, floor.floorNumber < 1 ? 'concrete' : surface, grain,
+            // An unfinished building's floor set to Concrete Slab shows the slab, not OSB; a finished one keeps its finished
+            // floor over the slab (Concrete Slab is the construction, as the heatmap reads it).
+            const slab = floor.floorNumber < 1 || (floor.floorMaterial === 'floor_concrete' && surface === 'osb');
+            _buildFloorPlane(sFloor, scale, floorY, bGroup, slab ? 'concrete' : surface, grain,
                 (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
             // A door or window drawn over a wall is built as an opening in it.
             // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
