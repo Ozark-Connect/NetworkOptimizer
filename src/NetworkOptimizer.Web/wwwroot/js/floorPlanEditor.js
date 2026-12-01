@@ -4858,6 +4858,23 @@ window.fpEditor = {
     },
 
     // The open end (first or last point of an unclosed wall) within END_SNAP_M of a point, nearest first; null if none.
+    // The material of this floor's wall segment under a point (within 25 cm), or null.
+    _wallMaterialAt: function (lat, lng) {
+        var best = null, bestD = 0.25, k = 111320 * Math.cos(lat * Math.PI / 180);
+        var self = this;
+        (this._allWalls || []).forEach(function (w) {
+            var p = w.points || [];
+            for (var i = 0; i < p.length - 1; i++) {
+                var ax = (p[i].lng - lng) * k, ay = (p[i].lat - lat) * 110540, bx = (p[i + 1].lng - lng) * k, by = (p[i + 1].lat - lat) * 110540;
+                var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+                var t = l2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+                var d = Math.hypot(ax + dx * t, ay + dy * t);
+                if (d <= bestD) { bestD = d; best = self._segMaterial(w, i); }
+            }
+        });
+        return best;
+    },
+
     _nearOpenEnd: function (lat, lng) {
         var m = this._map, at = L.latLng(lat, lng), best = null, bestD = END_SNAP_M;
         (this._allWalls || []).forEach(function (w) {
@@ -5213,7 +5230,9 @@ window.fpEditor = {
                 }
             }
 
-            self._dotNetRef.invokeMethodAsync('OnMapClickForWall', lat, lng);
+            // A line starting on a wall tells the editor which wall it was (FloorPlanWallMaterials.LineStartMaterial).
+            var startOn = isFirstPoint && self._drawKind === 'walls' ? self._wallMaterialAt(lat, lng) : null;
+            self._dotNetRef.invokeMethodAsync('OnMapClickForWall', lat, lng, startOn);
         };
 
         // Double-click finishes the current shape (stays in draw mode).

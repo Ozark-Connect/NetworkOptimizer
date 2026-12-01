@@ -103,6 +103,22 @@ public static class FloorPlanWallMaterials
         HasOutline(floorWallsJson) ? (lastInterior ?? DefaultInterior) : buildingOutline;
 
     /// <summary>
+    /// The material a new line takes from the wall it starts on (startOn): on the outline once the floor has one, the
+    /// interior material (the building's last, else drywall); on the outline of a floor still being drawn, that
+    /// exterior; on an interior wall or a guardrail, that wall's material. Null on a door, window, or open posts (no
+    /// change).
+    /// </summary>
+    public static string? LineStartMaterial(string startOn, bool hasOutline, string? lastInterior)
+    {
+        if (string.IsNullOrEmpty(startOn)) return null;
+        var kind = WiFi.Data.WallHeights.KindOf(startOn);
+        if (kind is WiFi.Data.WallKind.Door or WiFi.Data.WallKind.Window || startOn == "open_posts") return null;
+        if (startOn.StartsWith("exterior", StringComparison.OrdinalIgnoreCase))
+            return hasOutline ? lastInterior ?? DefaultInterior : startOn;
+        return startOn;
+    }
+
+    /// <summary>
     /// True when a save closes the floor's first outline: drawing then switches to the building's
     /// last interior material.
     /// </summary>
