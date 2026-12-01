@@ -4205,13 +4205,13 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
                         if (seen.has(id)) continue;
                         seen.add(id);
-                        // On the ground at its own spot; where the ground comes up to the rim the deck rests at grade there,
-                        // with no post or footing (never one held up under the rim, which leveled them all).
-                        const footTop = (slopeAt ? slopeAt(p.x, p.z) : groundY) + DECK_FOOTING.h * sy;
-                        if (footTop > top - 0.05 * sy) continue;
-                        under.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, postTop, p.z), n: s.dir,
+                        // The footing on the ground at its own spot, its top never above the rim's bottom (where the ground
+                        // comes up to the rim the deck rests on it); the post runs from inside it.
+                        const foot = (slopeAt ? slopeAt(p.x, p.z) : groundY) + DECK_FOOTING.h * sy, footTop = Math.min(foot, top);
+                        const footBottom = foot - DECK_FOOTING.depth * sy;
+                        under.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, postTop, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
-                        piers.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
+                        if (footTop > footBottom) piers.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
                             size: { w: DECK_FOOTING.w, d: DECK_FOOTING.w } });
                     }
                 }
