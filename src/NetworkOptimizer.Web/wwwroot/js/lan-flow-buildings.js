@@ -241,13 +241,19 @@ function _crawlSpace(floor, scale, floorY, wallH) {
 }
 
 // The crawl space's outline built floor to ceiling: _warpToCrawl brings its bottom down onto the crawl floor. A door
-// or window keeps its own band: its opening is drawn where it is, never stretched (its meshes are not warped).
-function _fullHeight(wall) {
-    const n = (wall.points || []).length - 1, bands = [];
+// or window is never warped (it would squash): a door stands on the crawl floor at its spot and reaches the ceiling,
+// where the warped header above it lands; a window keeps its own band. wallH: the wall height, scene units.
+function _fullHeight(wall, crawl, scale, floorY, wallH) {
+    const n = (wall.points || []).length - 1, bands = [], ceilY = floorY + wallH;
     for (let i = 0; i < n; i++) {
-        const p = wall.points[i], q = wall.points[i + 1], mat = _segMat(wall, i);
+        const p = wall.points[i], q = wall.points[i + 1], mat = _segMat(wall, i), kind = _kindOf(mat);
         const band = _segBand(wall, i, mat, Math.hypot(q.x - p.x, q.y - p.y));
-        bands.push(_kindOf(mat) === 'wall' ? [0, band[1]] : band);
+        if (kind === 'door') {
+            const a = toScene(p, scale), b = toScene(q, scale), g = crawl.y((a.x + b.x) / 2, (a.z + b.z) / 2);
+            const k = (ceilY - g) / wallH, ceiling = floorY + wallH * (_wallH - FLOOR_FRAMING_M) / _wallH;
+            const top = ceilY - (ceilY - ceiling) * k;
+            bands.push([(g - floorY) / wallH, (top - floorY) / wallH]);
+        } else bands.push(kind === 'wall' ? [0, band[1]] : band);
     }
     return { ...wall, bands };
 }
@@ -394,7 +400,7 @@ export function buildBuildings(snap, opts = {}) {
             // segments as gaps.
             let wallFloor = { ...built, walls: built.walls.filter((w) => !EXT_ROOFED.includes(ext.get(w)?.roof)) };
             // A crawl space's outline is built floor to ceiling, then the floor's walls are warped down onto its floor.
-            const crawlWall = crawl && builtStructural.walls.includes(crawl.outline) ? _fullHeight(crawl.outline) : null;
+            const crawlWall = crawl && builtStructural.walls.includes(crawl.outline) ? _fullHeight(crawl.outline, crawl, scale, floorY, wallHScene) : null;
             if (crawlWall) {
                 const swap = (w) => (w === crawl.outline ? crawlWall : w);
                 builtStructural = { ...builtStructural, walls: builtStructural.walls.map(swap) };
