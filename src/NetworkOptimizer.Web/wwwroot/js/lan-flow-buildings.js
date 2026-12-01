@@ -303,6 +303,21 @@ export function buildBuildings(snap, opts = {}) {
     const structurals = buildings.map(_structural);
     // Each building's main outline in the scene, for Auto roofs: a lean-to against the building it runs along.
     const mains = structurals.map((s) => { const o = _outlines(s.floors, scale); return o ? o[0] : null; });
+    // Each building's grade round its outline: its crawl space's floor (where the foundation walls' bottoms meet the
+    // ground), else its floor 1. The terrain (groundAtXZ) passes through them; posts, downspouts, and the ground mesh
+    // all stand on it.
+    const grades = buildings.map((building, bi) => {
+        const gf = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
+        if (!mains[bi] || !gf) return null;
+        let at = null;
+        building.floors.forEach((f, fi) => {
+            if (at || f.floorNumber >= 1) return;
+            const c = _crawlSpace(structurals[bi].floors[fi], scale, f.z * scale, (f.wallHeightM > 0.5 ? f.wallHeightM : STOREY_M) * scale);
+            if (c) at = c.y;
+        });
+        return { loop: mains[bi], y: gf.z * scale, at };
+    }).filter(Boolean);
+    const groundAtXZ = _terrain(grades, scale);
 
     buildings.forEach((building, bi) => {
         const structural = structurals[bi];
@@ -319,8 +334,6 @@ export function buildBuildings(snap, opts = {}) {
         const holes = _buildStairs(building, scale, bGroup, reg);
         // The ground under this building: its lowest floor at or above 1 (floor 1 is flush with the ground).
         const groundFloor = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
-        // On a crawl space the ground is its floor (the foundation walls' bottom edges): downspouts run down to it.
-        let crawlGround = null;
 
         building.floors.forEach((floor, fi) => {
             // The roof sits on the top floor with walls: a floor holding only stairs or cabinets never lifts it.
@@ -350,7 +363,6 @@ export function buildBuildings(snap, opts = {}) {
             // A crawl space's outline is built floor to ceiling, then the floor's walls are warped down onto its floor.
             const crawlWall = crawl && builtStructural.walls.includes(crawl.outline) ? _fullHeight(crawl.outline) : null;
             if (crawlWall) {
-                crawlGround = crawl.y;
                 const swap = (w) => (w === crawl.outline ? crawlWall : w);
                 builtStructural = { ...builtStructural, walls: builtStructural.walls.map(swap) };
                 wallFloor = { ...wallFloor, walls: wallFloor.walls.map(swap) };
@@ -380,7 +392,7 @@ export function buildBuildings(snap, opts = {}) {
                 _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
                 _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
             }
-            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, crawlWall ? crawl.y : null);
+            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, groundAtXZ);
             _buildCabinets(built, scale, floorY, bGroup, reg);
             // Under a floor above: a drywall ceiling in a finished room, the floor's OSB subfloor over bare walls.
             if (building.floors.some((f) => f.floorNumber > floor.floorNumber)) {
@@ -399,12 +411,12 @@ export function buildBuildings(snap, opts = {}) {
                 : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
             const topH = building.floors[topIdx].wallHeightM > 0.5 ? building.floors[topIdx].wallHeightM : STOREY_M;
             _buildRoof(structural.floors[topIdx], structural, scale, topH * scale, bGroup, reg,
-                { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])), groundAt: crawlGround });
+                { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])), groundAt: groundAtXZ });
         }
 
         group.add(bGroup);
     });
-    _buildGroundShadow(structurals, scale, group);
+    _buildGroundShadow(structurals, scale, group, grades, groundAtXZ);
 
     return group;
 }
@@ -1612,14 +1624,44 @@ function _ceilingLightMap(outlines, x0, x1, z0, z1, scale) {
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
 }
-// The ground at grade (TJ): a see-through plane around the buildings, with each building's ground-floor footprint
-// cut out. It catches shadows and fades out at its edge.
-function _buildGroundShadow(buildings, scale, group) {
+// The terrain's height (scene) at a point, from each building's grade round its outline (grades: { loop, y, at }):
+// inside a crawl space its floor; elsewhere the grades blended by inverse distance from samples every meter round each
+// outline, so it meets every building and levels off toward the site's edge. Null with no buildings.
+function _terrain(grades, scale) {
+    const samples = [];
+    for (const g of grades) {
+        for (let i = 0; i < g.loop.length; i++) {
+            const a = g.loop[i], b = g.loop[(i + 1) % g.loop.length], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / scale));
+            for (let k = 0; k < n; k++) {
+                const x = a.x + (b.x - a.x) * k / n, z = a.z + (b.z - a.z) * k / n;
+                samples.push({ x, z, y: g.at ? g.at(x, z) : g.y });
+            }
+        }
+    }
+    if (!samples.length) return null;
+    const crawls = grades.filter((g) => g.at);
+    return (x, z) => {
+        const c = crawls.find((g) => _insidePoly(g.loop, x, z));
+        if (c) return c.at(x, z);
+        let ws = 0, ys = 0;
+        for (const s of samples) {
+            const d2 = (s.x - x) ** 2 + (s.z - z) ** 2;
+            if (d2 < 1e-9) return s.y;
+            ws += 1 / d2; ys += s.y / d2;
+        }
+        return ys / ws;
+    };
+}
+
+// The ground (TJ): a see-through terrain round the buildings. Along each building's outline it meets that building's
+// grade (its crawl space's floor where the foundation walls' bottoms meet it, else its floor 1); between buildings it
+// blends by inverse distance, leveling off toward the site's edge. A crawl space's footprint is its dirt floor; every
+// other building's ground-floor footprint is cut out. It catches shadows and fades out at its edge.
+function _buildGroundShadow(buildings, scale, group, grades = [], terrainAt = null) {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, ground = Infinity;
-    const groundFloors = [];
     for (const b of buildings) {
         for (const f of b.floors || []) {
-            if (f.floorNumber === 1) { ground = Math.min(ground, f.z * scale); groundFloors.push(f); }
+            if (f.floorNumber === 1) ground = Math.min(ground, f.z * scale);
             for (const w of f.walls || []) for (const pt of w.points || []) {
                 const p = toScene(pt, scale);
                 x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z);
@@ -1629,18 +1671,59 @@ function _buildGroundShadow(buildings, scale, group) {
     if (!Number.isFinite(x0)) return;
     if (!Number.isFinite(ground)) ground = Math.min(...buildings.flatMap((b) => (b.floors || []).map((f) => f.z * scale)));
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, half = Math.max(x1 - x0, z1 - z0) * 1.5;
-    // Shape in (x, -z): rotated flat, it lands on (x, z).
-    const shape = new THREE.Shape([
-        new THREE.Vector2(cx - half, -(cz - half)), new THREE.Vector2(cx + half, -(cz - half)),
-        new THREE.Vector2(cx + half, -(cz + half)), new THREE.Vector2(cx - half, -(cz + half)),
-    ]);
-    for (const o of _outlines(groundFloors, scale) || []) shape.holes.push(new THREE.Path(o.map((p) => new THREE.Vector2(p.x, -p.z))));
-    const geo = new THREE.ShapeGeometry(shape);
-    geo.rotateX(-Math.PI / 2);
-    // UVs across the plane for the edge fade.
-    const pos = geo.attributes.position, uv = new Float32Array(pos.count * 2);
-    for (let i = 0; i < pos.count; i++) { uv[i * 2] = (pos.getX(i) - (cx - half)) / (2 * half); uv[i * 2 + 1] = (pos.getZ(i) - (cz - half)) / (2 * half); }
+    const holes = grades.filter((g) => !g.at).map((g) => g.loop);
+    const height = (x, z) => terrainAt?.(x, z) ?? ground;
+    // A square cut by the footprints (earcut keeps every outline exact), then refined until no edge is longer than a
+    // grid cell so the surface can bend. Each long edge splits at one shared midpoint in both its triangles: no cracks.
+    // (Earcut's single-point holes as Steiner points left long slivers across the whole square.)
+    const G = _tier === 'low' ? 28 : 48, cell = 2 * half / G;
+    const contour = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.Vector2(cx + half * a, cz + half * b));
+    const holePts = holes.map((o) => o.map((p) => new THREE.Vector2(p.x, p.z)));
+    let tris = THREE.ShapeUtils.triangulateShape(contour, holePts);
+    const verts = [...contour, ...holePts.flat()];
+    const len = (i, j) => Math.hypot(verts[i].x - verts[j].x, verts[i].y - verts[j].y);
+    for (let pass = 0; pass < 16; pass++) {
+        const mids = new Map(), out = [];
+        const mid = (i, j) => {
+            const k = i < j ? `${i},${j}` : `${j},${i}`;
+            if (!mids.has(k)) { mids.set(k, verts.length); verts.push(new THREE.Vector2((verts[i].x + verts[j].x) / 2, (verts[i].y + verts[j].y) / 2)); }
+            return mids.get(k);
+        };
+        let split = false;
+        for (const [a, b, c] of tris) {
+            const ab = len(a, b) > cell, bc = len(b, c) > cell, ca = len(c, a) > cell;
+            if (!ab && !bc && !ca) { out.push([a, b, c]); continue; }
+            split = true;
+            if (ab && bc && ca) { const x = mid(a, b), y = mid(b, c), z = mid(c, a); out.push([a, x, z], [x, b, y], [z, y, c], [x, y, z]); }
+            else if (ab && bc) { const x = mid(a, b), y = mid(b, c); out.push([x, b, y], [a, x, y], [a, y, c]); }
+            else if (bc && ca) { const y = mid(b, c), z = mid(c, a); out.push([y, c, z], [b, y, z], [b, z, a]); }
+            else if (ca && ab) { const z = mid(c, a), x = mid(a, b); out.push([z, a, x], [c, z, x], [c, x, b]); }
+            else if (ab) { const x = mid(a, b); out.push([a, x, c], [x, b, c]); }
+            else if (bc) { const y = mid(b, c); out.push([b, y, a], [y, c, a]); }
+            else { const z = mid(c, a); out.push([c, z, b], [z, a, b]); }
+        }
+        tris = out;
+        if (!split) break;
+    }
+    const pos = new Float32Array(verts.length * 3), uv = new Float32Array(verts.length * 2);
+    verts.forEach((v, i) => {
+        pos[i * 3] = v.x; pos[i * 3 + 1] = height(v.x, v.y) - 0.02 * scale; pos[i * 3 + 2] = v.y;
+        uv[i * 2] = (v.x - (cx - half)) / (2 * half); uv[i * 2 + 1] = (v.y - (cz - half)) / (2 * half);
+    });
+    const idx = [];
+    for (const [a, b, c] of tris) {
+        // Face up.
+        const ny = (verts[b].y - verts[a].y) * (verts[c].x - verts[a].x) - (verts[b].x - verts[a].x) * (verts[c].y - verts[a].y);
+        if (ny > 0) idx.push(a, b, c); else idx.push(a, c, b);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    // Lit as level ground: earcut's long slivers shaded in streaks with their own normals, and the slopes are gentle.
+    const nrm = new Float32Array(verts.length * 3);
+    for (let i = 0; i < verts.length; i++) nrm[i * 3 + 1] = 1;
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
     const fade = document.createElement('canvas');
     fade.width = fade.height = 128;
     const fctx = fade.getContext('2d'), g = fctx.createRadialGradient(64, 64, 20, 64, 64, 64);
@@ -1655,7 +1738,6 @@ function _buildGroundShadow(buildings, scale, group) {
     const plane = new THREE.Mesh(geo, mat);
     // See-through (TJ), so basements and underground cable runs show beneath it; drawn first among the see-through.
     plane.renderOrder = -1;
-    plane.position.y = ground - 0.02 * scale;
     plane.receiveShadow = true;
     group.add(plane);
 }// -- walls --------------------------------------------------------------------
@@ -3924,8 +4006,8 @@ function _barsMesh(bars, mat, scale) {
 // by its height above the ground. A roofed run also gets a lean-to falling from the building's eave to wood posts and
 // a header, its railings built per bay between those posts. On a run with no roof an Open (Posts) segment is an
 // opening in the railing: never give it posts. The roof is in the cutaway like the main roof.
-// slopeAt(x, z): the ground's height at a point when it slopes (a crawl space's floor, extended past the walls), so each
-// post stands on its own ground; else every post stands on the extension's ground.
+// slopeAt(x, z): the terrain's height at a point (_terrain), so each post's footing stands on the ground at its own spot;
+// without it every post stands on the extension's ground.
 function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null) {
     if (!ext.size) return;
     const sy = scale, highY = floorY + wallH, maxRise = 1.2 * sy;
