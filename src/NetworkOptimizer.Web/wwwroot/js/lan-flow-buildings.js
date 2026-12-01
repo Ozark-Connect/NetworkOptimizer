@@ -28,6 +28,7 @@ const ROOF_PITCH = 0.28;
 // A small shed (shed siding, under SMALL_SHED_M2) has a nominal 3 in and 2 in, with open eaves (no soffit).
 const ROOF_OVERHANG = { residential: { eave: 0.45, rake: 0.25 }, other: { eave: 0.3, rake: 0.15 }, shed: { eave: 0.08, rake: 0.05 } };
 const SMALL_SHED_M2 = 20;
+const ROOF_HEEL_M = 0.1;   // the roof plane over the wall line, above the wall tops: the trusses sit on the plates
 const LEAN_TO_PITCH = 0.18;             // a lean-to's shallower slope (about 2 in 12)
 const GLASS_ROOF_OPACITY = 0.22;
 /** Roof shapes a building can set. KEEP IN SYNC: RoofShapes (C#), FloorPlanEditor.razor Roof select. */
@@ -2787,14 +2788,28 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     // Residential siding: a house's 18-inch eaves and 10-inch rakes; anything else a shed's 12 and 6 (ROOF_OVERHANG).
     const sidingLook = _roofGableLook(topFloor, scale).look;
     const smallShed = sidingLook === 'exterior_shed' && !!outlines && Math.abs(_signedArea(outlines[0])) / (scale * scale) < SMALL_SHED_M2;
-    const overhangs = ROOF_OVERHANG[sidingLook === 'exterior_residential' || sidingLook === 'exterior' ? 'residential' : smallShed ? 'shed' : 'other'];
+    // Overhangs are measured from the wall's outer face (the outlines run down the walls' centerlines).
+    const face = WALL_THICKNESS_M / 2, oh = ROOF_OVERHANG[sidingLook === 'exterior_residential' || sidingLook === 'exterior' ? 'residential' : smallShed ? 'shed' : 'other'];
+    const overhangs = { eave: oh.eave + face, rake: oh.rake + face };
+    // The roof sits on the wall plates: its plane crosses the wall line ROOF_HEEL_M above the wall tops (the trusses'
+    // heel), so the deck clears the walls' outer top edges; the gable ends still come down to the wall tops.
+    const roofBase = given ? eaveY : eaveY + ROOF_HEEL_M * scale * 0.8;
     let verts = given;
     if (verts) { /* given */ }
-    else if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, eaveY, maxRidgeScene, scale);
-    else if (outlines && shape === 'flat') verts = _flatVerts(outlines[0], eaveY, scale);
-    verts ??= (outlines && _crossGableVerts(outlines, eaveY, maxRidgeScene, scale, overhangs))
-        || _boxGableVerts(building, scale, eaveY, maxRidgeScene, overhangs.eave);
+    else if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, roofBase, maxRidgeScene, scale);
+    else if (outlines && shape === 'flat') verts = _flatVerts(outlines[0], roofBase, scale);
+    verts ??= (outlines && _crossGableVerts(outlines, roofBase, maxRidgeScene, scale, overhangs))
+        || _boxGableVerts(building, scale, roofBase, maxRidgeScene, overhangs.eave);
     if (!verts) return;
+    if (roofBase !== eaveY) {
+        for (let t = 0; t < verts.length / 9; t++) {
+            const o = t * 9, ax = verts[o], ay = verts[o + 1], az = verts[o + 2];
+            const ux = verts[o + 3] - ax, uy = verts[o + 4] - ay, uz = verts[o + 5] - az, vx = verts[o + 6] - ax, vy = verts[o + 7] - ay, vz = verts[o + 8] - az;
+            const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.hypot(nx, ny, nz);
+            if (!nl || Math.abs(ny / nl) >= 0.2) continue;   // only the near-vertical gable ends reach down
+            for (let k = 0; k < 3; k++) if (Math.abs(verts[o + k * 3 + 1] - roofBase) < 1e-4 * scale) verts[o + k * 3 + 1] = eaveY;
+        }
+    }
 
     // Split the triangles: roof faces get shingles, gable ends (near-vertical) the outline wall's look. UVs in meters
     // (the scene squashes height by 0.8; the texture must not be): shingle courses run parallel to the eaves, up the
