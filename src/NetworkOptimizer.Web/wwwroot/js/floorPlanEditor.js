@@ -4166,9 +4166,23 @@ window.fpEditor = {
         var kx = m.distance(L.latLng(o.lat, o.lng), L.latLng(o.lat, o.lng + 1e-4)) / 1e-4;
         var xy = function (p) { return { x: (p.lng - o.lng) * kx, y: (p.lat - o.lat) * ky }; };
         var A0 = xy(segs[0].a), A1 = xy(segs[0].b), B0 = xy(segs[1].a), B1 = xy(segs[1].b);
-        var len = Math.hypot(A1.x - A0.x, A1.y - A0.y);
-        if (len < 0.05) return null;
-        var ux = (A1.x - A0.x) / len, uy = (A1.y - A0.y) / len;
+        var len = Math.hypot(A1.x - A0.x, A1.y - A0.y), lenB = Math.hypot(B1.x - B0.x, B1.y - B0.y);
+        if (len < 0.05 || lenB < 0.05) return null;
+        var ux = (A1.x - A0.x) / len, uy = (A1.y - A0.y) / len, vx = (B1.x - B0.x) / lenB, vy = (B1.y - B0.y) / lenB;
+        // At an angle (over 10 degrees): a corner. The two lines cross at X; when one end of each lies within 0.5 m
+        // of X, those ends move to X and the walls join there (an outline that stopped short of closing).
+        var cross = ux * vy - uy * vx;
+        if (Math.abs(cross) > Math.sin(10 * Math.PI / 180)) {
+            var s = ((B0.x - A0.x) * vy - (B0.y - A0.y) * vx) / cross;
+            var X = { x: A0.x + ux * s, y: A0.y + uy * s };
+            var dA0 = Math.hypot(A0.x - X.x, A0.y - X.y), dA1 = Math.hypot(A1.x - X.x, A1.y - X.y);
+            var dB0 = Math.hypot(B0.x - X.x, B0.y - X.y), dB1 = Math.hypot(B1.x - X.x, B1.y - X.y);
+            var endA = dA0 < dA1 ? 0 : 1, endB = dB0 < dB1 ? 0 : 1;
+            var gapNow = Math.hypot((endA ? A1 : A0).x - (endB ? B1 : B0).x, (endA ? A1 : A0).y - (endB ? B1 : B0).y);
+            if (Math.min(dA0, dA1) > 0.5 || Math.min(dB0, dB1) > 0.5 || gapNow < 0.005) return null;
+            var at = { lat: o.lat + X.y / ky, lng: o.lng + X.x / kx };
+            return { corner: true, at: at, endA: sel[0].si + endA, endB: sel[1].si + endB };
+        }
         // Both segments on one line (within 0.15 m), and the second wholly to one side of the first, past a gap.
         var off = function (p) { return Math.abs((p.x - A0.x) * uy - (p.y - A0.y) * ux); };
         if (off(B0) > 0.15 || off(B1) > 0.15) return null;
@@ -4199,6 +4213,22 @@ window.fpEditor = {
     joinMultiSel: function () {
         var sel = this._multiSel, gap = this._joinGap(sel);
         if (!gap) return;
+        if (gap.corner) {
+            // Both ends to the corner, then join the walls there (closing an outline the gap left open).
+            var wa = this._allWalls[sel[0].wi], wb = this._allWalls[sel[1].wi];
+            [[wa, gap.endA], [wb, gap.endB]].forEach(function (e) {
+                var pts = e[0].points, i = e[1], n = pts.length;
+                // A closed wall's first and last points are one corner: they move together.
+                var closed = n >= 4 && Math.abs(pts[0].lat - pts[n - 1].lat) < 1e-9 && Math.abs(pts[0].lng - pts[n - 1].lng) < 1e-9;
+                pts[i] = { lat: gap.at.lat, lng: gap.at.lng };
+                if (closed && (i === 0 || i === n - 1)) pts[i === 0 ? n - 1 : 0] = { lat: gap.at.lat, lng: gap.at.lng };
+            });
+            if (wa !== wb) this._joinAtEnds(wa);
+            this._clearMultiSel();
+            if (this._map) this._map.closePopup();
+            this._saveWalls();
+            return;
+        }
         if (gap.same) this._removeSegments(sel);
         var w = { points: gap.same ? [gap.outA, gap.outB] : [gap.a, gap.b], material: gap.mat };
         if (gap.span) { w.materials = [gap.mat]; w.spans = [gap.span]; }
