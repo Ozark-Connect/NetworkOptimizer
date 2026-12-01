@@ -3257,8 +3257,10 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
         }
         const f = e.faces[0];
         fascia.push({ a: e.a, b: e.b, ka: e.ka, kb: e.kb, n: f.n, id: f.id });
-        // An eave: level, with its plane rising away from it. Gathered, then joined into runs below.
-        const level = Math.abs(e.a.y - e.b.y) < 0.02 * scale, low = f.other.y > Math.max(e.a.y, e.b.y) + 0.05 * scale;
+        // An eave: level, with its plane rising away from it. Gathered, then joined into runs below. A sloped plane and
+        // any rise at all: a plane cut into thin strips along its eave rises only a few centimeters across each.
+        const level = Math.abs(e.a.y - e.b.y) < 0.02 * scale;
+        const low = f.n.y < 0.9999 && f.other.y > Math.max(e.a.y, e.b.y) + 0.003 * scale;
         if (level && low) eaves.push({ a: e.a, b: e.b, f });
     }
 
