@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
@@ -1742,8 +1741,9 @@ public class LanFlowMapService
 
             foreach (var floor in building.Floors)
             {
+                // The building's elevation rides on the compacted level, as it does on the plain one.
                 if (zMap.TryGetValue(floor.FloorNumber, out var newZ))
-                    floor.Z = newZ;
+                    floor.Z = newZ + building.ElevationM;
             }
 
             // Adjust devices whose position falls inside this building's footprint

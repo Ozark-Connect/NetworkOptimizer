@@ -1624,30 +1624,28 @@ function _ceilingLightMap(outlines, x0, x1, z0, z1, scale) {
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
 }
-// The terrain's height (scene) at a point, from each building's grade round its outline (grades: { loop, y, at }):
-// inside a crawl space its floor; elsewhere the grades blended by inverse distance from samples every meter round each
-// outline, so it meets every building and levels off toward the site's edge. Null with no buildings.
+// The terrain's height (scene) at a point, from each building's grade (grades: { loop, y, at }): inside a crawl space its
+// floor; elsewhere each building's own grade there (its crawl floor's plane carried on past its walls, so the ground keeps
+// falling where nothing says otherwise, within TERRAIN_REACH_M of its outline's heights; else its floor 1), blended by
+// inverse square distance to each building's outline: near a building its own slope rules, and between buildings the
+// ground eases from one to the next. Null with no buildings.
+const TERRAIN_REACH_M = 3;
 function _terrain(grades, scale) {
-    const samples = [];
-    for (const g of grades) {
-        for (let i = 0; i < g.loop.length; i++) {
-            const a = g.loop[i], b = g.loop[(i + 1) % g.loop.length], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / scale));
-            for (let k = 0; k < n; k++) {
-                const x = a.x + (b.x - a.x) * k / n, z = a.z + (b.z - a.z) * k / n;
-                samples.push({ x, z, y: g.at ? g.at(x, z) : g.y });
-            }
-        }
-    }
-    if (!samples.length) return null;
-    const crawls = grades.filter((g) => g.at);
+    if (!grades.length) return null;
+    const own = grades.map((g) => {
+        if (!g.at) return { g, at: () => g.y };
+        let lo = Infinity, hi = -Infinity;
+        for (const q of g.loop) { const y = g.at(q.x, q.z); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+        const reach = TERRAIN_REACH_M * scale;
+        return { g, at: (x, z) => Math.min(hi + reach, Math.max(lo - reach, g.at(x, z))) };
+    });
+    const soft = (0.5 * scale) ** 2;
     return (x, z) => {
-        const c = crawls.find((g) => _insidePoly(g.loop, x, z));
-        if (c) return c.at(x, z);
         let ws = 0, ys = 0;
-        for (const s of samples) {
-            const d2 = (s.x - x) ** 2 + (s.z - z) ** 2;
-            if (d2 < 1e-9) return s.y;
-            ws += 1 / d2; ys += s.y / d2;
+        for (const b of own) {
+            if (_insidePoly(b.g.loop, x, z)) return b.at(x, z);
+            const d = _distToLoop({ x, z }, b.g.loop), w = 1 / (d * d + soft);
+            ws += w; ys += w * b.at(x, z);
         }
         return ys / ws;
     };
