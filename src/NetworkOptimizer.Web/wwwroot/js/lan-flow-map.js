@@ -979,7 +979,7 @@ export class LanFlowMap {
             }
         });
 
-        // WASD keyboard navigation: W/S = zoom in/out, A/D = orbit left/right
+        // WASD keyboard navigation: W/S = zoom in/out, A/D = orbit left/right, Q/E = down/up
         this._keys = {};
         this._onKeyDown = (e) => {
             if (e.key === 'Enter' && this._repositionMode) {
@@ -3089,7 +3089,7 @@ export class LanFlowMap {
                     }
                 }
             } else {
-                // WASD: W/S zoom, A/D orbit around target
+                // WASD: W/S zoom, A/D orbit around target; Q/E lower and raise the camera and its target together.
                 if (this._keys) {
                     const cam = this.camera;
                     const target = this.controls.target;
@@ -3113,6 +3113,11 @@ export class LanFlowMap {
                         const panOffset = right.multiplyScalar(this._keys['a'] ? -panDist : panDist);
                         cam.position.add(panOffset);
                         target.add(panOffset);
+                    }
+                    if (this._keys['q'] || this._keys['e']) {
+                        const lift = (this._keys['e'] ? 1 : -1) * panDist;
+                        cam.position.y += lift;
+                        target.y += lift;
                     }
                 }
                 this.controls?.update();
@@ -4451,6 +4456,7 @@ export class LanFlowMap {
             <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd" data-help="rotate">Right-drag</span></div>
             <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span class="kbd">A</span> <span class="kbd">D</span></div>
             <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span> or <span class="kbd">W</span> <span class="kbd">S</span></div>
+            <div class="lan-flow-map-help-row"><span>Height</span><span class="kbd">Q</span> <span class="kbd">E</span></div>
             <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
             <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
             <div class="lan-flow-map-help-row"><span>Open a link's LAN Health</span><span class="kbd">Double-click</span></div>

@@ -118,7 +118,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - UniFi devices and clients drawn as 3D bodies built from their icons; a placed access point sits as it is mounted (ceiling, wall, or desktop) and faces the way its orientation arrow points on the Signal Map
   - Clients sized and shaped by what they are (phone, laptop, TV, desktop, appliance), relative to each other rather than to scale; a TV, a sound bar, or a big appliance (washer, dryer, range, fridge) sits parallel to the nearest wall
   - Buildings with wings get a gable roof per wing, joined in valleys, and floors that follow the drawn outline
-  - Search by name or MAC, filter by band, WASD and mouse camera, fullscreen
+  - Search by name or MAC, filter by band, WASD, Q/E (height), and mouse camera, fullscreen
   - Moves like a map: one finger or a left-drag moves across the site, a pinch or the wheel zooms toward your fingers or cursor, two fingers or a right-drag turn and tilt around the view's center
   - Wired links run like real cabling from your floor plans' walls: down the wall, under the floor or over the ceiling, and up to the other device; underground between buildings, through the soffit to an eave device, up to a satellite dish in the attic; desk switches lay their devices' cables out in nested lanes; cables to devices sitting together run as one bundle off the wall and split there; tidy right angles where no walls are drawn but devices are placed; straight links on a site with no walls and no placed devices
   - Rendered look: sun shadows, ambient occlusion, soft room lighting on the floors, plank, concrete (basements and garages) or OSB (sheds) floors, and a see-through ground showing basements and buried runs
