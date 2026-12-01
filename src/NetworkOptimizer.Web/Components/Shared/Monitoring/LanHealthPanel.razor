@@ -148,7 +148,7 @@ else
             @{ var links = FilteredLinks(r).ToList(); var shown = links.Take(_linksShown).ToList(); }
             @if (links.Count == 0)
             {
-                <div class="empty-state"><p>@(r.Ready ? "No links." : "LAN Health is collecting its first hour of data.")</p></div>
+                <div class="empty-state"><p>@(r.Ready ? _filter switch { "fabric" => "No fabric links.", "access" => "No access links.", _ => "No links." } : "LAN Health is collecting its first hour of data.")</p></div>
             }
             else
             {
