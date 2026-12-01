@@ -79,6 +79,12 @@ public class PropagationAp
     public string MountType { get; set; } = "ceiling";
 
     /// <summary>
+    /// The AP's height above its floor in meters, when it was set on the 3D map; null = by mount type
+    /// (PropagationService.ResolveApHeight).
+    /// </summary>
+    public double? HeightM { get; set; }
+
+    /// <summary>
     /// Active antenna mode (e.g., "OMNI", "Internal"). Null for standard indoor APs.
     /// Used to select variant antenna pattern (e.g., "U7-Outdoor:omni").
     /// </summary>
@@ -101,10 +107,14 @@ public class PropagationWall
 
     /// <summary>
     /// Per-segment height bands, parallel to <see cref="Materials"/>: a window's sill and head, a
-    /// door's top. Null (list or entry) = full height. Stored for a later 3D model; the 2D model
-    /// today does not read it.
+    /// door's top, a wall's height (WallHeights). Null (list or entry) = the kind's default. RF reads a
+    /// band on a wall or guardrail (a ray attenuates only inside it); doors and windows keep full loss.
     /// </summary>
     public List<WallSpanValue?>? Spans { get; set; }
+
+    /// <summary>The floor's ceiling height in meters when stored (FloorPlan.HeightM); set by the loader, never stored here.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double? FloorHeightM { get; set; }
 
     /// <summary>
     /// Per-segment wall colors, parallel to <see cref="Materials"/>. Drawn by the 3D map only; RF ignores them.

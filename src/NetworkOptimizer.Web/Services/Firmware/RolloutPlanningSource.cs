@@ -291,6 +291,7 @@ public class RolloutPlanningSource : IRolloutPlanningSource
                         Floor = m.Floor ?? 1,
                         OrientationDeg = m.OrientationDeg,
                         MountType = m.MountType,
+                        HeightM = m.HeightM,
                     },
                     cached.WallsByFloor,
                     cached.BuildingFloorInfos))

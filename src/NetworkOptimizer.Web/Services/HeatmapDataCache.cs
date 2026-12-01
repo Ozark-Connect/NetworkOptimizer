@@ -56,6 +56,8 @@ public sealed class HeatmapDataCache
                         new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                     if (floorWalls != null)
                     {
+                        // A wall's height band is a share of its floor's height (WallHeights.Resolve).
+                        foreach (var w in floorWalls) w.FloorHeightM = f.HeightM;
                         if (!wallsByFloor.ContainsKey(f.FloorNumber))
                             wallsByFloor[f.FloorNumber] = new List<PropagationWall>();
                         wallsByFloor[f.FloorNumber].AddRange(floorWalls);

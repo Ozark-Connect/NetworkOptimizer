@@ -316,6 +316,7 @@ public static class FloorPlanEndpoints
                         Floor = a.Floor ?? 1,
                         OrientationDeg = a.OrientationDeg,
                         MountType = a.MountType,
+                        HeightM = a.HeightM,
                         AntennaMode = radio.AntennaMode,
                         TxPowerDbm = radio.TxPowerDbm ?? 20,
                         AntennaGainDbi = (radio.Eirp ?? 23) - (radio.TxPowerDbm ?? 20)
