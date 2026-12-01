@@ -140,11 +140,15 @@ public class WallSpanValue
 }
 
 /// <summary>
-/// A wall segment's color per side, as <c>#rrggbb</c>; null = the material's own look. <see cref="A"/> is the side on
-/// the left walking from the segment's first point to its second on the map, <see cref="B"/> the other side.
+/// A wall segment's color per side, as <c>#rrggbb</c>, or <see cref="Unfinished"/> (open framing over bare sheathing,
+/// on a framed wall); null = the material's own look. <see cref="A"/> is the side on the left walking from the
+/// segment's first point to its second on the map, <see cref="B"/> the other side.
 /// </summary>
 public class WallColorValue
 {
+    /// <summary>The finish value that shows a side unfinished. KEEP IN SYNC: lan-flow-buildings.js, floorPlanEditor.js.</summary>
+    public const string Unfinished = "unfinished";
+
     public string? A { get; set; }
     public string? B { get; set; }
 }

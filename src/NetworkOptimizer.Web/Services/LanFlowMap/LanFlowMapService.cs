@@ -1624,10 +1624,11 @@ public class LanFlowMapService
             lanWall.Points.Add(new LanWallPoint { X = px, Y = py });
         }
 
+        // A side's color, or "unfinished" (open framing over bare sheathing) in its place.
         string? Color(string? hex)
         {
             var v = hex?.Trim().ToLowerInvariant();
-            return v != null && HexColor.IsMatch(v) ? v : null;
+            return v != null && (HexColor.IsMatch(v) || v == WallColorValue.Unfinished) ? v : null;
         }
 
         var anyColor = false;

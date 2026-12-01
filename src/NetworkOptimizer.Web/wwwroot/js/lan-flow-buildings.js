@@ -142,9 +142,19 @@ function _segBand(wall, i, mat, segLenM) {
 function _segColors(wall, i) {
     const c = wall.colors && wall.colors[i];
     if (!c) return [null, null];
-    const ok = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
+    const ok = (v) => (v === UNFINISHED ? v : typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
     return Array.isArray(c) ? [ok(c[0]), ok(c[1])] : [ok(c.a), ok(c.b)];
 }
+
+// A side's finish in place of a color: open framing over bare sheathing (an unfinished garage or basement wall).
+// KEEP IN SYNC: floorPlanEditor.js _unfinishedOk, LanFlowMapService.ToLanWall (C#).
+const UNFINISHED = 'unfinished';
+// The framed materials that can show it, and what their bare face is: OSB sheathing behind siding, the back of the
+// drywall on a partition.
+const UNFINISHED_LOOK = {
+    exterior: 'interior_osb', exterior_residential: 'interior_osb', exterior_commercial: 'interior_osb',
+    drywall: 'drywall', drywall_heavy: 'drywall', wood_paneling: 'drywall',
+};
 
 // A wall made only of guardrail segments: not part of the building's shell.
 function _isGuardrailOnly(wall) {
@@ -1595,16 +1605,21 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             }
         }
         const extLook = hostMat, intLook = INTERIOR_LOOK[hostMat] || hostMat;
-        const look4 = side > 0 ? extLook : intLook, look5 = side > 0 ? intLook : extLook;
+        let look4 = side > 0 ? extLook : intLook, look5 = side > 0 ? intLook : extLook;
         // Side a is the left of travel on the map. The scene mirrors x (toScene), which puts the left of travel on
         // the -normal side: a colors slot 5, b colors slot 4.
-        const [colorA, colorB] = PAINTABLE.has(hostMat) && hostIdx >= 0 ? _segColors(wall, hostIdx) : [null, null];
+        const [rawA, rawB] = PAINTABLE.has(hostMat) && hostIdx >= 0 ? _segColors(wall, hostIdx) : [null, null];
+        // A side set Unfinished (a framed wall only): bare sheathing or drywall back with open framing on it.
+        const unA = rawA === UNFINISHED && UNFINISHED_LOOK[hostMat], unB = rawB === UNFINISHED && UNFINISHED_LOOK[hostMat];
+        const colorA = rawA === UNFINISHED ? null : rawA, colorB = rawB === UNFINISHED ? null : rawB;
         const memo = new Map();
         const fm = (look, color) => {
             const k = look + '|' + (color || '');
             if (!memo.has(k)) memo.set(k, _wallFaceMaterial(look, color));
             return memo.get(k);
         };
+        if (unA) look5 = unA;
+        if (unB) look4 = unB;
         // Top and ends take the exterior face's paint: a painted brick wall has a painted top course.
         const mEnd = fm(extLook, side > 0 ? colorB : colorA);
         const materials = [mEnd, mEnd, mEnd, mEnd, fm(look4, colorB), fm(look5, colorA)];
@@ -1644,6 +1659,11 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             };
             _buildShedFraming(s, scale, floorY, outSign, opening, { a: corner(a, b), b: corner(b, a) },
                 outSign > 0 ? colorA : colorB, add);
+        }
+        // Open framing on an Unfinished side. The framing goes on the face opposite outSign: side a is -z (outSign 1).
+        else {
+            if (unA) _buildShedFraming(s, scale, floorY, 1, opening, { a: false, b: false }, null, add);
+            if (unB) _buildShedFraming(s, scale, floorY, -1, opening, { a: false, b: false }, null, add);
         }
     }
 }
@@ -1757,7 +1777,7 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
 
     // A door's leaf look (D5, 17.3): stained wood grain, or painted steel. Its two faces take the segment's colors:
     // +z (the +normal side) is side b, -z side a.
-    const [colorA, colorB] = PAINTABLE.has(mat) ? _segColors(wall, s.i) : [null, null];
+    const [colorA, colorB] = PAINTABLE.has(mat) ? _segColors(wall, s.i).map((c) => (c === UNFINISHED ? null : c)) : [null, null];
     const look = spec.type === 'garage' ? { color: '#c9cac6', roughness: 0.55, metalness: 0.15 }
         : mat === 'door_metal' ? { color: '#7a7d82', roughness: 0.5, metalness: 0.3 }
         : { grain: true, stain: STAINS[spec.type] || '#6b4e3a' };
@@ -1851,7 +1871,7 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
     const H = STANDARD_WALL_HEIGHT_M;
     const lay = layoutGuardrail(s.mat, s.segLenM, s.band[1] * H, WALL_THICKNESS_M, { y0M: s.band[0] * H, skipStart, skipEnd });
     const [colorA, colorB] = _segColors(wall, s.i);
-    const color = colorA || colorB;
+    const color = [colorA, colorB].find((c) => c && c !== UNFINISHED) || null;
     let solid;
     if (s.mat === 'guardrail_wood') {
         const entry = _texEntry('leaf_grain');
@@ -2180,7 +2200,7 @@ function _roofGableLook(topFloor, scale) {
         const [ca, cb] = _segColors(outline, i);
         // The outside face: the +normal side (b) when it is outside the loop, else a.
         const ext = _shellSide(shell[i].a, shell[i].b, shell) > 0 ? cb : ca;
-        if (!ext) continue;
+        if (!ext || ext === UNFINISHED) continue;
         const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
         byColor.set(ext, (byColor.get(ext) || 0) + len);
     }

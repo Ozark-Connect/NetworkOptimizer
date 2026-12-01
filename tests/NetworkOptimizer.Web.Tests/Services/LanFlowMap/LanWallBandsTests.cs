@@ -91,13 +91,16 @@ public class LanWallBandsTests
                 new WallColorValue { A = "red", B = "#12345" },
             },
         };
+        wall.Points.Add(new LatLng { Lat = 0, Lng = 12 / 111_320.0 });
+        wall.Colors.Add(new WallColorValue { A = null, B = "Unfinished" });
 
         var lan = LanFlowMapService.ToLanWall(wall, null, Project);
 
         lan.Colors.Should().NotBeNull();
-        lan.Colors!.Should().HaveCount(3);
+        lan.Colors!.Should().HaveCount(4);
         lan.Colors[0].Should().Equal("#5b7a8c", null);
         lan.Colors[1].Should().Equal(null, null);
         lan.Colors[2].Should().Equal(null, null);
+        lan.Colors[3].Should().Equal(null, "unfinished");   // the finish value passes, normalized
     }
 }

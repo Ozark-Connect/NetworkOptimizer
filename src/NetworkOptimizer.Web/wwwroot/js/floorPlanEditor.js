@@ -2156,16 +2156,20 @@ window.fpEditor = {
     },
 
     // Two swatch rows, one per side. `sides` = [{ key, label, hex }]; `pick` builds the JS call for (key, hexLiteral).
-    _colorRowsHtml: function (sides, presets, pick) {
+    // unfinished: the palette also offers Unfinished (a framed wall).
+    _colorRowsHtml: function (sides, presets, pick, unfinished) {
         var self = this, st = this._popupInputStyle;
         return sides.map(function (s, i) {
             var id = 'fp-c-pal-' + i;
             var sw = function (hex, call, title) {
                 return '<button title="' + title + '" onclick="' + call + '" style="width:16px;height:16px;margin:1px;padding:0;border:1px solid #475569;border-radius:3px;cursor:pointer;background:' + hex + '"></button>';
             };
-            var swatch = s.hex
-                ? 'background:' + s.hex
-                : 'background:repeating-linear-gradient(45deg,#334155 0 3px,#1e293b 3px 6px)';
+            // Unfinished shows as studs on sheathing: tan with dark vertical bars.
+            var swatch = s.hex === 'unfinished'
+                ? 'background:repeating-linear-gradient(90deg,#c9ab7c 0 5px,#8a6a48 5px 7px)'
+                : s.hex
+                    ? 'background:' + s.hex
+                    : 'background:repeating-linear-gradient(45deg,#334155 0 3px,#1e293b 3px 6px)';
             return '<div style="margin-bottom:4px;font-size:12px;color:#cbd5e1">' +
                 '<div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
                 '<span>' + s.label + '</span>' +
@@ -2175,8 +2179,9 @@ window.fpEditor = {
                 '<div style="width:' + (Math.min(6, presets.length) * 20) + 'px;margin:0 auto;line-height:0">' +
                 presets.map(function (h) { return sw(h, pick(s.key, "'" + h + "'"), h); }).join('') + '</div>' +
                 '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-top:3px">' +
-                '<input type="color" value="' + (s.hex || '#d9d2c4') + '" style="width:34px;height:20px;padding:0;' + st + '" onchange="' + pick(s.key, 'this.value') + '">' +
+                '<input type="color" value="' + (s.hex && s.hex !== 'unfinished' ? s.hex : '#d9d2c4') + '" style="width:34px;height:20px;padding:0;' + st + '" onchange="' + pick(s.key, 'this.value') + '">' +
                 '<button onclick="' + pick(s.key, 'null') + '" style="padding:1px 6px;font-size:11px;background:#334155;color:#e0e0e0;border:none;border-radius:3px;cursor:pointer">Default</button>' +
+                (unfinished ? '<button onclick="' + pick(s.key, "'unfinished'") + '" style="padding:1px 6px;font-size:11px;background:#334155;color:#e0e0e0;border:none;border-radius:3px;cursor:pointer">Unfinished</button>' : '') +
                 '</div></div></div>';
         }).join('');
     },
@@ -2203,7 +2208,7 @@ window.fpEditor = {
             var p = m.containerPointToLatLng(L.point(a.x + lx * off, a.y + ly * off));
             var q = m.containerPointToLatLng(L.point(b.x + lx * off, b.y + ly * off));
             L.polyline([p, q], hex
-                ? { color: hex, weight: 3, opacity: 1, interactive: false }
+                ? { color: hex === 'unfinished' ? '#c9ab7c' : hex, weight: 3, opacity: 1, interactive: false, dashArray: hex === 'unfinished' ? '6 3' : null }
                 : { color: '#94a3b8', weight: 3, opacity: 0.6, dashArray: '3 4', interactive: false }).addTo(this._wallHighlightLayer);
         }.bind(this);
         line(1, c.a);
@@ -2219,7 +2224,7 @@ window.fpEditor = {
             var cs = this._segColorSides(wall, si);
             html += this._colorRowsHtml(cs.sides, this._presetsFor(mat), function (key, hex) {
                 return 'fpEditor.changeSegColor(' + wi + ',' + si + ',\'' + key + '\',' + hex + ')';
-            });
+            }, this._unfinishedOk(mat));
         }
         return html;
     },
@@ -2246,7 +2251,7 @@ window.fpEditor = {
                     return vals.every(function (v) { return v === vals[0]; }) ? vals[0] : null;
                 };
                 html += this._colorRowsHtml([{ key: 'ext', label: 'Exterior', hex: role('ext') }, { key: 'int', label: 'Interior', hex: role('int') }],
-                    this._presetsFor(mats[0]), colorCall);
+                    this._presetsFor(mats[0]), colorCall, mats.every(function (mm) { return self._unfinishedOk(mm); }));
             }
         }
         return html;
@@ -3132,10 +3137,22 @@ window.fpEditor = {
 
     _isPaintable: function (mat) { return this._paintable.indexOf(mat) >= 0; },
 
-    // A segment keeps its colors while its new material can take a color.
+    // The framed materials whose side can be Unfinished (open framing over bare sheathing).
+    // KEEP IN SYNC: lan-flow-buildings.js UNFINISHED_LOOK, WallColorValue.Unfinished (C#).
+    _unfinishedOk: function (mat) {
+        return ['exterior', 'exterior_residential', 'exterior_commercial', 'drywall', 'drywall_heavy', 'wood_paneling'].indexOf(mat) >= 0;
+    },
+
+    // A segment keeps its colors while its new material can take a color, and an Unfinished side while it is framed.
     _keepColorIfPaintable: function (wall, si, newMat) {
         if (!wall.colors) return;
         if (!this._isPaintable(newMat)) wall.colors[si] = null;
+        var c = wall.colors[si];
+        if (c && !this._unfinishedOk(newMat)) {
+            if (c.a === 'unfinished') c.a = null;
+            if (c.b === 'unfinished') c.b = null;
+            if (!c.a && !c.b) wall.colors[si] = null;
+        }
         if (!wall.colors.some(function (c) { return c; })) delete wall.colors;
     },
 
