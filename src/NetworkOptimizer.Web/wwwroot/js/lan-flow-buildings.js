@@ -270,6 +270,7 @@ function _warpToCrawl(objects, crawl, floorY, ceilY) {
 
 // An attached run's lean-to keeps ANNEX_CLEAR_M under its header and a post at most ANNEX_BAY_M apart along its front.
 const ANNEX_CLEAR_M = 2.4, ANNEX_BAY_M = 3.6;
+const DECK_HEADROOM_M = 2.13;   // 7 ft under a covered deck's header
 
 const _interiorTexCache = new Map();
 
@@ -4141,10 +4142,14 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
             if (depth > 1e-6) {
                 // The fall keeps ANNEX_CLEAR_M under the header at the posts (a vehicle's clearance), so a deep run off
                 // a standard eave gets a low-slope roof (about 1 in 12), as attached carports are built.
-                const headerH = HEADER_H_M * sy;
-                const clearFall = Math.max(0, highY - surfY - headerH - ANNEX_CLEAR_M * sy);
-                const rise = Math.min(depth * LEAN_TO_PITCH, maxRise, clearFall);
-                const y = (p) => highY - rise * Math.max(0, Math.min(1, d(p) / depth));
+                // Never lower than that clearance (a deck's DECK_HEADROOM_M, people under it) at the posts: a run whose
+                // surface sits well below its floor's wall tops (a deck near grade off a basement) raises its high edge on
+                // the wall instead of hanging the roof at the deck's rails.
+                const headerH = HEADER_H_M * sy, clear = (deck ? DECK_HEADROOM_M : ANNEX_CLEAR_M) * sy;
+                const want = Math.min(depth * LEAN_TO_PITCH, maxRise), minTop = surfY + clear + headerH;
+                const top = highY >= minTop ? highY : minTop + want;
+                const rise = Math.min(want, top - minTop);
+                const y = (p) => top - rise * Math.max(0, Math.min(1, d(p) / depth));
                 const bars = [], seen = new Set();
                 for (const s of segs) {
                     const { a, b, len, dir } = s;
@@ -4174,7 +4179,10 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 const posts = _barsMesh(bars, wood(), scale);
                 parent.add(posts);
                 reg.solids.push(posts);
-                roofVerts = _planeRoof(pts, _overhangLoop(pts, 0.3 * scale), y, highY);
+                // Over the whole footprint, which closes across a railing's opening to the building (an exit-way), not
+                // only the railing's own line.
+                const fpS = x.footprint.map((q) => toScene(q, scale));
+                roofVerts = _planeRoof(fpS, _overhangLoop(fpS, 0.3 * scale), y, top);
             }
         }
 
