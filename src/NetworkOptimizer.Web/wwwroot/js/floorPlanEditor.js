@@ -2193,18 +2193,22 @@ window.fpEditor = {
     _popupInputStyle: 'padding:2px 3px;background:#1e293b;color:#e0e0e0;border:1px solid #475569;border-radius:3px',
 
     // One height row: a percent and an anchor. `state` is { pct, from } or null for mixed; `commit` is the JS call.
+    // One labeled field row in a popup, left-aligned like the AP popup's: the label in a fixed column, then the field.
+    _fieldRow: function (label, field) {
+        return '<div class="fp-pf"><span class="fp-pf-l">' + label + '</span>' + field + '</div>';
+    },
+
     _heightRowHtml: function (state, commit) {
         var st = this._popupInputStyle;
         var from = state ? state.from : 'floor';
-        return '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px;font-size:12px;color:#cbd5e1">' +
-            '<span>Height</span>' +
+        return this._fieldRow('Height',
             '<input id="fp-h-pct" type="number" min="5" max="100" step="5" value="' + (state ? state.pct : '') + '"' +
             (state ? '' : ' placeholder="Mixed"') + ' style="width:58px;' + st + '" onchange="' + commit + '">' +
             '<span>%</span>' +
             '<select id="fp-h-from" style="' + st + '" onchange="' + commit + '">' +
             '<option value="floor"' + (from === 'floor' ? ' selected' : '') + '>from floor</option>' +
             '<option value="ceiling"' + (from === 'ceiling' ? ' selected' : '') + '>from ceiling</option>' +
-            '</select></div>';
+            '</select>');
     },
 
     // Reads the open popup's height row: { pct, from }, or null when the percent is empty or not a number.
@@ -2230,15 +2234,15 @@ window.fpEditor = {
                 : s.hex
                     ? 'background:' + s.hex
                     : 'background:repeating-linear-gradient(45deg,#334155 0 3px,#1e293b 3px 6px)';
-            return '<div style="margin-bottom:4px;font-size:12px;color:#cbd5e1">' +
-                '<div style="display:flex;gap:6px;align-items:center;justify-content:center">' +
-                '<span>' + s.label + '</span>' +
-                '<button onclick="var d=document.getElementById(\'' + id + '\');d.style.display=d.style.display===\'none\'?\'block\':\'none\'" ' +
-                'style="width:34px;height:16px;padding:0;border:1px solid #64748b;border-radius:3px;cursor:pointer;' + swatch + '"></button></div>' +
-                '<div id="' + id + '" style="display:none;margin-top:3px">' +
-                '<div style="width:' + (Math.min(6, presets.length) * 20) + 'px;margin:0 auto;line-height:0">' +
+            // The palette opens under the field column, left-aligned with it.
+            return '<div style="margin-bottom:4px">' +
+                self._fieldRow(s.label,
+                    '<button onclick="var d=document.getElementById(\'' + id + '\');d.style.display=d.style.display===\'none\'?\'block\':\'none\'" ' +
+                    'style="width:34px;height:16px;padding:0;border:1px solid #64748b;border-radius:3px;cursor:pointer;' + swatch + '"></button>') +
+                '<div id="' + id + '" class="fp-pf-under" style="display:none">' +
+                '<div style="width:' + (Math.min(6, presets.length) * 20) + 'px;line-height:0">' +
                 presets.map(function (h) { return sw(h, pick(s.key, "'" + h + "'"), h); }).join('') + '</div>' +
-                '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-top:3px">' +
+                '<div style="display:flex;gap:4px;align-items:center;margin-top:3px">' +
                 '<input type="color" value="' + (s.hex && s.hex !== 'unfinished' ? s.hex : '#d9d2c4') + '" style="width:34px;height:20px;padding:0;' + st + '" onchange="' + pick(s.key, 'this.value') + '">' +
                 '<button onclick="' + pick(s.key, 'null') + '" style="padding:1px 6px;font-size:11px;background:#334155;color:#e0e0e0;border:none;border-radius:3px;cursor:pointer">Default</button>' +
                 (unfinished ? '<button onclick="' + pick(s.key, "'unfinished'") + '" style="padding:1px 6px;font-size:11px;background:#334155;color:#e0e0e0;border:none;border-radius:3px;cursor:pointer">Unfinished</button>' : '') +
@@ -2310,8 +2314,7 @@ window.fpEditor = {
             this._doorStyles.map(function (s) {
                 return '<option value="' + s[0] + '"' + (!mixed && value === s[0] ? ' selected' : '') + '>' + s[1] + '</option>';
             }).join('');
-        return '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px;font-size:12px;color:#cbd5e1">Style ' +
-            '<select id="fp-style" style="' + this._popupInputStyle + '" onchange="' + commit + '">' + opts + '</select></div>';
+        return this._fieldRow('Style', '<select id="fp-style" style="' + this._popupInputStyle + '" onchange="' + commit + '">' + opts + '</select>');
     },
 
     // The picked value (passed from the select's onchange): null for Auto, undefined for nothing valid.
@@ -2402,9 +2405,9 @@ window.fpEditor = {
         var center = r.slackA > 0 && r.slackB > 0
             ? ' <button onclick="fpEditor.centerSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-left:4px">Center</button>'
             : '';
-        return '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px;font-size:12px;color:#cbd5e1">Width ' +
+        return this._fieldRow('Width',
             '<input id="fp-w-ft" type="number" min="1" max="' + max + '" step="0.5" value="' + ft + '" style="width:60px;' + this._popupInputStyle + '" ' +
-            'onchange="fpEditor.changeSegWidth(' + wi + ',' + si + ')"> ft' + center + '</div>';
+            'onchange="fpEditor.changeSegWidth(' + wi + ',' + si + ')"><span>ft</span>' + center);
     },
 
     // Closes every edit popup on the map (wall, segment group, stair, cabinet, AP) and clears the selection: called when
@@ -2859,9 +2862,8 @@ window.fpEditor = {
         var btnStyle = 'padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin:2px';
         var two = s.points.length === 2;
         var html = '<div style="text-align:center;min-width:190px;padding-top:14px;font-size:12px;color:#cbd5e1">' +
-            '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px">Width ' +
-            '<input type="number" min="2" max="9.8" step="0.5" value="' + ft + '" style="width:60px;' + st + '" ' +
-            'onchange="fpEditor.changeStair(' + idx + ',\'widthFt\',this.value)"> ft</div>' +
+            this._fieldRow('Width', '<input type="number" min="2" max="9.8" step="0.5" value="' + ft + '" style="width:60px;' + st + '" ' +
+                'onchange="fpEditor.changeStair(' + idx + ',\'widthFt\',this.value)"><span>ft</span>') +
             '<select style="width:100%;margin-bottom:6px;' + st + '" onchange="fpEditor.changeStair(' + idx + ',\'to\',this.value)">' +
             '<option value="up"' + (s.to !== 'down' ? ' selected' : '') + '>Goes up</option>' +
             '<option value="down"' + (s.to === 'down' ? ' selected' : '') + '>Goes down</option></select>' +
@@ -2943,7 +2945,10 @@ window.fpEditor = {
                         var P = fr.to(pts[i]), Q = fr.to(pts[i + 1]), ex = Q.x - P.x, ez = Q.z - P.z;
                         var den = dirX * ez - dirZ * ex;
                         if (Math.abs(den) < 1e-6 * Math.hypot(ex, ez)) continue; // parallel: the wall the run backs onto
-                        [A, B].forEach(function (O) {
+                        // From B and from 0.1 m off the wall at A: A sits on the wall line, where a wall piece a hair
+                        // off straight would read as a stop.
+                        var Ain = { x: A.x + dx / len * Math.min(0.1, len / 2), z: A.z + dz / len * Math.min(0.1, len / 2) };
+                        [Ain, B].forEach(function (O) {
                             var t = ((P.x - O.x) * ez - (P.z - O.z) * ex) / den, u = ((P.x - O.x) * dirZ - (P.z - O.z) * dirX) / den;
                             if (t > 0.05 && u >= -1e-6 && u <= 1 + 1e-6) stop = Math.min(stop, t);
                         });
@@ -3015,19 +3020,21 @@ window.fpEditor = {
         this._cabinetPopupAt = latlng;
         var st = this._popupInputStyle, self = this;
         var row = function (label, field, opts, value) {
-            return '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px">' + label + ' ' +
-                '<select style="' + st + '" onchange="fpEditor.changeCabinet(' + idx + ',\'' + field + '\',this.value)">' +
+            return self._fieldRow(label, '<select style="' + st + '" onchange="fpEditor.changeCabinet(' + idx + ',\'' + field + '\',this.value)">' +
                 opts.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === value ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
-                '</select></div>';
+                '</select>');
         };
         var kind = cab.kind || 'base';
         var styles = this._cabinetStyles.filter(function (s) { return s[0] !== 'glass' || kind === 'upper'; });
         var style = styles.some(function (s) { return s[0] === cab.style; }) ? cab.style : 'shaker';
         var btnStyle = 'padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin:2px';
         var run = this._cabinetRun(cab);
-        var widthRow = run ? '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px">Width ' +
-            '<input id="fp-cab-w" type="number" min="1" max="98" step="0.5" value="' + (Math.round(run.len * 3.28084 * 10) / 10) +
-            '" style="width:60px;' + st + '" onchange="fpEditor.changeCabinetWidth(' + idx + ')"> ft</div>' : '';
+        var widthRow = run
+            ? this._fieldRow('Width', '<input id="fp-cab-w" type="number" min="1" max="98" step="0.5" value="' + (Math.round(run.len * 3.28084 * 10) / 10) +
+                '" style="width:60px;' + st + '" onchange="fpEditor.changeCabinetWidth(' + idx + ')"><span>ft</span>') +
+              this._fieldRow('Depth', '<input id="fp-cab-d" type="number" min="0.7" max="4.9" step="0.25" value="' + (Math.round(run.depth * 3.28084 * 10) / 10) +
+                '" style="width:60px;' + st + '" onchange="fpEditor.changeCabinetDepth(' + idx + ')"><span>ft</span>')
+            : '';
         var html = '<div style="text-align:center;min-width:200px;padding-top:14px;font-size:12px;color:#cbd5e1">' +
             widthRow +
             row('Kind', 'kind', this._cabinetKinds, kind) +
@@ -3077,7 +3084,41 @@ window.fpEditor = {
         var self = this, edge = function (i) { var d = self._segMeters(pts[i], pts[(i + 1) % 4]); return Math.hypot(d.x, d.y); };
         var f = this._openingsReady ? this._cabinetFrontOf(this._openingsReady, cab) : (edge(0) >= edge(1) ? 0 : 1);
         var d = this._segMeters(pts[f], pts[(f + 1) % 4]), len = Math.hypot(d.x, d.y);
-        return len < 0.01 ? null : { f: f, len: len, ux: d.x / len, uy: d.y / len };
+        var b = this._segMeters(pts[(f + 3) % 4], pts[f]), depth = Math.hypot(b.x, b.y);
+        return len < 0.01 || depth < 0.01 ? null
+            : { f: f, len: len, ux: d.x / len, uy: d.y / len, depth: depth, nx: b.x / depth, ny: b.y / depth };
+    },
+
+    // A point moved m meters along a unit direction (east x, north y).
+    _offsetLatLng: function (p, ux, uy, m) {
+        return { lat: p.lat + uy * m / 110540, lng: p.lng + ux * m / (111320 * Math.cos(p.lat * Math.PI / 180)) };
+    },
+
+    // Sets a run's depth (0.2 to 1.5 m). A run whose back stands against a wall (within 0.3 m) keeps its back there and
+    // moves its front; an island keeps its middle. Its kind stays as set.
+    changeCabinetDepth: function (idx) {
+        var self = this, cab = this._cabinets && this._cabinets[idx], input = document.getElementById('fp-cab-d');
+        var run = this._cabinetRun(cab), ft = input && parseFloat(input.value);
+        if (!run || !isFinite(ft)) return;
+        var pts = cab.points, f = run.f, delta = Math.max(0.2, Math.min(1.5, ft / 3.28084)) - run.depth;
+        if (Math.abs(delta) < 0.005) return;
+        var b0 = pts[(f + 2) % 4], b1 = pts[(f + 3) % 4], mid = { lat: (b0.lat + b1.lat) / 2, lng: (b0.lng + b1.lng) / 2 }, gap = Infinity;
+        (this._allWalls || []).forEach(function (w) {
+            for (var k = 0; k < w.points.length - 1; k++) {
+                var a = self._segMeters(mid, w.points[k]), c = self._segMeters(mid, w.points[k + 1]);
+                var ex = c.x - a.x, ey = c.y - a.y, L2 = ex * ex + ey * ey;
+                var t = L2 ? Math.max(0, Math.min(1, -(a.x * ex + a.y * ey) / L2)) : 0;
+                gap = Math.min(gap, Math.hypot(a.x + t * ex, a.y + t * ey));
+            }
+        });
+        var front = gap <= 0.3 ? delta : delta / 2, back = delta - front;
+        var set = function (i, m) { var q = self._offsetLatLng(pts[i], run.nx, run.ny, m); pts[i].lat = q.lat; pts[i].lng = q.lng; };
+        set(f, front);
+        set((f + 1) % 4, front);
+        set((f + 2) % 4, -back);
+        set((f + 3) % 4, -back);
+        this._saveCabinets();
+        if (this._cabinetPopupAt) this._openCabinetPopup(idx, this._cabinetPopupAt);
     },
 
     // Resizes a run along its front, toward its empty side: each end's free room is how far it can go straight out
@@ -3111,7 +3152,11 @@ window.fpEditor = {
             });
             return best;
         };
-        var roomA = room([pts[f], pts[(f + 3) % 4]], -1), roomB = room([pts[(f + 1) % 4], pts[(f + 2) % 4]], 1);
+        // From the front corner and from 0.1 m in front of the back corner: a back corner sits on the wall line, where a
+        // wall piece a hair off straight reads as a hit at 0 and leaves the end with no room.
+        var inset = Math.min(0.1, run.depth / 2);
+        var back = function (p) { return self._offsetLatLng(p, run.nx, run.ny, inset); };
+        var roomA = room([pts[f], back(pts[(f + 3) % 4])], -1), roomB = room([pts[(f + 1) % 4], back(pts[(f + 2) % 4])], 1);
         var moveA, moveB;
         if (delta > 0) {
             var first = roomB >= roomA ? 'B' : 'A';
