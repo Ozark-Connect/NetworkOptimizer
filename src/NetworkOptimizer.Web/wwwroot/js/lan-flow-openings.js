@@ -219,9 +219,9 @@ function shedLeaf(out, x0, x1, y0, y1, face, hingeLeft, lites) {
     const zt = LEAF_T / 2, h = y1 - y0, s = face, ST = 0.09, BOT = 0.12;
     const fz = (a, b) => [Math.min(s * (zt + a), s * (zt + b)), Math.max(s * (zt + a), s * (zt + b))];
     out.push(box(x0, x1, y0, y1, -zt, zt, 'leaf', { split: true }));
-    // Grooves in the siding, every 0.2 m, on both faces.
-    for (const f of [1, -1]) {
-        const gz0 = f > 0 ? zt : -zt - 0.002, gz1 = f > 0 ? zt + 0.002 : -zt;
+    // Grooves in the siding, every 0.2 m, on the outside face only: the inside is the panel's plain back.
+    {
+        const gz0 = s > 0 ? zt : -zt - 0.002, gz1 = s > 0 ? zt + 0.002 : -zt;
         for (let x = x0 + 0.2; x < x1 - 0.05; x += 0.2) out.push(box(x - 0.003, x + 0.003, y0, y1, gz0, gz1, 'dark'));
     }
     const [tz0, tz1] = fz(0.002, 0.022);

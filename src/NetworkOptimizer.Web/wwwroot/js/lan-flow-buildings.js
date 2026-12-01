@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=14';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront } from './lan-flow-openings.js?v=15';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -1084,6 +1084,42 @@ function _paintColor(hex, mean, look) {
 }
 
 // One face's material: the look's texture (or its flat color), tinted by a picked color through the neutral texture.
+// Framed walls (studs between two skins), for the section a wall's top and ends show; the rest are solid masonry.
+const FRAMED_WALL = new Set([...Object.keys(UNFINISHED_LOOK), 'exterior_shed']);
+const LOOK_BASE = { interior_drywall: '#E2DBD2', interior_wood: '#9a7450', interior_osb: '#c8a676' };
+function _lookColor(look, paint) { return paint || REALISTIC_COLORS[look] || LOOK_BASE[look] || '#d8d2c8'; }
+// A face's skin in section: siding over sheathing outside (about 25 mm), half-inch drywall or paneling inside.
+function _skinM(look) { return /^exterior/.test(look) ? 0.025 : 0.013; }
+
+const _sectionTex = new Map();
+// A wall's section on its top, ends, and underside (_wallPrism's section UVs: v across the thickness). spec: { solid }
+// for masonry, else { plus, minus, plusM, minusM }: each skin's color and thickness on a wood stud core.
+function _wallSectionMaterial(spec) {
+    const key = JSON.stringify(spec);
+    let tex = _sectionTex.get(key);
+    if (!tex) {
+        const H = 64, c = document.createElement('canvas');
+        c.width = 4; c.height = H;
+        const g = c.getContext('2d'), px = H / WALL_THICKNESS_M;
+        if (spec.solid) { g.fillStyle = spec.solid; g.fillRect(0, 0, 4, H); }
+        else {
+            // Canvas row 0 is v = 1 (the +normal face).
+            const top = Math.max(1, Math.round(spec.plusM * px)), bot = Math.max(1, Math.round(spec.minusM * px));
+            g.fillStyle = '#b48a5a'; g.fillRect(0, 0, 4, H);
+            g.fillStyle = spec.plus; g.fillRect(0, 0, 4, top);
+            g.fillStyle = spec.minus; g.fillRect(0, H - bot, 4, bot);
+            g.fillStyle = 'rgba(70,50,30,0.55)'; g.fillRect(0, top, 4, 1); g.fillRect(0, H - bot - 1, 4, 1);
+        }
+        tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        _sectionTex.set(key, tex);
+    }
+    return new THREE.MeshStandardMaterial({ map: tex.clone(), roughness: 0.85, metalness: 0,
+        transparent: WALL_OPACITY < 1.0, opacity: WALL_OPACITY, depthWrite: WALL_OPACITY >= 1.0, side: THREE.FrontSide });
+}
+
 function _wallFaceMaterial(look, color) {
     const common = { transparent: WALL_OPACITY < 1.0, opacity: WALL_OPACITY, depthWrite: WALL_OPACITY >= 1.0, side: THREE.FrontSide };
     if (_isTexturedLook(look)) {
@@ -1766,10 +1802,14 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         };
         if (unA) look5 = unA;
         if (unB) look4 = unB;
-        // Top and ends take the exterior face's paint: a painted brick wall has a painted top course.
-        const mEnd = fm(extLook, side > 0 ? colorB : colorA);
+        // Top, ends, and underside show the wall in section, never a face's pattern wrapped over it: a framed wall
+        // is its two skins (each side's own look and paint) on a wood stud core; masonry is its plain color (a
+        // painted brick wall has a painted top course).
+        const mEnd = _wallSectionMaterial(FRAMED_WALL.has(hostMat)
+            ? { plus: _lookColor(look4, colorB), minus: _lookColor(look5, colorA), plusM: _skinM(look4), minusM: _skinM(look5) }
+            : { solid: _lookColor(extLook, side > 0 ? colorB : colorA) });
         const materials = [mEnd, mEnd, mEnd, mEnd, fm(look4, colorB), fm(look5, colorA)];
-        const uvc = { unit: false, s0: s.s0, scale, floorY, tile4: _lookTile(look4), tile5: _lookTile(look5), tileEnd: _lookTile(extLook) };
+        const uvc = { unit: false, section: true, s0: s.s0, scale, floorY, tile4: _lookTile(look4), tile5: _lookTile(look5), tileEnd: _lookTile(extLook) };
 
         const band = opening ? [0, 1] : s.band;
         const eA = faceEnds(a, b, band), eB = faceEnds(b, a, band);
@@ -2328,6 +2368,13 @@ function _wallPrism(geo, a, b, endA, endB, openA, openB, y0, h, uvc) {
         uvTop = (p) => [along(p) / tileEnd, across(p) / tileEnd];
         uvBottom = uvTop;
         uvEnd = (s, y, p) => [across(p) / tileEnd, up(y) / tileEnd];
+        if (uvc.section) {
+            // A section texture's bands run across the thickness: v 0 on the -normal face, 1 on the +normal face.
+            const t = (p) => across(p) / WALL_THICKNESS_M + 0.5;
+            uvTop = (p) => [along(p), t(p)];
+            uvBottom = uvTop;
+            uvEnd = (s, y, p) => [up(y), t(p)];
+        }
     }
     // 4: the +normal side, seen from outside it, u running a to b.
     geo.quad([at(A.p, y0), at(B.p, y0), at(B.p, y1), at(A.p, y1)], { x: n.x, y: 0, z: n.z },
