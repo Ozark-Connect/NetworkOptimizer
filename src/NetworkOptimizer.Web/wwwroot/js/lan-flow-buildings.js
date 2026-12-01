@@ -1752,6 +1752,22 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             return { x: p1.x + d.x * k, z: p1.z + d.z * k };
         };
         const plus = at(1), minus = at(-1);
+        // Exposed framing on this stem stops at the other wall's face, or in front of that wall's own exposed framing
+        // (a shed wall's inside, an Unfinished side): never into it.
+        const tSeg = throughSegs[0];
+        let framed = false;
+        if (tSeg) {
+            const tl = Math.hypot(tSeg.b.x - tSeg.a.x, tSeg.b.z - tSeg.a.z), tn = { x: -(tSeg.b.z - tSeg.a.z) / tl, z: (tSeg.b.x - tSeg.a.x) / tl };
+            const sideT = Math.sign((q.x - p.x) * tn.x + (q.z - p.z) * tn.z);
+            const [cA, cB] = PAINTABLE.has(tSeg.mat) ? _segColors(tSeg.wall, tSeg.i) : [null, null];
+            framed = tSeg.mat === 'exterior_shed' || (sideT > 0 ? cB : cA) === UNFINISHED;
+        }
+        const fAt = (s) => {
+            const p1 = { x: p.x + n.x * s * halfD, z: p.z + n.z * s * halfD };
+            const k = (side * (halfD + (framed ? STUD.d * (wallD / WALL_THICKNESS_M) : 0)) - ((p1.x - p.x) * m.x + (p1.z - p.z) * m.z)) / dm;
+            return { x: p1.x + d.x * k, z: p1.z + d.z * k };
+        };
+        const frame = { plus: fAt(1), minus: fAt(-1) };
         // The other wall's top leaves out its skin strip under this stem (walls are see-through: two tops would blend).
         if (skin > 0) for (const t of throughSegs) {
             const tl = Math.hypot(t.b.x - t.a.x, t.b.z - t.a.z), td = { x: (t.b.x - t.a.x) / tl, z: (t.b.z - t.a.z) / tl };
@@ -1759,7 +1775,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             const tSide = Math.sign((q.x - p.x) * tn.x + (q.z - p.z) * tn.z);
             (t.notches ??= []).push({ side: tSide, from: Math.min(u(plus), u(minus)), to: Math.max(u(plus), u(minus)) });
         }
-        return { plus, minus, cover: [...others.map((o) => o.band), ...through] };
+        return { plus, minus, frame, cover: [...others.map((o) => o.band), ...through] };
     };
     const faceEnds = (p, q, band) => {
         const len = Math.hypot(q.x - p.x, q.z - p.z), d = { x: (q.x - p.x) / len, z: (q.z - p.z) / len };
@@ -1879,10 +1895,17 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         // Where the framing on one face runs (meters along the segment, from a): that face's own trimmed ends. At a
         // corner the segment ending there butts its framing against the other's, which runs through: never a cross.
         const frameSpan = (fs) => {
-            const P0 = fs > 0 ? eA.plus : eA.minus, P1 = fs > 0 ? eB.minus : eB.plus;
+            const fA = eA.frame || eA, fB = eB.frame || eB;
+            const P0 = fs > 0 ? fA.plus : fA.minus, P1 = fs > 0 ? fB.minus : fB.plus;
             const along = (P) => ((P.x - a.x) * dx + (P.z - a.z) * dz) / (segLen * scale);
-            const cornerB = (ends.get(key(b)) || []).length === 2;
-            return [Math.max(0, along(P0)), along(P1) - (cornerB ? STUD.d : 0)];
+            // A corner is a turn: a door or window in line with the wall beside it is no corner (its header and
+            // plates run on to the next segment's).
+            const atB = (ends.get(key(b)) || []).filter((o) => !(Math.abs(o.q.x - a.x) < 1e-6 && Math.abs(o.q.z - a.z) < 1e-6));
+            const turn = atB.length === 1 && (() => {
+                const o = atB[0], ol = Math.hypot(o.q.x - b.x, o.q.z - b.z);
+                return Math.abs(((o.q.x - b.x) * dx + (o.q.z - b.z) * dz) / (ol * segLen)) < 0.95;
+            })();
+            return [Math.max(0, along(P0)), along(P1) - (turn ? STUD.d : 0)];
         };
 
         const geo = new Geo();
