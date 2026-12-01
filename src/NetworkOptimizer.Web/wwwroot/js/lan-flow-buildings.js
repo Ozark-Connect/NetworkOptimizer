@@ -2913,6 +2913,7 @@ const DOWNSPOUT_SPAN_M = 6;                         // an eave run longer than t
 const GUTTER_COLOR = 0xe9e7e1;
 const TRIM_CUT_OPACITY = 0.12;
 const TRUSS_OPACITY = 0.55;
+const TRUSS_NO_WEB_M = 3.6, TRUSS_KING_POST_M = 6;   // spans under these: rafters and a tie only; a king post; else a Fink W
 const CEILING_OPACITY = 0.65;
 const CEILING_DROP_M = 0.25;   // the ceiling under the trusses' bottom chords, below the wall tops
 const TRUSS_FADE_M = 1.5;      // below the eaves the trusses fade in over this much of the camera's descent      // trusses seen through the see-through roof: present, never over it   // roof trim's opacity while its roof is cut away
@@ -3259,6 +3260,11 @@ function _trusses(out, caps, outline, scale, sy, eave, hidden) {
             const B = sides.map((sd, i) => R.clone().addScaledVector(sd.d, ws[i]).setY(yb));
             for (let i = 0; i < 2; i++) add(top, chord(sides[i], ws[i] + eave * scale));   // top chord and its tail
             add(B[0], B[1]);
+            // Webbing by span: a narrow building's rafters need only the tie; a mid span a king post; a house span the
+            // Fink W from the bottom chord's thirds.
+            const span = (ws[0] + ws[1]) / scale;
+            if (span < TRUSS_NO_WEB_M) continue;
+            if (span < TRUSS_KING_POST_M) { add(B[0].clone().lerp(B[1], ws[0] / (ws[0] + ws[1])), top); continue; }
             const P1 = B[0].clone().lerp(B[1], 1 / 3), P2 = B[0].clone().lerp(B[1], 2 / 3);
             const Q = sides.map((sd, i) => chord(sd, ws[i] / 2));
             add(Q[0], P1); add(P1, top); add(top, P2); add(P2, Q[1]);
