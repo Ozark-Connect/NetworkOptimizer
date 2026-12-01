@@ -10,6 +10,7 @@ import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layo
 const STOREY_M = 2.74;
 const WALL_THICKNESS_M = 0.15;
 const FLOOR_OPACITY = 0.55;
+const DECK_OPACITY = 0.85;
 const GROUND_OPACITY = 0.35;
 // Overhead lighting: a soft pool of light every LIGHT_GRID_M across each floor (TJ: every room gets basic, nicely
 // diffused overhead light), each LIGHT_POOL_M across.
@@ -1364,7 +1365,8 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
         color: basement ? 0x9a9a98 : kind === 'osb' ? 0xc8b08a : deck ? 0xffffff : FLOOR_COLOR,
         map: surface.tex,
         transparent: true,
-        opacity: FLOOR_OPACITY,
+        // Deck boards near solid: nothing under a deck needs seeing through them, and its joists read as clutter.
+        opacity: deck ? DECK_OPACITY : FLOOR_OPACITY,
         depthWrite: false,
         side: THREE.DoubleSide,
         roughness: basement ? 0.9 : deck ? 0.8 : 0.75,
@@ -2457,6 +2459,7 @@ function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn,
 // infill is see-through), never part of the cutaway: it is low and never hides a room. It casts its own shadow.
 // mitreA / mitreB: the scene cut planes' normals where the top rail turns into another run's (null: square).
 function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd, mitreA = null, mitreB = null }) {
+    const first = parent.children.length;
     const H = _wallH;
     const lay = layoutGuardrail(s.mat, s.segLenM, s.band[1] * H, WALL_THICKNESS_M, { y0M: s.band[0] * H, skipStart, skipEnd });
     const [colorA, colorB] = _segColors(wall, s.i);
@@ -2507,6 +2510,8 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
         parent.add(mesh);
         reg.solids.push(mesh);
     }
+    // Which wall it belongs to: an attached run's railing fades with its deck (_extCutaway).
+    for (const o of parent.children.slice(first)) o.userData.extWall = wall;
 }
 
 // -- cabinets -----------------------------------------------------------------------------------------------------
@@ -2734,6 +2739,8 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
             const mesh = new THREE.Mesh(g, looks.get(look));
             mesh.castShadow = true;
             mesh.receiveShadow = true;
+            // Its ends in plan meters: a stair to or from a deck fades with it (_extCutaway).
+            mesh.userData.stairEnds = [{ x: s.x, y: s.z }, { x: e.x, y: e.z }];
             parent.add(mesh);
             reg.solids.push(mesh);
         }
@@ -4169,6 +4176,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
     const wood = () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 });
     const up = new THREE.Vector3(0, 1, 0);
     for (const [w, x] of ext) {
+        const firstPart = parent.children.length;
         const groundY = groundAt.get(w) ?? groundY0;
         const pts = w.points.map((p) => toScene(p, scale));
         // The roof's high edge: a run's closing line, its last point to its first.
@@ -4402,7 +4410,50 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         // Metal Cover: standing-seam metal panels; Lean-to: the building's covering (shingles unless it is set otherwise).
         if (roofVerts) _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg,
             { covering, verts: roofVerts, panels: x.roof === 'metal' });
+        // The deck, its railings, and a stair to or from it fade with the cutaway (its roof has its own).
+        const fp = x.footprint.map((q) => ({ x: q.x, z: q.y }));
+        const parts = [...new Set([
+            ...parent.children.slice(firstPart).filter((o) => !o.userData.wall),
+            ...parent.children.filter((o) => o.userData.extWall === w),
+            ...parent.children.filter((o) => o.userData.stairEnds?.some((q) => _insidePoly(fp, q.x, q.y))),
+        ])].filter((o) => o.isMesh);
+        _extCutaway(parts, x, scale, reg);
     }
+}
+
+// An attached run's cutaway: its parts fade while the camera is beyond its ledger on the run's side, as the house wall
+// it stands against does, so the rooms behind show. A freestanding loop stays solid. Each part takes its own materials.
+function _extCutaway(parts, x, scale, reg) {
+    if (!parts.length || x.shape === 'loop' || !x.ledger) return;
+    const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
+    const mx = (la.x + lb.x) / 2, mz = (la.z + lb.z) / 2;
+    const c = x.footprint.reduce((s, q) => { const p = toScene(q, scale); return { x: s.x + p.x / x.footprint.length, z: s.z + p.z / x.footprint.length }; }, { x: 0, z: 0 });
+    let ox = -(lb.z - la.z), oz = lb.x - la.x;
+    if ((c.x - mx) * ox + (c.z - mz) * oz < 0) { ox = -ox; oz = -oz; }
+    const len = Math.hypot(ox, oz) || 1;
+    const mats = [];
+    for (const mesh of parts) {
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone();
+        for (const m of [].concat(mesh.material)) {
+            m.userData.base = m.transparent ? m.opacity : 1;
+            m.userData.solid = { transparent: m.transparent, depthWrite: m.depthWrite };
+            mats.push(m);
+        }
+    }
+    let solid = true;
+    reg.wallStates.push({
+        x: mx, z: mz, ox: ox / len, oz: oz / len, front: false, k: 1, kFront: CUT_OPACITY, meshes: parts,
+        apply: (k) => {
+            const now = k > 0.999;
+            if (now === solid) return;
+            solid = now;
+            for (const m of mats) {
+                m.transparent = now ? m.userData.solid.transparent : true;
+                m.depthWrite = now ? m.userData.solid.depthWrite : false;
+                m.needsUpdate = true;
+            }
+        },
+    });
 }
 
 let _archShingles = null;
