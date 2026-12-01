@@ -5110,16 +5110,41 @@ window.fpEditor = {
             if (Math.abs(projRef) >= Math.abs(projPerp)) {
                 var sLen = Math.abs(projRef);
                 var sDir = projRef >= 0 ? 1 : -1;
-                var snLen = self._snapLength(sLen, true);
+                var alLen = self._snapToOutlineLine(prev, sDir * ca, sDir * sa, sLen);
+                var snLen = alLen !== null ? alLen : self._snapLength(sLen, true);
                 if (snLen !== null) sLen = snLen;
                 return { lat: prev.lat + sDir * sLen * sa, lng: prev.lng + sDir * sLen * ca / cosLat };
             } else {
                 var sLen2 = Math.abs(projPerp);
                 var sDir2 = projPerp >= 0 ? 1 : -1;
-                var snLen2 = self._snapLength(sLen2, false);
+                var alLen2 = self._snapToOutlineLine(prev, sDir2 * cp, sDir2 * sp, sLen2);
+                var snLen2 = alLen2 !== null ? alLen2 : self._snapLength(sLen2, false);
                 if (snLen2 !== null) sLen2 = snLen2;
                 return { lat: prev.lat + sDir2 * sLen2 * sp, lng: prev.lng + sDir2 * sLen2 * cp / cosLat };
             }
+        };
+
+        // Extension snap: a square line stops where it meets the line of a closed outline's wall square across it (a
+        // deck wrapping a building ends flush with the building's far side). ux, uy: the drawing direction in the
+        // snap's units (lng scaled by cos(lat)); curLen: how far the cursor is along it. The snapped length, or null.
+        this._snapToOutlineLine = function (prev, ux, uy, curLen) {
+            if (self._drawKind === 'cabinets' || !self._allWalls) return null;
+            var cosLat = Math.cos(prev.lat * Math.PI / 180), reach = 0.3 / 111320, best = null, bestD = reach;
+            self._allWalls.forEach(function (w) {
+                var p = w.points;
+                if (p.length < 4 || m.distance(L.latLng(p[0].lat, p[0].lng), L.latLng(p[p.length - 1].lat, p[p.length - 1].lng)) > 0.05) return;
+                for (var j = 0; j < p.length - 1; j++) {
+                    var ax = (p[j].lng - prev.lng) * cosLat, ay = p[j].lat - prev.lat;
+                    var bx = (p[j + 1].lng - prev.lng) * cosLat, by = p[j + 1].lat - prev.lat;
+                    var sx = bx - ax, sy = by - ay, sl = Math.hypot(sx, sy);
+                    if (sl < 1e-9 || Math.abs(sx * ux + sy * uy) > 0.087 * sl) continue;   // square across: within 5 degrees
+                    var along = ax * ux + ay * uy;
+                    if (along <= 0) continue;
+                    var d = Math.abs(along - curLen);
+                    if (d < bestD) { bestD = d; best = along; }
+                }
+            });
+            return best;
         };
 
         // Length snap: find matching parallel segment lengths in current wall + all existing walls
