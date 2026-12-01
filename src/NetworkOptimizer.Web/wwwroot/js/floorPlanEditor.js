@@ -5111,14 +5111,14 @@ window.fpEditor = {
                 var sLen = Math.abs(projRef);
                 var sDir = projRef >= 0 ? 1 : -1;
                 var alLen = self._snapToOutlineLine(prev, sDir * ca, sDir * sa, sLen);
-                var snLen = alLen !== null ? alLen : self._snapLength(sLen, true);
+                var snLen = alLen !== null ? alLen : self._snapAlignEnd(prev, sDir * ca, sDir * sa, sLen);
                 if (snLen !== null) sLen = snLen;
                 return { lat: prev.lat + sDir * sLen * sa, lng: prev.lng + sDir * sLen * ca / cosLat };
             } else {
                 var sLen2 = Math.abs(projPerp);
                 var sDir2 = projPerp >= 0 ? 1 : -1;
                 var alLen2 = self._snapToOutlineLine(prev, sDir2 * cp, sDir2 * sp, sLen2);
-                var snLen2 = alLen2 !== null ? alLen2 : self._snapLength(sLen2, false);
+                var snLen2 = alLen2 !== null ? alLen2 : self._snapAlignEnd(prev, sDir2 * cp, sDir2 * sp, sLen2);
                 if (snLen2 !== null) sLen2 = snLen2;
                 return { lat: prev.lat + sDir2 * sLen2 * sp, lng: prev.lng + sDir2 * sLen2 * cp / cosLat };
             }
@@ -5147,61 +5147,30 @@ window.fpEditor = {
             return best;
         };
 
-        // Length snap: find matching parallel segment lengths in current wall + all existing walls
-        this._snapLength = function (curLen, isRefDir) {
-            // A cabinet run's length has nothing to match in the walls: it stops at the wall or cabinet it meets.
-            if (self._refAngle === null || self._drawKind === 'cabinets') return null;
-            // A guardrail or Open (Posts) run (a deck, a porch) is drawn to its own length: matching the building's
-            // walls locked a railing off a corner to the building's width.
-            var mat = self._currentWall && self._currentWall.material;
-            if (self._isGuardrail(mat) || mat === 'open_posts') return null;
-            var refA = self._refAngle;
-            var curMeters = curLen * 111320;
-            var bestDiff = 1.0; // snap threshold in meters
-            var bestLen = null;
-
-            var bestSource = '';
-            function checkPoints(pts, source) {
-                if (!pts || pts.length < 2) return;
-                for (var j = 0; j < pts.length - 1; j++) {
-                    var sCosLat = Math.cos(pts[j].lat * Math.PI / 180);
-                    var sdx = (pts[j + 1].lng - pts[j].lng) * sCosLat;
-                    var sdy = pts[j + 1].lat - pts[j].lat;
-                    var pRef = Math.abs(sdx * Math.cos(refA) + sdy * Math.sin(refA));
-                    var pPerp = Math.abs(sdx * Math.cos(refA + Math.PI / 2) + sdy * Math.sin(refA + Math.PI / 2));
-                    // Only a segment square to the drawing (within about 5 degrees of parallel or perpendicular): a
-                    // diagonal piece (a bay's angled side) has no length a square wall should match.
-                    var segIsRef = pRef >= pPerp;
-                    if (segIsRef !== isRefDir) continue;
-                    if (Math.max(pRef, pPerp) < 0.996 * Math.hypot(sdx, sdy)) continue;
-                    var segLen = m.distance(L.latLng(pts[j].lat, pts[j].lng), L.latLng(pts[j + 1].lat, pts[j + 1].lng));
-                    var diff = Math.abs(curMeters - segLen);
-                    if (diff < bestDiff) {
-                        bestDiff = diff;
-                        bestLen = curLen * (segLen / curMeters);
-                        bestSource = source + ' seg' + j + ' (' + (segLen * 3.28084).toFixed(1) + "')";
-                    }
+        // End alignment: the line ends square across from a nearby wall's corner (within 6 m to the side), so it lines
+        // up with something: two opposite walls of a room come out equal, and an end stops flush with a wall beside it.
+        // Corners of this floor's walls and of the shape being drawn; on an empty floor, the floors above and below
+        // (an outline drawn over the one below). Within 1 m of the cursor; the nearest wins. The snapped length, or null.
+        this._snapAlignEnd = function (prev, ux, uy, curLen) {
+            if (self._drawKind === 'cabinets') return null;
+            var cosLat = Math.cos(prev.lat * Math.PI / 180), k = 111320;
+            var reach = 1.0 / k, side = 6.0 / k, best = null, bestD = reach;
+            var consider = function (pts) {
+                if (!pts) return;
+                for (var j = 0; j < pts.length; j++) {
+                    var vx = (pts[j].lng - prev.lng) * cosLat, vy = pts[j].lat - prev.lat;
+                    var along = vx * ux + vy * uy, lateral = Math.abs(vx * uy - vy * ux);
+                    if (along <= 0.05 / k || lateral > side) continue;
+                    var d = Math.abs(along - curLen);
+                    if (d < bestD) { bestD = d; best = along; }
                 }
-            }
-
-            // Check current wall being drawn
-            if (self._currentWall) checkPoints(self._currentWall.points, 'currentWall(' + (self._currentWall.material || '?') + ')');
-            // Check all existing walls on this floor (same building only)
-            if (self._allWalls) {
-                for (var wi = 0; wi < self._allWalls.length; wi++) {
-                    var w = self._allWalls[wi];
-                    var wLabel = 'wall[' + wi + '](' + (w.material || '?') + ' @' + (w.points[0].lat).toFixed(5) + ',' + (w.points[0].lng).toFixed(5) + ')';
-                    checkPoints(w.points, wLabel);
-                }
-            }
-            // First shape on empty floor: also match same-building adjacent floor segment lengths
+            };
+            if (self._currentWall) consider(self._currentWall.points);
+            (self._allWalls || []).forEach(function (w) { consider(w.points); });
             if ((!self._allWalls || self._allWalls.length === 0) && self._sameBuildingWalls) {
-                for (var bwi = 0; bwi < self._sameBuildingWalls.length; bwi++) {
-                    checkPoints(self._sameBuildingWalls[bwi].points, 'sameBldg[' + bwi + ']');
-                }
+                self._sameBuildingWalls.forEach(function (w) { consider(w.points); });
             }
-            // if (bestLen !== null) console.log('lengthSnap:', bestSource, 'cur=' + (curMeters * 3.28084).toFixed(1) + "'");
-            return bestLen;
+            return best;
         };
 
         // Click handler
