@@ -637,6 +637,8 @@ public class LanBuilding
     public string? RoofCovering { get; set; }
     /// <summary>Gutters and downspouts (RoofShapes.Gutters): on or off; null = Auto (on a residential exterior).</summary>
     public string? Gutters { get; set; }
+    /// <summary>Meters above the site datum (Building.ElevationM); every floor's Z already includes it.</summary>
+    public double ElevationM { get; set; }
     public List<LanBuildingFloor> Floors { get; set; } = new();
 }
 

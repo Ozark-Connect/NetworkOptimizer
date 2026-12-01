@@ -1372,6 +1372,7 @@ export class LanFlowMap {
         // Whether the scene has real metres: without a placed device the scale is arbitrary.
         this._anchored = (bounds.anchorCount || 0) > 0;
         this._buildings = snap.buildings || [];
+        this._footprints = null;
         const sizeRatio = scale / REF_WORLD_SCALE;
         this._deviceScale = Math.max(DEVICE_SCALE_MIN, Math.min(1.0, sizeRatio));
         this._cloudScale = Math.max(CLOUD_SCALE_MIN, Math.min(CLOUD_SCALE_MAX, sizeRatio));
@@ -1399,7 +1400,8 @@ export class LanFlowMap {
                     // elevation in metres; heightM is metres above that.
                     // A ceiling-mount AP sits flush under its floor's ceiling, whatever height was saved: below
                     // it, it hung on its cable from the attic. The body's top meets the ceiling once its size is known.
-                    const ceilM = node.mountType === 'ceiling' ? this._ceilingAtM(p.x, p.y, p.z) : null;
+                    const rise = this._groundOffsetM(p.x, p.y);
+                    const ceilM = node.mountType === 'ceiling' ? this._ceilingAtM(p.x, p.y, p.z + rise) : null;
                     const mountM = ceilM != null ? ceilM - CEILING_AP_DROP_M
                         : Number.isFinite(p.heightM) ? p.heightM
                         : node.mountType ? (mountOffsetM[node.mountType] || 0)
@@ -1408,16 +1410,16 @@ export class LanFlowMap {
                         : 0;
                     positions.set(node.id, {
                         x: -p.x * scale,
-                        y: p.z * scale + mountM * scale,
+                        y: (p.z + rise) * scale + mountM * scale,
                         z: p.y * scale,
                         pinned: true,
-                        ...(ceilM != null ? { ceilingY: (p.z + ceilM) * scale } : {}),
+                        ...(ceilM != null ? { ceilingY: (p.z + ceilM + rise) * scale } : {}),
                     });
                     anchors.set(node.id, true);
                 } else {
                     positions.set(node.id, {
                         x: -p.x * scale,
-                        y: p.z * scale - 4,
+                        y: (p.z + this._groundOffsetM(p.x, p.y)) * scale - 4,
                         z: p.y * scale,
                         pinned: false,
                     });
@@ -1841,6 +1843,41 @@ export class LanFlowMap {
         return Math.max(floor, Math.min(Math.min(devMax, INFRA_ZOOM_MAX), r > 1 ? Math.sqrt(r) : r));
     }
 
+    // How far the ground under a plan point stands above the site datum (meters), so a device keeps its height above its
+    // ground as a building is raised: inside a building's footprint its elevation; elsewhere the buildings' elevations
+    // blended by inverse distance from their outline corners (KEEP IN SYNC: the terrain in lan-flow-buildings.js). 0 while
+    // no building is raised, so placements never move.
+    _groundOffsetM(x, y) {
+        const fps = (this._footprints ??= (this._buildings || []).map((b) => {
+            const floors = (b.floors || []).filter((f) => f.floorNumber >= 1).sort((p, q) => p.floorNumber - q.floorNumber);
+            let loop = null, best = 0;
+            for (const w of floors[0]?.walls || []) {
+                const pts = w.points || [];
+                if (pts.length < 4 || Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) > 0.05) continue;
+                let a = 0;
+                for (let i = 0; i < pts.length - 1; i++) a += pts[i].x * pts[i + 1].y - pts[i + 1].x * pts[i].y;
+                if (Math.abs(a) > best) { best = Math.abs(a); loop = pts.slice(0, -1); }
+            }
+            return loop ? { loop, e: Number.isFinite(b.elevationM) ? b.elevationM : 0 } : null;
+        }).filter(Boolean));
+        if (!fps.some((f) => f.e)) return 0;
+        for (const f of fps) {
+            let inside = false;
+            for (let i = 0, j = f.loop.length - 1; i < f.loop.length; j = i++) {
+                const a = f.loop[i], b = f.loop[j];
+                if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+            }
+            if (inside) return f.e;
+        }
+        let ws = 0, es = 0;
+        for (const f of fps) for (const q of f.loop) {
+            const d2 = (q.x - x) ** 2 + (q.y - y) ** 2;
+            if (d2 < 1e-9) return f.e;
+            ws += 1 / d2; es += f.e / d2;
+        }
+        return ws ? es / ws : 0;
+    }
+
     // A floor's ceiling height (meters) at a plan point: the floor at that elevation whose walls span the point, else
     // the standard ceiling.
     _ceilingAtM(x, y, z) {
@@ -2044,7 +2081,7 @@ export class LanFlowMap {
         const placeCloud = (cloud, x, y, z) => {
             const p = cloud.placement;
             if (p && p.source === PLACEMENT_SOURCE.Anchor && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(s)) {
-                const at = { x: -p.x * s, y: (p.z + (Number.isFinite(p.heightM) ? p.heightM : 0)) * s, z: p.y * s, pinned: true };
+                const at = { x: -p.x * s, y: (p.z + this._groundOffsetM(p.x, p.y) + (Number.isFinite(p.heightM) ? p.heightM : 0)) * s, z: p.y * s, pinned: true };
                 this._placedClouds.add(cloud.id);
                 this._positions.set(cloud.id, at);
                 return at;
@@ -4001,7 +4038,7 @@ export class LanFlowMap {
             const mountM = Number.isFinite(p.heightM) ? p.heightM : CEILING_M * 0.5;
             pos = {
                 x: -p.x * scale,
-                y: p.z * scale + mountM * scale,
+                y: (p.z + this._groundOffsetM(p.x, p.y)) * scale + mountM * scale,
                 z: p.y * scale,
                 pinned: true,
             };
@@ -6517,7 +6554,8 @@ export class LanFlowMap {
         // Floor = the story the device is physically in (carries through to the
         // Signal Map); heightM = metres above that floor's base, so the next
         // load reproduces this position bit-for-bit.
-        const totalM = pos.y / scale;
+        // Above its ground: a raised building's elevation, or the terrain's rise outside one (_groundOffsetM).
+        const totalM = pos.y / scale - this._groundOffsetM(localX, localY);
         const floor = Math.floor(totalM / STOREY_M);
         const heightM = totalM - floor * STOREY_M;
 

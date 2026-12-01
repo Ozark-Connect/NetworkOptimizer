@@ -1532,6 +1532,7 @@ public class LanFlowMapService
                     RoofShape = RoofShapes.Shapes.Contains(building.RoofShape ?? "") ? building.RoofShape : null,
                     RoofCovering = RoofShapes.Coverings.Contains(building.RoofCovering ?? "") ? building.RoofCovering : null,
                     Gutters = RoofShapes.Gutters.Contains(building.Gutters ?? "") ? building.Gutters : null,
+                    ElevationM = building.ElevationM ?? 0,
                 };
 
                 foreach (var floor in building.Floors)
@@ -1556,7 +1557,7 @@ public class LanFlowMapService
                         SwY = swY,
                         NeX = neX,
                         NeY = neY,
-                        Z = floor.FloorNumber * FloorHeightMetres,
+                        Z = floor.FloorNumber * FloorHeightMetres + (building.ElevationM ?? 0),
                         CeilingM = WallHeights.CeilingM(floor.HeightM),
                         WallHeightM = hasFloorAbove ? WallHeights.StandardStoreyHeightM : WallHeights.WallHeightM(floor.HeightM),
                     };

@@ -287,6 +287,9 @@ public class BuildingFloorInfo
     /// (StairFootprint). A ray through one pays no loss for that slab.
     /// </summary>
     public Dictionary<int, List<List<LatLng>>> Openings { get; set; } = new();
+
+    /// <summary>The building's elevation above the site datum in meters (Building.ElevationM; 0 = none).</summary>
+    public double ElevationM { get; set; }
 }
 
 /// <summary>

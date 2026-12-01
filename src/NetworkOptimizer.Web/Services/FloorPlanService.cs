@@ -35,6 +35,11 @@ public interface IFloorPlanAdminService
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
     Task<Building?> UpdateBuildingRoofAsync(int id, string? shape, string? covering, string? gutters);
 
+    /// <summary>The building's elevation above the site datum in meters (clamped to +/- ElevationMaxM); 0 or null clears it.</summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
+    Task<Building?> UpdateBuildingElevationAsync(int id, double? elevationM);
+
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
     Task<bool> DeleteBuildingAsync(int id);
@@ -205,6 +210,20 @@ public class FloorPlanService : IFloorPlanAdminService
         building.RoofShape = RoofShapes.Shapes.Contains(shape ?? "") ? shape : null;
         building.RoofCovering = RoofShapes.Coverings.Contains(covering ?? "") ? covering : null;
         building.Gutters = RoofShapes.Gutters.Contains(gutters ?? "") ? gutters : null;
+        await db.SaveChangesAsync();
+        return building;
+    }
+
+    /// <summary>The largest elevation a building takes, either way of the datum.</summary>
+    public const double ElevationMaxM = 15;
+
+    public async Task<Building?> UpdateBuildingElevationAsync(int id, double? elevationM)
+    {
+        using var db = CreateSiteDb();
+        var building = await db.Buildings.FindAsync(id);
+        if (building == null) return null;
+        building.ElevationM = elevationM is { } e && double.IsFinite(e) && Math.Abs(e) >= 0.005
+            ? Math.Round(Math.Clamp(e, -ElevationMaxM, ElevationMaxM), 3) : null;
         await db.SaveChangesAsync();
         return building;
     }

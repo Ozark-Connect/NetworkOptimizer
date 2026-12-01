@@ -400,8 +400,10 @@ public class PropagationService
             floorLoss = ComputeFloorLoss(ap, pointLat, pointLng, activeFloor, band, buildings, zAp, zRx);
         }
 
-        // 3D distance including floor separation
-        var verticalDistance = floorSeparation * DefaultFloorHeightMeters;
+        // 3D distance including floor separation and the ground's elevation under each end (a raised building's, or
+        // between buildings their elevations blended): open air between buildings costs only distance.
+        var storeys = (activeFloor > ap.Floor ? 1 : -1) * floorSeparation * DefaultFloorHeightMeters;
+        var verticalDistance = Math.Abs(storeys + ElevationAt(buildings, pointLat, pointLng) - ElevationAt(buildings, ap.Latitude, ap.Longitude));
         var distance3d = Math.Sqrt(distance2d * distance2d + verticalDistance * verticalDistance);
         if (distance3d < 0.1) distance3d = 0.1;
 
@@ -799,6 +801,26 @@ public class PropagationService
     /// Check if floor 0 exists in the relevant building for the given point/AP.
     /// Uses the same building lookup as ComputeFloorLoss for consistency.
     /// </summary>
+    /// <summary>
+    /// The ground's elevation above the site datum at a point (meters): the smallest building containing it, else the
+    /// buildings' elevations blended by inverse distance from their centers. 0 while no building is raised.
+    /// </summary>
+    internal static double ElevationAt(List<BuildingFloorInfo>? buildings, double lat, double lng)
+    {
+        if (buildings == null || buildings.Count == 0 || buildings.All(b => b.ElevationM == 0)) return 0;
+        var inside = FindSmallestContainingBuilding(buildings, lat, lng);
+        if (inside != null) return inside.ElevationM;
+        double ws = 0, es = 0;
+        foreach (var b in buildings)
+        {
+            var d = HaversineDistance(lat, lng, (b.SwLat + b.NeLat) / 2, (b.SwLng + b.NeLng) / 2);
+            if (d < 0.01) return b.ElevationM;
+            ws += 1 / (d * d);
+            es += b.ElevationM / (d * d);
+        }
+        return ws > 0 ? es / ws : 0;
+    }
+
     private static bool HasFloorZero(List<BuildingFloorInfo>? buildings, double pointLat, double pointLng, PropagationAp ap)
     {
         if (buildings == null || buildings.Count == 0) return false;
