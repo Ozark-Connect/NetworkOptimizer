@@ -107,6 +107,10 @@ public class PhysicalLinkInput
     /// <summary>Composite cellular signal quality 0-100, as computed by CellularModemStats.</summary>
     public int? SignalQuality { get; init; }
 
+    /// <summary>10th-percentile signal quality over the window: how bad it got for a sustained stretch,
+    /// not one noisy reading. Null without window history.</summary>
+    public int? SignalQualityWorst { get; init; }
+
     /// <summary>Active network mode for display (LTE, 5G NSA, 5G SA).</summary>
     public string? NetworkMode { get; init; }
 
