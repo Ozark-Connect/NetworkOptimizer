@@ -2968,7 +2968,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=23');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=24');
         return this._openingsMod;
     },
 
@@ -4164,12 +4164,24 @@ window.fpEditor = {
         for (var k = 0; k < n; k++) {
             if (!drawn(wall.points[k]) || !drawn(wall.points[k + 1])) continue;
             if (this._wallKind(this._segMaterial(wall, k)) !== 'door' || this._segSpan(wall, k)) continue;
-            var l = partial(k > 0 ? k - 1 : isClosed ? n - 1 : -1), r = partial(k < n - 1 ? k + 1 : isClosed ? 0 : -1);
+            var li = k > 0 ? k - 1 : isClosed ? n - 1 : -1, ri = k < n - 1 ? k + 1 : isClosed ? 0 : -1;
+            var rail = function (i) { return i >= 0 && self._isGuardrail(self._segMaterial(wall, i)); };
+            if (rail(li) || rail(ri)) { this._setSegSpan(wall, k, this._gateSpan()); continue; }   // a gate in a railing
+            var l = partial(li), r = partial(ri);
             if (!l && !r) continue;
             var span = l && r ? { bottom: avg(l.bottom, r.bottom), top: l.top != null && r.top != null ? avg(l.top, r.top) : null } : (l || r);
             if (!wall.spans) { wall.spans = []; for (var j = 0; j < n; j++) wall.spans.push(null); }
             wall.spans[k] = { bottom: span.bottom, top: span.top };
         }
+    },
+
+    // A gate's span: a door in a railing stands as tall as the railing (36 in; WallHeights.GuardrailHeightM).
+    _gateSpan: function () { return { bottom: null, top: 0.91 }; },
+
+    _setSegSpan: function (wall, si, span) {
+        var n = wall.points.length - 1;
+        if (!wall.spans) { wall.spans = []; for (var j = 0; j < n; j++) wall.spans.push(null); }
+        wall.spans[si] = span;
     },
 
     // 'door', 'window', or 'wall'. A guardrail is a wall here: a wall turned guardrail keeps the height it was given.
@@ -4183,6 +4195,7 @@ window.fpEditor = {
     // A segment keeps its height band while it stays the same kind: a window re-paned keeps its measured sill and
     // head, a wall re-surfaced keeps its height, but a window turned door or wall loses it.
     _keepSpanIfSameKind: function (wall, si, oldMat, newMat) {
+        if (this._isGuardrail(oldMat) && this._wallKind(newMat) === 'door') { this._setSegSpan(wall, si, this._gateSpan()); return; }
         if (!wall.spans) return;
         // A wall turned door keeps a partial wall's extent (a crawl space access door), as a door cut into it does.
         var keep = this._wallKind(oldMat) === 'wall' && this._wallKind(newMat) === 'door';
@@ -5155,9 +5168,16 @@ window.fpEditor = {
             if (self._drawKind === 'cabinets') return null;
             var cosLat = Math.cos(prev.lat * Math.PI / 180), k = 111320;
             var reach = 1.0 / k, side = 6.0 / k, best = null, bestD = reach;
-            var consider = function (pts) {
+            // A door's or window's edge is no corner to line up with: a wall stopping short of one (a buffer) draws free.
+            var opening = function (w, si) {
+                if (!w || si < 0 || si >= w.points.length - 1) return false;
+                var k = self._wallKind(self._segMaterial(w, si));
+                return k === 'door' || k === 'window';
+            };
+            var consider = function (pts, w) {
                 if (!pts) return;
                 for (var j = 0; j < pts.length; j++) {
+                    if (opening(w, j - 1) || opening(w, j)) continue;
                     var vx = (pts[j].lng - prev.lng) * cosLat, vy = pts[j].lat - prev.lat;
                     var along = vx * ux + vy * uy, lateral = Math.abs(vx * uy - vy * ux);
                     if (along <= 0.05 / k || lateral > side) continue;
@@ -5166,9 +5186,9 @@ window.fpEditor = {
                 }
             };
             if (self._currentWall) consider(self._currentWall.points);
-            (self._allWalls || []).forEach(function (w) { consider(w.points); });
+            (self._allWalls || []).forEach(function (w) { consider(w.points, w); });
             if ((!self._allWalls || self._allWalls.length === 0) && self._sameBuildingWalls) {
-                self._sameBuildingWalls.forEach(function (w) { consider(w.points); });
+                self._sameBuildingWalls.forEach(function (w) { consider(w.points, w); });
             }
             return best;
         };
@@ -5682,6 +5702,8 @@ window.fpEditor = {
                         targetWall.spans[targetSi + 1] = partial && this._wallKind(cw.material) === 'door'
                             ? { bottom: origSpan.bottom, top: origSpan.top } : null;
                     }
+                    // A door cut into a railing is its gate, at the railing's height.
+                    if (this._isGuardrail(origMat) && this._wallKind(cw.material) === 'door') this._setSegSpan(targetWall, targetSi + 1, this._gateSpan());
                     // The two outer pieces keep the wall's colors; the new middle piece starts with none.
                     if (targetWall.colors) {
                         var origColor = targetWall.colors[targetSi] || null;
