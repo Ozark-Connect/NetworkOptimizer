@@ -2809,68 +2809,149 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     reg.walls.push(mesh);
     parent.add(mesh);
     // The glass roof's frame fades with its glass in the cutaway (its own material: the shared frame one must not).
-    for (const part of frame ? [frame, ...trims] : trims) {
-        part.material.userData.base = part.material.opacity;
-        part.userData.wall = state;
-        state.meshes.push(part);
-        reg.walls.push(part);
-        parent.add(part);
+    if (frame) {
+        frame.material.userData.base = frame.material.opacity;
+        frame.userData.wall = state;
+        state.meshes.push(frame);
+        reg.walls.push(frame);
+        parent.add(frame);
+    }
+    // Fascia, caps, gutters, and downspouts fade with the roof, from solid down to about the roof's own cut opacity
+    // (scaling their full opacity by the roof's factor left them standing out over a cut-away house).
+    if (trims.length) {
+        state.apply = (k) => {
+            const f = Math.max(0, Math.min(1, (k - state.kFront) / (1 - state.kFront)));
+            const o = TRIM_CUT_OPACITY + (1 - TRIM_CUT_OPACITY) * f;
+            for (const part of trims) {
+                part.material.opacity = o;
+                part.material.depthWrite = o > 0.99;
+            }
+        };
+        for (const part of trims) {
+            part.userData.wall = state;
+            reg.walls.push(part);
+            parent.add(part);
+        }
     }
 }
 
 // A shingle roof's edges and drainage (sizes in meters): a fascia board under every open edge (eaves, rakes, a lean-to's
-// high edge) that gives the roof its thickness, a cap over each ridge and hip, and on a residential exterior a K-style
-// gutter along every eave with a downspout from each end down the wall to the ground.
-const FASCIA = { w: 0.04, d: 0.19 }, RIDGE_CAP = { w: 0.16, d: 0.025 }, GUTTER = { w: 0.13, d: 0.11 };
-const DOWNSPOUT_M = 0.075, DOWNSPOUT_SPAN_M = 6;   // an eave longer than this drains at both ends
+// high edge) that gives the roof its thickness, a bent cap over each ridge and hip, and on a residential exterior a
+// K-style gutter along every eave run with a 2x3 downspout from each run's end down the wall corner to the ground.
+const FASCIA = { w: 0.04, d: 0.19 }, RIDGE_CAP = { w: 0.3, t: 0.012 };
+const DOWNSPOUT = { w: 0.075, d: 0.05 };          // a 2x3 rectangular downspout: 3 in along the wall, 2 in out from it
+const DOWNSPOUT_SPAN_M = 6;                         // an eave run longer than this drains at both ends
 const GUTTER_COLOR = 0xe9e7e1;
+const TRIM_CUT_OPACITY = 0.12;   // roof trim's opacity while its roof is cut away
+// A 5-inch K-style gutter's wall, in (out from the fascia, up from its bottom) meters: the back, the flat bottom, the
+// ogee front with its step, and the rolled lip, 5 mm thick. Its outline (for the end caps) closes the channel's top.
+const GUTTER_W = 0.127, GUTTER_H = 0.127, GT = 0.005;
+const GUTTER_WALL = [[GT, GUTTER_H], [GT, GT], [0.083, GT], [0.105, 0.027], [0.105, 0.062], [0.12, 0.077], [0.12, GUTTER_H - 0.008],
+    [0.111, GUTTER_H - 0.008], [0.111, GUTTER_H], [0.127, GUTTER_H], [0.127, 0.075], [0.11, 0.06], [0.11, 0.025], [0.085, 0], [0, 0], [0, GUTTER_H]];
+const GUTTER_OUTLINE = [[0, 0], [0.085, 0], [0.11, 0.025], [0.11, 0.06], [0.127, 0.075], [0.127, GUTTER_H], [0, GUTTER_H]];
+const GUTTER_HANGER_M = 0.6;
 
 // pos / roofTris: the roof's triangles (scene units), roof faces first. opts: { trimColor, gutters, outline (the top
-// floor's loop, for how far the eaves overhang the wall), groundY }. Returns the meshes (one per material).
+// floor's loop, which the eaves overhang), groundY }. Returns the meshes.
 function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY }) {
     const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
     const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
-    const edges = new Map();
+    const sy = scale * 0.8, up = new THREE.Vector3(0, 1, 0);
+    const flat = (v) => new THREE.Vector3(v.x, 0, v.z);
+    // Roof faces, each on a plane: triangles of one plane share its id (by normal and offset, with a tolerance; keys
+    // from rounded numbers split one plane in two and capped its diagonals).
+    const tris = [], planes = [];
     for (let t = 0; t < roofTris; t++) {
-        const tri = [V(t * 3), V(t * 3 + 1), V(t * 3 + 2)];
-        const n = new THREE.Vector3().subVectors(tri[1], tri[0]).cross(new THREE.Vector3().subVectors(tri[2], tri[0]));
+        const p = [V(t * 3), V(t * 3 + 1), V(t * 3 + 2)];
+        const n = new THREE.Vector3().subVectors(p[1], p[0]).cross(new THREE.Vector3().subVectors(p[2], p[0]));
         if (n.lengthSq() < 1e-12) continue;
         n.normalize();
         if (n.y < 0) n.negate();
         if (n.y < 0.2) continue;   // a near-vertical face is a gable end, not roofing
-        const plane = `${n.x.toFixed(3)},${n.y.toFixed(3)},${n.z.toFixed(3)},${(tri[0].dot(n) / scale).toFixed(2)}`;
-        for (let k = 0; k < 3; k++) {
-            const a = tri[k], b = tri[(k + 1) % 3], other = tri[(k + 2) % 3], ka = ptKey(a), kb = ptKey(b);
-            const ek = ka < kb ? ka + '|' + kb : kb + '|' + ka;
-            if (!edges.has(ek)) edges.set(ek, { a, b, faces: [] });
-            edges.get(ek).faces.push({ n, plane, other });
-        }
+        const d = p[0].dot(n);
+        let id = planes.findIndex((q) => q.n.dot(n) > 0.9995 && Math.abs(q.d - d) < 0.03 * scale);
+        if (id < 0) { id = planes.length; planes.push({ n, d }); }
+        tris.push({ p, n, d, id });
     }
-    const trim = [], caps = [], drain = [], eaves = [], up = new THREE.Vector3(0, 1, 0), sy = scale * 0.8;
-    const flat = (v) => new THREE.Vector3(v.x, 0, v.z);
+    // An edge under another plane of the roof (a wing's edge where it runs into the main roof) is no roof edge.
+    const hidden = (a, b, ids) => {
+        const m = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+        for (const t of tris) {
+            if (ids.includes(t.id)) continue;
+            const [p0, p1, p2] = t.p;
+            const den = (p1.z - p2.z) * (p0.x - p2.x) + (p2.x - p1.x) * (p0.z - p2.z);
+            if (Math.abs(den) < 1e-12) continue;
+            const l0 = ((p1.z - p2.z) * (m.x - p2.x) + (p2.x - p1.x) * (m.z - p2.z)) / den;
+            const l1 = ((p2.z - p0.z) * (m.x - p2.x) + (p0.x - p2.x) * (m.z - p2.z)) / den;
+            if (l0 < -1e-3 || l1 < -1e-3 || 1 - l0 - l1 < -1e-3) continue;
+            if ((t.d - t.n.x * m.x - t.n.z * m.z) / t.n.y > m.y + 0.02 * scale) return true;
+        }
+        return false;
+    };
+    const edges = new Map();
+    for (const t of tris) for (let k = 0; k < 3; k++) {
+        const a = t.p[k], b = t.p[(k + 1) % 3], ka = ptKey(a), kb = ptKey(b);
+        const ek = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+        if (!edges.has(ek)) edges.set(ek, { a, b, ka, kb, faces: [] });
+        edges.get(ek).faces.push({ n: t.n, id: t.id, other: t.p[(k + 2) % 3] });
+    }
+
+    const fascia = [], caps = [], eaves = [];
     for (const e of edges.values()) {
-        const planes = [...new Set(e.faces.map((f) => f.plane))];
-        if (planes.length === 1 && e.faces.length > 1) continue;   // the diagonal two triangles of one plane share
-        if (planes.length > 1) {
-            // Two planes meet: a ridge or hip caps over (each plane's far corner falls away below the other plane), a
-            // valley gets nothing.
-            const [f1, f2] = [e.faces.find((f) => f.plane === planes[0]), e.faces.find((f) => f.plane === planes[1])];
+        const ids = [...new Set(e.faces.map((f) => f.id))];
+        if (ids.length === 1 && e.faces.length > 1) continue;   // the diagonal two triangles of one plane share
+        if (hidden(e.a, e.b, ids)) continue;
+        if (ids.length > 1) {
+            // Two planes meet: a ridge or hip is capped (both planes' far corners fall away below it, each below the other
+            // plane), a valley or the jagged line where two wings' planes cross is not.
+            const f1 = e.faces.find((f) => f.id === ids[0]), f2 = e.faces.find((f) => f.id === ids[1]);
             const mid = new THREE.Vector3().addVectors(e.a, e.b).multiplyScalar(0.5);
-            if (f1.n.dot(new THREE.Vector3().subVectors(f2.other, mid)) < 0) {
-                caps.push({ a: e.a, b: e.b, n: new THREE.Vector3().addVectors(f1.n, f2.n).normalize(), size: RIDGE_CAP, lift: true });
-            }
+            const low = Math.min(e.a.y, e.b.y) - 0.02 * scale;
+            if (f1.n.dot(new THREE.Vector3().subVectors(f2.other, mid)) < -0.01 * scale && f1.other.y < low && f2.other.y < low) caps.push({ ...e, n1: f1.n, n2: f2.n, id: ids.join('/') });
             continue;
         }
-        // An open edge: a fascia hanging under it, across the roof's thickness.
-        const f = e.faces[0], drop = f.n.clone().multiplyScalar(-FASCIA.d * scale / 2);
-        trim.push({ a: e.a.clone().add(drop), b: e.b.clone().add(drop), n: f.n, size: FASCIA });
+        const f = e.faces[0];
+        fascia.push({ a: e.a, b: e.b, ka: e.ka, kb: e.kb, n: f.n, id: f.id });
         // An eave: level, with its plane rising away from it. Gathered, then joined into runs below.
         const level = Math.abs(e.a.y - e.b.y) < 0.02 * scale, low = f.other.y > Math.max(e.a.y, e.b.y) + 0.05 * scale;
         if (gutters && level && low) eaves.push({ a: e.a, b: e.b, f });
     }
-    // One gutter per eave run: in-line eave edges that touch (an eave split at the outline's vertices, a door's corner)
-    // join, so the gutter is continuous and the downspouts stand at the run's ends, not at every split.
+
+    const parts = { trim: [], cap: [], gutter: [], hanger: [], spout: [], strap: [] };
+
+    // Fascia: a board hanging under each open edge, its ends mitred where two edges meet (a gable's peak, an eave's
+    // corner), so no board pokes through another.
+    _mergeCollinear(fascia);
+    _mitreJoints(fascia);
+    const fd = FASCIA.d * scale, fw = FASCIA.w * scale;
+    for (const b of fascia) {
+        parts.trim.push(_sweep([b.a, b.b], [[-fw / 2, -fd], [fw / 2, -fd], [fw / 2, 0], [-fw / 2, 0]],
+            { across: (u) => new THREE.Vector3().crossVectors(u, b.n), mitreA: b.mitreA, mitreB: b.mitreB, caps: true }));
+    }
+    // Ridge and hip caps: a strip bent over the edge, down both planes, ending flush with the roof.
+    const cw = RIDGE_CAP.w * scale / 2, ct = RIDGE_CAP.t * scale, lift = 0.004 * scale;
+    _mergeCollinear(caps);
+    // A cap shorter than this after joining is a scrap of the jagged line where two wings' planes cross, not a ridge.
+    for (let i = caps.length - 1; i >= 0; i--) if (caps[i].a.distanceTo(caps[i].b) < 0.5 * scale) caps.splice(i, 1);
+    _mitreJoints(caps);
+    for (const c of caps) {
+        const u = new THREE.Vector3().subVectors(c.b, c.a).normalize();
+        const tAxis = new THREE.Vector3().addVectors(c.n1, c.n2).normalize();
+        const sAxis = new THREE.Vector3().crossVectors(tAxis, u).normalize();
+        // Each plane, in the cap's (s, t) frame: t = -(n.s / n.t) s on the side its normal leans toward.
+        const slope = (s) => {
+            const n = [c.n1, c.n2].find((q) => Math.sign(q.dot(sAxis)) === Math.sign(s)) || c.n1;
+            return -(n.dot(sAxis) / n.dot(tAxis)) * s;
+        };
+        const prof = [[-cw, slope(-cw) + lift], [0, lift], [cw, slope(cw) + lift], [cw, slope(cw) + lift + ct], [0, lift + ct], [-cw, slope(-cw) + lift + ct]];
+        parts.cap.push(_sweep([c.a, c.b], prof, { across: () => sAxis, mitreA: c.mitreA, mitreB: c.mitreB, caps: true }));
+    }
+
+    // Gutters: one per eave run. In-line eave edges that touch (an eave split at the outline's vertices) join, so each
+    // gutter is continuous and its downspouts stand at the run's ends.
     const runs = [];
+    const sameLine = (r, q) => r.out.dot(q.out) > 0.999 && Math.abs(r.c - q.c) < 0.05 * scale && Math.abs(r.y - q.y) < 0.05 * scale
+        && q.s0 <= r.s1 + 0.05 * scale && q.s1 >= r.s0 - 0.05 * scale;
     for (const v of eaves) {
         const along = flat(new THREE.Vector3().subVectors(v.b, v.a));
         if (along.lengthSq() < 1e-12) continue;
@@ -2878,63 +2959,277 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY 
         const out = new THREE.Vector3(-along.z, 0, along.x);
         if (out.dot(flat(new THREE.Vector3().subVectors(v.f.other, v.a))) > 0) out.negate();
         const dir = new THREE.Vector3(out.z, 0, -out.x);   // one along-direction per side, whichever way the edge ran
-        const s0 = v.a.x * dir.x + v.a.z * dir.z, s1 = v.b.x * dir.x + v.b.z * dir.z, c = v.a.x * out.x + v.a.z * out.z;
-        const run = runs.find((r) => r.out.dot(out) > 0.999 && Math.abs(r.c - c) < 0.05 * scale && Math.abs(r.y - v.a.y) < 0.05 * scale
-            && Math.min(s0, s1) <= r.s1 + 0.05 * scale && Math.max(s0, s1) >= r.s0 - 0.05 * scale);
-        if (run) { run.s0 = Math.min(run.s0, s0, s1); run.s1 = Math.max(run.s1, s0, s1); }
-        else runs.push({ out, dir, c, y: v.a.y, ny: v.f.n.y, s0: Math.min(s0, s1), s1: Math.max(s0, s1) });
+        const s0 = v.a.x * dir.x + v.a.z * dir.z, s1 = v.b.x * dir.x + v.b.z * dir.z;
+        const q = { out, dir, c: v.a.x * out.x + v.a.z * out.z, y: v.a.y, ny: v.f.n.y, s0: Math.min(s0, s1), s1: Math.max(s0, s1) };
+        const run = runs.find((r) => sameLine(r, q));
+        if (run) { run.s0 = Math.min(run.s0, q.s0); run.s1 = Math.max(run.s1, q.s1); } else runs.push(q);
     }
-    // A run joined after a later edge bridged two earlier ones: merge again until nothing changes.
     for (let merged = true; merged;) {
         merged = false;
         for (let i = 0; i < runs.length && !merged; i++) for (let j = i + 1; j < runs.length && !merged; j++) {
-            const r = runs[i], q = runs[j];
-            if (r.out.dot(q.out) > 0.999 && Math.abs(r.c - q.c) < 0.05 * scale && Math.abs(r.y - q.y) < 0.05 * scale
-                && q.s0 <= r.s1 + 0.05 * scale && q.s1 >= r.s0 - 0.05 * scale) {
-                r.s0 = Math.min(r.s0, q.s0); r.s1 = Math.max(r.s1, q.s1); runs.splice(j, 1); merged = true;
+            if (!sameLine(runs[i], runs[j])) continue;
+            runs[i].s0 = Math.min(runs[i].s0, runs[j].s0); runs[i].s1 = Math.max(runs[i].s1, runs[j].s1);
+            runs.splice(j, 1); merged = true;
+        }
+    }
+    const live = runs.filter((r) => r.s1 - r.s0 >= 0.5 * scale);
+    for (const r of live) {
+        r.len = r.s1 - r.s0;
+        const at = (s) => new THREE.Vector3().addScaledVector(r.out, r.c).addScaledVector(r.dir, s);
+        r.e0 = at(r.s0); r.e1 = at(r.s1);   // the eave's corners
+        // The gutter's back against the fascia's face, its top just under the shingles' edge.
+        r.top = r.y - 0.01 * sy;
+        r.g0 = r.e0.clone().addScaledVector(r.out, fw).setY(r.top);
+        r.g1 = r.e1.clone().addScaledVector(r.out, fw).setY(r.top);
+    }
+    // Two gutters round one corner of the eaves meet on a mitre at their backs' crossing.
+    for (const r of live) for (const q of live) {
+        if (r === q || Math.abs(r.out.dot(q.out)) > 0.9) continue;
+        for (const rk of ['0', '1']) for (const qk of ['0', '1']) {
+            const re = r['e' + rk], qe = q['e' + qk];
+            if (Math.hypot(re.x - qe.x, re.z - qe.z) > 0.05 * scale) continue;
+            const p = r['g' + rk], o = q['g' + qk], u = r.dir, v = q.dir, den = u.x * v.z - u.z * v.x;
+            if (Math.abs(den) < 1e-9) continue;
+            const t = ((o.x - p.x) * v.z - (o.z - p.z) * v.x) / den;
+            r['g' + rk] = new THREE.Vector3(p.x + u.x * t, r.top, p.z + u.z * t);
+            const intoR = rk === '1' ? r.dir : r.dir.clone().negate(), intoQ = qk === '1' ? q.dir : q.dir.clone().negate();
+            r['m' + rk] = new THREE.Vector3().subVectors(intoR, intoQ).normalize();
+        }
+    }
+    const gs = (p) => p.map(([w, h]) => [w * scale, (h - GUTTER_H) * sy]);   // (out, up) about the gutter's top back corner
+    const clear = (DOWNSPOUT.d / 2 + 0.03) * scale;
+    for (const r of live) {
+        const across = () => r.out, upAxis = up;
+        parts.gutter.push(_sweep([r.g0, r.g1], gs(GUTTER_WALL), { across, upAxis, mitreA: r.m0, mitreB: r.m1, caps: false }));
+        // End caps where a run stops (no corner mitre): the profile's outline, closed.
+        for (const [g, m] of [[r.g0, r.m0], [r.g1, r.m1]]) {
+            if (m) continue;
+            const sgn = g === r.g0 ? 1 : -1, g2 = g.clone().addScaledVector(r.dir, sgn * GT * scale);
+            parts.gutter.push(_sweep([g, g2], gs(GUTTER_OUTLINE), { across, upAxis, caps: true }));
+        }
+        // Hidden hangers across the channel's top, every GUTTER_HANGER_M.
+        const len = Math.hypot(r.g1.x - r.g0.x, r.g1.z - r.g0.z), step = GUTTER_HANGER_M * scale;
+        for (let s = step / 2; s < len; s += step) {
+            const p = r.g0.clone().addScaledVector(r.dir, s).setY(r.top - 0.004 * sy);
+            parts.hanger.push({ a: p.clone().addScaledVector(r.out, GT * scale), b: p.clone().addScaledVector(r.out, (GUTTER_W - 0.016) * scale),
+                n: up, size: { w: 0.02, d: 0.003 } });
+        }
+        // Downspouts: at each run end's wall corner (a gable's rake overhangs further than the eave), just clear of
+        // both walls. An end in a valley (a wing's inside corner) would come down through a room: that eave drains at
+        // its other end.
+        const bottom = r.top - GUTTER_H * sy;
+        if (!(bottom - groundY > 0.8 * sy)) continue;
+        const mid = new THREE.Vector3().addVectors(r.e0, r.e1).multiplyScalar(0.5);
+        const overhang = outline ? Math.min(1.2 * scale, _distToLoop({ x: mid.x, z: mid.z }, outline)) : 0.3 * scale;
+        const ends = [[r.e0, 1], [r.e1, -1]].map(([g, sgn]) => {
+            let c = null, cd = Infinity;
+            for (const v of outline || []) { const dd = Math.hypot(v.x - g.x, v.z - g.z); if (dd < cd) { cd = dd; c = v; } }
+            const wall = c && cd < 2.5 * scale
+                ? new THREE.Vector3(c.x, 0, c.z).addScaledVector(r.out, clear).addScaledVector(r.dir, sgn * (DOWNSPOUT.w / 2 + 0.05) * scale)
+                : g.clone().addScaledVector(r.dir, sgn * overhang).addScaledVector(r.out, -overhang + clear);
+            return { wall, sgn };
+        }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline));
+        for (const { wall } of r.len > DOWNSPOUT_SPAN_M * scale ? ends : ends.slice(0, 1)) {
+            // The outlet under the gutter's bottom, centered in the channel, at the wall point's place along the run.
+            const s = new THREE.Vector3().subVectors(wall, r.g0).dot(r.dir);
+            const outlet = r.g0.clone().addScaledVector(r.dir, s).addScaledVector(r.out, 0.06 * scale).setY(bottom);
+            const back = outlet.distanceTo(new THREE.Vector3(wall.x, outlet.y, wall.z));
+            // Outlet, a short drop, an offset back to the wall at about 50 degrees, straight down, and a kick-out at the
+            // bottom onto a splash block's line: one continuous pipe, mitred at every bend.
+            const p1 = outlet.clone().setY(bottom - 0.08 * sy);
+            const run = Math.max(back, 0.01 * scale), drop = run * Math.tan(50 * Math.PI / 180) * 0.8;
+            const p2 = new THREE.Vector3(wall.x, p1.y - drop, wall.z);
+            const foot = groundY + 0.28 * sy;
+            if (!(p2.y - foot > 0.2 * sy)) continue;
+            const p3 = p2.clone().setY(foot);
+            const p4 = p3.clone().addScaledVector(r.out, 0.3 * scale).setY(groundY + 0.06 * sy);
+            const pts = [outlet.clone().setY(bottom + 0.01 * sy), p1, p2, p3, p4];
+            const hw = DOWNSPOUT.w * scale / 2, hd = DOWNSPOUT.d * scale / 2;
+            const prof = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+            parts.spout.push(_sweep(pts, prof, { across: () => r.dir, caps: true, ribbed: true }));
+            // Straps holding the pipe to the wall, about every 1.8 m up its straight run.
+            for (let y = foot + 0.4 * sy; y < p2.y - 0.2 * sy; y += 1.8 * sy) {
+                const c = p2.clone().setY(y);
+                parts.strap.push({ a: c.clone().setY(y - 0.012 * sy), b: c.clone().setY(y + 0.012 * sy), n: r.out,
+                    size: { w: DOWNSPOUT.w + 0.008, d: DOWNSPOUT.d + 0.008 } });
             }
         }
     }
-    for (const r of runs) {
-        const len = r.s1 - r.s0;
-        if (len < 0.5 * scale) continue;
-        const along = r.dir, out = r.out;
-        const at = (s) => new THREE.Vector3().addScaledVector(out, r.c).addScaledVector(along, s);
-        // The gutter: outside the fascia, its top just under the shingles' edge.
-        const gy = r.y - FASCIA.d * scale * r.ny * 0.5, gOut = (FASCIA.w + GUTTER.w / 2) * scale;
-        const g0 = at(r.s0).addScaledVector(out, gOut).setY(gy), g1 = at(r.s1).addScaledVector(out, gOut).setY(gy);
-        drain.push({ a: g0, b: g1, n: up, size: { w: GUTTER.w, d: GUTTER.d * 0.8 } });
-        // Downspouts: at the run's ends, set in by the overhang to the wall's corner, hugging the wall to the ground.
-        const mid = new THREE.Vector3().addVectors(g0, g1).multiplyScalar(0.5);
-        const overhang = outline ? Math.min(1.2 * scale, Math.max(0, _distToLoop({ x: mid.x, z: mid.z }, outline) - gOut)) : 0.3 * scale;
-        const bottom = gy - GUTTER.d * sy / 2;
-        if (!(bottom - groundY > 0.5 * sy)) continue;
-        // Each end's downspout stands at the wall corner under it (a gable's rake overhangs further than the eave), just
-        // clear of both walls, and the gutter drops to it. An end in a valley (a wing's inside corner) would come down
-        // through a room: that eave drains at its other end.
-        const clear = (DOWNSPOUT_M / 2 + 0.03) * scale;
-        const spouts = [[g0, 1], [g1, -1]].map(([g, sgn]) => {
-            let c = null, cd = Infinity;
-            for (const v of outline || []) { const d = Math.hypot(v.x - g.x, v.z - g.z); if (d < cd) { cd = d; c = v; } }
-            let wall;
-            if (c && cd < 2.5 * scale) wall = new THREE.Vector3(c.x, 0, c.z).addScaledVector(out, clear).addScaledVector(along, sgn * clear);
-            else wall = g.clone().addScaledVector(along, sgn * overhang).addScaledVector(out, -(gOut + overhang) + clear);
-            const top = g0.clone().addScaledVector(along, new THREE.Vector3().subVectors(wall, g0).dot(along)).setY(bottom);
-            return { top, wall: wall.setY(bottom) };
-        }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline));
-        for (const { top, wall } of len > DOWNSPOUT_SPAN_M * scale ? spouts : spouts.slice(0, 1)) {
-            const elbow = wall.clone().setY(bottom - 0.35 * sy);
-            drain.push({ a: top, b: elbow, n: along, size: { w: DOWNSPOUT_M, d: DOWNSPOUT_M } });
-            drain.push({ a: elbow, b: wall.clone().setY(groundY), n: along, size: { w: DOWNSPOUT_M, d: DOWNSPOUT_M } });
+
+    const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, metalness: 0, transparent: true, opacity: 1, side: THREE.DoubleSide, ...extra });
+    const out = [];
+    const merge = (geos, m) => {
+        const list = geos.filter(Boolean);
+        if (!list.length) return;
+        const g = _mergeGeometries(list);
+        if (g) out.push(new THREE.Mesh(g, m));
+    };
+    merge(parts.trim, mat(trimColor, { roughness: 0.6 }));
+    merge(parts.cap, _shingleCapMaterial());
+    const aluminum = { roughness: 0.38, metalness: 0.25 };
+    merge(parts.gutter, mat(GUTTER_COLOR, aluminum));
+    const ribs = _downspoutRibs();
+    merge(parts.spout, mat(GUTTER_COLOR, { ...aluminum, normalMap: ribs, normalScale: new THREE.Vector2(0.8, 0.8) }));
+    if (parts.hanger.length) out.push(_barsMesh(parts.hanger, mat(GUTTER_COLOR, aluminum), scale));
+    if (parts.strap.length) out.push(_barsMesh(parts.strap, mat(GUTTER_COLOR, aluminum), scale));
+    for (const m of out) { m.castShadow = true; m.receiveShadow = true; }
+    return out;
+}
+
+// Joins bars of one plane (id) that continue each other in a straight line through a shared end point: an edge split at
+// a vertex of the outline is one board, with no end faces inside it to show as a seam.
+function _mergeCollinear(bars) {
+    for (let merged = true; merged;) {
+        merged = false;
+        for (let i = 0; i < bars.length && !merged; i++) for (let j = i + 1; j < bars.length && !merged; j++) {
+            const p = bars[i], q = bars[j];
+            if (p.id !== q.id) continue;
+            const ends = [[p.ka, q.ka, p.b, q.b, p.kb, q.kb], [p.ka, q.kb, p.b, q.a, p.kb, q.ka], [p.kb, q.ka, p.a, q.b, p.ka, q.kb], [p.kb, q.kb, p.a, q.a, p.ka, q.ka]];
+            for (const [k1, k2, farP, farQ, kfP, kfQ] of ends) {
+                if (k1 !== k2) continue;
+                const u = new THREE.Vector3().subVectors(p.b, p.a).normalize(), v = new THREE.Vector3().subVectors(q.b, q.a).normalize();
+                if (Math.abs(u.dot(v)) < 0.9995) break;
+                Object.assign(p, { a: farP, b: farQ, ka: kfP, kb: kfQ });
+                bars.splice(j, 1);
+                merged = true;
+                break;
+            }
         }
     }
-    const fade = { transparent: true, opacity: 0.9 };
-    const out = [];
-    const add = (bars, mat) => { if (bars.length) out.push(_barsMesh(bars, mat, scale)); };
-    add(trim, new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.6, metalness: 0, ...fade }));
-    add(caps, new THREE.MeshStandardMaterial({ color: ROOF_COLOR, roughness: 0.9, metalness: 0, transparent: true, opacity: 0.7 }));
-    add(drain, new THREE.MeshStandardMaterial({ color: GUTTER_COLOR, roughness: 0.45, metalness: 0.3, ...fade }));
-    return out;
+}
+
+// Bars that share an end point (by key) and are the only two there meet on their bisecting plane: each gets mitreA /
+// mitreB, that plane's normal at that end.
+function _mitreJoints(bars) {
+    const at = new Map();
+    bars.forEach((b, i) => { for (const [k, end] of [[b.ka, 'a'], [b.kb, 'b']]) { if (!at.has(k)) at.set(k, []); at.get(k).push({ i, end }); } });
+    for (const list of at.values()) {
+        if (list.length !== 2) continue;
+        const [p, q] = list.map(({ i, end }) => {
+            const b = bars[i], u = new THREE.Vector3().subVectors(b.b, b.a).normalize();
+            return { b, end, into: end === 'b' ? u : u.clone().negate() };
+        });
+        const m = new THREE.Vector3().subVectors(p.into, q.into);
+        if (m.lengthSq() < 1e-9) continue;
+        m.normalize();
+        for (const s of [p, q]) s.b[s.end === 'a' ? 'mitreA' : 'mitreB'] = m;
+    }
+}
+
+// A profile swept along a path (scene units), every bend mitred so the surface is continuous. profile: [[s, t]], a
+// closed polygon in the section's frame: s along across(u) (made square to the path), t square to both (upAxis's side
+// when given). mitreA / mitreB: cut planes' normals at the path's ends (else square). caps: close both ends. UVs: u
+// along the length, v round the section (meters), for a lengthwise texture.
+function _sweep(path, profile, { across, upAxis = null, mitreA = null, mitreB = null, caps = false, ribbed = false }) {
+    const n = path.length;
+    if (n < 2) return null;
+    const dirs = [];
+    for (let i = 0; i < n - 1; i++) {
+        const u = new THREE.Vector3().subVectors(path[i + 1], path[i]);
+        if (u.lengthSq() < 1e-12) return null;
+        dirs.push(u.normalize());
+    }
+    const frame = (u) => {
+        const s = across(u).clone().addScaledVector(u, -across(u).dot(u));
+        if (s.lengthSq() < 1e-12) return null;
+        s.normalize();
+        const t = new THREE.Vector3().crossVectors(u, s);
+        if (upAxis && t.dot(upAxis) < 0) { t.negate(); }
+        return { s, t };
+    };
+    // Ring i: the profile at path[i], projected along each neighboring segment onto the joint's plane.
+    const planeAt = (i) => i === 0 ? (mitreA || dirs[0]) : i === n - 1 ? (mitreB || dirs[n - 2])
+        : new THREE.Vector3().addVectors(dirs[i - 1], dirs[i]).normalize();
+    const ring = (i, seg) => {
+        const f = frame(dirs[seg]);
+        if (!f) return null;
+        const P = path[i], m = planeAt(i), u = dirs[seg], um = u.dot(m);
+        return profile.map(([s, t]) => {
+            const c = P.clone().addScaledVector(f.s, s).addScaledVector(f.t, t);
+            return Math.abs(um) < 0.15 ? c : c.addScaledVector(u, -new THREE.Vector3().subVectors(c, P).dot(m) / um);
+        });
+    };
+    const pos = [], uv = [];
+    let along = 0;
+    const perim = [0];
+    for (let k = 0; k < profile.length; k++) {
+        const a = profile[k], b = profile[(k + 1) % profile.length];
+        perim.push(perim[k] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    }
+    for (let seg = 0; seg < n - 1; seg++) {
+        const A = ring(seg, seg), B = ring(seg + 1, seg);
+        if (!A || !B) return null;
+        const L = path[seg].distanceTo(path[seg + 1]);
+        for (let k = 0; k < profile.length; k++) {
+            const k2 = (k + 1) % profile.length;
+            const v0 = perim[k], v1 = perim[k + 1];
+            pos.push(A[k], A[k2], B[k2], A[k], B[k2], B[k]);
+            uv.push([along, v0], [along, v1], [along + L, v1], [along, v0], [along + L, v1], [along + L, v0]);
+        }
+        along += L;
+    }
+    if (caps) {
+        const contour = profile.map(([s, t]) => new THREE.Vector2(s, t));
+        const triangles = THREE.ShapeUtils.triangulateShape(contour, []);
+        const A = ring(0, 0), B = ring(n - 1, n - 2);
+        for (const [i, j, k] of triangles) {
+            pos.push(A[k], A[j], A[i]);
+            pos.push(B[i], B[j], B[k]);
+            for (let r = 0; r < 6; r++) uv.push([0, 0]);
+        }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos.flatMap((p) => [p.x, p.y, p.z]), 3));
+    // Ribbed (a downspout): the rib texture repeats about once round the section, its grooves running the length.
+    const sc = ribbed ? 1 / (0.25 * Math.max(1e-6, perim[perim.length - 1] / 0.25)) : 1;
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv.flatMap(([a, b]) => [a, b * sc]), 2));
+    geo.computeVertexNormals();
+    _fixNormals(geo);
+    return geo;
+}
+
+// Joins non-indexed geometries with position, normal, and uv into one.
+function _mergeGeometries(geos) {
+    let count = 0;
+    for (const g of geos) count += g.attributes.position.count;
+    if (!count) return null;
+    const P = new Float32Array(count * 3), N = new Float32Array(count * 3), U = new Float32Array(count * 2);
+    let o = 0;
+    for (const g of geos) {
+        P.set(g.attributes.position.array, o * 3);
+        N.set(g.attributes.normal.array, o * 3);
+        if (g.attributes.uv) U.set(g.attributes.uv.array, o * 2);
+        o += g.attributes.position.count;
+        g.dispose();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(U, 2));
+    return geo;
+}
+
+let _ribsTex = null;
+// A rectangular downspout's embossed ribs: a normal map of fine grooves running the pipe's length.
+function _downspoutRibs() {
+    if (_ribsTex) return _ribsTex;
+    const c = document.createElement('canvas');
+    c.width = 16; c.height = 64;
+    const ctx = c.getContext('2d');
+    for (let y = 0; y < 64; y++) {
+        const v = Math.round(128 + 110 * Math.sin(y / 64 * Math.PI * 2 * 8));
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(0, y, 16, 1);
+    }
+    _ribsTex = new THREE.CanvasTexture(_normalFromHeight(c));
+    _ribsTex.wrapS = _ribsTex.wrapT = THREE.RepeatWrapping;
+    _ribsTex.colorSpace = THREE.NoColorSpace;
+    return _ribsTex;
+}
+
+// A ridge cap's look: cap shingles a shade darker than the roof, so the ridge line reads.
+function _shingleCapMaterial() {
+    return new THREE.MeshStandardMaterial({ color: 0x4b5260, roughness: 0.92, metalness: 0, transparent: true, opacity: 1, side: THREE.DoubleSide });
 }
 
 // The gable ends' look: the top floor's outline material (its exterior look), and the exterior color that covers the
