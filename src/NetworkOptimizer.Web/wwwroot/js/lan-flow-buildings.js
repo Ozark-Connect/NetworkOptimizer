@@ -2186,20 +2186,23 @@ function _knobGeometries() {
 function _appendKnob(geo, k, slot) {
     const p = _knobGeometries();
     const at = (z) => new THREE.Matrix4().makeTranslation(k.x, k.y, k.z).multiply(k.dir < 0 ? new THREE.Matrix4().makeRotationY(Math.PI) : new THREE.Matrix4()).multiply(new THREE.Matrix4().makeTranslation(0, 0, z));
-    if (k.kind === 'deadbolt') { geo.append(p.bolt, at(0), slot); return; }
+    // The opening's frame squashes heights by 0.8 (_segmentFrame): a knob, rosette, or lever stretched back about its
+    // own center stays round. A pull spans the door, so it keeps the door's proportions.
+    const round = new THREE.Matrix4().makeScale(1, 1 / 0.8, 1);
+    if (k.kind === 'deadbolt') { geo.append(p.bolt, at(0).multiply(round), slot); return; }
     if (k.kind === 'pull') {
         geo.append(p.stand, at(0).multiply(new THREE.Matrix4().makeTranslation(0, 0.08, 0)), slot);
         geo.append(p.stand, at(0).multiply(new THREE.Matrix4().makeTranslation(0, -0.08, 0)), slot);
         geo.append(p.pullBar, at(0.04), slot);
         return;
     }
-    geo.append(p.rosette, at(0), slot);
-    geo.append(p.neck, at(0), slot);
+    geo.append(p.rosette, at(0).multiply(round), slot);
+    geo.append(p.neck, at(0).multiply(round), slot);
     if (k.kind === 'lever') {
         const toward = k.toward ?? 1;
-        geo.append(p.bar, new THREE.Matrix4().makeTranslation(k.x + toward * 0.055, k.y, k.z + k.dir * 0.05), slot);
+        geo.append(p.bar, new THREE.Matrix4().makeTranslation(k.x + toward * 0.055, k.y, k.z + k.dir * 0.05).multiply(round), slot);
     } else {
-        geo.append(p.ball, at(0), slot);
+        geo.append(p.ball, at(0).multiply(round), slot);
     }
 }
 
