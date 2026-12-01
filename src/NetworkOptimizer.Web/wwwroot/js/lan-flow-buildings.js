@@ -4006,6 +4006,48 @@ function _barsMesh(bars, mat, scale) {
 // by its height above the ground. A roofed run also gets a lean-to falling from the building's eave to wood posts and
 // a header, its railings built per bay between those posts. On a run with no roof an Open (Posts) segment is an
 // opening in the railing: never give it posts. The roof is in the cutaway like the main roof.
+// A footprint (plan meters) grown outward by m along its edges that lie on the run (run: plan points), so a deck reaches
+// past its railing's line; edges along the building stay. Each corner moves to where its two offset edges meet.
+function _growFootprint(fp, run, m) {
+    if (!m || fp.length < 3) return fp;
+    const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 0.02;
+    const onRun = (a, b) => run.some((r, i) => i < run.length - 1 && ((near(a, r) && near(b, run[i + 1])) || (near(b, r) && near(a, run[i + 1]))));
+    let area = 0;
+    for (let i = 0; i < fp.length; i++) { const a = fp[i], b = fp[(i + 1) % fp.length]; area += a.x * b.y - b.x * a.y; }
+    const sgn = area > 0 ? 1 : -1, n = fp.length;
+    const edges = fp.map((a, i) => {
+        const b = fp[(i + 1) % n], len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        return { nx: sgn * (b.y - a.y) / len, ny: -sgn * (b.x - a.x) / len, o: onRun(a, b) ? m : 0 };
+    });
+    return fp.map((p, i) => {
+        const e1 = edges[(i - 1 + n) % n], e2 = edges[i];
+        const c1 = p.x * e1.nx + p.y * e1.ny + e1.o, c2 = p.x * e2.nx + p.y * e2.ny + e2.o;
+        const det = e1.nx * e2.ny - e1.ny * e2.nx;
+        if (Math.abs(det) < 1e-6) return { x: p.x + e2.nx * e2.o, y: p.y + e2.ny * e2.o };
+        return { x: (c1 * e2.ny - c2 * e1.ny) / det, y: (e1.nx * c2 - e2.nx * c1) / det };
+    });
+}
+
+// A run's line (scene points) moved off its footprint by d (scene units), each corner where its two offset legs meet.
+function _offsetRun(run, fpScene, d, loop) {
+    if (run.length < 2) return run;
+    const n = run.length, legs = [];
+    for (let i = 0; i < (loop ? n : n - 1); i++) {
+        const a = run[i], b = run[(i + 1) % n], len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        let nx = -(b.z - a.z) / len, nz = (b.x - a.x) / len;
+        const mx = (a.x + b.x) / 2 + nx * 0.01, mz = (a.z + b.z) / 2 + nz * 0.01;
+        if (_insidePoly(fpScene, mx, mz)) { nx = -nx; nz = -nz; }
+        legs.push({ nx, nz, c: a.x * nx + a.z * nz + d });
+    }
+    return run.map((p, i) => {
+        const e1 = i > 0 ? legs[i - 1] : loop ? legs[legs.length - 1] : null, e2 = i < legs.length ? legs[i] : null;
+        if (!e1 || !e2) { const e = e1 || e2; return { x: p.x + e.nx * d, z: p.z + e.nz * d }; }
+        const det = e1.nx * e2.nz - e1.nz * e2.nx;
+        if (Math.abs(det) < 1e-6) return { x: p.x + e2.nx * d, z: p.z + e2.nz * d };
+        return { x: (e1.c * e2.nz - e2.c * e1.nz) / det, z: (e1.nx * e2.c - e2.nx * e1.c) / det };
+    });
+}
+
 // slopeAt(x, z): the terrain's height at a point (_terrain), so each post's footing stands on the ground at its own spot;
 // without it every post stands on the extension's ground.
 function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null) {
@@ -4082,9 +4124,16 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         // a 2x10 rim, 2x8 joists at 16 in across the footprint square to the ledger, 6x6 posts on concrete footings.
         // Lower, it shows its rim down to the ground (at least DECK_GRADE_M deep, even set at or below it). A slab
         // over DECK_RAISED_M shows its edge; lower, a skirt down to the ground.
-        const h = (surfY - groundY) / sy, under = [], piers = [];
+        const h = (surfY - groundY) / sy, under = [], piers = [], rims = [];
+        // A deck's edge stands flush with its posts' outer faces: its boards and rim reach half a post past the run's
+        // line, and the rim is one board round the run, mitred at every corner.
+        const fpScene = x.footprint.map((q) => toScene(q, scale));
+        const reach = deck ? DECK_POST_W_M / 2 : 0;
+        const rimPath = (outM) => _offsetRun(pts.filter((q, i) => i === 0 || Math.hypot(q.x - pts[i - 1].x, q.z - pts[i - 1].z) > 0.01 * scale),
+            fpScene, outM * scale, x.shape === 'loop');
         const band = (depthM) => {
             const cy = surfY - depthM * sy / 2;
+            if (deck) { rims.push({ path: rimPath(reach - DECK_RIM.w / 2), y: cy, w: DECK_RIM.w, d: depthM }); return; }
             for (const s of segs) {
                 under.push({ a: new THREE.Vector3(s.a.x, cy, s.a.z), b: new THREE.Vector3(s.b.x, cy, s.b.z), n: up, size: { w: DECK_RIM.w, d: depthM } });
             }
@@ -4094,7 +4143,8 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
             else if (h > 0.02) band(h);
         } else {
             const rim = deck ? DECK_RIM : SLAB_EDGE, ry = surfY - rim.d * sy / 2;
-            for (const s of segs) {
+            if (deck) rims.push({ path: rimPath(reach - rim.w / 2), y: ry, w: rim.w, d: rim.d });
+            else for (const s of segs) {
                 under.push({ a: new THREE.Vector3(s.a.x, ry, s.a.z), b: new THREE.Vector3(s.b.x, ry, s.b.z), n: up, size: { w: rim.w, d: rim.d } });
             }
             if (deck) {
@@ -4104,7 +4154,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 const ll = Math.hypot(lb.x - la.x, lb.z - la.z);
                 if (ll > 1e-6) {
                     const L = { x: (lb.x - la.x) / ll, z: (lb.z - la.z) / ll }, N = { x: -L.z, z: L.x };
-                    const fp = x.footprint.map((q) => toScene(q, scale));
+                    const fp = _growFootprint(x.footprint, pts.map((q) => ({ x: -q.x / scale, y: q.z / scale })), reach).map((q) => toScene(q, scale));
                     const along = fp.map((q) => (q.x - la.x) * L.x + (q.z - la.z) * L.z);
                     const jy = surfY - (DECK_BOARD_T_M + DECK_JOIST.d / 2) * sy;
                     for (let s = Math.min(...along) + DECK_JOIST.w * scale; s < Math.max(...along) - 0.02 * scale; s += DECK_JOIST_M * scale) {
@@ -4163,6 +4213,20 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
             parent.add(mesh);
             reg.solids.push(mesh);
         }
+        for (const r of rims) {
+            if (r.path.length < 2) continue;
+            const loop = x.shape === 'loop', path = (loop ? [...r.path, r.path[0]] : r.path).map((q) => new THREE.Vector3(q.x, r.y, q.z));
+            const d0 = new THREE.Vector3().subVectors(path[1], path[0]).normalize(), d1 = new THREE.Vector3().subVectors(path[path.length - 1], path[path.length - 2]).normalize();
+            const close = loop ? d0.clone().add(d1).normalize() : null;
+            const hw = r.w * scale / 2, hd = r.d * sy / 2;
+            const g = _sweep(path, [[-hd, -hw], [hd, -hw], [hd, hw], [-hd, hw]], { across: () => new THREE.Vector3(0, 1, 0), mitreA: close, mitreB: close, caps: true });
+            if (!g) continue;
+            const mesh = new THREE.Mesh(g, wood());
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            parent.add(mesh);
+            reg.solids.push(mesh);
+        }
         if (piers.length) {
             const mesh = _barsMesh(piers, new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0 }), scale);
             parent.add(mesh);
@@ -4171,7 +4235,8 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
 
         // The surface over the footprint: deck boards along the ledger (parallel to the building's wall); a ceiling
         // light only under a roof.
-        const closed = [...x.footprint, x.footprint[0]];
+        const surface = reach ? _growFootprint(x.footprint, pts.map((q) => ({ x: -q.x / scale, y: q.z / scale })), reach) : x.footprint;
+        const closed = [...surface, surface[0]];
         const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
         _buildFloorPlane({ walls: [{ points: closed }] }, scale, surfY, parent, deck ? 'deck' : 'concrete',
             deck ? Math.atan2(lb.z - la.z, lb.x - la.x) : 0, [], { light: x.roof === 'lean-to' });
