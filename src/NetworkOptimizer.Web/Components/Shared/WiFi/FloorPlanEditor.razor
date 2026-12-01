@@ -270,7 +270,8 @@
             }
         }
 
-        @if (!IsReadOnly && _selectedBuilding != null && _mode != "walls" && _mode != "aps" && _mode != "plan-aps")
+        @* Every draw mode shows its own hint below, so this one hides in all of them. *@
+        @if (!IsReadOnly && _selectedBuilding != null && _mode is not ("walls" or "stairs" or "cabinets" or "aps" or "plan-aps"))
         {
             <div class="fp-edit-hint fp-wall-hint"><!--!--><span>Click Draw Layout to draw walls, windows, doors, etc.</span></div>
         }
@@ -4199,7 +4200,7 @@
     /// </summary>
     private async Task ConfirmLeaveWhileDrawing(LocationChangingContext context)
     {
-        if (_mode != "walls" || !_mapInitialized) return;
+        if (_mode is not ("walls" or "stairs" or "cabinets") || !_mapInitialized) return;
         bool pending;
         try { pending = await JS.InvokeAsync<bool>("fpEditor.hasPendingWall"); }
         catch (JSException) { return; }

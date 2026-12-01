@@ -3188,7 +3188,8 @@ window.fpEditor = {
         // close buttons are href="#" links that cancel their own navigation, so a click stopped before
         // they see it opens the app root (the Dashboard).
         container.addEventListener('click', function (e) {
-            if (Date.now() >= self._swallowClickUntil) return;
+            // Never "Date.now() >= _swallowClickUntil": unset, that compares false and swallowed the first click.
+            if (!(Date.now() < self._swallowClickUntil)) return;
             if (e.target.closest && e.target.closest('.leaflet-control, .leaflet-popup')) return;
             self._swallowClickUntil = 0;
             e.stopPropagation();
@@ -5824,5 +5825,27 @@ window.fpEditor = {
         this._apMarkers = {};
         this._apPopupTarget = null;
         this._activeMoveHandlers = null;
+        // Every other layer, marker, or control is bound to the removed map too: drop them all, whatever their name,
+        // so the next visit makes its own. A layer kept here draws on the old map, off screen (the stairs and
+        // cabinets did, until a refresh).
+        for (var k in this) {
+            if (!Object.prototype.hasOwnProperty.call(this, k)) continue;
+            var v = this[k];
+            if (v && (v instanceof L.Layer || v instanceof L.Control)) this[k] = null;
+        }
+        // Drawing and selection state belong to the visit, and so does the walls' undo history.
+        this._isDrawing = false;
+        this._drawSelect = false;
+        this._drawKind = 'walls';
+        this._drawPan = false;
+        this._currentWall = null;
+        this._wallClickHandler = this._wallDblClickHandler = this._wallMoveHandler = null;
+        this._wallSelection = { wallIdx: null, segIdx: null };
+        this._wallHistory = [];
+        this._wallsSaved = null;
+        this._cabinets = [];
+        this._cabinetPopupAt = null;
+        this._swallowClickUntil = 0;
+        this._suppressClickUntil = 0;
     }
 };
