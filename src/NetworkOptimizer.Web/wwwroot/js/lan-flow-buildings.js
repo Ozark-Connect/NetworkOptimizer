@@ -2240,7 +2240,13 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             _orientedBox(geo, a, b, halfD + CAP_OVERHANG_M * scale, yTop, yTop + CAP_THICK_M * scale, 6);
             materials[6] = _trimMaterial();
         }
-        if (!geo.empty) add(new THREE.Mesh(geo.build(), materials));
+        if (!geo.empty) {
+            const mesh = new THREE.Mesh(geo.build(), materials);
+            // Over a door only the header is here, already at the crawl warp's height (_fullHeight): warped again it lifted
+            // off the door.
+            if (kind === 'door') mesh.userData.noWarp = true;
+            add(mesh);
+        }
 
         if (opening) _buildOpening(s, wall, scale, floorY, extSign, add);
         if (hostMat === 'exterior_shed') {
