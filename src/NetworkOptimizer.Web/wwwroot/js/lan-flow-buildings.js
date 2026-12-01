@@ -198,7 +198,8 @@ function _structural(building) {
 }
 
 // A crawl space: a floor below ground whose whole outline hangs from the ceiling (every outline segment a plain wall
-// whose band starts above the floor and reaches the ceiling). Its floor is the ground under the house, which those
+// whose band starts above the floor and reaches the ceiling; a door hanging with it, an access door, counts, and its
+// sill is ground too; a window says nothing). Its floor is the ground under the house, which those
 // walls' bottom edges trace at differing heights where the grade slopes: a plane fitted through them (least squares
 // over each segment's midpoint, weighted by length). Returns { y(x, z) in scene units, outline } or null. Every other
 // floor, a basement with full-height walls included, is null and builds as before.
@@ -217,8 +218,9 @@ function _crawlSpace(floor, scale, floorY, wallH) {
     for (let i = 0; i < pts.length - 1; i++) {
         const lenM = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
         if (lenM < 0.01) continue;
-        const mat = _segMat(outline, i), band = _segBand(outline, i, mat, lenM);
-        if (_kindOf(mat) !== 'wall' || !(band[0] > 0.02 && band[1] >= 0.98)) return null;
+        const mat = _segMat(outline, i), band = _segBand(outline, i, mat, lenM), kind = _kindOf(mat);
+        if (kind === 'window') continue;
+        if (kind === 'door' ? !(band[0] > 0.02) : kind !== 'wall' || !(band[0] > 0.02 && band[1] >= 0.98)) return null;
         const a = toScene(pts[i], scale), b = toScene(pts[i + 1], scale);
         s.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, y: floorY + band[0] * wallH, w: lenM });
     }
@@ -238,12 +240,14 @@ function _crawlSpace(floor, scale, floorY, wallH) {
     return { outline, y: (x, z) => Math.max(lo, Math.min(hi, my + c1 * (x - mx) + c2 * (z - mz))) };
 }
 
-// The crawl space's outline built floor to ceiling: _warpToCrawl brings its bottom down onto the crawl floor.
+// The crawl space's outline built floor to ceiling: _warpToCrawl brings its bottom down onto the crawl floor. A door
+// or window keeps its own band: its opening is drawn where it is, never stretched (its meshes are not warped).
 function _fullHeight(wall) {
     const n = (wall.points || []).length - 1, bands = [];
     for (let i = 0; i < n; i++) {
         const p = wall.points[i], q = wall.points[i + 1], mat = _segMat(wall, i);
-        bands.push([0, _segBand(wall, i, mat, Math.hypot(q.x - p.x, q.y - p.y))[1]]);
+        const band = _segBand(wall, i, mat, Math.hypot(q.x - p.x, q.y - p.y));
+        bands.push(_kindOf(mat) === 'wall' ? [0, band[1]] : band);
     }
     return { ...wall, bands };
 }
@@ -254,7 +258,7 @@ function _fullHeight(wall) {
 function _warpToCrawl(objects, crawl, floorY, ceilY) {
     const done = new Set(), eps = 1e-4;
     for (const o of objects) o.traverse((m) => {
-        if (!m.isMesh || m.isInstancedMesh || done.has(m.geometry)) return;
+        if (!m.isMesh || m.isInstancedMesh || m.userData.noWarp || done.has(m.geometry)) return;
         m.updateMatrix();
         if (!m.matrix.equals(new THREE.Matrix4())) return;
         const pos = m.geometry.attributes.position;
@@ -2406,12 +2410,16 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
     if (!geo.empty) {
         const g = geo.build();
         g.applyMatrix4(M);
-        add(new THREE.Mesh(g, PART_SLOTS.map(matFor)));
+        const mesh = new THREE.Mesh(g, PART_SLOTS.map(matFor));
+        mesh.userData.noWarp = true;   // a crawl space's warp would squash it (_warpToCrawl)
+        add(mesh);
     }
     if (!glassGeo.empty) {
         const g = glassGeo.build();
         g.applyMatrix4(M);
-        add(new THREE.Mesh(g, [_partMaterial('glass')]), false);
+        const mesh = new THREE.Mesh(g, [_partMaterial('glass')]);
+        mesh.userData.noWarp = true;
+        add(mesh, false);
     }
 }
 
