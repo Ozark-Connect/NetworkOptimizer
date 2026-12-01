@@ -25,7 +25,9 @@ const ROOF_COLOR = 0x5a6577;
 const FLOOR_COLOR = 0x8a7a68;
 const ROOF_PITCH = 0.28;
 // Eave and rake overhangs in meters: a house's 18 in and 10 in, a shed's or a shop's 12 in and 6 in.
-const ROOF_OVERHANG = { residential: { eave: 0.45, rake: 0.25 }, other: { eave: 0.3, rake: 0.15 } };
+// A small shed (shed siding, under SMALL_SHED_M2) has a nominal 3 in and 2 in, with open eaves (no soffit).
+const ROOF_OVERHANG = { residential: { eave: 0.45, rake: 0.25 }, other: { eave: 0.3, rake: 0.15 }, shed: { eave: 0.08, rake: 0.05 } };
+const SMALL_SHED_M2 = 20;
 const LEAN_TO_PITCH = 0.18;             // a lean-to's shallower slope (about 2 in 12)
 const GLASS_ROOF_OPACITY = 0.22;
 /** Roof shapes a building can set. KEEP IN SYNC: RoofShapes (C#), FloorPlanEditor.razor Roof select. */
@@ -2781,7 +2783,8 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     const outlines = given ? null : _outlines(building.floors, scale);
     // Residential siding: a house's 18-inch eaves and 10-inch rakes; anything else a shed's 12 and 6 (ROOF_OVERHANG).
     const sidingLook = _roofGableLook(topFloor, scale).look;
-    const overhangs = ROOF_OVERHANG[sidingLook === 'exterior_residential' || sidingLook === 'exterior' ? 'residential' : 'other'];
+    const smallShed = sidingLook === 'exterior_shed' && !!outlines && Math.abs(_signedArea(outlines[0])) / (scale * scale) < SMALL_SHED_M2;
+    const overhangs = ROOF_OVERHANG[sidingLook === 'exterior_residential' || sidingLook === 'exterior' ? 'residential' : smallShed ? 'shed' : 'other'];
     let verts = given;
     if (verts) { /* given */ }
     else if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, eaveY, maxRidgeScene, scale);
@@ -2861,7 +2864,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         }
         ({ trim: trims, trusses } = _roofTrim(pos, roofIdx.length, scale, {
             trimColor: residential ? TRIM_COLOR : 0x5c626c, gutters: gutters && !given,
-            outline: topLoop, groundY: (ground ? ground.z : topFloor.z) * scale * 0.8, eaveY, overhangs,
+            outline: topLoop, soffits: !smallShed, groundY: (ground ? ground.z : topFloor.z) * scale * 0.8, eaveY, overhangs,
         }));
         underside = _roofUnderside(pos, uv, roofIdx.length, scale);
         // Under the trusses' bottom chords (_trusses hangs them below the roof plane, which meets the wall tops).
@@ -2957,7 +2960,7 @@ const GUTTER_HANGER_M = 0.6;
 
 // pos / roofTris: the roof's triangles (scene units), roof faces first. opts: { trimColor, gutters, outline (the top
 // floor's loop, which the eaves overhang), groundY }. Returns the meshes.
-function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY, eaveY, overhangs = ROOF_OVERHANG.residential }) {
+function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits = true, groundY, eaveY, overhangs = ROOF_OVERHANG.residential }) {
     const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
     const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
     const sy = scale * 0.8, up = new THREE.Vector3(0, 1, 0);
@@ -3021,7 +3024,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY,
         if (level && low) eaves.push({ a: e.a, b: e.b, f });
     }
 
-    const parts = { trim: [], cap: [], gutter: [], hanger: [], spout: [], strap: [], soffit: [], truss: [] };
+    const parts = { trim: [], cap: [], gutter: [], hanger: [], spout: [], strap: [], soffit: [], frieze: [], truss: [] };
 
     // Fascia: a board hanging under each open edge, its ends mitred where two edges meet (a gable's peak, an eave's
     // corner), so no board pokes through another.
@@ -3102,7 +3105,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY,
     }
     const gs = (p) => p.map(([w, h]) => [w * scale, (h - GUTTER_H) * sy]);   // (out, up) about the gutter's top back corner
     const clear = (DOWNSPOUT.d / 2 + 0.03) * scale;
-    if (outline) _soffits(parts.soffit, live, fascia, outline, scale, sy, fw, fd);
+    if (outline && soffits) _soffits(parts.soffit, live, fascia, outline, scale, sy, fw, fd, parts.frieze);
     if (outline && eaveY != null) _trusses(parts.truss, caps, outline, scale, sy, overhangs.eave, hidden);
     for (const r of gutters ? live : []) {
         const across = () => r.out, upAxis = up;
@@ -3180,6 +3183,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY,
     if (parts.strap.length) out.push(_barsMesh(parts.strap, mat(GUTTER_COLOR, aluminum), scale));
     const soffit = _soffitTexture();
     merge(parts.soffit, mat(0xf1f0ec, { roughness: 0.55, map: soffit.map, normalMap: soffit.normal, normalScale: new THREE.Vector2(0.9, 0.9) }));
+    merge(parts.frieze, mat(trimColor, { roughness: 0.6, side: THREE.DoubleSide }));
     for (const m of out) { m.castShadow = true; m.receiveShadow = true; }
     const trusses = [];
     if (parts.truss.length) {
@@ -3193,8 +3197,18 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, groundY,
 
 // Boxed soffits under the eaves: a level panel from the fascia's back face to the wall, its ends mitred where two eaves
 // meet round a corner; and under each rake overhang a strip following the roof's slope from the rake back to the gable
-// wall. Vented vinyl panels run from the fascia to the wall. Geometries go into out (UVs in 1.2 m tiles), facing down.
-function _soffits(out, runs, fascia, outline, scale, sy, fw, fd) {
+// wall's face. Vented vinyl panels run from the fascia to the wall. Geometries go into out (UVs in 1.2 m tiles), facing
+// down. A frieze board on the wall's face closes each box from the soffit up to the roof deck, so the siding stops at
+// the soffit; its quads go into frieze.
+function _soffits(out, runs, fascia, outline, scale, sy, fw, fd, frieze) {
+    const face = (WALL_THICKNESS_M / 2 + 0.005) * scale, deck = 0.02 * sy;
+    const band = (lo0, lo1, hi0, hi1) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute([lo0, lo1, hi1, lo0, hi1, hi0].flatMap((q) => [q.x, q.y, q.z]), 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(12).fill(0), 2));
+        g.computeVertexNormals();
+        frieze.push(g);
+    };
     const tile = 1.2 * scale;
     const quad = (pts, uOf, vOf) => {
         let P = [pts[0], pts[1], pts[2], pts[0], pts[2], pts[3]];
@@ -3216,7 +3230,8 @@ function _soffits(out, runs, fascia, outline, scale, sy, fw, fd) {
     const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.05 * scale;
     for (const r of runs) {
         const mid = new THREE.Vector3().addVectors(r.e0, r.e1).multiplyScalar(0.5);
-        const k0 = fw / 2, k1 = Math.min(1.2 * scale, _distToLoop({ x: mid.x, z: mid.z }, outline));
+        const wallK = _distToLoop({ x: mid.x, z: mid.z }, outline) - face;
+        const k0 = fw / 2, k1 = Math.min(1.2 * scale, wallK);
         if (k1 - k0 < 0.05 * scale) continue;
         // Level under the rafter tails, SOFFIT_LIP_M above the fascia's bottom edge.
         const ys = r.y - fd * r.ny + SOFFIT_LIP_M * scale;
@@ -3229,6 +3244,10 @@ function _soffits(out, runs, fascia, outline, scale, sy, fw, fd) {
         const pts = [ends[0][0], ends[1][0], ends[1][1], ends[0][1]];
         for (const q of pts) q.y = ys;
         quad(pts, (q) => q.dot(r.dir), (q) => q.dot(r.out));
+        if (k1 === wallK) {
+            const roofY = r.y + k1 * Math.sqrt(Math.max(0, 1 - r.ny * r.ny)) / r.ny - deck;
+            band(pts[3], pts[2], pts[3].clone().setY(roofY), pts[2].clone().setY(roofY));
+        }
     }
     // Rake soffits: under each sloped open edge, back to the gable wall, just under the deck.
     for (const b of fascia) {
@@ -3238,14 +3257,15 @@ function _soffits(out, runs, fascia, outline, scale, sy, fw, fd) {
         h.normalize();
         const mid = new THREE.Vector3().addVectors(b.a, b.b).multiplyScalar(0.5);
         const d = _distToLoop({ x: mid.x, z: mid.z }, outline);
-        if (d < 0.05 * scale || d > 1.2 * scale) continue;
+        if (d - face < 0.05 * scale || d > 1.2 * scale) continue;
         const p = new THREE.Vector3(-h.z, 0, h.x);
         if (_distToLoop({ x: mid.x + p.x * d * 0.5, z: mid.z + p.z * d * 0.5 }, outline) > d) p.negate();
         // Parallel to the roof, SOFFIT_LIP_M above the rake board's bottom edge.
         const n = b.n, drop = (fd - SOFFIT_LIP_M * scale) / n.y;
         const onPlane = (q) => new THREE.Vector3(q.x, b.a.y - (n.x * (q.x - b.a.x) + n.z * (q.z - b.a.z)) / n.y - drop, q.z);
-        quad([onPlane(b.a.clone().addScaledVector(p, fw / 2)), onPlane(b.b.clone().addScaledVector(p, fw / 2)),
-            onPlane(b.b.clone().addScaledVector(p, d)), onPlane(b.a.clone().addScaledVector(p, d))], (q) => q.dot(h), (q) => q.dot(p));
+        const ia = onPlane(b.a.clone().addScaledVector(p, d - face)), ib = onPlane(b.b.clone().addScaledVector(p, d - face));
+        quad([onPlane(b.a.clone().addScaledVector(p, fw / 2)), onPlane(b.b.clone().addScaledVector(p, fw / 2)), ib, ia], (q) => q.dot(h), (q) => q.dot(p));
+        band(ia, ib, ia.clone().setY(ia.y + drop - deck), ib.clone().setY(ib.y + drop - deck));
     }
 }
 
