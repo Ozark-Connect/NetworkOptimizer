@@ -205,7 +205,9 @@ function _annexWalls(walls) {
         let open = true;
         for (let i = 0; i < p.length - 1; i++) if (_kindOf(_segMat(w, i)) !== 'open') { open = false; break; }
         const ends = [p[0], p[p.length - 1]].map((q) => ({ x: q.x, z: q.y }));
-        if (open && ends.every((e) => _distToLoop(e, loop) <= ANNEX_END_TOL_M)) out.add(w);
+        // An open run only: a closed loop that starts on the wall (a porch drawn as its own shape) stays a shape.
+        const runOpen = Math.hypot(ends[0].x - ends[1].x, ends[0].z - ends[1].z) > ANNEX_END_TOL_M;
+        if (open && runOpen && ends.every((e) => _distToLoop(e, loop) <= ANNEX_END_TOL_M)) out.add(w);
     }
     return out;
 }
@@ -272,7 +274,9 @@ export function buildBuildings(snap, opts = {}) {
             // A door or window drawn over a wall is built as an opening in it.
             // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
             const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
-            const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w)) };
+            // An attached lean-to is built on its own (_buildAnnexes): never part of the outline the walls and posts read.
+            const annexes = _annexWalls(built.walls);
+            const builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w) && !annexes.has(w)) };
             _buildWalls(built, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg);
             _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
             _buildAnnexes(floor, scale, floorY, wallHScene, building, bGroup, reg);
@@ -2713,6 +2717,8 @@ function _barsMesh(bars, mat, scale) {
 // following the roof's slope, a lean-to roof falling from the building's eave at the outline to the posts (the
 // building's covering), and a concrete slab. The roof is in the cutaway like the main roof.
 function _buildAnnexes(floor, scale, floorY, wallH, building, parent, reg) {
+    // On the ground floor only: a run off an upper floor or a basement has no ground for a slab and posts.
+    if (floor.floorNumber !== 1) return;
     const annexes = _annexWalls(floor.walls || []);
     if (!annexes.size) return;
     const highY = floorY + wallH, maxRise = 1.2 * scale * 0.8;
