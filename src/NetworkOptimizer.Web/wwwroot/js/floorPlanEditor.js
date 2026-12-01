@@ -5124,14 +5124,14 @@ window.fpEditor = {
                 var sLen = Math.abs(projRef);
                 var sDir = projRef >= 0 ? 1 : -1;
                 var alLen = self._snapToOutlineLine(prev, sDir * ca, sDir * sa, sLen);
-                var snLen = alLen !== null ? alLen : self._snapAlignEnd(prev, sDir * ca, sDir * sa, sLen);
+                var snLen = alLen !== null ? alLen : self._drawingOpening() ? self._snapDoorWidth(sLen) : self._snapAlignEnd(prev, sDir * ca, sDir * sa, sLen);
                 if (snLen !== null) sLen = snLen;
                 return { lat: prev.lat + sDir * sLen * sa, lng: prev.lng + sDir * sLen * ca / cosLat };
             } else {
                 var sLen2 = Math.abs(projPerp);
                 var sDir2 = projPerp >= 0 ? 1 : -1;
                 var alLen2 = self._snapToOutlineLine(prev, sDir2 * cp, sDir2 * sp, sLen2);
-                var snLen2 = alLen2 !== null ? alLen2 : self._snapAlignEnd(prev, sDir2 * cp, sDir2 * sp, sLen2);
+                var snLen2 = alLen2 !== null ? alLen2 : self._drawingOpening() ? self._snapDoorWidth(sLen2) : self._snapAlignEnd(prev, sDir2 * cp, sDir2 * sp, sLen2);
                 if (snLen2 !== null) sLen2 = snLen2;
                 return { lat: prev.lat + sDir2 * sLen2 * sp, lng: prev.lng + sDir2 * sLen2 * cp / cosLat };
             }
@@ -5164,6 +5164,20 @@ window.fpEditor = {
         this._drawingOpening = function () {
             var k = self._wallKind(self._currentWall && self._currentWall.material);
             return k === 'door' || k === 'window';
+        };
+
+        // A door's width catches on a standard size within 3 cm: 24, 28, 30, 32, and 36 in single doors, 48, 60, and 72 in
+        // pairs and sliders, 8, 9, and 16 ft garage doors. A window draws free. curLen in the snap's units; the snapped
+        // length, or null.
+        var DOOR_WIDTHS_IN = [24, 28, 30, 32, 36, 48, 60, 72, 96, 108, 192];
+        this._snapDoorWidth = function (curLen) {
+            if (self._wallKind(self._currentWall && self._currentWall.material) !== 'door') return null;
+            var k = 111320, cur = curLen * k, best = null, bestD = 0.03;
+            DOOR_WIDTHS_IN.forEach(function (w) {
+                var d = Math.abs(w * 0.0254 - cur);
+                if (d < bestD) { bestD = d; best = w * 0.0254 / k; }
+            });
+            return best;
         };
 
         // End alignment: the line ends square across from a nearby wall's corner (within 6 m to the side), so it lines
