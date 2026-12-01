@@ -317,7 +317,17 @@ export function buildBuildings(snap, opts = {}) {
         });
         return { loop: mains[bi], y: gf.z * scale, at };
     }).filter(Boolean);
-    const groundAtXZ = _terrain(grades, scale);
+    // A deck caps the ground under and round it (deckCeilings, filled as decks are built): never above
+    // DECK_CLEAR_M under its rim, rising DECK_CEILING_RISE away from its edge. The ground is the lower of the two.
+    const baseTerrain = _terrain(grades, scale), deckCeilings = [];
+    const groundAtXZ = baseTerrain && ((x, z) => {
+        let y = baseTerrain(x, z);
+        for (const c of deckCeilings) {
+            const d = _insidePoly(c.loop, x, z) ? 0 : _distToLoop({ x, z }, c.loop);
+            y = Math.min(y, c.y + d * DECK_CEILING_RISE);
+        }
+        return y;
+    });
     group.userData.groundAt = groundAtXZ;
 
     buildings.forEach((building, bi) => {
@@ -393,7 +403,7 @@ export function buildBuildings(snap, opts = {}) {
                 _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
                 _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
             }
-            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, groundAtXZ);
+            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, groundAtXZ, deckCeilings);
             _buildCabinets(built, scale, floorY, bGroup, reg);
             // Under a floor above: a drywall ceiling in a finished room, the floor's OSB subfloor over bare walls.
             if (building.floors.some((f) => f.floorNumber > floor.floorNumber)) {
@@ -4057,7 +4067,8 @@ function _offsetRun(run, fpScene, d, loop) {
 
 // slopeAt(x, z): the terrain's height at a point (_terrain), so each post's footing stands on the ground at its own spot;
 // without it every post stands on the extension's ground.
-function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null) {
+// ceilings: the decks' caps on the ground (see buildBuildings); each deck adds its own before standing its posts.
+function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null, ceilings = null) {
     if (!ext.size) return;
     const sy = scale, highY = floorY + wallH, maxRise = 1.2 * sy;
     const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
@@ -4136,6 +4147,10 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         // line, and the rim is one board round the run, mitred at every corner.
         const fpScene = x.footprint.map((q) => toScene(q, scale));
         const reach = deck ? DECK_POST_W_M / 2 : 0;
+        if (deck && ceilings) ceilings.push({
+            loop: _growFootprint(x.footprint, pts.map((q) => ({ x: -q.x / scale, y: q.z / scale })), reach).map((q) => toScene(q, scale)),
+            y: surfY - (DECK_RIM.d + DECK_CLEAR_M) * sy,
+        });
         const rimPath = (outM) => _offsetRun(pts.filter((q, i) => i === 0 || Math.hypot(q.x - pts[i - 1].x, q.z - pts[i - 1].z) > 0.01 * scale),
             fpScene, outM * scale, x.shape === 'loop');
         const band = (depthM) => {
@@ -4560,6 +4575,7 @@ const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
 const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 0.235 }, SLAB_EDGE = { w: 0.04, d: 0.2 };
 const DECK_RAISED_M = 0.5;   // higher above the ground than this, a slab shows its edge rather than a skirt
 const DECK_JOIST = { w: 0.038, d: 0.184 }, DECK_JOIST_M = 0.41, DECK_BOARD_T_M = 0.025;   // 2x8 joists at 16 in, 1 in boards
+const DECK_CLEAR_M = 0.1, DECK_CEILING_RISE = 0.5;   // the ground at least 10 cm under a deck's rim, rising 1 in 2 from its edge
 const DECK_FOOTING = { w: 0.3, h: 0.05, depth: 0.15 };   // a 12 in concrete footing, 6 in tall, 2 in out of the ground
 const DECK_GRADE_M = 0.2;    // a deck at grade stands on its joists: its boards at least this far above the ground
 
