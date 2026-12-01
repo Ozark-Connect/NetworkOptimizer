@@ -2616,7 +2616,10 @@ window.fpEditor = {
         var self = this, touched = [], value = hex ? String(hex).toLowerCase() : null;
         segs.forEach(function (s) {
             var wall = self._allWalls[s.wi];
-            if (!wall || !self._isPaintable(self._segMaterial(wall, s.si))) return;
+            var mat = wall && self._segMaterial(wall, s.si);
+            // A wall color paints walls only: a door or guardrail in the shape or selection keeps its own color
+            // (set from its own popup).
+            if (!wall || !self._isPaintable(mat) || self._wallKind(mat) !== 'wall' || String(mat).indexOf('guardrail_') === 0) return;
             var ext = self._segExtSide(wall, s.si);
             if (ext === 0) {
                 if (role !== 'int') return;
