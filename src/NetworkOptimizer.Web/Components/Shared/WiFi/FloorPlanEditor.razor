@@ -279,7 +279,7 @@
         @if (_mode is "walls" or "stairs" or "cabinets")
         {
             <div class="fp-edit-hint fp-wall-hint">
-                <span>Click to place points · Shift = free-form</span>
+                <span>Click to place points · Shift = free-form@(_isDrawingShape ? "" : " · Esc or Done Drawing to finish")</span>
                 @if (_isDrawingShape)
                 {
                     <br/>
