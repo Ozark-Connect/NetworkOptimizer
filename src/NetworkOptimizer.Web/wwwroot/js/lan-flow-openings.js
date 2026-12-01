@@ -1244,6 +1244,7 @@ function _runFootprint(wallPts, loop) {
  */
 export function splitMixedRails(walls, kindOf) {
     const out = [];
+    const main = floorMainLoop(walls || [], kindOf);
     const KEYS = ['materials', 'bands', 'spans', 'colors', 'styles'];
     const seg = (w, key, i) => key === 'materials' ? ((w.materials && w.materials[i]) || w.material) : (w[key] ? w[key][i] ?? null : null);
     for (const w of walls || []) {
@@ -1253,6 +1254,14 @@ export function splitMixedRails(walls, kindOf) {
         const closed = _closed(p);
         const at = (i) => kinds[closed ? (i + n) % n : i];
         const light = kinds.map((k, i) => k === 'guardrail' || k === 'open' || (k === 'door' && (at(i - 1) === 'guardrail' || at(i + 1) === 'guardrail')));
+        // Open (Posts) at a line's end is the railing's opening only where it reaches the building; out in the open it is
+        // a line of posts (a porch roof's front) and part of the building.
+        if (!closed && main) {
+            for (const [ends, pt] of [[[...kinds.keys()], p[0]], [[...kinds.keys()].reverse(), p[n]]]) {
+                if (_loopDistXY(pt, main) <= EXT_END_TOL_M) continue;
+                for (const i of ends) { if (kinds[i] !== 'open') break; light[i] = false; }
+            }
+        }
         if (light.every(Boolean) || !light.some(Boolean)) { out.push(w); continue; }
         // A closed wall starts at a boundary, so no piece wraps round its first point.
         let start = 0;
