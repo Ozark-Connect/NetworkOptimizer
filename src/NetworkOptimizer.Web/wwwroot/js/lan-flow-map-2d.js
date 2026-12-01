@@ -562,7 +562,7 @@ class LanFlowMap2D {
         filter.appendChild(filterTitle);
         const filterBody=document.createElement('div');
         filterBody.className='lan-flow-map-panel-body';
-        filterBody.innerHTML=`<input class="lan-flow-map-search" type="search" placeholder="Search by name or MAC" />
+        filterBody.innerHTML=`<div class="lan-flow-map-search-wrap"><input class="lan-flow-map-search" type="search" placeholder="Search by name or MAC" /><button type="button" class="lan-flow-map-search-clear" aria-label="Clear filter" hidden>${window.MapAddressSearch?.clearIconSvg()??'&times;'}</button></div>
                 <div class="lan-flow-map-chips" data-chip-group="band">
                     <span class="lan-flow-map-chip is-on" data-band="2.4">2.4 GHz</span>
                     <span class="lan-flow-map-chip is-on" data-band="5">5 GHz</span>
@@ -571,10 +571,14 @@ class LanFlowMap2D {
         if(isMobile)filterBody.classList.add('is-collapsed');
         filter.appendChild(filterBody);
         if(isMobile)filterTitle.addEventListener('click',()=>togglePanelBody(filter,filterBody));
+        const clearBtn=filterBody.querySelector('.lan-flow-map-search-clear');
         filterBody.querySelector('.lan-flow-map-search').addEventListener('input',(e)=>{
             this._filter.text=(e.target.value||'').toLowerCase().trim();
+            clearBtn.hidden=!e.target.value;
             this._relayout();
         });
+        // The X clears the filter. No refocus: on a phone that would bring the keyboard back up.
+        clearBtn.addEventListener('click',()=>{const s=filterBody.querySelector('.lan-flow-map-search');s.value='';s.dispatchEvent(new Event('input'));});
         // Esc in the box clears the filter (an empty box lets go of focus), never reaching the map's Esc,
         // which would leave fullscreen.
         const search=filterBody.querySelector('.lan-flow-map-search');

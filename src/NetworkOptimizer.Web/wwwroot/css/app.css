@@ -19907,6 +19907,39 @@ tr.stats-row-filtered {
 .lan-flow-map-search::placeholder {
     color: var(--text-muted);
 }
+/* The filter box's own clear button (mobile browsers draw no native one); the native one is hidden so desktop shows one X. */
+.lan-flow-map-search-wrap {
+    position: relative;
+}
+.lan-flow-map-search-wrap .lan-flow-map-search {
+    padding-right: 1.9rem;
+}
+.lan-flow-map-search::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    display: none;
+}
+.lan-flow-map-search-clear {
+    position: absolute;
+    top: 50%;
+    right: 0.25rem;
+    transform: translateY(-50%);
+    width: 1.6rem;
+    height: 1.6rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.lan-flow-map-search-clear:hover {
+    color: var(--text-primary);
+}
+.lan-flow-map-search-clear[hidden] {
+    display: none;
+}
 .lan-flow-map-search:focus {
     outline: none;
     border-color: var(--primary-color);
