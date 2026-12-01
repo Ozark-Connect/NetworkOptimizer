@@ -2182,7 +2182,8 @@
             if (BuildingHasWalls())
             {
                 var (swLat, swLng, neLat, neLng) = ComputeBuildingBounds();
-                await JS.InvokeVoidAsync("fpEditor.fitBounds", swLat, swLng, neLat, neLng);
+                // Zoom in to fit, never out: zoomed in on part of the building, the view stays.
+                await JS.InvokeVoidAsync("fpEditor.fitBounds", swLat, swLng, neLat, neLng, true);
             }
             // No walls yet - stay at current view
         }

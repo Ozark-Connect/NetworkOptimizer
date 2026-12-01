@@ -615,11 +615,17 @@ window.fpEditor = {
 
     // ── View ─────────────────────────────────────────────────────────
 
-    fitBounds: function (swLat, swLng, neLat, neLng) {
-        if (this._map) {
-            var bounds = L.latLngBounds([[swLat, swLng], [neLat, neLng]]);
-            this._map.fitBounds(bounds, { padding: [40, 40], animate: false, maxZoom: 24 });
+    // zoomInOnly: a fit that would zoom out keeps the zoom instead (selecting a building while zoomed in on part of
+    // it), and pans only when the building is out of view.
+    fitBounds: function (swLat, swLng, neLat, neLng, zoomInOnly) {
+        var m = this._map;
+        if (!m) return;
+        var bounds = L.latLngBounds([[swLat, swLng], [neLat, neLng]]);
+        if (zoomInOnly && Math.min(24, m.getBoundsZoom(bounds, false, L.point(80, 80))) <= m.getZoom()) {
+            if (!m.getBounds().intersects(bounds)) m.setView(bounds.getCenter(), m.getZoom(), { animate: false });
+            return;
         }
+        m.fitBounds(bounds, { padding: [40, 40], animate: false, maxZoom: 24 });
     },
 
     setView: function (lat, lng, zoom) {
