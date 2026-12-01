@@ -13,7 +13,7 @@ public class PropagationService
     private readonly AntennaPatternLoader _antennaLoader;
     private readonly ILogger<PropagationService> _logger;
 
-    private const double DefaultFloorHeightMeters = 3.0;
+    private const double DefaultFloorHeightMeters = WallHeights.StandardStoreyHeightM;
 
     /// <summary>A client's height above its floor: the ray ends here unless the caller says otherwise.</summary>
     internal const double ReceiverHeightMeters = 1.0;
@@ -29,7 +29,7 @@ public class PropagationService
         {
             "wall" => 2.1,
             "desktop" => 0.8,
-            _ => DefaultFloorHeightMeters - 0.1,
+            _ => WallHeights.StandardWallHeightM - 0.1,
         };
     }
 
@@ -660,8 +660,8 @@ public class PropagationService
                 var kind = WallHeights.KindOf(material);
                 // Only walls and guardrails go by their band; doors and windows keep their full loss.
                 var banded = kind is WallKind.Wall or WallKind.Guardrail && (bottom > 0 || top < 1);
-                // In meters on the floor's own height, as AP and receiver heights are: never the 3 m slab spacing.
-                var floorH = wall.FloorHeightM is > 0.5 ? wall.FloorHeightM.Value : WallHeights.StandardWallHeightM;
+                // In meters on the floor's own wall height, as AP and receiver heights are.
+                var floorH = WallHeights.WallHeightM(wall.FloorHeightM);
 
                 segments.Add(new WallSegment
                 {

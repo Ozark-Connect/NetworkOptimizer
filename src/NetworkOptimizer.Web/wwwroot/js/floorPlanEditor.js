@@ -2968,7 +2968,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=17');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=18');
         return this._openingsMod;
     },
 
@@ -3010,7 +3010,7 @@ window.fpEditor = {
         var pts = s.points.slice();
         if (s.floorEnd === 1) pts.reverse();
         var fr = this._stairFrame(pts[0]);
-        var lay = mod.layoutStairs(pts.map(fr.to), s.widthM || 0.91, s.to === 'down' ? -2.9 : 2.9, s.shape || 'straight', s.turn || 'right');
+        var lay = mod.layoutStairs(pts.map(fr.to), s.widthM || 0.91, s.to === 'down' ? -2.74 : 2.74, s.shape || 'straight', s.turn || 'right');
         var w = lay.widthM;
         var style = { color: '#a0a0a8', weight: 2, opacity: op, fillColor: '#a0a0a8', fillOpacity: 0.12 * op, interactive: !ghost && this._stairsEditable };
         var shapes = [];
@@ -4171,7 +4171,7 @@ window.fpEditor = {
     // A color entry seen from the other direction: side a (left of travel) becomes side b.
     _swapColor: function (c) { return c ? { a: c.b || null, b: c.a || null } : null; },
 
-    _floorH: function () { var c = this._heightCfg; return (c && c.floorHeightM > 0.5) ? c.floorHeightM : 2.9; },
+    _floorH: function () { var c = this._heightCfg; return (c && c.floorHeightM > 0.5) ? c.floorHeightM : 2.44; },
     _guardrailH: function () { var c = this._heightCfg; return (c && c.guardrailHeightM) || 0.91; },
     _isGuardrail: function (mat) { return typeof mat === 'string' && mat.indexOf('guardrail_') === 0; },
 

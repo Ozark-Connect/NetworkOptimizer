@@ -649,6 +649,10 @@ public class LanBuildingFloor
     public double NeX { get; set; }
     public double NeY { get; set; }
     public double Z { get; set; }
+    /// <summary>Floor to ceiling in meters: the stored height, else the standard (WallHeights.CeilingM).</summary>
+    public double CeilingM { get; set; } = NetworkOptimizer.WiFi.Data.WallHeights.StandardWallHeightM;
+    /// <summary>How tall the floor's walls stand in meters; wall bands are fractions of it (WallHeights.Resolve).</summary>
+    public double WallHeightM { get; set; } = NetworkOptimizer.WiFi.Data.WallHeights.StandardStoreyHeightM;
     public List<LanWall> Walls { get; set; } = new();
     public List<LanStair> Stairs { get; set; } = new();
     public List<LanCabinet> Cabinets { get; set; } = new();

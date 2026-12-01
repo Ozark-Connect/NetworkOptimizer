@@ -4,9 +4,10 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS } from './lan-flow-openings.js?v=17';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS } from './lan-flow-openings.js?v=18';
 
-const WALL_HEIGHT_M = 2.9;
+// Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
+const STOREY_M = 2.74;
 const WALL_THICKNESS_M = 0.15;
 const FLOOR_OPACITY = 0.55;
 const GROUND_OPACITY = 0.35;
@@ -82,7 +83,8 @@ const INTERIOR_LOOK = {
 };
 
 // Default heights in meters. KEEP IN SYNC: WallHeights.cs (C#).
-const STANDARD_WALL_HEIGHT_M = 2.9;
+const STANDARD_WALL_HEIGHT_M = 2.44;     // the standard ceiling (floor to ceiling), 8 ft
+const FLOOR_FRAMING_M = 0.30;            // between a ceiling and the floor above, or the plate under a roof
 const GUARDRAIL_HEIGHT_M = 0.91;
 const DOOR_HEAD_M = 2.03;
 const GARAGE_DOOR_HEAD_M = 2.13;
@@ -101,6 +103,8 @@ const METAL_FINISH = { roughness: 0.5, metalness: 0.8, envMapIntensity: 0.6 };
 
 // The detail tier this build is for (lan-flow-map.js picks it): 'high' or 'low'. Set by buildBuildings.
 let _tier = 'high';
+// The floor being built's wall height in meters (its wallHeightM): wall bands are fractions of it. Set per floor.
+let _wallH = STOREY_M;
 let _maxAniso = 1;
 
 // Seeded randomness for the canvas painters, so a texture is the same on every load (and in every render).
@@ -144,7 +148,7 @@ function _segStyle(wall, i) {
 function _segBand(wall, i, mat, segLenM) {
     const b = wall.bands && wall.bands[i];
     if (Array.isArray(b) && b.length === 2 && b[1] > b[0]) return [Math.max(0, b[0]), Math.min(1, b[1])];
-    const H = STANDARD_WALL_HEIGHT_M;
+    const H = _wallH;
     switch (_kindOf(mat)) {
         case 'guardrail': return [0, GUARDRAIL_HEIGHT_M / H];
         case 'window': return [WINDOW_SILL_M / H, WINDOW_HEAD_M / H];
@@ -295,7 +299,6 @@ export function buildBuildings(snap, opts = {}) {
     group.userData.wallStates = [];
     group.userData.solids = [];
     const reg = { walls: group.userData.walls, wallStates: group.userData.wallStates, solids: group.userData.solids };
-    const wallHScene = WALL_HEIGHT_M * scale * 0.8;
     const wallDScene = WALL_THICKNESS_M * scale;
     const structurals = buildings.map(_structural);
     // Each building's main outline in the scene, for Auto roofs: a lean-to against the building it runs along.
@@ -322,7 +325,9 @@ export function buildBuildings(snap, opts = {}) {
         building.floors.forEach((floor, fi) => {
             // The roof sits on the top floor with walls: a floor holding only stairs or cabinets never lifts it.
             if (floor.floorNumber > maxFloorNum && (structural.floors[fi]?.walls || []).length) maxFloorNum = floor.floorNumber;
-            const floorY = floor.z * scale * 0.8;
+            _wallH = floor.wallHeightM > 0.5 ? floor.wallHeightM : STOREY_M;
+            const wallHScene = _wallH * scale;
+            const floorY = floor.z * scale;
             const sFloor = structural.floors[fi];
 
             // An unfinished building's floor set to Concrete Slab shows the slab, not OSB; a finished one keeps its finished
@@ -350,7 +355,7 @@ export function buildBuildings(snap, opts = {}) {
                 builtStructural = { ...builtStructural, walls: builtStructural.walls.map(swap) };
                 wallFloor = { ...wallFloor, walls: wallFloor.walls.map(swap) };
             }
-            const groundY = (groundFloor ? groundFloor.z : floor.z) * scale * 0.8;
+            const groundY = (groundFloor ? groundFloor.z : floor.z) * scale;
             // Each extension's surface height (scene): its floor's level, on a crawl space the crawl floor under its
             // footprint, plus its offset or the lift to grade. On a crawl space the grade is that crawl floor (where
             // the foundation walls' bottoms meet the ground), so a deck there rises from it, never from floor 1.
@@ -387,7 +392,8 @@ export function buildBuildings(snap, opts = {}) {
             const shape = ROOF_SHAPES.includes(building.roofShape) ? building.roofShape : shared ? 'lean-to' : 'gable';
             const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering
                 : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
-            _buildRoof(structural.floors[topIdx], structural, scale, wallHScene, bGroup, reg,
+            const topH = building.floors[topIdx].wallHeightM > 0.5 ? building.floors[topIdx].wallHeightM : STOREY_M;
+            _buildRoof(structural.floors[topIdx], structural, scale, topH * scale, bGroup, reg,
                 { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])), groundAt: crawlGround });
         }
 
@@ -1608,7 +1614,7 @@ function _buildGroundShadow(buildings, scale, group) {
     const groundFloors = [];
     for (const b of buildings) {
         for (const f of b.floors || []) {
-            if (f.floorNumber === 1) { ground = Math.min(ground, f.z * scale * 0.8); groundFloors.push(f); }
+            if (f.floorNumber === 1) { ground = Math.min(ground, f.z * scale); groundFloors.push(f); }
             for (const w of f.walls || []) for (const pt of w.points || []) {
                 const p = toScene(pt, scale);
                 x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z);
@@ -1616,7 +1622,7 @@ function _buildGroundShadow(buildings, scale, group) {
         }
     }
     if (!Number.isFinite(x0)) return;
-    if (!Number.isFinite(ground)) ground = Math.min(...buildings.flatMap((b) => (b.floors || []).map((f) => f.z * scale * 0.8)));
+    if (!Number.isFinite(ground)) ground = Math.min(...buildings.flatMap((b) => (b.floors || []).map((f) => f.z * scale)));
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, half = Math.max(x1 - x0, z1 - z0) * 1.5;
     // Shape in (x, -z): rotated flat, it lands on (x, z).
     const shape = new THREE.Shape([
@@ -2076,7 +2082,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         const geo = new Geo();
         // The prism's pieces: the whole band for a wall; for an opening, the host wall below and above it.
         // 2 mm clear of the opening's frame: coplanar faces there shimmered with shadow acne.
-        const gap = 0.002 / STANDARD_WALL_HEIGHT_M;
+        const gap = 0.002 / _wallH;
         const pieces = opening ? [[0, s.band[0] - gap], [s.band[1] + gap, 1]].filter(([lo, hi]) => hi - lo > 0.002) : [band];
         for (const [lo, hi] of pieces) {
             const clip = (parts) => parts.map(([pl, ph]) => [Math.max(pl, lo), Math.min(ph, hi)]).filter(([pl, ph]) => ph - pl > 1e-4).map(toY);
@@ -2086,7 +2092,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         // A low wall's top board, in trim, overhanging both faces.
         if (kind === 'wall' && band[0] <= 0.001 && band[1] < 0.95 && LOW_WALL_CAP.has(mat)) {
             const yTop = toY(band)[1];
-            _orientedBox(geo, a, b, halfD + CAP_OVERHANG_M * scale, yTop, yTop + CAP_THICK_M * scale * 0.8, 6);
+            _orientedBox(geo, a, b, halfD + CAP_OVERHANG_M * scale, yTop, yTop + CAP_THICK_M * scale, 6);
             materials[6] = _trimMaterial();
         }
         if (!geo.empty) add(new THREE.Mesh(geo.build(), materials));
@@ -2126,11 +2132,11 @@ function _addWallMesh(mesh, state, parent, reg, cast = true) {
 }
 
 // The segment's local frame (plan.md 7.1): origin at a on the floor, +x toward b, +y up, +z the left normal (the
-// +normal side, slot 4), in meters. The scene squashes height by 0.8, so a sphere comes out 20% flat, like the rest.
+// +normal side, slot 4), in meters, at the scene's scale.
 function _segmentFrame(a, b, floorY, scale) {
     const ang = Math.atan2(b.z - a.z, b.x - a.x);
     return new THREE.Matrix4().compose(new THREE.Vector3(a.x, floorY, a.z),
-        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -ang), new THREE.Vector3(scale, scale * 0.8, scale));
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -ang), new THREE.Vector3(scale, scale, scale));
 }
 
 // Material slots of an assembly mesh, in draw order. Slot 0 is never glass (MapAOPass judges a mesh by material[0]),
@@ -2192,23 +2198,20 @@ function _knobGeometries() {
 function _appendKnob(geo, k, slot) {
     const p = _knobGeometries();
     const at = (z) => new THREE.Matrix4().makeTranslation(k.x, k.y, k.z).multiply(k.dir < 0 ? new THREE.Matrix4().makeRotationY(Math.PI) : new THREE.Matrix4()).multiply(new THREE.Matrix4().makeTranslation(0, 0, z));
-    // The opening's frame squashes heights by 0.8 (_segmentFrame): a knob, rosette, or lever stretched back about its
-    // own center stays round. A pull spans the door, so it keeps the door's proportions.
-    const round = new THREE.Matrix4().makeScale(1, 1 / 0.8, 1);
-    if (k.kind === 'deadbolt') { geo.append(p.bolt, at(0).multiply(round), slot); return; }
+    if (k.kind === 'deadbolt') { geo.append(p.bolt, at(0), slot); return; }
     if (k.kind === 'pull') {
         geo.append(p.stand, at(0).multiply(new THREE.Matrix4().makeTranslation(0, 0.08, 0)), slot);
         geo.append(p.stand, at(0).multiply(new THREE.Matrix4().makeTranslation(0, -0.08, 0)), slot);
         geo.append(p.pullBar, at(0.04), slot);
         return;
     }
-    geo.append(p.rosette, at(0).multiply(round), slot);
-    geo.append(p.neck, at(0).multiply(round), slot);
+    geo.append(p.rosette, at(0), slot);
+    geo.append(p.neck, at(0), slot);
     if (k.kind === 'lever') {
         const toward = k.toward ?? 1;
-        geo.append(p.bar, new THREE.Matrix4().makeTranslation(k.x + toward * 0.055, k.y, k.z + k.dir * 0.05).multiply(round), slot);
+        geo.append(p.bar, new THREE.Matrix4().makeTranslation(k.x + toward * 0.055, k.y, k.z + k.dir * 0.05), slot);
     } else {
-        geo.append(p.ball, at(0).multiply(round), slot);
+        geo.append(p.ball, at(0), slot);
     }
 }
 
@@ -2216,7 +2219,7 @@ function _appendKnob(geo, k, slot) {
 // of the segment's wall (they fade with it).
 function _buildOpening(s, wall, scale, floorY, extSign, add) {
     const { a, b, segLenM, mat, band } = s;
-    const H = STANDARD_WALL_HEIGHT_M, y0M = band[0] * H, y1M = band[1] * H;
+    const H = _wallH, y0M = band[0] * H, y1M = band[1] * H;
     const spec = classifyOpening(mat, segLenM, y1M - y0M, { exterior: extSign !== 0, closet: !!s.closet, doorStyle: s.doorStyle });
     // The closet's face in the opening's frame: plan left of travel is side a, the -z face.
     if (s.closet) spec.closetZ = -s.closet;
@@ -2286,7 +2289,7 @@ const STUD = { w: 0.038, d: 0.089, every: 0.406 };
 // span: [from, to] in meters along the segment, the framed face's own trimmed run (corners and T's); default the whole
 // segment.
 function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn, add, span = null) {
-    const H = STANDARD_WALL_HEIGHT_M, T = WALL_THICKNESS_M;
+    const H = _wallH, T = WALL_THICKNESS_M;
     const [fx0, fx1] = span && span[1] - span[0] > 2 * STUD.w ? span : [0, s.segLenM], w = fx1 - fx0;
     const [b0, b1] = opening ? [0, 1] : s.band;
     const y0 = b0 * H, y1 = b1 * H;
@@ -2327,7 +2330,7 @@ function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn,
 // A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. Opaque (only the glass
 // infill is see-through), never part of the cutaway: it is low and never hides a room. It casts its own shadow.
 function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd }) {
-    const H = STANDARD_WALL_HEIGHT_M;
+    const H = _wallH;
     const lay = layoutGuardrail(s.mat, s.segLenM, s.band[1] * H, WALL_THICKNESS_M, { y0M: s.band[0] * H, skipStart, skipEnd });
     const [colorA, colorB] = _segColors(wall, s.i);
     const color = [colorA, colorB].find((c) => c && c !== UNFINISHED) || null;
@@ -2423,7 +2426,7 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
         let A = toScene(pa, scale), B = toScene(pb, scale);
         const C = toScene(fit.center, scale);
         if ((C.x - A.x) * -(B.z - A.z) + (C.z - A.z) * (B.x - A.x) > 0) [A, B] = [B, A];
-        const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, STANDARD_WALL_HEIGHT_M);
+        const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, floor.ceilingM > 0.5 ? floor.ceilingM : STANDARD_WALL_HEIGHT_M);
         const SLOT = { carcass: 0, front: 1, counter: 2, dark: 3, metal: 4 };
         const geo = new Geo(), glassGeo = new Geo();
         for (const bx of lay.boxes) {
@@ -2528,7 +2531,7 @@ function _buildStairs(building, scale, parent, reg) {
             if (!st.points || st.points.length < 2) continue;
             const up = st.to !== 'down';
             const target = up ? floors.find((f) => f.floorNumber > floor.floorNumber) : [...floors].reverse().find((f) => f.floorNumber < floor.floorNumber);
-            const riseM = target ? target.z - floor.z : (up ? 1 : -1) * STANDARD_WALL_HEIGHT_M;
+            const riseM = target ? target.z - floor.z : (up ? 1 : -1) * STOREY_M;
             let pts = st.points.map((p) => ({ x: p.x, z: p.y }));
             if (st.floorEnd === 1) pts = pts.reverse();
             const lay = layoutStairs(pts, st.widthM, riseM, st.shape, st.turn, st.rails !== false);
@@ -2552,9 +2555,9 @@ function _buildStairs(building, scale, parent, reg) {
             }
             if (geo.empty) continue;
             const g = geo.build();
-            // Plan meters to the scene: x mirrors (toScene), height squashes by 0.8. A mirror turns every face inside
+            // Plan meters to the scene: x mirrors (toScene). A mirror turns every face inside
             // out, so the winding flips back.
-            g.applyMatrix4(new THREE.Matrix4().makeTranslation(0, floor.z * scale * 0.8, 0).multiply(new THREE.Matrix4().makeScale(-scale, scale * 0.8, scale)));
+            g.applyMatrix4(new THREE.Matrix4().makeTranslation(0, floor.z * scale, 0).multiply(new THREE.Matrix4().makeScale(-scale, scale, scale)));
             _flipWinding(g);
             const mesh = new THREE.Mesh(g, looks.get(look));
             mesh.castShadow = true;
@@ -2604,7 +2607,7 @@ function _flipWinding(geo) {
 
 // A glass wall as storefront framing: posts, an optional rail, glass; no prism.
 function _buildStorefront(s, scale, floorY, add) {
-    const H = STANDARD_WALL_HEIGHT_M;
+    const H = _wallH;
     const lay = layoutStorefront(s.mat, s.segLenM, s.band[0] * H, s.band[1] * H, WALL_THICKNESS_M);
     const geo = new Geo(), glassGeo = new Geo();
     for (const bx of lay.boxes) {
@@ -2675,7 +2678,7 @@ function _wallPrism(geo, a, b, endA, endB, openA, openB, y0, h, uvc) {
         uvEnd = (s, y) => [s > 0 ? 0 : 1, fy(y)];
     } else {
         const { s0, scale, floorY, tile4, tile5, tileEnd } = uvc;
-        const along = (p) => s0 + u(p) * len / scale, up = (y) => (y - floorY) / (scale * 0.8);
+        const along = (p) => s0 + u(p) * len / scale, up = (y) => (y - floorY) / scale;
         const across = (p) => ((p.x - a.x) * n.x + (p.z - a.z) * n.z) / scale;
         uv4 = (p, y) => [along(p) / tile4, up(y) / tile4];
         uv5 = (p, y) => [-along(p) / tile5, up(y) / tile5];
@@ -2778,8 +2781,8 @@ export function updateWallCutaway(group, camera, dt = 0) {
 // -- pitched roof -------------------------------------------------------------
 
 function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null } = {}) {
-    const eaveY = topFloor.z * scale * 0.8 + wallH;
-    const maxRidgeScene = MAX_RIDGE_M * scale * 0.8;
+    const eaveY = topFloor.z * scale + wallH;
+    const maxRidgeScene = MAX_RIDGE_M * scale;
 
     // A right-angle footprint gets a gable per wing. Anything else keeps the single gable
     // over the bounding rectangle. A lean-to slopes down from its high edge; a flat roof is a slab.
@@ -2793,7 +2796,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     const overhangs = { eave: oh.eave + face, rake: oh.rake + face };
     // The roof sits on the wall plates: its plane crosses the wall line ROOF_HEEL_M above the wall tops (the trusses'
     // heel), so the deck clears the walls' outer top edges; the gable ends still come down to the wall tops.
-    const roofBase = given ? eaveY : eaveY + ROOF_HEEL_M * scale * 0.8;
+    const roofBase = given ? eaveY : eaveY + ROOF_HEEL_M * scale;
     let verts = given;
     if (verts) { /* given */ }
     else if (outlines && shape === 'lean-to' && highEdge) verts = _leanToVerts(outlines[0], highEdge, roofBase, maxRidgeScene, scale);
@@ -2811,15 +2814,15 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         }
     }
 
-    // Split the triangles: roof faces get shingles, gable ends (near-vertical) the outline wall's look. UVs in meters
-    // (the scene squashes height by 0.8; the texture must not be): shingle courses run parallel to the eaves, up the
+    // Split the triangles: roof faces get shingles, gable ends (near-vertical) the outline wall's look. UVs in meters:
+    // shingle courses run parallel to the eaves, up the
     // real slope; a gable continues the wall below it, measured up from the top floor.
     const tri = verts.length / 9, roofIdx = [], gableIdx = [];
     const uvs = new Float32Array(tri * 6);
     const topY = topFloor.z;
     const outlineLook = _roofGableLook(topFloor, scale);
     const gableTile = _lookTile(outlineLook.look);
-    const P = (i) => new THREE.Vector3(verts[i * 3] / scale, verts[i * 3 + 1] / (scale * 0.8), verts[i * 3 + 2] / scale);
+    const P = (i) => new THREE.Vector3(verts[i * 3] / scale, verts[i * 3 + 1] / scale, verts[i * 3 + 2] / scale);
     for (let t = 0; t < tri; t++) {
         const a = P(t * 3), b = P(t * 3 + 1), c = P(t * 3 + 2);
         const nrm = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
@@ -2882,7 +2885,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         }
         ({ trim: trims, trusses } = _roofTrim(pos, roofIdx.length, scale, {
             trimColor: residential ? TRIM_COLOR : 0x5c626c, gutters: gutters && !given,
-            outline: topLoop, soffits: !smallShed, groundAt, groundY: (ground ? ground.z : topFloor.z) * scale * 0.8, eaveY, overhangs,
+            outline: topLoop, soffits: !smallShed, groundAt, groundY: (ground ? ground.z : topFloor.z) * scale, eaveY, overhangs,
         }));
         underside = _roofUnderside(pos, uv, roofIdx.length, scale);
         // Under the trusses' bottom chords (_trusses hangs them below the roof plane, which meets the wall tops).
@@ -2892,7 +2895,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
             return false;
         });
         const openFramed = sidingLook === 'exterior_shed' || unfinished;
-        ceiling = topLoop && !openFramed ? _ceiling(topLoop, eaveY - CEILING_DROP_M * scale * 0.8, scale) : null;
+        ceiling = topLoop && !openFramed ? _ceiling(topLoop, eaveY - CEILING_DROP_M * scale, scale) : null;
         const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
         mat = new THREE.MeshStandardMaterial({ ...see, side: THREE.FrontSide, map: _tiledWallTex(shingles), roughness: 0.9,
             emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
@@ -2941,7 +2944,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         };
         // Below the eaves the trusses fade in as the camera descends, never at once at the eave line.
         if (trusses.length) state.onCamera = (c) => {
-            const h = Math.max(0, Math.min(1, (eaveY - c.y) / (TRUSS_FADE_M * scale * 0.8)));
+            const h = Math.max(0, Math.min(1, (eaveY - c.y) / (TRUSS_FADE_M * scale)));
             if (h === state.trussH) return;
             state.trussH = h;
             state.apply(state.k);
@@ -2966,7 +2969,7 @@ const TRIM_CUT_OPACITY = 0.12;
 const TRUSS_OPACITY = 0.55;
 const TRUSS_NO_WEB_M = 3.6, TRUSS_KING_POST_M = 6;   // spans under these: rafters and a tie only; a king post; else a Fink W
 const CEILING_OPACITY = 0.65;
-const CEILING_DROP_M = 0.25;   // the ceiling under the trusses' bottom chords, below the wall tops
+const CEILING_DROP_M = FLOOR_FRAMING_M;   // the ceiling below the wall tops (the plate and the trusses' bottom chords)
 const TRUSS_FADE_M = 1.5;      // below the eaves the trusses fade in over this much of the camera's descent      // trusses seen through the see-through roof: present, never over it   // roof trim's opacity while its roof is cut away
 // A 5-inch K-style gutter's wall, in (out from the fascia, up from its bottom) meters: the back, the flat bottom, the
 // ogee front with its step, and the rolled lip, 5 mm thick. Its outline (for the end caps) closes the channel's top.
@@ -2981,7 +2984,7 @@ const GUTTER_HANGER_M = 0.6;
 function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits = true, groundAt = null, groundY, eaveY, overhangs = ROOF_OVERHANG.residential }) {
     const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
     const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
-    const sy = scale * 0.8, up = new THREE.Vector3(0, 1, 0);
+    const sy = scale, up = new THREE.Vector3(0, 1, 0);
     const flat = (v) => new THREE.Vector3(v.x, 0, v.z);
     // Roof faces, each on a plane: triangles of one plane share its id (by normal and offset, with a tolerance; keys
     // from rounded numbers split one plane in two and capped its diagonals).
@@ -3164,7 +3167,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             // Outlet, a short drop, an offset back to the wall at about 50 degrees, straight down, and a kick-out at the
             // bottom onto a splash block's line: one continuous pipe, mitred at every bend.
             const p1 = outlet.clone().setY(bottom - 0.08 * sy);
-            const run = Math.max(back, 0.01 * scale), drop = run * Math.tan(50 * Math.PI / 180) * 0.8;
+            const run = Math.max(back, 0.01 * scale), drop = run * Math.tan(50 * Math.PI / 180);
             const p2 = new THREE.Vector3(wall.x, p1.y - drop, wall.z);
             const gy = groundAt ? Math.min(groundY, groundAt(wall.x, wall.z)) : groundY, foot = gy + 0.28 * sy;
             if (!(p2.y - foot > 0.2 * sy)) continue;
@@ -3845,7 +3848,7 @@ function _barsMesh(bars, mat, scale) {
 // opening in the railing: never give it posts. The roof is in the cutaway like the main roof.
 function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map()) {
     if (!ext.size) return;
-    const sy = scale * 0.8, highY = floorY + wallH, maxRise = 1.2 * sy;
+    const sy = scale, highY = floorY + wallH, maxRise = 1.2 * sy;
     const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
     const wood = () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 });
     const up = new THREE.Vector3(0, 1, 0);
@@ -3920,7 +3923,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         const band = (depthM) => {
             const cy = surfY - depthM * sy / 2;
             for (const s of segs) {
-                under.push({ a: new THREE.Vector3(s.a.x, cy, s.a.z), b: new THREE.Vector3(s.b.x, cy, s.b.z), n: up, size: { w: DECK_RIM.w, d: depthM * 0.8 } });
+                under.push({ a: new THREE.Vector3(s.a.x, cy, s.a.z), b: new THREE.Vector3(s.b.x, cy, s.b.z), n: up, size: { w: DECK_RIM.w, d: depthM } });
             }
         };
         if (h <= DECK_RAISED_M) {
@@ -3929,7 +3932,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         } else {
             const rim = deck ? DECK_RIM : SLAB_EDGE, ry = surfY - rim.d * sy / 2;
             for (const s of segs) {
-                under.push({ a: new THREE.Vector3(s.a.x, ry, s.a.z), b: new THREE.Vector3(s.b.x, ry, s.b.z), n: up, size: { w: rim.w, d: rim.d * 0.8 } });
+                under.push({ a: new THREE.Vector3(s.a.x, ry, s.a.z), b: new THREE.Vector3(s.b.x, ry, s.b.z), n: up, size: { w: rim.w, d: rim.d } });
             }
             if (deck) {
                 // Every vertex and at most DECK_POST_SPACING_M apart; an end on the building sits on it (an end at an
@@ -4278,7 +4281,7 @@ const DECK_GRADE_M = 0.2;    // a deck at grade stands on its joists: its boards
 // its stored offset. With none, it never sits below grade: Deck Boards rise to DECK_GRADE_M above the ground, so a deck
 // at grade shows its thickness (a skirt) and never lies flat on it, and a concrete slab to the ground (on floor 1, flush).
 function _extLift(x, baseY, groundY, scale) {
-    const sy = scale * 0.8;
+    const sy = scale;
     if (x.offsetM) return x.offsetM * sy;
     const floorAt = x.surface === 'deck' ? groundY + DECK_GRADE_M * sy : groundY;
     return Math.max(0, floorAt - baseY);
@@ -4296,7 +4299,7 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
         if (a > area) { area = a; outline = w; }
     }
     if (!outline) return;
-    const H = STANDARD_WALL_HEIGHT_M, top = floorY + H * scale * 0.8, half = POST_W_M * scale / 2;
+    const H = _wallH, top = floorY + H * scale, half = POST_W_M * scale / 2;
     const geos = { wood: new Geo(), metal: new Geo() }, seen = new Set();
     const pts = outline.points;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -4316,7 +4319,7 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
             const s = toScene(pt, scale);
             geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0);
         }
-        _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale * 0.8, top, 0);
+        _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale, top, 0);
     }
     const mats = { wood: () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 }),
         metal: () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH }) };
@@ -4405,7 +4408,7 @@ function _leanToVerts(loop, edge, eaveY, maxRiseScene, scale) {
 
 // A flat roof: a slab just over the eave, with a fascia round it.
 function _flatVerts(loop, eaveY, scale) {
-    const t = 0.15 * scale * 0.8;
+    const t = 0.15 * scale;
     const roofLoop = _overhangLoop(loop, 0.2 * scale);
     const top = _planeRoof(roofLoop, roofLoop, () => eaveY + t, eaveY);
     return top;

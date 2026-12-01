@@ -1339,8 +1339,8 @@ public class LanFlowMapService
     // ---------------------------------------------------------------------------------
 
     private const double EarthRadiusMetres = 6_371_000.0;
-    // Floor spacing. KEEP IN SYNC with WallHeights.StandardWallHeightM: the 3D map stacks floors one wall height apart.
-    private const double FloorHeightMetres = WallHeights.StandardWallHeightM;
+    // Floor spacing: one standard storey. KEEP IN SYNC: STOREY_M in lan-flow-map.js and lan-flow-buildings.js.
+    private const double FloorHeightMetres = WallHeights.StandardStoreyHeightM;
 
     /// <summary>
     /// The placements-table key of a WAN globe: the WAN's UniFi network key and the ISP's ASN (the one its
@@ -1545,6 +1545,9 @@ public class LanFlowMapService
                     var (swX, swY) = ProjectLatLng(floor.SwLatitude, floor.SwLongitude, centerLat, centerLng, lngScale);
                     var (neX, neY) = ProjectLatLng(floor.NeLatitude, floor.NeLongitude, centerLat, centerLng, lngScale);
 
+                    // Floors stack one standard storey apart, so a floor with one above fills to it; the top floor's walls
+                    // stand its own ceiling plus the plate under the roof.
+                    var hasFloorAbove = building.Floors.Any(f => f.FloorNumber > floor.FloorNumber);
                     var lanFloor = new LanBuildingFloor
                     {
                         FloorNumber = floor.FloorNumber,
@@ -1554,13 +1557,15 @@ public class LanFlowMapService
                         NeX = neX,
                         NeY = neY,
                         Z = floor.FloorNumber * FloorHeightMetres,
+                        CeilingM = WallHeights.CeilingM(floor.HeightM),
+                        WallHeightM = hasFloorAbove ? WallHeights.StandardStoreyHeightM : WallHeights.WallHeightM(floor.HeightM),
                     };
 
                     foreach (var wall in walls)
                     {
                         if (wall.Points.Count < 2) continue;
                         lanFloor.Walls.Add(ToLanWall(wall, floor.HeightM,
-                            (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
+                            (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale), lanFloor.WallHeightM));
                     }
                     foreach (var stair in stairs)
                     {
@@ -1653,7 +1658,8 @@ public class LanFlowMapService
     /// One stored wall as the 3D map draws it: points projected by <paramref name="project"/>, and per segment its
     /// band (resolved by <see cref="WallHeights"/>) and its two side colors.
     /// </summary>
-    internal static LanWall ToLanWall(PropagationWall wall, double? floorHeightM, Func<double, double, (double X, double Y)> project)
+    internal static LanWall ToLanWall(PropagationWall wall, double? floorHeightM, Func<double, double, (double X, double Y)> project,
+        double? wallHeightM = null)
     {
         // Whether the wall is an attached run is the 3D map's call (extensionRuns): these pass through for any wall.
         var offset = wall.OffsetM is { } o && double.IsFinite(o) && o != 0
@@ -1689,7 +1695,7 @@ public class LanFlowMapService
                 ? wall.Materials[i] : wall.Material;
             var span = wall.Spans != null && i < wall.Spans.Count ? wall.Spans[i] : null;
             var lengthM = GeoDistance.Meters(wall.Points[i].Lat, wall.Points[i].Lng, wall.Points[i + 1].Lat, wall.Points[i + 1].Lng);
-            var (b, t) = WallHeights.Resolve(mat, span, floorHeightM, lengthM);
+            var (b, t) = WallHeights.Resolve(mat, span, floorHeightM, lengthM, wallHeightM);
             lanWall.Bands.Add(new[] { b, t });
 
             var c = wall.Colors != null && i < wall.Colors.Count ? wall.Colors[i] : null;

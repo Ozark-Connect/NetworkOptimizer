@@ -1323,7 +1323,7 @@ const COUNTER_T = 0.03, COUNTER_OVER = 0.025, TOE_H = 0.1, TOE_IN = 0.075, FRONT
 const CAB_RAIL = 0.06, DRAWER_H = 0.15, PULL = { w: 0.012, len: 0.12, d: 0.025 };
 
 /** A cabinet's band in meters, capped 0.05 m under a ceiling of ceilingM. */
-export function cabinetBand(kind, ceilingM = 2.9) {
+export function cabinetBand(kind, ceilingM = 2.44) {
     const [b, t] = CABINET_BANDS[kind] || CABINET_BANDS.base;
     return [b, Math.min(t, ceilingM - 0.05)];
 }
@@ -1392,7 +1392,7 @@ function pull(out, x, y, vertical) {
  * at z from -depthM to 0, fronts proud of it. spec: { kind, style, counter }. Parts: carcass, front, counter, dark,
  * metal, glass. Fronts come in units of about 0.5 m.
  */
-export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.9) {
+export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44) {
     const out = [], L = lengthM, D = depthM;
     const kind = CABINET_KINDS.includes(spec.kind) ? spec.kind : 'base';
     let style = CABINET_STYLES.includes(spec.style) ? spec.style : 'shaker';

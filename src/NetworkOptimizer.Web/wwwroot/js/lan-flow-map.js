@@ -99,7 +99,7 @@ function offsetPolyline(pts, a, b) {
 }
 
 // A wall segment's kind by its material prefix (WallHeights.KindOf) and its band [bottom, top] as fractions of the wall
-// height: the snapshot's, else full height for a wall and 0.91 m of 2.9 for a guardrail (an older server sends none).
+// height: the snapshot's, else full height for a wall and 0.91 m of a storey for a guardrail (an older server sends none).
 function _segKind(w, i) {
     const m = String((w.materials && w.materials[i]) || w.material || '');
     return m.startsWith('door_') ? 'door' : m.startsWith('window_') ? 'window' : m.startsWith('guardrail_') ? 'guardrail'
@@ -108,7 +108,7 @@ function _segKind(w, i) {
 function _segBand(w, i) {
     const b = w.bands && w.bands[i];
     if (Array.isArray(b) && b.length === 2 && b[1] > b[0]) return b;
-    return _segKind(w, i) === 'guardrail' ? [0, 0.91 / 2.9] : [0, 1];
+    return _segKind(w, i) === 'guardrail' ? [0, 0.91 / STOREY_M] : [0, 1];
 }
 // True for a segment cables route along: any opening, and a wall or guardrail that runs floor to (near) ceiling.
 function _cableWall(w, i) {
@@ -162,7 +162,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=78';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=79';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=10';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -240,7 +240,9 @@ const ROAM_FADE_MS = 350;
 const REPOSITION_NUDGE_RATE = 0.16;
 
 // Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
-const STOREY_M = 2.9;
+// Floor to floor, and the standard ceiling. KEEP IN SYNC: WallHeights (C#), lan-flow-buildings.js.
+const STOREY_M = 2.74;
+const CEILING_M = 2.44;
 
 // Opens an app page from the map, stamped with the tab's site, through Blazor's router so the page
 // it opens has Back (setting location.href is a full load that starts history over).
@@ -1380,7 +1382,7 @@ export class LanFlowMap {
 
         // Mount height offsets within a floor (in meters, pre-scale).
         // ceiling = near ceiling, wall = mid-height, desktop = near floor.
-        const WALL_H_M = 2.9;
+        const WALL_H_M = CEILING_M;
         const mountOffsetM = { ceiling: WALL_H_M * 0.85, wall: WALL_H_M * 0.5, desktop: WALL_H_M * 0.15 };
 
         for (const node of snap.nodes) {
@@ -1395,7 +1397,7 @@ export class LanFlowMap {
                     // Precise saved height (3D reposition) wins over the
                     // MountType / device-kind estimate. p.z is the floor's base
                     // elevation in metres; heightM is metres above that.
-                    // A ceiling-mount AP sits flush under the drawn ceiling (walls are WALL_H_M tall),
+                    // A ceiling-mount AP sits flush under the ceiling (WALL_H_M up),
                     // whatever height was saved: below it, it hung on its cable from the attic.
                     const mountM = node.mountType === 'ceiling' ? WALL_H_M - CEILING_AP_DROP_M
                         : Number.isFinite(p.heightM) ? p.heightM
@@ -1405,7 +1407,7 @@ export class LanFlowMap {
                         : 0;
                     positions.set(node.id, {
                         x: -p.x * scale,
-                        y: p.z * scale * 0.8 + mountM * scale * 0.8,
+                        y: p.z * scale + mountM * scale,
                         z: p.y * scale,
                         pinned: true,
                     });
@@ -1413,7 +1415,7 @@ export class LanFlowMap {
                 } else {
                     positions.set(node.id, {
                         x: -p.x * scale,
-                        y: p.z * scale * 0.8 - 4,
+                        y: p.z * scale - 4,
                         z: p.y * scale,
                         pinned: false,
                     });
@@ -1790,11 +1792,11 @@ export class LanFlowMap {
     // body sits parallel to that wall. Null when no wall is within reach.
     _wallFacingYaw(pos, reach = 6 * this._anchorScale) {
         if (!this._anchored || !this._buildings?.length) return null;
-        const scale = this._anchorScale, wallH = 2.9 * scale * 0.8;
+        const scale = this._anchorScale, wallH = STOREY_M * scale;
         let best = null;
         for (const building of this._buildings) {
             for (const floor of building.floors || []) {
-                const floorY = floor.z * scale * 0.8;
+                const floorY = floor.z * scale;
                 if (pos.y < floorY - wallH * 0.2 || pos.y > floorY + wallH * 1.2) continue;
                 for (const wall of floor.walls || []) {
                     const pts = wall.points || [];
@@ -1981,7 +1983,7 @@ export class LanFlowMap {
         // its dish points. Without buildings or a scale, a storey and a half above the other access globes.
         const topZ = Math.max(-Infinity, ...(snap.buildings || []).flatMap((b) => (b.floors || []).map((f) => f.z ?? 0)));
         const s = this._anchorScale;
-        const skyY = Number.isFinite(topZ) && Number.isFinite(s) ? (topZ + 2 * STOREY_M) * s * 0.8 : gwY + 8;
+        const skyY = Number.isFinite(topZ) && Number.isFinite(s) ? (topZ + 2 * STOREY_M) * s : gwY + 8;
         // A cellular or fixed-wireless ISP's globe sits halfway between that and a wired ISP's (TJ).
         const groundY = gwY + 4, sky = Math.max(skyY, groundY);
         const accessY = (cloud) => cloud.accessTechnology === 'Satellite' ? sky
@@ -2020,7 +2022,7 @@ export class LanFlowMap {
         const placeCloud = (cloud, x, y, z) => {
             const p = cloud.placement;
             if (p && p.source === PLACEMENT_SOURCE.Anchor && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(s)) {
-                const at = { x: -p.x * s, y: (p.z + (Number.isFinite(p.heightM) ? p.heightM : 0)) * s * 0.8, z: p.y * s, pinned: true };
+                const at = { x: -p.x * s, y: (p.z + (Number.isFinite(p.heightM) ? p.heightM : 0)) * s, z: p.y * s, pinned: true };
                 this._placedClouds.add(cloud.id);
                 this._positions.set(cloud.id, at);
                 return at;
@@ -2999,7 +3001,7 @@ export class LanFlowMap {
                     // scene distance spans far more real-world meters. A rate per
                     // second (not per frame), ramping from about a third to full over a
                     // second's hold so a tap is a fine nudge; Shift for precise,
-                    // Q/E at half rate (a floor is only 2.9 m tall).
+                    // Q/E at half rate (a floor is under 3 m tall).
                     const moving = ['w', 'a', 's', 'd', 'q', 'e'].some((k) => this._keys[k]);
                     if (!moving) this._nudgeHeldSince = null;
                     else this._nudgeHeldSince ??= now;
@@ -3518,7 +3520,7 @@ export class LanFlowMap {
         // slack match _placeInRoom, so a cable and its devices agree on which floor they are on. A floor with only
         // guardrails and half walls keeps them all: a floor with no segments drops out of the graph (floorAt).
         const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
-            baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building,
+            baseY: (f.z ?? 0) * scale, level: f.level, building: f.building,
             segs: f.cableSegs.length ? f.cableSegs : f.segs, outline: f.outline,
         })), 0.15 * scale);
         // No walls and no placed device: only the auto layout, whose tiers sit far apart, so a routed cable dropped
@@ -3528,7 +3530,7 @@ export class LanFlowMap {
             return;
         }
         this._cableRouter = new CableRouter(graphs, {
-            metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
+            metre: scale, planMetre: scale, wallHeightM: CEILING_M, slack: 0.35 * scale, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
             // The wall's drawn face plus a cable's width: a drop behind a wall-hung device clears the wall.
             face: DRAWN_WALL_M * scale / 2 + CABLE_INSET / 3 + WALL_CLEAR_M * scale,
         });
@@ -3822,13 +3824,13 @@ export class LanFlowMap {
         // floor above, and on a large site the whole scene shrinks until a fixed unit slack would
         // read that AP as belonging upstairs. Mount type otherwise does not matter here - wall,
         // desk and ceiling APs on one storey all resolve to the same room.
-        const slack = 0.35 * scale * 0.8;
+        const slack = 0.35 * scale;
         // The floor of the building the AP stands in. Every building has a floor 1 at the same
         // height, so height alone picks whichever building comes first: a tiny home's AP was
         // measured against the main house's walls and its clients placed outside both.
         let floor = null, floorHasAp = false;
         for (const f of this._wallSegs || []) {
-            const baseY = (f.z ?? 0) * scale * 0.8;
+            const baseY = (f.z ?? 0) * scale;
             if (baseY - slack > parentPos.y) continue;
             const hasAp = !!f.outline && this._insideOutline(f.outline, parentPos.x, parentPos.z, 0);
             const better = floor === null
@@ -3924,7 +3926,7 @@ export class LanFlowMap {
                 // inside it, so a busy room reads with depth. No floor to measure from means no
                 // room either, so those sit below the AP as before.
                 const band = (this._roomBand = ((this._roomBand ?? -1) + 1) % 5);
-                const wallH = 2.9 * scale * 0.8;
+                const wallH = CEILING_M * scale;
                 const y = floor
                     ? floor.baseY + wallH * (0.1 + band * 0.19 + rnd() * 0.13)
                     : parentPos.y - 1.5 + rnd() * 2;
@@ -3973,10 +3975,10 @@ export class LanFlowMap {
         let pos;
         if (p && p.source === PLACEMENT_SOURCE.Anchor && Number.isFinite(scale)
             && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) {
-            const mountM = Number.isFinite(p.heightM) ? p.heightM : 2.9 * 0.5;
+            const mountM = Number.isFinite(p.heightM) ? p.heightM : CEILING_M * 0.5;
             pos = {
                 x: -p.x * scale,
-                y: p.z * scale * 0.8 + mountM * scale * 0.8,
+                y: p.z * scale + mountM * scale,
                 z: p.y * scale,
                 pinned: true,
             };
@@ -6478,7 +6480,7 @@ export class LanFlowMap {
         const EARTH_RADIUS = 6_371_000.0;
 
         // Undo JS transform: posX = -(local.x * scale), posZ = local.y * scale
-        // (posY = local.z * scale * 0.8 but we don't save floor from 3D)
+        // (posY = local.z * scale, but we don't save floor from 3D)
         const localX = -(pos.x / scale);
         const localY = pos.z / scale; // JS z maps to projection y
 
@@ -6488,13 +6490,13 @@ export class LanFlowMap {
         const lat = bounds.centerLat + dLat * 180 / Math.PI;
         const lng = bounds.centerLng + dLng * 180 / Math.PI;
 
-        // Reverse Y exactly: rendered y = (floor * 2.9 + heightM) * scale * 0.8.
+        // Reverse Y exactly: rendered y = (floor * STOREY_M + heightM) * scale.
         // Floor = the story the device is physically in (carries through to the
         // Signal Map); heightM = metres above that floor's base, so the next
         // load reproduces this position bit-for-bit.
-        const totalM = pos.y / (scale * 0.8);
-        const floor = Math.floor(totalM / 2.9);
-        const heightM = totalM - floor * 2.9;
+        const totalM = pos.y / scale;
+        const floor = Math.floor(totalM / STOREY_M);
+        const heightM = totalM - floor * STOREY_M;
 
         try {
             // A globe saves under its WAN and ISP, and from now on stays put when the gateway moves.
