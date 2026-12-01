@@ -11,6 +11,7 @@ const STOREY_M = 2.74;
 const WALL_THICKNESS_M = 0.15;
 const FLOOR_OPACITY = 0.55;
 const DECK_OPACITY = 0.85;
+const DECK_JOIST_OPACITY = 0.75;
 const GROUND_OPACITY = 0.35;
 // Overhead lighting: a soft pool of light every LIGHT_GRID_M across each floor (TJ: every room gets basic, nicely
 // diffused overhead light), each LIGHT_POOL_M across.
@@ -4301,7 +4302,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         // a 2x10 rim, 2x8 joists at 16 in across the footprint square to the ledger, 6x6 posts on concrete footings.
         // Lower, it shows its rim down to the ground (at least DECK_GRADE_M deep, even set at or below it). A slab
         // over DECK_RAISED_M shows its edge; lower, a skirt down to the ground.
-        const h = (surfY - groundY) / sy, under = [], piers = [], rims = [];
+        const h = (surfY - groundY) / sy, under = [], piers = [], rims = [], joists = [];
         // A deck's edge stands flush with its posts' outer faces: its boards and rim reach half a post past the run's
         // line, and the rim is one board round the run, mitred at every corner.
         const fpScene = x.footprint.map((q) => toScene(q, scale));
@@ -4350,7 +4351,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         ts.sort((p, q) => p - q);
                         for (let k = 0; k + 1 < ts.length; k += 2) {
                             if (ts[k + 1] - ts[k] < 0.1 * scale) continue;
-                            under.push({ a: new THREE.Vector3(o.x + N.x * ts[k], jy, o.z + N.z * ts[k]), b: new THREE.Vector3(o.x + N.x * ts[k + 1], jy, o.z + N.z * ts[k + 1]),
+                            joists.push({ a: new THREE.Vector3(o.x + N.x * ts[k], jy, o.z + N.z * ts[k]), b: new THREE.Vector3(o.x + N.x * ts[k + 1], jy, o.z + N.z * ts[k + 1]),
                                 n: up, size: { w: DECK_JOIST.w, d: DECK_JOIST.d } });
                         }
                     }
@@ -4410,6 +4411,14 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
             const mesh = new THREE.Mesh(g, wood());
             mesh.castShadow = true;
             mesh.receiveShadow = true;
+            parent.add(mesh);
+            reg.solids.push(mesh);
+        }
+        // The joists a little see-through, so the framing reads under the boards without cluttering them.
+        if (joists.length) {
+            const m = wood();
+            m.transparent = true; m.opacity = DECK_JOIST_OPACITY; m.depthWrite = false;
+            const mesh = _barsMesh(joists, m, scale);
             parent.add(mesh);
             reg.solids.push(mesh);
         }
