@@ -2233,6 +2233,8 @@ window.fpEditor = {
         // Level 1: first click on any wall -> select individual segment
         this._addSelHighlight(wi, si, { color: '#facc15', weight: 8, opacity: 0.9 });
         this._wallSelection = { wallIdx: wi, segIdx: si };
+        // Where the segment was clicked: its Split cuts there.
+        this._segClickAt = e.latlng ? { wi: wi, si: si, lat: e.latlng.lat, lng: e.latlng.lng } : null;
 
         // Build material dropdown options
         var segMat = (wall.materials && si < wall.materials.length && wall.materials[si]) ? wall.materials[si] : wall.material;
@@ -2888,7 +2890,18 @@ window.fpEditor = {
         if (!wall) return;
         var p1 = wall.points[si];
         var p2 = wall.points[si + 1];
-        var mid = { lat: (p1.lat + p2.lat) / 2, lng: (p1.lng + p2.lng) / 2 };
+        // At the spot the segment was clicked (projected onto it, kept 5 cm clear of either end), else its middle.
+        var t = 0.5, c = this._segClickAt;
+        if (c && c.wi === wi && c.si === si) {
+            var cosLat = Math.cos(p1.lat * Math.PI / 180);
+            var dx = (p2.lng - p1.lng) * cosLat, dy = p2.lat - p1.lat, len2 = dx * dx + dy * dy;
+            var segM = this._map.distance(L.latLng(p1.lat, p1.lng), L.latLng(p2.lat, p2.lng));
+            if (len2 > 1e-20 && segM > 0.1) {
+                var edge = 0.05 / segM;
+                t = Math.max(edge, Math.min(1 - edge, (((c.lng - p1.lng) * cosLat) * dx + (c.lat - p1.lat) * dy) / len2));
+            }
+        }
+        var mid = { lat: p1.lat + (p2.lat - p1.lat) * t, lng: p1.lng + (p2.lng - p1.lng) * t };
         wall.points.splice(si + 1, 0, mid);
         if (wall.materials) {
             wall.materials.splice(si, 0, wall.materials[si]);
