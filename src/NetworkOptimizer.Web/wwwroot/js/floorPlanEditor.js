@@ -172,13 +172,13 @@ window.fpEditor = {
         var self = this;
         if (this._escHandler) return;
         this._escHandler = function (e) {
-            // Delete/Backspace: delete the multi-selection, or the selected wall or segment
+            // Delete (never Backspace: it edits text): delete the multi-selection, or the selected wall or segment
             var inField = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA');
-            // Delete/Backspace on an open AP popup: a planned AP is deleted, a placed AP (in
+            // Delete on an open AP popup: a planned AP is deleted, a placed AP (in
             // Place/Edit APs) leaves the map. C# re-checks read-only and the mode.
             var apTarget = self._apPopupTarget;
             var apDeletable = apTarget && (apTarget.planned || self._toolboxState.mode === 'aps');
-            if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && apDeletable && self._dotNetRef && self._toolboxState.editable) {
+            if (e.key === 'Delete' && !inField && apDeletable && self._dotNetRef && self._toolboxState.editable) {
                 e.preventDefault();
                 self._apPopupTarget = null;
                 if (self._map) self._map.closePopup();
@@ -186,19 +186,19 @@ window.fpEditor = {
                 else if (self._toolboxState.mode === 'aps') self._dotNetRef.invokeMethodAsync('OnApRemoveFromJs', apTarget.mac);
                 return;
             }
-            // Delete/Backspace on an open stair or cabinet popup deletes that stair or cabinet run.
+            // Delete on an open stair or cabinet popup deletes that stair or cabinet run.
             var openPopup = self._map && self._map._popup;
-            if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && openPopup && openPopup.isOpen() && openPopup._fpDelete) {
+            if (e.key === 'Delete' && !inField && openPopup && openPopup.isOpen() && openPopup._fpDelete) {
                 e.preventDefault();
                 openPopup._fpDelete();
                 return;
             }
-            if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && self._multiSel && self._multiSel.length > 0) {
+            if (e.key === 'Delete' && !inField && self._multiSel && self._multiSel.length > 0) {
                 e.preventDefault();
                 self.deleteMultiSel();
                 return;
             }
-            if ((e.key === 'Delete' || e.key === 'Backspace') && self._wallSelection && self._wallSelection.wallIdx !== null) {
+            if (e.key === 'Delete' && !inField && self._wallSelection && self._wallSelection.wallIdx !== null) {
                 e.preventDefault();
                 if (self._wallSelection.segIdx !== null) {
                     self.deleteSeg(self._wallSelection.wallIdx, self._wallSelection.segIdx);
