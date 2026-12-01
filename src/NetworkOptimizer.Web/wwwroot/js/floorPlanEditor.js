@@ -4114,7 +4114,10 @@ window.fpEditor = {
                 // A railing or Open (Posts) run never joins a wall at its end: a deck drawn onto the end of an interior
                 // wall became one wall of both, which is neither a deck nor part of the house.
                 var light = function (mat) { return self._isGuardrail(mat) || mat === 'open_posts'; };
-                if (light(a.mats[a.mats.length - 1]) !== light(b.mats[0])) continue;
+                // A door meeting a railing is its gate: it joins the railing.
+                var gate = function (x, y) { return self._wallKind(x) === 'door' && self._isGuardrail(y); };
+                var ea = a.mats[a.mats.length - 1], eb = b.mats[0];
+                if (light(ea) !== light(eb) && !gate(ea, eb) && !gate(eb, ea)) continue;
                 joined = {
                     points: a.points.concat(b.points.slice(1)),
                     material: a.mats[0],
