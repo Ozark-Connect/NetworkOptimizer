@@ -3738,7 +3738,8 @@ window.fpEditor = {
             this._stopEdgePan();
             this._drawSelect = true;
             m.dragging.enable();
-            m.getContainer().style.cursor = '';
+            // The arrow: drawing's crosshair (and the Select tool's own) would hide that a click now picks a wall.
+            m.getContainer().style.cursor = 'default';
             this._reportDrawTool();
         } else {
             this._drawSelect = false;
