@@ -120,6 +120,21 @@ public class PropagationWall
     /// Per-segment wall colors, parallel to <see cref="Materials"/>. Drawn by the 3D map only; RF ignores them.
     /// </summary>
     public List<WallColorValue?>? Colors { get; set; }
+
+    /// <summary>
+    /// Per-segment wood door styles, parallel to <see cref="Materials"/> (<see cref="DoorStyles"/>); null = Auto. Drawn by
+    /// the 3D map only; RF ignores them.
+    /// </summary>
+    public List<string?>? Styles { get; set; }
+}
+
+/// <summary>Wood door styles for the 3D map. KEEP IN SYNC: lan-flow-openings.js DOOR_STYLES, floorPlanEditor.js _doorStyles.</summary>
+public static class DoorStyles
+{
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "six-panel", "shaker", "two-panel", "flat", "louvered", "glass", "barn",
+    };
 }
 
 /// <summary>

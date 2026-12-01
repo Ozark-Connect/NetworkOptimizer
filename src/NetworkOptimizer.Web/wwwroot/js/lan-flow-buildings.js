@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind } from './lan-flow-openings.js?v=6';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES } from './lan-flow-openings.js?v=7';
 
 const WALL_HEIGHT_M = 2.9;
 const WALL_THICKNESS_M = 0.15;
@@ -122,6 +122,12 @@ function _kindOf(mat) {
 
 function _segMat(wall, i) {
     return (wall.materials && wall.materials[i]) || wall.material;
+}
+
+// A wood door segment's style set in the editor (DOOR_STYLES), or null for Auto.
+function _segStyle(wall, i) {
+    const v = wall.styles && wall.styles[i];
+    return typeof v === 'string' && DOOR_STYLES.includes(v) ? v : null;
 }
 
 // A segment's band [bottom, top] as fractions of the wall height: the snapshot's, else the kind's default (an older
@@ -1529,10 +1535,14 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         }
     }
     const isStorefront = (s) => s.kind === 'wall' && (s.mat === 'glass' || s.mat === 'glass_thin');
-    // A wide wood door opening onto a closet gets bifolds (classifyOpening); probed against the floor's walls in plan.
+    // A wood door onto a closet gets bifolds from 0.75 m (classifyOpening); probed against the floor's walls in plan.
+    // Its style: the one set in the editor, else Auto by context (onto a closet: Louvered; in a shed: Barn).
     const planSegs = segs.filter((s) => s.kind !== 'guardrail').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
+    const shed = !!outlineWall && outlineWall.material === 'exterior_shed';
     for (const s of segs) {
-        if (s.mat === 'door_wood' && s.segLenM >= 0.75) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
+        if (s.mat !== 'door_wood') continue;
+        if (s.segLenM >= 0.45) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
+        s.doorStyle = _segStyle(s.wall, s.i) || (s.closet ? 'louvered' : shed ? 'barn' : null);
     }
 
     // Wall points shared by two segments: there neither segment draws its end face, which doubled up into a
@@ -1795,9 +1805,11 @@ function _appendKnob(geo, k, slot) {
 function _buildOpening(s, wall, scale, floorY, extSign, add) {
     const { a, b, segLenM, mat, band } = s;
     const H = STANDARD_WALL_HEIGHT_M, y0M = band[0] * H, y1M = band[1] * H;
-    const spec = classifyOpening(mat, segLenM, y1M - y0M, { exterior: extSign !== 0, closet: !!s.closet });
+    const spec = classifyOpening(mat, segLenM, y1M - y0M, { exterior: extSign !== 0, closet: !!s.closet, doorStyle: s.doorStyle });
     // The closet's face in the opening's frame: plan left of travel is side a, the -z face.
     if (s.closet) spec.closetZ = -s.closet;
+    // A barn door hangs outside on an exterior wall, in the room off a closet, else on the +z face.
+    if (spec.type === 'barn') spec.barnFace = extSign || (s.closet ? s.closet : 1);
     // A single door hinges at the end nearer the wall's corner (a door beside a corner swings against that wall).
     const hingeAtEnd = _distToCorner(wall, s.i, +1) < _distToCorner(wall, s.i, -1);
     const lay = layoutOpening(spec, segLenM, y0M, y1M, WALL_THICKNESS_M, extSign, { hingeAtEnd, sheets: _tier === 'low' ? 1 : undefined });

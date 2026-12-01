@@ -1633,6 +1633,8 @@ public class LanFlowMapService
 
         var anyColor = false;
         var colors = new List<string?[]>();
+        var anyStyle = false;
+        var styles = new List<string?>();
         for (var i = 0; i < wall.Points.Count - 1; i++)
         {
             var mat = wall.Materials != null && i < wall.Materials.Count && !string.IsNullOrEmpty(wall.Materials[i])
@@ -1646,8 +1648,15 @@ public class LanFlowMapService
             var pair = new[] { Color(c?.A), Color(c?.B) };
             anyColor |= pair[0] != null || pair[1] != null;
             colors.Add(pair);
+
+            // A style only on a wood door, and only a known one: anything else draws as Auto.
+            var st = wall.Styles != null && i < wall.Styles.Count ? wall.Styles[i]?.Trim().ToLowerInvariant() : null;
+            st = mat == "door_wood" && st != null && DoorStyles.All.Contains(st) ? st : null;
+            anyStyle |= st != null;
+            styles.Add(st);
         }
         if (anyColor) lanWall.Colors = colors;
+        if (anyStyle) lanWall.Styles = styles;
         return lanWall;
     }
 

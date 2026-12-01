@@ -670,6 +670,9 @@ public class LanWall
 
     /// <summary>Colors[i] = [a, b] of segment i (#rrggbb or null per side). Null when no segment has a color.</summary>
     public List<string?[]>? Colors { get; set; }
+
+    /// <summary>Styles[i] = the wood door style of segment i (DoorStyles), null = Auto. Null when no segment has one.</summary>
+    public List<string?>? Styles { get; set; }
 }
 
 public class LanWallPoint

@@ -78,6 +78,29 @@ public class LanWallBandsTests
     }
 
     [Fact]
+    public void Styles_OnlyKnownStylesOnWoodDoors()
+    {
+        var wall = new PropagationWall
+        {
+            Points = Points(0, 3, 4, 7, 8, 9),
+            Material = "drywall",
+            Materials = new() { "drywall", "door_wood", "drywall", "door_metal", "door_wood" },
+            Styles = new() { "shaker", " Shaker ", null, "barn", "sideways" },
+        };
+
+        var lan = LanFlowMapService.ToLanWall(wall, null, Project);
+
+        lan.Styles.Should().Equal(null, "shaker", null, null, null);
+    }
+
+    [Fact]
+    public void Styles_NoneSet_NoList()
+    {
+        var wall = new PropagationWall { Points = Points(0, 1), Material = "door_wood", Styles = new() { "nonsense" } };
+        LanFlowMapService.ToLanWall(wall, null, Project).Styles.Should().BeNull();
+    }
+
+    [Fact]
     public void Colors_OnePerSegment_BadHexDropped()
     {
         var wall = new PropagationWall

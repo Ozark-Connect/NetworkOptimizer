@@ -59,15 +59,28 @@ const CLOSET_SPAN_M = 3.0;
 const BIFOLD_RAIL = 0.07;
 const LOUVER_PITCH = 0.045;    // closet bifold louvers: one slat per pitch
 const LOUVER_SLAT = 0.028;
+const BARN_T = 0.04;
+const BARN_PAIR_M = 1.25;      // a barn opening wider than this hangs two slabs
+
+/** Wood door styles (the editor's Style row; null = Auto). KEEP IN SYNC: WallStyles (C#), floorPlanEditor.js _doorStyles. */
+export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvered', 'glass', 'barn'];
 
 /**
  * What an opening is: { kind: 'door' | 'window', type, leaves, panels, units, style, panes, exterior }.
  * Door types: garage, carriage, entry-double, double, single, slider, french-double, french-single, and on an
- * interior wall bifold (closet: true, from closetBehind) and interior-double.
+ * interior wall bifold (closet: true, from closetBehind) and interior-double; barn for a wood door styled Barn.
  * Window styles: double-hung, fixed, slider. panes = glazing layers (window_2_pane: 2), never the mullion count.
+ * doorStyle: a wood door's style (DOOR_STYLES), already resolved from Auto; it rides on the spec as leafStyle.
  */
-export function classifyOpening(material, widthM, heightM, { exterior = false, closet = false } = {}) {
+export function classifyOpening(material, widthM, heightM, { exterior = false, closet = false, doorStyle = null } = {}) {
     const w = widthM, h = heightM;
+    if (material === 'door_wood' && doorStyle === 'barn') return { kind: 'door', type: 'barn', leaves: w > BARN_PAIR_M ? 2 : 1, exterior };
+    const spec = _classify(material, w, h, exterior, closet);
+    if (material === 'door_wood' && doorStyle && DOOR_STYLES.includes(doorStyle)) spec.leafStyle = doorStyle;
+    return spec;
+}
+
+function _classify(material, w, h, exterior, closet) {
     if (typeof material === 'string' && material.startsWith('window_')) {
         const units = w <= 1.1 ? 1 : Math.max(2, Math.round(w / 0.95));
         const uw = w / units;
@@ -135,6 +148,64 @@ function woodLeaf(out, x0, x1, y0, y1, part = 'leaf') {
             out.push(box(x0 + PANEL_STILE, cxm - PANEL_STILE / 2, r0, r1, z0, z1, part, { face: s, uvRot: true }));
             out.push(box(cxm + PANEL_STILE / 2, x1 - PANEL_STILE, r0, r1, z0, z1, part, { face: s, uvRot: true }));
         }
+    }
+}
+
+// A frame-and-panel leaf: stiles and rails at full thickness round recessed panels (a thinner core). rails: the
+// heights (fractions of the leaf) of the rails between the panels.
+function framedLeaf(out, x0, x1, y0, y1, rails, { stile = 0.11, top = 0.11, bottom = 0.2 } = {}) {
+    const zt = LEAF_T / 2, w = x1 - x0, h = y1 - y0, st = Math.min(stile, w * 0.2);
+    const ix0 = x0 + st, ix1 = x1 - st;
+    out.push(box(x0, ix0, y0, y1, -zt, zt, 'leaf', { split: true }));
+    out.push(box(ix1, x1, y0, y1, -zt, zt, 'leaf', { split: true }));
+    out.push(box(ix0, ix1, y1 - top, y1, -zt, zt, 'leaf', { split: true, uvRot: true }));
+    out.push(box(ix0, ix1, y0, y0 + bottom, -zt, zt, 'leaf', { split: true, uvRot: true }));
+    out.push(box(ix0, ix1, y0 + bottom, y1 - top, -zt * 0.45, zt * 0.45, 'leaf', { split: true }));
+    const rw = Math.min(stile, 0.1);
+    for (const f of rails) {
+        const y = y0 + h * f;
+        out.push(box(ix0, ix1, y - rw / 2, y + rw / 2, -zt, zt, 'leaf', { split: true, uvRot: true }));
+    }
+}
+
+// A louvered leaf or panel: a frame with two fields of slats over a dark backing (the gaps read as shadow).
+function louverLeaf(out, x0, x1, y0, y1, zt = LEAF_T / 2) {
+    const h = y1 - y0, rail = Math.min(0.11, Math.max(BIFOLD_RAIL, (x1 - x0) * 0.15)), BOTTOM = 0.12, MID_Y = y0 + h * 0.42;
+    const ix0 = x0 + rail, ix1 = x1 - rail;
+    out.push(box(x0, ix0, y0, y1, -zt, zt, 'leaf', { split: true }));
+    out.push(box(ix1, x1, y0, y1, -zt, zt, 'leaf', { split: true }));
+    out.push(box(ix0, ix1, y1 - rail, y1, -zt, zt, 'leaf', { split: true, uvRot: true }));
+    out.push(box(ix0, ix1, MID_Y - rail / 2, MID_Y + rail / 2, -zt, zt, 'leaf', { split: true, uvRot: true }));
+    out.push(box(ix0, ix1, y0, y0 + BOTTOM, -zt, zt, 'leaf', { split: true, uvRot: true }));
+    for (const [fy0, fy1] of [[y0 + BOTTOM, MID_Y - rail / 2], [MID_Y + rail / 2, y1 - rail]]) {
+        out.push(box(ix0, ix1, fy0, fy1, -0.002, 0.002, 'dark'));
+        const count = Math.max(3, Math.floor((fy1 - fy0) / LOUVER_PITCH));
+        const pitch = (fy1 - fy0) / count;
+        for (let k = 0; k < count; k++) {
+            const sy = fy0 + k * pitch + (pitch - LOUVER_SLAT) / 2;
+            out.push(box(ix0, ix1, sy, sy + LOUVER_SLAT, -zt * 0.7, zt * 0.7, 'leaf', { split: true, uvRot: true }));
+        }
+    }
+}
+
+// A wood leaf in a style (DOOR_STYLES; Barn is its own layout). Six panels need room: on a leaf narrower than
+// 0.5 m (a bifold panel) they draw as Shaker.
+function styledLeaf(out, style, x0, x1, y0, y1, sheets, zt = LEAF_T / 2) {
+    const w = x1 - x0;
+    switch (style) {
+        case 'shaker': return framedLeaf(out, x0, x1, y0, y1, [0.25, 0.45, 0.65, 0.85]);
+        case 'two-panel': return framedLeaf(out, x0, x1, y0, y1, [0.42]);
+        case 'flat': out.push(box(x0, x1, y0, y1, -zt, zt, 'leaf', { split: true })); return;
+        case 'louvered': return louverLeaf(out, x0, x1, y0, y1, zt);
+        case 'glass': {
+            const st = Math.min(0.11, w * 0.2);
+            framedLeaf(out, x0, x1, y0, y1, [], {});
+            // The core goes: a lite fills the field.
+            out.pop();
+            glass(out, x0 + st, x1 - st, y0 + 0.2, y1 - 0.11, 0, Math.min(sheets, 2));
+            return;
+        }
+        default: return w < 0.5 ? framedLeaf(out, x0, x1, y0, y1, [0.25, 0.45, 0.65, 0.85]) : woodLeaf(out, x0, x1, y0, y1);
     }
 }
 
@@ -231,7 +302,7 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
         case 'single': {
             const hingeX = hingeAtEnd ? lx1 : lx0, latchX = hingeAtEnd ? lx0 : lx1;
             if (spec.metal) metalLeaf(out, lx0, lx1, ly0, ly1, panes);
-            else woodLeaf(out, lx0, lx1, ly0, ly1);
+            else styledLeaf(out, spec.leafStyle, lx0, lx1, ly0, ly1, panes);
             hardware(out, knobs, hingeX, latchX, ly0, ly1, extSign, { deadbolt: exterior });
             break;
         }
@@ -243,13 +314,14 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
             break;
         }
         case 'interior-double': {
-            woodLeaf(out, lx0, mid - LEAF_GAP / 2, ly0, ly1);
-            woodLeaf(out, mid + LEAF_GAP / 2, lx1, ly0, ly1);
+            styledLeaf(out, spec.leafStyle, lx0, mid - LEAF_GAP / 2, ly0, ly1, panes);
+            styledLeaf(out, spec.leafStyle, mid + LEAF_GAP / 2, lx1, ly0, ly1, panes);
             hardware(out, knobs, lx0, mid - LEAF_GAP / 2, ly0, ly1, extSign, {});
             hardware(out, knobs, lx1, mid + LEAF_GAP / 2, ly0, ly1, extSign, {});
             break;
         }
-        case 'bifold': layoutBifold(out, knobs, spec.panels, lx0, lx1, ly0, ly1, spec.closetZ || 0); break;
+        case 'bifold': layoutBifold(out, knobs, spec.panels, lx0, lx1, ly0, ly1, spec.closetZ || 0, spec.leafStyle || 'louvered', panes); break;
+        case 'barn': layoutBarn(out, spec, w, y0, y1, T); break;
         case 'french-single': {
             frenchLeaf(out, lx0, lx1, ly0, ly1, panes);
             hardware(out, knobs, hingeAtEnd ? lx1 : lx0, hingeAtEnd ? lx0 : lx1, ly0, ly1, extSign, { lever: true, deadbolt: exterior });
@@ -271,27 +343,12 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
 // Closet bifolds, closed: louvered panels in pairs, each pair pivoting at its jamb with its joint folding out into the
 // room. closetZ: the closet's face (+1 / -1; 0 = unknown, both faces). The hinges show on the closet face (its faces
 // close together when folded); the knobs only on the room face. A track at the head.
-function layoutBifold(out, knobs, n, x0, x1, y0, y1, closetZ) {
+function layoutBifold(out, knobs, n, x0, x1, y0, y1, closetZ, style, sheets) {
     const pw = (x1 - x0 - (n - 1) * LEAF_GAP) / n, zt = 0.016, h = y1 - y0;
-    const BOTTOM = 0.12, MID_Y = y0 + h * 0.42;
     for (let i = 0; i < n; i++) {
-        const px0 = x0 + i * (pw + LEAF_GAP), px1 = px0 + pw, ix0 = px0 + BIFOLD_RAIL, ix1 = px1 - BIFOLD_RAIL;
-        // The frame, full thickness: stiles, a top rail, a mid rail, a deeper bottom rail.
-        out.push(box(px0, ix0, y0, y1, -zt, zt, 'leaf', { split: true }));
-        out.push(box(ix1, px1, y0, y1, -zt, zt, 'leaf', { split: true }));
-        out.push(box(ix0, ix1, y1 - BIFOLD_RAIL, y1, -zt, zt, 'leaf', { split: true, uvRot: true }));
-        out.push(box(ix0, ix1, MID_Y - BIFOLD_RAIL / 2, MID_Y + BIFOLD_RAIL / 2, -zt, zt, 'leaf', { split: true, uvRot: true }));
-        out.push(box(ix0, ix1, y0, y0 + BOTTOM, -zt, zt, 'leaf', { split: true, uvRot: true }));
-        // Two louvered fields: slats over a dark backing, so the gaps between them read as shadow.
-        for (const [fy0, fy1] of [[y0 + BOTTOM, MID_Y - BIFOLD_RAIL / 2], [MID_Y + BIFOLD_RAIL / 2, y1 - BIFOLD_RAIL]]) {
-            out.push(box(ix0, ix1, fy0, fy1, -0.002, 0.002, 'dark'));
-            const count = Math.max(3, Math.floor((fy1 - fy0) / LOUVER_PITCH));
-            const pitch = (fy1 - fy0) / count;
-            for (let k = 0; k < count; k++) {
-                const sy = fy0 + k * pitch + (pitch - LOUVER_SLAT) / 2;
-                out.push(box(ix0, ix1, sy, sy + LOUVER_SLAT, -zt * 0.7, zt * 0.7, 'leaf', { split: true, uvRot: true }));
-            }
-        }
+        const px0 = x0 + i * (pw + LEAF_GAP);
+        if (style === 'louvered') louverLeaf(out, px0, px0 + pw, y0, y1, zt);
+        else styledLeaf(out, style, px0, px0 + pw, y0, y1, sheets);
     }
     // Hinges between the two panels of each pair, on the closet face.
     const hingeFaces = closetZ ? [closetZ] : [1, -1], knobFaces = closetZ ? [-closetZ] : [1, -1];
@@ -312,6 +369,42 @@ function layoutBifold(out, knobs, n, x0, x1, y0, y1, closetZ) {
         for (const s of knobFaces) knobs.push({ kind: 'knob', x: kx, y: KNOB_Y, z: s * zt, dir: s, toward: left ? -1 : 1 });
     }
     out.push(box(x0, x1, y1 + LEAF_GAP, y1 + LEAF_GAP + 0.012, -0.02, 0.02, 'metal'));
+}
+
+// A barn door: a plank slab (two over BARN_PAIR_M) hung on the face spec.barnFace, proud of the casing and a little
+// wider and taller than the opening, on a rail above it that runs on past the side each slab slides to; a strap
+// hanger at each end of a slab and a pull bar near its meeting or leading edge.
+function layoutBarn(out, spec, w, y0, y1, T) {
+    const s = spec.barnFace || 1, over = 0.05;
+    const zIn = s * (T / 2 + CASING_PROUD + 0.015), zOut = zIn + s * BARN_T;
+    const sz0 = Math.min(zIn, zOut), sz1 = Math.max(zIn, zOut);
+    const top = y1 + CASING + 0.02, railY = top + 0.06;
+    const slabs = spec.leaves === 2 ? [[-over, w / 2, -1], [w / 2, w + over, 1]] : [[-over, w + over, 1]];
+    for (const [a, b, dir] of slabs) {
+        out.push(box(a, b, y0 + 0.01, top, sz0, sz1, 'leaf', { split: true }));
+        // Board seams on the outer face, every 0.15 m.
+        const fz0 = s > 0 ? sz1 : sz0 - 0.002, fz1 = s > 0 ? sz1 + 0.002 : sz0;
+        for (let x = a + 0.15; x < b - 0.05; x += 0.15) out.push(box(x - 0.004, x + 0.004, y0 + 0.01, top, fz0, fz1, 'dark'));
+        // A rail across the top and bottom and a diagonal brace between them, in the darker board.
+        const bz0 = s > 0 ? sz1 : sz0 - 0.02, bz1 = s > 0 ? sz1 + 0.02 : sz0;
+        out.push(box(a, b, top - 0.16, top - 0.02, bz0, bz1, 'panel', { face: s, uvRot: true }));
+        out.push(box(a, b, y0 + 0.08, y0 + 0.22, bz0, bz1, 'panel', { face: s, uvRot: true }));
+        const bw = b - a - 0.1, bh = top - 0.16 - (y0 + 0.22), len = Math.hypot(bw, bh) - 0.1, thick = 0.12;
+        const rot = dir * Math.atan2(bh, bw), cx = (a + b) / 2, cy = (y0 + 0.22 + top - 0.16) / 2;
+        const ex = Math.abs(Math.cos(rot)) * len / 2 + Math.abs(Math.sin(rot)) * thick / 2;
+        const ey = Math.abs(Math.sin(rot)) * len / 2 + Math.abs(Math.cos(rot)) * thick / 2;
+        out.push(box(cx - ex, cx + ex, cy - ey, cy + ey, bz0, bz1, 'panel', { face: s, rot, len, thick, cx, cy }));
+        // Strap hangers from the rail down onto the slab, and a pull bar.
+        const hz0 = s > 0 ? sz1 + 0.02 : sz0 - 0.028, hz1 = s > 0 ? sz1 + 0.028 : sz0 - 0.02;
+        for (const hx of [a + 0.12, b - 0.12]) out.push(box(hx - 0.02, hx + 0.02, top - 0.2, railY + 0.03, hz0, hz1, 'iron'));
+        const px = dir > 0 ? a + 0.1 : b - 0.1;
+        out.push(box(px - 0.012, px + 0.012, y0 + 0.85, y0 + 1.2, hz0, hz1, 'iron'));
+    }
+    // The rail, on the wall above the opening, long enough for each slab to slide clear.
+    const rx0 = spec.leaves === 2 ? -w / 2 - over : -over, rx1 = spec.leaves === 2 ? w * 1.5 + over : 2 * w + over;
+    const rz0 = s > 0 ? T / 2 + 0.005 : -T / 2 - 0.035, rz1 = s > 0 ? T / 2 + 0.035 : -T / 2 - 0.005;
+    out.push(box(rx0, rx1, railY - 0.02, railY + 0.02, Math.min(rz0, rz1), Math.max(rz0, rz1), 'iron', { uvRot: true }));
+    return { boxes: out, knobs: [] };
 }
 
 /**
@@ -821,7 +914,7 @@ export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart 
  * A door or window drawn as its own line on top of a wall becomes an opening in that wall: the wall segment it lies
  * on splits around it and takes it in, and the line is dropped. Without this its frame stood in a solid wall, with
  * host pieces of its own. Only a line with no wall beside it counts; one that lies on no wall segment stays as drawn.
- * walls: a floor's snapshot walls ({ points: [{x,y}] in meters, material, materials?, bands?, colors? }), not changed;
+ * walls: a floor's snapshot walls ({ points: [{x,y}] in meters, material, materials?, bands?, colors?, styles? }), not changed;
  * kindOf(material): 'door' | 'window' | 'guardrail' | 'wall'. Returns the walls to build.
  */
 export function absorbOverlayOpenings(walls, kindOf, tol = 0.05) {
@@ -837,6 +930,7 @@ export function absorbOverlayOpenings(walls, kindOf, tol = 0.05) {
             materials: Array.from({ length: n }, (_, i) => segMat(w, i)),
             bands: Array.from({ length: n }, (_, i) => (w.bands && w.bands[i]) ?? null),
             colors: Array.from({ length: n }, (_, i) => (w.colors && w.colors[i]) ?? null),
+            styles: Array.from({ length: n }, (_, i) => (w.styles && w.styles[i]) ?? null),
         };
     });
     let changed = false;
@@ -854,15 +948,16 @@ export function absorbOverlayOpenings(walls, kindOf, tol = 0.05) {
             const h = out[host.wi], k = host.k, a = h.points[k], b = h.points[k + 1];
             const hl = len(a, b), t0 = Math.min(host.t0, host.t1), t1 = Math.max(host.t0, host.t1);
             const at = (t) => ({ ...a, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-            const pts = [], mats = [], bands = [], colors = [];
+            const pts = [], mats = [], bands = [], colors = [], styles = [];
             const hm = h.materials[k], hb = h.bands[k], hc = h.colors[k];
-            if (t0 * hl > 0.01) { pts.push(at(t0)); mats.push(hm); bands.push(hb); colors.push(hc); }
-            mats.push(w.materials[i]); bands.push(w.bands[i]); colors.push(hc);
-            if ((1 - t1) * hl > 0.01) { pts.push(at(t1)); mats.push(hm); bands.push(hb); colors.push(hc); }
+            if (t0 * hl > 0.01) { pts.push(at(t0)); mats.push(hm); bands.push(hb); colors.push(hc); styles.push(null); }
+            mats.push(w.materials[i]); bands.push(w.bands[i]); colors.push(hc); styles.push(w.styles[i]);
+            if ((1 - t1) * hl > 0.01) { pts.push(at(t1)); mats.push(hm); bands.push(hb); colors.push(hc); styles.push(null); }
             h.points.splice(k + 1, 0, ...pts);
             h.materials.splice(k, 1, ...mats);
             h.bands.splice(k, 1, ...bands);
             h.colors.splice(k, 1, ...colors);
+            h.styles.splice(k, 1, ...styles);
             w.materials[i] = null; // absorbed: cut out below
             changed = true;
         }
@@ -878,9 +973,9 @@ export function absorbOverlayOpenings(walls, kindOf, tol = 0.05) {
         };
         for (let i = 0; i < w.points.length - 1; i++) {
             if (w.materials[i] === null) { flush(); continue; }
-            if (!run) run = { ...w, points: [w.points[i]], materials: [], bands: [], colors: [] };
+            if (!run) run = { ...w, points: [w.points[i]], materials: [], bands: [], colors: [], styles: [] };
             run.points.push(w.points[i + 1]);
-            run.materials.push(w.materials[i]); run.bands.push(w.bands[i]); run.colors.push(w.colors[i]);
+            run.materials.push(w.materials[i]); run.bands.push(w.bands[i]); run.colors.push(w.colors[i]); run.styles.push(w.styles[i]);
         }
         flush();
     }
