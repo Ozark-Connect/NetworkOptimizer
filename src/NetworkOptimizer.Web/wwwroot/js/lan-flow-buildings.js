@@ -187,7 +187,7 @@ function _structural(building) {
 // An attached lean-to drawn on a floor (a carport or porch off a wall): an open run of Open (Posts) segments, both
 // ends on the floor's outline (the largest closed wall). It is built on its own (posts, header, a lean-to roof off the
 // outline, a slab) and left out of the building's shape, or its corners outside the outline spoil the roof.
-const ANNEX_END_TOL_M = 0.15;
+const ANNEX_END_TOL_M = 0.15, ANNEX_CLEAR_M = 2.4;
 function _annexWalls(walls) {
     const out = new Set();
     let main = null, area = 0;
@@ -2728,11 +2728,15 @@ function _buildAnnexes(floor, scale, floorY, wallH, building, parent, reg) {
         const d = (p) => (p.x - edge.a.x) * nx + (p.z - edge.a.z) * nz;
         const depth = Math.max(...loop.map(d));
         if (depth <= 1e-6) continue;
-        const rise = Math.min(depth * LEAN_TO_PITCH, maxRise);
+        // The fall keeps ANNEX_CLEAR_M under the header at the posts (a vehicle's clearance), so a deep run off a
+        // standard eave gets a low-slope roof (about 1 in 12), as attached carports are built.
+        const headerH = HEADER_H_M * scale * 0.8;
+        const clearFall = Math.max(0, highY - floorY - headerH - ANNEX_CLEAR_M * scale * 0.8);
+        const rise = Math.min(depth * LEAN_TO_PITCH, maxRise, clearFall);
         const y = (p) => highY - rise * Math.max(0, Math.min(1, d(p) / depth));
 
         // Posts and the header along the open run.
-        const bars = [], seen = new Set(), headerH = HEADER_H_M * scale * 0.8;
+        const bars = [], seen = new Set();
         for (let i = 0; i < loop.length - 1; i++) {
             const a = loop[i], b = loop[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
             if (len < 0.05 * scale) continue;
