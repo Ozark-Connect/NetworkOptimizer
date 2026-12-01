@@ -2506,19 +2506,25 @@ window.fpEditor = {
             var same = hs.every(function (h) { return h.pct === hs[0].pct && h.from === hs[0].from; });
             html += this._heightRowHtml(same ? hs[0] : null, heightCall);
         }
-        if (mats.every(function (mm) { return self._isPaintable(mm); })) {
-            var exts = segs.map(function (s) { return self._segExtSide(walls[s.wi], s.si); });
-            if (exts.every(function (e) { return e !== 0; })) {
-                var role = function (key) {
-                    var vals = segs.map(function (s, i) {
-                        var c = self._segColor(walls[s.wi], s.si) || {}, outKey = exts[i] === 1 ? 'a' : 'b';
-                        return (key === 'ext' ? c[outKey] : c[outKey === 'a' ? 'b' : 'a']) || null;
-                    });
-                    return vals.every(function (v) { return v === vals[0]; }) ? vals[0] : null;
-                };
-                html += this._colorRowsHtml([{ key: 'ext', label: 'Exterior', hex: role('ext') }, { key: 'int', label: 'Interior', hex: role('int') }],
-                    this._presetsFor(mats[0]), colorCall, mats.every(function (mm) { return self._unfinishedOk(mm); }));
-            }
+        // Colors cover the paintable segments in the selection (doors and windows are skipped): Exterior when any of them
+        // is an exterior wall (its outside face), Interior always (inside faces, and both faces of a partition).
+        var paint = segs.filter(function (s, i) { return self._isPaintable(mats[i]); });
+        if (paint.length) {
+            var pmats = paint.map(function (s) { return self._segMaterial(walls[s.wi], s.si); });
+            var exts = paint.map(function (s) { return self._segExtSide(walls[s.wi], s.si); });
+            var role = function (key) {
+                var vals = [];
+                paint.forEach(function (s, i) {
+                    var c = self._segColor(walls[s.wi], s.si) || {};
+                    if (exts[i] === 0) { if (key === 'int') vals.push(c.a || null, c.b || null); return; }
+                    var outKey = exts[i] === 1 ? 'a' : 'b';
+                    vals.push((key === 'ext' ? c[outKey] : c[outKey === 'a' ? 'b' : 'a']) || null);
+                });
+                return vals.length && vals.every(function (v) { return v === vals[0]; }) ? vals[0] : null;
+            };
+            var rows = exts.some(function (e) { return e !== 0; }) ? [{ key: 'ext', label: 'Exterior', hex: role('ext') }] : [];
+            rows.push({ key: 'int', label: 'Interior', hex: role('int') });
+            html += this._colorRowsHtml(rows, this._presetsFor(pmats[0]), colorCall, pmats.every(function (mm) { return self._unfinishedOk(mm); }));
         }
         return html;
     },
@@ -2602,15 +2608,22 @@ window.fpEditor = {
     },
 
     // Applies a color by role ('ext' or 'int') to each segment's own exterior or interior side.
+    // Paints a role across segments: 'ext' the outside face of exterior walls, 'int' their inside face and both faces of
+    // an interior partition. Doors, windows, and other unpaintable segments in the selection are left alone.
     _applyRoleColor: function (segs, role, hex) {
-        var self = this, touched = [];
+        var self = this, touched = [], value = hex ? String(hex).toLowerCase() : null;
         segs.forEach(function (s) {
             var wall = self._allWalls[s.wi];
-            if (!wall) return;
+            if (!wall || !self._isPaintable(self._segMaterial(wall, s.si))) return;
             var ext = self._segExtSide(wall, s.si);
-            if (ext === 0) return;
-            var outKey = ext === 1 ? 'a' : 'b';
-            self._setSegColor(wall, s.si, role === 'ext' ? outKey : (outKey === 'a' ? 'b' : 'a'), hex ? String(hex).toLowerCase() : null);
+            if (ext === 0) {
+                if (role !== 'int') return;
+                self._setSegColor(wall, s.si, 'a', value);
+                self._setSegColor(wall, s.si, 'b', value);
+            } else {
+                var outKey = ext === 1 ? 'a' : 'b';
+                self._setSegColor(wall, s.si, role === 'ext' ? outKey : (outKey === 'a' ? 'b' : 'a'), value);
+            }
             if (touched.indexOf(wall) < 0) touched.push(wall);
         });
         return touched;
