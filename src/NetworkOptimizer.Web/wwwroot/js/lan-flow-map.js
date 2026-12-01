@@ -226,6 +226,9 @@ function isRadioLink(link, radioClouds) {
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
 function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
 
+// A Wi-Fi link's assumed rate when none is known: 144 Mbps, a 2x2 802.11n radio at 20 MHz.
+const WIFI_ASSUMED_BPS = 144_000_000;
+
 // A cable's resting opacity: solid enough to read as a cable, not faded.
 const CABLE_REST_OPACITY = 0.7;
 
@@ -2231,8 +2234,10 @@ export class LanFlowMap {
         // A Virtual Hub's member link has no speed of its own (one physical port, no per-member rate):
         // it is that port, so it takes the hub link's speed. Left speedless it drew thinner than 100 Mbps
         // beside a hub on 10 GbE. The 2D map draws members inside the hub, so only the hub link shows.
-        // A radio member (link.radio) has no rate of its own over the air: the slimmest Wi-Fi girth.
-        const baseRadius = this._pipeRadiusForCapacity(link.radio ? null : link.capacityBps || this._hubPortCapacity?.get(link.fromNodeId));
+        // A radio link with no known rate (a Sonos speaker on its mesh, a client UniFi has no rate for) draws at
+        // WIFI_ASSUMED_BPS: a 2x2 802.11n radio at 20 MHz. A radio member never takes its hub's port speed.
+        const cap = link.radio ? null : link.capacityBps || this._hubPortCapacity?.get(link.fromNodeId);
+        const baseRadius = this._pipeRadiusForCapacity(cap || (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul || link.radio ? WIFI_ASSUMED_BPS : null));
         if (!Number.isFinite(baseRadius)) {
             console.warn('[LanFlowMap] NaN pipe radius for link', link.id,
                 '| capacityBps:', link.capacityBps, '(type:', typeof link.capacityBps, ')');
