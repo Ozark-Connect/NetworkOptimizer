@@ -259,11 +259,11 @@ export function buildBuildings(snap, opts = {}) {
             // with no roof stays: its guardrail segments build as railings (lifted by its offset), its Open (Posts)
             // segments as gaps.
             const wallFloor = { ...built, walls: built.walls.filter((w) => ext.get(w)?.roof !== 'lean-to') };
+            const groundY = (groundFloor ? groundFloor.z : floor.z) * scale * 0.8;
             const lifts = new Map();
-            for (const [w, x] of ext) if (x.offsetM) lifts.set(w, x.offsetM * scale * 0.8);
+            for (const [w, x] of ext) { const l = _extLift(x, floorY, groundY, scale); if (l) lifts.set(w, l); }
             _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
             _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
-            const groundY = (groundFloor ? groundFloor.z : floor.z) * scale * 0.8;
             _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg);
             _buildCabinets(built, scale, floorY, bGroup, reg);
         });
@@ -2970,7 +2970,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY, wallH, building, p
         const edge = { a: pts[pts.length - 1], b: pts[0] };
         const dx = edge.b.x - edge.a.x, dz = edge.b.z - edge.a.z, L = Math.hypot(dx, dz);
         if (x.shape !== 'loop' && L < 1e-6) continue;
-        const surfY = floorY + x.offsetM * sy;
+        const surfY = floorY + _extLift(x, floorY, groundY, scale);
         const deck = x.surface === 'deck';
         const segs = [];
         for (let i = 0; i < pts.length - 1; i++) {
@@ -3381,6 +3381,16 @@ const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
 // A raised deck: 6x6 posts at most 2.4 m apart under a 2x10 rim. A balcony's slab edge is 0.2 m.
 const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 0.235 }, SLAB_EDGE = { w: 0.04, d: 0.2 };
 const DECK_RAISED_M = 0.5;   // higher above the ground than this, a deck gets a rim and posts
+const DECK_GRADE_M = 0.2;    // a deck at grade stands on its joists: its boards at least this far above the ground
+
+// How far an extension's surface stands above its floor, in scene units: its stored offset. With none, Deck Boards
+// on the ground floor rise to DECK_GRADE_M, so a deck at grade shows its thickness (a skirt) and never lies flat on
+// the ground. A concrete slab stays flush.
+function _extLift(x, floorY, groundY, scale) {
+    const sy = scale * 0.8;
+    if (x.offsetM) return x.offsetM * sy;
+    return x.surface === 'deck' && floorY - groundY < DECK_GRADE_M * sy ? groundY + DECK_GRADE_M * sy - floorY : 0;
+}
 const DECK_TILE_M = 2.4, DECK_BOARD_M = 0.14;
 
 // A floor's open sides: 4x4 posts at the ends of every Open (Posts) or guardrail segment of its outline and at most
