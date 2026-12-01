@@ -2161,6 +2161,9 @@
         await LoadBuildings();
         var previousBuildingId = _selectedBuildingId;
         _selectedBuildingId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        // Done Editing, or another building: no edit popup stays open on the one left behind.
+        if (_selectedBuildingId != previousBuildingId && _mapInitialized)
+            await JS.InvokeVoidAsync("fpEditor.closeEditPopups");
         _selectedBuilding = _buildings.FirstOrDefault(b => b.Id == _selectedBuildingId);
         _floors = _selectedBuilding?.Floors ?? new();
         _selectedFloorId = 0;

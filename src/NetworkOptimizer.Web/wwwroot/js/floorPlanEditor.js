@@ -2407,6 +2407,22 @@ window.fpEditor = {
             'onchange="fpEditor.changeSegWidth(' + wi + ',' + si + ')"> ft' + center + '</div>';
     },
 
+    // Closes every edit popup on the map (wall, segment group, stair, cabinet, AP) and clears the selection: called when
+    // the building being edited changes or editing ends.
+    closeEditPopups: function () {
+        var m = this._map;
+        if (!m) return;
+        var popups = [];
+        m.eachLayer(function (l) { if (l instanceof L.Popup) popups.push(l); });
+        popups.forEach(function (p) { m.closePopup(p); });
+        this._clearMultiSel();
+        this._wallSelection = { wallIdx: null, segIdx: null };
+        if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
+        this._apPopupTarget = null;
+        this._cabinetPopupAt = null;
+        this._stairPopupAt = null;
+    },
+
     // Slides a door or window along its wall to the middle of its room: between the nearest walls that meet or cross
     // its wall line on either side, never past the in-line wall pieces beside it. Its width stays.
     centerSeg: function (wi, si) {
