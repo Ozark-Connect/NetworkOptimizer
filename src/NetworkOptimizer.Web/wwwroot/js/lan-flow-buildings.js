@@ -2485,7 +2485,8 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
             : solid({ color: paint.clone().multiplyScalar(k), roughness });
         const mats = [finish(0.94, 0.6), finish(1, 0.5), counter,
             solid({ color: 0x1c1e22, roughness: 0.9 }), solid({ color: METAL_COLOR, ...METAL_FINISH })];
-        const M = _segmentFrame(A, B, floorY, scale);
+        // 3 mm up: a bottom face on the floor plane z-fights it from below as the camera moves.
+        const M = _segmentFrame(A, B, floorY + 0.003 * scale, scale);
         const g = geo.build(); g.applyMatrix4(M);
         const mesh = new THREE.Mesh(g, mats);
         mesh.castShadow = true;
