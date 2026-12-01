@@ -1963,6 +1963,11 @@ window.fpEditor = {
 
         this._updateWallToolbox();
 
+        // A change made from a selection's popup saved and came back here: select the same walls again.
+        var keep = this._pendingSel;
+        this._pendingSel = null;
+        if (keep && this._wallsEditable) this._restoreSel(keep);
+
         // Click on map (not on wall) clears selection
         if (!this._wallMapClickBound) {
             this._wallMapClickBound = true;
@@ -2297,7 +2302,7 @@ window.fpEditor = {
         };
         move(wall.points[si], -da);
         move(wall.points[si + 1], db);
-        this._saveWallsAndClose([wall]);
+        this._saveWallsAndClose([wall], this._captureSel());
     },
 
     // Height and color rows for a group of segments [{ wi, si }]. Height shows when every one is wall kind; colors
@@ -2328,27 +2333,60 @@ window.fpEditor = {
         return html;
     },
 
-    _saveWallsAndClose: function (touched) {
+    // keep: the selection to restore once the save comes back through updateWalls (_captureSel); omitted, the
+    // selection ends with the save.
+    _saveWallsAndClose: function (touched, keep) {
         var self = this;
         (touched || this._allWalls).forEach(function (w) { if (w) self._collapseMaterials(w); });
         this._map.closePopup();
         this._wallSelection = { wallIdx: null, segIdx: null };
         if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
+        this._pendingSel = keep || null;
         this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+    },
+
+    // What is selected now (one segment, a whole shape, or a multi-selection) and where its popup sits.
+    _captureSel: function () {
+        var m = this._map, pop = m && m._popup, at = pop && m.hasLayer(pop) ? pop.getLatLng() : null;
+        if (this._multiSel && this._multiSel.length) return { kind: 'multi', sel: this._multiSel.slice(), at: at };
+        var s = this._wallSelection;
+        if (s && s.wallIdx !== null && s.wallIdx !== undefined)
+            return { kind: s.segIdx === null ? 'shape' : 'seg', wi: s.wallIdx, si: s.segIdx, at: at };
+        return null;
+    },
+
+    // Selects them again and reopens the popup with the saved values. Indices hold: these changes never add or
+    // remove a wall or a segment.
+    _restoreSel: function (keep) {
+        var walls = this._allWalls || [];
+        var ok = function (wi, si) { return walls[wi] && si >= 0 && si < walls[wi].points.length - 1; };
+        if (keep.kind === 'multi') {
+            var sel = keep.sel.filter(function (s) { return ok(s.wi, s.si); });
+            this._showMultiSel(sel);
+            if (sel.length && keep.at) this._openMultiSelPopup(keep.at);
+            return;
+        }
+        var si = keep.kind === 'seg' ? keep.si : 0;
+        if (!ok(keep.wi, si)) return;
+        var p = walls[keep.wi].points[si], q = walls[keep.wi].points[si + 1];
+        var at = keep.at || L.latLng((p.lat + q.lat) / 2, (p.lng + q.lng) / 2);
+        // _wallSegClick's second level (the whole shape) needs a segment of that wall already selected.
+        this._wallSelection = keep.kind === 'shape' ? { wallIdx: keep.wi, segIdx: 0 } : { wallIdx: null, segIdx: null };
+        this._wallSegClick({ latlng: at }, keep.wi, si);
     },
 
     changeSegHeight: function (wi, si) {
         var wall = this._allWalls[wi], h = this._readHeightRow();
         if (!wall || !h) return;
         this._setSegHeight(wall, si, h.pct, h.from);
-        this._saveWallsAndClose([wall]);
+        this._saveWallsAndClose([wall], this._captureSel());
     },
 
     changeWallHeight: function (wi) {
         var wall = this._allWalls[wi], h = this._readHeightRow();
         if (!wall || !h) return;
         for (var si = 0; si < wall.points.length - 1; si++) this._setSegHeight(wall, si, h.pct, h.from);
-        this._saveWallsAndClose([wall]);
+        this._saveWallsAndClose([wall], this._captureSel());
     },
 
     changeMultiHeight: function () {
@@ -2361,15 +2399,16 @@ window.fpEditor = {
             self._setSegHeight(wall, s.si, h.pct, h.from);
             if (touched.indexOf(wall) < 0) touched.push(wall);
         });
+        var keep = this._captureSel();
         this._clearMultiSel();
-        this._saveWallsAndClose(touched);
+        this._saveWallsAndClose(touched, keep);
     },
 
     changeSegColor: function (wi, si, side, hex) {
         var wall = this._allWalls[wi];
         if (!wall) return;
         this._setSegColor(wall, si, side, hex ? String(hex).toLowerCase() : null);
-        this._saveWallsAndClose([wall]);
+        this._saveWallsAndClose([wall], this._captureSel());
     },
 
     // Applies a color by role ('ext' or 'int') to each segment's own exterior or interior side.
@@ -2392,15 +2431,16 @@ window.fpEditor = {
         if (!wall) return;
         var segs = [];
         for (var si = 0; si < wall.points.length - 1; si++) segs.push({ wi: wi, si: si });
-        this._saveWallsAndClose(this._applyRoleColor(segs, role, hex));
+        this._saveWallsAndClose(this._applyRoleColor(segs, role, hex), this._captureSel());
     },
 
     changeMultiColor: function (role, hex) {
         var sel = this._multiSel;
         if (!sel) return;
         var touched = this._applyRoleColor(sel, role, hex);
+        var keep = this._captureSel();
         this._clearMultiSel();
-        this._saveWallsAndClose(touched);
+        this._saveWallsAndClose(touched, keep);
     },
 
     // ── Wall Operations (called from popup onclick) ──────────────────
@@ -2424,6 +2464,7 @@ window.fpEditor = {
         if (wall.materials) {
             for (var k = 0; k < wall.materials.length; k++) wall.materials[k] = mat;
         }
+        this._pendingSel = this._captureSel();
         this._map.closePopup();
         this._wallSelection = { wallIdx: null, segIdx: null };
         if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
@@ -2444,6 +2485,7 @@ window.fpEditor = {
             if (wall.materials[k2] !== mat) { allSame = false; break; }
         }
         if (allSame) wall.material = mat;
+        this._pendingSel = this._captureSel();
         this._map.closePopup();
         this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
     },
@@ -3098,6 +3140,7 @@ window.fpEditor = {
             wall.materials[s.si] = mat;
         });
         this._allWalls.forEach(function (w) { self._collapseMaterials(w); });
+        this._pendingSel = this._captureSel();
         this._clearMultiSel();
         this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
     },
