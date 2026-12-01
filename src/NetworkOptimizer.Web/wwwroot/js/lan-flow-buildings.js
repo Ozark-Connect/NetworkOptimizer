@@ -2365,6 +2365,35 @@ const CABINET_STAINS = new Set(['#a67c52', '#7a4a2a', '#5c3a1e', '#3b2a1e', '#8a
 // Stone stays matte enough not to bloom under the room lights.
 const COUNTER_LOOKS = { stone: { color: '#d6d3cc', roughness: 0.55, envMapIntensity: 0.6 }, laminate: { color: '#c9c3b6', roughness: 0.65 } };
 
+// A cabinet drawn to a wall's centerline (as the editor snaps it) stops at the wall's face: its back, and a side
+// against a wall, pull in to half the wall's thickness off any parallel wall they sit within. Plan meters; the front
+// edge pa-pb stays. Null when too small.
+function _cabinetToWallFaces(pa, pb, pc, segs) {
+    let L = Math.hypot(pb.x - pa.x, pb.y - pa.y), D = Math.hypot(pc.x - pb.x, pc.y - pb.y);
+    if (L < 0.1 || D < 0.05) return null;
+    const u = { x: (pb.x - pa.x) / L, y: (pb.y - pa.y) / L }, v = { x: (pc.x - pb.x) / D, y: (pc.y - pb.y) / D };
+    const half = WALL_THICKNESS_M / 2, reach = half + 0.03;
+    const on = (p, d) => (p.x - pa.x) * d.x + (p.y - pa.y) * d.y;
+    const overlaps = (s, d, lo, hi) => { const a = on(s.a, d), b = on(s.b, d); return Math.max(a, b) > lo + 0.05 && Math.min(a, b) < hi - 0.05; };
+    let s0 = 0, s1 = L, back = D;
+    for (const s of segs) {
+        const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+        if (len < 0.05) continue;
+        const w = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
+        if (Math.abs(w.x * u.x + w.y * u.y) > 0.98 && overlaps(s, u, 0, L)) {
+            const at = on(s.a, v);
+            if (Math.abs(at - D) < reach) back = Math.min(back, at - half);
+        } else if (Math.abs(w.x * v.x + w.y * v.y) > 0.98 && overlaps(s, v, 0, D)) {
+            const at = on(s.a, u);
+            if (Math.abs(at) < reach) s0 = Math.max(s0, at + half);
+            if (Math.abs(at - L) < reach) s1 = Math.min(s1, at - half);
+        }
+    }
+    if (s1 - s0 < 0.1 || back < 0.05) return null;
+    const P = (a, d) => ({ x: pa.x + u.x * a + v.x * d, y: pa.y + u.y * a + v.y * d });
+    return { pa: P(s0, 0), pb: P(s1, 0), L: s1 - s0, D: back, center: P((s0 + s1) / 2, back / 2) };
+}
+
 // A floor's cabinet runs, as opaque solids: carcass and fronts in the run's paint, a countertop on a base run.
 // The front is the stored edge, else Auto (cabinetFront against the floor's walls).
 function _buildCabinets(floor, scale, floorY, parent, reg) {
@@ -2381,12 +2410,12 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
         if (!pts || pts.length !== 4) continue;
         // A stored front is 0 to 3; the server sends null for Auto (and null >= 0 is true in JS).
         const f = Number.isInteger(cab.front) && cab.front >= 0 && cab.front <= 3 ? cab.front : cabinetFront(pts, segs);
-        const pa = pts[f], pb = pts[(f + 1) % 4], pc = pts[(f + 2) % 4];
-        const L = Math.hypot(pb.x - pa.x, pb.y - pa.y), D = Math.hypot(pc.x - pb.x, pc.y - pb.y);
-        if (L < 0.1 || D < 0.05) continue;
+        const fit = _cabinetToWallFaces(pts[f], pts[(f + 1) % 4], pts[(f + 2) % 4], segs);
+        if (!fit) continue;
+        const { pa, pb, L, D } = fit;
         // The layout puts the body behind the front (local -z): order the front edge so the rectangle lies there.
         let A = toScene(pa, scale), B = toScene(pb, scale);
-        const C = toScene({ x: pts.reduce((s, p) => s + p.x, 0) / 4, y: pts.reduce((s, p) => s + p.y, 0) / 4 }, scale);
+        const C = toScene(fit.center, scale);
         if ((C.x - A.x) * -(B.z - A.z) + (C.z - A.z) * (B.x - A.x) > 0) [A, B] = [B, A];
         const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, STANDARD_WALL_HEIGHT_M);
         const SLOT = { carcass: 0, front: 1, counter: 2, dark: 3, metal: 4 };
