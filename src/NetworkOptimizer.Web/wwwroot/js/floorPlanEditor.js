@@ -2,6 +2,9 @@
 // Provides map, AP markers, wall drawing, heatmap, and floor overlay management
 function esc(s) { if (!s) return ''; var d = document.createElement('div'); d.textContent = s; return d.innerHTML.replace(/"/g, '&quot;'); }
 
+// How many wall changes Undo Wall can step back through on one floor.
+var WALL_UNDO_LIMIT = 50;
+
 window.fpEditor = {
 
     // ── State ────────────────────────────────────────────────────────
@@ -1950,6 +1953,13 @@ window.fpEditor = {
         // The second caller passes no height config: keep the last one.
         if (heightCfgJson) { try { this._heightCfg = JSON.parse(heightCfgJson); } catch (e) { } }
 
+        // Walls that are not the editor's own last save (another floor, a building move, an import) start a new
+        // undo history: Undo never puts one floor's walls on another.
+        if (wallsJson !== this._wallsSaved) {
+            this._wallHistory = [];
+            this._wallsSaved = wallsJson;
+        }
+
         if (!this._wallLayer) this._wallLayer = L.layerGroup().addTo(m);
         this._wallLayer.clearLayers();
         if (this._wallHighlightLayer) {
@@ -2484,7 +2494,7 @@ window.fpEditor = {
         this._wallSelection = { wallIdx: null, segIdx: null };
         if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
         this._pendingSel = keep || null;
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        this._saveWalls();
     },
 
     // What is selected now (one segment, a whole shape, or a multi-selection) and where its popup sits.
@@ -2593,7 +2603,7 @@ window.fpEditor = {
             this._map.closePopup();
             this._wallSelection = { wallIdx: null, segIdx: null };
             if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
-            this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+            this._saveWalls();
         }
     },
 
@@ -2610,7 +2620,7 @@ window.fpEditor = {
         this._map.closePopup();
         this._wallSelection = { wallIdx: null, segIdx: null };
         if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        this._saveWalls();
     },
 
     changeSegMat: function (wi, si, mat) {
@@ -2629,7 +2639,7 @@ window.fpEditor = {
         if (allSame) wall.material = mat;
         this._pendingSel = this._captureSel();
         this._map.closePopup();
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        this._saveWalls();
     },
 
     splitSeg: function (wi, si) {
@@ -2647,7 +2657,7 @@ window.fpEditor = {
         if (wall.styles) wall.styles.splice(si, 0, wall.styles[si] || null);
         this._map.closePopup();
         this._wallSelection = { wallIdx: null, segIdx: null };
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        this._saveWalls();
     },
 
     deleteSeg: function (wi, si) {
@@ -2713,7 +2723,7 @@ window.fpEditor = {
         }
         this._map.closePopup();
         this._wallSelection = { wallIdx: null, segIdx: null };
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        this._saveWalls();
     },
 
     // ── Stairs ───────────────────────────────────────────────────────
@@ -3295,8 +3305,9 @@ window.fpEditor = {
     _undoLastPoint: function () {
         var cw = this._currentWall;
         if (!cw || cw.points.length === 0) {
-            // Undo Wall never touches stairs, and Undo Point with no stair in progress does nothing.
-            if (this._drawKind === 'walls') this.deleteLastWall();
+            // With no point to drop, Undo steps back the walls in Draw Layout or while selecting. Drawing stairs or
+            // cabinets, it never touches walls.
+            if (this._drawKind === 'walls' || this._drawSelect) this.deleteLastWall();
             return;
         }
         cw.points.pop();
@@ -3363,7 +3374,7 @@ window.fpEditor = {
             draw: st.mode === 'walls' ? 'Done Drawing' : 'Draw Layout',
             stairs: stairsMode ? 'Done Drawing Stairs' : 'Draw Stairs',
             cabinets: cabinetsMode ? 'Done Drawing Cabinets' : 'Draw Cabinets',
-            // While selecting there is no point to undo: Undo removes the last wall, as outside drawing.
+            // While selecting there is no point to undo: Undo steps back the last wall change, as outside drawing.
             undo: drawing && !this._drawSelect ? 'Undo Point' : 'Undo Wall',
             aps: st.mode === 'aps' ? 'Done' : st.apLabel,
             'plan-aps': st.mode === 'plan-aps' ? 'Done' : st.planLabel,
@@ -3379,7 +3390,8 @@ window.fpEditor = {
         var disabled = {
             pan: false, select: !this._selectOffered,
             draw: !st.floor, stairs: !st.floor, cabinets: !st.floor, aps: false, 'plan-aps': false,
-            undo: !st.floor || (!!this._drawSelect && this._drawKind !== 'walls')
+            // Outside drawing (and while selecting), Undo Wall needs a change to step back.
+            undo: !st.floor || (!this._drawing() && !(this._wallHistory && this._wallHistory.length))
         };
         var el = this._wallToolbox && this._wallToolbox.getContainer();
         if (el) {
@@ -3522,7 +3534,7 @@ window.fpEditor = {
         this._allWalls.forEach(function (w) { self._collapseMaterials(w); });
         this._pendingSel = this._captureSel();
         this._clearMultiSel();
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        this._saveWalls();
     },
 
     // Drops the per-segment list when every segment shares one material. Spans (a window's sill and head, a wall's
@@ -3794,7 +3806,7 @@ window.fpEditor = {
         if (!sel || sel.length === 0) return;
         this._removeSegments(sel);
         this._clearMultiSel();
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        this._saveWalls();
     },
 
     _removeSegments: function (sel) {
@@ -3901,7 +3913,7 @@ window.fpEditor = {
         this._joinAtEnds(w);
         this._clearMultiSel();
         if (this._map) this._map.closePopup();
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        this._saveWalls();
     },
 
     _wallArea: function (wall) {
@@ -3984,7 +3996,7 @@ window.fpEditor = {
             }
             self._wallHighlightLayer.clearLayers();
             self._wallSelection = { wallIdx: null, segIdx: null };
-            self._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(self._allWalls));
+            self._saveWalls();
         };
         self._activeMoveHandlers = { moveHandler: moveHandler, finishHandler: finishMove };
         m.on('mousemove', moveHandler);
@@ -4064,7 +4076,7 @@ window.fpEditor = {
             });
 
             // Save this floor's walls and stairs, then tell Blazor to move the entire building
-            self._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(self._allWalls));
+            self._saveWalls();
             if ((self._stairs || []).length) self._dotNetRef.invokeMethodAsync('SaveStairsFromJs', JSON.stringify(self._stairs));
             if ((self._cabinets || []).length) self._dotNetRef.invokeMethodAsync('SaveCabinetsFromJs', JSON.stringify(self._cabinets));
             self._dotNetRef.invokeMethodAsync('OnBuildingMoveFromJs', dLat, dLng);
@@ -4074,10 +4086,31 @@ window.fpEditor = {
         m.on('click', finishMove);
     },
 
+    // Every wall save goes through here: the walls as they were go on the floor's undo history first.
+    _saveWalls: function () {
+        var json = JSON.stringify(this._allWalls || []);
+        if (this._wallsSaved != null && this._wallsSaved !== json) {
+            this._wallHistory = this._wallHistory || [];
+            this._wallHistory.push(this._wallsSaved);
+            if (this._wallHistory.length > WALL_UNDO_LIMIT) this._wallHistory.shift();
+        }
+        this._wallsSaved = json;
+        if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', json);
+        if (this._toolboxState) this._renderToolbox();
+    },
+
+    // Undo Wall: puts back the floor's walls as they were before the last change (a drawn wall, a moved window, a
+    // delete). Never pop the last wall in the list: edits reorder it, and that removed a building's whole outline.
     deleteLastWall: function () {
-        if (!this._allWalls || this._allWalls.length === 0) return;
-        this._allWalls.pop();
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls));
+        if (!this._wallHistory || this._wallHistory.length === 0) return;
+        var prev = this._wallHistory.pop();
+        this._allWalls = JSON.parse(prev);
+        this._wallsSaved = prev;
+        this._clearMultiSel();
+        this._wallSelection = { wallIdx: null, segIdx: null };
+        if (this._map) this._map.closePopup();
+        if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', prev);
+        if (this._toolboxState) this._renderToolbox();
     },
 
     // Snap to nearby vertices from existing walls and background walls (adjacent floors)
@@ -4908,7 +4941,7 @@ window.fpEditor = {
         }
 
         // Always notify C# to save walls and reset _isDrawingShape
-        this._dotNetRef.invokeMethodAsync('SaveWallsFromJs', JSON.stringify(this._allWalls || []));
+        this._saveWalls();
         this._clearShapeInProgress();
     },
 
