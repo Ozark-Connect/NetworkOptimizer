@@ -71,5 +71,14 @@ public class LanCabinetTests
         HeatmapDataCache.CabinetWalls(json, 2.0)[0].Spans![0]!.Top.Should().BeApproximately(1.95, 1e-9);
         HeatmapDataCache.CabinetWalls("{not json", null).Should().BeEmpty();
         HeatmapDataCache.CabinetWalls(null, null).Should().BeEmpty();
+        // Valid JSON with nulls skips the bad run, never throws.
+        HeatmapDataCache.CabinetWalls("[null,{\"points\":null},{\"points\":[null,null,null,null]}]", null).Should().BeEmpty();
+        // The same for stairs: their openings skip the bad entry.
+        var floors = new[]
+        {
+            new NetworkOptimizer.Storage.Models.FloorPlan { FloorNumber = 1, StairsJson = "[null,{\"points\":null},{\"points\":[null,null]}]" },
+            new NetworkOptimizer.Storage.Models.FloorPlan { FloorNumber = 2 },
+        };
+        HeatmapDataCache.StairOpenings(floors).Should().BeEmpty();
     }
 }

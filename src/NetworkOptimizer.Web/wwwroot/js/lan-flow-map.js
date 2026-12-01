@@ -1146,6 +1146,7 @@ export class LanFlowMap {
                     if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
                     else disposeMat(obj.material);
                 }
+                if (obj.customDepthMaterial) disposeMat(obj.customDepthMaterial);
             });
             while (g.children.length) g.remove(g.children[0]);
         };
@@ -2928,8 +2929,6 @@ export class LanFlowMap {
             // Use modulo (not reset) to preserve leftover time and avoid drift
             // that would settle the effective cap below the target.
             accumulator = accumulator % this._frameMs;
-            // The crash guard's boot flag clears once 120 frames have rendered on the high tier.
-            if (this._guardFrames > 0 && --this._guardFrames === 0) { try { localStorage.removeItem(DETAIL_BOOT_KEY); } catch { } }
 
             // The fly-in waits for two smooth frames in a row (under 50 ms), or 3 s at most; a touch from the viewer
             // while it waits cancels it, so it never pulls the view away from them.
@@ -3078,14 +3077,18 @@ export class LanFlowMap {
             // a fade, fly-in, nudge, or shadow is under way, or the viewer or new data touched it in the last
             // STILL_WAKE_MS; otherwise once a second, so a change no one flagged still shows. Live or playing, every
             // frame draws, up to the cap.
-            const cam = this.camera, tgt = this.controls?.target;
-            const sig = [cam.position.x, cam.position.y, cam.position.z, cam.quaternion.x, cam.quaternion.y, cam.quaternion.z,
-                cam.quaternion.w, tgt?.x, tgt?.y, tgt?.z, this.canvas.width, this.canvas.height].map((v) => (v ?? 0).toFixed(5)).join();
-            const keyHeld = !!this._keys && Object.keys(this._keys).some((k) => this._keys[k]);
-            const busy = !this._paused || keyHeld || !!this._flyInWait || now < (this._flyInUntil || 0) || !!this._repositionMode
-                || !!this._wallsFading || this._shadowDirty || sig !== this._stillSig || now < (this._wakeUntil || 0);
-            this._stillSig = sig;
-            if (!busy && now - (this._lastDrawAt || 0) < 1000) return;
+            if (this._paused) {
+                const cam = this.camera, tgt = this.controls?.target;
+                const v = [cam.position.x, cam.position.y, cam.position.z, cam.quaternion.x, cam.quaternion.y, cam.quaternion.z,
+                    cam.quaternion.w, tgt?.x ?? 0, tgt?.y ?? 0, tgt?.z ?? 0, this.canvas.width, this.canvas.height];
+                const last = this._stillSig || (this._stillSig = new Float64Array(12).fill(NaN));
+                let moved = false;
+                for (let i = 0; i < 12; i++) { if (!(Math.abs(v[i] - last[i]) < 1e-5)) moved = true; last[i] = v[i]; }
+                const keyHeld = !!this._keys && Object.keys(this._keys).some((k) => this._keys[k]);
+                const busy = moved || keyHeld || !!this._flyInWait || now < (this._flyInUntil || 0) || !!this._repositionMode
+                    || !!this._wallsFading || this._shadowDirty || now < (this._wakeUntil || 0);
+                if (!busy && now - (this._lastDrawAt || 0) < 1000) return;
+            }
             this._lastDrawAt = now;
 
             // Freeze particle motion while paused (Live or Historic) so the
@@ -3130,6 +3133,9 @@ export class LanFlowMap {
 
             // Render through the composer so bloom + tone mapping apply.
             this.composer.render();
+            // The crash guard's boot flag clears once 120 frames have actually drawn on the high tier (never counting
+            // ticks skipped off screen or while still).
+            if (this._guardFrames > 0 && --this._guardFrames === 0) { try { localStorage.removeItem(DETAIL_BOOT_KEY); } catch { } }
             // After the render we have up-to-date matrixWorld for every node group;
             // project them to screen space for the floating DOM labels and WAN pills.
             this._updateFloatingLabels();

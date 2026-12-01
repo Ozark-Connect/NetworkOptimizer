@@ -2348,6 +2348,9 @@
 
     private async Task SelectFloor(int floorId)
     {
+        // A stair or cabinet popup edits by index on the floor it opened on: it closes before another floor loads.
+        if (floorId != _selectedFloorId && _mapInitialized)
+            await JS.InvokeVoidAsync("fpEditor.closeEditPopups");
         _selectedFloorId = floorId;
         _selectedFloor = _floors.FirstOrDefault(f => f.Id == floorId);
         if (_selectedFloor != null)

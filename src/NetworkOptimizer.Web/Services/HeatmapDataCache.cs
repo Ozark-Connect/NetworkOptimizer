@@ -110,7 +110,8 @@ public sealed class HeatmapDataCache
         var ceiling = floorHeightM ?? WallHeights.StandardWallHeightM;
         foreach (var c in cabinets ?? new())
         {
-            if (c.Points.Count != 4) continue;
+            // Stored JSON is whatever a client PUT: a null entry or corner skips that run, never the site's heatmap.
+            if (c?.Points is not { Count: 4 } || c.Points.Any(p => p == null)) continue;
             var (bottom, top) = CabinetKinds.Band(c.Kind?.Trim().ToLowerInvariant(), ceiling);
             var span = new WallSpanValue { Bottom = bottom > 0 ? bottom : null, Top = top };
             result.Add(new PropagationWall
@@ -141,6 +142,7 @@ public sealed class HeatmapDataCache
             catch (System.Text.Json.JsonException) { continue; }
             foreach (var s in stairs ?? new())
             {
+                if (s?.Points == null || s.Points.Any(p => p == null)) continue;
                 var up = !string.Equals(s.To, "down", StringComparison.OrdinalIgnoreCase);
                 int? upper = up ? numbers.Where(n => n > f.FloorNumber).Select(n => (int?)n).FirstOrDefault() : f.FloorNumber;
                 if (up && upper == null) continue;

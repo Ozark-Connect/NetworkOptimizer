@@ -80,14 +80,17 @@ public class FloorPlanService : IFloorPlanAdminService
     private readonly SiteContextService _siteContext;
     private readonly ILogger<FloorPlanService> _logger;
     private readonly string _floorPlanDirectory;
+    private readonly LanFlowMap.LanFlowMapCache? _lanMapCache;
 
     public FloorPlanService(
         NetworkOptimizer.Storage.Services.SiteDbContextFactory siteDbFactory,
         SiteContextService siteContext,
-        ILogger<FloorPlanService> logger)
+        ILogger<FloorPlanService> logger,
+        LanFlowMap.LanFlowMapCache lanMapCache)
         : this(siteDbFactory, siteContext, logger,
             GetFloorPlanDirectory(siteContext.Slug, siteContext.IsDefault))
     {
+        _lanMapCache = lanMapCache;
     }
 
     /// <summary>
@@ -111,8 +114,13 @@ public class FloorPlanService : IFloorPlanAdminService
     /// images are per-site rows; the main-DB factory would show the main site's
     /// buildings on every site's WiFi optimizer / floor plan / heatmap.
     /// </summary>
-    private NetworkOptimizerDbContext CreateSiteDb() =>
-        _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
+    private NetworkOptimizerDbContext CreateSiteDb()
+    {
+        var db = _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
+        // Any saved change to buildings or floors rebuilds the 3D map's snapshot on its next fetch, not up to 30 s later.
+        if (_lanMapCache != null) db.SavedChanges += (_, _) => _lanMapCache.MarkStale();
+        return db;
+    }
 
     /// <summary>A site's floor plan directory. The default site's is the floor plan root itself.</summary>
     internal static string GetFloorPlanDirectory(string slug, bool isDefault)

@@ -583,7 +583,10 @@ public class PropagationService
                 {
                     var lat = ap.Latitude + t * (pointLat - ap.Latitude);
                     var lng = ap.Longitude + t * (pointLng - ap.Longitude);
-                    if (openings.Any(o => StairFootprint.Contains(o, lat, lng))) continue;
+                    var throughOpening = false;
+                    foreach (var o in openings)
+                        if (StairFootprint.Contains(o, lat, lng)) { throughOpening = true; break; }
+                    if (throughOpening) continue;
                 }
             }
 
@@ -616,7 +619,7 @@ public class PropagationService
             if (!TryIntersect(apLat, apLng, pointLat, pointLng, wall.Lat1, wall.Lng1, wall.Lat2, wall.Lng2, out var t))
                 continue;
             var z = zAp + t * (zRx - zAp);
-            if (z >= floorBase + wall.Bottom * DefaultFloorHeightMeters && z <= floorBase + wall.Top * DefaultFloorHeightMeters)
+            if (z >= floorBase + wall.Bottom && z <= floorBase + wall.Top)
                 totalLoss += MaterialAttenuation.GetAttenuation(wall.Material, band);
         }
 
@@ -657,6 +660,8 @@ public class PropagationService
                 var kind = WallHeights.KindOf(material);
                 // Only walls and guardrails go by their band; doors and windows keep their full loss.
                 var banded = kind is WallKind.Wall or WallKind.Guardrail && (bottom > 0 || top < 1);
+                // In meters on the floor's own height, as AP and receiver heights are: never the 3 m slab spacing.
+                var floorH = wall.FloorHeightM is > 0.5 ? wall.FloorHeightM.Value : WallHeights.StandardWallHeightM;
 
                 segments.Add(new WallSegment
                 {
@@ -666,8 +671,8 @@ public class PropagationService
                     Lng2 = wall.Points[i + 1].Lng,
                     Material = material,
                     Banded = banded,
-                    Bottom = bottom,
-                    Top = top,
+                    Bottom = bottom * floorH,
+                    Top = top * floorH,
                 });
             }
         }
@@ -808,7 +813,7 @@ public class PropagationService
         public string Material;
         /// <summary>A wall or guardrail with a height band: attenuates only where the ray crosses inside it.</summary>
         public bool Banded;
-        /// <summary>The band as fractions of the floor height.</summary>
+        /// <summary>The band in meters above its floor (the fractions times the floor's own height), the frame AP heights use.</summary>
         public double Bottom, Top;
     }
 }

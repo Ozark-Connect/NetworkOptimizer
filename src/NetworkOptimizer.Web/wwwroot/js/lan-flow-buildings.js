@@ -230,7 +230,8 @@ export function buildBuildings(snap, opts = {}) {
         const holes = _buildStairs(building, scale, bGroup, reg);
 
         building.floors.forEach((floor, fi) => {
-            if (floor.floorNumber > maxFloorNum) maxFloorNum = floor.floorNumber;
+            // The roof sits on the top floor with walls: a floor holding only stairs or cabinets never lifts it.
+            if (floor.floorNumber > maxFloorNum && (structural.floors[fi]?.walls || []).length) maxFloorNum = floor.floorNumber;
             const floorY = floor.z * scale * 0.8;
             const sFloor = structural.floors[fi];
 

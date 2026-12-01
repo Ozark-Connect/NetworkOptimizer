@@ -4443,6 +4443,9 @@ window.fpEditor = {
 
             // Save this floor's walls and stairs, then tell Blazor to move the entire building
             self._saveWalls();
+            // The move spans every floor, its APs, stairs, and cabinets: Undo Wall cannot take it back on one floor.
+            self._wallHistory = [];
+            self._renderToolbox();
             if ((self._stairs || []).length) self._dotNetRef.invokeMethodAsync('SaveStairsFromJs', JSON.stringify(self._stairs));
             if ((self._cabinets || []).length) self._dotNetRef.invokeMethodAsync('SaveCabinetsFromJs', JSON.stringify(self._cabinets));
             self._dotNetRef.invokeMethodAsync('OnBuildingMoveFromJs', dLat, dLng);
@@ -5000,6 +5003,8 @@ window.fpEditor = {
             if (self._drawSelect) return;
             L.DomEvent.stopPropagation(e);
             L.DomEvent.preventDefault(e);
+            // A cabinet run ends on its third click, never a double-click: its doubled point is dropped on arrival.
+            if (self._drawKind === 'cabinets') return;
             // The dblclick includes two click events that each add a point.
             // The second click's point is a duplicate - wait for it to arrive
             // from C# interop, pop it, then commit.
@@ -5203,6 +5208,10 @@ window.fpEditor = {
     addWallPoint: function (lat, lng, material, color) {
         var m = this._map;
         if (!m) return;
+        // A cabinet's depth click on its second point (a double-click's second click) is no depth: it is dropped.
+        var cw0 = this._currentWall;
+        if (this._drawKind === 'cabinets' && cw0 && cw0.points.length === 2
+            && m.distance(L.latLng(lat, lng), L.latLng(cw0.points[1].lat, cw0.points[1].lng)) < 0.05) return;
 
         if (!this._currentWall) {
             this._currentWall = { points: [], material: material, materials: [] };
