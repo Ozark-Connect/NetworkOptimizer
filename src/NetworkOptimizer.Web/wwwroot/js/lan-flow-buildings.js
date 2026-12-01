@@ -1782,6 +1782,27 @@ function _buildGroundShadow(buildings, scale, group, grades = [], terrainAt = nu
     group.add(plane);
 }// -- walls --------------------------------------------------------------------
 
+// 1 if the +normal side (face 4) of segment a-b lies farther from the outline (segs) than its other side, -1 if
+// nearer, 0 with no outline or a tie.
+function _awayFromOutline(a, b, segs) {
+    if (!segs || !segs.length) return 0;
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1e-9) return 0;
+    const nx = -(b.z - a.z) / len, nz = (b.x - a.x) / len, mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+    const off = 0.25 * len;
+    const dist = (px, pz) => {
+        let best = Infinity;
+        for (const s of segs) {
+            const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, l2 = dx * dx + dz * dz;
+            const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - s.a.x) * dx + (pz - s.a.z) * dz) / l2)) : 0;
+            best = Math.min(best, Math.hypot(px - s.a.x - t * dx, pz - s.a.z - t * dz));
+        }
+        return best;
+    };
+    const plus = dist(mx + nx * off, mz + nz * off), minus = dist(mx - nx * off, mz - nz * off);
+    return Math.abs(plus - minus) < 1e-6 ? 0 : plus > minus ? 1 : -1;
+}
+
 // 1 if the +normal side (face 4) of segment a-b is outside the floor's exterior walls, -1 if it is inside, 0 if
 // both sides are (a partition, or an outline that does not close). Ray parity, so a concave outline is right too.
 function _shellSide(a, b, shell) {
@@ -1935,7 +1956,12 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         let exterior = false;
         for (let i = 0; i < pts.length - 1 && !exterior; i++) exterior = EXTERIOR_SHELL.has(_segMat(wall, i));
         if (!exterior) continue;
-        for (let i = 0; i < pts.length - 1; i++) shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
+        // Its doors and windows are shell too; its railing or Open (Posts) pieces never are (a deck's railing drawn on
+        // into a shed's walls put the railing in the shell and turned the shed's siding inside out).
+        for (let i = 0; i < pts.length - 1; i++) {
+            const k = _kindOf(_segMat(wall, i));
+            if (k !== 'guardrail' && k !== 'open') shell.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale) });
+        }
     }
     // The floor's outline loop (closed, four or more points, the largest area among its structural walls): a brick,
     // concrete, or log outline is no FINISHED_EXTERIOR shell, but its doors still need an outside.
@@ -2135,7 +2161,9 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
         // The exterior texture side: 1 = the +normal face (slot 4) is outside. Never by the centroid: on a concave
         // outline that put siding inside.
-        const shellSide = _shellSide(a, b, shell);
+        // An exterior wall outside the outline that the shell cannot settle (a shed built against the house, whose test
+        // ray crosses the house twice): its outside is the face farther from the outline.
+        const shellSide = _shellSide(a, b, shell) || (EXTERIOR_SHELL.has(mat) ? _awayFromOutline(a, b, outlineSegs) : 0);
         const side = shellSide || winding;
         // Which face of an opening is outside, for its one-sided parts (sill, threshold, deadbolt): the shell's
         // answer, else the outline loop's for a segment of that loop, else 0 (an interior wall: symmetric parts).
