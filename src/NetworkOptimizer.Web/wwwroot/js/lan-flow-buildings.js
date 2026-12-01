@@ -4189,8 +4189,10 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         const firstPart = parent.children.length;
         const groundY = groundAt.get(w) ?? groundY0;
         const pts = w.points.map((p) => toScene(p, scale));
-        // The roof's high edge: a run's closing line, its last point to its first.
-        const edge = { a: pts[pts.length - 1], b: pts[0] };
+        // The roof's high edge: the run's ledger (the building's wall it stands against), so the roof squares with the
+        // building; else its closing line, its last point to its first (askew where one end stops short for an opening).
+        const edge = x.ledger && x.shape !== 'loop' ? { a: toScene(x.ledger.a, scale), b: toScene(x.ledger.b, scale) }
+            : { a: pts[pts.length - 1], b: pts[0] };
         const dx = edge.b.x - edge.a.x, dz = edge.b.z - edge.a.z, L = Math.hypot(dx, dz);
         if (x.shape !== 'loop' && L < 1e-6) continue;
         const surfY = surfaceY.get(w) ?? floorY + _extLift(x, floorY, groundY, scale);
