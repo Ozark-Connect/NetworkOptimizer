@@ -1257,11 +1257,14 @@ export function extensionRuns(walls, kindOf) {
     for (const w of walls || []) {
         const p = w.points || [], nSeg = p.length - 1;
         if (nSeg < 1) continue;
-        let rails = false, light = true, allRails = true;
+        // A door in a railing is its gate: part of the railing, never a wall that joins the run to the building.
+        let rails = false;
+        for (let i = 0; i < nSeg; i++) if (_segKindOf(w, i, kindOf) === 'guardrail') rails = true;
+        let light = true, allRails = true;
         for (let i = 0; i < nSeg; i++) {
-            const k = _segKindOf(w, i, kindOf);
-            if (k === 'guardrail') rails = true; else allRails = false;
-            if (k !== 'guardrail' && k !== 'open') light = false;
+            const k = _segKindOf(w, i, kindOf), gate = rails && k === 'door';
+            if (k !== 'guardrail' && !gate) allRails = false;
+            if (k !== 'guardrail' && k !== 'open' && !gate) light = false;
         }
         if (!light) continue;
         const first = p[0], last = p[nSeg];
