@@ -346,12 +346,14 @@ export function buildBuildings(snap, opts = {}) {
             }
             const groundY = (groundFloor ? groundFloor.z : floor.z) * scale * 0.8;
             // Each extension's surface height (scene): its floor's level, on a crawl space the crawl floor under its
-            // footprint, plus its offset or the lift to grade.
-            const surfaceY = new Map();
+            // footprint, plus its offset or the lift to grade. On a crawl space the grade is that crawl floor (where
+            // the foundation walls' bottoms meet the ground), so a deck there rises from it, never from floor 1.
+            const surfaceY = new Map(), groundAt = new Map();
             for (const [w, x] of ext) {
                 const c = x.footprint.reduce((s, p) => ({ x: s.x + p.x / x.footprint.length, y: s.y + p.y / x.footprint.length }), { x: 0, y: 0 });
-                const sc = toScene(c, scale), base = crawlWall ? crawl.y(sc.x, sc.z) : floorY;
-                surfaceY.set(w, base + _extLift(x, base, groundY, scale));
+                const sc = toScene(c, scale), base = crawlWall ? crawl.y(sc.x, sc.z) : floorY, ground = crawlWall ? base : groundY;
+                surfaceY.set(w, base + _extLift(x, base, ground, scale));
+                groundAt.set(w, ground);
             }
             const lifts = new Map();
             for (const [w, y] of surfaceY) if (Math.abs(y - floorY) > 1e-6) lifts.set(w, y - floorY);
@@ -367,7 +369,7 @@ export function buildBuildings(snap, opts = {}) {
                 _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
                 _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
             }
-            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY);
+            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt);
             _buildCabinets(built, scale, floorY, bGroup, reg);
         });
 
@@ -3742,13 +3744,14 @@ function _barsMesh(bars, mat, scale) {
 // by its height above the ground. A roofed run also gets a lean-to falling from the building's eave to wood posts and
 // a header, its railings built per bay between those posts. On a run with no roof an Open (Posts) segment is an
 // opening in the railing: never give it posts. The roof is in the cutaway like the main roof.
-function _buildExtensions(floor, ext, scale, floorY, groundY, wallH, building, parent, reg, surfaceY = new Map()) {
+function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map()) {
     if (!ext.size) return;
     const sy = scale * 0.8, highY = floorY + wallH, maxRise = 1.2 * sy;
     const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
     const wood = () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 });
     const up = new THREE.Vector3(0, 1, 0);
     for (const [w, x] of ext) {
+        const groundY = groundAt.get(w) ?? groundY0;
         const pts = w.points.map((p) => toScene(p, scale));
         // The roof's high edge: a run's closing line, its last point to its first.
         const edge = { a: pts[pts.length - 1], b: pts[0] };
