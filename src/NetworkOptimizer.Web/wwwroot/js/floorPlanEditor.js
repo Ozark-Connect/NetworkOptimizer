@@ -2950,6 +2950,7 @@ window.fpEditor = {
         if (this._cabinets.length === 0) { this._cabinetLayer.clearLayers(); return; }
         var mod;
         try { mod = await this._stairsModule(); } catch (e) { return; }
+        this._openingsReady = mod;
         if (token !== this._cabinetsToken) return;
         this._cabinetLayer.clearLayers();
         this._cabinets.forEach(function (cab, i) { self._drawCabinet(mod, cab, i); });
@@ -3000,7 +3001,12 @@ window.fpEditor = {
         var styles = this._cabinetStyles.filter(function (s) { return s[0] !== 'glass' || kind === 'upper'; });
         var style = styles.some(function (s) { return s[0] === cab.style; }) ? cab.style : 'shaker';
         var btnStyle = 'padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin:2px';
+        var run = this._cabinetRun(cab);
+        var widthRow = run ? '<div style="display:flex;gap:4px;align-items:center;justify-content:center;margin-bottom:6px">Width ' +
+            '<input id="fp-cab-w" type="number" min="1" max="98" step="0.5" value="' + (Math.round(run.len * 3.28084 * 10) / 10) +
+            '" style="width:60px;' + st + '" onchange="fpEditor.changeCabinetWidth(' + idx + ')"> ft</div>' : '';
         var html = '<div style="text-align:center;min-width:200px;padding-top:14px;font-size:12px;color:#cbd5e1">' +
+            widthRow +
             row('Kind', 'kind', this._cabinetKinds, kind) +
             row('Style', 'style', styles, style) +
             (kind === 'base' ? row('Countertop', 'counter', this._countertops, cab.counter || 'stone') : '') +
@@ -3032,6 +3038,53 @@ window.fpEditor = {
             cab.front = (this._cabinetFrontOf(mod, cab) + 1) % 4;
         }
         else return;
+        this._saveCabinets();
+        if (this._cabinetPopupAt) this._openCabinetPopup(idx, this._cabinetPopupAt);
+    },
+
+    // A run's front edge and its length along it, in meters: the stored or Auto front once the layout module has loaded
+    // (it has whenever cabinets are drawn), else the longer edge. Null for a malformed run.
+    _cabinetRun: function (cab) {
+        var pts = cab && cab.points;
+        if (!pts || pts.length !== 4) return null;
+        var self = this, edge = function (i) { var d = self._segMeters(pts[i], pts[(i + 1) % 4]); return Math.hypot(d.x, d.y); };
+        var f = this._openingsReady ? this._cabinetFrontOf(this._openingsReady, cab) : (edge(0) >= edge(1) ? 0 : 1);
+        var d = this._segMeters(pts[f], pts[(f + 1) % 4]), len = Math.hypot(d.x, d.y);
+        return len < 0.01 ? null : { f: f, len: len, ux: d.x / len, uy: d.y / len };
+    },
+
+    // Resizes a run along its front. The end standing against a wall (within 0.3 m) stays put and the other end moves;
+    // with neither or both against a wall, both ends move half.
+    changeCabinetWidth: function (idx) {
+        var self = this, cab = this._cabinets && this._cabinets[idx], input = document.getElementById('fp-cab-w');
+        var run = this._cabinetRun(cab), ft = input && parseFloat(input.value);
+        if (!run || !isFinite(ft)) return;
+        var pts = cab.points, f = run.f, delta = Math.max(0.3, Math.min(30, ft / 3.28084)) - run.len;
+        if (Math.abs(delta) < 0.005) return;
+        // How far an end edge's middle is from the nearest wall, in meters.
+        var gap = function (i, j) {
+            var mid = { lat: (pts[i].lat + pts[j].lat) / 2, lng: (pts[i].lng + pts[j].lng) / 2 }, best = Infinity;
+            (self._allWalls || []).forEach(function (w) {
+                for (var k = 0; k < w.points.length - 1; k++) {
+                    var a = self._segMeters(mid, w.points[k]), b = self._segMeters(mid, w.points[k + 1]);
+                    var ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
+                    var t = L2 ? Math.max(0, Math.min(1, -(a.x * ex + a.y * ey) / L2)) : 0;
+                    best = Math.min(best, Math.hypot(a.x + t * ex, a.y + t * ey));
+                }
+            });
+            return best;
+        };
+        var atA = gap((f + 3) % 4, f) <= 0.3, atB = gap((f + 1) % 4, (f + 2) % 4) <= 0.3;
+        var moveA = atA && !atB ? 0 : atB && !atA ? delta : delta / 2, moveB = delta - moveA;
+        var move = function (p, m) {
+            var kx = 111320 * Math.cos(p.lat * Math.PI / 180);
+            p.lat += run.uy * m / 110540;
+            p.lng += run.ux * m / kx;
+        };
+        move(pts[f], -moveA);
+        move(pts[(f + 3) % 4], -moveA);
+        move(pts[(f + 1) % 4], moveB);
+        move(pts[(f + 2) % 4], moveB);
         this._saveCabinets();
         if (this._cabinetPopupAt) this._openCabinetPopup(idx, this._cabinetPopupAt);
     },

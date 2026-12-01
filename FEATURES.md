@@ -606,7 +606,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Draw Stairs: straight, L-shaped, or switchback stairs, up or down, shown on the floors they join; the heatmap passes through their opening
     - A door or window's Width, resized about its middle, and **Center** on its wall; a wood door's Style, or Auto (louvered onto a closet, Shed with Glass in a shed over 15 m2, Shed in a smaller one), for one door, a shape, or a selection
     - A change made from a wall's popup keeps the walls selected
-    - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths); Kind, Style, Countertop, Color, and Turn Front per run; the heatmap counts a cabinet only at its height
+    - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths); Width, Kind, Style, Countertop, Color, and Turn Front per run (Width keeps the end against a wall in place); the heatmap counts a cabinet only at its height
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace
     - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs (adopted APs by MAC, the rest as planned APs)
     - Custom materials named as railings import as guardrails; a custom material's height band becomes the wall's height (Fill Above & Below keeps it full height)
