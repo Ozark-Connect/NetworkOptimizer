@@ -2836,7 +2836,13 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         }));
         underside = _roofUnderside(pos, uv, roofIdx.length, scale);
         // Under the trusses' bottom chords (_trusses hangs them below the roof plane, which meets the wall tops).
-        ceiling = topLoop ? _ceiling(topLoop, eaveY - CEILING_DROP_M * scale * 0.8, scale) : null;
+        // No ceiling in a shed-like building or one with unfinished walls: its roof framing is open to the room.
+        const unfinished = (topFloor.walls || []).some((w) => {
+            for (let i = 0; i < (w.points || []).length - 1; i++) if (_segColors(w, i).includes(UNFINISHED)) return true;
+            return false;
+        });
+        const openFramed = sidingLook === 'exterior_shed' || unfinished;
+        ceiling = topLoop && !openFramed ? _ceiling(topLoop, eaveY - CEILING_DROP_M * scale * 0.8, scale) : null;
         const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
         mat = new THREE.MeshStandardMaterial({ ...see, side: THREE.FrontSide, map: _tiledWallTex(shingles), roughness: 0.9,
             emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
