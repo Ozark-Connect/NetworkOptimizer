@@ -126,7 +126,7 @@ public class LanNode
     /// <summary>A client's depth class on the 3D map (<see cref="ClientIcons.ClientBodyDepth"/>). Null as <see cref="BodySizeM"/>.</summary>
     public int? BodyDepth { get; set; }
 
-    /// <summary>Whether a client is a big flat panel (a TV) the 3D map turns parallel to the nearest wall.</summary>
+    /// <summary>Whether a client stands or hangs against a wall (a TV, a sound bar, a big appliance): the 3D map turns it parallel to the nearest one.</summary>
     public bool WallFlat { get; set; }
 
     /// <summary>Whether the device responded to our last poll (for dimming offline nodes).</summary>

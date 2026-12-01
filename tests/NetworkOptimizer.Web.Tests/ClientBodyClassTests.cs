@@ -95,6 +95,7 @@ public class ClientBodyClassTests
 
         Assert.Equal(0.85, body.SizeM);
         Assert.Equal(ClientBodyDepth.Deep, body.Depth);
+        Assert.True(body.WallFlat); // stands against a wall, its back to it, like a TV
     }
 
     [Theory]

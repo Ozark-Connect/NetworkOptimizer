@@ -17,7 +17,7 @@ public enum ClientBodyDepth
 /// <summary>A client's body on the 3D map.</summary>
 /// <param name="SizeM">Its longest side in metres when the camera is closest.</param>
 /// <param name="Depth">How deep the icon is extruded.</param>
-/// <param name="WallFlat">A big flat panel that hangs on or stands against a wall: the map turns it parallel to the nearest one.</param>
+/// <param name="WallFlat">A client that hangs on or stands against a wall (a TV, a sound bar, a big appliance): the map turns it parallel to the nearest one.</param>
 public sealed record ClientBody(double SizeM, ClientBodyDepth Depth, bool WallFlat = false);
 
 /// <summary>
@@ -36,7 +36,8 @@ public static class ClientBodyClass
     private static readonly ClientBody Tower = new(0.5, ClientBodyDepth.Deep);
     // Half again as wide as the speakers it would otherwise be filed with, and along the wall like the TV above it.
     private static readonly ClientBody SoundBar = new(0.7, ClientBodyDepth.Thin, WallFlat: true);
-    private static readonly ClientBody BigAppliance = new(0.85, ClientBodyDepth.Deep);
+    // A washer, dryer, range, or fridge stands against a wall: turned parallel to it like the TV.
+    private static readonly ClientBody BigAppliance = new(0.85, ClientBodyDepth.Deep, WallFlat: true);
     private static readonly ClientBody Television = new(1.1, ClientBodyDepth.Thin, WallFlat: true);
 
     // UniFi fingerprint types the audit files under SmartTV that are not a television.
