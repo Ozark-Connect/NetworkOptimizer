@@ -318,6 +318,7 @@ export function buildBuildings(snap, opts = {}) {
         return { loop: mains[bi], y: gf.z * scale, at };
     }).filter(Boolean);
     const groundAtXZ = _terrain(grades, scale);
+    group.userData.groundAt = groundAtXZ;
 
     buildings.forEach((building, bi) => {
         const structural = structurals[bi];
@@ -4204,7 +4205,10 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
                         if (seen.has(id)) continue;
                         seen.add(id);
-                        const footTop = Math.min(top - 0.1 * sy, (slopeAt ? slopeAt(p.x, p.z) : groundY)) + DECK_FOOTING.h * sy;
+                        // On the ground at its own spot; where the ground comes up to the rim the deck rests at grade there,
+                        // with no post or footing (never one held up under the rim, which leveled them all).
+                        const footTop = (slopeAt ? slopeAt(p.x, p.z) : groundY) + DECK_FOOTING.h * sy;
+                        if (footTop > top - 0.05 * sy) continue;
                         under.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, postTop, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
                         piers.push({ a: new THREE.Vector3(p.x, footTop - DECK_FOOTING.depth * sy, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
