@@ -1713,13 +1713,50 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
     // mitred tall wall would keep a diagonal end above its short partner). `cover` is the union of the other bands
     // there: the end face draws only where they leave this segment's band open.
     const halfD = wallD / 2;
+    const prisms = segs.filter((s) => s.kind !== 'guardrail' && s.kind !== 'open' && !isStorefront(s))
+        .map((s) => ({ a: s.a, b: s.b, band: s.kind === 'wall' ? s.band : [0, 1] }));
+    const covers = (outer, inner) => outer[0] <= inner[0] + 0.01 && outer[1] >= inner[1] - 0.01;
+    // A wall ending against the side of another (a T: on a vertex two collinear walls share, or part way along one)
+    // stops at that wall's near face, never at its center line: there its top and ends would show inside the other
+    // wall. Only against a wall at least as tall; null when this is no such stem.
+    const teeEnds = (p, q, band, others, d, n) => {
+        let e = null, through = null;
+        for (let x = 0; x < others.length && !e; x++) for (let y = x + 1; y < others.length; y++) {
+            const o1 = others[x], o2 = others[y], l1 = Math.hypot(o1.q.x - p.x, o1.q.z - p.z), l2 = Math.hypot(o2.q.x - p.x, o2.q.z - p.z);
+            const e1 = { x: (o1.q.x - p.x) / l1, z: (o1.q.z - p.z) / l1 }, e2 = { x: (o2.q.x - p.x) / l2, z: (o2.q.z - p.z) / l2 };
+            if (e1.x * e2.x + e1.z * e2.z < -0.98 && covers(o1.band, band) && covers(o2.band, band)) { e = e1; through = [o1.band, o2.band]; break; }
+        }
+        if (!e) {
+            const tol = 0.01 * (wallD / WALL_THICKNESS_M);
+            for (const w of prisms) {
+                const vx = w.b.x - w.a.x, vz = w.b.z - w.a.z, L2 = vx * vx + vz * vz;
+                if (L2 < 1e-12 || !covers(w.band, band)) continue;
+                const t = ((p.x - w.a.x) * vx + (p.z - w.a.z) * vz) / L2, L = Math.sqrt(L2);
+                if (t * L <= halfD || (1 - t) * L <= halfD) continue;
+                if (Math.hypot(w.a.x + vx * t - p.x, w.a.z + vz * t - p.z) > tol) continue;
+                e = { x: vx / L, z: vz / L }; through = [w.band];
+                break;
+            }
+        }
+        if (!e) return null;
+        const m = { x: -e.z, z: e.x }, dm = d.x * m.x + d.z * m.z;
+        if (Math.abs(dm) < 0.2) return null;   // nearly along the other wall: no stem
+        const side = Math.sign(dm), at = (s) => {
+            const p1 = { x: p.x + n.x * s * halfD, z: p.z + n.z * s * halfD };
+            const k = (side * halfD - ((p1.x - p.x) * m.x + (p1.z - p.z) * m.z)) / dm;
+            return { x: p1.x + d.x * k, z: p1.z + d.z * k };
+        };
+        return { plus: at(1), minus: at(-1), cover: [...others.map((o) => o.band), ...through] };
+    };
     const faceEnds = (p, q, band) => {
         const len = Math.hypot(q.x - p.x, q.z - p.z), d = { x: (q.x - p.x) / len, z: (q.z - p.z) / len };
         const n = { x: -d.z, z: d.x };
         const square = { plus: { x: p.x + n.x * halfD, z: p.z + n.z * halfD }, minus: { x: p.x - n.x * halfD, z: p.z - n.z * halfD } };
         const others = (ends.get(key(p)) || []).filter((o) => !(Math.abs(o.q.x - q.x) < 1e-6 && Math.abs(o.q.z - q.z) < 1e-6));
         const cover = others.map((o) => o.band);
-        if (others.length !== 1 || Math.abs(others[0].band[0] - band[0]) > 0.01 || Math.abs(others[0].band[1] - band[1]) > 0.01) return { ...square, cover };
+        if (others.length !== 1 || Math.abs(others[0].band[0] - band[0]) > 0.01 || Math.abs(others[0].band[1] - band[1]) > 0.01) {
+            return teeEnds(p, q, band, others, d, n) || { ...square, cover };
+        }
         const o = others[0], ol = Math.hypot(o.q.x - p.x, o.q.z - p.z), e = { x: (o.q.x - p.x) / ol, z: (o.q.z - p.z) / ol };
         const m = { x: -e.z, z: e.x };
         const meet = (s) => {
