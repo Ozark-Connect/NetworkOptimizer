@@ -183,6 +183,13 @@ window.fpEditor = {
                 else if (self._toolboxState.mode === 'aps') self._dotNetRef.invokeMethodAsync('OnApRemoveFromJs', apTarget.mac);
                 return;
             }
+            // Delete/Backspace on an open stair or cabinet popup deletes that stair or cabinet run.
+            var openPopup = self._map && self._map._popup;
+            if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && openPopup && openPopup.isOpen() && openPopup._fpDelete) {
+                e.preventDefault();
+                openPopup._fpDelete();
+                return;
+            }
             if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && self._multiSel && self._multiSel.length > 0) {
                 e.preventDefault();
                 self.deleteMultiSel();
@@ -2793,7 +2800,9 @@ window.fpEditor = {
             '<button onclick="fpEditor.changeStair(' + idx + ',\'floorEnd\')" style="' + btnStyle + '">Swap Ends</button>' +
             (two && s.shape === 'switchback' ? '<button onclick="fpEditor.changeStair(' + idx + ',\'turn\')" style="' + btnStyle + '">Swap Turn</button>' : '') +
             this._popupButtons('<button onclick="fpEditor.deleteStair(' + idx + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
-        L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html).openOn(this._map);
+        var self = this, popup = L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html);
+        popup._fpDelete = function () { self.deleteStair(idx); };
+        popup.openOn(this._map);
     },
 
     changeStair: function (idx, field, value) {
@@ -2840,10 +2849,15 @@ window.fpEditor = {
         var fr = this._stairFrame(a), A = fr.to(a), B = fr.to(b), C = fr.to(c);
         var dx = B.x - A.x, dz = B.z - A.z, len = Math.hypot(dx, dz);
         if (len < 0.1) return null;
-        var nx = -dz / len, nz = dx / len, d = (C.x - A.x) * nx + (C.z - A.z) * nz, s = d < 0 ? -1 : 1, depth = Math.abs(d);
-        this._cabinetDepths.forEach(function (snap) { if (Math.abs(depth - snap) <= 0.06) depth = snap; });
-        depth = Math.max(0.2, Math.min(1.5, depth));
-        var off = { x: nx * depth * s, z: nz * depth * s };
+        var nx = -dz / len, nz = dx / len, d = (C.x - A.x) * nx + (C.z - A.z) * nz, s = d < 0 ? -1 : 1, side = Math.abs(d);
+        // Either order draws a run: along the wall then out, or out from the wall then along it. The shorter side is
+        // the depth, the only one that snaps and clamps; the other is the run's length.
+        if (side <= len) {
+            this._cabinetDepths.forEach(function (snap) { if (Math.abs(side - snap) <= 0.06) side = snap; });
+            side = Math.max(0.2, Math.min(1.5, side));
+        } else side = Math.min(side, 30);
+        var depth = Math.min(len, side);
+        var off = { x: nx * side * s, z: nz * side * s };
         var pts = [A, B, { x: B.x + off.x, z: B.z + off.z }, { x: A.x + off.x, z: A.z + off.z }].map(function (q) {
             var l = fr.from(q);
             return { lat: l.lat, lng: l.lng };
@@ -2922,7 +2936,9 @@ window.fpEditor = {
             }, false) +
             '<button onclick="fpEditor.changeCabinet(' + idx + ',\'front\')" style="' + btnStyle + '">Turn Front</button>' +
             this._popupButtons('<button onclick="fpEditor.deleteCabinet(' + idx + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
-        L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html).openOn(this._map);
+        var popup = L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html);
+        popup._fpDelete = function () { self.deleteCabinet(idx); };
+        popup.openOn(this._map);
     },
 
     changeCabinet: async function (idx, field, value) {
@@ -4379,7 +4395,9 @@ window.fpEditor = {
             if (self._currentWall && self._currentWall.points.length > 0) {
                 var prev = self._currentWall.points[self._currentWall.points.length - 1];
                 // Only apply angle snap if we didn't snap to an existing wall and shift isn't held
-                if (!didSnapToWall && !e.originalEvent.shiftKey) {
+                // A cabinet run's last click needs no angle or length snap: the rectangle squares itself off.
+                var cabinetCorner = self._drawKind === 'cabinets' && self._currentWall.points.length === 2;
+                if (!didSnapToWall && !e.originalEvent.shiftKey && !cabinetCorner) {
                     var snapped = self._snapPoint(prev, lat, lng, false);
                     lat = snapped.lat;
                     lng = snapped.lng;

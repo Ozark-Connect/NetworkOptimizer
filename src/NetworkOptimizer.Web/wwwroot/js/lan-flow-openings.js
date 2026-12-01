@@ -1107,8 +1107,8 @@ export function cabinetBand(kind, ceilingM = 2.9) {
 }
 
 /**
- * Which edge of a drawn cabinet faces the room: the one opposite its back, the edge nearest the floor's walls (on a
- * tie, a long edge). An island, with no wall within 0.3 m of any edge, faces its first long edge.
+ * Which edge of a drawn cabinet faces the room: the one opposite its back, the long edge nearest the floor's walls (a
+ * near-square cabinet may back onto a short edge). An island, with no wall within 0.3 m, faces its first long edge.
  * corners: the rectangle's four points in plan meters ({x, y}); segments: [{ a, b }] of the floor's walls.
  */
 export function cabinetFront(corners, segments) {
@@ -1121,8 +1121,11 @@ export function cabinetFront(corners, segments) {
         return best;
     };
     const gaps = [0, 1, 2, 3].map(gap);
+    // A run's end against a side wall is never its back: short edges count only on a near-square cabinet (a pantry).
+    const nearSquare = Math.min(len(0), len(1)) >= 0.6 * Math.max(len(0), len(1));
+    const order = nearSquare ? [longFirst, longFirst + 2, (longFirst + 1) % 4, (longFirst + 3) % 4] : [longFirst, longFirst + 2];
     let back = -1;
-    for (const i of [longFirst, longFirst + 2, (longFirst + 1) % 4, (longFirst + 3) % 4]) {
+    for (const i of order) {
         if (gaps[i] <= 0.3 && (back < 0 || gaps[i] < gaps[back] - 0.02)) back = i;
     }
     return back < 0 ? longFirst : (back + 2) % 4;
