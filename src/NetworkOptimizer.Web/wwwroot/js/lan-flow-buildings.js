@@ -2999,6 +2999,9 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         const nrm = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
         if (nrm.lengthSq() < 1e-12) { roofIdx.push(t); continue; }
         nrm.normalize();
+        // Faces up before the shingle directions: a triangle wound the other way mirrored its courses against its
+        // neighbors' (a deck roof's earcut triangles come in both windings).
+        if (nrm.y < 0) nrm.negate();
         const up = new THREE.Vector3(0, 1, 0);
         if (Math.abs(nrm.y) < 0.2) {
             const hdir = new THREE.Vector3().crossVectors(up, nrm).normalize();
