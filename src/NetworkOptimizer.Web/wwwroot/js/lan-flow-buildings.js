@@ -4009,6 +4009,9 @@ function _barsMesh(bars, mat, scale) {
 // A footprint (plan meters) grown outward by m along its edges that lie on the run (run: plan points), so a deck reaches
 // past its railing's line; edges along the building stay. Each corner moves to where its two offset edges meet.
 function _growFootprint(fp, run, m) {
+    // Corners under 1 cm apart (where a run's end meets the building's line) are one corner: a sliver edge between them
+    // would steer the offset.
+    fp = fp.filter((p, i) => { const q = fp[(i - 1 + fp.length) % fp.length]; return Math.hypot(p.x - q.x, p.y - q.y) > 0.01; });
     if (!m || fp.length < 3) return fp;
     const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 0.02;
     const onRun = (a, b) => run.some((r, i) => i < run.length - 1 && ((near(a, r) && near(b, run[i + 1])) || (near(b, r) && near(a, run[i + 1]))));
