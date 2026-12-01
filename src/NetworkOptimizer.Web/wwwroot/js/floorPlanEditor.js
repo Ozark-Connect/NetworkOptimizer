@@ -5135,11 +5135,14 @@ window.fpEditor = {
                     var sdy = pts[j + 1].lat - pts[j].lat;
                     var pRef = Math.abs(sdx * Math.cos(refA) + sdy * Math.sin(refA));
                     var pPerp = Math.abs(sdx * Math.cos(refA + Math.PI / 2) + sdy * Math.sin(refA + Math.PI / 2));
+                    // Only a segment square to the drawing (within about 5 degrees of parallel or perpendicular): a
+                    // diagonal piece (a bay's angled side) has no length a square wall should match.
                     var segIsRef = pRef >= pPerp;
                     if (segIsRef !== isRefDir) continue;
+                    if (Math.max(pRef, pPerp) < 0.996 * Math.hypot(sdx, sdy)) continue;
                     var segLen = m.distance(L.latLng(pts[j].lat, pts[j].lng), L.latLng(pts[j + 1].lat, pts[j + 1].lng));
                     var diff = Math.abs(curMeters - segLen);
-                    if (diff < bestDiff && diff > 0.01) {
+                    if (diff < bestDiff) {
                         bestDiff = diff;
                         bestLen = curLen * (segLen / curMeters);
                         bestSource = source + ' seg' + j + ' (' + (segLen * 3.28084).toFixed(1) + "')";
