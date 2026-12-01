@@ -437,6 +437,13 @@ public class UniFiDeviceResponse
     [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? StpVersion { get; set; }
 
+    /// <summary>
+    /// On a cellular modem plugged into a gateway WAN port: the network group ("WAN2") of that WAN,
+    /// which the console writes on the modem's record. Absent on a modem tunneled over the LAN.
+    /// </summary>
+    [JsonPropertyName("wan_networkgroup")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? WanNetworkgroup { get; set; }
 
     /// <summary>A gateway's LAN networks, each with the IPv6 prefixes it hands out.</summary>
     [JsonPropertyName("network_table")]
