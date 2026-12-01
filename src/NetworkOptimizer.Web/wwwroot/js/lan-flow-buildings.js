@@ -19,7 +19,7 @@ const LIGHT_POOL_M = 4.2;
 // updateWallCutaway applies it as the camera moves.
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
-const CUT_FADE_S = 0.35;
+const CUT_FADE_S = 0.6;
 const ROOF_OPACITY = 0.45;
 const ROOF_COLOR = 0x5a6577;
 const FLOOR_COLOR = 0x8a7a68;
@@ -3178,7 +3178,8 @@ function _soffits(out, runs, fascia, outline, scale, sy, fw, fd) {
         const mid = new THREE.Vector3().addVectors(r.e0, r.e1).multiplyScalar(0.5);
         const k0 = fw / 2, k1 = Math.min(1.2 * scale, _distToLoop({ x: mid.x, z: mid.z }, outline));
         if (k1 - k0 < 0.05 * scale) continue;
-        const ys = r.y - fd * r.ny + 0.012 * sy;
+        // Level under the rafter tails, just below the deck at the eave: the fascia hangs on below it.
+        const ys = r.y - 0.035 * sy;
         const at = (k, s) => new THREE.Vector3().addScaledVector(r.out, r.c - k).addScaledVector(r.dir, s);
         const ends = [[r.e0, r.s0], [r.e1, r.s1]].map(([e, s]) => {
             const q = runs.find((o) => o !== r && Math.abs(o.out.dot(r.out)) < 0.9 && (near(o.e0, e) || near(o.e1, e)));
