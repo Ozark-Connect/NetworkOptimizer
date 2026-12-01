@@ -107,6 +107,21 @@ public class WallHeightsTests
     }
 
     [Fact]
+    public void DoorWithOnlyASill_KeepsTheStandardHead()
+    {
+        var (b, t) = WallHeights.Resolve("door_wood", new WallSpanValue { Bottom = 1.4 }, null, 0.9);
+        b.Should().BeApproximately(1.4 / H, 1e-9);
+        t.Should().BeApproximately(WallHeights.DoorHeadM / H, 1e-9);
+    }
+
+    [Fact]
+    public void DoorWithNoSpan_IsUnchanged()
+    {
+        WallHeights.Resolve("door_wood", null, null, 0.9).Should().Be((0d, WallHeights.DoorHeadM / H));
+        WallHeights.Resolve("door_metal", null, null, 2.5).Top.Should().BeApproximately(WallHeights.GarageDoorHeadM / H, 1e-9);
+    }
+
+    [Fact]
     public void ImplausibleFloorHeight_UsesTheStandard()
     {
         WallHeights.Resolve("drywall", new WallSpanValue { Top = 1.45 }, 0.2, 3).Top.Should().BeApproximately(1.45 / H, 1e-9);

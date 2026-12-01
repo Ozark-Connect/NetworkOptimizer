@@ -56,7 +56,8 @@ public static class WallHeights
         var h = wallHeightM is > 0.5 ? wallHeightM.Value : c + FloorFramingM;
         if (span != null && (span.Bottom != null || span.Top != null))
         {
-            var spanTop = span.Top ?? c;
+            // A door with only a sill (a crawl space access door) keeps the standard head, and the gap above it.
+            var spanTop = span.Top ?? (KindOf(material) == WallKind.Door ? DoorHead(material, segmentLengthM) : c);
             var b = span.Bottom is { } sb && sb > 0.03 * c ? Math.Clamp(sb / h, 0, 1) : 0;
             var t = spanTop >= 0.97 * c ? 1 : Math.Clamp(spanTop / h, 0, 1);
             if (t - b >= 0.02) return (b, t);
@@ -66,7 +67,7 @@ public static class WallHeights
         {
             WallKind.Guardrail => (0, GuardrailHeightM / h),
             WallKind.Window => (WindowSillM / h, WindowHeadM / h),
-            WallKind.Door => (0, (segmentLengthM >= GarageDoorMinWidthM && IsWideDoorMaterial(material) ? GarageDoorHeadM : DoorHeadM) / h),
+            WallKind.Door => (0, DoorHead(material, segmentLengthM) / h),
             _ => (0d, 1d),
         };
         bottom = Math.Clamp(bottom, 0, 1);
@@ -74,6 +75,9 @@ public static class WallHeights
         if (top <= bottom) top = Math.Min(1, bottom + 0.02);
         return (bottom, top);
     }
+
+    private static double DoorHead(string? material, double segmentLengthM) =>
+        segmentLengthM >= GarageDoorMinWidthM && IsWideDoorMaterial(material) ? GarageDoorHeadM : DoorHeadM;
 
     private static bool IsWideDoorMaterial(string? material) =>
         string.Equals(material, "door_metal", StringComparison.OrdinalIgnoreCase)

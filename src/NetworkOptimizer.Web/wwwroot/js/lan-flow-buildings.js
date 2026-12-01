@@ -241,8 +241,9 @@ function _crawlSpace(floor, scale, floorY, wallH) {
 }
 
 // The crawl space's outline built floor to ceiling: _warpToCrawl brings its bottom down onto the crawl floor. A door
-// or window is never warped (it would squash): a door stands on the crawl floor at its spot and reaches the ceiling,
-// where the warped header above it lands; a window keeps its own band. wallH: the wall height, scene units.
+// or window is never warped (it would squash): a door stands on the crawl floor at its spot, and its head is where the
+// warp takes the header over it (the standard gap above a door, scaled with the wall); a window keeps its own band.
+// wallH: the wall height, scene units.
 function _fullHeight(wall, crawl, scale, floorY, wallH) {
     const n = (wall.points || []).length - 1, bands = [], ceilY = floorY + wallH;
     for (let i = 0; i < n; i++) {
@@ -250,8 +251,8 @@ function _fullHeight(wall, crawl, scale, floorY, wallH) {
         const band = _segBand(wall, i, mat, Math.hypot(q.x - p.x, q.y - p.y));
         if (kind === 'door') {
             const a = toScene(p, scale), b = toScene(q, scale), g = crawl.y((a.x + b.x) / 2, (a.z + b.z) / 2);
-            const k = (ceilY - g) / wallH, ceiling = floorY + wallH * (_wallH - FLOOR_FRAMING_M) / _wallH;
-            const top = ceilY - (ceilY - ceiling) * k;
+            const k = (ceilY - g) / wallH, head = floorY + wallH * band[1];
+            const top = ceilY - (ceilY - head) * k;
             bands.push([(g - floorY) / wallH, (top - floorY) / wallH]);
         } else bands.push(kind === 'wall' ? [0, band[1]] : band);
     }
