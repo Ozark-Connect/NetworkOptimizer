@@ -1104,7 +1104,9 @@ export const EXT_GAP_MAX_M = 2.0;
 /** A run's end may reach this far inside the outline and still count as on it. */
 const EXT_END_IN_M = 0.5;
 /** An extension's roof and floor values. KEEP IN SYNC: ExtensionKinds (C#), floorPlanEditor.js _extRowsHtml. */
-export const EXT_ROOFS = ['lean-to', 'none'];
+// 'metal': a lean-to covered in standing-seam metal (a deck cover); 'lean-to' is shingled; 'gable' a porch's own pitched
+// roof, its ridge running out from the wall.
+export const EXT_ROOFS = ['lean-to', 'metal', 'gable', 'none'];
 export const EXT_SURFACES = ['concrete', 'deck'];
 /** The furthest an extension sits above or below its floor (one wall height). KEEP IN SYNC: ExtensionKinds.OffsetMaxM (C#). */
 export const EXT_OFFSET_MAX_M = 2.9;
@@ -1213,7 +1215,7 @@ function _runFootprint(wallPts, loop) {
  * The attached extensions among a floor's walls: carports, porches, decks, balconies.
  * walls: [{ points: [{x, y}] in plan meters, material, materials?, roof?, surface?, offsetM? }], not changed.
  * kindOf(material): 'door' | 'window' | 'guardrail' | 'open' | 'wall'.
- * Returns Map(wall -> { shape: 'run' | 'span' | 'loop', roof: 'lean-to' | 'none', surface: 'concrete' | 'deck',
+ * Returns Map(wall -> { shape: 'run' | 'span' | 'loop', roof: 'lean-to' | 'metal' | 'gable' | 'none', surface: 'concrete' | 'deck',
  *                       rails: boolean, offsetM, footprint: [{x, y}], ledger: { a, b } }), the footprint not repeated
  *                       at its end. ledger: the line deck boards run along, the longest stretch of the building's
  *                       side between a run's or span's ends, or a loop's longest segment. attached: [first, last],

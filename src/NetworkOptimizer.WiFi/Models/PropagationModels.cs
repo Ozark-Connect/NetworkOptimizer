@@ -151,7 +151,7 @@ public class PropagationWall
 /// </summary>
 public static class ExtensionKinds
 {
-    public static readonly IReadOnlySet<string> Roofs = new HashSet<string>(StringComparer.Ordinal) { "lean-to", "none" };
+    public static readonly IReadOnlySet<string> Roofs = new HashSet<string>(StringComparer.Ordinal) { "lean-to", "metal", "gable", "none" };
     public static readonly IReadOnlySet<string> Surfaces = new HashSet<string>(StringComparer.Ordinal) { "concrete", "deck" };
     public const double OffsetMaxM = 2.9;
 }

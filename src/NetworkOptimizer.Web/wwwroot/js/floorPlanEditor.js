@@ -2526,7 +2526,7 @@ window.fpEditor = {
         };
         var ft = Math.round((wall.offsetM || 0) * 3.28084 * 10) / 10;
         return '<div class="fp-ext-rows">' +
-            (ext.shape === 'run' ? this._fieldRow('Roof', sel('roof', [['lean-to', 'Lean-to'], ['none', 'None']])) : '') +
+            (ext.shape === 'run' ? this._fieldRow('Roof', sel('roof', [['lean-to', 'Lean-to'], ['gable', 'Gable'], ['metal', 'Metal Cover'], ['none', 'None']])) : '') +
             this._fieldRow('Floor', sel('surface', [['concrete', 'Concrete Slab'], ['deck', 'Deck Boards']])) +
             this._fieldRow('Vertical Offset', '<input id="fp-ext-off" type="number" min="-9.5" max="9.5" step="0.5" value="' + ft + '" ' +
                 'style="width:60px;' + st + '" onchange="fpEditor.changeWallOffset(' + wi + ',this.value)"><span>ft</span>') +
@@ -2535,7 +2535,7 @@ window.fpEditor = {
 
     changeWallExt: function (wi, key, v) {
         var wall = this._allWalls[wi];
-        var ok = { roof: ['lean-to', 'none'], surface: ['concrete', 'deck'] }[key];
+        var ok = { roof: ['lean-to', 'metal', 'gable', 'none'], surface: ['concrete', 'deck'] }[key];
         if (!wall || !ok) return;
         if (v === 'auto') delete wall[key];
         else if (ok.indexOf(v) >= 0) wall[key] = v;
@@ -2968,7 +2968,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=21');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=22');
         return this._openingsMod;
     },
 

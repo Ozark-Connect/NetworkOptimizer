@@ -39,7 +39,13 @@ public class LanWallExtensionTests
     }
 
     [Theory]
-    [InlineData("gable", "marble")]
+    [InlineData("metal")]
+    [InlineData("gable")]
+    public void MetalCoverAndGable_PassThrough(string roof) =>
+        LanFlowMapService.ToLanWall(Run(roof, null), null, Project).Roof.Should().Be(roof);
+
+    [Theory]
+    [InlineData("thatch", "marble")]
     [InlineData("", " ")]
     [InlineData(null, null)]
     public void UnknownOrAbsent_IsNull(string? roof, string? surface)

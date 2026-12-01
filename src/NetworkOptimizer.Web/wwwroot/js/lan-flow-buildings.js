@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs } from './lan-flow-openings.js?v=21';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs } from './lan-flow-openings.js?v=22';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -270,6 +270,7 @@ function _warpToCrawl(objects, crawl, floorY, ceilY) {
 
 // An attached run's lean-to keeps ANNEX_CLEAR_M under its header and a post at most ANNEX_BAY_M apart along its front.
 const ANNEX_CLEAR_M = 2.4, ANNEX_BAY_M = 3.6;
+const EXT_ROOFED = ['lean-to', 'metal', 'gable'];   // a run's roofs (EXT_ROOFS without 'none')
 const DECK_HEADROOM_M = 2.13;   // 7 ft under a covered deck's header
 
 const _interiorTexCache = new Map();
@@ -384,7 +385,7 @@ export function buildBuildings(snap, opts = {}) {
             // A roofed run's railings are built per bay between its roof posts (_buildExtensions), never here. A run
             // with no roof stays: its guardrail segments build as railings (lifted by its offset), its Open (Posts)
             // segments as gaps.
-            let wallFloor = { ...built, walls: built.walls.filter((w) => ext.get(w)?.roof !== 'lean-to') };
+            let wallFloor = { ...built, walls: built.walls.filter((w) => !EXT_ROOFED.includes(ext.get(w)?.roof)) };
             // A crawl space's outline is built floor to ceiling, then the floor's walls are warped down onto its floor.
             const crawlWall = crawl && builtStructural.walls.includes(crawl.outline) ? _fullHeight(crawl.outline) : null;
             if (crawlWall) {
@@ -2951,7 +2952,8 @@ export function updateWallCutaway(group, camera, dt = 0) {
 
 // -- pitched roof -------------------------------------------------------------
 
-function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null } = {}) {
+// panels: standing-seam metal in place of shingles (a run's Metal Cover).
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false } = {}) {
     const eaveY = topFloor.z * scale + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale;
 
@@ -2994,14 +2996,26 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     const outlineLook = _roofGableLook(topFloor, scale);
     const gableTile = _lookTile(outlineLook.look);
     const P = (i) => new THREE.Vector3(verts[i * 3] / scale, verts[i * 3 + 1] / scale, verts[i * 3 + 2] / scale);
+    // Each face's normal, turned up (a deck roof's earcut triangles come in both windings), and each plane's normal: the
+    // area-weighted mean of its faces'. Shingle courses follow the plane's: on a shallow roof a single face's normal is
+    // nearly vertical, so the course direction it gives swings from one triangle to the next.
+    const faceN = [], planes = [];
     for (let t = 0; t < tri; t++) {
         const a = P(t * 3), b = P(t * 3 + 1), c = P(t * 3 + 2);
-        const nrm = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
-        if (nrm.lengthSq() < 1e-12) { roofIdx.push(t); continue; }
-        nrm.normalize();
-        // Faces up before the shingle directions: a triangle wound the other way mirrored its courses against its
-        // neighbors' (a deck roof's earcut triangles come in both windings).
-        if (nrm.y < 0) nrm.negate();
+        const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+        if (n.y < 0) n.negate();
+        const len = n.length();
+        if (len < 1e-12) { faceN.push(null); continue; }
+        const u = n.clone().divideScalar(len);
+        let pl = planes.find((q) => q.dir.dot(u) > 0.999);
+        if (!pl) { pl = { dir: u.clone(), sum: new THREE.Vector3() }; planes.push(pl); }
+        pl.sum.add(n);
+        faceN.push({ u, pl });
+    }
+    for (let t = 0; t < tri; t++) {
+        const a = P(t * 3), b = P(t * 3 + 1), c = P(t * 3 + 2);
+        if (!faceN[t]) { roofIdx.push(t); continue; }
+        const nrm = faceN[t].pl.sum.clone().normalize();
         const up = new THREE.Vector3(0, 1, 0);
         if (Math.abs(nrm.y) < 0.2) {
             const hdir = new THREE.Vector3().crossVectors(up, nrm).normalize();
@@ -3070,10 +3084,16 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         });
         const openFramed = sidingLook === 'exterior_shed' || unfinished;
         ceiling = topLoop && !openFramed ? _ceiling(topLoop, eaveY - CEILING_DROP_M * scale, scale) : null;
-        const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
-        mat = new THREE.MeshStandardMaterial({ ...see, side: THREE.FrontSide, map: _tiledWallTex(shingles), roughness: 0.9,
-            emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
-        _applyRelief(mat, covering === 'architectural-shingles' ? covering : 'shingles', shingles.heightSrc);
+        if (panels) {
+            const metal = _metalPanelTexture();
+            mat = new THREE.MeshStandardMaterial({ ...see, side: THREE.FrontSide, map: metal.map, normalMap: metal.normal,
+                color: 0x9aa1a8, roughness: 0.45, metalness: 0.55, envMapIntensity: 0.7 });
+        } else {
+            const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
+            mat = new THREE.MeshStandardMaterial({ ...see, side: THREE.FrontSide, map: _tiledWallTex(shingles), roughness: 0.9,
+                emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
+            _applyRelief(mat, covering === 'architectural-shingles' ? covering : 'shingles', shingles.heightSrc);
+        }
     }
     const gable = _wallFaceMaterial(outlineLook.look, outlineLook.color);
     Object.assign(gable, see);
@@ -3900,6 +3920,35 @@ function _downsized(c, size) {
 }
 
 const SHINGLE_TILE_M = 3.0;
+
+let _metalTex = null;
+// Standing-seam metal panels on a SHINGLE_TILE_M tile: six 0.5 m pans, their raised seams running up the slope (the
+// tile's v axis, as the shingle UVs lay it). { map, normal }.
+function _metalPanelTexture() {
+    if (_metalTex) return _metalTex;
+    const W = 512, c = document.createElement('canvas'), hc = document.createElement('canvas');
+    c.width = c.height = hc.width = hc.height = W;
+    const ctx = c.getContext('2d'), hx = hc.getContext('2d');
+    const pan = W / 6;
+    for (let k = 0; k < 6; k++) {
+        const x0 = k * pan, g = ctx.createLinearGradient(x0, 0, x0 + pan, 0);
+        g.addColorStop(0, '#c9ced3'); g.addColorStop(0.5, '#dfe3e6'); g.addColorStop(1, '#c4c9ce');
+        ctx.fillStyle = g; ctx.fillRect(x0, 0, pan, W);
+        ctx.fillStyle = '#9ea4aa'; ctx.fillRect(x0, 0, 3, W);
+        ctx.fillStyle = '#f2f4f5'; ctx.fillRect(x0 + 3, 0, 2, W);
+        hx.fillStyle = '#808080'; hx.fillRect(x0, 0, pan, W);
+        hx.fillStyle = '#ffffff'; hx.fillRect(x0 - 2, 0, 7, W);
+    }
+    const map = new THREE.CanvasTexture(c);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = Math.min(8, _maxAniso);
+    const normal = new THREE.CanvasTexture(_normalFromHeight(hc));
+    normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+    normal.colorSpace = THREE.NoColorSpace;
+    _metalTex = { map, normal };
+    return _metalTex;
+}
 // Asphalt shingle granule blend, slate gray-blue round the old flat roof color (ROOF_COLOR): charcoal at the roof's 45%
 // vanished on the dark map.
 const SHINGLE_BLEND = [[88, 95, 108], [96, 102, 113], [80, 87, 100], [103, 107, 115], [92, 95, 101], [85, 91, 99]];
@@ -4137,7 +4186,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         // A roofed run: posts and a header along the run, the roof falling from the eave at the outline to them.
         let roofVerts = null;
         const bays = [];
-        if (x.roof === 'lean-to') {
+        if (EXT_ROOFED.includes(x.roof)) {
             let nx = -dz / L, nz = dx / L;
             const c = pts.reduce((s, p) => ({ x: s.x + p.x / pts.length, z: s.z + p.z / pts.length }), { x: 0, z: 0 });
             if ((c.x - edge.a.x) * nx + (c.z - edge.a.z) * nz < 0) { nx = -nx; nz = -nz; }
@@ -4150,10 +4199,26 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 // surface sits well below its floor's wall tops (a deck near grade off a basement) raises its high edge on
                 // the wall instead of hanging the roof at the deck's rails.
                 const headerH = HEADER_H_M * sy, clear = (deck ? DECK_HEADROOM_M : ANNEX_CLEAR_M) * sy;
-                const want = Math.min(depth * LEAN_TO_PITCH, maxRise), minTop = surfY + clear + headerH;
+                // A shingled lean-to (a porch, patio, or carport) is pitched like the house where the clearance allows; a
+                // metal cover lower, as deck covers are.
+                const want = Math.min(depth * (x.roof === 'metal' ? LEAN_TO_PITCH : ROOF_PITCH), maxRise), minTop = surfY + clear + headerH;
                 const top = highY >= minTop ? highY : minTop + want;
                 const rise = Math.min(want, top - minTop);
-                const y = (p) => top - rise * Math.max(0, Math.min(1, d(p) / depth));
+                let y = (p) => top - rise * Math.max(0, Math.min(1, d(p) / depth));
+                // Gable: the run's own pitched roof, its ridge running out from the wall through the middle of the run, the
+                // eaves along its sides at the clearance or higher (the ridge meets the wall tops where the eaves allow),
+                // the gable closed at the front. The header stays level at the eaves.
+                const gable = x.roof === 'gable';
+                let eaveG = top, uOf = null, mid = 0;
+                if (gable) {
+                    const ux = dx / L, uz = dz / L;
+                    uOf = (p) => (p.x - edge.a.x) * ux + (p.z - edge.a.z) * uz;
+                    const us = pts.map(uOf), u0 = Math.min(...us), u1 = Math.max(...us), half = (u1 - u0) / 2;
+                    mid = (u0 + u1) / 2;
+                    eaveG = Math.max(minTop, highY - half * ROOF_PITCH);
+                    y = (p) => eaveG + ROOF_PITCH * Math.max(0, half - Math.abs(uOf(p) - mid));
+                }
+                const yPost = (p) => (gable ? eaveG : y(p));
                 const bars = [], seen = new Set();
                 for (const s of segs) {
                     const { a, b, len, dir } = s;
@@ -4167,10 +4232,10 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const id = `${Math.round(p.x / scale * 100)},${Math.round(p.z / scale * 100)}`;
                         if (seen.has(id)) continue;
                         seen.add(id);
-                        bars.push({ a: new THREE.Vector3(p.x, surfY, p.z), b: new THREE.Vector3(p.x, y(p) - headerH, p.z), n: dir,
+                        bars.push({ a: new THREE.Vector3(p.x, surfY, p.z), b: new THREE.Vector3(p.x, yPost(p) - headerH, p.z), n: dir,
                             size: { w: POST_W_M, d: POST_W_M } });
                     }
-                    bars.push({ a: new THREE.Vector3(a.x, y(a) - headerH / 2, a.z), b: new THREE.Vector3(b.x, y(b) - headerH / 2, b.z),
+                    bars.push({ a: new THREE.Vector3(a.x, yPost(a) - headerH / 2, a.z), b: new THREE.Vector3(b.x, yPost(b) - headerH / 2, b.z),
                         n: up, size: { w: POST_W_M, d: HEADER_H_M } });
                     // A guardrail segment's railing stands between the roof posts, a panel per bay.
                     const mat = _segMat(w, s.i);
@@ -4194,7 +4259,13 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                     .map(({ loop }) => loop);
                 // The eaves overhang the run's own edges only; the edges along the building meet its wall.
                 const eaves = _growFootprint(x.footprint, pts.map((q) => ({ x: -q.x / scale, y: q.z / scale })), 0.3).map((q) => toScene(q, scale));
-                roofVerts = _planeRoof(fpS, eaves, y, top, cuts);
+                if (gable) {
+                    // One plane each side of the ridge: the footprint and its eaves split at the ridge line.
+                    const side = (sg) => (q) => sg * (uOf(q) - mid);
+                    const onRidge = (a, b) => Math.abs(uOf(a) - mid) < 1e-4 * scale && Math.abs(uOf(b) - mid) < 1e-4 * scale;
+                    const halves = [-1, 1].map((sg) => _planeRoof(_clipLoop(fpS, side(sg)), _clipLoop(eaves, side(sg)), y, eaveG, [], onRidge));
+                    roofVerts = new Float32Array([...halves[0], ...halves[1]]);
+                } else roofVerts = _planeRoof(fpS, eaves, y, top, cuts);
             }
         }
 
@@ -4326,9 +4397,11 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         const closed = [...surface, surface[0]];
         const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
         _buildFloorPlane({ walls: [{ points: closed }] }, scale, surfY, parent, deck ? 'deck' : 'concrete',
-            deck ? Math.atan2(lb.z - la.z, lb.x - la.x) : 0, [], { light: x.roof === 'lean-to' });
+            deck ? Math.atan2(lb.z - la.z, lb.x - la.x) : 0, [], { light: EXT_ROOFED.includes(x.roof) });
         for (const s of bays) _buildGuardrail(s, w, scale, surfY, parent, reg, { skipStart: true, skipEnd: true });
-        if (roofVerts) _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg, { covering, verts: roofVerts });
+        // Metal Cover: standing-seam metal panels; Lean-to: the building's covering (shingles unless it is set otherwise).
+        if (roofVerts) _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg,
+            { covering, verts: roofVerts, panels: x.roof === 'metal' });
     }
 }
 
@@ -4742,8 +4815,23 @@ function _overhangLoop(loop, d) {
 
 // Triangles of a roof plane over loop at heights y(p), plus vertical closing faces from the eave up to it along every
 // edge where it stands above the eave (a lean-to's sides). Flat array of x, y, z per vertex.
-// holes: loops (scene) the roof plane leaves open.
-function _planeRoof(loop, roofLoop, y, eaveY, holes = []) {
+// The part of a loop (scene points) where f(p) <= 0, f linear (a half-plane): Sutherland-Hodgman.
+function _clipLoop(loop, f) {
+    const out = [];
+    for (let i = 0; i < loop.length; i++) {
+        const a = loop[i], b = loop[(i + 1) % loop.length], fa = f(a), fb = f(b);
+        if (fa <= 0) out.push(a);
+        if ((fa < 0 && fb > 0) || (fa > 0 && fb < 0)) {
+            const t = fa / (fa - fb);
+            out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+        }
+    }
+    return out;
+}
+
+// holes: loops (scene) the roof plane leaves open; inner(a, b): an edge of loop inside the roof (a gable's ridge line),
+// which takes no gable fill.
+function _planeRoof(loop, roofLoop, y, eaveY, holes = [], inner = null) {
     const out = [];
     const contour = roofLoop.map((p) => new THREE.Vector2(p.x, p.z));
     const all = [...roofLoop, ...holes.flat()];
@@ -4752,7 +4840,7 @@ function _planeRoof(loop, roofLoop, y, eaveY, holes = []) {
     }
     for (let i = 0; i < loop.length; i++) {
         const a = loop[i], b = loop[(i + 1) % loop.length], ya = y(a), yb = y(b);
-        if (ya <= eaveY + 1e-4 && yb <= eaveY + 1e-4) continue;
+        if ((ya <= eaveY + 1e-4 && yb <= eaveY + 1e-4) || (inner && inner(a, b))) continue;
         out.push(a.x, eaveY, a.z, b.x, eaveY, b.z, b.x, yb, b.z, a.x, eaveY, a.z, b.x, yb, b.z, a.x, ya, a.z);
     }
     return new Float32Array(out);
