@@ -33,7 +33,7 @@
       "selector": "[data-tour=\"lan-flow-map-3d\"]",
       "title": "Realistic 3D Buildings",
       "listLabel": "Doors, windows, stairs, and wall colors on the 3D map",
-      "body": "The **3D LAN Flow Map** now builds your floor plans as they stand: doors, windows, and garage doors with frames and glass, half walls and guardrails at their height, stairs, and a color on each side of a wall.\n\nSet a wall's height and color, or draw stairs, on the **Signal Map**. If the map runs slow on a phone, turn off **High detail** in **Overlays**.",
+      "body": "The **3D LAN Flow Map** now builds your floor plans as they stand: doors, windows, and garage doors with frames and glass, half walls and guardrails at their height, stairs, cabinets, patios and carports, and a color on each side of a wall.\n\nSet a wall's height and color, or draw stairs and cabinets, on the **Signal Map**. If the map runs slow on a phone, turn off **High detail** in **Overlays**.",
       "placement": "top"
     },
     {
