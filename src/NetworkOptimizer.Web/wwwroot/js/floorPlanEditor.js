@@ -2184,6 +2184,7 @@ window.fpEditor = {
 
     // Presets per material family: paint for drywall, masonry, and siding; stain for wood and wood doors.
     _paintPresets: ['#e8e0d8', '#d9d2c4', '#c9cfc8', '#b8c4cc', '#a9b7a4', '#d8c3a5', '#8c9aa0', '#5b7a8c', '#6e7f5e', '#7d3b33', '#3d4a57', '#2f3133'],
+    // KEEP IN SYNC: lan-flow-buildings.js CABINET_STAINS (a cabinet in a stain renders as wood grain).
     _stainPresets: ['#a67c52', '#7a4a2a', '#5c3a1e', '#3b2a1e', '#8a8f8a'],
     _presetsFor: function (mat) {
         return (mat === 'wood' || mat === 'wood_paneling' || mat === 'guardrail_wood' || mat === 'door_wood') ? this._stainPresets : this._paintPresets;
@@ -3016,7 +3017,8 @@ window.fpEditor = {
             row('Kind', 'kind', this._cabinetKinds, kind) +
             row('Style', 'style', styles, style) +
             (kind === 'base' ? row('Countertop', 'counter', this._countertops, cab.counter || 'stone') : '') +
-            this._colorRowsHtml([{ key: 'c', label: 'Color', hex: cab.color || null }], this._paintPresets, function (key, hex) {
+            // Stains first (the 3D map draws a stain as wood grain), then paints.
+            this._colorRowsHtml([{ key: 'c', label: 'Color', hex: cab.color || null }], this._stainPresets.concat(this._paintPresets), function (key, hex) {
                 return 'fpEditor.changeCabinet(' + idx + ',\'color\',' + hex + ')';
             }, false) +
             '<button onclick="fpEditor.changeCabinet(' + idx + ',\'front\')" style="' + btnStyle + '">Turn Front</button>' +

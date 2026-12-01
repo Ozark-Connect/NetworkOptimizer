@@ -2016,6 +2016,9 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
 // -- cabinets -----------------------------------------------------------------------------------------------------
 
 const CABINET_PAINT = '#e9e5dc';
+// The editor's stain swatches: a cabinet in one of these is stained wood (grain), any other color is paint.
+// KEEP IN SYNC: floorPlanEditor.js _stainPresets.
+const CABINET_STAINS = new Set(['#a67c52', '#7a4a2a', '#5c3a1e', '#3b2a1e', '#8a8f8a']);
 // Stone stays matte enough not to bloom under the room lights.
 const COUNTER_LOOKS = { stone: { color: '#d6d3cc', roughness: 0.55, envMapIntensity: 0.6 }, laminate: { color: '#c9c3b6', roughness: 0.65 } };
 
@@ -2055,7 +2058,13 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
             const entry = _texEntry('leaf_grain');
             counter = solid({ map: _tiledWallTex(entry), roughness: 0.5, color: new THREE.Color('#a8784a') });
         } else counter = solid(COUNTER_LOOKS[cab.counter] || COUNTER_LOOKS.stone);
-        const mats = [solid({ color: paint.clone().multiplyScalar(0.94), roughness: 0.6 }), solid({ color: paint, roughness: 0.5 }), counter,
+        // A stain is wood grain in that color (the neutral grain tinted, as a stained wall is); a paint is flat.
+        const stained = !!cab.color && CABINET_STAINS.has(cab.color.toLowerCase());
+        const grain = stained ? _texEntry('leaf_grain', true) : null;
+        const finish = (k, roughness) => grain
+            ? solid({ map: _tiledWallTex(grain), color: paint.clone().multiplyScalar(k), roughness })
+            : solid({ color: paint.clone().multiplyScalar(k), roughness });
+        const mats = [finish(0.94, 0.6), finish(1, 0.5), counter,
             solid({ color: 0x1c1e22, roughness: 0.9 }), solid({ color: METAL_COLOR, ...METAL_FINISH })];
         const M = _segmentFrame(A, B, floorY, scale);
         const g = geo.build(); g.applyMatrix4(M);

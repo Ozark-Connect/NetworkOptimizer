@@ -125,7 +125,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Dollhouse walls: walls facing the camera, and the roof seen from above, fade as you orbit, so you see into every room
   - Doors, windows, and glass walls as real 3D frames, leaves, glass, and hardware: entry double doors, carriage doors, sectional garage doors, sliders, french doors, double-hung windows
   - Patios, covered decks, carports, sunrooms, and greenhouses: Open (Posts) sides with 4x4 posts and a header, guardrails, and a roof per building (Gable, Lean-to, or Flat, in Shingles or Glass; Auto leans an attached building against the larger one and roofs an all-glass building in glass)
-  - Cabinets and countertops: base runs with drawers and a stone, wood, or laminate top, upper and tall cabinets, islands, in Shaker, Flat, Raised Panel, or Glass (uppers), in any color
+  - Cabinets and countertops: base runs with drawers and a stone, wood, or laminate top, upper and tall cabinets, islands, in Shaker, Flat, Raised Panel, or Glass (uppers), painted any color or stained wood (grain)
   - Closets found from your walls get louvered bifolds; wide doors into rooms are interior double doors; wood doors in nine styles (Six-panel, Shaker, Two-panel, Flat, Louvered, Glass, Barn, Shed, Shed with Glass); shed buildings default to shed doors
   - Partial-height walls, ceiling-hung walls, and guardrails (wood, metal, glass) at their set height; stairs with landings and switchbacks, opening the floor above
   - Wall textures with relief, wall colors per side, Unfinished walls (open studs on OSB), shed walls with exposed framing, and shingled roofs
