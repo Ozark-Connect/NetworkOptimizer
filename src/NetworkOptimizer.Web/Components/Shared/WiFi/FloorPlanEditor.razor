@@ -476,7 +476,8 @@
             </div>
             <div class="fp-form-group">
                 <label>Label</label>
-                <input type="text" @bind="_newFloorLabel" @oninput="() => _labelManuallyEdited = true" class="fp-input" placeholder="e.g. Ground Floor" />
+                <input type="text" @bind="_newFloorLabel" @bind:event="oninput" @bind:after="() => _labelManuallyEdited = true"
+                       @onkeydown="OnNewFloorKey" @onkeydown:stopPropagation class="fp-input" placeholder="e.g. Ground Floor" />
             </div>
             <div class="fp-form-group">
                 <label>Floor Construction</label>
@@ -4285,7 +4286,7 @@
     // Enter creates the building as Create does (a blank name does nothing); Escape cancels.
     private async Task OnNewBuildingKey(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter") await CreateBuilding();
+        if (e.Key == "Enter" && !e.Repeat) await CreateBuilding();
         else if (e.Key == "Escape") _showAddBuilding = false;
     }
 
@@ -4370,6 +4371,13 @@
         if (n <= -1) return "Basement " + Math.Abs(n);
         if (n == 0) return "Ground Floor";
         return DisplayFormatters.FormatOrdinal(n) + " Floor";
+    }
+
+    // Enter in the Label field creates the floor as Create does; Escape cancels.
+    private async Task OnNewFloorKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.Repeat) await CreateFloor();
+        else if (e.Key == "Escape") _showAddFloor = false;
     }
 
     private async Task CreateFloor()
