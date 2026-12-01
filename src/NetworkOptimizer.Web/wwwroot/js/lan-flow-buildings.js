@@ -3173,7 +3173,8 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
 // K-style gutter along every eave run with a 2x3 downspout from each run's end down the wall corner to the ground.
 const FASCIA = { w: 0.04, d: 0.14 }, RIDGE_CAP = { w: 0.3, t: 0.012 };
 const DOWNSPOUT = { w: 0.075, d: 0.05 };          // a 2x3 rectangular downspout: 3 in along the wall, 2 in out from it
-const DOWNSPOUT_SPAN_M = 6;                         // an eave run longer than this drains at both ends
+const DOWNSPOUT_SPAN_M = 6;
+const DOWNSPOUT_SHARE_M = 1.2;                       // downspouts closer than this are one (two runs' shared corner)                         // an eave run longer than this drains at both ends
 const GUTTER_COLOR = 0xe9e7e1;
 const SOFFIT_LIP_M = 0.03;                          // the fascia's lip below a boxed soffit
 const TRIM_CUT_OPACITY = 0.12;
@@ -3257,6 +3258,8 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
     }
 
     const parts = { trim: [], cap: [], gutter: [], hanger: [], spout: [], strap: [], soffit: [], frieze: [], truss: [] };
+    // Where downspouts stand: two runs meeting at a corner (an inside corner's) share one, as their gutters join there.
+    const spoutsAt = [];
 
     // Fascia: a board hanging under each open edge, its ends mitred where two edges meet (a gable's peak, an eave's
     // corner), so no board pokes through another.
@@ -3371,6 +3374,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             return { wall, sgn };
         }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline));
         for (const { wall } of r.len > DOWNSPOUT_SPAN_M * scale ? ends : ends.slice(0, 1)) {
+            if (spoutsAt.some((q) => Math.hypot(q.x - wall.x, q.z - wall.z) < DOWNSPOUT_SHARE_M * scale)) continue;
             // The outlet under the gutter's bottom, centered in the channel, at the wall point's place along the run.
             const s = new THREE.Vector3().subVectors(wall, r.g0).dot(r.dir);
             const outlet = r.g0.clone().addScaledVector(r.dir, s).addScaledVector(r.out, 0.06 * scale).setY(bottom);
@@ -3388,6 +3392,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             const hw = DOWNSPOUT.w * scale / 2, hd = DOWNSPOUT.d * scale / 2;
             const prof = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
             parts.spout.push(_sweep(pts, prof, { across: () => r.dir, caps: true, ribbed: true }));
+            spoutsAt.push(wall);
             // Straps holding the pipe to the wall, about every 1.8 m up its straight run.
             for (let y = foot + 0.4 * sy; y < p2.y - 0.2 * sy; y += 1.8 * sy) {
                 const c = p2.clone().setY(y);
