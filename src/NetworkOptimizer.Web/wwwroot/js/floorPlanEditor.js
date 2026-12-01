@@ -3759,6 +3759,7 @@ window.fpEditor = {
             '<span style="font-size:11px;color:#94a3b8">' + sel.length + ' segment' + (sel.length !== 1 ? 's' : '') + '</span>' +
             this._popupButtons(
                 (this._straightRun(sel) ? '<button onclick="fpEditor.mergeMultiSel()" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Merge</button>' : '') +
+                (this._joinGap(sel) ? '<button onclick="fpEditor.joinMultiSel()" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Join</button>' : '') +
                 '<button onclick="fpEditor.deleteMultiSel()" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
         var popup = L.popup(this._wallPopupOpts).setLatLng(latlng).setContent(html);
         popup.on('remove', function () {
@@ -4150,6 +4151,53 @@ window.fpEditor = {
         var sameStyle = segs.every(function (g) { return g.style === segs[0].style; });
         return { p: { lat: P.p.lat, lng: P.p.lng }, q: { lat: Q.p.lat, lng: Q.p.lng }, mat: mat, span: sameSpan ? segs[0].span : null,
             color: sameColor ? JSON.parse(flipped[0]) : null, style: sameStyle ? segs[0].style : null };
+    },
+
+    // Two selected segments on one line with a gap between their facing ends (two wall pieces meant to meet): the gap's
+    // two ends and what the fill takes, the first segment's material, height band, color, and style. Null otherwise.
+    _joinGap: function (sel) {
+        var self = this, m = this._map;
+        if (!sel || sel.length !== 2) return null;
+        var segs = sel.map(function (s) {
+            var w = self._allWalls[s.wi];
+            return { a: w.points[s.si], b: w.points[s.si + 1], mat: self._segMaterial(w, s.si), span: self._segSpan(w, s.si), color: self._segColor(w, s.si), style: self._segStyle(w, s.si) };
+        });
+        var o = segs[0].a, ky = m.distance(L.latLng(o.lat, o.lng), L.latLng(o.lat + 1e-4, o.lng)) / 1e-4;
+        var kx = m.distance(L.latLng(o.lat, o.lng), L.latLng(o.lat, o.lng + 1e-4)) / 1e-4;
+        var xy = function (p) { return { x: (p.lng - o.lng) * kx, y: (p.lat - o.lat) * ky }; };
+        var A0 = xy(segs[0].a), A1 = xy(segs[0].b), B0 = xy(segs[1].a), B1 = xy(segs[1].b);
+        var len = Math.hypot(A1.x - A0.x, A1.y - A0.y);
+        if (len < 0.05) return null;
+        var ux = (A1.x - A0.x) / len, uy = (A1.y - A0.y) / len;
+        // Both segments on one line (within 0.15 m), and the second wholly to one side of the first, past a gap.
+        var off = function (p) { return Math.abs((p.x - A0.x) * uy - (p.y - A0.y) * ux); };
+        if (off(B0) > 0.15 || off(B1) > 0.15) return null;
+        var t = function (p) { return (p.x - A0.x) * ux + (p.y - A0.y) * uy; };
+        var tb0 = t(B0), tb1 = t(B1), bMin = Math.min(tb0, tb1), bMax = Math.max(tb0, tb1);
+        var gapA, gapB;
+        if (bMin > len + 0.05) { gapA = segs[0].b; gapB = tb0 < tb1 ? segs[1].a : segs[1].b; }
+        else if (bMax < -0.05) { gapA = segs[0].a; gapB = tb0 > tb1 ? segs[1].a : segs[1].b; }
+        else return null;
+        // The first segment's sides, turned to the fill's direction (gapA to gapB).
+        var along = (t(xy(gapB)) - t(xy(gapA)));
+        var color = segs[0].color ? (along < 0 ? this._swapColor(segs[0].color) : segs[0].color) : null;
+        return { a: { lat: gapA.lat, lng: gapA.lng }, b: { lat: gapB.lat, lng: gapB.lng }, mat: segs[0].mat, span: segs[0].span, color: color, style: segs[0].style };
+    },
+
+    // Fills the gap between two selected in-line segments with a segment in the first one's material, joined to the
+    // walls at both ends.
+    joinMultiSel: function () {
+        var gap = this._joinGap(this._multiSel);
+        if (!gap) return;
+        var w = { points: [gap.a, gap.b], material: gap.mat };
+        if (gap.span) { w.materials = [gap.mat]; w.spans = [gap.span]; }
+        if (gap.color) { w.materials = [gap.mat]; w.colors = [gap.color]; }
+        if (gap.style) { w.materials = [gap.mat]; w.styles = [gap.style]; }
+        this._allWalls.push(w);
+        this._joinAtEnds(w);
+        this._clearMultiSel();
+        if (this._map) this._map.closePopup();
+        this._saveWalls();
     },
 
     // Merges a straight run of selected segments into one segment, rejoining the walls on either side.

@@ -600,6 +600,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Leaving the page while a wall is half drawn asks first
     - Deleting a segment from a closed outline keeps it one wall; redrawing the gap joins it back up and closes the outline, with the new piece facing the right way
     - Selecting segments that run in one straight line in one material offers **Merge**, which makes them one segment
+    - Selecting two segments on one line with a gap between them offers **Join**, which fills the gap and joins them into one wall
     - A wall's height as a percent from the floor or from the ceiling; partial walls attenuate the heatmap only where a signal passes through them
     - Guardrail (Wood), Guardrail (Metal), and Guardrail (Glass) materials, and Exterior (Shed)
     - A color per side of a wall, from paint and stain presets or any color, or Unfinished
