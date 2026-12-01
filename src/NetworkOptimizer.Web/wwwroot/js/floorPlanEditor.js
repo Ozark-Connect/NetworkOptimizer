@@ -5117,18 +5117,9 @@ window.fpEditor = {
         this._snapLength = function (curLen, isRefDir) {
             // A cabinet run's length has nothing to match in the walls: it stops at the wall or cabinet it meets.
             if (self._refAngle === null || self._drawKind === 'cabinets') return null;
-            // Only a building's outline matches lengths (its own sides, the floors above and below): once the floor's
-            // outline is closed, an interior wall, a deck's railing, or Open (Posts) is drawn to its own length.
-            var mat = self._currentWall && self._currentWall.material;
-            if (self._isGuardrail(mat) || mat === 'open_posts') return null;
-            var closedLoop = (self._allWalls || []).some(function (w) {
-                var p = w.points;
-                return p.length >= 4 && m.distance(L.latLng(p[0].lat, p[0].lng), L.latLng(p[p.length - 1].lat, p[p.length - 1].lng)) <= 0.05;
-            });
-            if (closedLoop) return null;
             var refA = self._refAngle;
             var curMeters = curLen * 111320;
-            var bestDiff = 0.3; // snap threshold in meters
+            var bestDiff = 1.0; // snap threshold in meters
             var bestLen = null;
 
             var bestSource = '';
