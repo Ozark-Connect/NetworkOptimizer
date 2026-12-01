@@ -2832,9 +2832,24 @@ window.fpEditor = {
         // The arrow runs from this floor's end the way you walk from here, up or down alike: the stair starts on this
         // floor. Never point a down stair's arrow back at this floor: it read as starting at the far end.
         var path = [];
-        lay.flights.forEach(function (f) { path.push(f.a, f.b); });
-        var ll = path.map(fr.from);
-        L.polyline(ll, { color: '#ededef', weight: 2, opacity: 0.9 * op, interactive: false }).addTo(layer);
+        lay.flights.forEach(function (f) {
+            var last = path[path.length - 1];
+            if (!last || Math.hypot(last.x - f.a.x, last.z - f.a.z) > 1e-6) path.push(f.a);
+            path.push(f.b);
+        });
+        // The band along it tapers with the direction: down starts wide at this floor and narrows as the steps fall
+        // away; up starts narrow and widens as they rise. The flight outline keeps the true footprint.
+        var down = s.to === 'down', total = 0, along = [0];
+        for (var pi = 1; pi < path.length; pi++) along.push(total += Math.hypot(path[pi].x - path[pi - 1].x, path[pi].z - path[pi - 1].z));
+        var wide = w * 0.32, thin = w * 0.04, left = [], right = [];
+        path.forEach(function (p, i) {
+            var a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)];
+            var dx = b.x - a.x, dz = b.z - a.z, dl = Math.hypot(dx, dz) || 1, t = total ? along[i] / total : 0;
+            var hw = (down ? wide + (thin - wide) * t : thin + (wide - thin) * t) / 2;
+            left.push(fr.from({ x: p.x + dz / dl * hw, z: p.z - dx / dl * hw }));
+            right.push(fr.from({ x: p.x - dz / dl * hw, z: p.z + dx / dl * hw }));
+        });
+        L.polygon(left.concat(right.reverse()), { stroke: false, fillColor: '#ededef', fillOpacity: 0.55 * op, interactive: false }).addTo(layer);
         var tip = path[path.length - 1], prev = path[path.length - 2];
         var ux = tip.x - prev.x, uz = tip.z - prev.z, ul = Math.hypot(ux, uz) || 1, h = Math.min(0.35, ul / 2);
         ux /= ul; uz /= ul;
