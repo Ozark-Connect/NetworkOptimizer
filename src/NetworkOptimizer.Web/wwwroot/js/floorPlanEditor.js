@@ -3827,7 +3827,16 @@ window.fpEditor = {
 
     _setWallTool: function (tool) {
         this._wallTool = tool === 'select' ? 'select' : 'pan';
+        this._reportWallTool();
         this._renderToolbox();
+    },
+
+    // Tells the page when Select walls (outside drawing) turns on or off, so it pauses the heatmap as Draw Layout does.
+    _reportWallTool: function () {
+        var tool = this._wallTool === 'select' ? 'select' : 'pan';
+        if (tool === this._reportedWallTool) return;
+        this._reportedWallTool = tool;
+        if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('OnWallToolChanged', tool);
     },
 
     // Shows the toolbox whenever the map can be edited. Pan / Select work only on a selected floor's
@@ -3847,6 +3856,7 @@ window.fpEditor = {
         if (this._drawSelect && (!this._isDrawing || !this._selectOffered)) this._setDrawSelect(false, true);
         this._selectUsable = this._selectOffered && (!this._isDrawing || !!this._drawSelect);
         if (!this._selectUsable && !this._isDrawing) this._wallTool = 'pan';
+        this._reportWallTool();
         this._renderToolbox();
     },
 

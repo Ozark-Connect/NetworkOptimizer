@@ -3700,6 +3700,29 @@
         return FloorPlanWallMaterials.BuildingOutlineMaterial(picked, _selectedBuilding.Floors.Select(f => f.WallsJson));
     }
 
+    // Select walls outside drawing pauses the heatmap as Draw Layout does, and Pan brings it back.
+    private bool _selectHeatmapWasOn;
+
+    [JSInvokable]
+    public async Task OnWallToolChanged(string tool)
+    {
+        if (tool == "select")
+        {
+            if (!_showHeatmap) return;
+            _selectHeatmapWasOn = true;
+            _showHeatmap = false;
+            await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
+        }
+        else if (_selectHeatmapWasOn)
+        {
+            _selectHeatmapWasOn = false;
+            if (_mode is "walls" or "stairs" or "cabinets") { _heatmapWasOn = true; return; }
+            _showHeatmap = true;
+            await ComputeHeatmap();
+        }
+        StateHasChanged();
+    }
+
     // The tool in use while drawing (floorPlanEditor.js _reportDrawTool): 'draw', 'select', or 'pan'.
     private string _drawTool = "draw";
 
