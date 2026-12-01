@@ -2830,7 +2830,8 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
             outline: topLoop, groundY: (ground ? ground.z : topFloor.z) * scale * 0.8, eaveY, overhangs,
         }));
         underside = _roofUnderside(pos, uv, roofIdx.length, scale);
-        ceiling = topLoop ? _ceiling(topLoop, eaveY - 0.005 * scale, scale) : null;
+        // Under the trusses' bottom chords (_trusses hangs them below the roof plane, which meets the wall tops).
+        ceiling = topLoop ? _ceiling(topLoop, eaveY - CEILING_DROP_M * scale * 0.8, scale) : null;
         const shingles = covering === 'architectural-shingles' ? _architecturalShingleEntry() : _shingleEntry();
         mat = new THREE.MeshStandardMaterial({ ...see, side: THREE.FrontSide, map: _tiledWallTex(shingles), roughness: 0.9,
             emissive: new THREE.Color(ROOF_COLOR), emissiveIntensity: 0.03 });
@@ -2901,7 +2902,8 @@ const DOWNSPOUT_SPAN_M = 6;                         // an eave run longer than t
 const GUTTER_COLOR = 0xe9e7e1;
 const TRIM_CUT_OPACITY = 0.12;
 const TRUSS_OPACITY = 0.55;
-const CEILING_OPACITY = 0.8;
+const CEILING_OPACITY = 0.65;
+const CEILING_DROP_M = 0.25;   // the ceiling under the trusses' bottom chords, below the wall tops
 const TRUSS_FADE_M = 1.5;      // below the eaves the trusses fade in over this much of the camera's descent      // trusses seen through the see-through roof: present, never over it   // roof trim's opacity while its roof is cut away
 // A 5-inch K-style gutter's wall, in (out from the fascia, up from its bottom) meters: the back, the flat bottom, the
 // ogee front with its step, and the rolled lip, 5 mm thick. Its outline (for the end caps) closes the channel's top.
@@ -3286,7 +3288,7 @@ function _soffitTexture() {
 }
 
 // The top floor's ceiling under the roof: drywall across its outline at the wall tops, facing down (seen from the rooms
-// and from below, never from above), mostly opaque. It hides the attic's trusses from the rooms.
+// and from below, never from above), see-through like the walls. It dims the attic's trusses from the rooms.
 function _ceiling(loop, y, scale) {
     if (!loop || loop.length < 3) return null;
     const tris = THREE.ShapeUtils.triangulateShape(loop.map((p) => new THREE.Vector2(p.x, p.z)), []);
@@ -3302,10 +3304,10 @@ function _ceiling(loop, y, scale) {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
     geo.computeVertexNormals();
     _fixNormals(geo);
-    // Lit as a room's ceiling is (a face-down surface takes only the dim ground light), and mostly opaque: the
-    // trusses above show through only faintly.
+    // A face-down surface takes only the dim ground light: a little of its own keeps it reading as a painted ceiling,
+    // never as a glowing sheet.
     const mat = new THREE.MeshStandardMaterial({ color: LOOK_BASE.interior_drywall, roughness: 0.95, metalness: 0,
-        emissive: new THREE.Color(0x8a857c), emissiveIntensity: 0.55, transparent: true, opacity: CEILING_OPACITY, depthWrite: false, side: THREE.FrontSide });
+        emissive: new THREE.Color(0x6a665f), emissiveIntensity: 0.3, transparent: true, opacity: CEILING_OPACITY, depthWrite: false, side: THREE.FrontSide });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     // Drawn after the trusses (see-through, neither writes depth): it lies over them from the rooms below.
