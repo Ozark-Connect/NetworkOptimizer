@@ -57,6 +57,8 @@ const INTERIOR_WIDE_M = 1.0;
 const CLOSET_DEPTH_M = 1.6;
 const CLOSET_SPAN_M = 3.0;
 const BIFOLD_RAIL = 0.07;
+const LOUVER_PITCH = 0.045;    // closet bifold louvers: one slat per pitch
+const LOUVER_SLAT = 0.028;
 
 /**
  * What an opening is: { kind: 'door' | 'window', type, leaves, panels, units, style, panes, exterior }.
@@ -82,7 +84,8 @@ export function classifyOpening(material, widthM, heightM, { exterior = false, c
     }
     if (material === 'door_metal' && w >= WIDE_DOOR_M) return { kind: 'door', type: 'garage', leaves: 0, exterior };
     if (material === 'door_wood' && !exterior && w < WIDE_DOOR_M) {
-        if (closet && w >= CLOSET_DOOR_MIN_M) return { kind: 'door', type: 'bifold', leaves: 0, panels: w <= 1.25 ? 2 : 4, exterior };
+        // Bifold panels run about 0.3 to 0.5 m: one folding pair up to 1.0 m, two pairs above.
+        if (closet && w >= CLOSET_DOOR_MIN_M) return { kind: 'door', type: 'bifold', leaves: 0, panels: w <= 1.0 ? 2 : 4, exterior };
         if (w > INTERIOR_WIDE_M) return { kind: 'door', type: 'interior-double', leaves: 2, exterior };
     }
     if (material === 'door_wood' && w >= WIDE_DOOR_M) return { kind: 'door', type: 'carriage', leaves: 2, exterior };
@@ -268,14 +271,35 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
 // Closet bifolds, closed: panels in pairs, each pair hinged to the jamb and folding toward the middle. Each panel is a
 // slab with a frame proud on both faces and a mid rail; a knob on the leading panel of each pair; a track at the head.
 function layoutBifold(out, knobs, n, x0, x1, y0, y1) {
-    const pw = (x1 - x0 - (n - 1) * LEAF_GAP) / n, zt = 0.016, mid = (y0 + y1) / 2;
+    const pw = (x1 - x0 - (n - 1) * LEAF_GAP) / n, zt = 0.016, h = y1 - y0;
+    const BOTTOM = 0.12, MID_Y = y0 + h * 0.42;
     for (let i = 0; i < n; i++) {
-        const px0 = x0 + i * (pw + LEAF_GAP), px1 = px0 + pw;
-        out.push(box(px0, px1, y0, y1, -zt, zt, 'leaf', { split: true }));
-        for (const s of [1, -1]) {
-            const z0 = s > 0 ? zt : -zt - RELIEF, z1 = s > 0 ? zt + RELIEF : -zt;
-            frame(out, px0, px1, y0, y1, z0, z1, BIFOLD_RAIL, 'leaf', { face: s });
-            out.push(box(px0 + BIFOLD_RAIL, px1 - BIFOLD_RAIL, mid - BIFOLD_RAIL / 2, mid + BIFOLD_RAIL / 2, z0, z1, 'leaf', { face: s, uvRot: true }));
+        const px0 = x0 + i * (pw + LEAF_GAP), px1 = px0 + pw, ix0 = px0 + BIFOLD_RAIL, ix1 = px1 - BIFOLD_RAIL;
+        // The frame, full thickness: stiles, a top rail, a mid rail, a deeper bottom rail.
+        out.push(box(px0, ix0, y0, y1, -zt, zt, 'leaf', { split: true }));
+        out.push(box(ix1, px1, y0, y1, -zt, zt, 'leaf', { split: true }));
+        out.push(box(ix0, ix1, y1 - BIFOLD_RAIL, y1, -zt, zt, 'leaf', { split: true, uvRot: true }));
+        out.push(box(ix0, ix1, MID_Y - BIFOLD_RAIL / 2, MID_Y + BIFOLD_RAIL / 2, -zt, zt, 'leaf', { split: true, uvRot: true }));
+        out.push(box(ix0, ix1, y0, y0 + BOTTOM, -zt, zt, 'leaf', { split: true, uvRot: true }));
+        // Two louvered fields: slats over a dark backing, so the gaps between them read as shadow.
+        for (const [fy0, fy1] of [[y0 + BOTTOM, MID_Y - BIFOLD_RAIL / 2], [MID_Y + BIFOLD_RAIL / 2, y1 - BIFOLD_RAIL]]) {
+            out.push(box(ix0, ix1, fy0, fy1, -0.002, 0.002, 'dark'));
+            const count = Math.max(3, Math.floor((fy1 - fy0) / LOUVER_PITCH));
+            const pitch = (fy1 - fy0) / count;
+            for (let k = 0; k < count; k++) {
+                const sy = fy0 + k * pitch + (pitch - LOUVER_SLAT) / 2;
+                out.push(box(ix0, ix1, sy, sy + LOUVER_SLAT, -zt * 0.7, zt * 0.7, 'leaf', { split: true, uvRot: true }));
+            }
+        }
+    }
+    // Hinges between the two panels of each pair, both faces.
+    for (let p = 0; p + 1 < n; p += 2) {
+        const hx = x0 + (p + 1) * pw + p * LEAF_GAP + LEAF_GAP / 2;
+        for (const fy of [0.2, h / 2, h - 0.2]) {
+            for (const s of [1, -1]) {
+                const z0 = s > 0 ? zt : -zt - HINGE.d, z1 = s > 0 ? zt + HINGE.d : -zt;
+                out.push(box(hx - HINGE.w / 2, hx + HINGE.w / 2, y0 + fy - HINGE.h / 2, y0 + fy + HINGE.h / 2, z0, z1, 'metal'));
+            }
         }
     }
     // The leading panel of each pair is the one away from its jamb: panels 1 and n-2 (n = 2: panel 1 only).
