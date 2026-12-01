@@ -1256,7 +1256,7 @@ function _insidePoly(poly, x, z) {
 // LIGHT_GRID_M inside the outline, painted into a map that spans the floor's extent (its uv1). Null without an outline.
 function _ceilingLightMap(outlines, x0, x1, z0, z1, scale) {
     if (!outlines || !(x1 > x0) || !(z1 > z0)) return null;
-    const px = 512 / Math.max(x1 - x0, z1 - z0);
+    const px = (_tier === 'low' ? 256 : 512) / Math.max(x1 - x0, z1 - z0);
     const c = document.createElement('canvas');
     c.width = Math.max(8, Math.round((x1 - x0) * px));
     c.height = Math.max(8, Math.round((z1 - z0) * px));
