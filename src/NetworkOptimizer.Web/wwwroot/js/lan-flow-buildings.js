@@ -1418,6 +1418,7 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
         depthWrite: false,
         side: THREE.DoubleSide,
         roughness: basement ? 0.9 : polished ? 0.3 : deck ? 0.8 : 0.75,
+        envMapIntensity: polished ? 0.75 : 1,
         emissive: glow ? new THREE.Color(0xffe0b8) : new THREE.Color(0x000000),
         emissiveMap: glow,
         emissiveIntensity: glow ? 0.45 : 0,
