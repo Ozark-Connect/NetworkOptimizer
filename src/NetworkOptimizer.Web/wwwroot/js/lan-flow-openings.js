@@ -986,19 +986,22 @@ const RAILS = {
 function layoutDeckGate(spec, w, y0, y1, hingeAtEnd) {
     const out = [], knobs = [], g = DECK_GATE, ht = g.t / 2;
     const ly0 = y0 + g.floor, ly1 = y1;
+    // The cap: the wood railing's top rail, over the leaf's full width and wider than the pickets, as on the railing.
+    const cap = RAILS.guardrail_wood.top, capY = ly1 - cap.h;
     const leaf = (x0, x1) => {
-        out.push(box(x0, x0 + g.stile, ly0, ly1, -ht, ht, 'leaf'), box(x1 - g.stile, x1, ly0, ly1, -ht, ht, 'leaf'));
-        out.push(box(x0 + g.stile, x1 - g.stile, ly1 - g.rail, ly1, -ht, ht, 'leaf', { uvRot: true }));
+        out.push(box(x0, x1, capY, ly1, -cap.w / 2, cap.w / 2, 'leaf', { uvRot: true }));
+        out.push(box(x0, x0 + g.stile, ly0, capY, -ht, ht, 'leaf'), box(x1 - g.stile, x1, ly0, capY, -ht, ht, 'leaf'));
+        out.push(box(x0 + g.stile, x1 - g.stile, capY - g.rail, capY, -ht, ht, 'leaf', { uvRot: true }));
         out.push(box(x0 + g.stile, x1 - g.stile, ly0, ly0 + g.rail, -ht, ht, 'leaf', { uvRot: true }));
         const bx0 = x0 + g.stile, span = x1 - g.stile - bx0;
         if (span <= g.clear) return;
         const count = Math.max(1, Math.ceil((span - g.clear) / (g.bal + g.clear))), gap = (span - count * g.bal) / (count + 1);
         for (let i = 0; i < count; i++) {
             const bx = bx0 + gap + i * (g.bal + gap);
-            out.push(box(bx, bx + g.bal, ly0 + g.rail, ly1 - g.rail, -g.bal / 2, g.bal / 2, 'leaf'));
+            out.push(box(bx, bx + g.bal, ly0 + g.rail, capY - g.rail, -g.bal / 2, g.bal / 2, 'leaf'));
         }
     };
-    const latchY = Math.min(ly1 - g.rail - 0.05, Math.max(ly0 + g.rail + 0.05, (ly0 + ly1) / 2 + 0.15));
+    const latchY = Math.min(ly1 - cap.h - g.rail - 0.05, Math.max(ly0 + g.rail + 0.05, (ly0 + ly1) / 2 + 0.15));
     if (spec.leaves === 2) {
         const mid = w / 2;
         leaf(g.gap, mid - g.gap / 2);
