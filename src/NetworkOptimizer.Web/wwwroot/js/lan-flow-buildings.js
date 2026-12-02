@@ -2424,15 +2424,20 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
     const [colorA, colorB] = PAINTABLE.has(mat) ? _segColors(wall, s.i).map((c) => (c === UNFINISHED ? null : c)) : [null, null];
     const look = spec.type === 'garage' ? { color: '#c9cac6', roughness: 0.55, metalness: 0.15 }
         : spec.type === 'shed' ? { color: REALISTIC_COLORS.exterior_shed, roughness: 0.85, metalness: 0 }
-        : spec.type === 'deck-gate' ? { grain: true, stain: REALISTIC_COLORS.guardrail_wood }   // the railing's bare wood
         : mat === 'door_metal' ? { color: '#7a7d82', roughness: 0.5, metalness: 0.3 }
         : { grain: true, stain: STAINS[spec.type] || '#6b4e3a' };
     const mats = new Map();
     const matFor = (key) => {
         if (mats.has(key)) return mats.get(key);
         const part = key.replace(/[+-]$/, ''), face = key.endsWith('+') ? 1 : key.endsWith('-') ? -1 : 0;
-        // A Deck Gate's pickets have no faces of their own: the whole gate takes the segment's color, as a railing does.
-        const color = spec.type === 'deck-gate' ? (colorB || colorA) : face > 0 ? colorB : face < 0 ? colorA : null;
+        // A Deck Gate is the railing's own wood (opaque, its paint or bare guardrail wood), the segment's color on every
+        // picket, as a railing takes it.
+        if (spec.type === 'deck-gate' && part === 'leaf') {
+            const m = _railWoodMaterial(colorB || colorA);
+            mats.set(key, m);
+            return m;
+        }
+        const color = face > 0 ? colorB : face < 0 ? colorA : null;
         const m = part === 'leaf' || part === 'panel'
             ? _partMaterial(part, { look: { ...look, darker: part === 'panel' }, color })
             : _partMaterial(part);
