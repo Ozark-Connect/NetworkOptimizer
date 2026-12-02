@@ -209,6 +209,13 @@ window.fpEditor = {
                 }
                 return;
             }
+            // Delete with an underlay selected (and nothing more specific above): the page's Delete Underlay confirm.
+            if (e.key === 'Delete' && !inField && self._selectedOverlayId !== null && self._selectedOverlayId !== undefined
+                && self._toolboxState.editable && !self._drawing() && self._dotNetRef) {
+                e.preventDefault();
+                self._dotNetRef.invokeMethodAsync('OnUnderlayDeleteKeyFromJs');
+                return;
+            }
 
             if (e.key !== 'Escape') return;
             // Esc in a field holding text (the AP list's Filter by model) belongs to that field: it clears it,
