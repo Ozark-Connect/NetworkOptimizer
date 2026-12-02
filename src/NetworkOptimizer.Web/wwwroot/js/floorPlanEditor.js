@@ -1008,8 +1008,16 @@ window.fpEditor = {
         var on = this._overlaysWanted !== false && !this._isDrawing;
         (this._overlays || []).forEach(function (o) {
             var el = o.overlay.getElement();
-            if (el) el.style.pointerEvents = on ? 'auto' : 'none';
+            if (!el) return;
+            el.style.pointerEvents = on ? 'auto' : 'none';
+            // Never the browser's own image drag or highlight.
+            el.draggable = false;
+            el.style.userSelect = 'none';
         });
+        // While drawing, the map's drag is off, and with it Leaflet's guard on text selection: dragging a line across the
+        // page highlighted the underlay (the browser's selection) until the next click. Off for as long as drawing is.
+        if (this._isDrawing && !this._noTextSelect) { L.DomUtil.disableTextSelection(); L.DomUtil.disableImageDrag(); this._noTextSelect = true; }
+        else if (!this._isDrawing && this._noTextSelect) { L.DomUtil.enableTextSelection(); L.DomUtil.enableImageDrag(); this._noTextSelect = false; }
     },
 
     _getOverlay: function (imageId) {
@@ -6619,6 +6627,8 @@ window.fpEditor = {
         }
         // Drawing and selection state belong to the visit, and so does the walls' undo history.
         this._isDrawing = false;
+        // Text selection was off while drawing (page-wide): leaving the page mid-draw gives it back.
+        if (this._noTextSelect) { L.DomUtil.enableTextSelection(); L.DomUtil.enableImageDrag(); this._noTextSelect = false; }
         this._drawSelect = false;
         this._drawKind = 'walls';
         this._drawPan = false;
