@@ -1889,6 +1889,25 @@ export class LanFlowMap {
         panel.textContent = 'UniFi device size  (floor ' + DEVICE_ZOOM_MIN + ', cap ' + cap.toFixed(2) + ')\n' + lines.join('\n');
     }
 
+    // Each visible device's drawn box with its screen rectangle (NDC) and nearest distance from the camera: what a dot
+    // behind it is tested against.
+    _dotOccluders(boundsOf) {
+        const cam = this.camera.position, list = [], v = new THREE.Vector3();
+        for (const id of this._nodeMeshes.keys()) {
+            const box = boundsOf(id);
+            if (!box || box.containsPoint(cam)) continue;
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, behind = false;
+            for (let c = 0; c < 8; c++) {
+                v.set(c & 1 ? box.max.x : box.min.x, c & 2 ? box.max.y : box.min.y, c & 4 ? box.max.z : box.min.z).project(this.camera);
+                if (v.z > 1) { behind = true; break; }
+                x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+            }
+            if (behind) continue;
+            list.push({ id, box, near: box.distanceToPoint(cam), x0, y0, x1, y1 });
+        }
+        return list;
+    }
+
     _deviceZoom(group, dist, devMax) {
         const kind = group.userData?.node?.kind;
         const client = kind === NODE_KIND.WifiClient || kind === NODE_KIND.WiredClient || kind === NODE_KIND.VirtualHub || kind === NODE_KIND.Cloud;
@@ -3312,12 +3331,17 @@ export class LanFlowMap {
                     bounds.set(id, box && !box.isEmpty() ? box : null);
                     return bounds.get(id);
                 };
+                // Every device, a link's own ends included, hides the dots behind it (TJ); dots in front of a device still
+                // draw over it, as the dots skip the depth test. Its box, screen rectangle, and nearest distance, once per frame.
+                const occluders = this._dotOccluders(boundsOf);
                 for (const link of this._linkMeshes.values()) {
                     const ends = [boundsOf(link.link.fromNodeId), boundsOf(this._linkDrawnToId(link.link))].filter(Boolean);
                     link.down.skip = ends;
                     link.up.skip = ends;
-                    link.down.advance(dt);
-                    link.up.advance(dt);
+                    link.down.occluders = occluders;
+                    link.up.occluders = occluders;
+                    link.down.advance(dt, this.camera);
+                    link.up.advance(dt, this.camera);
                 }
             }
             // Subtle node breathing: every infrastructure node's emissive intensity
@@ -6819,6 +6843,9 @@ class SampledCurve extends THREE.Curve {
 }
 
 const _skipPoint = new THREE.Vector3();
+const _skipNdc = new THREE.Vector3();
+const _skipHit = new THREE.Vector3();
+const _skipRay = new THREE.Ray();
 
 // A MAC burned into a physical NIC: not locally administered (VMs, containers, randomized clients), and not a
 // hypervisor vendor's VM range (VMware, Hyper-V, Xen, QEMU, VirtualBox, Parallels, Proxmox).
@@ -6992,7 +7019,7 @@ class ParticleStream {
         this._direction.normalize();
     }
 
-    advance(dt) {
+    advance(dt, camera = null) {
         // Model dot emission like the sender pushing bytes onto the wire:
         // a constant per-second emission rate proportional to bitrate,
         // independent of link length. Link length only changes how long
@@ -7064,6 +7091,27 @@ class ParticleStream {
             this._positions[i * 3 + 2] = lerpZ;
         }
         // Inside one of the link's end devices (`skip`, set by the map each frame): parked for this frame only.
+        // Behind a device (`occluders`, set by the map each frame): parked likewise.
+        if (this.occluders?.length && camera) {
+            const p = _skipPoint, ndc = _skipNdc, ray = _skipRay, hit = _skipHit, cam = camera.position;
+            for (let i = 0; i < this._max; i += 1) {
+                if (this._t[i] < 0) continue;
+                p.set(this._positions[i * 3], this._positions[i * 3 + 1], this._positions[i * 3 + 2]);
+                const d = p.distanceTo(cam);
+                ndc.copy(p).project(camera);
+                for (const o of this.occluders) {
+                    if (o.near >= d || ndc.x < o.x0 || ndc.x > o.x1 || ndc.y < o.y0 || ndc.y > o.y1) continue;
+                    ray.origin.copy(cam);
+                    ray.direction.subVectors(p, cam).normalize();
+                    if (ray.intersectBox(o.box, hit) && hit.distanceTo(cam) < d) {
+                        this._positions[i * 3 + 0] = this._park;
+                        this._positions[i * 3 + 1] = this._park;
+                        this._positions[i * 3 + 2] = this._park;
+                        break;
+                    }
+                }
+            }
+        }
         if (this.skip?.length) {
             const p = _skipPoint;
             for (let i = 0; i < this._max; i += 1) {
