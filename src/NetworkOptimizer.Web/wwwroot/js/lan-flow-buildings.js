@@ -4637,7 +4637,9 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const below = (q) => (plane.a * q.x + plane.b * q.z + plane.c) - y(q);
                         for (const sg of [-1, 1]) {
                             const part = _clipLoop(_clipLoop(over, side(sg)), below);
-                            if (part.length >= 3) halves.push(_planeRoof(part, part, y, eaveG, [], onRidge));
+                            // Every edge of it is inside the roof (the valleys, the ridge, the run over the wall): no gable
+                            // fill, which stood as a wall down into the house.
+                            if (part.length >= 3) halves.push(_planeRoof(part, part, y, eaveG, [], () => true));
                         }
                         roofTrimOutside = mainRoof.outline;
                     }
