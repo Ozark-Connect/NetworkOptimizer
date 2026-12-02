@@ -659,7 +659,7 @@ export class LanFlowMap {
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
         this.controls.enableDamping = true;
         this.controls.dampingFactor = 0.08;
-        this.controls.rotateSpeed = 0.65;
+        this.controls.rotateSpeed = 0.35;   // at 0.65 a small drag swung the view too far
         this.controls.zoomSpeed = 0.75;
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
