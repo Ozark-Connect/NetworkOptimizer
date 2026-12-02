@@ -449,8 +449,8 @@ const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
 // Map mode's walk per wheel pixel, as a share of the ground distance in view (_mapWalk): a wheel notch (100 px) steps
-// a tenth of the way, as W held for a third of a second does.
-const WHEEL_WALK = 0.001;
+// a twentieth of the way, as W held for a sixth of a second does.
+const WHEEL_WALK = 0.0005;
 const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
 // Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
 const HEAD_TURN_M = 10;
