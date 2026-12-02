@@ -1872,7 +1872,7 @@ export class LanFlowMap {
             const rule = z <= floor + 1e-6 ? 'floor' : z >= cap - 1e-6 ? 'cap' : 'curve';
             box.setFromObject(group.userData.core).getSize(size);
             const px = size.y / Math.max(dist, 1e-6) * f;
-            lines.push(`${String(node.name || node.id).slice(0, 22).padEnd(22)} d ${dist.toFixed(0).padStart(4)}  z ${z.toFixed(2)}  ${rule.padEnd(5)} ${px.toFixed(0).padStart(4)} px`);
+            lines.push(`${String(node.name || node.id).slice(0, 22).padEnd(22)} d ${dist.toFixed(0).padStart(4)}  z ${z.toFixed(2)}  ${rule.padEnd(5)} ${px.toFixed(0).padStart(4)} px  h ${this._horizonTrim(group).toFixed(2)}`);
         }
         panel.textContent = 'UniFi device size  (floor ' + DEVICE_ZOOM_MIN + ', cap ' + cap.toFixed(2) + ')\n' + lines.join('\n');
     }
@@ -1883,7 +1883,15 @@ export class LanFlowMap {
         const floor = group.userData?.zoomMin ?? DEVICE_ZOOM_MIN;
         if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
         // A network device follows INFRA_ZOOM_CURVE, never above INFRA_ZOOM_MAX; up close its real-size floor wins.
-        return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, this._infraCurve(dist)));
+        return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, this._infraCurve(dist) * this._horizonTrim(group)));
+    }
+
+    // Seen near the horizon a far device stands among real-size things and reads large: up to 20% off as the sight line
+    // nears level (none at 15 degrees down or steeper). Never by camera height: a cap from it shrank every device.
+    _horizonTrim(group) {
+        const cam = this.camera.position, p = group.position;
+        const down = Math.atan2(cam.y - p.y, Math.hypot(cam.x - p.x, cam.z - p.z)) * 180 / Math.PI;
+        return 0.8 + 0.2 * Math.min(1, Math.max(0, down / 15));
     }
 
     _infraCurve(dist) {
