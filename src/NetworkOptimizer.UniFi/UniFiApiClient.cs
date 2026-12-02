@@ -1784,6 +1784,71 @@ public partial class UniFiApiClient : IDisposable
     }
 
     /// <summary>
+    /// Fills the members of dynamic Network Lists in <paramref name="groups"/> from the console's preview of each
+    /// list's URL, in memory only. For readers that match addresses (the Security Audit); never for a caller that
+    /// writes the groups back. Lists left empty are logged and read as matching no address.
+    /// </summary>
+    public async Task ResolveDynamicFirewallGroupsAsync(IEnumerable<UniFiFirewallGroup> groups,
+        CancellationToken cancellationToken = default)
+    {
+        _dynamicGroups ??= new DynamicFirewallGroups(PreviewFirewallGroupAsync);
+        foreach (var group in await _dynamicGroups.ResolveAsync(groups, cancellationToken))
+            _logger.LogWarning("Could not read the addresses of dynamic Network List {Name} ({Url}); rules using it match no address",
+                group.Name, group.Url);
+    }
+
+    private DynamicFirewallGroups? _dynamicGroups;
+
+    /// <summary>
+    /// POST v2/api/site/{site}/firewall-groups/preview - the entries the console reads from a Network List URL, as
+    /// its Network Lists editor previews them. Null when the console lacks the endpoint or the fetch fails.
+    /// </summary>
+    public async Task<IReadOnlyList<string>?> PreviewFirewallGroupAsync(string url, string groupType,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await EnsureAuthenticatedAsync(cancellationToken))
+            return null;
+
+        return await ExecuteRequestAsync(async () =>
+        {
+            var content = new StringContent(
+                JsonSerializer.Serialize(new { url, group_type = groupType }), Encoding.UTF8, "application/json");
+            var response = await _httpClient!.PostAsync(
+                BuildV2ApiPath($"site/{_site}/firewall-groups/preview"), content, cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogDebug("Network List preview failed: {StatusCode} - {Error}", response.StatusCode,
+                    json.Length > 200 ? json[..200] : json);
+                return null;
+            }
+            return ParseFirewallGroupPreview(json);
+        });
+    }
+
+    /// <summary>The entries of a firewall group preview response (<c>{"entries": [...]}</c>); null when absent.</summary>
+    public static IReadOnlyList<string>? ParseFirewallGroupPreview(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("entries", out var entries)
+                || entries.ValueKind != JsonValueKind.Array)
+                return null;
+            return entries.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()!.Trim())
+                .Where(e => e.Length > 0)
+                .ToList();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// GET rest/firewallgroup for a caller that writes groups: throws when the read fails instead of
     /// returning an empty list, which would look like "the groups are gone" and lead to duplicates.
     /// </summary>

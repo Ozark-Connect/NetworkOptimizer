@@ -1507,6 +1507,7 @@ public partial class AuditService : IAuditScanService
             try
             {
                 firewallGroups = await _connectionService.Client.GetFirewallGroupsAsync();
+                await _connectionService.Client.ResolveDynamicFirewallGroupsAsync(firewallGroups);
                 if (firewallGroups.Count > 0)
                 {
                     _logger.LogInformation("Fetched {Count} firewall groups for rule flattening", firewallGroups.Count);
