@@ -2675,11 +2675,17 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
             reg.solids.push(gm);
             if (cut) {
                 glass.userData.base = glass.opacity;
+                gm.renderOrder = CUTAWAY_FADE_ORDER;
                 cut.meshes.push(gm);
             }
         }
     }
 }
+
+// Draw order of a cutaway part that turns solid at the end of its fade (cabinets, roof trims, decks): after devices and
+// cables (0), before the cables' depth erase (0.5). Sorted among them by position, a part whose mesh sits at the origin
+// drew before some device behind it, which painted over the fading part at full strength and vanished as it turned solid.
+const CUTAWAY_FADE_ORDER = 0.25;
 
 // Dollhouse treatment for a cabinet run against a wall: it fades with the cutaway while the camera is beyond the wall it
 // stands against (that wall has faded then), and is solid again from the room side. Opaque while solid (its own faces
@@ -2711,6 +2717,7 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
     const back = new THREE.Vector3(em.x - cs.x, 0, em.z - cs.z);
     const len = Math.hypot(back.x, back.z) || 1;
     for (const m of mats) m.userData.base = 1;
+    mesh.renderOrder = CUTAWAY_FADE_ORDER;
     let solid = true;
     const state = {
         x: mid.x, z: mid.z, ox: back.x / len, oz: back.z / len, front: false, k: 1, kFront: CUT_OPACITY, meshes: [mesh],
@@ -3203,6 +3210,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     // Fascia, caps, gutters, and downspouts fade with the roof, from solid down to about the roof's own cut opacity
     // (scaling their full opacity by the roof's factor left them standing out over a cut-away house).
     // The trusses show only while the roof stands whole: as it is cut away they fade out altogether.
+    for (const part of trims) part.renderOrder = CUTAWAY_FADE_ORDER;
     if (trims.length || trusses.length) {
         state.apply = (k) => {
             const f = Math.max(0, Math.min(1, (k - state.kFront) / (1 - state.kFront)));
@@ -4576,6 +4584,7 @@ function _extCutaway(parts, x, scale, reg) {
     const len = Math.hypot(ox, oz) || 1;
     const mats = [];
     for (const mesh of parts) {
+        mesh.renderOrder = CUTAWAY_FADE_ORDER;
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone();
         for (const m of [].concat(mesh.material)) {
             m.userData.base = m.transparent ? m.opacity : 1;
