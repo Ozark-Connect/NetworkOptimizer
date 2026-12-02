@@ -321,7 +321,10 @@ const DEVICE_ZOOM_MIN = 0.6;
 const DEVICE_ZOOM_MAX = 1.6;
 // Network devices (gateway, switches, APs) are the biggest bodies on the map and loomed over a zoomed-out
 // site: they reach design size farther out, grow with the square root of distance past it, and stop sooner.
-const INFRA_ZOOM_REF_DIST = 105;   // with INFRA_ZOOM_MAX 0.8, the cap is reached at 84 scene units
+// A network device's size factor by camera distance (scene units), interpolated between points. Tuned on screen with
+// ?sizeDebug as AP heights in pixels: 37 px at 34, 30 at 62, 28 at 81, 27 at 87, 26 at 95, 21 at 120. Below the first
+// point it keeps the first point's screen size; past the last it holds the last factor.
+const INFRA_ZOOM_CURVE = [[34, 0.342], [62, 0.506], [81, 0.617], [87, 0.639], [95, 0.672], [120, 0.686]];
 const INFRA_ZOOM_MAX = 0.8;
 // Pipes/particles get the same treatment on a tighter band: a decent floor so
 // they never go skinny, and a capped ceiling zoomed out - just fat enough to
@@ -1866,12 +1869,12 @@ export class LanFlowMap {
             const node = group.userData?.node, kind = node?.kind;
             if (kind !== NODE_KIND.Gateway && kind !== NODE_KIND.Switch && kind !== NODE_KIND.AccessPoint) continue;
             const floor = group.userData.zoomMin ?? DEVICE_ZOOM_MIN;
-            const rule = z <= floor + 1e-6 ? 'floor' : z >= cap - 1e-6 ? 'peak' : dist > INFRA_ZOOM_REF_DIST * cap ? 'fall' : 'rise';
+            const rule = z <= floor + 1e-6 ? 'floor' : z >= cap - 1e-6 ? 'cap' : 'curve';
             box.setFromObject(group.userData.core).getSize(size);
             const px = size.y / Math.max(dist, 1e-6) * f;
             lines.push(`${String(node.name || node.id).slice(0, 22).padEnd(22)} d ${dist.toFixed(0).padStart(4)}  z ${z.toFixed(2)}  ${rule.padEnd(5)} ${px.toFixed(0).padStart(4)} px`);
         }
-        panel.textContent = 'UniFi device size  (floor ' + DEVICE_ZOOM_MIN + ', cap ' + cap.toFixed(2) + ', ref ' + INFRA_ZOOM_REF_DIST + ')\n' + lines.join('\n');
+        panel.textContent = 'UniFi device size  (floor ' + DEVICE_ZOOM_MIN + ', cap ' + cap.toFixed(2) + ')\n' + lines.join('\n');
     }
 
     _deviceZoom(group, dist, devMax) {
@@ -1879,15 +1882,20 @@ export class LanFlowMap {
         const client = kind === NODE_KIND.WifiClient || kind === NODE_KIND.WiredClient || kind === NODE_KIND.VirtualHub || kind === NODE_KIND.Cloud;
         const floor = group.userData?.zoomMin ?? DEVICE_ZOOM_MIN;
         if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
-        // A network device grows with its distance only up to INFRA_ZOOM_REF_DIST, then holds its size, so perspective
-        // draws a farther one smaller (growing on past it, a far AP drew nearly as large as the same model up close).
-        // Eased into the cap (r^1.5 scaled to meet it where the straight line did): growing in a straight line, a device
-        // kept one size on screen through medium distances and read too large there. Up close the floor, far off the cap.
-        // Past the peak (where the rise meets the cap) it falls again with the square root of the distance ratio, so a far
-        // device draws smaller than perspective alone makes it: holding the cap, one just past the peak still read too large.
-        const cap = Math.min(devMax, INFRA_ZOOM_MAX), r = dist / INFRA_ZOOM_REF_DIST, peak = INFRA_ZOOM_REF_DIST * cap;
-        const z = dist <= peak ? cap * Math.pow(r / cap, 1.5) : cap * Math.sqrt(peak / dist);
-        return Math.max(floor, Math.min(cap, z));
+        // A network device follows INFRA_ZOOM_CURVE, never above INFRA_ZOOM_MAX; up close its real-size floor wins.
+        return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, this._infraCurve(dist)));
+    }
+
+    _infraCurve(dist) {
+        const c = INFRA_ZOOM_CURVE;
+        if (dist <= c[0][0]) return c[0][1] * dist / c[0][0];
+        for (let i = 1; i < c.length; i++) {
+            if (dist <= c[i][0]) {
+                const [d0, z0] = c[i - 1], [d1, z1] = c[i];
+                return z0 + (z1 - z0) * (dist - d0) / (d1 - d0);
+            }
+        }
+        return c[c.length - 1][1];
     }
 
     // How far the ground under a plan point stands above the site datum (meters), so a device keeps its height above its
