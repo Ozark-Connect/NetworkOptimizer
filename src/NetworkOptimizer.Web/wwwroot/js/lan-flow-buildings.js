@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=35';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=36';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -2961,6 +2961,14 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
             if (!looks.has(lookKey)) looks.set(lookKey, _stairMaterials(look, woodKind));
             const geo = new Geo();
             for (const b of lay.boxes) {
+                if (b.profile) {
+                    // A stringer: its side outline extruded across its thickness.
+                    const g = new THREE.ExtrudeGeometry(new THREE.Shape(b.profile.map(([x, y]) => new THREE.Vector2(x, y))), { depth: b.w, bevelEnabled: false });
+                    g.translate(0, 0, -b.w / 2);
+                    geo.append(g, new THREE.Matrix4().makeTranslation(b.cx, 0, b.cz).multiply(new THREE.Matrix4().makeRotationY(-b.yaw)), 1);
+                    g.dispose();
+                    continue;
+                }
                 const g = new THREE.BoxGeometry(b.len, b.h, b.w);
                 const m = new THREE.Matrix4().makeTranslation(b.cx, b.cy, b.cz)
                     .multiply(new THREE.Matrix4().makeRotationY(-b.yaw))

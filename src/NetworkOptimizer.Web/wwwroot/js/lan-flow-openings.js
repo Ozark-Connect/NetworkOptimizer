@@ -825,7 +825,8 @@ function rectAlong(a, b, w, shrink = 0) {
  * Returns { flights: [{ a, b, h0, h1, risers }], landings: [{ poly, h }], boxes, footprints }. A box is
  * { part, cx, cy, cz, len, h, w, yaw, pitch }: centered at (cx, cy, cz) (cy = height), len along the plan direction
  * yaw (radians from +x toward +z), w across, h vertical, its length axis tilted up by pitch. part: 'tread', 'trim'
- * (risers and stringers), or 'rail' (handrails, posts, balusters).
+ * (risers and stringers), or 'rail' (handrails, posts, balusters). A stringer is { part, profile, cx, cz, w, yaw }
+ * instead: profile [[s, y], ...] a side outline from (cx, cz) along yaw (y = height), w thick, centered on that line.
  * footprints: polygons for the floor opening above (shrunk 0.01 m, so two never touch). rails: true / false for both
  * sides, or a test (a, b) => boolean on each flight side's line in plan meters ({x, z}), false leaving that side bare.
  */
@@ -940,9 +941,18 @@ function _flightBoxes(out, f, w, rails = true) {
         if (j < n) B('tread', (j - 0.5) * d - STAIR.nosing / 2, h0 + j * rise - STAIR.tread / 2, d + STAIR.nosing, STAIR.tread, w);
     }
     const pitch = Math.atan2(h1 - h0, L), slopeLen = Math.hypot(L, h1 - h0);
+    // A stringer's side profile, [s, y] along the flight from a: its band cut level on the lower floor and flush with
+    // the upper one, plumb at both ends. Null when the flight is too short or flat for that cut (a pitched box then).
+    const sh = STAIR.stringer.h, k = (h1 - h0) / L, hv = sh / Math.cos(pitch), y0c = h0 - sh / 4;
+    const sLow = (h0 - (y0c - hv / 2)) / k, sHigh = (h1 - (y0c + hv / 2)) / k;
+    const profile = k > 0.05 && sLow < L && sHigh > 0
+        ? [[0, h0], [sLow, h0], [L, y0c - hv / 2 + k * L], [L, h1], [sHigh, h1], [0, y0c + hv / 2]] : null;
     for (const side of [1, -1]) {
         const across = side * (w / 2 + STAIR.stringer.w / 2);
-        B('trim', L / 2, (h0 + h1) / 2 - STAIR.stringer.h / 4, slopeLen, STAIR.stringer.h, STAIR.stringer.w, across, pitch);
+        if (profile) {
+            const o = at(0, across);
+            out.push({ part: 'trim', profile, cx: o.x, cz: o.z, w: STAIR.stringer.w, yaw });
+        } else B('trim', L / 2, (h0 + h1) / 2 - sh / 4, slopeLen, sh, STAIR.stringer.w, across, pitch);
         if (!rails || (typeof rails === 'function' && !rails(at(0, across), at(L, across)))) continue;
         // Handrail 0.91 m above the nosing line, on posts at the flight's ends, a baluster per tread.
         const railY = (h0 + h1) / 2 + STAIR.rail.above;
