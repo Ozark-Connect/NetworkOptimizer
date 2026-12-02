@@ -4622,7 +4622,6 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                     // One plane each side of the ridge: the footprint and its eaves split at the ridge line.
                     const side = (sg) => (q) => sg * (uOf(q) - mid);
                     const onRidge = (a, b) => Math.abs(uOf(a) - mid) < 1e-4 * scale && Math.abs(uOf(b) - mid) < 1e-4 * scale;
-                    const halves = [-1, 1].map((sg) => _planeRoof(_clipLoop(fpS, side(sg)), _clipLoop(eaves, side(sg)), y, eaveG, [], onRidge));
                     // Under the house's own roof (a porch off the top floor), the gable runs on back over the house until its
                     // ridge meets that roof, each plane cut where it drops below the roof's: the two valleys of a cross-gable.
                     // Stopped at the wall, it stood against the house with the main roof above and behind it.
@@ -4634,6 +4633,11 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const q = wallAt(mid), hit = surf(q.x - nx * s, q.z - nz * s);
                         if (hit && hit.y >= ridgeY) { back = s; plane = hit.plane; break; }
                     }
+                    // Run on over the house, the porch's back edge along the wall is inside the roof: no gable fill there (it
+                    // stood as the porch's own gable end, hidden under the planes running past it).
+                    const onWall = (q) => Math.abs(d(q)) < 0.02 * scale;
+                    const inner = (a, b) => onRidge(a, b) || (!!plane && onWall(a) && onWall(b));
+                    const halves = [-1, 1].map((sg) => _planeRoof(_clipLoop(fpS, side(sg)), _clipLoop(eaves, side(sg)), y, eaveG, [], inner));
                     if (plane) {
                         const eu = eaves.map(uOf), e0 = Math.min(...eu), e1 = Math.max(...eu), far = back + 0.2 * scale;
                         const a0 = wallAt(e0), a1 = wallAt(e1);
