@@ -448,8 +448,8 @@ const WAN_LABEL_THRESHOLD_BPS = 500_000;
 const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
-// Map mode's turning radius in meters: from a normal room's middle, a turn sweeps round its walls (_holdHeadTurn).
-const HEAD_TURN_M = 6;
+// Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
+const HEAD_TURN_M = 10;
 // A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
 const WALL_CLEAR_M = 0.01;
 const CABLE_LANE_STEP = 0.65;
@@ -668,9 +668,10 @@ export class LanFlowMap {
         this.controls.enableDamping = true;
         this.controls.dampingFactor = 0.08;
         this.controls.rotateSpeed = 0.35;   // at 0.65 a small drag swung the view too far
-        // A finger turns at 0.5: at the mouse's 0.35 a swipe barely moved the view. Set as each drag starts.
+        // A finger turns at 0.5: at the mouse's 0.35 a swipe barely moved the view. Set as each drag starts. Map mode
+        // turns 30% faster: round its near pivot the same drag swung too little of the view.
         this.renderer.domElement.addEventListener('pointerdown', (e) => {
-            this.controls.rotateSpeed = e.pointerType === 'touch' ? 0.5 : 0.35;
+            this.controls.rotateSpeed = (e.pointerType === 'touch' ? 0.5 : 0.35) * (this._controlMode === 'map' ? 1.3 : 1);
         }, { capture: true });
         this.controls.zoomSpeed = 0.75;
         this.controls.minDistance = 5;
@@ -4939,8 +4940,7 @@ export class LanFlowMap {
         this._renderControlsHelp();
     }
 
-    // Map mode turns the view round a pivot HEAD_TURN_M in front of the camera (a turn sweeps a room's walls from its
-    // middle), moved along the line of sight so the view itself never jumps (a saved view, a fly-in, and a pan all
+    // Map mode turns the view round a pivot HEAD_TURN_M in front of the camera, moved along the line of sight so the view itself never jumps (a saved view, a fly-in, and a pan all
     // land with a far pivot). Orbit keeps its pivot where the viewer put it.
     _headTurnR() {
         return Math.max(this.controls.minDistance, HEAD_TURN_M * (this._anchorScale || 1));
