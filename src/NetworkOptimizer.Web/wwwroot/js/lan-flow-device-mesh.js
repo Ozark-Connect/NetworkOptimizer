@@ -184,7 +184,22 @@ function _build(img, shape) {
     }
     if (rows.length < 4 || sn === 0 || x1 - x0 < 4) return null;
 
-    // Texture: the icon over its mean body colour (so the soft edge pixels blend into the body,
+    // The body colour from a ring just inside the silhouette (each row's outer pixels, the top and bottom rows): the
+    // shell, a TV's bezel. The mean of every opaque pixel took a screen's picture, and a TV's sides and soft edges drew
+    // a halo in its on-screen colour. The outline and depth come from alpha alone, so the shape is unchanged.
+    const ring = Math.max(2, Math.round(0.03 * Math.max(w, h)));
+    let rr = 0, rg = 0, rb = 0, rn = 0;
+    for (const { y, l, r } of rows) {
+        const all = y - y0 < ring || y1 - 1 - y < ring;
+        for (let x = l; x < r; x++) {
+            if (!all && x - l >= ring && r - 1 - x >= ring) { x = r - ring - 1; continue; }
+            const i = (y * w + x) * 4;
+            if (data[i + 3] > 200) { rr += data[i]; rg += data[i + 1]; rb += data[i + 2]; rn++; }
+        }
+    }
+    if (rn >= 20) { sr = rr; sg = rg; sb = rb; sn = rn; }
+
+    // Texture: the icon over its body colour (so the soft edge pixels blend into the body,
     // not into black), plus a solid strip of that colour for the sides and back.
     const body = `rgb(${Math.round(sr / sn)},${Math.round(sg / sn)},${Math.round(sb / sn)})`;
     ctx.globalCompositeOperation = 'destination-over';
