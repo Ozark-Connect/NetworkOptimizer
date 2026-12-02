@@ -451,7 +451,8 @@ const DRAWN_WALL_M = 0.15;
 // Map mode's walk per wheel pixel and per pinch, as a share of the ground distance in view (_mapWalk): a wheel notch
 // (100 px) steps a tenth of the way, as W held for a third of a second does.
 const WHEEL_WALK = 0.001;
-const PINCH_WALK = 1.5;
+const PINCH_WALK = 0.4;   // per unit of log(spread ratio): fingers spread to twice their span walk 28% of the way
+const WALK_EASE = 12;     // the rate (per second) a scroll's or pinch's walk eases out at (_easeWalk)
 // Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
 const HEAD_TURN_M = 10;
 // A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
@@ -704,7 +705,7 @@ export class LanFlowMap {
             if (!startSpan) startSpan = d;
             if (this._controlMode === 'map') {
                 // Map mode has no zoom: a pinch walks forward (spread) and back (close), once past the same 8% as a turn.
-                if (lastSpan && this._mapArmed() && Math.abs(d / startSpan - 1) > 0.08) this._mapWalk(this._groundRange() * (d / lastSpan - 1) * PINCH_WALK);
+                if (lastSpan && this._mapArmed() && Math.abs(d / startSpan - 1) > 0.08) this._queueWalk(this._groundRange() * Math.log(d / lastSpan) * PINCH_WALK);
                 lastSpan = d;
             }
         }, true);
@@ -718,7 +719,7 @@ export class LanFlowMap {
             if (this._controlMode !== 'map' || !this._mapArmed()) return;
             e.preventDefault();
             const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
-            this._mapWalk(-this._groundRange() * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK)));
+            this._queueWalk(-this._groundRange() * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK)));
         }, { passive: false });
         // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
         // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
@@ -3304,6 +3305,8 @@ export class LanFlowMap {
                         target.y += lift;
                     }
                 }
+                if (this._controlMode === 'map') this._easeWalk(dt);
+                else this._walkPending = 0;
                 if (this.controls && this._controlMode === 'map') this.controls.panSpeed = this._groundRange() / this._headTurnR();
                 this.controls?.update();
                 if (now >= (this._flyInUntil || 0)) this._holdHeadTurn();
@@ -4972,6 +4975,21 @@ export class LanFlowMap {
     // Whether the map has the wheel and two-finger gestures now (wheel-gate.js), or is fullscreen.
     _mapArmed() {
         return (this._zoomArmed ?? true) || this.stage.classList.contains('lan-flow-map-fullscreen');
+    }
+
+    // A scroll's or pinch's walk, eased out over the next frames (_easeWalk) rather than taken in one jump.
+    _queueWalk(dist) {
+        this._walkPending = (this._walkPending || 0) + dist;
+    }
+
+    // Each frame takes the same share of what is left to walk (about 85% in the first 0.15 s), whatever the frame rate.
+    _easeWalk(dt) {
+        const left = this._walkPending;
+        if (!left) return;
+        let step = left * (1 - Math.exp(-dt * WALK_EASE));
+        if (Math.abs(left - step) < 1e-3 * (this._anchorScale || 1)) step = left;
+        this._walkPending = left - step;
+        this._mapWalk(step);
     }
 
     // Moves the camera and its pivot by dist along the ground, the way it faces (negative: back), as W and S do.
