@@ -2279,7 +2279,8 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             add(mesh);
         }
 
-        if (opening) _buildOpening(s, wall, scale, floorY, extSign, add);
+        // A gate stands on its deck, as the railing beside it does (lifted to the deck's surface).
+        if (opening) _buildOpening(s, wall, scale, floorY + (lifts.get(wall) || 0), extSign, add);
         if (hostMat === 'exterior_shed') {
             // An outside corner where this shed wall meets another: the next wall turns away from this one's outside.
             const outSign = extSign || side, n = { x: -dz / segLen, z: dx / segLen };
