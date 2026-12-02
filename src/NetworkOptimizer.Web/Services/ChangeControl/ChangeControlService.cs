@@ -662,12 +662,13 @@ public sealed partial class ChangeControlService : IChangeControlService
         return live;
     }
 
-    public async Task<(string Yaml, Dictionary<string, int> Counts, string Schema)> GetEditBaseAsync(int? snapshotId, string collection, CancellationToken cancellationToken = default)
+    public async Task<(string Yaml, Dictionary<string, int> Counts, string Schema, string FileYaml)> GetEditBaseAsync(int? snapshotId, string collection, CancellationToken cancellationToken = default)
     {
         var state = await EditBaseAsync(snapshotId, cancellationToken);
         var counts = state.Collections.ToDictionary(k => k.Key, k => k.Key == "user" ? k.Value.Count(ConfigDiffEngine.HasClientConfig) : k.Value.Count);
         var schema = ConfigCollections.Get(collection) is { } def ? YamlConverter.EditSchema(state, [def]).ToJsonString() : "{}";
-        return (YamlConverter.Export(state, [collection], SecretMode.Mask, ids: true), counts, schema);
+        return (YamlConverter.Export(state, [collection], SecretMode.Mask, ids: true), counts, schema,
+            YamlConverter.Export(state, [collection], includeSecrets: false));
     }
 
     public async Task<string> GetNewObjectYamlAsync(int? snapshotId, string collection, CancellationToken cancellationToken = default)

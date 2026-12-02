@@ -69,7 +69,9 @@ public static partial class YamlConverter
     {
         var segments = new List<(ConfigCollectionDef Def, StringBuilder Text)>();
         StringBuilder? current = null;
-        foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+        var lines = text.Replace("\r\n", "\n").Split('\n');
+        // The file's final newline ends its last line; it is not one more, empty line.
+        foreach (var line in lines.Length > 0 && lines[^1].Length == 0 ? lines[..^1] : lines)
         {
             if (line.Length > 0 && !char.IsWhiteSpace(line[0]) && line[0] is not ('#' or '-') && line.Contains(':'))
             {
