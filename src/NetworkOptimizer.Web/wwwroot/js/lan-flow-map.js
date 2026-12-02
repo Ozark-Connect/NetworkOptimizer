@@ -451,6 +451,8 @@ const DRAWN_WALL_M = 0.15;
 // Map mode's walk per wheel pixel, as a share of the ground distance in view (_mapWalk): a wheel notch (100 px) steps
 // a twentieth of the way, as W held for a sixth of a second does.
 const WHEEL_WALK = 0.0005;
+// A finger's tilt (up and down) as a share of its sideways turn: a vertical swipe tipped the view too far.
+const TOUCH_TILT = 0.75;
 const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
 // Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
 const HEAD_TURN_M = 10;
@@ -676,8 +678,26 @@ export class LanFlowMap {
         // turns 30% faster (a finger 25% more again): round its near pivot the same drag swung too little of the view.
         this.renderer.domElement.addEventListener('pointerdown', (e) => {
             const touch = e.pointerType === 'touch', map = this._controlMode === 'map';
+            this._touchTurn = touch;
             this.controls.rotateSpeed = (touch ? 0.55 : 0.35) * (map ? (touch ? 1.3 * 1.25 : 1.3) : 1);
         }, { capture: true });
+        // A finger tilts TOUCH_TILT as far as it turns sideways: OrbitControls has one rotateSpeed for both. Every update
+        // (its touch handlers call update too) keeps that share of the tilt it made, while the last press was a finger.
+        const update = this.controls.update, sph = new THREE.Spherical(), off = new THREE.Vector3();
+        this.controls.update = (...args) => {
+            if (!this._touchTurn) return update.apply(this.controls, args);
+            const cam = this.camera.position, target = this.controls.target;
+            const phi0 = sph.setFromVector3(off.copy(cam).sub(target)).phi;
+            const changed = update.apply(this.controls, args);
+            sph.setFromVector3(off.copy(cam).sub(target));
+            if (Math.abs(sph.phi - phi0) > 1e-9) {
+                sph.phi = phi0 + (sph.phi - phi0) * TOUCH_TILT;
+                sph.makeSafe();
+                cam.copy(target).add(off.setFromSpherical(sph));
+                this.camera.lookAt(target);
+            }
+            return changed;
+        };
         this.controls.zoomSpeed = 0.75;
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
