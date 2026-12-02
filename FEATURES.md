@@ -592,6 +592,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Signal Map** - RF propagation heatmap on your own floor plan
   - Buildings and floors; floor plan underlays from PNG, JPEG, HEIC, or PDF
     - Underlay **Position** handles on the visible (cropped) corners and edges: a corner scales proportionally with the opposite corner pinned (Shift stretches freely, Alt scales from the center), an edge stretches one side, Escape cancels a drag
+    - Outline fit: an uploaded plan's own building outline (found in the image, so margins, title blocks, and legends do not count) lands on the floor's drawn outline, rotation and orientation included; **Fit to Building** refits a placed underlay; a plan with no clear outline, or one that does not match the walls, falls back to fitting the whole image
+    - **Position** snaps the plan's outline to the drawn walls while moving or resizing (Ctrl or Cmd held places it freely)
   - Heatmap adjusted by real client signal measurements
   - Walls and doors from a material list (drywall to metal), drawn with snapping
     - Map toolbox: Pan, Select, Draw Layout, Undo, and AP and planned AP placement, with a Done button at the bottom that finishes one step at a time (Finish Shape, Done Drawing, Done, Done Editing)
