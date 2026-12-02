@@ -484,6 +484,8 @@ export class LanFlowMap {
     constructor(canvasEl, options = {}) {
         this.canvas = canvasEl;
         this.stage = canvasEl.parentElement || canvasEl;
+        // ?sizeDebug in the page's URL: a readout of each UniFi device's distance, size factor, and height on screen.
+        this._sizeDebug = new URLSearchParams(location.search).has('sizeDebug');
         this.apiBase = options.apiBase ?? '/api/monitoring/lan-flow-map';
         this.pollIntervalMs = options.pollIntervalMs ?? 1000;
         this.onError = options.onError ?? ((err) => console.error('[LanFlowMap]', err));
@@ -1838,6 +1840,36 @@ export class LanFlowMap {
 
     // Camera-distance scale of a node's core and halo. A body with a known size class has its own
     // floor, so it settles at that size as the camera closes in.
+    // The ?sizeDebug readout, four times a second: each Gateway, Switch, and AP nearest first, with its distance (scene
+    // units), size factor, the rule that set it (floor, curve, cap), and its body's height on screen in pixels.
+    _sizeDebugTick(devMax) {
+        const rows = this._sizeDebugRows;
+        if (!rows) return;
+        const now = performance.now();
+        if (now - (this._sizeDebugAt || 0) < 250) return;
+        this._sizeDebugAt = now;
+        let panel = this._sizeDebugPanel;
+        if (!panel) {
+            panel = document.createElement('div');
+            panel.style.cssText = 'position:absolute;left:8px;bottom:8px;z-index:20;max-height:45%;overflow:auto;background:rgba(15,15,17,0.85);'
+                + 'color:#ededef;font:11px/1.35 ui-monospace,monospace;padding:6px 8px;border-radius:4px;pointer-events:none;white-space:pre';
+            this.stage.appendChild(panel);
+            this._sizeDebugPanel = panel;
+        }
+        const f = this.renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+        const box = new THREE.Box3(), size = new THREE.Vector3(), cap = Math.min(devMax, INFRA_ZOOM_MAX), lines = [];
+        for (const { group, dist, z } of rows.sort((a, b) => a.dist - b.dist)) {
+            const node = group.userData?.node, kind = node?.kind;
+            if (kind !== NODE_KIND.Gateway && kind !== NODE_KIND.Switch && kind !== NODE_KIND.AccessPoint) continue;
+            const floor = group.userData.zoomMin ?? DEVICE_ZOOM_MIN;
+            const rule = z <= floor + 1e-6 ? 'floor' : z >= cap - 1e-6 ? 'cap' : 'curve';
+            box.setFromObject(group.userData.core).getSize(size);
+            const px = size.y / Math.max(dist, 1e-6) * f;
+            lines.push(`${String(node.name || node.id).slice(0, 22).padEnd(22)} d ${dist.toFixed(0).padStart(4)}  z ${z.toFixed(2)}  ${rule.padEnd(5)} ${px.toFixed(0).padStart(4)} px`);
+        }
+        panel.textContent = 'UniFi device size  (floor ' + DEVICE_ZOOM_MIN + ', cap ' + cap.toFixed(2) + ', ref ' + INFRA_ZOOM_REF_DIST + ')\n' + lines.join('\n');
+    }
+
     _deviceZoom(group, dist, devMax) {
         const kind = group.userData?.node?.kind;
         const client = kind === NODE_KIND.WifiClient || kind === NODE_KIND.WiredClient || kind === NODE_KIND.VirtualHub || kind === NODE_KIND.Cloud;
@@ -3397,12 +3429,14 @@ export class LanFlowMap {
         // Zoom-in floor is relative like the ceiling: large properties thin
         // their pipes further up close; single-home keeps the designed floor.
         const linkMin = LINK_ZOOM_MIN * this._linkScale;
+        this._sizeDebugRows = this._sizeDebug ? [] : null;
         for (const group of this._nodeMeshes.values()) {
             const { core, halo } = group.userData ?? {};
             if (!core) continue;
             const dist = camPos.distanceTo(group.position);
             const z = this._deviceZoom(group, dist, devMax);
             core.scale.setScalar(z);
+            if (this._sizeDebug) this._sizeDebugRows?.push({ group, dist, z });
             if (group.userData.ceilingY != null) this._hangFromCeiling(group, this._positions?.get(group.userData.node?.id));
             if (halo) {
                 // A client's unseen halo is a pick target of one size for every client. Never scale
@@ -3421,6 +3455,7 @@ export class LanFlowMap {
             const facing = group.userData.faceCamera;
             if (facing) facing.rotation.y = Math.atan2(camPos.x - group.position.x, camPos.z - group.position.z);
         }
+        this._sizeDebugTick(devMax);
         // A pipe's girth follows the camera's distance to its nearest point, never its midpoint: a long link
         // (a mesh backhaul to a far AP) has a distant midpoint, and scaled from it, it was drawn about three
         // times as thick as the short pipes beside it where you were looking.
