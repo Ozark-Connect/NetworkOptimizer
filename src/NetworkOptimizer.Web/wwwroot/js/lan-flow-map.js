@@ -3136,7 +3136,22 @@ export class LanFlowMap {
         // (_flyInWait): started at once, the slow first frames of a heavy scene used most of it up (TJ).
         this._flyInUntil = Infinity;
         this._flyInWait = { since: performance.now(), smooth: 0, last: 0 };
-        const sc = this._savedCamera;
+        let sc = this._savedCamera;
+        // A saved view far off the scene (a camera that ran away) is dropped for the overview: flown to, it showed nothing.
+        if (sc) {
+            let mx = 0, my = 0, mz = 0, n = 0, spread = 0;
+            for (const pos of this._positions.values()) { mx += pos.x; my += pos.y; mz += pos.z; n++; }
+            if (n > 0) { mx /= n; my /= n; mz /= n; }
+            for (const pos of this._positions.values()) spread = Math.max(spread, Math.hypot(pos.x - mx, pos.y - my, pos.z - mz));
+            const vals = [sc.cx, sc.cy, sc.cz, sc.tx, sc.ty, sc.tz];
+            const reach = spread + this.controls.maxDistance * 2;
+            if (!vals.every(Number.isFinite) || Math.hypot(sc.cx - mx, sc.cy - my, sc.cz - mz) > reach
+                || Math.hypot(sc.tx - mx, sc.ty - my, sc.tz - mz) > reach) {
+                sc = null;
+                this._savedCamera = null;
+                try { localStorage.removeItem(this._storagePrefix + 'Camera'); } catch { }
+            }
+        }
         if (sc) {
             this._flyInTargetCam = new THREE.Vector3(sc.cx, sc.cy, sc.cz);
             this._flyInTargetLookAt = new THREE.Vector3(sc.tx, sc.ty, sc.tz);
@@ -4987,8 +5002,11 @@ export class LanFlowMap {
 
     // Map mode turns the view round a pivot HEAD_TURN_M in front of the camera, moved along the line of sight so the view itself never jumps (a saved view, a fly-in, and a pan all
     // land with a far pivot). Orbit keeps its pivot where the viewer put it.
+    // Within the zoom limits: past maxDistance, OrbitControls pulled the camera in to it each frame and the hold pushed
+    // the pivot back out, so the camera crept along its view without end (a large site's 10 m was over 500 units).
     _headTurnR() {
-        return Math.max(this.controls.minDistance, HEAD_TURN_M * (this._anchorScale || 1));
+        const c = this.controls;
+        return Math.min(c.maxDistance * 0.9, Math.max(c.minDistance, HEAD_TURN_M * (this._anchorScale || 1)));
     }
 
     _holdHeadTurn() {
