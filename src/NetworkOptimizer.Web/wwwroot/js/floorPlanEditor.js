@@ -1135,10 +1135,14 @@ window.fpEditor = {
         catch (e) { console.warn('Underlay outline detection failed:', e); return null; }
     },
 
-    // What C# reads (UnderlayOutlineDetection): the canvas size, and the hull only when it was trusted.
+    // What C# reads (UnderlayOutlineDetection): the canvas size, and the hull and wall ink only when the outline was trusted.
     _outlineForServer: function (d) {
         if (!d || !d.width || !d.height) return null;
-        return { width: d.width, height: d.height, hull: d.hull ? d.hull.map(function (p) { return { x: p.x, y: p.y }; }) : null };
+        return {
+            width: d.width, height: d.height,
+            hull: d.hull ? d.hull.map(function (p) { return { x: p.x, y: p.y }; }) : null,
+            ink: d.hull && d.ink ? d.ink : null, inkCell: d.inkCell || 0
+        };
     },
 
     // The outline of a placed underlay, from the cache or its image. Called by Fit to Building; never throws.

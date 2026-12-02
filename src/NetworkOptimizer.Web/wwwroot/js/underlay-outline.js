@@ -8,6 +8,7 @@
     var MAX_SIDE = 1024;
     var BUDGET_MS = 1500;
     var MIN_SIDE = 32;
+    var INK_GRID = 256;
 
     function now() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
 
@@ -153,12 +154,31 @@
         return near >= 0.6 * s.n;
     }
 
+    // The chosen network's wall pixels as a bitmap of cell x cell squares, at most INK_GRID cells a side, row-major,
+    // base64. A bitmap, not a point list: the whole network fits the server call's 32 KB message limit unsampled.
+    function inkBitmap(mask, labels, pick, w, h) {
+        var cell = Math.max(1, Math.ceil(Math.max(w, h) / INK_GRID));
+        var gw = Math.ceil(w / cell), gh = Math.ceil(h / cell);
+        var bytes = new Uint8Array(Math.ceil(gw * gh / 8));
+        for (var y = pick.minY; y <= pick.maxY; y++) {
+            var row = y * w, gy = Math.floor(y / cell) * gw;
+            for (var x = pick.minX; x <= pick.maxX; x++) {
+                if (!mask[row + x] || labels[row + x] !== pick.id) continue;
+                var k = gy + Math.floor(x / cell);
+                bytes[k >> 3] |= 1 << (k & 7);
+            }
+        }
+        var s = '';
+        for (var i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return { bits: btoa(s), cell: cell };
+    }
+
     /**
-     * Detects the outline in pixel data. Returns { width, height, hull, rect } in the pixel data's units, with
-     * hull and rect null when no trustworthy outline is found. Never throws.
+     * Detects the outline in pixel data. Returns { width, height, hull, rect, ink, inkCell } in the pixel data's
+     * units, with hull, rect, and ink null when no trustworthy outline is found. Never throws.
      */
     function detectFromPixels(data, w, h, startedAt) {
-        var result = { width: w, height: h, hull: null, rect: null, reason: null };
+        var result = { width: w, height: h, hull: null, rect: null, ink: null, inkCell: 0, reason: null };
         try {
             var deadline = (startedAt || now()) + BUDGET_MS;
             if (!data || w < MIN_SIDE || h < MIN_SIDE || data.length < w * h * 4) { result.reason = 'too small'; return result; }
@@ -228,11 +248,14 @@
             if (hullArea / rect.area < 0.5) { result.reason = 'outline not building-shaped'; return result; }
             if (pick.n < 0.25 * walls) { result.reason = 'walls scattered (' + Math.round(100 * pick.n / walls) + '%)'; return result; }
 
+            var ink = inkBitmap(mask, cc.labels, pick, w, h);
             result.hull = hull;
             result.rect = rect.corners;
+            result.ink = ink.bits;
+            result.inkCell = ink.cell;
             return result;
         } catch (e) {
-            result.hull = null; result.rect = null; result.reason = 'error: ' + (e && e.message);
+            result.hull = null; result.rect = null; result.ink = null; result.reason = 'error: ' + (e && e.message);
             return result;
         }
     }

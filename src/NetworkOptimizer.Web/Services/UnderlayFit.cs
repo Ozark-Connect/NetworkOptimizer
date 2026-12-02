@@ -3,14 +3,23 @@ using NetworkOptimizer.Web.Services.InnerSpace;
 namespace NetworkOptimizer.Web.Services;
 
 /// <summary>
-/// The building outline found in a floor plan image (underlay-outline.js): the analysis canvas size and the
-/// outline's convex hull in that canvas's pixels (y down).
+/// The building outline found in a floor plan image (underlay-outline.js): the analysis canvas size, the
+/// outline's convex hull in that canvas's pixels (y down), and the outline's wall pixels.
 /// </summary>
 public sealed class UnderlayOutlineDetection
 {
     public double Width { get; set; }
     public double Height { get; set; }
     public List<UnderlayOutlinePoint>? Hull { get; set; }
+
+    /// <summary>
+    /// The wall network's pixels as a base64 bitmap of <see cref="InkCell"/>-pixel squares, row-major, bit k at
+    /// byte k/8, bit k%8. Null from an older script: the hull's edges then stand in for the walls.
+    /// </summary>
+    public string? Ink { get; set; }
+
+    /// <summary>The side of one <see cref="Ink"/> cell in canvas pixels.</summary>
+    public int InkCell { get; set; }
 }
 
 /// <summary>A hull point in analysis-canvas pixels.</summary>
@@ -20,137 +29,271 @@ public sealed class UnderlayOutlinePoint
     public double Y { get; set; }
 }
 
-/// <summary>Overlay placement from a fit: axis-aligned bounds and the CSS rotation (degrees, clockwise on screen).</summary>
-public readonly record struct UnderlayPlacement(double SwLat, double SwLng, double NeLat, double NeLng, double RotationDeg, double Overlap);
+/// <summary>A drawn wall segment, end to end, in lat/lng.</summary>
+public readonly record struct UnderlayWallSegment(double ALat, double ALng, double BLat, double BLng);
 
 /// <summary>
-/// Fits a floor plan image's detected outline onto a building's drawn outline, for the Signal Map underlay.
-/// Returns null for any input it cannot fit with confidence; the caller then keeps the whole-image fit.
+/// Overlay placement from a fit: axis-aligned bounds, the CSS rotation (degrees, clockwise on screen), and the
+/// fit's score (the share of the drawn walls that land on the plan's walls).
+/// </summary>
+public readonly record struct UnderlayPlacement(double SwLat, double SwLng, double NeLat, double NeLng, double RotationDeg, double Score);
+
+/// <summary>A fit's outcome: the placement when trusted, the best score found, and why it was not trusted.</summary>
+public readonly record struct UnderlayFitResult(UnderlayPlacement? Placement, double Score, string Reason);
+
+/// <summary>
+/// Fits a floor plan image onto a building's drawn walls, for the Signal Map underlay. Candidate placements come
+/// from the plan's outline rectangle against the drawn one; each is refined and scored by how much of the drawn
+/// walls lands on the plan's walls. Extra ink (a patio, furniture, notes) costs nothing; interior walls break a
+/// symmetric outline's tie. Below <see cref="MinScore"/> nothing is fitted and the caller keeps its fallback.
 /// </summary>
 public static class UnderlayFit
 {
     private const double MetersPerDegree = 111320;
 
-    /// <summary>Below this overlap of the fitted image outline with the drawn one, the fit is not trusted.</summary>
-    public const double MinOverlap = 0.6;
+    /// <summary>The least share of the drawn walls that must land on the plan's walls for a fit to be used.</summary>
+    public const double MinScore = 0.85;
 
-    /// <summary>Above this aspect mismatch between the two outlines, they are not the same shape.</summary>
-    public const double MaxAspectMismatch = 0.15;
-
-    private const double AxisAlignedDeg = 1.5;
-    private const int RasterSize = 128;
+    /// <summary>Orientations scoring within this of the best are a tie, which the smallest rotation wins.</summary>
+    public const double OrientationTie = 0.03;
 
     /// <summary>
-    /// The placement that lands the detected outline on <paramref name="target"/> (lat/lng points of the
-    /// floor's outline, or of all its walls). Null when either side is missing, malformed, or the best of the
-    /// four 90-degree orientations overlaps the target less than <see cref="MinOverlap"/>. Never throws.
+    /// Above this share of the building's footprint lying near plan ink, a hit means nothing (a hatched or
+    /// noisy plan), so no fit is trusted.
     /// </summary>
-    public static UnderlayPlacement? Fit(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target)
+    public const double MaxChance = 0.5;
+
+    /// <summary>A drawn-wall sample hits when it is this close to a plan wall pixel (or 2 px, if more).</summary>
+    public const double ToleranceM = 0.15;
+
+    private const double SampleSpacingM = 0.25;
+    private const int MaxSamples = 20_000;
+    private const int SearchSamples = 600;
+    private const double MinTolerancePx = 2;
+    private const int InkGrid = 256;
+    private const int MaxEvaluations = 4000;
+    private const double MaxTurn = 3 * Math.PI / 180;
+    private static readonly double MaxScaleDrift = Math.Log(1.15);
+
+    /// <summary>The trusted placement, or null. See <see cref="Evaluate"/>.</summary>
+    public static UnderlayPlacement? Fit(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target,
+        IReadOnlyList<UnderlayWallSegment>? walls = null) => Evaluate(detection, target, walls).Placement;
+
+    /// <summary>
+    /// Fits the detected plan onto <paramref name="target"/> (the floor's outline as an ordered ring, or the hull of
+    /// the building's walls), scored against <paramref name="walls"/> (the floor's drawn wall segments; the target
+    /// ring when none). The placement is null when an input is missing or malformed or the best score is below
+    /// <see cref="MinScore"/>. Never throws.
+    /// </summary>
+    public static UnderlayFitResult Evaluate(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target,
+        IReadOnlyList<UnderlayWallSegment>? walls = null)
     {
         try
         {
-            return FitCore(detection, target);
+            return EvaluateCore(detection, target, walls);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            return null;
+            return new UnderlayFitResult(null, 0, "error: " + ex.GetType().Name);
         }
     }
 
-    private static UnderlayPlacement? FitCore(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target)
+    private static UnderlayFitResult Reject(string reason, double score = 0) => new(null, score, reason);
+
+    private static UnderlayFitResult EvaluateCore(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target,
+        IReadOnlyList<UnderlayWallSegment>? walls)
     {
-        if (detection?.Hull == null || target == null || target.Count < 3) return null;
+        if (detection?.Hull == null) return Reject("no outline");
+        if (target == null || target.Count < 3) return Reject("no drawn outline");
         var w = detection.Width;
         var h = detection.Height;
-        if (!Finite(w) || !Finite(h) || w < 16 || h < 16 || w > 100_000 || h > 100_000) return null;
-        if (detection.Hull.Count < 3 || detection.Hull.Count > 20_000) return null;
-        if (target.Count > 100_000) return null;
+        if (!Finite(w) || !Finite(h) || w < 16 || h < 16 || w > 4096 || h > 4096) return Reject("bad canvas size");
+        if (detection.Hull.Count < 3 || detection.Hull.Count > 20_000) return Reject("bad outline");
+        if (target.Count > 100_000 || (walls?.Count ?? 0) > 100_000) return Reject("too many walls");
         foreach (var p in detection.Hull)
-            if (!Finite(p.X) || !Finite(p.Y) || p.X < -1 || p.Y < -1 || p.X > w + 1 || p.Y > h + 1) return null;
+            if (!Finite(p.X) || !Finite(p.Y) || p.X < -1 || p.Y < -1 || p.X > w + 1 || p.Y > h + 1) return Reject("bad outline");
         foreach (var (lat, lng) in target)
-            if (!Finite(lat) || !Finite(lng) || Math.Abs(lat) > 89 || Math.Abs(lng) > 180) return null;
+            if (!ValidLatLng(lat, lng)) return Reject("bad drawn outline");
+        if (walls != null)
+            foreach (var s in walls)
+                if (!ValidLatLng(s.ALat, s.ALng) || !ValidLatLng(s.BLat, s.BLng)) return Reject("bad drawn walls");
 
         // Target in local meters (x east, y north) around its mean.
         var refLat = target.Average(p => p.Lat);
         var refLng = target.Average(p => p.Lng);
         var cosLat = Math.Cos(refLat * Math.PI / 180);
-        if (cosLat < 0.01) return null;
-        var targetHull = PlanGeometry.ConvexHull(target.Select(p =>
-            new Vec2((p.Lng - refLng) * cosLat * MetersPerDegree, (p.Lat - refLat) * MetersPerDegree)));
-        if (targetHull.Count < 3 || PlanGeometry.Area(targetHull) < 1) return null;
+        if (cosLat < 0.01) return Reject("bad drawn outline");
+        Vec2 ToM(double lat, double lng) => new((lng - refLng) * cosLat * MetersPerDegree, (lat - refLat) * MetersPerDegree);
+        var ring = target.Select(p => ToM(p.Lat, p.Lng)).ToList();
+        var targetHull = PlanGeometry.ConvexHull(ring);
+        if (targetHull.Count < 3 || PlanGeometry.Area(targetHull) < 1) return Reject("drawn outline too small");
         var tRect = MinAreaRect(targetHull);
-        if (tRect == null) return null;
+        if (tRect == null) return Reject("drawn outline too small");
         var (tCenter, tw, th, tAngle) = tRect.Value;
+        var tMax = Math.Max(tw, th);
+
+        var segments = walls is { Count: > 0 }
+            ? walls.Select(s => (ToM(s.ALat, s.ALng), ToM(s.BLat, s.BLng))).ToList()
+            : ring.Select((p, i) => (p, ring[(i + 1) % ring.Count])).ToList();
+        var samples = Sample(segments);
+        if (samples.Length < 8) return Reject("drawn walls too short");
+        var stride = Math.Max(1, samples.Length / SearchSamples);
+        var searchSamples = samples.Where((_, i) => i % stride == 0).ToArray();
 
         // Image hull around the image center, y flipped to point up like the meters.
-        var q = detection.Hull.Select(p => new Vec2(p.X - w / 2, -(p.Y - h / 2))).ToList();
-        var imgHull = PlanGeometry.ConvexHull(q);
-        if (imgHull.Count < 3 || PlanGeometry.Area(imgHull) < 1) return null;
+        var imgHull = PlanGeometry.ConvexHull(detection.Hull.Select(p => new Vec2(p.X - w / 2, -(p.Y - h / 2))));
+        if (imgHull.Count < 3 || PlanGeometry.Area(imgHull) < 1) return Reject("outline too small");
         var iRect = MinAreaRect(imgHull);
-        if (iRect == null) return null;
+        if (iRect == null) return Reject("outline too small");
         var (iCenter, iw, ih, iAngle) = iRect.Value;
-        // Bring the image rectangle's axis within +-45 degrees; a quarter turn swaps its sides.
-        while (iAngle > Math.PI / 4) { iAngle -= Math.PI / 2; (iw, ih) = (ih, iw); }
-        while (iAngle <= -Math.PI / 4) { iAngle += Math.PI / 2; (iw, ih) = (ih, iw); }
-        var axisAligned = Math.Abs(iAngle) * 180 / Math.PI < AxisAlignedDeg;
 
-        UnderlayPlacement? best = null;
-        double bestRotAbs = double.MaxValue;
+        var ink = InkMap.Build(detection, imgHull, w, h);
+        if (ink == null) return Reject("no plan walls");
+
+        var scorer = new Scorer(ink, w, h);
+        var candidates = new List<(int K, Pose Pose)>();
         for (var k = 0; k < 4; k++)
         {
             var phi = tAngle + k * Math.PI / 2 - iAngle;   // y-up rotation applied to the image
-            var eu = k % 2 == 0 ? tw : th;                 // target extent the image's width lands on
+            var eu = k % 2 == 0 ? tw : th;                 // target extent the image rectangle's width lands on
             var ev = k % 2 == 0 ? th : tw;
-            if (Math.Abs(Math.Log(eu / ev / (iw / ih))) > Math.Log(1 + MaxAspectMismatch)) continue;
-            double sx, sy;
-            if (axisAligned)
+            foreach (var s in new[] { eu / iw, ev / ih, Math.Sqrt(eu * ev / (iw * ih)) })
             {
-                sx = eu / iw;
-                sy = ev / ih;
+                if (!Finite(s) || s <= 0) continue;
+                foreach (var c in Anchors(iCenter, iw, ih, iAngle, tCenter, tw, th, tAngle, s, phi))
+                    candidates.Add((k, new Pose(c.X, c.Y, Math.Log(s), phi)));
             }
-            else
+        }
+        if (candidates.Count == 0) return Reject("no candidate");
+
+        // Pre-score every candidate with a wide capture, refine the best two of each orientation.
+        var capture = Math.Max(0.5, 0.05 * tMax);
+        var refined = new List<(int K, Pose Pose, double Score, double Soft)>();
+        foreach (var group in candidates.GroupBy(c => c.K))
+        {
+            var top = group.OrderByDescending(c => scorer.Soft(searchSamples, c.Pose, capture)).Take(2);
+            foreach (var (k, pose) in top)
             {
-                // A tilted rectangle scaled per axis before the rotation shears: one scale only.
-                sx = sy = Math.Sqrt(eu * ev / (iw * ih));
-            }
-            if (!Finite(sx) || !Finite(sy) || sx <= 0 || sy <= 0) continue;
-
-            Vec2 Map(Vec2 v) => new Vec2(v.X * sx, v.Y * sy).Rotate(phi);
-            var center = tCenter - Map(iCenter);   // overlay center: where the image center lands
-            var mapped = imgHull.Select(v => center + Map(v)).ToList();
-            var overlap = Overlap(mapped, targetHull);
-
-            var rotDeg = -phi * 180 / Math.PI;
-            rotDeg = ((rotDeg + 180) % 360 + 360) % 360 - 180;
-            rotDeg = Math.Round(rotDeg, 1);
-            var widthM = sx * w;
-            var heightM = sy * h;
-            var latHalf = heightM / 2 / MetersPerDegree;
-            var lngHalf = widthM / 2 / (MetersPerDegree * cosLat);
-            var cLat = refLat + center.Y / MetersPerDegree;
-            var cLng = refLng + center.X / (MetersPerDegree * cosLat);
-            var placement = new UnderlayPlacement(cLat - latHalf, cLng - lngHalf, cLat + latHalf, cLng + lngHalf, rotDeg, overlap);
-
-            // Ties (a symmetric outline) go to the smallest rotation: the plan's top stays north.
-            var better = best == null
-                || overlap > best.Value.Overlap + 0.02
-                || (Math.Abs(overlap - best.Value.Overlap) <= 0.02 && Math.Abs(rotDeg) < bestRotAbs);
-            if (better)
-            {
-                best = placement;
-                bestRotAbs = Math.Abs(rotDeg);
+                var p = Refine(scorer, searchSamples, pose, tMax, capture);
+                refined.Add((k, p, scorer.Hits(samples, p), scorer.Soft(samples, p, ToleranceM)));
             }
         }
 
-        if (best == null || best.Value.Overlap < MinOverlap) return null;
-        var b = best.Value;
-        if (!Finite(b.SwLat) || !Finite(b.SwLng) || !Finite(b.NeLat) || !Finite(b.NeLng) || !Finite(b.RotationDeg)) return null;
-        // The whole image is at least the outline and, for a sane plan, not absurdly larger.
-        var tMax = Math.Max(tw, th);
-        var oW = (b.NeLng - b.SwLng) * MetersPerDegree * cosLat;
-        var oH = (b.NeLat - b.SwLat) * MetersPerDegree;
-        if (oW <= 0 || oH <= 0 || Math.Max(oW, oH) > 50 * tMax || Math.Max(oW, oH) < 0.5 * tMax) return null;
-        return b;
+        var perOrientation = refined.GroupBy(r => r.K)
+            .Select(g => g.OrderByDescending(r => r.Score).ThenByDescending(r => r.Soft).First())
+            .OrderByDescending(r => r.Score).ThenByDescending(r => r.Soft)
+            .ToList();
+        var best = perOrientation[0];
+        // Ties (a symmetric plan with nothing inside to tell its ends apart) go to the smallest rotation.
+        foreach (var r in perOrientation.Skip(1))
+            if (best.Score - r.Score <= OrientationTie && Math.Abs(RotationDeg(r.Pose.Phi)) < Math.Abs(RotationDeg(best.Pose.Phi)))
+                best = r;
+
+        if (best.Score < MinScore) return Reject($"score {best.Score:0.00}", best.Score);
+        var chance = scorer.Chance(best.Pose, tCenter, tw, th, tAngle);
+        if (chance > MaxChance) return Reject($"plan walls too dense ({chance:0.00})", best.Score);
+
+        var scale = Math.Exp(best.Pose.LogS);
+        var widthM = scale * w;
+        var heightM = scale * h;
+        if (Math.Max(widthM, heightM) > 50 * tMax || Math.Max(widthM, heightM) < 0.5 * tMax) return Reject("implausible size", best.Score);
+        var latHalf = heightM / 2 / MetersPerDegree;
+        var lngHalf = widthM / 2 / (MetersPerDegree * cosLat);
+        var cLat = refLat + best.Pose.Cy / MetersPerDegree;
+        var cLng = refLng + best.Pose.Cx / (MetersPerDegree * cosLat);
+        var placement = new UnderlayPlacement(cLat - latHalf, cLng - lngHalf, cLat + latHalf, cLng + lngHalf,
+            Math.Round(RotationDeg(best.Pose.Phi), 1), Math.Round(best.Score, 3));
+        if (!Finite(placement.SwLat) || !Finite(placement.SwLng) || !Finite(placement.NeLat) || !Finite(placement.NeLng)
+            || !Finite(placement.RotationDeg))
+            return Reject("bad placement", best.Score);
+        return new UnderlayFitResult(placement, best.Score, "fitted");
+    }
+
+    // A placement: where the image center lands (meters), the log of meters per canvas pixel, and the y-up rotation.
+    private readonly record struct Pose(double Cx, double Cy, double LogS, double Phi);
+
+    // Where the image center lands with the image rectangle's center on the target's, and with each image rectangle
+    // corner on the matching target corner (so a plan with extra on one side still lines its house corner up).
+    private static IEnumerable<Vec2> Anchors(Vec2 iCenter, double iw, double ih, double iAngle,
+        Vec2 tCenter, double tw, double th, double tAngle, double s, double phi)
+    {
+        var mc = (iCenter * s).Rotate(phi);
+        yield return tCenter - mc;
+        var uT = new Vec2(Math.Cos(tAngle), Math.Sin(tAngle));
+        var vT = new Vec2(-Math.Sin(tAngle), Math.Cos(tAngle));
+        foreach (var (su, sv) in new[] { (1, 1), (1, -1), (-1, 1), (-1, -1) })
+        {
+            var corner = iCenter + new Vec2(su * iw / 2, sv * ih / 2).Rotate(iAngle);
+            var m = (corner * s).Rotate(phi);
+            var d = m - mc;
+            var du = Math.Sign(d.X * uT.X + d.Y * uT.Y);
+            var dv = Math.Sign(d.X * vT.X + d.Y * vT.Y);
+            var t = tCenter + uT * (du * tw / 2) + vT * (dv * th / 2);
+            yield return t - m;
+        }
+    }
+
+    // Coordinate descent over translation, scale, and rotation, coarse to fine, within a few degrees and percent.
+    private static Pose Refine(Scorer scorer, Vec2[] samples, Pose start, double tMax, double capture)
+    {
+        var best = start;
+        var dt = Math.Max(0.05, 0.03 * tMax);
+        var ds = 0.03;
+        var dphi = 1.0 * Math.PI / 180;
+        var width = capture;
+        while (dt > 0.01 && scorer.Evaluations < MaxEvaluations)
+        {
+            var bestScore = scorer.Soft(samples, best, width);
+            for (var iter = 0; iter < 25 && scorer.Evaluations < MaxEvaluations; iter++)
+            {
+                var improved = false;
+                foreach (var next in Neighbors(best, dt, ds, dphi))
+                {
+                    if (Math.Abs(next.Phi - start.Phi) > MaxTurn || Math.Abs(next.LogS - start.LogS) > MaxScaleDrift) continue;
+                    var sc = scorer.Soft(samples, next, width);
+                    if (sc > bestScore + 1e-9) { bestScore = sc; best = next; improved = true; }
+                }
+                if (!improved) break;
+            }
+            dt /= 2; ds /= 2; dphi /= 2;
+            width = Math.Max(ToleranceM, width / 2);
+        }
+        return best;
+    }
+
+    private static IEnumerable<Pose> Neighbors(Pose p, double dt, double ds, double dphi)
+    {
+        yield return p with { Cx = p.Cx + dt };
+        yield return p with { Cx = p.Cx - dt };
+        yield return p with { Cy = p.Cy + dt };
+        yield return p with { Cy = p.Cy - dt };
+        yield return p with { LogS = p.LogS + ds };
+        yield return p with { LogS = p.LogS - ds };
+        yield return p with { Phi = p.Phi + dphi };
+        yield return p with { Phi = p.Phi - dphi };
+    }
+
+    // Points every SampleSpacingM along each segment, ends included; the spacing widens on a very large plan.
+    private static Vec2[] Sample(List<(Vec2 A, Vec2 B)> segments)
+    {
+        var total = segments.Sum(s => (s.B - s.A).Length);
+        if (!Finite(total) || total <= 0) return Array.Empty<Vec2>();
+        var spacing = Math.Max(SampleSpacingM, total / MaxSamples);
+        var pts = new List<Vec2>();
+        foreach (var (a, b) in segments)
+        {
+            var len = (b - a).Length;
+            if (len < 1e-6) continue;
+            var n = Math.Max(1, (int)Math.Ceiling(len / spacing));
+            for (var i = 0; i <= n; i++) pts.Add(a + (b - a) * ((double)i / n));
+        }
+        return pts.ToArray();
+    }
+
+    private static double RotationDeg(double phi)
+    {
+        var deg = -phi * 180 / Math.PI;
+        return ((deg + 180) % 360 + 360) % 360 - 180;
     }
 
     /// <summary>
@@ -186,27 +329,174 @@ public static class UnderlayFit
         return best;
     }
 
-    // Intersection over union of two polygons, rasterized over their joint bounds.
-    private static double Overlap(IReadOnlyList<Vec2> a, IReadOnlyList<Vec2> b)
+    // The plan's wall pixels on a coarse grid, with each cell's distance (in cells) to the nearest wall cell.
+    private sealed class InkMap
     {
-        var (min, max) = PlanGeometry.Bounds(a.Concat(b));
-        var spanX = max.X - min.X;
-        var spanY = max.Y - min.Y;
-        if (spanX <= 0 || spanY <= 0) return 0;
-        int inter = 0, union = 0;
-        for (var iy = 0; iy < RasterSize; iy++)
+        public required int Cell { get; init; }
+        public required int Gw { get; init; }
+        public required int Gh { get; init; }
+        public required float[] Distance { get; init; }
+
+        public static InkMap? Build(UnderlayOutlineDetection detection, IReadOnlyList<Vec2> imgHull, double w, double h)
         {
-            for (var ix = 0; ix < RasterSize; ix++)
+            var wi = (int)Math.Ceiling(w);
+            var hi = (int)Math.Ceiling(h);
+            int cell;
+            bool[] wall;
+            int gw, gh;
+            if (detection.Ink != null)
             {
-                var p = new Vec2(min.X + (ix + 0.5) * spanX / RasterSize, min.Y + (iy + 0.5) * spanY / RasterSize);
-                var inA = PlanGeometry.Contains(a, p);
-                var inB = PlanGeometry.Contains(b, p);
-                if (inA && inB) inter++;
-                if (inA || inB) union++;
+                cell = detection.InkCell;
+                if (cell < 1 || cell > 64) return null;
+                gw = (wi + cell - 1) / cell;
+                gh = (hi + cell - 1) / cell;
+                if ((long)gw * gh > 1 << 20) return null;
+                byte[] bytes;
+                try { bytes = Convert.FromBase64String(detection.Ink); }
+                catch (FormatException) { return null; }
+                if (bytes.Length != (gw * gh + 7) / 8) return null;
+                wall = new bool[gw * gh];
+                for (var k = 0; k < wall.Length; k++) wall[k] = (bytes[k >> 3] & (1 << (k & 7))) != 0;
             }
+            else
+            {
+                // The hull's edges stand in for the walls: an outline that matches still scores, extra ink cannot.
+                cell = Math.Max(1, (int)Math.Ceiling(Math.Max(w, h) / InkGrid));
+                gw = (wi + cell - 1) / cell;
+                gh = (hi + cell - 1) / cell;
+                wall = new bool[gw * gh];
+                for (var i = 0; i < imgHull.Count; i++)
+                {
+                    var a = imgHull[i];
+                    var b = imgHull[(i + 1) % imgHull.Count];
+                    var n = Math.Max(1, (int)Math.Ceiling((b - a).Length / (cell / 2.0)));
+                    for (var j = 0; j <= n; j++)
+                    {
+                        var p = a + (b - a) * ((double)j / n);
+                        var gx = (int)Math.Floor((p.X + w / 2) / cell);
+                        var gy = (int)Math.Floor((h / 2 - p.Y) / cell);
+                        if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) wall[gy * gw + gx] = true;
+                    }
+                }
+            }
+            if (!wall.Any(x => x)) return null;
+            return new InkMap { Cell = cell, Gw = gw, Gh = gh, Distance = Chamfer(wall, gw, gh) };
         }
-        return union == 0 ? 0 : (double)inter / union;
+
+        // Two-pass chamfer distance (1 and sqrt 2 steps) to the nearest wall cell.
+        private static float[] Chamfer(bool[] wall, int gw, int gh)
+        {
+            const float Diag = 1.41421356f;
+            var d = new float[gw * gh];
+            for (var i = 0; i < d.Length; i++) d[i] = wall[i] ? 0 : float.MaxValue / 4;
+            for (var y = 0; y < gh; y++)
+                for (var x = 0; x < gw; x++)
+                {
+                    var i = y * gw + x;
+                    var v = d[i];
+                    if (x > 0) v = Math.Min(v, d[i - 1] + 1);
+                    if (y > 0)
+                    {
+                        v = Math.Min(v, d[i - gw] + 1);
+                        if (x > 0) v = Math.Min(v, d[i - gw - 1] + Diag);
+                        if (x < gw - 1) v = Math.Min(v, d[i - gw + 1] + Diag);
+                    }
+                    d[i] = v;
+                }
+            for (var y = gh - 1; y >= 0; y--)
+                for (var x = gw - 1; x >= 0; x--)
+                {
+                    var i = y * gw + x;
+                    var v = d[i];
+                    if (x < gw - 1) v = Math.Min(v, d[i + 1] + 1);
+                    if (y < gh - 1)
+                    {
+                        v = Math.Min(v, d[i + gw] + 1);
+                        if (x < gw - 1) v = Math.Min(v, d[i + gw + 1] + Diag);
+                        if (x > 0) v = Math.Min(v, d[i + gw - 1] + Diag);
+                    }
+                    d[i] = v;
+                }
+            return d;
+        }
     }
+
+    // Scores a pose by mapping drawn-wall samples (meters) into the plan's ink grid.
+    private sealed class Scorer
+    {
+        private readonly InkMap _ink;
+        private readonly double _w;
+        private readonly double _h;
+        public int Evaluations { get; private set; }
+
+        public Scorer(InkMap ink, double w, double h) { _ink = ink; _w = w; _h = h; }
+
+        // A sample's tolerance in cells: the meters tolerance at this scale, at least 2 px, plus half a cell diagonal.
+        private double TolCells(double scale) => Math.Max(MinTolerancePx, ToleranceM / scale) / _ink.Cell + 0.71;
+
+        private double DistanceCells(Vec2 p, Pose pose, double cos, double sin, double scale)
+        {
+            var dx = p.X - pose.Cx;
+            var dy = p.Y - pose.Cy;
+            var vx = (dx * cos + dy * sin) / scale;
+            var vy = (-dx * sin + dy * cos) / scale;
+            var gx = (int)Math.Floor((vx + _w / 2) / _ink.Cell);
+            var gy = (int)Math.Floor((_h / 2 - vy) / _ink.Cell);
+            if (gx < 0 || gy < 0 || gx >= _ink.Gw || gy >= _ink.Gh) return double.MaxValue;
+            return _ink.Distance[gy * _ink.Gw + gx];
+        }
+
+        /// <summary>The share of samples within tolerance of a wall.</summary>
+        public double Hits(Vec2[] samples, Pose pose)
+        {
+            Evaluations++;
+            var scale = Math.Exp(pose.LogS);
+            var tol = TolCells(scale);
+            double cos = Math.Cos(pose.Phi), sin = Math.Sin(pose.Phi);
+            var hits = 0;
+            foreach (var p in samples)
+                if (DistanceCells(p, pose, cos, sin, scale) <= tol) hits++;
+            return (double)hits / samples.Length;
+        }
+
+        /// <summary>Hits, with partial credit fading out over <paramref name="widthM"/> past the tolerance: a slope to climb.</summary>
+        public double Soft(Vec2[] samples, Pose pose, double widthM)
+        {
+            Evaluations++;
+            var scale = Math.Exp(pose.LogS);
+            var tol = TolCells(scale);
+            var width = Math.Max(widthM / scale / _ink.Cell, 0.5);
+            double cos = Math.Cos(pose.Phi), sin = Math.Sin(pose.Phi);
+            var sum = 0.0;
+            foreach (var p in samples)
+            {
+                var d = DistanceCells(p, pose, cos, sin, scale);
+                sum += d <= tol ? 1 : Math.Max(0, 1 - (d - tol) / width);
+            }
+            return sum / samples.Length;
+        }
+
+        /// <summary>The share of the target rectangle's footprint within tolerance of a wall: what a random line would score.</summary>
+        public double Chance(Pose pose, Vec2 tCenter, double tw, double th, double tAngle)
+        {
+            const int N = 40;
+            var scale = Math.Exp(pose.LogS);
+            var tol = TolCells(scale);
+            double cos = Math.Cos(pose.Phi), sin = Math.Sin(pose.Phi);
+            int near = 0, total = 0;
+            for (var i = 0; i < N; i++)
+                for (var j = 0; j < N; j++)
+                {
+                    var local = new Vec2(((i + 0.5) / N - 0.5) * tw, ((j + 0.5) / N - 0.5) * th);
+                    var p = tCenter + local.Rotate(tAngle);
+                    total++;
+                    if (DistanceCells(p, pose, cos, sin, scale) <= tol) near++;
+                }
+            return (double)near / total;
+        }
+    }
+
+    private static bool ValidLatLng(double lat, double lng) => Finite(lat) && Finite(lng) && Math.Abs(lat) <= 89 && Math.Abs(lng) <= 180;
 
     private static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 }
