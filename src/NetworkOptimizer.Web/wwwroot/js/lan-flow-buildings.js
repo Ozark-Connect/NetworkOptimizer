@@ -2687,6 +2687,26 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
 // drew before some device behind it, which painted over the fading part at full strength and vanished as it turned solid.
 const CUTAWAY_FADE_ORDER = 0.25;
 
+// Depth-only twin of a fading part (stencil 2): without `erase` it lays the part's depth before the part draws; with it,
+// it resets the depth to far wherever it was laid, after the part. The cables' twins use stencil 1.
+const _frontOnlyDepthMats = [];
+function _frontOnlyDepthMaterial(erase) {
+    const i = erase ? 1 : 0;
+    if (_frontOnlyDepthMats[i]) return _frontOnlyDepthMats[i];
+    const mat = new THREE.MeshBasicMaterial({
+        colorWrite: false, depthWrite: true, transparent: true, side: THREE.DoubleSide,
+        stencilWrite: true, stencilRef: 2,
+        stencilFunc: erase ? THREE.EqualStencilFunc : THREE.AlwaysStencilFunc,
+        stencilZPass: erase ? THREE.ZeroStencilOp : THREE.ReplaceStencilOp,
+        depthFunc: erase ? THREE.AlwaysDepth : THREE.LessEqualDepth,
+    });
+    if (erase) mat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragDepth = 1.0;');
+    };
+    mat.customProgramCacheKey = () => (erase ? 'cutaway-front-depth-erase' : 'cutaway-front-depth');
+    return (_frontOnlyDepthMats[i] = mat);
+}
+
 // Dollhouse treatment for a cabinet run against a wall: it fades with the cutaway while the camera is beyond the wall it
 // stands against (that wall has faded then), and is solid again from the room side. Opaque while solid (its own faces
 // must hide each other), see-through only while fading.
@@ -2718,6 +2738,17 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
     const len = Math.hypot(back.x, back.z) || 1;
     for (const m of mats) m.userData.base = 1;
     mesh.renderOrder = CUTAWAY_FADE_ORDER;
+    // While see-through, only the run's front surface takes color: its depth is laid first, so its own back, sides,
+    // and toe kick fail the test, then cleared, so labels behind it still show. Without it they blended through the
+    // front and vanished at once as the run turned solid.
+    const [pre, post] = [false, true].map((erase) => {
+        const m = new THREE.Mesh(mesh.geometry, _frontOnlyDepthMaterial(erase));
+        m.renderOrder = CUTAWAY_FADE_ORDER + (erase ? 0.01 : -0.01);
+        m.visible = false;
+        m.raycast = () => {};
+        mesh.add(m);
+        return m;
+    });
     let solid = true;
     const state = {
         x: mid.x, z: mid.z, ox: back.x / len, oz: back.z / len, front: false, k: 1, kFront: CUT_OPACITY, meshes: [mesh],
@@ -2726,6 +2757,7 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
             if (now === solid) return;
             solid = now;
             for (const m of mats) { m.transparent = !now; m.depthWrite = now; m.needsUpdate = true; }
+            pre.visible = post.visible = !now;
         },
     };
     reg.wallStates.push(state);
