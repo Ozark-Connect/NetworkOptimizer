@@ -4656,7 +4656,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
             ...parent.children.filter((o) => o.userData.extWall === w),
             ...parent.children.filter((o) => o.userData.stairEnds?.some((q) => _insidePoly(fp, q.x, q.y))),
         ])].filter((o) => o.isMesh);
-        _extCutaway(parts, x, scale, reg, floor);
+        _extCutaway(parts, x, scale, reg);
     }
 }
 
@@ -4683,7 +4683,7 @@ function _boardLine(x, pts, scale) {
 
 // An attached run's cutaway: its parts fade while the camera is beyond its ledger on the run's side, as the house wall
 // it stands against does, so the rooms behind show. A freestanding loop stays solid. Each part takes its own materials.
-function _extCutaway(parts, x, scale, reg, floor = null) {
+function _extCutaway(parts, x, scale, reg) {
     if (!parts.length || x.shape === 'loop' || !x.ledger) return;
     const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
     const mx = (la.x + lb.x) / 2, mz = (la.z + lb.z) / 2;
@@ -4703,17 +4703,12 @@ function _extCutaway(parts, x, scale, reg, floor = null) {
             mats.push(m);
         }
     }
-    // Seen through its building from outside it (the camera on the house's side of the ledger, outside the outline), the
-    // run draws at the back walls' opacity it is seen through; from inside the house, looking out, it stays solid.
-    const mainPlan = floor ? floorMainLoop(floor.walls || [], _kindOf) : null;
-    const main = mainPlan?.length >= 3 ? mainPlan.map((q) => toScene(q, scale)) : null;
+    // From the house's side of the ledger, inside the house or looking through it, the run draws at the back walls'
+    // opacity: solid, it read stronger than the walls it is seen through.
     let solid = true;
     reg.wallStates.push({
         x: mx, z: mz, ox: ox / len, oz: oz / len, front: false, k: 1, kFront: EXT_CUT_OPACITY, meshes: parts,
-        targetFor: (c) => {
-            if ((c.x - mx) * ox + (c.z - mz) * oz > 0) return EXT_CUT_OPACITY;
-            return main && !_inPoly(c.x, c.z, main) ? WALL_OPACITY : 1;
-        },
+        targetFor: (c) => ((c.x - mx) * ox + (c.z - mz) * oz > 0 ? EXT_CUT_OPACITY : WALL_OPACITY),
         apply: (k) => {
             const now = k > 0.999;
             if (now === solid) return;
