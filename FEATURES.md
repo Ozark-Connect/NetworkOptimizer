@@ -591,6 +591,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Speed Map** - speed test results on a map, with AP placement and GPS-accuracy filter
 - **Signal Map** - RF propagation heatmap on your own floor plan
   - Buildings and floors; floor plan underlays from PNG, JPEG, HEIC, or PDF
+    - Underlay **Position** handles on the visible (cropped) corners and edges: a corner scales proportionally with the opposite corner pinned (Shift stretches freely, Alt scales from the center), an edge stretches one side, Escape cancels a drag
   - Heatmap adjusted by real client signal measurements
   - Walls and doors from a material list (drywall to metal), drawn with snapping
     - Map toolbox: Pan, Select, Draw Layout, Undo, and AP and planned AP placement, with a Done button at the bottom that finishes one step at a time (Finish Shape, Done Drawing, Done, Done Editing)

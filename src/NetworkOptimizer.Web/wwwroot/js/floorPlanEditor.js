@@ -964,6 +964,8 @@ window.fpEditor = {
         if (!entry) return;
         entry.overlay._crop = { top: top, right: right, bottom: bottom, left: left };
         entry.overlay._reset();
+        // Position mode handles sit on the visible rectangle, which the crop just moved.
+        if (this._positionUpdateFn) this._positionUpdateFn();
     },
 
     selectOverlay: function (imageId) {
@@ -5945,7 +5947,11 @@ window.fpEditor = {
         if (this._previewLengthLabel) { m.removeLayer(this._previewLengthLabel); this._previewLengthLabel = null; }
     },
 
-    // ── Position Mode (4-corner resize + drag-to-move) ─────────────
+    // ── Position Mode (corner + edge resize, drag-to-move) ──────────
+    //
+    // Handles sit on the visible (cropped) rectangle. A drag pins the opposite corner or edge of that rectangle:
+    // corners scale proportionally (Shift stretches freely), edges stretch one axis, Alt scales about the center.
+    // The math runs in container pixels in the image's own frame, the same frame the CSS rotation uses.
 
     enterPositionMode: function (swLat, swLng, neLat, neLng, imageId) {
         var m = this._map;
@@ -5955,241 +5961,296 @@ window.fpEditor = {
         this.exitPositionMode();
 
         // Use provided bounds (from C#) so position mode works even without a floor plan image
-        var sw, ne;
+        var curBounds;
         if (swLat !== undefined && swLat !== null) {
-            sw = L.latLng(swLat, swLng);
-            ne = L.latLng(neLat, neLng);
+            curBounds = L.latLngBounds(L.latLng(swLat, swLng), L.latLng(neLat, neLng));
         } else if (this._overlay) {
-            var bounds = this._overlay.getBounds();
-            sw = bounds.getSouthWest();
-            ne = bounds.getNorthEast();
+            curBounds = this._overlay.getBounds();
         } else {
             return;
         }
 
         // Find the target overlay (multi-image or legacy single)
         var targetOverlay = imageId ? self._getOverlay(imageId) : self._overlay;
-        var rotation = targetOverlay ? (targetOverlay._rotationDeg || 0) : 0;
+        if (targetOverlay) curBounds = targetOverlay.getBounds();
+        var MIN_PX = 16;
 
-        function makeHandle(latlng, corner) {
+        // sx/sy: which side of the visible rectangle the handle is on (-1 left/top, +1 right/bottom, 0 middle).
+        // base: the handle's resize axis in screen degrees before rotation, for the cursor.
+        var HANDLES = [
+            { key: 'nw', sx: -1, sy: -1, base: 135 }, { key: 'n', sx: 0, sy: -1, base: 90 },
+            { key: 'ne', sx: 1, sy: -1, base: 45 }, { key: 'e', sx: 1, sy: 0, base: 0 },
+            { key: 'se', sx: 1, sy: 1, base: 135 }, { key: 's', sx: 0, sy: 1, base: 90 },
+            { key: 'sw', sx: -1, sy: 1, base: 45 }, { key: 'w', sx: -1, sy: 0, base: 0 }
+        ];
+
+        function rotation() { return targetOverlay ? (targetOverlay._rotationDeg || 0) : 0; }
+        function crop() {
+            var c = targetOverlay && targetOverlay._crop;
+            return {
+                t: ((c && c.top) || 0) / 100, r: ((c && c.right) || 0) / 100,
+                b: ((c && c.bottom) || 0) / 100, l: ((c && c.left) || 0) / 100
+            };
+        }
+
+        // The image in container pixels: full size, unit axes (u along the image's x, v along its y, both after
+        // rotation), and the visible rectangle's center and size.
+        // Never latLngToContainerPoint here: it rounds to whole pixels, and the pinned corner crept on every grab.
+        function toPx(ll) {
+            return m.project(ll, m.getZoom()).subtract(m.getPixelOrigin()).add(m._getMapPanePos());
+        }
+
+        function geometry() {
+            var swPx = toPx(curBounds.getSouthWest());
+            var nePx = toPx(curBounds.getNorthEast());
+            var W = Math.abs(nePx.x - swPx.x), H = Math.abs(swPx.y - nePx.y);
+            var c = L.point((swPx.x + nePx.x) / 2, (swPx.y + nePx.y) / 2);
+            var rad = rotation() * Math.PI / 180;
+            var u = L.point(Math.cos(rad), Math.sin(rad));
+            var v = L.point(-Math.sin(rad), Math.cos(rad));
+            var k = crop();
+            var offX = (k.l - k.r) / 2 * W, offY = (k.t - k.b) / 2 * H;
+            return {
+                W: W, H: H, u: u, v: v, crop: k,
+                visCenter: L.point(c.x + u.x * offX + v.x * offY, c.y + u.y * offX + v.y * offY),
+                w: W * Math.max(0.01, 1 - k.l - k.r), h: H * Math.max(0.01, 1 - k.t - k.b)
+            };
+        }
+
+        function pointOnVisible(g, sx, sy) {
+            var ax = sx * g.w / 2, ay = sy * g.h / 2;
+            return L.point(g.visCenter.x + g.u.x * ax + g.v.x * ay, g.visCenter.y + g.u.y * ax + g.v.y * ay);
+        }
+
+        // Rebuild the full image bounds from a visible rectangle (center and size) in the same frame.
+        function boundsFromVisible(g, visCenter, w, h) {
+            var k = g.crop;
+            var W = w / Math.max(0.01, 1 - k.l - k.r), H = h / Math.max(0.01, 1 - k.t - k.b);
+            var offX = (k.l - k.r) / 2 * W, offY = (k.t - k.b) / 2 * H;
+            var cx = visCenter.x - g.u.x * offX - g.v.x * offY;
+            var cy = visCenter.y - g.u.y * offX - g.v.y * offY;
+            return L.latLngBounds(
+                m.containerPointToLatLng(L.point(cx - W / 2, cy + H / 2)),
+                m.containerPointToLatLng(L.point(cx + W / 2, cy - H / 2)));
+        }
+
+        var handleMarkers = HANDLES.map(function (h) {
+            var corner = h.sx !== 0 && h.sy !== 0;
             var icon = L.divIcon({
-                className: 'fp-corner-handle fp-corner-' + corner,
-                iconSize: [12, 12],
-                iconAnchor: [6, 6]
+                className: 'fp-corner-handle ' + (corner ? 'fp-handle-corner' : 'fp-handle-edge'),
+                iconSize: [24, 24],
+                iconAnchor: [12, 12]
             });
-            return L.marker(latlng, { icon: icon, draggable: true }).addTo(m);
-        }
+            return L.marker(curBounds.getCenter(), {
+                icon: icon, keyboard: false, zIndexOffset: 1000, bubblingMouseEvents: false
+            }).addTo(m);
+        });
+        this._corners = handleMarkers;
 
-        // Place handles at rotated corners if image is rotated
-        var axisBounds = L.latLngBounds(sw, ne);
-        var rc = rotation ? self._getRotatedCorners(axisBounds, rotation, m) : {
-            sw: sw, ne: ne,
-            nw: L.latLng(ne.lat, sw.lng),
-            se: L.latLng(sw.lat, ne.lng)
-        };
-
-        var swM = makeHandle(rc.sw, 'sw');
-        var neM = makeHandle(rc.ne, 'ne');
-        var nwM = makeHandle(rc.nw, 'nw');
-        var seM = makeHandle(rc.se, 'se');
-        this._corners = [swM, neM, nwM, seM];
-
-        // Set/update cursor on marker elements to match the rotated diagonal direction
-        // CW screen rotation subtracts from diagonal angle, so negate
-        function updateCursors() {
-            var c1 = self._getResizeCursor(45, -rotation);
-            var c2 = self._getResizeCursor(135, -rotation);
-            [swM, neM, nwM, seM].forEach(function (marker, i) {
-                var el = marker.getElement();
-                if (el) el.style.cursor = (i < 2) ? c1 : c2;
+        function placeHandles() {
+            var g = geometry();
+            var rot = rotation();
+            HANDLES.forEach(function (h, i) {
+                handleMarkers[i].setLatLng(m.containerPointToLatLng(pointOnVisible(g, h.sx, h.sy)));
+                var el = handleMarkers[i].getElement();
+                // CW screen rotation subtracts from the diagonal's angle, so negate.
+                if (el) el.style.cursor = self._getResizeCursor(h.base, -rot);
             });
         }
-        setTimeout(updateCursors, 50);
 
-        // Helper: update overlay bounds and reposition all handles from new axis-aligned bounds
-        function updateFromBounds(newBounds, draggedMarker) {
-            if (targetOverlay) targetOverlay.setBounds([newBounds.getSouthWest(), newBounds.getNorthEast()]);
-            if (rotation) {
-                var rc2 = self._getRotatedCorners(newBounds, rotation, m);
-                if (draggedMarker !== swM) swM.setLatLng(rc2.sw);
-                if (draggedMarker !== neM) neM.setLatLng(rc2.ne);
-                if (draggedMarker !== nwM) nwM.setLatLng(rc2.nw);
-                if (draggedMarker !== seM) seM.setLatLng(rc2.se);
-            }
+        function applyBounds(b) {
+            curBounds = b;
+            if (targetOverlay) targetOverlay.setBounds(b);
+            placeHandles();
         }
-
-        // Allow setImageRotation to update handles live during position mode
-        self._positionUpdateFn = function (newDeg) {
-            rotation = newDeg;
-            var curBounds = targetOverlay ? targetOverlay.getBounds() : axisBounds;
-            var rc2 = self._getRotatedCorners(curBounds, rotation, m);
-            swM.setLatLng(rc2.sw);
-            neM.setLatLng(rc2.ne);
-            nwM.setLatLng(rc2.nw);
-            seM.setLatLng(rc2.se);
-            updateCursors();
+        placeHandles();
+        // A zoom changes the pixel geometry: re-place the handles, and re-base a resize in progress on the new scale.
+        self._positionZoomHandler = function () {
+            var ds = self._positionDragState;
+            if (ds && ds.handle) {
+                ds.g = geometry();
+                ds.anchor = pointOnVisible(ds.g, -ds.handle.sx, -ds.handle.sy);
+            }
+            placeHandles();
         };
+        m.on('zoomend', self._positionZoomHandler);
 
-        // Corner drag handlers - for rotated images, un-rotate drag positions to get axis-aligned bounds
-        // SW and NE are on one diagonal, NW and SE on the other
-        swM.on('drag', function () {
-            if (rotation) {
-                var newBounds = self._boundsFromRotatedDiagonal(swM.getLatLng(), neM.getLatLng(), rotation, m);
-                updateFromBounds(newBounds, swM);
-            } else {
-                var s = swM.getLatLng(), n = neM.getLatLng();
-                nwM.setLatLng(L.latLng(n.lat, s.lng));
-                seM.setLatLng(L.latLng(s.lat, n.lng));
-                if (targetOverlay) targetOverlay.setBounds([s, n]);
-            }
-        });
-        neM.on('drag', function () {
-            if (rotation) {
-                var newBounds = self._boundsFromRotatedDiagonal(swM.getLatLng(), neM.getLatLng(), rotation, m);
-                updateFromBounds(newBounds, neM);
-            } else {
-                var s = swM.getLatLng(), n = neM.getLatLng();
-                nwM.setLatLng(L.latLng(n.lat, s.lng));
-                seM.setLatLng(L.latLng(s.lat, n.lng));
-                if (targetOverlay) targetOverlay.setBounds([s, n]);
-            }
-        });
-        nwM.on('drag', function () {
-            if (rotation) {
-                var newBounds = self._boundsFromRotatedDiagonal(nwM.getLatLng(), seM.getLatLng(), rotation, m);
-                updateFromBounds(newBounds, nwM);
-            } else {
-                var nw = nwM.getLatLng(), se = seM.getLatLng();
-                swM.setLatLng(L.latLng(se.lat, nw.lng));
-                neM.setLatLng(L.latLng(nw.lat, se.lng));
-                if (targetOverlay) targetOverlay.setBounds([L.latLng(se.lat, nw.lng), L.latLng(nw.lat, se.lng)]);
-            }
-        });
-        seM.on('drag', function () {
-            if (rotation) {
-                var newBounds = self._boundsFromRotatedDiagonal(nwM.getLatLng(), seM.getLatLng(), rotation, m);
-                updateFromBounds(newBounds, seM);
-            } else {
-                var nw = nwM.getLatLng(), se = seM.getLatLng();
-                swM.setLatLng(L.latLng(se.lat, nw.lng));
-                neM.setLatLng(L.latLng(nw.lat, se.lng));
-                if (targetOverlay) targetOverlay.setBounds([L.latLng(se.lat, nw.lng), L.latLng(nw.lat, se.lng)]);
-            }
-        });
+        // Rotation or crop changed while in position mode: move the handles onto the new visible rectangle.
+        self._positionUpdateFn = function () {
+            if (targetOverlay) curBounds = targetOverlay.getBounds();
+            placeHandles();
+        };
 
         function save() {
-            // Always save axis-aligned bounds (from the overlay, not from handle positions)
-            var b = targetOverlay ? targetOverlay.getBounds() : axisBounds;
-            var s = b.getSouthWest(), n = b.getNorthEast();
+            var s = curBounds.getSouthWest(), n = curBounds.getNorthEast();
             if (imageId) {
                 self._dotNetRef.invokeMethodAsync('OnImageBoundsChangedFromJs', imageId, s.lat, s.lng, n.lat, n.lng);
             } else {
                 self._dotNetRef.invokeMethodAsync('OnBoundsChangedFromJs', s.lat, s.lng, n.lat, n.lng);
             }
         }
-        swM.on('dragend', save);
-        neM.on('dragend', save);
-        nwM.on('dragend', save);
-        seM.on('dragend', save);
 
-        // ── Drag overlay body to move ──
-        if (targetOverlay) {
+        // ── One drag at a time: a handle resize or a body move ──
+        self._positionDragState = null;
+
+        function startDrag(px, handle) {
+            var g = geometry();
+            self._positionDragState = {
+                startLL: m.containerPointToLatLng(px), handle: handle, g: g, startBounds: curBounds,
+                // Pinned point: the opposite corner or edge midpoint of the visible rectangle.
+                anchor: handle ? pointOnVisible(g, -handle.sx, -handle.sy) : null
+            };
+            m.dragging.disable();
+        }
+
+        function resizeTo(ds, px, mods) {
+            var h = ds.handle, g = ds.g;
+            var fromCenter = !!mods.alt;
+            var origin = fromCenter ? g.visCenter : ds.anchor;
+            // Alt scales about the center: the pointer is then half the new size away from its origin.
+            var span = fromCenter ? 2 : 1;
+            var d = L.point(px.x - origin.x, px.y - origin.y);
+            // Target size in the image frame, signed so growing outward is positive.
+            var tw = (d.x * g.u.x + d.y * g.u.y) * h.sx * span;
+            var th = (d.x * g.v.x + d.y * g.v.y) * h.sy * span;
+            var w = g.w, hh = g.h;
+            if (h.sx !== 0 && h.sy !== 0) {
+                if (mods.shift) {
+                    w = Math.max(MIN_PX, tw);
+                    hh = Math.max(MIN_PX, th);
+                } else {
+                    // Proportional: project the pointer onto the rectangle's diagonal.
+                    var s = (tw * g.w + th * g.h) / (g.w * g.w + g.h * g.h);
+                    s = Math.max(s, MIN_PX / Math.min(g.w, g.h));
+                    w = g.w * s;
+                    hh = g.h * s;
+                }
+            } else if (h.sx !== 0) {
+                w = Math.max(MIN_PX, tw);
+            } else {
+                hh = Math.max(MIN_PX, th);
+            }
+            var center;
+            if (fromCenter) {
+                center = g.visCenter;
+            } else {
+                // The anchor stays put; the new center sits half the new size from it, toward the handle.
+                // An edge handle's anchor is the opposite edge's midpoint, so the other axis stays centered.
+                var ax = h.sx * w / 2, ay = h.sy * hh / 2;
+                center = L.point(ds.anchor.x + g.u.x * ax + g.v.x * ay, ds.anchor.y + g.u.y * ax + g.v.y * ay);
+            }
+            applyBounds(boundsFromVisible(g, center, w, hh));
+        }
+
+        function moveTo(ds, px) {
+            var curLL = m.containerPointToLatLng(px);
+            var dLat = curLL.lat - ds.startLL.lat, dLng = curLL.lng - ds.startLL.lng;
+            var bSw = ds.startBounds.getSouthWest(), bNe = ds.startBounds.getNorthEast();
+            applyBounds(L.latLngBounds(
+                L.latLng(bSw.lat + dLat, bSw.lng + dLng),
+                L.latLng(bNe.lat + dLat, bNe.lng + dLng)));
+        }
+
+        function moveDrag(px, mods) {
+            var ds = self._positionDragState;
+            if (!ds) return;
+            ds.lastPx = px;
+            if (ds.handle) resizeTo(ds, px, mods);
+            else moveTo(ds, px);
+        }
+
+        function endDrag() {
+            if (!self._positionDragState) return;
             self._positionDragState = null;
+            m.dragging.enable();
+            save();
+        }
 
-            function startDrag(px) {
-                self._positionDragState = {
-                    startPx: px,
-                    startBounds: targetOverlay.getBounds(),
-                    startSw: swM.getLatLng(), startNe: neM.getLatLng(),
-                    startNw: nwM.getLatLng(), startSe: seM.getLatLng()
-                };
-                m.dragging.disable();
-            }
+        function containerPx(clientX, clientY) {
+            var rect = m.getContainer().getBoundingClientRect();
+            return L.point(clientX - rect.left, clientY - rect.top);
+        }
 
-            function moveDrag(curPx) {
-                if (!self._positionDragState) return;
-                var ds = self._positionDragState;
-                var startLL = m.containerPointToLatLng(ds.startPx);
-                var curLL = m.containerPointToLatLng(curPx);
-                var dLat = curLL.lat - startLL.lat;
-                var dLng = curLL.lng - startLL.lng;
-
-                // Shift axis-aligned bounds
-                var bSw = ds.startBounds.getSouthWest();
-                var bNe = ds.startBounds.getNorthEast();
-                targetOverlay.setBounds([
-                    L.latLng(bSw.lat + dLat, bSw.lng + dLng),
-                    L.latLng(bNe.lat + dLat, bNe.lng + dLng)
-                ]);
-
-                // Shift all handles (they're at rotated positions, shift by same delta)
-                swM.setLatLng(L.latLng(ds.startSw.lat + dLat, ds.startSw.lng + dLng));
-                neM.setLatLng(L.latLng(ds.startNe.lat + dLat, ds.startNe.lng + dLng));
-                nwM.setLatLng(L.latLng(ds.startNw.lat + dLat, ds.startNw.lng + dLng));
-                seM.setLatLng(L.latLng(ds.startSe.lat + dLat, ds.startSe.lng + dLng));
-            }
-
-            function endDrag() {
-                if (!self._positionDragState) return;
+        // Shift or Alt pressed or released mid-drag takes effect without moving the pointer. Escape mid-drag
+        // puts the image back and stays in position mode; captured so the page's Escape (leave the mode) waits.
+        self._positionKeyHandler = function (e) {
+            var ds = self._positionDragState;
+            if (!ds) return;
+            if (e.key === 'Escape' && e.type === 'keydown') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
                 self._positionDragState = null;
                 m.dragging.enable();
-                save();
+                applyBounds(ds.startBounds);
+                return;
             }
+            if (!ds.handle || !ds.lastPx) return;
+            if (e.key !== 'Shift' && e.key !== 'Alt') return;
+            if (e.key === 'Alt') e.preventDefault();
+            resizeTo(ds, ds.lastPx, { shift: e.shiftKey, alt: e.altKey });
+        };
+        document.addEventListener('keydown', self._positionKeyHandler, true);
+        document.addEventListener('keyup', self._positionKeyHandler, true);
 
-            self._positionMouseDown = function (e) {
+        HANDLES.forEach(function (h, i) {
+            var el = handleMarkers[i].getElement();
+            if (!el) return;
+            el.addEventListener('mousedown', function (e) {
                 if (e.button !== 0) return;
                 e.stopPropagation();
                 e.preventDefault();
-                startDrag(m.mouseEventToContainerPoint(e));
-            };
-            self._positionMouseMove = function (e) {
-                moveDrag(m.mouseEventToContainerPoint(e));
-            };
-            self._positionMouseUp = function () { endDrag(); };
-
-            self._positionTouchStart = function (e) {
+                startDrag(containerPx(e.clientX, e.clientY), h);
+            });
+            el.addEventListener('touchstart', function (e) {
                 if (e.touches.length !== 1) return;
                 e.stopPropagation();
                 e.preventDefault();
-                var touch = e.touches[0];
-                var rect = m.getContainer().getBoundingClientRect();
-                startDrag(L.point(touch.clientX - rect.left, touch.clientY - rect.top));
-            };
-            self._positionTouchMove = function (e) {
-                if (!self._positionDragState || e.touches.length !== 1) return;
-                e.preventDefault();
-                var touch = e.touches[0];
-                var rect = m.getContainer().getBoundingClientRect();
-                moveDrag(L.point(touch.clientX - rect.left, touch.clientY - rect.top));
-            };
-            self._positionTouchEnd = function () { endDrag(); };
+                startDrag(containerPx(e.touches[0].clientX, e.touches[0].clientY), h);
+            }, { passive: false });
+        });
 
-            document.addEventListener('mousemove', self._positionMouseMove);
-            document.addEventListener('mouseup', self._positionMouseUp);
-            document.addEventListener('touchmove', self._positionTouchMove, { passive: false });
-            document.addEventListener('touchend', self._positionTouchEnd);
+        self._positionMouseDown = function (e) {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            e.preventDefault();
+            startDrag(containerPx(e.clientX, e.clientY), null);
+        };
+        self._positionMouseMove = function (e) {
+            moveDrag(containerPx(e.clientX, e.clientY), { shift: e.shiftKey, alt: e.altKey });
+        };
+        self._positionMouseUp = function () { endDrag(); };
+        self._positionTouchStart = function (e) {
+            if (e.touches.length !== 1) return;
+            e.stopPropagation();
+            e.preventDefault();
+            startDrag(containerPx(e.touches[0].clientX, e.touches[0].clientY), null);
+        };
+        self._positionTouchMove = function (e) {
+            if (!self._positionDragState || e.touches.length !== 1) return;
+            e.preventDefault();
+            moveDrag(containerPx(e.touches[0].clientX, e.touches[0].clientY), {});
+        };
+        self._positionTouchEnd = function () { endDrag(); };
 
-            // Re-enable pointer events on the target overlay and attach drag handlers
-            function attachDragToOverlay() {
-                var el = targetOverlay.getElement();
-                if (el) {
-                    el.style.pointerEvents = 'auto';
-                    el.style.cursor = 'move';
-                    el.addEventListener('mousedown', self._positionMouseDown);
-                    el.addEventListener('touchstart', self._positionTouchStart, { passive: false });
-                } else {
-                    targetOverlay.once('load', function () {
-                        var el2 = targetOverlay.getElement();
-                        if (el2) {
-                            el2.style.pointerEvents = 'auto';
-                            el2.style.cursor = 'move';
-                            el2.addEventListener('mousedown', self._positionMouseDown);
-                            el2.addEventListener('touchstart', self._positionTouchStart, { passive: false });
-                        }
-                    });
-                }
+        document.addEventListener('mousemove', self._positionMouseMove);
+        document.addEventListener('mouseup', self._positionMouseUp);
+        document.addEventListener('touchmove', self._positionTouchMove, { passive: false });
+        document.addEventListener('touchend', self._positionTouchEnd);
+
+        // ── Drag overlay body to move ──
+        if (targetOverlay) {
+            function attachDrag(el) {
+                el.style.pointerEvents = 'auto';
+                el.style.cursor = 'move';
+                el.addEventListener('mousedown', self._positionMouseDown);
+                el.addEventListener('touchstart', self._positionTouchStart, { passive: false });
             }
-            attachDragToOverlay();
+            var el = targetOverlay.getElement();
+            if (el) attachDrag(el);
+            else targetOverlay.once('load', function () {
+                var el2 = targetOverlay.getElement();
+                if (el2) attachDrag(el2);
+            });
         }
     },
 
@@ -6227,10 +6288,21 @@ window.fpEditor = {
             document.removeEventListener('touchend', this._positionTouchEnd);
             this._positionTouchEnd = null;
         }
+        // Exiting mid-drag (Escape, a mode switch) must not leave the map's own drag off.
+        if (this._positionDragState) m.dragging.enable();
         this._positionDragState = null;
         this._positionMouseDown = null;
         this._positionTouchStart = null;
         this._positionUpdateFn = null;
+        if (this._positionZoomHandler) {
+            m.off('zoomend', this._positionZoomHandler);
+            this._positionZoomHandler = null;
+        }
+        if (this._positionKeyHandler) {
+            document.removeEventListener('keydown', this._positionKeyHandler, true);
+            document.removeEventListener('keyup', this._positionKeyHandler, true);
+            this._positionKeyHandler = null;
+        }
     },
 
     // ── Building Move Mode ──────────────────────────────────────────

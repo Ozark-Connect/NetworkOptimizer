@@ -1366,16 +1366,30 @@
     }
 
     /* Floor plan corner handles */
+    /* A 24px hit area around a smaller visible handle; position mode sets the rotated resize cursor. */
     .fp-corner-handle {
+        background: transparent;
+        border: none;
+    }
+    .fp-corner-handle::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
         width: 12px;
         height: 12px;
+        transform: translate(-50%, -50%);
+        box-sizing: border-box;
         background: #fff;
         border: 2px solid #3b82f6;
         border-radius: 2px;
-        cursor: move;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
     }
-    .fp-corner-sw, .fp-corner-ne { cursor: nesw-resize; }
-    .fp-corner-nw, .fp-corner-se { cursor: nwse-resize; }
+    .fp-handle-edge::after {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+    }
 
     /* Building move handle */
     .fp-move-handle {
