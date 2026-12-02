@@ -5115,9 +5115,11 @@ window.fpEditor = {
         var midLat = (from.lat + to.lat) / 2;
         var midLng = (from.lng + to.lng) / 2;
         if (!this._previewLengthLabel) {
+            // Above every wall's length label: markers stack by latitude, so a wall's label lower on screen covered it.
             this._previewLengthLabel = L.marker([midLat, midLng], {
                 icon: this._lengthIcon(label, true),
-                interactive: false
+                interactive: false,
+                zIndexOffset: 10000
             }).addTo(m);
         } else {
             this._previewLengthLabel.setLatLng([midLat, midLng]);
