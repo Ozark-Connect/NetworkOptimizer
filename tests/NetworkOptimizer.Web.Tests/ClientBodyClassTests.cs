@@ -26,12 +26,31 @@ public class ClientBodyClassTests
     }
 
     [Fact]
-    public void UndetectedClient_IsTheSmallestBody()
+    public void UndetectedClient_IsTheSmallestBody_ButAThermostat()
     {
         Assert.Same(ClientBodyClass.Small, ClientBodyClass.For(ClientDeviceCategory.Unknown));
-        foreach (var category in Enum.GetValues<ClientDeviceCategory>())
+        // A thermostat's size is known, so it alone draws smaller.
+        foreach (var category in Enum.GetValues<ClientDeviceCategory>().Where(c => c != ClientDeviceCategory.SmartThermostat))
             Assert.True(ClientBodyClass.For(category).SizeM >= ClientBodyClass.Small.SizeM);
     }
+
+    [Fact]
+    public void AThermostat_IsSmall_AndHugsTheWall()
+    {
+        var body = ClientBodyClass.For(ClientDeviceCategory.SmartThermostat, devTypeId: 63);
+
+        Assert.Equal(0.12, body.SizeM);
+        Assert.Equal(ClientBodyDepth.Thin, body.Depth);
+        Assert.True(body.WallFlat);
+    }
+
+    [Theory]
+    [InlineData(70)]
+    [InlineData(253)]
+    [InlineData(277)]
+    [InlineData(279)]
+    public void AHeaterFiledAsAThermostat_KeepsTheUndetectedSize(int devTypeId) =>
+        Assert.Same(ClientBodyClass.Small, ClientBodyClass.For(ClientDeviceCategory.SmartThermostat, devTypeId));
 
     [Fact]
     public void ATelevision_IsAboutTwiceADesktop_AndHugsTheWall()

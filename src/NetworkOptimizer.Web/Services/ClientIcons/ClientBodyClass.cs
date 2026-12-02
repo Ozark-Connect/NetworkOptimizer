@@ -27,7 +27,10 @@ public sealed record ClientBody(double SizeM, ClientBodyDepth Depth, bool WallFl
 /// </summary>
 public static class ClientBodyClass
 {
-    /// <summary>An undetected client, and the smallest any client draws: where a wrong guess costs least.</summary>
+    /// <summary>
+    /// An undetected client, and the smallest a client of unsure size draws: where a wrong guess costs least. Only a
+    /// thermostat, whose size is known, draws smaller.
+    /// </summary>
     public static readonly ClientBody Small = new(0.3, ClientBodyDepth.Thin);
 
     private static readonly ClientBody SmallBox = new(0.3, ClientBodyDepth.Mid);
@@ -39,6 +42,12 @@ public static class ClientBodyClass
     // A washer, dryer, range, or fridge stands against a wall: turned parallel to it like the TV.
     private static readonly ClientBody BigAppliance = new(0.85, ClientBodyDepth.Deep, WallFlat: true);
     private static readonly ClientBody Television = new(1.1, ClientBodyDepth.Thin, WallFlat: true);
+    // A wall thermostat is about 9 cm across: drawn a little larger so it can be found, flat on its wall. At Small it drew
+    // over three times its size.
+    private static readonly ClientBody Thermostat = new(0.12, ClientBodyDepth.Thin, WallFlat: true);
+
+    // UniFi fingerprint types the audit files under SmartThermostat that are heaters, not a thermostat on a wall.
+    private static readonly HashSet<int> NotAThermostat = [70, 253, 277, 279];
 
     // UniFi fingerprint types the audit files under SmartTV that are not a television.
     private static readonly HashSet<int> NotATelevision = [38, 143, 188, 203, 254, 259];
@@ -61,7 +70,7 @@ public static class ClientBodyClass
     /// <param name="devTypeId">UniFi's fingerprint device type, when the client has one.</param>
     /// <param name="name">The client's name, for an appliance the fingerprint does not type.</param>
     /// <param name="productName">UniFi's fingerprint product name ("Roku Streaming Stick Plus"), when the client has one.</param>
-    [VendorSpecific("UniFi", "fingerprint dev_type_ids: 38 dashboard, 143 picture frame, 188 digital canvas, 203 smart display, 254 smart clock, 259 collaboration display; 74 machine wash, 118 dryer, 131 washing machine, 137 cooktop, 140 dishwasher, 177 oven; streaming sticks and players carry the SmartTV type")]
+    [VendorSpecific("UniFi", "fingerprint dev_type_ids: 38 dashboard, 143 picture frame, 188 digital canvas, 203 smart display, 254 smart clock, 259 collaboration display; 74 machine wash, 118 dryer, 131 washing machine, 137 cooktop, 140 dishwasher, 177 oven; 70 smart heating device, 253 smart heater, 277 heat pump, 279 smart radiator; streaming sticks and players carry the SmartTV type")]
     public static ClientBody For(ClientDeviceCategory category, int? devTypeId = null, string? name = null, string? productName = null) => category switch
     {
         // By name, whatever the detector made of it: a sound bar is a speaker or a media player to the audit.
@@ -71,6 +80,7 @@ public static class ClientBodyClass
             devTypeId is { } type && NotATelevision.Contains(type) ? MediumPanel : Television,
         ClientDeviceCategory.SmartAppliance =>
             (devTypeId is { } type && FloorAppliance.Contains(type)) || NamesAFloorAppliance(name) ? BigAppliance : MediumBox,
+        ClientDeviceCategory.SmartThermostat => devTypeId is { } heater && NotAThermostat.Contains(heater) ? Small : Thermostat,
         ClientDeviceCategory.Desktop or ClientDeviceCategory.Server => Tower,
         ClientDeviceCategory.Tablet or ClientDeviceCategory.Laptop => MediumPanel,
         ClientDeviceCategory.SmartSpeaker or ClientDeviceCategory.GameConsole or ClientDeviceCategory.Printer
