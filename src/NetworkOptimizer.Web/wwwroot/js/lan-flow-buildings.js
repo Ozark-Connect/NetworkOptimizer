@@ -3142,7 +3142,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
 
     const see = { transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.DoubleSide };
     let mat;
-    let frame = null, trims = [], trusses = [], underside = null, ceiling = null;
+    let frame = null, trims = [], trusses = [], trimSides = [], underside = null, ceiling = null;
     if (covering === 'glass') {
         mat = new THREE.MeshStandardMaterial({ ...see, opacity: GLASS_ROOF_OPACITY, color: 0x9fc4d8, roughness: 0.06, metalness: 0, envMapIntensity: 1.4 });
         frame = _glassRoofFrame(pos, roofIdx.length, scale);
@@ -3160,7 +3160,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
             const loop = p.slice(0, -1).map((q) => toScene(q, scale)), a = Math.abs(_signedArea(loop));
             if (a > topArea) { topArea = a; topLoop = loop; }
         }
-        ({ trim: trims, trusses } = _roofTrim(pos, roofIdx.length, scale, {
+        ({ trim: trims, trusses, sides: trimSides } = _roofTrim(pos, roofIdx.length, scale, {
             trimColor: residential ? TRIM_COLOR : 0x5c626c, gutters: gutters && !given,
             outline: topLoop, soffits: !smallShed, groundAt, groundY: (ground ? ground.z : topFloor.z) * scale, eaveY, overhangs,
         }));
@@ -3211,11 +3211,22 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     // (scaling their full opacity by the roof's factor left them standing out over a cut-away house).
     // The trusses show only while the roof stands whole: as it is cut away they fade out altogether.
     for (const part of trims) part.renderOrder = CUTAWAY_FADE_ORDER;
+    // A side's trim (gutter, soffit, fascia, downspouts) also fades with the wall under it: one cutaway state per wall
+    // line, fading on the camera's side as that wall does. A piece takes whichever is cut more, its roof or its wall(s).
+    const sideStates = new Map();
+    for (const part of trims) for (const i of part.userData.trimSides || []) {
+        if (sideStates.has(i)) continue;
+        const s = trimSides[i];
+        const st = { x: s.x, z: s.z, ox: s.ox, oz: s.oz, front: false, k: 1, kFront: 0, meshes: [], apply: () => state.apply?.(state.k) };
+        sideStates.set(i, st);
+        reg.wallStates.push(st);
+    }
     if (trims.length || trusses.length) {
         state.apply = (k) => {
             const f = Math.max(0, Math.min(1, (k - state.kFront) / (1 - state.kFront)));
-            const o = TRIM_CUT_OPACITY + (1 - TRIM_CUT_OPACITY) * f;
             for (const part of trims) {
+                const side = part.userData.trimSides ? Math.min(...part.userData.trimSides.map((i) => sideStates.get(i).k)) : 1;
+                const o = TRIM_CUT_OPACITY + (1 - TRIM_CUT_OPACITY) * Math.min(f, side);
                 part.material.opacity = o;
                 part.material.depthWrite = o > 0.99;
             }
@@ -3263,6 +3274,8 @@ const GUTTER_WALL = [[GT, GUTTER_H], [GT, GT], [0.083, GT], [0.105, 0.027], [0.1
     [0.111, GUTTER_H - 0.008], [0.111, GUTTER_H], [0.127, GUTTER_H], [0.127, 0.075], [0.11, 0.06], [0.11, 0.025], [0.085, 0], [0, 0], [0, GUTTER_H]];
 const GUTTER_OUTLINE = [[0, 0], [0.085, 0], [0.11, 0.025], [0.11, 0.06], [0.127, 0.075], [0.127, GUTTER_H], [0, GUTTER_H]];
 const GUTTER_HANGER_M = 0.6;
+const TRIM_SIDE_REACH_M = 2.5;      // a trim piece this far from every wall line follows the roof alone
+const TRIM_CORNER_SLACK_M = 0.6;    // a downspout takes a second wall within this much of its nearest
 
 // pos / roofTris: the roof's triangles (scene units), roof faces first. opts: { trimColor, gutters, outline (the top
 // floor's loop, which the eaves overhang), groundY }. Returns the meshes.
@@ -3498,24 +3511,66 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
     }
 
     const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, metalness: 0, transparent: true, opacity: 1, side: THREE.DoubleSide, ...extra });
-    const out = [];
-    const merge = (geos, m) => {
-        const list = geos.filter(Boolean);
-        if (!list.length) return;
-        const g = _mergeGeometries(list);
-        if (g) out.push(new THREE.Mesh(g, m));
+    // Each piece's side of the building: the outline edge it hangs off (nearest in plan, within reach), so it fades with
+    // the wall under it as well as with the roof; a downspout takes both walls of its corner. Merged per side, each side
+    // with its own material. Ridge and hip caps, and pieces out of reach, follow the roof alone.
+    const sides = [];
+    if (outline?.length >= 3) {
+        const ccw = _signedArea(outline) > 0;
+        for (let i = 0; i < outline.length; i++) {
+            const a = outline[i], b = outline[(i + 1) % outline.length], len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+            // Outward: right of a->b on a counter-clockwise loop (in x/z), left on a clockwise one.
+            const ox = (ccw ? (b.z - a.z) : -(b.z - a.z)) / len, oz = (ccw ? -(b.x - a.x) : (b.x - a.x)) / len;
+            sides.push({ a, b, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, ox, oz });
+        }
+    }
+    const segDist = (x, z, s) => {
+        const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L2 = dx * dx + dz * dz;
+        const u = L2 ? Math.max(0, Math.min(1, ((x - s.a.x) * dx + (z - s.a.z) * dz) / L2)) : 0;
+        return Math.hypot(x - s.a.x - u * dx, z - s.a.z - u * dz);
     };
-    merge(parts.trim, mat(trimColor, { roughness: 0.6 }));
-    merge(parts.cap, _shingleCapMaterial());
+    const reach = TRIM_SIDE_REACH_M * scale;
+    const sideKey = (x, z, corner) => {
+        const d = sides.map((s, i) => [segDist(x, z, s), i]).filter(([dd]) => dd <= reach).sort((p, q) => p[0] - q[0]);
+        if (!d.length) return '';
+        const take = corner ? d.filter(([dd]) => dd <= d[0][0] + TRIM_CORNER_SLACK_M * scale).slice(0, 2) : d.slice(0, 1);
+        return take.map(([, i]) => i).sort((p, q) => p - q).join(',');
+    };
+    const centerOf = (g) => { g.computeBoundingBox(); const c = new THREE.Vector3(); g.boundingBox.getCenter(c); return c; };
+    const out = [];
+    const tag = (mesh, key) => { mesh.userData.trimSides = key ? key.split(',').map(Number) : null; out.push(mesh); };
+    const merge = (geos, makeMat, { roofOnly = false, corner = false } = {}) => {
+        const buckets = new Map();
+        for (const g of geos.filter(Boolean)) {
+            const c = roofOnly ? null : centerOf(g), key = c ? sideKey(c.x, c.z, corner) : '';
+            if (!buckets.has(key)) buckets.set(key, []);
+            buckets.get(key).push(g);
+        }
+        for (const [key, list] of buckets) {
+            const g = _mergeGeometries(list);
+            if (g) tag(new THREE.Mesh(g, makeMat()), key);
+        }
+    };
+    const bars = (list, makeMat) => {
+        const buckets = new Map();
+        for (const b of list) {
+            const key = sideKey(b.a.x, b.a.z, false);
+            if (!buckets.has(key)) buckets.set(key, []);
+            buckets.get(key).push(b);
+        }
+        for (const [key, l] of buckets) tag(_barsMesh(l, makeMat(), scale), key);
+    };
+    merge(parts.trim, () => mat(trimColor, { roughness: 0.6 }));
+    merge(parts.cap, () => _shingleCapMaterial(), { roofOnly: true });
     const aluminum = { roughness: 0.38, metalness: 0.25 };
-    merge(parts.gutter, mat(GUTTER_COLOR, aluminum));
+    merge(parts.gutter, () => mat(GUTTER_COLOR, aluminum));
     const ribs = _downspoutRibs();
-    merge(parts.spout, mat(GUTTER_COLOR, { ...aluminum, normalMap: ribs, normalScale: new THREE.Vector2(0.8, 0.8) }));
-    if (parts.hanger.length) out.push(_barsMesh(parts.hanger, mat(GUTTER_COLOR, aluminum), scale));
-    if (parts.strap.length) out.push(_barsMesh(parts.strap, mat(GUTTER_COLOR, aluminum), scale));
+    merge(parts.spout, () => mat(GUTTER_COLOR, { ...aluminum, normalMap: ribs, normalScale: new THREE.Vector2(0.8, 0.8) }), { corner: true });
+    if (parts.hanger.length) bars(parts.hanger, () => mat(GUTTER_COLOR, aluminum));
+    if (parts.strap.length) bars(parts.strap, () => mat(GUTTER_COLOR, aluminum));
     const soffit = _soffitTexture();
-    merge(parts.soffit, mat(0xf1f0ec, { roughness: 0.55, map: soffit.map, normalMap: soffit.normal, normalScale: new THREE.Vector2(0.9, 0.9) }));
-    merge(parts.frieze, mat(trimColor, { roughness: 0.6, side: THREE.DoubleSide }));
+    merge(parts.soffit, () => mat(0xf1f0ec, { roughness: 0.55, map: soffit.map, normalMap: soffit.normal, normalScale: new THREE.Vector2(0.9, 0.9) }));
+    merge(parts.frieze, () => mat(trimColor, { roughness: 0.6, side: THREE.DoubleSide }));
     for (const m of out) { m.castShadow = true; m.receiveShadow = true; }
     const trusses = [];
     if (parts.truss.length) {
@@ -3524,7 +3579,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
         m.renderOrder = -1;   // before the ceiling and the roof, which lie over them
         trusses.push(m);
     }
-    return { trim: out, trusses };
+    return { trim: out, trusses, sides };
 }
 
 // Boxed soffits under the eaves: a level panel from the fascia's back face to the wall, its ends mitred where two eaves
