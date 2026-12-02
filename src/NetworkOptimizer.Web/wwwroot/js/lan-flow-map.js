@@ -3182,9 +3182,9 @@ export class LanFlowMap {
                     const target = this.controls.target;
                     const offset = cam.position.clone().sub(target);
                     const dist = offset.length();
-                    // Per second, not per frame (a faster screen moved faster): half the old 60 fps rates, which were too quick.
-                    const zoomStep = dist * 0.45 * dt;
-                    const panDist = dist * 0.24 * dt;
+                    // Per second, not per frame (a faster screen moved faster): 5/8 of the old 60 fps rates, which were too quick.
+                    const zoomStep = dist * 0.5625 * dt;
+                    const panDist = dist * 0.3 * dt;
 
                     if (this._controlMode === 'map' && (this._keys['w'] || this._keys['s'])) {
                         const ahead = new THREE.Vector3();
