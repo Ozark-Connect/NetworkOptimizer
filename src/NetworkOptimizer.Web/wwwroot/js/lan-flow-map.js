@@ -455,7 +455,7 @@ const WHEEL_WALK = 0.0005;
 const TOUCH_TILT = 0.75;
 const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
 // Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
-const HEAD_TURN_M = 10;
+const HEAD_TURN_M = 8;
 // A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
 const WALL_CLEAR_M = 0.01;
 const CABLE_LANE_STEP = 0.65;
