@@ -2956,17 +2956,21 @@ function _distToCorner(wall, i, dir) {
     return d;
 }
 
-// A box along a to b, halfW to each side of the line, from y0 to y1: square ends, plain UVs.
-function _orientedBox(geo, a, b, halfW, y0, y1, slot) {
+// A box along a to b, halfW to each side of the line, from y0 to y1: square ends. Plain UVs (0..1 a face), or with
+// `tile` (scene units a texture repeat) UVs in tiles, the grain (v) running along the box.
+function _orientedBox(geo, a, b, halfW, y0, y1, slot, tile = 0) {
     const len = Math.hypot(b.x - a.x, b.z - a.z), d = { x: (b.x - a.x) / len, z: (b.z - a.z) / len }, n = { x: -d.z, z: d.x };
     const P = (p, s, y) => ({ x: p.x + n.x * halfW * s, y, z: p.z + n.z * halfW * s });
-    const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
-    geo.quad([P(a, 1, y0), P(b, 1, y0), P(b, 1, y1), P(a, 1, y1)], { x: n.x, y: 0, z: n.z }, uv, slot);
-    geo.quad([P(b, -1, y0), P(a, -1, y0), P(a, -1, y1), P(b, -1, y1)], { x: -n.x, y: 0, z: -n.z }, uv, slot);
-    geo.quad([P(a, 1, y1), P(b, 1, y1), P(b, -1, y1), P(a, -1, y1)], { x: 0, y: 1, z: 0 }, uv, slot);
-    geo.quad([P(a, -1, y0), P(b, -1, y0), P(b, 1, y0), P(a, 1, y0)], { x: 0, y: -1, z: 0 }, uv, slot);
-    geo.quad([P(b, 1, y0), P(b, -1, y0), P(b, -1, y1), P(b, 1, y1)], { x: d.x, y: 0, z: d.z }, uv, slot);
-    geo.quad([P(a, -1, y0), P(a, 1, y0), P(a, 1, y1), P(a, -1, y1)], { x: -d.x, y: 0, z: -d.z }, uv, slot);
+    const L = tile ? len / tile : 1, H = tile ? (y1 - y0) / tile : 1, W = tile ? 2 * halfW / tile : 1;
+    const side = tile ? [[0, 0], [0, L], [H, L], [H, 0]] : [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const flat = tile ? [[0, 0], [0, L], [W, L], [W, 0]] : side;
+    const end = tile ? [[0, 0], [W, 0], [W, H], [0, H]] : side;
+    geo.quad([P(a, 1, y0), P(b, 1, y0), P(b, 1, y1), P(a, 1, y1)], { x: n.x, y: 0, z: n.z }, side, slot);
+    geo.quad([P(b, -1, y0), P(a, -1, y0), P(a, -1, y1), P(b, -1, y1)], { x: -n.x, y: 0, z: -n.z }, side, slot);
+    geo.quad([P(a, 1, y1), P(b, 1, y1), P(b, -1, y1), P(a, -1, y1)], { x: 0, y: 1, z: 0 }, flat, slot);
+    geo.quad([P(a, -1, y0), P(b, -1, y0), P(b, 1, y0), P(a, 1, y0)], { x: 0, y: -1, z: 0 }, flat, slot);
+    geo.quad([P(b, 1, y0), P(b, -1, y0), P(b, -1, y1), P(b, 1, y1)], { x: d.x, y: 0, z: d.z }, end, slot);
+    geo.quad([P(a, -1, y0), P(a, 1, y0), P(a, 1, y1), P(a, -1, y1)], { x: -d.x, y: 0, z: -d.z }, end, slot);
 }
 
 // A wall segment from a to b as a prism between y0 and y0 + h, its ends where faceEnds put them (an end's `plus`
@@ -5072,6 +5076,7 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
 // -- posts, lean-to and flat roofs ----------------------------------------------------------------------------------
 
 const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
+const RAIL_GRAIN_TILE_M = 0.6;   // the wood railing's grain repeat (its boxes' uvScale)
 const Z_FIGHT_M = 0.002;   // two framing members that meet stay this far off each other's faces: coplanar, they flicker
 // A raised deck: 6x6 posts at most 2.4 m apart under a 2x10 rim. A balcony's slab edge is 0.2 m.
 const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 0.235 }, SLAB_EDGE = { w: 0.04, d: 0.2 };
@@ -5127,12 +5132,13 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
                 if (seen.has(id)) continue;
                 seen.add(id);
                 const s = toScene(pt, scale);
-                geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0);
+                geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0, RAIL_GRAIN_TILE_M * scale);
             }
-            _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale, top, 0);
+            _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale, top, 0, RAIL_GRAIN_TILE_M * scale);
         }
     }
-    const mats = { wood: () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 }),
+    // Wood posts are the wood railing's own material (grain and shade), as the railing and deck beside them are.
+    const mats = { wood: () => _railWoodMaterial(null),
         metal: () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH }) };
     for (const k of ['wood', 'metal']) {
         if (geos[k].empty) continue;
