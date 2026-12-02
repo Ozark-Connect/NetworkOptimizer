@@ -449,7 +449,7 @@ const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
 // Map mode's turning radius in meters: from a normal room's middle, a turn sweeps round its walls (_holdHeadTurn).
-const HEAD_TURN_M = 2;
+const HEAD_TURN_M = 6;
 // A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
 const WALL_CLEAR_M = 0.01;
 const CABLE_LANE_STEP = 0.65;
