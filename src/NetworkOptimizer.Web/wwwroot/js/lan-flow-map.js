@@ -322,7 +322,7 @@ const DEVICE_ZOOM_MAX = 1.6;
 // Network devices (gateway, switches, APs) are the biggest bodies on the map and loomed over a zoomed-out
 // site: they reach design size farther out, grow with the square root of distance past it, and stop sooner.
 const INFRA_ZOOM_REF_DIST = 80;
-const INFRA_ZOOM_MAX = 1.1;
+const INFRA_ZOOM_MAX = 1.0;
 // Pipes/particles get the same treatment on a tighter band: a decent floor so
 // they never go skinny, and a capped ceiling zoomed out - just fat enough to
 // still see what's flowing without turning into hoses.
@@ -1843,8 +1843,10 @@ export class LanFlowMap {
         const client = kind === NODE_KIND.WifiClient || kind === NODE_KIND.WiredClient || kind === NODE_KIND.VirtualHub || kind === NODE_KIND.Cloud;
         const floor = group.userData?.zoomMin ?? DEVICE_ZOOM_MIN;
         if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
+        // A network device grows with its distance only up to INFRA_ZOOM_REF_DIST, then holds its size, so perspective
+        // draws a farther one smaller (growing on past it, a far AP drew nearly as large as the same model up close).
         const r = dist / INFRA_ZOOM_REF_DIST;
-        return Math.max(floor, Math.min(Math.min(devMax, INFRA_ZOOM_MAX), r > 1 ? Math.sqrt(r) : r));
+        return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, r));
     }
 
     // How far the ground under a plan point stands above the site datum (meters), so a device keeps its height above its
