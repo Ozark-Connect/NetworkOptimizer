@@ -5369,8 +5369,10 @@ window.fpEditor = {
                         self._refAngle = Math.atan2(sdy, sdx);
                     }
                 }
-                // A click within 15 cm of another wall's open end lands on it exactly, so the walls join there.
-                if (self._drawKind === 'walls') {
+                // A click within 15 cm of another wall's open end lands on it exactly, so the walls join there. Not a door's or
+                // window's: it is drawn to its own width, and the jump (which the preview never showed) widened a 2 ft door
+                // to 2.5 ft beside a short wall's end.
+                if (self._drawKind === 'walls' && !self._drawingOpening()) {
                     var endPt = self._nearOpenEnd(lat, lng);
                     if (endPt) { lat = endPt.lat; lng = endPt.lng; didSnapToWall = true; }
                 }
