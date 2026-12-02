@@ -2529,19 +2529,24 @@ function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn,
 // A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. Opaque (only the glass
 // infill is see-through), never part of the cutaway: it is low and never hides a room. It casts its own shadow.
 // mitreA / mitreB: the scene cut planes' normals where the top rail turns into another run's (null: square).
-// A wood guardrail's look: grain in its paint color, else the bare guardrail wood.
+// A wood guardrail's look: grain in its paint color, else the bare guardrail wood. Bare, the tint is raised by the
+// grain's mean so the railing averages REALISTIC_COLORS.guardrail_wood, as the deck's boards and framing do: tinted
+// straight by it, the grain drew the railing darker than the deck it stands on.
 function _railWoodMaterial(color) {
     const entry = _texEntry('leaf_grain');
     const m = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0 });
-    m.color.copy(color ? _paintColor(color, entry.mean, 'guardrail_wood') : new THREE.Color(REALISTIC_COLORS.guardrail_wood));
+    m.color.copy(color ? _paintColor(color, entry.mean, 'guardrail_wood') : _bareRailTint(entry));
     return m;
+}
+function _bareRailTint(entry) {
+    return new THREE.Color(REALISTIC_COLORS.guardrail_wood).multiplyScalar(1 / Math.max(0.2, Math.pow(entry.mean, 2.2)));
 }
 
 // The same look without the grain, for an instanced unit box (a texture would stretch along it): the tint times the
 // grain's mean, in linear.
 function _railWoodFlatMaterial(color) {
     const entry = _texEntry('leaf_grain');
-    const tint = color ? _paintColor(color, entry.mean, 'guardrail_wood') : new THREE.Color(REALISTIC_COLORS.guardrail_wood);
+    const tint = color ? _paintColor(color, entry.mean, 'guardrail_wood') : _bareRailTint(entry);
     return new THREE.MeshStandardMaterial({ color: tint.multiplyScalar(Math.pow(entry.mean, 2.2)), roughness: 0.6, metalness: 0 });
 }
 
