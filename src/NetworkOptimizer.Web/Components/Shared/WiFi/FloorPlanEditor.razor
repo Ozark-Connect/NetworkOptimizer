@@ -3596,6 +3596,8 @@
                 _showHeatmap = false;
                 await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
             }
+            // A selected underlay is deselected: it cannot be clicked while drawing, so it stayed selected.
+            if (_selectedImageId != null) await DeselectImage();
             await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
             // A new stair on a top floor over a basement goes down by default; elsewhere up.
             var stairTo = _selectedFloor == null ? "up"
@@ -3627,6 +3629,8 @@
                 _showHeatmap = false;
                 await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
             }
+            // A selected underlay is deselected: it cannot be clicked while drawing, so it stayed selected.
+            if (_selectedImageId != null) await DeselectImage();
             await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
             await JS.InvokeVoidAsync("fpEditor.enterDrawMode", _selectedFloor?.WallsJson ?? "[]", "cabinets");
         }
@@ -3658,6 +3662,8 @@
                 _showHeatmap = false;
                 await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
             }
+            // A selected underlay is deselected: it cannot be clicked while drawing, so it stayed selected.
+            if (_selectedImageId != null) await DeselectImage();
             await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
             await JS.InvokeVoidAsync("fpEditor.enterDrawMode", initWalls);
         }

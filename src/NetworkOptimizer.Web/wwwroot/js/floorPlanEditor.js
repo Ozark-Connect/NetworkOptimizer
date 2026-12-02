@@ -937,8 +937,8 @@ window.fpEditor = {
             overlay.once('load', function () { overlay._reset(); });
 
             overlay.on('click', function () {
-                // Don't fire selection when in position mode (drag-to-move triggers click)
-                if (self._corners) return;
+                // Don't fire selection when in position mode (drag-to-move triggers click), or while drawing.
+                if (self._corners || self._isDrawing) return;
                 if (self._dotNetRef) {
                     self._dotNetRef.invokeMethodAsync('OnImageSelectedFromJs', img.id);
                 }
@@ -946,6 +946,8 @@ window.fpEditor = {
 
             self._overlays.push({ id: img.id, overlay: overlay });
         });
+        // Rebuilt overlays take the current state: a refresh while drawing left them clickable.
+        this._applyOverlaysInteractive();
     },
 
     setImageRotation: function (imageId, deg) {
@@ -995,10 +997,18 @@ window.fpEditor = {
         if (entry) entry.overlay.setOpacity(opacity);
     },
 
+    // What the page asks for; while a drawing tool is active an underlay is never clickable, whatever was asked: a click
+    // or drag there selected it under the line being drawn, and with the underlay unclickable it could not be deselected.
     setOverlaysInteractive: function (interactive) {
-        this._overlays.forEach(function (o) {
+        this._overlaysWanted = interactive;
+        this._applyOverlaysInteractive();
+    },
+
+    _applyOverlaysInteractive: function () {
+        var on = this._overlaysWanted !== false && !this._isDrawing;
+        (this._overlays || []).forEach(function (o) {
             var el = o.overlay.getElement();
-            if (el) el.style.pointerEvents = interactive ? 'auto' : 'none';
+            if (el) el.style.pointerEvents = on ? 'auto' : 'none';
         });
     },
 
@@ -5148,6 +5158,7 @@ window.fpEditor = {
 
         this._drawKind = kind === 'stairs' || kind === 'cabinets' ? kind : 'walls';
         this._isDrawing = true;
+        this._applyOverlaysInteractive();
         this._drawSelect = false;
         this._wallSelection = { wallIdx: null, segIdx: null };
         if (this._wallHighlightLayer) this._wallHighlightLayer.clearLayers();
@@ -5618,6 +5629,7 @@ window.fpEditor = {
         // Select stacked on the draw mode ends with it; its selection goes too.
         if (this._drawSelect) this._setDrawSelect(false, true);
         this._isDrawing = false;
+        this._applyOverlaysInteractive();
         if (this._beforeUnload) {
             window.removeEventListener('beforeunload', this._beforeUnload);
             this._beforeUnload = null;
