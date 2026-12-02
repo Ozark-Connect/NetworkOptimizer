@@ -20651,6 +20651,50 @@ tr.stats-row-filtered {
         top: 3rem;
     }
 }
+/* Height buttons: stacked above the Download / Upload legend, in Map mode only (lan-flow-map.js). */
+.lan-flow-map-height {
+    display: none;
+    position: absolute;
+    z-index: 6;
+    right: 0.75rem;
+    bottom: 3.1rem;
+    flex-direction: column;
+    gap: 0.35rem;
+    pointer-events: auto;
+}
+.lan-flow-map-mode-map .lan-flow-map-height {
+    display: flex;
+}
+.lan-flow-map-height-btn {
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: rgba(16, 24, 32, 0.78);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: var(--border-radius-lg);
+    color: var(--text-secondary);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+.lan-flow-map-height-btn:hover,
+.lan-flow-map-height-btn.is-held {
+    color: var(--text-primary);
+    background: rgba(16, 24, 32, 0.92);
+}
+@media (max-width: 768px) {
+    .lan-flow-map-height {
+        right: 0.5rem;
+        bottom: 2.4rem;
+    }
+}
 /* Open Signal Map: left of Fit all in the 3D map's top row; third in the column on a phone. */
 .lan-flow-map-fit-btn.lan-flow-map-signal-btn {
     right: 5.25rem;

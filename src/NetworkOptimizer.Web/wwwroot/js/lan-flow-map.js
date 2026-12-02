@@ -4642,6 +4642,35 @@ export class LanFlowMap {
         `;
         this._panels.legend = legend;
 
+        // Height in Map mode: two stacked buttons above the legend, each held like its key (a phone has no Q/E; on a
+        // keyboard the tooltip names it). CSS shows them with the stage in Map mode.
+        const height = document.createElement('div');
+        height.className = 'lan-flow-map-height';
+        const chevron = (d) => `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+        for (const [key, label, d] of [['e', 'Raise camera (E)', 'M6 14.5l6-6 6 6'], ['q', 'Lower camera (Q)', 'M6 9.5l6 6 6-6']]) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'lan-flow-map-height-btn';
+            btn.setAttribute('aria-label', label);
+            btn.setAttribute('data-tooltip', label);
+            btn.setAttribute('data-tooltip-hover-only', '');
+            btn.innerHTML = chevron(d);
+            const release = () => { if (this._keys) this._keys[key] = false; btn.classList.remove('is-held'); };
+            btn.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                try { btn.setPointerCapture(e.pointerId); } catch { /* released already */ }
+                this._keys = this._keys || {};
+                this._keys[key] = true;
+                this._camUser = true;
+                btn.classList.add('is-held');
+            });
+            for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, release);
+            btn.addEventListener('contextmenu', (e) => e.preventDefault());
+            height.appendChild(btn);
+        }
+        this.stage.appendChild(height);
+
         // Controls help (starts collapsed, title click toggles - same pattern
         // as the Filter/Overlays panels on mobile). OrbitControls handles the
         // actual input bindings; this just documents them so users can find
@@ -4950,6 +4979,7 @@ export class LanFlowMap {
             : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
         this.controls.screenSpacePanning = !map;
         this.controls.zoomToCursor = false;
+        this.stage?.classList.toggle('lan-flow-map-mode-map', map);
         if (!map) this.controls.panSpeed = 1;
         this._syncZoom();
         this._renderControlsHelp();
