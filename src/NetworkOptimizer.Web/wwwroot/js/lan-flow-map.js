@@ -3331,7 +3331,7 @@ export class LanFlowMap {
                     bounds.set(id, box && !box.isEmpty() ? box : null);
                     return bounds.get(id);
                 };
-                // Every device, a link's own ends included, hides the dots behind it (TJ); dots in front of a device still
+                // Every device, a link's own ends included, hides the dots behind it; dots in front of a device still
                 // draw over it, as the dots skip the depth test. Its box, screen rectangle, and nearest distance, once per frame.
                 const occluders = this._dotOccluders(boundsOf);
                 for (const link of this._linkMeshes.values()) {
