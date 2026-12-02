@@ -45,6 +45,18 @@ public class ClientBodyClassTests
     }
 
     [Theory]
+    [InlineData(null, "Nest Thermostat E")]
+    [InlineData("Hallway Thermostat", null)]
+    public void AThermostatFiledAsAGenericSmartDevice_IsStillAThermostat(string? name, string? productName)
+    {
+        // UniFi types a Nest Thermostat as a Smart Device (51), which the audit files as IoT.
+        var body = ClientBodyClass.For(ClientDeviceCategory.IoTGeneric, devTypeId: 51, name: name, productName: productName);
+
+        Assert.Equal(0.12, body.SizeM);
+        Assert.True(body.WallFlat);
+    }
+
+    [Theory]
     [InlineData(70)]
     [InlineData(253)]
     [InlineData(277)]

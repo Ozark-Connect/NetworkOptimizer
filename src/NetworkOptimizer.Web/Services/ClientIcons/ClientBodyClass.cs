@@ -75,6 +75,9 @@ public static class ClientBodyClass
     {
         // By name, whatever the detector made of it: a sound bar is a speaker or a media player to the audit.
         _ when NamesASoundBar(name) => SoundBar,
+        // UniFi types a Nest Thermostat as a generic Smart Device (51), so the audit files it as IoT: its product name, or
+        // the client's own name, still says thermostat.
+        _ when NamesAThermostat(productName) || NamesAThermostat(name) => Thermostat,
         ClientDeviceCategory.SmartTV when NamesAStreamingPlayer(productName) => SmallBox,
         ClientDeviceCategory.SmartTV =>
             devTypeId is { } type && NotATelevision.Contains(type) ? MediumPanel : Television,
@@ -92,6 +95,9 @@ public static class ClientBodyClass
             or ClientDeviceCategory.StreamingDevice or ClientDeviceCategory.VoIP => SmallBox,
         _ => Small,
     };
+
+    private static bool NamesAThermostat(string? name) =>
+        !string.IsNullOrEmpty(name) && name.Contains("thermostat", StringComparison.OrdinalIgnoreCase);
 
     private static bool NamesASoundBar(string? name) =>
         !string.IsNullOrEmpty(name)
