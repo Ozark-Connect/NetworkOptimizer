@@ -1845,8 +1845,10 @@ export class LanFlowMap {
         if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
         // A network device grows with its distance only up to INFRA_ZOOM_REF_DIST, then holds its size, so perspective
         // draws a farther one smaller (growing on past it, a far AP drew nearly as large as the same model up close).
-        const r = dist / INFRA_ZOOM_REF_DIST;
-        return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, r));
+        // Nor past the camera's height over the ground (by the same reference): looking across the Site from low down, a
+        // far AP held its zoomed-out size and stood several feet tall on its post.
+        const r = dist / INFRA_ZOOM_REF_DIST, low = Math.max(0, this.camera.position.y) / INFRA_ZOOM_REF_DIST;
+        return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, r, low));
     }
 
     // How far the ground under a plan point stands above the site datum (meters), so a device keeps its height above its
