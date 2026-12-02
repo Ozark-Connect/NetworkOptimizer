@@ -353,6 +353,7 @@ const LABEL_ZOOM_MIN = 0.25;
 // Client name labels draw at this share of their old size: the icon bodies now say what a
 // client is, and at full size the labels crowd them out.
 const CLIENT_LABEL_SCALE = 0.75;
+const RTT_LABEL_MIN_SCALE = 0.55;   // a WAN globe's RTT label never shrinks below this
 const LABEL_FADE_START_DIST = 82;
 const LABEL_FADE_END_DIST = 128;
 // Network device (DOM) labels fade sooner than the client sprites above -
@@ -5780,10 +5781,13 @@ export class LanFlowMap {
                 if (tmp.z > 1) { lbl.classList.remove('is-visible'); continue; }
                 const x = (tmp.x * halfW) + halfW;
                 const y = -(tmp.y * halfH) + halfH;
-                const scale = Math.max(MIN_SCALE, Math.min(1.0, REF_DIST / Math.max(dist, 1)));
+                // The WAN's RTT stays readable zoomed out: it shrinks with the square root of the distance ratio, to
+                // RTT_LABEL_MIN_SCALE, where the other labels shrink with the ratio itself.
+                const ratio = REF_DIST / Math.max(dist, 1), pillScale = Math.max(MIN_SCALE, Math.min(1.0, ratio));
+                const scale = Math.max(RTT_LABEL_MIN_SCALE, Math.min(1.0, Math.sqrt(ratio)));
                 const wanIface = cloudId.replace('cloud-access-', '');
                 const pill = this._wanPills.get(wanIface);
-                const pillOffset = pill?.classList.contains('is-visible') ? (pill.offsetHeight * scale + 6) : 0;
+                const pillOffset = pill?.classList.contains('is-visible') ? (pill.offsetHeight * pillScale + 6) : 0;
                 lbl.style.transform = `translate(-50%, 0%) scale(${scale.toFixed(3)})`;
                 lbl.style.transformOrigin = 'center top';
                 lbl.style.zIndex = ABOVE_LINK_PILLS_Z;
