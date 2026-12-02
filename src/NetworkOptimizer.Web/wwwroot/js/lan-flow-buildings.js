@@ -2687,6 +2687,24 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
 // drew before some device behind it, which painted over the fading part at full strength and vanished as it turned solid.
 const CUTAWAY_FADE_ORDER = 0.25;
 
+// While a cutaway part is see-through, only its front surface takes color: a twin lays its depth just before it draws,
+// so its own back and inner faces fail the test, and another resets that depth to far right after, so labels behind
+// still show. Without it those faces blended through the front and vanished at once as the part turned solid.
+// Returns the switch (on while see-through). An instanced mesh gets none: its twins would miss the instances.
+function _frontOnlyTwins(mesh) {
+    if (mesh.isInstancedMesh) return () => {};
+    const twins = [false, true].map((erase) => {
+        const m = new THREE.Mesh(mesh.geometry, _frontOnlyDepthMaterial(erase));
+        m.renderOrder = CUTAWAY_FADE_ORDER + (erase ? 0.01 : -0.01);
+        m.visible = false;
+        m.raycast = () => {};
+        m.userData.depthTwin = true;   // never in the AO pass: it would shade a faded part as solid
+        mesh.add(m);
+        return m;
+    });
+    return (on) => { for (const m of twins) m.visible = on; };
+}
+
 // Depth-only twin of a fading part (stencil 2): without `erase` it lays the part's depth before the part draws; with it,
 // it resets the depth to far wherever it was laid, after the part. The cables' twins use stencil 1.
 const _frontOnlyDepthMats = [];
@@ -2738,17 +2756,7 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
     const len = Math.hypot(back.x, back.z) || 1;
     for (const m of mats) m.userData.base = 1;
     mesh.renderOrder = CUTAWAY_FADE_ORDER;
-    // While see-through, only the run's front surface takes color: its depth is laid first, so its own back, sides,
-    // and toe kick fail the test, then cleared, so labels behind it still show. Without it they blended through the
-    // front and vanished at once as the run turned solid.
-    const [pre, post] = [false, true].map((erase) => {
-        const m = new THREE.Mesh(mesh.geometry, _frontOnlyDepthMaterial(erase));
-        m.renderOrder = CUTAWAY_FADE_ORDER + (erase ? 0.01 : -0.01);
-        m.visible = false;
-        m.raycast = () => {};
-        mesh.add(m);
-        return m;
-    });
+    const frontOnly = _frontOnlyTwins(mesh);
     let solid = true;
     const state = {
         x: mid.x, z: mid.z, ox: back.x / len, oz: back.z / len, front: false, k: 1, kFront: CUT_OPACITY, meshes: [mesh],
@@ -2757,7 +2765,7 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
             if (now === solid) return;
             solid = now;
             for (const m of mats) { m.transparent = !now; m.depthWrite = now; m.needsUpdate = true; }
-            pre.visible = post.visible = !now;
+            frontOnly(!now);
         },
     };
     reg.wallStates.push(state);
@@ -3242,7 +3250,10 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     // Fascia, caps, gutters, and downspouts fade with the roof, from solid down to about the roof's own cut opacity
     // (scaling their full opacity by the roof's factor left them standing out over a cut-away house).
     // The trusses show only while the roof stands whole: as it is cut away they fade out altogether.
-    for (const part of trims) part.renderOrder = CUTAWAY_FADE_ORDER;
+    for (const part of trims) {
+        part.renderOrder = CUTAWAY_FADE_ORDER;
+        part.userData.frontOnly = _frontOnlyTwins(part);
+    }
     // A side's trim (gutter, soffit, fascia, downspouts) also fades with the wall under it: one cutaway state per wall
     // line, fading on the camera's side as that wall does. A piece takes whichever is cut more, its roof or its wall(s).
     const sideStates = new Map();
@@ -3261,6 +3272,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
                 const o = TRIM_CUT_OPACITY + (1 - TRIM_CUT_OPACITY) * Math.min(f, side);
                 part.material.opacity = o;
                 part.material.depthWrite = o > 0.99;
+                part.userData.frontOnly(o <= 0.99);
             }
             const v = Math.min(f, state.trussH ?? 1);
             for (const part of trusses) {
@@ -4669,9 +4681,11 @@ function _extCutaway(parts, x, scale, reg) {
     let ox = -(lb.z - la.z), oz = lb.x - la.x;
     if ((c.x - mx) * ox + (c.z - mz) * oz < 0) { ox = -ox; oz = -oz; }
     const len = Math.hypot(ox, oz) || 1;
-    const mats = [];
+    const mats = [], twins = [];
     for (const mesh of parts) {
         mesh.renderOrder = CUTAWAY_FADE_ORDER;
+        // Parts that stay see-through when solid (the joists) keep showing what is inside them.
+        if ([].concat(mesh.material).every((m) => m.depthWrite && !(m.transparent && m.opacity < 1))) twins.push(_frontOnlyTwins(mesh));
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone();
         for (const m of [].concat(mesh.material)) {
             m.userData.base = m.transparent ? m.opacity : 1;
@@ -4691,6 +4705,7 @@ function _extCutaway(parts, x, scale, reg) {
                 m.depthWrite = now ? m.userData.solid.depthWrite : false;
                 m.needsUpdate = true;
             }
+            for (const on of twins) on(!now);
         },
     });
 }

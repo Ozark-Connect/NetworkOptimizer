@@ -158,11 +158,11 @@ class MapAOPass extends GTAOPass {
         this.scene.traverse((o) => {
             if (!o.visible) return;
             const m = Array.isArray(o.material) ? o.material[0] : o.material;
-            if (o.isSprite || o.userData?.wall?.front || o.userData?.isHalo || (m && m.transparent && m.opacity < 0.3)) o.visible = false;
+            if (o.isSprite || o.userData?.wall?.front || o.userData?.isHalo || o.userData?.depthTwin || (m && m.transparent && m.opacity < 0.3)) o.visible = false;
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=132';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=133';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=10';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
