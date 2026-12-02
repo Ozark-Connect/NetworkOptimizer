@@ -1845,8 +1845,10 @@ export class LanFlowMap {
         if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
         // A network device grows with its distance only up to INFRA_ZOOM_REF_DIST, then holds its size, so perspective
         // draws a farther one smaller (growing on past it, a far AP drew nearly as large as the same model up close).
-        const r = dist / INFRA_ZOOM_REF_DIST;
-        return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, r));
+        // Eased into the cap (r^1.5 scaled to meet it where the straight line did): growing in a straight line, a device
+        // kept one size on screen through medium distances and read too large there. Up close the floor, far off the cap.
+        const cap = Math.min(devMax, INFRA_ZOOM_MAX), r = dist / INFRA_ZOOM_REF_DIST;
+        return Math.max(floor, Math.min(cap, cap * Math.pow(r / cap, 1.5)));
     }
 
     // How far the ground under a plan point stands above the site datum (meters), so a device keeps its height above its
