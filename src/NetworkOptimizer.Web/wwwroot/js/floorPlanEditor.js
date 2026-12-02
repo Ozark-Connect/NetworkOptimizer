@@ -2394,7 +2394,7 @@ window.fpEditor = {
     // KEEP IN SYNC: lan-flow-openings.js DOOR_STYLES, DoorStyles (C#). Unset = Auto: louvered onto a closet; in a shed,
     // Shed with Glass over 15 m2 and Shed under; else six-panel (lan-flow-buildings.js).
     _doorStyles: [['six-panel', 'Six-panel'], ['shaker', 'Shaker'], ['two-panel', 'Two-panel'], ['flat', 'Flat'],
-        ['louvered', 'Louvered'], ['glass', 'Glass'], ['barn', 'Barn'], ['shed', 'Shed'], ['shed-glass', 'Shed with Glass']],
+        ['louvered', 'Louvered'], ['glass', 'Glass'], ['barn', 'Barn'], ['shed', 'Shed'], ['shed-glass', 'Shed with Glass'], ['deck-gate', 'Deck Gate']],
 
     // The Style row: Auto plus each style. mixed: the selection's doors differ (nothing selected until a pick).
     _styleRowHtml: function (value, mixed, commit) {
@@ -2992,7 +2992,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=27');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=28');
         return this._openingsMod;
     },
 

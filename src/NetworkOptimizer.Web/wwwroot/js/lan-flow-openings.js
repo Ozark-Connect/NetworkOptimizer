@@ -50,6 +50,8 @@ const GLASS_T = 0.006;
 // Widths that change a door's or window's type. KEEP IN SYNC: WallHeights.GarageDoorMinWidthM (C#).
 export const WIDE_DOOR_M = 2.2;
 const DOUBLE_DOOR_M = 1.25;
+const DECK_GATE_PAIR_M = 1.5;   // a deck gate wider than this swings as two leaves
+const DECK_GATE = { stile: 0.07, rail: 0.07, t: 0.045, bal: 0.035, clear: 0.11, gap: 0.01, floor: 0.05 };
 const SLIDER_DOOR_M = 1.9;
 const FRENCH_DOUBLE_M = 1.1;
 // An interior wood door onto a closet (closetBehind) from this width gets bifolds; narrower ones stay single.
@@ -67,7 +69,7 @@ const BARN_T = 0.04;
 const BARN_PAIR_M = 1.25;      // a barn opening wider than this hangs two slabs
 
 /** Wood door styles (the editor's Style row; null = Auto). KEEP IN SYNC: WallStyles (C#), floorPlanEditor.js _doorStyles. */
-export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvered', 'glass', 'barn', 'shed', 'shed-glass'];
+export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvered', 'glass', 'barn', 'shed', 'shed-glass', 'deck-gate'];
 
 /**
  * What an opening is: { kind: 'door' | 'window', type, leaves, panels, units, style, panes, exterior }.
@@ -79,6 +81,7 @@ export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvere
 export function classifyOpening(material, widthM, heightM, { exterior = false, closet = false, doorStyle = null } = {}) {
     const w = widthM, h = heightM;
     if (material === 'door_wood' && doorStyle === 'barn') return { kind: 'door', type: 'barn', leaves: w > BARN_PAIR_M ? 2 : 1, exterior };
+    if (material === 'door_wood' && doorStyle === 'deck-gate') return { kind: 'door', type: 'deck-gate', leaves: w > DECK_GATE_PAIR_M ? 2 : 1, exterior };
     if (material === 'door_wood' && (doorStyle === 'shed' || doorStyle === 'shed-glass')) {
         return { kind: 'door', type: 'shed', leaves: w > DOUBLE_DOOR_M ? 2 : 1, lites: doorStyle === 'shed-glass', exterior };
     }
@@ -368,6 +371,7 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
 
     const y0 = y0M, y1 = y1M;
     if (spec.type === 'garage') return layoutGarage(w, y0, y1, T, extSign);
+    if (spec.type === 'deck-gate') return layoutDeckGate(spec, w, y0, y1, hingeAtEnd);
     jambs(out, w, y0, y1, T);
     if (spec.type === 'carriage') {
         for (const s of exterior ? [extSign] : [1, -1]) casing(out, 0, w, y0, y1, T, s, GARAGE_CASING);
@@ -973,6 +977,40 @@ const RAILS = {
     guardrail_metal: { post: 0.05, every: 1.5, top: { w: 0.05, h: 0.03 }, bottom: { w: 0.03, h: 0.03 }, bal: 0.016, clear: 0.11, infill: 'balusters' },
     guardrail_glass: { post: 0.05, every: 1.5, top: { w: 0.05, h: 0.03 }, bottom: null, infill: 'glass' },
 };
+
+/**
+ * A Deck Gate: open picket leaves like the wood guardrail's (stiles, a top and bottom rail, balusters with no clear gap
+ * over DECK_GATE.clear), hung between the railing's posts with no jambs or casing, a latch on the free edge. Two leaves
+ * past DECK_GATE_PAIR_M. Returns { boxes, knobs }.
+ */
+function layoutDeckGate(spec, w, y0, y1, hingeAtEnd) {
+    const out = [], knobs = [], g = DECK_GATE, ht = g.t / 2;
+    const ly0 = y0 + g.floor, ly1 = y1;
+    const leaf = (x0, x1) => {
+        out.push(box(x0, x0 + g.stile, ly0, ly1, -ht, ht, 'leaf'), box(x1 - g.stile, x1, ly0, ly1, -ht, ht, 'leaf'));
+        out.push(box(x0 + g.stile, x1 - g.stile, ly1 - g.rail, ly1, -ht, ht, 'leaf', { uvRot: true }));
+        out.push(box(x0 + g.stile, x1 - g.stile, ly0, ly0 + g.rail, -ht, ht, 'leaf', { uvRot: true }));
+        const bx0 = x0 + g.stile, span = x1 - g.stile - bx0;
+        if (span <= g.clear) return;
+        const count = Math.max(1, Math.ceil((span - g.clear) / (g.bal + g.clear))), gap = (span - count * g.bal) / (count + 1);
+        for (let i = 0; i < count; i++) {
+            const bx = bx0 + gap + i * (g.bal + gap);
+            out.push(box(bx, bx + g.bal, ly0 + g.rail, ly1 - g.rail, -g.bal / 2, g.bal / 2, 'leaf'));
+        }
+    };
+    const latchY = Math.min(ly1 - g.rail - 0.05, Math.max(ly0 + g.rail + 0.05, (ly0 + ly1) / 2 + 0.15));
+    if (spec.leaves === 2) {
+        const mid = w / 2;
+        leaf(g.gap, mid - g.gap / 2);
+        leaf(mid + g.gap / 2, w - g.gap);
+        for (const s of [1, -1]) knobs.push({ kind: 'lever', x: mid + g.gap / 2 + 0.035, y: latchY, z: s * ht, dir: s, toward: -1 });
+    } else {
+        leaf(g.gap, w - g.gap);
+        const kx = hingeAtEnd ? g.gap + 0.035 : w - g.gap - 0.035;
+        for (const s of [1, -1]) knobs.push({ kind: 'lever', x: kx, y: latchY, z: s * ht, dir: s, toward: hingeAtEnd ? 1 : -1 });
+    }
+    return { boxes: out, knobs };
+}
 
 /** Where a guardrail run of widthM puts its posts: centers in meters along it (layoutGuardrail's spacing). */
 export function guardrailPostXs(material, widthM) {
