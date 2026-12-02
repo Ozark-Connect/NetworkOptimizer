@@ -154,9 +154,11 @@ function wallWalk(g, p, dist) {
  * Distances are in scene units. `meter` converts meters to scene units.
  */
 export class CableRouter {
-    // `meter` is a vertical meter in scene units; `planMetre` a horizontal one (the map squashes height).
-    constructor(graphs, { metre = 1, planMetre = metre, wallHeightM = 2.9, slack = 0, inset = 0.5, laneStep = 0.65, face = inset } = {}) {
+    // `meter` is a vertical meter in scene units; `planMetre` a horizontal one. groundAt(x, z): the terrain's height
+    // there (scene), or null; underground runs then keep their depth under it.
+    constructor(graphs, { metre = 1, planMetre = metre, wallHeightM = 2.44, slack = 0, inset = 0.5, laneStep = 0.65, face = inset, groundAt = null } = {}) {
         this.graphs = graphs;
+        this.groundAt = groundAt;
         this.metre = metre;
         this.planMetre = planMetre;
         this.wallH = wallHeightM * metre;
@@ -363,16 +365,36 @@ export class CableRouter {
         const rb = fb ? this.riserFor(fb, b, slotB, false) : null;
         const exit = this._door(fa, rb ?? b, lane);
         const entry = this._door(fb, exit ?? ra ?? a, lane);
-        const buryA = fa ? bury(fa) : bury(fb), buryB = fb ? bury(fb) : buryA;
         const at = (p, y) => ({ x: p.x, y, z: p.z });
+        // Bury depth under the terrain where there is one (it slopes, and buildings sit at their own elevations),
+        // never above the building's own; else under the building's ground floor.
+        const depth = 0.6 * this.metre;
+        const under = (p, f) => {
+            const g = this.groundAt?.(p.x, p.z);
+            const own = f ? bury(f) : Infinity;
+            return Number.isFinite(g) ? Math.min(own, g - depth) : f ? own : null;
+        };
+        const p0 = (fa && exit) || ra || a, p1 = (fb && entry) || rb || b;
+        const buryA = under(p0, fa) ?? (fa ? bury(fa) : bury(fb)), buryB = under(p1, fb) ?? (fb ? bury(fb) : buryA);
         const leave = fa && exit ? [at(ra, sub(fa)), at(exit, sub(fa)), at(exit, buryA)]
             : [at(ra ?? a, buryA)];
         const arrive = fb && entry ? [at(entry, buryB), at(entry, sub(fb)), at(rb, sub(fb))]
             : [at(rb ?? b, buryB)];
+        // Across, every meter, kept under the ground's surface (a straight line would come up through a rise).
+        const across = [];
+        if (this.groundAt) {
+            const n = Math.floor(Math.hypot(p1.x - p0.x, p1.z - p0.z) / this.planMetre);
+            for (let k = 1; k < n; k++) {
+                const q = { x: p0.x + (p1.x - p0.x) * k / n, z: p0.z + (p1.z - p0.z) * k / n };
+                const line = buryA + (buryB - buryA) * k / n, g = this.groundAt(q.x, q.z);
+                across.push(at(q, Number.isFinite(g) ? Math.min(line, g - depth) : line));
+            }
+        }
         return tidy([
             { ...a },
             ...(ra ? [at(ra, a.y)] : []),
             ...leave,
+            ...across,
             ...arrive,
             ...(rb ? [at(rb, b.y)] : []),
             { ...b },

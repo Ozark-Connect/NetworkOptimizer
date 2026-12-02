@@ -48,5 +48,20 @@ public class LanStairTests
         lan.Shape.Should().Be("straight");   // a switchback is a two-point stair only
         lan.Turn.Should().Be("right");
         lan.Rails.Should().BeTrue();   // unset: handrails
+        lan.Material.Should().BeNull();   // unset: Auto
+    }
+
+    [Theory]
+    [InlineData("painted", "painted")]
+    [InlineData("wood", "wood")]
+    [InlineData(" Metal ", "metal")]
+    [InlineData("CONCRETE", "concrete")]
+    [InlineData("marble", null)]
+    [InlineData(null, null)]
+    public void Stair_MaterialKnownOrAuto(string? stored, string? expected)
+    {
+        var stair = new PropagationStair { Points = new() { new LatLng(), new LatLng { Lat = 1 } }, Material = stored };
+
+        LanFlowMapService.ToLanStair(stair, Project).Material.Should().Be(expected);
     }
 }

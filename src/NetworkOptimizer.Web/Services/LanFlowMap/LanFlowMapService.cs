@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using NetworkOptimizer.Audit.Services.Detectors;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
@@ -1339,8 +1339,8 @@ public class LanFlowMapService
     // ---------------------------------------------------------------------------------
 
     private const double EarthRadiusMetres = 6_371_000.0;
-    // Floor spacing. KEEP IN SYNC with WallHeights.StandardWallHeightM: the 3D map stacks floors one wall height apart.
-    private const double FloorHeightMetres = WallHeights.StandardWallHeightM;
+    // Floor spacing: one standard storey. KEEP IN SYNC: STOREY_M in lan-flow-map.js and lan-flow-buildings.js.
+    private const double FloorHeightMetres = WallHeights.StandardStoreyHeightM;
 
     /// <summary>
     /// The placements-table key of a WAN globe: the WAN's UniFi network key and the ISP's ASN (the one its
@@ -1531,6 +1531,8 @@ public class LanFlowMapService
                     Name = building.Name,
                     RoofShape = RoofShapes.Shapes.Contains(building.RoofShape ?? "") ? building.RoofShape : null,
                     RoofCovering = RoofShapes.Coverings.Contains(building.RoofCovering ?? "") ? building.RoofCovering : null,
+                    Gutters = RoofShapes.Gutters.Contains(building.Gutters ?? "") ? building.Gutters : null,
+                    ElevationM = building.ElevationM ?? 0,
                 };
 
                 foreach (var floor in building.Floors)
@@ -1544,6 +1546,9 @@ public class LanFlowMapService
                     var (swX, swY) = ProjectLatLng(floor.SwLatitude, floor.SwLongitude, centerLat, centerLng, lngScale);
                     var (neX, neY) = ProjectLatLng(floor.NeLatitude, floor.NeLongitude, centerLat, centerLng, lngScale);
 
+                    // Floors stack one standard storey apart, so a floor with one above fills to it; the top floor's walls
+                    // stand its own ceiling plus the plate under the roof.
+                    var hasFloorAbove = building.Floors.Any(f => f.FloorNumber > floor.FloorNumber);
                     var lanFloor = new LanBuildingFloor
                     {
                         FloorNumber = floor.FloorNumber,
@@ -1552,14 +1557,16 @@ public class LanFlowMapService
                         SwY = swY,
                         NeX = neX,
                         NeY = neY,
-                        Z = floor.FloorNumber * FloorHeightMetres,
+                        Z = floor.FloorNumber * FloorHeightMetres + (building.ElevationM ?? 0),
+                        CeilingM = WallHeights.CeilingM(floor.HeightM),
+                        WallHeightM = hasFloorAbove ? WallHeights.StandardStoreyHeightM : WallHeights.WallHeightM(floor.HeightM),
                     };
 
                     foreach (var wall in walls)
                     {
                         if (wall.Points.Count < 2) continue;
                         lanFloor.Walls.Add(ToLanWall(wall, floor.HeightM,
-                            (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
+                            (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale), lanFloor.WallHeightM));
                     }
                     foreach (var stair in stairs)
                     {
@@ -1596,6 +1603,13 @@ public class LanFlowMapService
         catch (JsonException) { return new(); }
     }
 
+    /// <summary>The value trimmed and lower-cased when <paramref name="set"/> holds it; else null (Auto).</summary>
+    private static string? Known(string? value, IReadOnlySet<string> set)
+    {
+        var v = value?.Trim().ToLowerInvariant();
+        return v != null && set.Contains(v) ? v : null;
+    }
+
     /// <summary>One stored stair as the 3D map draws it: points projected, width clamped, enums normalized.</summary>
     internal static LanStair ToLanStair(PropagationStair stair, Func<double, double, (double X, double Y)> project)
     {
@@ -1607,6 +1621,7 @@ public class LanFlowMapService
             Shape = string.Equals(stair.Shape, "switchback", StringComparison.OrdinalIgnoreCase) && stair.Points.Count == 2 ? "switchback" : "straight",
             Turn = string.Equals(stair.Turn, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right",
             Rails = stair.Rails != false,
+            Material = Known(stair.Material, StairMaterials.All),
         };
         foreach (var pt in stair.Points)
         {
@@ -1623,13 +1638,12 @@ public class LanFlowMapService
     internal static LanCabinet? ToLanCabinet(PropagationCabinet cab, Func<double, double, (double X, double Y)> project)
     {
         if (cab.Points.Count != 4) return null;
-        string? Pick(string? v, IReadOnlySet<string> set) { var s = v?.Trim().ToLowerInvariant(); return s != null && set.Contains(s) ? s : null; }
         var color = cab.Color?.Trim().ToLowerInvariant();
         var lan = new LanCabinet
         {
-            Kind = Pick(cab.Kind, CabinetKinds.All) ?? "base",
-            Style = Pick(cab.Style, CabinetKinds.Styles),
-            Counter = Pick(cab.Counter, CabinetKinds.Countertops),
+            Kind = Known(cab.Kind, CabinetKinds.All) ?? "base",
+            Style = Known(cab.Style, CabinetKinds.Styles),
+            Counter = Known(cab.Counter, CabinetKinds.Countertops),
             Color = color != null && HexColor.IsMatch(color) ? color : null,
             Front = cab.Front is >= 0 and <= 3 ? cab.Front : null,
         };
@@ -1645,12 +1659,19 @@ public class LanFlowMapService
     /// One stored wall as the 3D map draws it: points projected by <paramref name="project"/>, and per segment its
     /// band (resolved by <see cref="WallHeights"/>) and its two side colors.
     /// </summary>
-    internal static LanWall ToLanWall(PropagationWall wall, double? floorHeightM, Func<double, double, (double X, double Y)> project)
+    internal static LanWall ToLanWall(PropagationWall wall, double? floorHeightM, Func<double, double, (double X, double Y)> project,
+        double? wallHeightM = null)
     {
+        // Whether the wall is an attached run is the 3D map's call (extensionRuns): these pass through for any wall.
+        var offset = wall.OffsetM is { } o && double.IsFinite(o) && o != 0
+            ? Math.Clamp(o, -ExtensionKinds.OffsetMaxM, ExtensionKinds.OffsetMaxM) : (double?)null;
         var lanWall = new LanWall
         {
             Material = wall.Material,
             Materials = wall.Materials?.Select(m => (string?)m).ToList(),
+            Roof = Known(wall.Roof, ExtensionKinds.Roofs),
+            Surface = Known(wall.Surface, ExtensionKinds.Surfaces),
+            OffsetM = offset,
         };
         foreach (var pt in wall.Points)
         {
@@ -1675,7 +1696,7 @@ public class LanFlowMapService
                 ? wall.Materials[i] : wall.Material;
             var span = wall.Spans != null && i < wall.Spans.Count ? wall.Spans[i] : null;
             var lengthM = GeoDistance.Meters(wall.Points[i].Lat, wall.Points[i].Lng, wall.Points[i + 1].Lat, wall.Points[i + 1].Lng);
-            var (b, t) = WallHeights.Resolve(mat, span, floorHeightM, lengthM);
+            var (b, t) = WallHeights.Resolve(mat, span, floorHeightM, lengthM, wallHeightM);
             lanWall.Bands.Add(new[] { b, t });
 
             var c = wall.Colors != null && i < wall.Colors.Count ? wall.Colors[i] : null;
@@ -1721,8 +1742,9 @@ public class LanFlowMapService
 
             foreach (var floor in building.Floors)
             {
+                // The building's elevation rides on the compacted level, as it does on the plain one.
                 if (zMap.TryGetValue(floor.FloorNumber, out var newZ))
-                    floor.Z = newZ;
+                    floor.Z = newZ + building.ElevationM;
             }
 
             // Adjust devices whose position falls inside this building's footprint
@@ -2540,14 +2562,36 @@ public class LanFlowMapService
             // Reparent each member: leaf link now goes hub -> client, with
             // no PortKey or capacity (it's a synthetic split of the shared
             // physical port, no measurable per-MAC rate).
+            var radio = IsMeshVendorPort(members.Select(m => m.Node.Mac));
             foreach (var (node, leafLink) in members)
             {
                 leafLink.FromNodeId = hubId;
                 leafLink.PortKey = null;
                 leafLink.CapacityBps = null;
+                leafLink.Radio = radio;
                 node.ParentId = hubId;
             }
         }
+    }
+
+    /// <summary>Vendors whose devices behind one port mesh among themselves: one on the cable, the rest over the air.</summary>
+    private static readonly HashSet<string> MeshVendors = new(StringComparer.OrdinalIgnoreCase) { "Sonos" };
+
+    /// <summary>
+    /// Whether a shared port's members are all one mesh vendor's devices (by MAC prefix), so their
+    /// leaves are radio links. A port mixing in any other device stays wired.
+    /// </summary>
+    internal static bool IsMeshVendorPort(IEnumerable<string?> memberMacs)
+    {
+        string? vendor = null;
+        foreach (var mac in memberMacs)
+        {
+            var v = MacOuiDetector.CuratedVendor(mac);
+            if (v == null || !MeshVendors.Contains(v)) return false;
+            if (vendor != null && !string.Equals(vendor, v, StringComparison.OrdinalIgnoreCase)) return false;
+            vendor = v;
+        }
+        return vendor != null;
     }
 
     /// <summary>

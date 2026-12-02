@@ -133,4 +133,24 @@ public class FloorPlanWallMaterialsTests
     public void A_save_after_the_outline_exists_does_not_switch_again() =>
         FloorPlanWallMaterials.OutlineJustClosed(Floor(Square("metal")), Floor(Square("metal"), Square("drywall", 0.5)))
             .Should().BeFalse();
+
+    [Theory]
+    // The outline is done: a line starting on it is an interior wall, the building's last interior else drywall.
+    [InlineData("exterior_residential", true, null, "drywall")]
+    [InlineData("exterior_shed", true, "wood_paneling", "wood_paneling")]
+    // The outline is still being drawn: a line starting on it continues it.
+    [InlineData("exterior_commercial", false, "drywall", "exterior_commercial")]
+    // An interior wall or a guardrail: the new line matches it.
+    [InlineData("brick", true, "drywall", "brick")]
+    [InlineData("guardrail_metal", true, null, "guardrail_metal")]
+    public void A_line_starting_on_a_wall_takes_its_material_from_it(string startOn, bool hasOutline, string? lastInterior, string expected) =>
+        FloorPlanWallMaterials.LineStartMaterial(startOn, hasOutline, lastInterior).Should().Be(expected);
+
+    [Theory]
+    [InlineData("door_wood")]
+    [InlineData("window_2_pane")]
+    [InlineData("open_posts")]
+    [InlineData("")]
+    public void A_line_starting_on_an_opening_changes_nothing(string startOn) =>
+        FloorPlanWallMaterials.LineStartMaterial(startOn, true, "brick").Should().BeNull();
 }

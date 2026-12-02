@@ -83,6 +83,7 @@ public sealed class HeatmapDataCache
                 NeLng = floors.Max(f => f.NeLongitude),
                 FloorMaterials = floors.ToDictionary(f => f.FloorNumber, f => f.FloorMaterial),
                 Openings = StairOpenings(floors),
+                ElevationM = building.ElevationM ?? 0,
             };
         }).OfType<BuildingFloorInfo>().ToList();
 

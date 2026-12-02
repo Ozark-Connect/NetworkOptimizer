@@ -7,14 +7,19 @@ public enum WallKind { Wall, Door, Window, Guardrail }
 
 /// <summary>
 /// The vertical extent of a wall segment. A span on a door or window is the opening (the host wall fills the rest);
-/// a span on any other material is the solid part (air outside it). Resolved bands are fractions of the floor's wall
-/// height, so a door keeps the share of the wall it has in the real room.
-/// KEEP IN SYNC: lan-flow-buildings.js (the seven constants) and floorPlanEditor.js (the read and write rules).
+/// a span on any other material is the solid part (air outside it). Spans are meters above the floor, entered against
+/// the floor's ceiling height; resolved bands are fractions of the wall height (ceiling plus the floor framing above
+/// it), so a wall that reaches the ceiling fills to the floor above or the roof plate.
+/// KEEP IN SYNC: lan-flow-buildings.js (the constants) and floorPlanEditor.js (the read and write rules).
 /// </summary>
 public static class WallHeights
 {
-    /// <summary>The wall height every consumer draws and models when a floor has no stored height.</summary>
-    public const double StandardWallHeightM = 2.9;
+    /// <summary>The ceiling height (floor to ceiling) when a floor has no stored height: 8 ft.</summary>
+    public const double StandardWallHeightM = 2.44;
+    /// <summary>The floor framing between a ceiling and the floor above (joists and subfloor), or the plate under a roof.</summary>
+    public const double FloorFramingM = 0.30;
+    /// <summary>Floor to floor: the standard ceiling plus the framing, about 9 ft.</summary>
+    public const double StandardStoreyHeightM = StandardWallHeightM + FloorFramingM;
     public const double GuardrailHeightM = 0.91;     // 36 in
     public const double DoorHeadM = 2.03;            // 6 ft 8 in
     public const double GarageDoorHeadM = 2.13;      // 7 ft
@@ -32,19 +37,29 @@ public static class WallHeights
         return WallKind.Wall;
     }
 
+    /// <summary>A floor's ceiling height: its stored one (floor to ceiling), else the standard.</summary>
+    public static double CeilingM(double? floorHeightM) => floorHeightM is > 0.5 ? floorHeightM.Value : StandardWallHeightM;
+
+    /// <summary>A floor's wall height: its ceiling plus the framing above it.</summary>
+    public static double WallHeightM(double? floorHeightM) => CeilingM(floorHeightM) + FloorFramingM;
+
     /// <summary>
-    /// The segment's band as fractions (0..1) of the floor's wall height: its span when it has a usable one, else the
-    /// default for its kind. A door at least <see cref="GarageDoorMinWidthM"/> wide (metal or wood) takes the garage head.
+    /// The segment's band as fractions (0..1) of the wall height (<paramref name="wallHeightM"/>, else
+    /// <see cref="WallHeightM"/>): its span when it has a usable one, else the default for its kind. A span reaching
+    /// the ceiling fills the wall. A door at least <see cref="GarageDoorMinWidthM"/> wide (metal or wood) takes the
+    /// garage head.
     /// </summary>
-    public static (double Bottom, double Top) Resolve(string? material, WallSpanValue? span, double? floorHeightM, double segmentLengthM)
+    public static (double Bottom, double Top) Resolve(string? material, WallSpanValue? span, double? floorHeightM, double segmentLengthM,
+        double? wallHeightM = null)
     {
-        var h = floorHeightM is > 0.5 ? floorHeightM.Value : StandardWallHeightM;
+        var c = CeilingM(floorHeightM);
+        var h = wallHeightM is > 0.5 ? wallHeightM.Value : c + FloorFramingM;
         if (span != null && (span.Bottom != null || span.Top != null))
         {
-            var b = Math.Clamp((span.Bottom ?? 0) / h, 0, 1);
-            var t = Math.Clamp((span.Top ?? h) / h, 0, 1);
-            if (t >= 0.97) t = 1;
-            if (b <= 0.03) b = 0;
+            // A door with only a sill (a crawl space access door) keeps the standard head, and the gap above it.
+            var spanTop = span.Top ?? (KindOf(material) == WallKind.Door ? DoorHead(material, segmentLengthM) : c);
+            var b = span.Bottom is { } sb && sb > 0.03 * c ? Math.Clamp(sb / h, 0, 1) : 0;
+            var t = spanTop >= 0.97 * c ? 1 : Math.Clamp(spanTop / h, 0, 1);
             if (t - b >= 0.02) return (b, t);
         }
 
@@ -52,7 +67,7 @@ public static class WallHeights
         {
             WallKind.Guardrail => (0, GuardrailHeightM / h),
             WallKind.Window => (WindowSillM / h, WindowHeadM / h),
-            WallKind.Door => (0, (segmentLengthM >= GarageDoorMinWidthM && IsWideDoorMaterial(material) ? GarageDoorHeadM : DoorHeadM) / h),
+            WallKind.Door => (0, DoorHead(material, segmentLengthM) / h),
             _ => (0d, 1d),
         };
         bottom = Math.Clamp(bottom, 0, 1);
@@ -60,6 +75,9 @@ public static class WallHeights
         if (top <= bottom) top = Math.Min(1, bottom + 0.02);
         return (bottom, top);
     }
+
+    private static double DoorHead(string? material, double segmentLengthM) =>
+        segmentLengthM >= GarageDoorMinWidthM && IsWideDoorMaterial(material) ? GarageDoorHeadM : DoorHeadM;
 
     private static bool IsWideDoorMaterial(string? material) =>
         string.Equals(material, "door_metal", StringComparison.OrdinalIgnoreCase)

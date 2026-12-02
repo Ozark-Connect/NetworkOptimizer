@@ -71,8 +71,8 @@ public class PropagationBandTests
     [Fact]
     public void AcrossFloors_CeilingHungWallBlocksOnlyWhereTheRayIsInItsBand()
     {
-        // AP at the upper floor's ceiling (z 5.9), client below (z 1.0), a 30% ceiling-hung wall below (2.1 to 3.0):
-        // the ray is in the band for t from 0.59 to 0.78.
+        // AP at the upper floor's ceiling, client below, a wall hung from 2.03 m to the floor above: the ray is inside
+        // the wall's band over only part of its path, so the wall blocks at 7 m and not at 9 m.
         var hung = new WallSpanValue { Bottom = 2.03 };
         Loss(Wall(7, "concrete", hung), apFloor: 2, wallFloor: 1, pointFloor: 1).Should().BeApproximately(Full("concrete"), 1e-3);
         Loss(Wall(9, "concrete", hung), apFloor: 2, wallFloor: 1, pointFloor: 1).Should().BeApproximately(0, 1e-3);
@@ -118,10 +118,11 @@ public class PropagationBandTests
     [Fact]
     public void ApHeight_ByMountOrSaved()
     {
-        PropagationService.ResolveApHeight(Ap(mount: "ceiling")).Should().BeApproximately(2.9, 1e-9);
+        // Just under the standard 8 ft ceiling; a saved height clamps to one storey.
+        PropagationService.ResolveApHeight(Ap(mount: "ceiling")).Should().BeApproximately(WallHeights.StandardWallHeightM - 0.1, 1e-9);
         PropagationService.ResolveApHeight(Ap(mount: "wall")).Should().Be(2.1);
         PropagationService.ResolveApHeight(Ap(mount: "desktop")).Should().Be(0.8);
         var saved = Ap(); saved.HeightM = 7;
-        PropagationService.ResolveApHeight(saved).Should().Be(3.0);
+        PropagationService.ResolveApHeight(saved).Should().Be(WallHeights.StandardStoreyHeightM);
     }
 }

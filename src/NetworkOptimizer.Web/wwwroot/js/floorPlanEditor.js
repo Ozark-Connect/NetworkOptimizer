@@ -416,6 +416,10 @@ window.fpEditor = {
             self._bgWallLayer = L.layerGroup().addTo(m);
             self._wallLayer = L.layerGroup().addTo(m);
             self._allWalls = [];
+            // Every popup that never pans the map opens inside the visible part of it (_fitPopup).
+            m.on('popupopen', function (e) { self._fitPopup(e.popup); });
+            m.on('zoom', function () { self._updateLengthScale(); });
+            self._updateLengthScale();
 
             // Signal data cluster group with signal-based coloring
             self._signalClusterGroup = L.markerClusterGroup({
@@ -1267,8 +1271,10 @@ window.fpEditor = {
     // Move above Remove, for the AP popup and the right-click menu. Move needs the AP's own floor.
     _apActionButtons: function (ap) {
         var key = this._apKey(ap).replace(/[^a-z0-9:p]/gi, '');
+        // A disabled button gets no hover: the tooltip sits on a wrapper round it.
         var move = '<button class="fp-ap-popup-move" onclick="fpEditor.moveAp(\'' + key + '\')"' +
-            (ap.sameFloor ? '' : ' disabled data-tooltip="Switch to this AP\'s floor to move it"') + '>Move</button>';
+            (ap.sameFloor ? '' : ' disabled') + '>Move</button>';
+        if (!ap.sameFloor) move = '<span class="fp-ap-move-wrap" data-tooltip="Switch to this AP\'s floor to move it">' + move + '</span>';
         var remove = '<button class="fp-ap-popup-delete" onclick="fpEditor.removeAp(\'' + key + '\')">' +
             (ap.isPlanned ? 'Remove Planned AP' : 'Remove from Map') + '</button>';
         return move + remove;
@@ -1973,6 +1979,7 @@ window.fpEditor = {
         var walls = JSON.parse(wallsJson);
         var colors = JSON.parse(colorsJson);
         var labels = JSON.parse(labelsJson);
+        this._extCache = null;
         this._allWalls = walls;
         this._materialLabels = labels;
         this._materialColors = colors;
@@ -2001,7 +2008,7 @@ window.fpEditor = {
                 var midLat = (p1.lat + p2.lat) / 2;
                 var midLng = (p1.lng + p2.lng) / 2;
                 L.marker([midLat, midLng], {
-                    icon: L.divIcon({ className: 'fp-wall-length', html: label, iconSize: [50, 18], iconAnchor: [25, 9] }),
+                    icon: self._lengthIcon(label, false),
                     interactive: false
                 }).addTo(self._wallLayer);
             }
@@ -2016,6 +2023,13 @@ window.fpEditor = {
         });
 
         this._updateWallToolbox();
+
+        // Attached extensions' fills, once the shared module is loaded (it decides what attached).
+        if (this._openingsReady) this._drawExtFills();
+        else this._stairsModule().then(function (mod) {
+            self._openingsReady = mod;
+            if (self._allWalls === walls) self._drawExtFills();
+        });
 
         // A change made from a selection's popup saved and came back here: select the same walls again.
         var keep = this._pendingSel;
@@ -2034,9 +2048,79 @@ window.fpEditor = {
         }
     },
 
+    // A wall length label: a zero-size anchor at the point, the label centered on it and sized to its text. Its size
+    // follows the zoom through --fp-len-scale (_updateLengthScale).
+    _lengthIcon: function (label, live) {
+        return L.divIcon({ className: 'fp-wall-length-anchor', iconSize: [0, 0], iconAnchor: [0, 0],
+            html: '<span class="fp-wall-length' + (live ? ' fp-wall-length-live' : '') + '">' + label + '</span>' });
+    },
+
+    // Length labels shrink as the map zooms out, 12% a level below zoom 22 (a building fills the map from about 21 up);
+    // the CSS keeps them at 9 px or more.
+    _updateLengthScale: function () {
+        var m = this._map;
+        if (!m) return;
+        var s = Math.min(1, Math.pow(0.88, Math.max(0, 22 - m.getZoom())));
+        m.getContainer().style.setProperty('--fp-len-scale', s.toFixed(3));
+    },
+
     // Wall popups never auto-pan: moving the map under the pointer put the popup's close button
     // where the wall was, so "click again to select whole shape" closed the popup instead.
     _wallPopupOpts: { closeButton: true, autoPan: false },
+
+    // Places an open popup inside the visible part of the map: the map clips its overlays (contain: paint on .fp-map)
+    // and may sit partly outside the window. It never moves the map, so the clicked line stays under the pointer and
+    // the popup stays on one side of it: it slides sideways to fit, opens below the point when there is no room
+    // above, and scrolls its content when it fits neither way. The tip keeps pointing at the point.
+    _fitPopup: function (popup) {
+        var m = this._map, el = popup && popup.getElement && popup.getElement();
+        if (!m || !el || !popup.getLatLng() || popup.options.autoPan !== false) return;   // auto-pan popups: Leaflet fits them
+        var tip = el.querySelector('.leaflet-popup-tip-container'), wrap = el.querySelector('.leaflet-popup-content-wrapper');
+        if (!wrap) return;
+        // The default placement first: a reused popup keeps its last fit.
+        if (!popup._fpBase) popup._fpBase = { offset: L.point(popup.options.offset || [0, 7]), maxHeight: popup.options.maxHeight };
+        popup.options.offset = popup._fpBase.offset;
+        popup.options.maxHeight = popup._fpBase.maxHeight;
+        if (tip) { tip.style.display = ''; tip.style.marginLeft = ''; }
+        popup.update();
+
+        var pad = 8, mr = m.getContainer().getBoundingClientRect();
+        var v = { l: Math.max(mr.left, 0) + pad, t: Math.max(mr.top, 0) + pad,
+            r: Math.min(mr.right, window.innerWidth) - pad, b: Math.min(mr.bottom, window.innerHeight) - pad };
+        if (v.r - v.l < 40 || v.b - v.t < 40) return;
+        var a = m.latLngToContainerPoint(popup.getLatLng()), ax = mr.left + a.x, ay = mr.top + a.y;
+        // The box is the wrapper: the tip hangs below it, out of the popup's flow.
+        var r = wrap.getBoundingClientRect(), tipH = tip ? tip.offsetHeight : 0, box = r.height;
+        var above = ay - tipH - v.t, below = v.b - ay - tipH;
+        var flip = r.top < v.t && (box <= below || below > above);
+        var room = flip ? below : above;
+        if (box > room) {
+            // Too tall for its side: the content scrolls (Leaflet's maxHeight), the rest of the box keeps its size.
+            var content = el.querySelector('.leaflet-popup-content');
+            var chrome = box - (content ? content.offsetHeight : 0);
+            popup.options.maxHeight = Math.max(60, room - chrome);
+            popup.update();
+            r = wrap.getBoundingClientRect();
+            box = r.height;
+            // The scrolled content's own border and margin are not in that estimate: take off what still overflows.
+            if (box > room) {
+                popup.options.maxHeight = Math.max(60, popup.options.maxHeight - (box - room));
+                popup.update();
+                r = wrap.getBoundingClientRect();
+                box = r.height;
+            }
+        }
+        var dx = r.left < v.l ? v.l - r.left : r.right > v.r ? Math.max(v.l - r.left, v.r - r.right) : 0;
+        var dy = flip ? (ay + tipH) - r.top : 0;
+        if (!dx && !dy) return;
+        popup.options.offset = popup._fpBase.offset.add([dx, dy]);
+        popup.update();
+        if (!tip) return;
+        if (flip) { tip.style.display = 'none'; return; }
+        // The tip slides back along the box to the point, kept clear of the rounded corners.
+        var w = r.width, left = Math.max(12, Math.min(w - tip.offsetWidth - 12, ax - (r.left + dx) - tip.offsetWidth / 2));
+        tip.style.marginLeft = (left - w / 2) + 'px';
+    },
 
     // Click and right-click for a wall segment; also bound to the wider hit lines over selected
     // segments, so both behave the same.
@@ -2050,7 +2134,7 @@ window.fpEditor = {
         });
         // Right-click: group popup on a selected segment, else that segment's own popup
         layer.on('contextmenu', function (e) {
-            if (self._drawing()) return;
+            if (self._drawing() && !(self._shiftSelects() && self._inMultiSel(wi, si))) return;
             L.DomEvent.stopPropagation(e);
             if (e.originalEvent) e.originalEvent.preventDefault();
             if (self._inMultiSel(wi, si)) {
@@ -2139,7 +2223,7 @@ window.fpEditor = {
                 wallOpts + '</select><br/>' +
                 (this._wallsEditable ? this._groupExtrasHtml(allSegs, 'fpEditor.changeWallHeight(' + wi + ')', function (key, hex) {
                     return 'fpEditor.changeWallColor(' + wi + ',\'' + key + '\',' + hex + ')';
-                }, 'fpEditor.changeWallStyle(' + wi + ',this.value)') : '') +
+                }, 'fpEditor.changeWallStyle(' + wi + ',this.value)') + this._extRowsHtml(wi) : '') +
                 '<span style="font-size:11px;color:#94a3b8">' + (wall.points.length - 1) + ' segment' + (wall.points.length > 2 ? 's' : '') + '</span>' +
                 this._popupButtons(
                     '<button onclick="fpEditor.moveWall(' + wi + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Move</button>' +
@@ -2151,6 +2235,8 @@ window.fpEditor = {
         // Level 1: first click on any wall -> select individual segment
         this._addSelHighlight(wi, si, { color: '#facc15', weight: 8, opacity: 0.9 });
         this._wallSelection = { wallIdx: wi, segIdx: si };
+        // Where the segment was clicked: its Split cuts there.
+        this._segClickAt = e.latlng ? { wi: wi, si: si, lat: e.latlng.lat, lng: e.latlng.lng } : null;
 
         // Build material dropdown options
         var segMat = (wall.materials && si < wall.materials.length && wall.materials[si]) ? wall.materials[si] : wall.material;
@@ -2174,7 +2260,8 @@ window.fpEditor = {
             '<select style="width:100%;padding:3px;margin-bottom:6px;background:#1e293b;color:#e0e0e0;border:1px solid #475569;border-radius:3px" ' +
             'onchange="fpEditor.changeSegMat(' + wi + ',' + si + ',this.value)">' +
             opts + '</select><br/>' +
-            (this._wallsEditable ? this._segExtrasHtml(wall, wi, si) : '') +
+            // A one-segment wall has no whole-shape popup: an alcove span's rows go here.
+            (this._wallsEditable ? this._segExtrasHtml(wall, wi, si) + (wall.points.length === 2 ? this._extRowsHtml(wi) : '') : '') +
             this._popupButtons(
                 '<button onclick="fpEditor.splitSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Split</button>' +
                 '<button onclick="fpEditor.deleteSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete Seg</button>') + '</div>';
@@ -2307,7 +2394,7 @@ window.fpEditor = {
     // KEEP IN SYNC: lan-flow-openings.js DOOR_STYLES, DoorStyles (C#). Unset = Auto: louvered onto a closet; in a shed,
     // Shed with Glass over 15 m2 and Shed under; else six-panel (lan-flow-buildings.js).
     _doorStyles: [['six-panel', 'Six-panel'], ['shaker', 'Shaker'], ['two-panel', 'Two-panel'], ['flat', 'Flat'],
-        ['louvered', 'Louvered'], ['glass', 'Glass'], ['barn', 'Barn'], ['shed', 'Shed'], ['shed-glass', 'Shed with Glass']],
+        ['louvered', 'Louvered'], ['glass', 'Glass'], ['barn', 'Barn'], ['shed', 'Shed'], ['shed-glass', 'Shed with Glass'], ['deck-gate', 'Deck Gate']],
 
     // The Style row: Auto plus each style. mixed: the selection's doors differ (nothing selected until a pick).
     _styleRowHtml: function (value, mixed, commit) {
@@ -2371,6 +2458,108 @@ window.fpEditor = {
         var keep = this._captureSel();
         this._clearMultiSel();
         this._saveWallsAndClose(touched, keep);
+    },
+
+    // ── Attached extensions: carports, porches, decks, balconies ──────────────────────
+
+    // The floor's attached extensions (lan-flow-openings.js extensionRuns): [{ wi, shape, roof, surface, rails,
+    // footprint: [{lat, lng}] }]. Empty until the module has loaded; cached until updateWalls.
+    _extRuns: function () {
+        var mod = this._openingsReady, walls = this._allWalls;
+        if (!mod || !walls || !walls.length || !walls[0].points || !walls[0].points.length) return [];
+        if (this._extCache && this._extCache.walls === walls) return this._extCache.list;
+        var self = this, o = walls[0].points[0], kx = 111320 * Math.cos(o.lat * Math.PI / 180), ky = 110540;
+        var list = walls.map(function (w, wi) {
+            return {
+                points: (w.points || []).map(function (p) { return { x: (p.lng - o.lng) * kx, y: (p.lat - o.lat) * ky }; }),
+                material: w.material, materials: w.materials, roof: w.roof, surface: w.surface, offsetM: w.offsetM, _wi: wi,
+            };
+        });
+        var kindOf = function (m) { return self._isGuardrail(m) ? 'guardrail' : m === 'open_posts' ? 'open' : self._wallKind(m); };
+        // Railing lines with an opening between them read as one deck (joinRailGaps): each line gets the deck's entry.
+        var joinedList = mod.joinRailGaps(list, kindOf);
+        var found = mod.extensionRuns(joinedList, kindOf), out = [];
+        joinedList.forEach(function (w) {
+            var x = found.get(w);
+            if (!x) return;
+            (w._from || [w]).forEach(function (src) {
+                out.push({
+                    wi: src._wi, shape: x.shape, roof: x.roof, surface: x.surface, rails: x.rails,
+                    footprint: x.footprint.map(function (q) { return { lat: o.lat + q.y / ky, lng: o.lng + q.x / kx }; }),
+                });
+            });
+        });
+        this._extCache = { walls: walls, list: out };
+        return out;
+    },
+
+    _extOf: function (wi) {
+        return this._extRuns().filter(function (e) { return e.wi === wi; })[0] || null;
+    },
+
+    // Each extension's footprint, faintly filled under the wall lines: the cue that a run attached to the outline.
+    // A click on the fill opens the run's popup, as a second click on its line does (a span's, one segment, as the first).
+    _drawExtFills: function () {
+        var self = this, editable = this._wallsEditable;
+        this._extRuns().forEach(function (e) {
+            var fill = L.polygon(e.footprint.map(function (p) { return [p.lat, p.lng]; }), {
+                stroke: false, fillColor: e.surface === 'deck' ? self._cabinetFill : '#a8a29e', fillOpacity: 0.18,
+                interactive: editable, pane: 'wallPane',
+            }).addTo(self._wallLayer).bringToBack();
+            if (!editable) return;
+            fill.on('click', function (ev) {
+                // Drawing and AP placement take the map's clicks: let this one through to them.
+                if (self._drawing() || self._placementActive) return;
+                L.DomEvent.stopPropagation(ev);
+                if (Date.now() < self._suppressClickUntil) return;
+                var wall = self._allWalls[e.wi];
+                if (!wall) return;
+                self._clearMultiSel();
+                self._wallSelection = wall.points.length > 2 ? { wallIdx: e.wi, segIdx: 0 } : { wallIdx: null, segIdx: null };
+                self._wallSegClick(ev, e.wi, 0);
+            });
+        });
+    },
+
+    // The Roof, Floor, and Vertical Offset rows of an extension's popup. Only a run takes a roof: an alcove span and a
+    // freestanding loop get no Roof row. KEEP IN SYNC: lan-flow-openings.js EXT_ROOFS and EXT_SURFACES, ExtensionKinds (C#).
+    _extRowsHtml: function (wi) {
+        var wall = this._allWalls[wi], ext = this._extOf(wi), st = this._popupInputStyle;
+        if (!wall || !ext) return '';
+        var sel = function (key, opts) {
+            return '<select style="' + st + '" onchange="fpEditor.changeWallExt(' + wi + ',\'' + key + '\',this.value)">' +
+                '<option value="auto"' + (!wall[key] ? ' selected' : '') + '>Auto</option>' +
+                opts.map(function (o) { return '<option value="' + o[0] + '"' + (wall[key] === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+                '</select>';
+        };
+        var ft = Math.round((wall.offsetM || 0) * 3.28084 * 10) / 10;
+        return '<div class="fp-ext-rows">' +
+            (ext.shape === 'run' ? this._fieldRow('Roof', sel('roof', [['lean-to', 'Lean-to'], ['gable', 'Gable'], ['metal', 'Metal Cover'], ['none', 'None']])) : '') +
+            this._fieldRow('Floor', sel('surface', [['concrete', 'Concrete Slab'], ['deck', 'Deck Boards']])) +
+            this._fieldRow('Vertical Offset', '<input id="fp-ext-off" type="number" min="-9.5" max="9.5" step="0.5" value="' + ft + '" ' +
+                'style="width:60px;' + st + '" onchange="fpEditor.changeWallOffset(' + wi + ',this.value)"><span>ft</span>') +
+            '</div>';
+    },
+
+    changeWallExt: function (wi, key, v) {
+        var wall = this._allWalls[wi];
+        var ok = { roof: ['lean-to', 'metal', 'gable', 'none'], surface: ['concrete', 'deck'] }[key];
+        if (!wall || !ok) return;
+        if (v === 'auto') delete wall[key];
+        else if (ok.indexOf(v) >= 0) wall[key] = v;
+        else return;
+        this._saveWallsAndClose([wall], this._captureSel());
+    },
+
+    // Feet in the field, meters stored (to 3 decimals), within one wall height either way; 0 removes it.
+    // KEEP IN SYNC: lan-flow-openings.js EXT_OFFSET_MAX_M, ExtensionKinds.OffsetMaxM (C#).
+    changeWallOffset: function (wi, v) {
+        var wall = this._allWalls[wi], ft = parseFloat(v);
+        if (!wall || !isFinite(ft)) return;
+        var m = Math.round(Math.max(-2.9, Math.min(2.9, ft / 3.28084)) * 1000) / 1000;
+        if (m === 0) delete wall.offsetM;
+        else wall.offsetM = m;
+        this._saveWallsAndClose([wall], this._captureSel());
     },
 
     // ── Door and window width ──────────────────────
@@ -2614,12 +2803,17 @@ window.fpEditor = {
     // an interior partition. Doors, windows, and other unpaintable segments in the selection are left alone.
     _applyRoleColor: function (segs, role, hex) {
         var self = this, touched = [], value = hex ? String(hex).toLowerCase() : null;
+        var plainWall = function (mat) { return self._wallKind(mat) === 'wall' && String(mat).indexOf('guardrail_') !== 0; };
+        // With a wall to paint, the color is the walls' alone: a door or guardrail in the shape or selection keeps its own
+        // color. A selection of only guardrails or doors paints them.
+        var wallsOnly = segs.some(function (s) {
+            var w = self._allWalls[s.wi], m = w && self._segMaterial(w, s.si);
+            return m && self._isPaintable(m) && plainWall(m);
+        });
         segs.forEach(function (s) {
             var wall = self._allWalls[s.wi];
             var mat = wall && self._segMaterial(wall, s.si);
-            // A wall color paints walls only: a door or guardrail in the shape or selection keeps its own color
-            // (set from its own popup).
-            if (!wall || !self._isPaintable(mat) || self._wallKind(mat) !== 'wall' || String(mat).indexOf('guardrail_') === 0) return;
+            if (!wall || !self._isPaintable(mat) || (wallsOnly && !plainWall(mat))) return;
             var ext = self._segExtSide(wall, s.si);
             if (ext === 0) {
                 if (role !== 'int') return;
@@ -2703,7 +2897,18 @@ window.fpEditor = {
         if (!wall) return;
         var p1 = wall.points[si];
         var p2 = wall.points[si + 1];
-        var mid = { lat: (p1.lat + p2.lat) / 2, lng: (p1.lng + p2.lng) / 2 };
+        // At the spot the segment was clicked (projected onto it, kept 5 cm clear of either end), else its middle.
+        var t = 0.5, c = this._segClickAt;
+        if (c && c.wi === wi && c.si === si) {
+            var cosLat = Math.cos(p1.lat * Math.PI / 180);
+            var dx = (p2.lng - p1.lng) * cosLat, dy = p2.lat - p1.lat, len2 = dx * dx + dy * dy;
+            var segM = this._map.distance(L.latLng(p1.lat, p1.lng), L.latLng(p2.lat, p2.lng));
+            if (len2 > 1e-20 && segM > 0.1) {
+                var edge = 0.05 / segM;
+                t = Math.max(edge, Math.min(1 - edge, (((c.lng - p1.lng) * cosLat) * dx + (c.lat - p1.lat) * dy) / len2));
+            }
+        }
+        var mid = { lat: p1.lat + (p2.lat - p1.lat) * t, lng: p1.lng + (p2.lng - p1.lng) * t };
         wall.points.splice(si + 1, 0, mid);
         if (wall.materials) {
             wall.materials.splice(si, 0, wall.materials[si]);
@@ -2787,7 +2992,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=15');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=29');
         return this._openingsMod;
     },
 
@@ -2829,7 +3034,7 @@ window.fpEditor = {
         var pts = s.points.slice();
         if (s.floorEnd === 1) pts.reverse();
         var fr = this._stairFrame(pts[0]);
-        var lay = mod.layoutStairs(pts.map(fr.to), s.widthM || 0.91, s.to === 'down' ? -2.9 : 2.9, s.shape || 'straight', s.turn || 'right');
+        var lay = mod.layoutStairs(pts.map(fr.to), s.widthM || 0.91, s.to === 'down' ? -2.74 : 2.74, s.shape || 'straight', s.turn || 'right');
         var w = lay.widthM;
         var style = { color: '#a0a0a8', weight: 2, opacity: op, fillColor: '#a0a0a8', fillOpacity: 0.12 * op, interactive: !ghost && this._stairsEditable };
         var shapes = [];
@@ -2906,8 +3111,11 @@ window.fpEditor = {
             shape: 'straight', turn: 'right' }, -1, this._stairPreviewLayer);
     },
 
-    // The stair popup: width (in feet, like the wall labels), which end is on this floor, up or down, and for a
-    // two-point stair the shape and the switchback's turn. Each change saves at once.
+    // KEEP IN SYNC: lan-flow-openings.js STAIR_MATERIALS, StairMaterials (C#). Unset = Auto (stairAutoMaterial).
+    _stairMaterials: [['painted', 'Painted Wood'], ['wood', 'Wood'], ['metal', 'Metal'], ['concrete', 'Concrete']],
+
+    // The stair popup: width (in feet, like the wall labels), material, which end is on this floor, up or down, and
+    // for a two-point stair the shape and the switchback's turn. Each change saves at once.
     _openStairPopup: function (idx, latlng) {
         var s = this._stairs[idx];
         if (!s) return;
@@ -2918,6 +3126,10 @@ window.fpEditor = {
         var html = '<div style="text-align:center;min-width:190px;padding-top:14px;font-size:12px;color:#cbd5e1">' +
             this._fieldRow('Width', '<input type="number" min="2" max="9.8" step="0.5" value="' + ft + '" style="width:60px;' + st + '" ' +
                 'onchange="fpEditor.changeStair(' + idx + ',\'widthFt\',this.value)"><span>ft</span>') +
+            this._fieldRow('Material', '<select style="' + st + '" onchange="fpEditor.changeStair(' + idx + ',\'material\',this.value)">' +
+                '<option value="auto"' + (!s.material ? ' selected' : '') + '>Auto</option>' +
+                this._stairMaterials.map(function (o) { return '<option value="' + o[0] + '"' + (s.material === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+                '</select>') +
             '<select style="width:100%;margin-bottom:6px;' + st + '" onchange="fpEditor.changeStair(' + idx + ',\'to\',this.value)">' +
             '<option value="up"' + (s.to !== 'down' ? ' selected' : '') + '>Goes up</option>' +
             '<option value="down"' + (s.to === 'down' ? ' selected' : '') + '>Goes down</option></select>' +
@@ -2948,6 +3160,11 @@ window.fpEditor = {
         else if (field === 'turn') s.turn = s.turn === 'left' ? 'right' : 'left';
         // Off for a stair enclosed by walls (a basement stair); absent means on.
         else if (field === 'rails') { if (value) delete s.rails; else s.rails = false; }
+        else if (field === 'material') {
+            if (value === 'auto') delete s.material;
+            else if (this._stairMaterials.some(function (o) { return o[0] === value; })) s.material = value;
+            else return;
+        }
         this._saveStairs();
         // Reopen with the new values: the footprint redraws under it, so the return flight is seen landing.
         if (this._stairPopupAt) this._openStairPopup(idx, this._stairPopupAt);
@@ -3351,7 +3568,11 @@ window.fpEditor = {
         if (!this._shiftCursorBound) {
             this._shiftCursorBound = true;
             var setShiftCursor = function (on) {
-                if (self._map) self._map.getContainer().classList.toggle('fp-shift-select', on && !!self._selectUsable);
+                if (!self._map) return;
+                var c = self._map.getContainer();
+                c.classList.toggle('fp-shift-select', on && !!self._selectUsable);
+                // Drawing, the arrow while Shift selects (as in Select walls), else the tool's own cursor back.
+                if (self._drawing()) c.style.cursor = on && self._shiftSelects() ? 'default' : self._drawPan ? '' : 'crosshair';
             };
             document.addEventListener('keydown', function (e) { if (e.key === 'Shift') setShiftCursor(true); });
             document.addEventListener('keyup', function (e) { if (e.key === 'Shift') setShiftCursor(false); });
@@ -3389,7 +3610,7 @@ window.fpEditor = {
             var touch = usePointer && e.pointerType === 'touch';
             if (touch && !self._selectActive()) return;
             if (e.button !== 0 || !(e.shiftKey || self._selectActive())) return;
-            if (!self._wallsEditable || self._drawing() || self._placementActive || self._activeMoveHandlers || self._moveMarker) return;
+            if (!self._wallsEditable || (self._drawing() && !(e.shiftKey && self._shiftSelects())) || self._placementActive || self._activeMoveHandlers || self._moveMarker) return;
             if (!self._allWalls || self._allWalls.length === 0 || !self._wallLayer || self._wallLayer.getLayers().length === 0) return;
             if (e.target.closest && e.target.closest('.leaflet-popup, .leaflet-control, .leaflet-marker-icon')) return;
             e.stopPropagation();
@@ -3530,6 +3751,11 @@ window.fpEditor = {
     // Select stacks on a draw mode: drawing pauses while it is on, and Done, Esc, Select, or Pan returns to drawing.
     // _drawing() is true only while a draw mode takes map clicks.
     _drawing: function () { return !!this._isDrawing && !this._drawSelect; },
+    // Shift while drawing, between shapes: selects walls (a click, or a box) as Select walls does. Mid-shape Shift stays
+    // free-form.
+    _shiftSelects: function () {
+        return this._drawing() && !!this._selectOffered && !(this._currentWall && this._currentWall.points.length > 0);
+    },
     _selectActive: function () {
         return !!this._selectUsable && (this._isDrawing ? !!this._drawSelect : this._wallTool === 'select');
     },
@@ -3545,7 +3771,9 @@ window.fpEditor = {
             this._stopEdgePan();
             this._drawSelect = true;
             m.dragging.enable();
-            m.getContainer().style.cursor = '';
+            // The arrow: drawing's crosshair (and the Select tool's own) would hide that a click now picks a wall.
+            m.getContainer().style.cursor = 'default';
+            this._reportDrawTool();
         } else {
             this._drawSelect = false;
             this._clearMultiSel();
@@ -3557,6 +3785,7 @@ window.fpEditor = {
                 m.getContainer().style.cursor = this._drawPan ? '' : 'crosshair';
                 this._startEdgePan();
             }
+            this._reportDrawTool();
         }
         if (!skipToolbox) this._updateWallToolbox();
     },
@@ -3610,9 +3839,18 @@ window.fpEditor = {
 
     // Pan during Draw Layout: drag moves the map, a click still adds a point. Leaflet drops the
     // click that ends a drag, so panning never places a point.
+    // Tells the page which tool is active while drawing ('select', 'pan', or 'draw'), so its hint fits it.
+    _reportDrawTool: function () {
+        var tool = this._drawSelect ? 'select' : this._drawPan ? 'pan' : 'draw';
+        if (tool === this._reportedDrawTool) return;
+        this._reportedDrawTool = tool;
+        if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('OnDrawToolChanged', tool);
+    },
+
     _setDrawPan: function (on) {
         var m = this._map;
         this._drawPan = !!on;
+        this._reportDrawTool();
         if (m && this._isDrawing) {
             if (this._drawPan) m.dragging.enable(); else m.dragging.disable();
             m.getContainer().style.cursor = this._drawPan ? '' : 'crosshair';
@@ -3622,7 +3860,16 @@ window.fpEditor = {
 
     _setWallTool: function (tool) {
         this._wallTool = tool === 'select' ? 'select' : 'pan';
+        this._reportWallTool();
         this._renderToolbox();
+    },
+
+    // Tells the page when Select walls (outside drawing) turns on or off, so it pauses the heatmap as Draw Layout does.
+    _reportWallTool: function () {
+        var tool = this._wallTool === 'select' ? 'select' : 'pan';
+        if (tool === this._reportedWallTool) return;
+        this._reportedWallTool = tool;
+        if (this._dotNetRef) this._dotNetRef.invokeMethodAsync('OnWallToolChanged', tool);
     },
 
     // Shows the toolbox whenever the map can be edited. Pan / Select work only on a selected floor's
@@ -3642,6 +3889,7 @@ window.fpEditor = {
         if (this._drawSelect && (!this._isDrawing || !this._selectOffered)) this._setDrawSelect(false, true);
         this._selectUsable = this._selectOffered && (!this._isDrawing || !!this._drawSelect);
         if (!this._selectUsable && !this._isDrawing) this._wallTool = 'pan';
+        this._reportWallTool();
         this._renderToolbox();
     },
 
@@ -3887,6 +4135,13 @@ window.fpEditor = {
                     else { a = this._asRun(cur, true); b = this._asRun(o, false); }
                 }
                 if (!a) continue;
+                // A railing or Open (Posts) run never joins a wall at its end: a deck drawn onto the end of an interior
+                // wall became one wall of both, which is neither a deck nor part of the house.
+                var light = function (mat) { return self._isGuardrail(mat) || mat === 'open_posts'; };
+                // A door meeting a railing is its gate: it joins the railing.
+                var gate = function (x, y) { return self._wallKind(x) === 'door' && self._isGuardrail(y); };
+                var ea = a.mats[a.mats.length - 1], eb = b.mats[0];
+                if (light(ea) !== light(eb) && !gate(ea, eb) && !gate(eb, ea)) continue;
                 joined = {
                     points: a.points.concat(b.points.slice(1)),
                     material: a.mats[0],
@@ -3895,6 +4150,11 @@ window.fpEditor = {
                     colors: a.colors.concat(b.colors),
                     styles: a.styles.concat(b.styles)
                 };
+                // An attached run's settings carry over; the first wall's win.
+                ['roof', 'surface', 'offsetM'].forEach(function (k) {
+                    var v = cur[k] != null ? cur[k] : o[k];
+                    if (v != null) joined[k] = v;
+                });
                 this._allWalls = this._allWalls.filter(function (w) { return w !== cur && w !== o; });
                 this._allWalls.push(joined);
                 cur = joined;
@@ -3905,10 +4165,82 @@ window.fpEditor = {
             var p0 = cur.points[0];
             cur.points[cur.points.length - 1] = { lat: p0.lat, lng: p0.lng };
         }
+        if (cur !== wall) this._doorsTakePartialSpan(cur, wall.points);
         this._collapseMaterials(cur);
         if (!cur.spans || !cur.spans.some(function (s) { return s; })) delete cur.spans;
         if (!cur.colors || !cur.colors.some(function (c) { return c; })) delete cur.colors;
         if (!cur.styles || !cur.styles.some(function (s) { return s; })) delete cur.styles;
+    },
+
+    // A door or window drawn from partway along a wall's end segment, across that wall's end (over a gap, to another
+    // wall's end): the covered stretch of that wall goes, its end moving to the opening's end on it, so the two never
+    // overlap and the opening joins there. Within 15 cm of the line counts as on it.
+    _trimCoveredEnds: function (cw) {
+        var m = this._map, A = cw.points[0], B = cw.points[1];
+        var cosLat = Math.cos(A.lat * Math.PI / 180);
+        var xy = function (p) { return { x: (p.lng - A.lng) * cosLat * 111320, y: (p.lat - A.lat) * 110540 }; };
+        var b = xy(B), len = Math.hypot(b.x, b.y);
+        if (len < 0.05) return;
+        var ux = b.x / len, uy = b.y / len;
+        var along = function (p) { var q = xy(p); return q.x * ux + q.y * uy; };
+        var off = function (p) { var q = xy(p); return Math.abs(q.x * uy - q.y * ux); };
+        // The point on segment s-e nearest P, if P is within 15 cm of it.
+        var onSeg = function (P, s, e) {
+            var ps = xy(P), ss = xy(s), es = xy(e), dx = es.x - ss.x, dy = es.y - ss.y, l2 = dx * dx + dy * dy;
+            if (l2 < 1e-6) return false;
+            var t = ((ps.x - ss.x) * dx + (ps.y - ss.y) * dy) / l2;
+            return t > 0 && t < 1 && Math.hypot(ss.x + t * dx - ps.x, ss.y + t * dy - ps.y) <= 0.15;
+        };
+        (this._allWalls || []).forEach(function (w) {
+            var p = w.points, n = p.length - 1;
+            if (n < 1 || m.distance(L.latLng(p[0].lat, p[0].lng), L.latLng(p[n].lat, p[n].lng)) <= 0.05) return;
+            [[n, n - 1], [0, 1]].forEach(function (ends) {
+                var E = p[ends[0]], S = p[ends[1]];
+                if (off(E) > 0.15 || along(E) <= 0.05 || along(E) >= len - 0.05) return;
+                // The opening's end that lies on this wall's end segment: the wall's end moves there.
+                var P = onSeg(A, S, E) ? A : onSeg(B, S, E) ? B : null;
+                if (P) p[ends[0]] = { lat: P.lat, lng: P.lng };
+            });
+        });
+    },
+
+    // A door just drawn into a partial wall (both its ends among the drawn wall's points) fills that wall's extent,
+    // as a door cut into it does: a crawl space access door, not a full door from the floor. Its neighbors' spans,
+    // averaged when both are partial.
+    _doorsTakePartialSpan: function (wall, drawnPts) {
+        var self = this, n = wall.points.length - 1;
+        var isClosed = n >= 3 && wall.points[0].lat === wall.points[n].lat && wall.points[0].lng === wall.points[n].lng;
+        var partial = function (k) {
+            if (k < 0 || k >= n) return null;
+            var s = self._segSpan(wall, k);
+            return self._wallKind(self._segMaterial(wall, k)) === 'wall' && s && (s.bottom != null || s.top != null) ? s : null;
+        };
+        var avg = function (x, y) { return x == null ? y : y == null ? x : (x + y) / 2; };
+        // By place, within 5 cm: closing the loop replaces its last point with a copy of the first.
+        var drawn = function (p) {
+            return drawnPts.some(function (q) { return self._map.distance(L.latLng(p.lat, p.lng), L.latLng(q.lat, q.lng)) <= 0.05; });
+        };
+        for (var k = 0; k < n; k++) {
+            if (!drawn(wall.points[k]) || !drawn(wall.points[k + 1])) continue;
+            if (this._wallKind(this._segMaterial(wall, k)) !== 'door' || this._segSpan(wall, k)) continue;
+            var li = k > 0 ? k - 1 : isClosed ? n - 1 : -1, ri = k < n - 1 ? k + 1 : isClosed ? 0 : -1;
+            var rail = function (i) { return i >= 0 && self._isGuardrail(self._segMaterial(wall, i)); };
+            if (rail(li) || rail(ri)) { this._setSegSpan(wall, k, this._gateSpan()); continue; }   // a gate in a railing
+            var l = partial(li), r = partial(ri);
+            if (!l && !r) continue;
+            var span = l && r ? { bottom: avg(l.bottom, r.bottom), top: l.top != null && r.top != null ? avg(l.top, r.top) : null } : (l || r);
+            if (!wall.spans) { wall.spans = []; for (var j = 0; j < n; j++) wall.spans.push(null); }
+            wall.spans[k] = { bottom: span.bottom, top: span.top };
+        }
+    },
+
+    // A gate's span: a door in a railing stands as tall as the railing (36 in; WallHeights.GuardrailHeightM).
+    _gateSpan: function () { return { bottom: null, top: 0.91 }; },
+
+    _setSegSpan: function (wall, si, span) {
+        var n = wall.points.length - 1;
+        if (!wall.spans) { wall.spans = []; for (var j = 0; j < n; j++) wall.spans.push(null); }
+        wall.spans[si] = span;
     },
 
     // 'door', 'window', or 'wall'. A guardrail is a wall here: a wall turned guardrail keeps the height it was given.
@@ -3922,8 +4254,11 @@ window.fpEditor = {
     // A segment keeps its height band while it stays the same kind: a window re-paned keeps its measured sill and
     // head, a wall re-surfaced keeps its height, but a window turned door or wall loses it.
     _keepSpanIfSameKind: function (wall, si, oldMat, newMat) {
+        if (this._isGuardrail(oldMat) && this._wallKind(newMat) === 'door') { this._setSegSpan(wall, si, this._gateSpan()); return; }
         if (!wall.spans) return;
-        if (this._wallKind(oldMat) !== this._wallKind(newMat)) wall.spans[si] = null;
+        // A wall turned door keeps a partial wall's extent (a crawl space access door), as a door cut into it does.
+        var keep = this._wallKind(oldMat) === 'wall' && this._wallKind(newMat) === 'door';
+        if (this._wallKind(oldMat) !== this._wallKind(newMat) && !keep) wall.spans[si] = null;
         if (!wall.spans.some(function (s) { return s; })) delete wall.spans;
     },
 
@@ -3969,7 +4304,7 @@ window.fpEditor = {
     // A color entry seen from the other direction: side a (left of travel) becomes side b.
     _swapColor: function (c) { return c ? { a: c.b || null, b: c.a || null } : null; },
 
-    _floorH: function () { var c = this._heightCfg; return (c && c.floorHeightM > 0.5) ? c.floorHeightM : 2.9; },
+    _floorH: function () { var c = this._heightCfg; return (c && c.floorHeightM > 0.5) ? c.floorHeightM : 2.44; },
     _guardrailH: function () { var c = this._heightCfg; return (c && c.guardrailHeightM) || 0.91; },
     _isGuardrail: function (mat) { return typeof mat === 'string' && mat.indexOf('guardrail_') === 0; },
 
@@ -4464,6 +4799,17 @@ window.fpEditor = {
 
     // Every wall save goes through here: the walls as they were go on the floor's undo history first.
     _saveWalls: function () {
+        // A wall under 5 cm long in all (a single click, or every point on one spot) shows only a 0.0' label and can
+        // never be picked: it is dropped.
+        var kept = (this._allWalls || []).filter(function (w) {
+            var pts = w.points || [], len = 0;
+            for (var i = 0; i < pts.length - 1; i++) {
+                var k = 111320 * Math.cos(pts[i].lat * Math.PI / 180);
+                len += Math.hypot((pts[i + 1].lng - pts[i].lng) * k, (pts[i + 1].lat - pts[i].lat) * 110540);
+            }
+            return len >= 0.05;
+        });
+        if (kept.length !== (this._allWalls || []).length) this._allWalls = kept;
         var json = JSON.stringify(this._allWalls || []);
         if (this._wallsSaved != null && this._wallsSaved !== json) {
             this._wallHistory = this._wallHistory || [];
@@ -4549,9 +4895,16 @@ window.fpEditor = {
     _showDrawWarning: function (msg) {
         var container = this._map && this._map.getContainer();
         if (!container) return;
+        // One warning at a time (a repeated drag stacked them), below the mode's own hint when one shows.
+        container.querySelectorAll('.fp-draw-warning').forEach(function (el) { el.remove(); });
         var toast = document.createElement('div');
         toast.className = 'fp-draw-warning';
         toast.textContent = msg;
+        var hint = container.parentElement && container.parentElement.querySelector('.fp-edit-hint');
+        if (hint && hint.offsetParent) {
+            var below = hint.getBoundingClientRect().bottom - container.getBoundingClientRect().top + 8;
+            if (below > 16) toast.style.top = below + 'px';
+        }
         container.appendChild(toast);
         setTimeout(function () {
             toast.style.opacity = '0';
@@ -4645,6 +4998,23 @@ window.fpEditor = {
     },
 
     // The open end (first or last point of an unclosed wall) within END_SNAP_M of a point, nearest first; null if none.
+    // The material of this floor's wall segment under a point (within 25 cm), or null.
+    _wallMaterialAt: function (lat, lng) {
+        var best = null, bestD = 0.25, k = 111320 * Math.cos(lat * Math.PI / 180);
+        var self = this;
+        (this._allWalls || []).forEach(function (w) {
+            var p = w.points || [];
+            for (var i = 0; i < p.length - 1; i++) {
+                var ax = (p[i].lng - lng) * k, ay = (p[i].lat - lat) * 110540, bx = (p[i + 1].lng - lng) * k, by = (p[i + 1].lat - lat) * 110540;
+                var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+                var t = l2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+                var d = Math.hypot(ax + dx * t, ay + dy * t);
+                if (d <= bestD) { bestD = d; best = self._segMaterial(w, i); }
+            }
+        });
+        return best;
+    },
+
     _nearOpenEnd: function (lat, lng) {
         var m = this._map, at = L.latLng(lat, lng), best = null, bestD = END_SNAP_M;
         (this._allWalls || []).forEach(function (w) {
@@ -4750,13 +5120,15 @@ window.fpEditor = {
         var midLat = (from.lat + to.lat) / 2;
         var midLng = (from.lng + to.lng) / 2;
         if (!this._previewLengthLabel) {
+            // Above every wall's length label: markers stack by latitude, so a wall's label lower on screen covered it.
             this._previewLengthLabel = L.marker([midLat, midLng], {
-                icon: L.divIcon({ className: 'fp-wall-length fp-wall-length-live', html: label, iconSize: [50, 18], iconAnchor: [25, 9] }),
-                interactive: false
+                icon: this._lengthIcon(label, true),
+                interactive: false,
+                zIndexOffset: 10000
             }).addTo(m);
         } else {
             this._previewLengthLabel.setLatLng([midLat, midLng]);
-            this._previewLengthLabel.setIcon(L.divIcon({ className: 'fp-wall-length fp-wall-length-live', html: label, iconSize: [50, 18], iconAnchor: [25, 9] }));
+            this._previewLengthLabel.setIcon(this._lengthIcon(label, true));
         }
     },
 
@@ -4791,6 +5163,7 @@ window.fpEditor = {
         this._distanceWarnShown = false;
         m.dragging.disable();
         this._drawPan = false;
+        this._reportDrawTool();
         this._startEdgePan();
         m.getContainer().style.cursor = 'crosshair';
 
@@ -4818,71 +5191,122 @@ window.fpEditor = {
             if (Math.abs(projRef) >= Math.abs(projPerp)) {
                 var sLen = Math.abs(projRef);
                 var sDir = projRef >= 0 ? 1 : -1;
-                var snLen = self._snapLength(sLen, true);
+                var alLen = self._snapToOutlineLine(prev, sDir * ca, sDir * sa, sLen);
+                var snLen = alLen !== null ? alLen : self._drawingOpening() ? self._snapDoorWidth(sLen) : self._snapAlignEnd(prev, sDir * ca, sDir * sa, sLen);
                 if (snLen !== null) sLen = snLen;
                 return { lat: prev.lat + sDir * sLen * sa, lng: prev.lng + sDir * sLen * ca / cosLat };
             } else {
                 var sLen2 = Math.abs(projPerp);
                 var sDir2 = projPerp >= 0 ? 1 : -1;
-                var snLen2 = self._snapLength(sLen2, false);
+                var alLen2 = self._snapToOutlineLine(prev, sDir2 * cp, sDir2 * sp, sLen2);
+                var snLen2 = alLen2 !== null ? alLen2 : self._drawingOpening() ? self._snapDoorWidth(sLen2) : self._snapAlignEnd(prev, sDir2 * cp, sDir2 * sp, sLen2);
                 if (snLen2 !== null) sLen2 = snLen2;
                 return { lat: prev.lat + sDir2 * sLen2 * sp, lng: prev.lng + sDir2 * sLen2 * cp / cosLat };
             }
         };
 
-        // Length snap: find matching parallel segment lengths in current wall + all existing walls
-        this._snapLength = function (curLen, isRefDir) {
-            // A cabinet run's length has nothing to match in the walls: it stops at the wall or cabinet it meets.
-            if (self._refAngle === null || self._drawKind === 'cabinets') return null;
-            var refA = self._refAngle;
-            var curMeters = curLen * 111320;
-            var bestDiff = 1.0; // snap threshold in meters
-            var bestLen = null;
-
-            var bestSource = '';
-            function checkPoints(pts, source) {
-                if (!pts || pts.length < 2) return;
-                for (var j = 0; j < pts.length - 1; j++) {
-                    var sCosLat = Math.cos(pts[j].lat * Math.PI / 180);
-                    var sdx = (pts[j + 1].lng - pts[j].lng) * sCosLat;
-                    var sdy = pts[j + 1].lat - pts[j].lat;
-                    var pRef = Math.abs(sdx * Math.cos(refA) + sdy * Math.sin(refA));
-                    var pPerp = Math.abs(sdx * Math.cos(refA + Math.PI / 2) + sdy * Math.sin(refA + Math.PI / 2));
-                    var segIsRef = pRef >= pPerp;
-                    if (segIsRef !== isRefDir) continue;
-                    var segLen = m.distance(L.latLng(pts[j].lat, pts[j].lng), L.latLng(pts[j + 1].lat, pts[j + 1].lng));
-                    var diff = Math.abs(curMeters - segLen);
-                    if (diff < bestDiff && diff > 0.01) {
-                        bestDiff = diff;
-                        bestLen = curLen * (segLen / curMeters);
-                        bestSource = source + ' seg' + j + ' (' + (segLen * 3.28084).toFixed(1) + "')";
-                    }
+        // Extension snap: a square line stops where it meets the line of a closed outline's wall square across it (a
+        // deck wrapping a building ends flush with the building's far side). ux, uy: the drawing direction in the
+        // snap's units (lng scaled by cos(lat)); curLen: how far the cursor is along it. The snapped length, or null.
+        this._snapToOutlineLine = function (prev, ux, uy, curLen) {
+            if (self._drawKind === 'cabinets' || self._drawingOpening() || !self._allWalls) return null;
+            var cosLat = Math.cos(prev.lat * Math.PI / 180), reach = 0.3 / 111320, best = null, bestD = reach;
+            self._allWalls.forEach(function (w) {
+                var p = w.points;
+                if (p.length < 4 || m.distance(L.latLng(p[0].lat, p[0].lng), L.latLng(p[p.length - 1].lat, p[p.length - 1].lng)) > 0.05) return;
+                for (var j = 0; j < p.length - 1; j++) {
+                    var ax = (p[j].lng - prev.lng) * cosLat, ay = p[j].lat - prev.lat;
+                    var bx = (p[j + 1].lng - prev.lng) * cosLat, by = p[j + 1].lat - prev.lat;
+                    var sx = bx - ax, sy = by - ay, sl = Math.hypot(sx, sy);
+                    if (sl < 1e-9 || Math.abs(sx * ux + sy * uy) > 0.087 * sl) continue;   // square across: within 5 degrees
+                    var along = ax * ux + ay * uy;
+                    if (along <= 0) continue;
+                    var d = Math.abs(along - curLen);
+                    if (d < bestD) { bestD = d; best = along; }
                 }
-            }
+            });
+            return best;
+        };
 
-            // Check current wall being drawn
-            if (self._currentWall) checkPoints(self._currentWall.points, 'currentWall(' + (self._currentWall.material || '?') + ')');
-            // Check all existing walls on this floor (same building only)
-            if (self._allWalls) {
-                for (var wi = 0; wi < self._allWalls.length; wi++) {
-                    var w = self._allWalls[wi];
-                    var wLabel = 'wall[' + wi + '](' + (w.material || '?') + ' @' + (w.points[0].lat).toFixed(5) + ',' + (w.points[0].lng).toFixed(5) + ')';
-                    checkPoints(w.points, wLabel);
+        // A door or window is drawn to its own width: its length never snaps.
+        this._drawingOpening = function () {
+            var k = self._wallKind(self._currentWall && self._currentWall.material);
+            return k === 'door' || k === 'window';
+        };
+
+        // A door's width catches on a standard size within 5 cm: 24, 28, 30, 32, and 36 in single doors, 48, 60, and 72 in
+        // pairs and sliders, 8, 9, and 16 ft garage doors. A window draws free. curLen in the snap's units; the snapped
+        // length, or null.
+        var DOOR_WIDTHS_IN = [24, 28, 30, 32, 36, 48, 60, 72, 96, 108, 192];
+        this._snapDoorWidth = function (curLen) {
+            if (self._wallKind(self._currentWall && self._currentWall.material) !== 'door') return null;
+            var k = 111320, cur = curLen * k, best = null, bestD = 0.05;
+            DOOR_WIDTHS_IN.forEach(function (w) {
+                var d = Math.abs(w * 0.0254 - cur);
+                if (d < bestD) { bestD = d; best = w * 0.0254 / k; }
+            });
+            return best;
+        };
+
+        // A door drawn along a wall it snapped onto: its end slides along that wall to a standard width (_snapDoorWidth),
+        // since the wall snap places the point and skips _snapPoint. target and the result are {lat, lng}.
+        this._doorWidthAlong = function (prev, target, seg) {
+            if (!prev || !seg || !seg.segA || !seg.segB || !self._drawingOpening()) return target;
+            var cosLat = Math.cos(prev.lat * Math.PI / 180);
+            var dx = (seg.segB.lng - seg.segA.lng) * cosLat, dy = seg.segB.lat - seg.segA.lat, dl = Math.hypot(dx, dy);
+            if (dl < 1e-12) return target;
+            var ux = dx / dl, uy = dy / dl;
+            var vx = (target.lng - prev.lng) * cosLat, vy = target.lat - prev.lat, s = vx * ux + vy * uy;
+            var w = self._snapDoorWidth(Math.abs(s));
+            if (w === null) return target;
+            var sg = s >= 0 ? 1 : -1, px = vx - s * ux, py = vy - s * uy;
+            return { lat: prev.lat + py + sg * w * uy, lng: prev.lng + (px + sg * w * ux) / cosLat };
+        };
+
+        // End alignment: the line ends square across from a nearby wall's corner (within 6 m to the side), so it lines
+        // up with something: two opposite walls of a room come out equal, and an end stops flush with a wall beside it.
+        // Corners of this floor's walls and of the shape being drawn; on an empty floor, the floors above and below
+        // (an outline drawn over the one below). Within 0.3 m of the cursor; the nearest wins. The snapped length, or null.
+        this._snapAlignEnd = function (prev, ux, uy, curLen) {
+            if (self._drawKind === 'cabinets' || self._drawingOpening()) return null;
+            var cosLat = Math.cos(prev.lat * Math.PI / 180), k = 111320;
+            var reach = 0.3 / k, side = 6.0 / k, best = null, bestD = reach;
+            // A door's or window's edge is no corner to line up with: a wall stopping short of one (a buffer) draws free.
+            var opening = function (w, si) {
+                if (!w || si < 0 || si >= w.points.length - 1) return false;
+                var k = self._wallKind(self._segMaterial(w, si));
+                return k === 'door' || k === 'window';
+            };
+            var consider = function (pts, w) {
+                if (!pts) return;
+                for (var j = 0; j < pts.length; j++) {
+                    if (opening(w, j - 1) || opening(w, j)) continue;
+                    var vx = (pts[j].lng - prev.lng) * cosLat, vy = pts[j].lat - prev.lat;
+                    var along = vx * ux + vy * uy, lateral = Math.abs(vx * uy - vy * ux);
+                    if (along <= 0.05 / k || lateral > side) continue;
+                    var d = Math.abs(along - curLen);
+                    if (d < bestD) { bestD = d; best = along; }
                 }
-            }
-            // First shape on empty floor: also match same-building adjacent floor segment lengths
+            };
+            if (self._currentWall) consider(self._currentWall.points);
+            (self._allWalls || []).forEach(function (w) { consider(w.points, w); });
             if ((!self._allWalls || self._allWalls.length === 0) && self._sameBuildingWalls) {
-                for (var bwi = 0; bwi < self._sameBuildingWalls.length; bwi++) {
-                    checkPoints(self._sameBuildingWalls[bwi].points, 'sameBldg[' + bwi + ']');
-                }
+                self._sameBuildingWalls.forEach(function (w) { consider(w.points, w); });
             }
-            // if (bestLen !== null) console.log('lengthSnap:', bestSource, 'cur=' + (curMeters * 3.28084).toFixed(1) + "'");
-            return bestLen;
+            return best;
         };
 
         // Click handler
         this._wallClickHandler = function (e) {
             if (self._drawSelect) return;
+            // Walls Shift-selected while drawing: a plain click drops the selection, and the next one draws.
+            if (!e.originalEvent.shiftKey && self._multiSel && self._multiSel.length) {
+                self._clearMultiSel();
+                self._wallSelection = { wallIdx: null, segIdx: null };
+                if (self._wallHighlightLayer) self._wallHighlightLayer.clearLayers();
+                self._map.closePopup();
+                return;
+            }
             // A click within 15 cm of the shape's own first point closes it, at any zoom (the pixel snap below misses a
             // near miss when zoomed out, and the outline was left a few centimeters open).
             if (!e.originalEvent.shiftKey && self._drawKind === 'walls' && self._currentWall && self._currentWall.points.length >= 3) {
@@ -4927,8 +5351,9 @@ window.fpEditor = {
                             lat = perpAdj.lat;
                             lng = perpAdj.lng;
                         } else {
-                            lat = vtxSnap.lat;
-                            lng = vtxSnap.lng;
+                            var along = self._doorWidthAlong(prevPt, vtxSnap, vtxSnap);
+                            lat = along.lat;
+                            lng = along.lng;
                         }
                     } else {
                         lat = vtxSnap.lat;
@@ -5000,7 +5425,9 @@ window.fpEditor = {
                 }
             }
 
-            self._dotNetRef.invokeMethodAsync('OnMapClickForWall', lat, lng);
+            // A line starting on a wall tells the editor which wall it was (FloorPlanWallMaterials.LineStartMaterial).
+            var startOn = isFirstPoint && self._drawKind === 'walls' ? self._wallMaterialAt(lat, lng) : null;
+            self._dotNetRef.invokeMethodAsync('OnMapClickForWall', lat, lng, startOn);
         };
 
         // Double-click finishes the current shape (stays in draw mode).
@@ -5104,7 +5531,7 @@ window.fpEditor = {
             if (vtxSnap) {
                 // For segment snaps, check if we're within ±5° of perpendicular and adjust
                 var perpAdj = (vtxSnap.type === 'segment') ? self._perpSnap(prev, vtxSnap) : null;
-                var snapTarget = perpAdj || vtxSnap;
+                var snapTarget = perpAdj || (vtxSnap.type === 'segment' ? self._doorWidthAlong(prev, vtxSnap, vtxSnap) : vtxSnap);
 
                 // Preview line: always dashed blue for snap (green right-angle marker is sufficient for perp feedback)
                 var lineStyle = { color: '#60a5fa', weight: 2, dashArray: '6,4', opacity: 0.8 };
@@ -5204,6 +5631,7 @@ window.fpEditor = {
         this._stopEdgePan();
         m.dragging.enable();
         this._drawPan = false;
+        this._reportDrawTool();
         m.getContainer().style.cursor = '';
         if (this._wallClickHandler) { m.off('click', this._wallClickHandler); this._wallClickHandler = null; }
         if (this._wallDblClickHandler) { m.off('dblclick', this._wallDblClickHandler); this._wallDblClickHandler = null; }
@@ -5254,7 +5682,7 @@ window.fpEditor = {
             var midLat = (p1.lat + p2.lat) / 2;
             var midLng = (p1.lng + p2.lng) / 2;
             L.marker([midLat, midLng], {
-                icon: L.divIcon({ className: 'fp-wall-length', html: label, iconSize: [50, 18], iconAnchor: [25, 9] }),
+                icon: this._lengthIcon(label, false),
                 interactive: false
             }).addTo(this._currentWallLabels);
         }
@@ -5372,8 +5800,14 @@ window.fpEditor = {
                     if (targetWall.spans) {
                         var origSpan = targetWall.spans[targetSi] || null;
                         targetWall.spans.splice(targetSi, 0, origSpan, origSpan);
-                        targetWall.spans[targetSi + 1] = null;
+                        // A door cut into a partial wall (a crawl space wall hanging from the ceiling, a knee wall) fills
+                        // that wall's extent; a full wall's door keeps the standard head, and a window its sill and head.
+                        var partial = origSpan && this._wallKind(origMat) === 'wall' && (origSpan.bottom != null || origSpan.top != null);
+                        targetWall.spans[targetSi + 1] = partial && this._wallKind(cw.material) === 'door'
+                            ? { bottom: origSpan.bottom, top: origSpan.top } : null;
                     }
+                    // A door cut into a railing is its gate, at the railing's height.
+                    if (this._isGuardrail(origMat) && this._wallKind(cw.material) === 'door') this._setSegSpan(targetWall, targetSi + 1, this._gateSpan());
                     // The two outer pieces keep the wall's colors; the new middle piece starts with none.
                     if (targetWall.colors) {
                         var origColor = targetWall.colors[targetSi] || null;
@@ -5390,6 +5824,7 @@ window.fpEditor = {
             }
 
             if (!didSplit) {
+                if (cw.points.length === 2 && /^(door_|window_)/.test(cw.material || '')) this._trimCoveredEnds(cw);
                 this._allWalls.push(cw);
                 this._joinAtEnds(cw);
             }
@@ -6173,6 +6608,7 @@ window.fpEditor = {
         this._drawSelect = false;
         this._drawKind = 'walls';
         this._drawPan = false;
+        this._reportDrawTool();
         this._currentWall = null;
         this._wallClickHandler = this._wallDblClickHandler = this._wallMoveHandler = null;
         this._wallSelection = { wallIdx: null, segIdx: null };

@@ -17,6 +17,10 @@ const CASING = 0.07;           // casing width, both faces
 const CASING_PROUD = 0.015;
 const LEAF_GAP = 0.003;
 const LEAF_FLOOR = 0.01;       // gap under a hinged leaf
+// A leaf shorter than SHORT_LEAF_M (a crawl space access door) keeps a standard leaf's panel size and drops rows,
+// never squashing them; a standard-height leaf draws exactly as before. LEAF_STD_M: a 6 ft 8 in door's leaf.
+const SHORT_LEAF_M = 1.7, LEAF_STD_M = 1.98;
+const rowsFor = (nStd, h) => (h >= SHORT_LEAF_M ? nStd : Math.max(1, Math.round(nStd * h / LEAF_STD_M)));
 const LEAF_T = 0.045;
 const PANEL_STILE = 0.11;      // six-panel wood door: stiles and rails
 const PANEL_BOTTOM = 0.2;
@@ -46,6 +50,8 @@ const GLASS_T = 0.006;
 // Widths that change a door's or window's type. KEEP IN SYNC: WallHeights.GarageDoorMinWidthM (C#).
 export const WIDE_DOOR_M = 2.2;
 const DOUBLE_DOOR_M = 1.25;
+const DECK_GATE_PAIR_M = 1.5;   // a deck gate wider than this swings as two leaves
+const DECK_GATE = { stile: 0.07, rail: 0.07, t: 0.045, bal: 0.035, clear: 0.11, gap: 0.01, floor: 0.05 };
 const SLIDER_DOOR_M = 1.9;
 const FRENCH_DOUBLE_M = 1.1;
 // An interior wood door onto a closet (closetBehind) from this width gets bifolds; narrower ones stay single.
@@ -63,7 +69,7 @@ const BARN_T = 0.04;
 const BARN_PAIR_M = 1.25;      // a barn opening wider than this hangs two slabs
 
 /** Wood door styles (the editor's Style row; null = Auto). KEEP IN SYNC: WallStyles (C#), floorPlanEditor.js _doorStyles. */
-export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvered', 'glass', 'barn', 'shed', 'shed-glass'];
+export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvered', 'glass', 'barn', 'shed', 'shed-glass', 'deck-gate'];
 
 /**
  * What an opening is: { kind: 'door' | 'window', type, leaves, panels, units, style, panes, exterior }.
@@ -75,6 +81,7 @@ export const DOOR_STYLES = ['six-panel', 'shaker', 'two-panel', 'flat', 'louvere
 export function classifyOpening(material, widthM, heightM, { exterior = false, closet = false, doorStyle = null } = {}) {
     const w = widthM, h = heightM;
     if (material === 'door_wood' && doorStyle === 'barn') return { kind: 'door', type: 'barn', leaves: w > BARN_PAIR_M ? 2 : 1, exterior };
+    if (material === 'door_wood' && doorStyle === 'deck-gate') return { kind: 'door', type: 'deck-gate', leaves: w > DECK_GATE_PAIR_M ? 2 : 1, exterior };
     if (material === 'door_wood' && (doorStyle === 'shed' || doorStyle === 'shed-glass')) {
         return { kind: 'door', type: 'shed', leaves: w > DOUBLE_DOOR_M ? 2 : 1, lites: doorStyle === 'shed-glass', exterior };
     }
@@ -139,9 +146,9 @@ function frame(out, x0, x1, y0, y1, z0, z1, bar, part, extra = {}) {
 function woodLeaf(out, x0, x1, y0, y1, part = 'leaf') {
     const zt = LEAF_T / 2;
     out.push(box(x0, x1, y0, y1, -zt, zt, part, { split: true }));
-    const h = y1 - y0, cxm = (x0 + x1) / 2;
-    const rails = [[y0, y0 + PANEL_BOTTOM], [y0 + h * 0.4 - PANEL_STILE / 2, y0 + h * 0.4 + PANEL_STILE / 2],
-        [y0 + h * 0.7 - PANEL_STILE / 2, y0 + h * 0.7 + PANEL_STILE / 2], [y1 - PANEL_STILE, y1]];
+    const h = y1 - y0, cxm = (x0 + x1) / 2, rows = rowsFor(3, h);
+    const mids = rows === 3 ? [0.4, 0.7] : rows === 2 ? [0.5] : [];
+    const rails = [[y0, y0 + PANEL_BOTTOM], ...mids.map((f) => [y0 + h * f - PANEL_STILE / 2, y0 + h * f + PANEL_STILE / 2]), [y1 - PANEL_STILE, y1]];
     for (const s of [1, -1]) {
         const z0 = s > 0 ? zt : -zt - RELIEF, z1 = s > 0 ? zt + RELIEF : -zt;
         out.push(box(x0, x0 + PANEL_STILE, y0, y1, z0, z1, part, { face: s }));
@@ -159,6 +166,11 @@ function woodLeaf(out, x0, x1, y0, y1, part = 'leaf') {
 function framedLeaf(out, x0, x1, y0, y1, rails, { stile = 0.11, top = 0.11, bottom = 0.2 } = {}) {
     const zt = LEAF_T / 2, w = x1 - x0, h = y1 - y0, st = Math.min(stile, w * 0.2);
     const ix0 = x0 + st, ix1 = x1 - st;
+    if (rails.length && h < SHORT_LEAF_M) {
+        // Fewer panels, evenly between the bottom and top rails.
+        const n = rowsFor(rails.length + 1, h), field = h - bottom - top;
+        rails = Array.from({ length: n - 1 }, (_, k) => (bottom + field * (k + 1) / n) / h);
+    }
     out.push(box(x0, ix0, y0, y1, -zt, zt, 'leaf', { split: true }));
     out.push(box(ix1, x1, y0, y1, -zt, zt, 'leaf', { split: true }));
     out.push(box(ix0, ix1, y1 - top, y1, -zt, zt, 'leaf', { split: true, uvRot: true }));
@@ -225,13 +237,14 @@ function shedLeaf(out, x0, x1, y0, y1, face, hingeLeft, lites) {
         for (let x = x0 + 0.2; x < x1 - 0.05; x += 0.2) out.push(box(x - 0.003, x + 0.003, y0, y1, gz0, gz1, 'dark'));
     }
     const [tz0, tz1] = fz(0.002, 0.022);
-    const ix0 = x0 + ST, ix1 = x1 - ST, midY = y0 + h * 0.48;
+    // A short leaf (an access door) has no middle rail: one field between the top and bottom rails.
+    const ix0 = x0 + ST, ix1 = x1 - ST, midY = y0 + h * 0.48, middle = rowsFor(2, h) > 1;
     out.push(box(x0, ix0, y0, y1, tz0, tz1, 'trim'));
     out.push(box(ix1, x1, y0, y1, tz0, tz1, 'trim'));
     out.push(box(ix0, ix1, y1 - ST, y1, tz0, tz1, 'trim', { uvRot: true }));
-    out.push(box(ix0, ix1, midY - ST / 2, midY + ST / 2, tz0, tz1, 'trim', { uvRot: true }));
+    if (middle) out.push(box(ix0, ix1, midY - ST / 2, midY + ST / 2, tz0, tz1, 'trim', { uvRot: true }));
     out.push(box(ix0, ix1, y0, y0 + BOT, tz0, tz1, 'trim', { uvRot: true }));
-    if (lites) {
+    if (lites && h >= 0.8) {
         // A row of lites under the top rail: dark panes with white muntins, a rail under them.
         const ly1 = y1 - ST, ly0 = ly1 - 0.2;
         out.push(box(ix0, ix1, ly0 - 0.07, ly0, tz0, tz1, 'trim', { uvRot: true }));
@@ -246,7 +259,7 @@ function shedLeaf(out, x0, x1, y0, y1, face, hingeLeft, lites) {
         out.push(box(ix0, ix1, ly0, ly1, gz0, gz1, 'glass'));
     }
     // Near the top rail, on the middle rail, near the bottom.
-    for (const fy of [h - 0.13, h * 0.48, 0.07]) tStrap(out, hingeLeft ? x0 : x1, hingeLeft ? 1 : -1, y0 + fy, fz);
+    for (const fy of middle ? [h - 0.13, h * 0.48, 0.07] : [h - 0.13, 0.07]) tStrap(out, hingeLeft ? x0 : x1, hingeLeft ? 1 : -1, y0 + fy, fz);
 }
 
 // A black T-strap hinge on a shed door's outside face: a short wedge from the hinge line tapering to a point across
@@ -270,6 +283,16 @@ function tStrap(out, hx, dir, y, fz) {
 // A steel leaf: the slab with a lite near the top, and two raised panels below it on both faces.
 function metalLeaf(out, x0, x1, y0, y1, sheets) {
     const zt = LEAF_T / 2, h = y1 - y0, w = x1 - x0;
+    if (h < SHORT_LEAF_M) {
+        // A short steel leaf: no lite, its raised panels the standard ones' height, as many as fit.
+        out.push(box(x0, x1, y0, y1, -zt, zt, 'leaf', { split: true }));
+        const n = rowsFor(3, h), px0 = x0 + 0.08, px1 = x1 - 0.08, m = 0.06 * h, gap = 0.04 * h, ph = (h - 2 * m - (n - 1) * gap) / n;
+        for (const s of [1, -1]) {
+            const z0 = s > 0 ? zt : -zt - METAL_RELIEF, z1 = s > 0 ? zt + METAL_RELIEF : -zt;
+            for (let k = 0; k < n; k++) out.push(box(px0, px1, y0 + m + k * (ph + gap), y0 + m + k * (ph + gap) + ph, z0, z1, 'leaf', { face: s }));
+        }
+        return;
+    }
     const lx0 = x0 + Math.min(0.12, w * 0.2), lx1 = x1 - Math.min(0.12, w * 0.2), ly0 = y0 + h * 0.6, ly1 = y0 + h * 0.88;
     // The slab round the lite's hole.
     out.push(box(x0, x1, y0, ly0, -zt, zt, 'leaf', { split: true }));
@@ -298,8 +321,9 @@ function frenchLeaf(out, x0, x1, y0, y1, sheets) {
     const mz = MUNTIN / 2;
     const xm = (gx0 + gx1) / 2;
     out.push(box(xm - MUNTIN / 2, xm + MUNTIN / 2, gy0, gy1, -mz, mz, 'trim'));
-    for (let r = 1; r < 5; r++) {
-        const y = gy0 + (gy1 - gy0) * r / 5;
+    const rows = rowsFor(5, y1 - y0);
+    for (let r = 1; r < rows; r++) {
+        const y = gy0 + (gy1 - gy0) * r / rows;
         out.push(box(gx0, gx1, y - MUNTIN / 2, y + MUNTIN / 2, -mz, mz, 'trim', { uvRot: true }));
     }
 }
@@ -310,9 +334,13 @@ function hardware(out, knobs, hingeX, latchX, y0, y1, extSign, { lever = false, 
     const zt = LEAF_T / 2;
     const dirIn = latchX > hingeX ? -1 : 1;
     const kx = latchX + dirIn * KNOB_IN;
+    // From the opening's bottom (a raised door, a crawl space access, carries its hardware with it); a short leaf
+    // takes its knob at mid height and no deadbolt.
+    const base = y0 - LEAF_FLOOR, short = y1 - y0 < SHORT_LEAF_M;
+    const ky = short ? (y0 + y1) / 2 : base + KNOB_Y;
     for (const s of [1, -1]) {
-        knobs.push({ kind: lever ? 'lever' : 'knob', x: kx, y: KNOB_Y, z: s * zt, dir: s, toward: dirIn });
-        if (deadbolt) knobs.push({ kind: 'deadbolt', x: kx, y: deadboltY, z: s * zt, dir: s });
+        knobs.push({ kind: lever ? 'lever' : 'knob', x: kx, y: ky, z: s * zt, dir: s, toward: dirIn });
+        if (deadbolt && !short) knobs.push({ kind: 'deadbolt', x: kx, y: base + deadboltY, z: s * zt, dir: s });
     }
     const hs = extSign !== 0 ? -extSign : -1;   // hinges show on the interior face
     const hx0 = hingeX > latchX ? hingeX - HINGE.w : hingeX, hz0 = hs > 0 ? zt : -zt - HINGE.d, hz1 = hs > 0 ? zt + HINGE.d : -zt;
@@ -343,6 +371,7 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
 
     const y0 = y0M, y1 = y1M;
     if (spec.type === 'garage') return layoutGarage(w, y0, y1, T, extSign);
+    if (spec.type === 'deck-gate') return layoutDeckGate(spec, w, y0, y1, hingeAtEnd);
     jambs(out, w, y0, y1, T);
     if (spec.type === 'carriage') {
         for (const s of exterior ? [extSign] : [1, -1]) casing(out, 0, w, y0, y1, T, s, GARAGE_CASING);
@@ -388,12 +417,12 @@ export function layoutOpening(spec, widthM, y0M, y1M, T, extSign, { hingeAtEnd =
                 shedLeaf(out, mid + LEAF_GAP / 2, lx1, ly0, ly1, face, false, spec.lites);
                 // A lever on the active (right-hand from outside) leaf at the meeting edge, both faces.
                 const right = face > 0 ? mid + LEAF_GAP / 2 + 0.07 : mid - LEAF_GAP / 2 - 0.07;
-                for (const s of [1, -1]) knobs.push({ kind: 'lever', x: right, y: ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: right > mid ? 1 : -1 });
+                for (const s of [1, -1]) knobs.push({ kind: 'lever', x: right, y: ly1 - ly0 < SHORT_LEAF_M ? (ly0 + ly1) / 2 : ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: right > mid ? 1 : -1 });
             } else {
                 const hingeLeft = !hingeAtEnd;
                 shedLeaf(out, lx0, lx1, ly0, ly1, face, hingeLeft, spec.lites);
                 const kx = hingeLeft ? lx1 - KNOB_IN : lx0 + KNOB_IN;
-                for (const s of [1, -1]) knobs.push({ kind: 'knob', x: kx, y: ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: hingeLeft ? -1 : 1 });
+                for (const s of [1, -1]) knobs.push({ kind: 'knob', x: kx, y: ly1 - ly0 < SHORT_LEAF_M ? (ly0 + ly1) / 2 : ly0 + KNOB_Y, z: s * LEAF_T / 2, dir: s, toward: hingeLeft ? -1 : 1 });
             }
             break;
         }
@@ -795,8 +824,10 @@ function rectAlong(a, b, w, shrink = 0) {
  * 'right' | 'left', the return flight's side seen from the floor end.
  * Returns { flights: [{ a, b, h0, h1, risers }], landings: [{ poly, h }], boxes, footprints }. A box is
  * { part, cx, cy, cz, len, h, w, yaw, pitch }: centered at (cx, cy, cz) (cy = height), len along the plan direction
- * yaw (radians from +x toward +z), w across, h vertical, its length axis tilted up by pitch. part: 'tread' or 'trim'.
- * footprints: polygons for the floor opening above (shrunk 0.01 m, so two never touch).
+ * yaw (radians from +x toward +z), w across, h vertical, its length axis tilted up by pitch. part: 'tread', 'trim'
+ * (risers and stringers), or 'rail' (handrails, posts, balusters).
+ * footprints: polygons for the floor opening above (shrunk 0.01 m, so two never touch). rails: true / false for both
+ * sides, or a test (a, b) => boolean on each flight side's line in plan meters ({x, z}), false leaving that side bare.
  */
 export function layoutStairs(points, widthM, riseM, shape = 'straight', turn = 'right', rails = true) {
     const w = Math.max(0.6, Math.min(3, widthM || 0.91));
@@ -912,17 +943,17 @@ function _flightBoxes(out, f, w, rails = true) {
     for (const side of [1, -1]) {
         const across = side * (w / 2 + STAIR.stringer.w / 2);
         B('trim', L / 2, (h0 + h1) / 2 - STAIR.stringer.h / 4, slopeLen, STAIR.stringer.h, STAIR.stringer.w, across, pitch);
-        if (!rails) continue;
+        if (!rails || (typeof rails === 'function' && !rails(at(0, across), at(L, across)))) continue;
         // Handrail 0.91 m above the nosing line, on posts at the flight's ends, a baluster per tread.
         const railY = (h0 + h1) / 2 + STAIR.rail.above;
-        B('trim', L / 2, railY, slopeLen, STAIR.rail.h, STAIR.rail.w, across, pitch);
+        B('rail', L / 2, railY, slopeLen, STAIR.rail.h, STAIR.rail.w, across, pitch);
         for (const [s, hy] of [[0, h0], [L, h1]]) {
-            B('trim', Math.min(L - STAIR.post / 2, Math.max(STAIR.post / 2, s)), hy + (STAIR.rail.above) / 2, STAIR.post, STAIR.rail.above, STAIR.post, across);
+            B('rail', Math.min(L - STAIR.post / 2, Math.max(STAIR.post / 2, s)), hy + (STAIR.rail.above) / 2, STAIR.post, STAIR.rail.above, STAIR.post, across);
         }
         for (let j = 1; j < n; j++) {
             const s = (j - 0.5) * d, base = h0 + j * rise;
             const top = h0 + (s / L) * (h1 - h0) + STAIR.rail.above;
-            if (top - base > 0.1) B('trim', s, (base + top) / 2, STAIR.baluster, top - base, STAIR.baluster, across);
+            if (top - base > 0.1) B('rail', s, (base + top) / 2, STAIR.baluster, top - base, STAIR.baluster, across);
         }
     }
 }
@@ -935,7 +966,7 @@ function _landingBoxes(out, l, rails = true) {
     out.push({ part: 'tread', cx: c.x, cy: l.h - STAIR.landingT / 2, cz: c.z, len, h: STAIR.landingT, w: wid, yaw, pitch: 0 });
     if (l.outer && rails) for (const p of l.poly) {
         const q = add2(p, mul(unit(sub(c, p)), STAIR.post * 0.75));
-        out.push({ part: 'trim', cx: q.x, cy: l.h + STAIR.rail.above / 2, cz: q.z, len: STAIR.post, h: STAIR.rail.above, w: STAIR.post, yaw, pitch: 0 });
+        out.push({ part: 'rail', cx: q.x, cy: l.h + STAIR.rail.above / 2, cz: q.z, len: STAIR.post, h: STAIR.rail.above, w: STAIR.post, yaw, pitch: 0 });
     }
 }
 
@@ -948,6 +979,50 @@ const RAILS = {
 };
 
 /**
+ * A Deck Gate: open picket leaves like the wood guardrail's (stiles, a top and bottom rail, balusters with no clear gap
+ * over DECK_GATE.clear), hung between the railing's posts with no jambs or casing, a latch on the free edge. Two leaves
+ * past DECK_GATE_PAIR_M. Returns { boxes, knobs }.
+ */
+function layoutDeckGate(spec, w, y0, y1, hingeAtEnd) {
+    const out = [], knobs = [], g = DECK_GATE, ht = g.t / 2;
+    const ly0 = y0 + g.floor, ly1 = y1;
+    // The cap: the wood railing's top rail, over the leaf's full width and wider than the pickets, as on the railing.
+    const cap = RAILS.guardrail_wood.top, capY = ly1 - cap.h;
+    const leaf = (x0, x1) => {
+        out.push(box(x0, x1, capY, ly1, -cap.w / 2, cap.w / 2, 'leaf', { uvRot: true }));
+        out.push(box(x0, x0 + g.stile, ly0, capY, -ht, ht, 'leaf'), box(x1 - g.stile, x1, ly0, capY, -ht, ht, 'leaf'));
+        out.push(box(x0 + g.stile, x1 - g.stile, capY - g.rail, capY, -ht, ht, 'leaf', { uvRot: true }));
+        out.push(box(x0 + g.stile, x1 - g.stile, ly0, ly0 + g.rail, -ht, ht, 'leaf', { uvRot: true }));
+        const bx0 = x0 + g.stile, span = x1 - g.stile - bx0;
+        if (span <= g.clear) return;
+        const count = Math.max(1, Math.ceil((span - g.clear) / (g.bal + g.clear))), gap = (span - count * g.bal) / (count + 1);
+        for (let i = 0; i < count; i++) {
+            const bx = bx0 + gap + i * (g.bal + gap);
+            out.push(box(bx, bx + g.bal, ly0 + g.rail, capY - g.rail, -g.bal / 2, g.bal / 2, 'leaf'));
+        }
+    };
+    const latchY = Math.min(ly1 - cap.h - g.rail - 0.05, Math.max(ly0 + g.rail + 0.05, (ly0 + ly1) / 2 + 0.15));
+    if (spec.leaves === 2) {
+        const mid = w / 2;
+        leaf(g.gap, mid - g.gap / 2);
+        leaf(mid + g.gap / 2, w - g.gap);
+        for (const s of [1, -1]) knobs.push({ kind: 'lever', x: mid + g.gap / 2 + 0.035, y: latchY, z: s * ht, dir: s, toward: -1 });
+    } else {
+        leaf(g.gap, w - g.gap);
+        const kx = hingeAtEnd ? g.gap + 0.035 : w - g.gap - 0.035;
+        for (const s of [1, -1]) knobs.push({ kind: 'lever', x: kx, y: latchY, z: s * ht, dir: s, toward: hingeAtEnd ? 1 : -1 });
+    }
+    return { boxes: out, knobs };
+}
+
+/** Where a guardrail run of widthM puts its posts: centers in meters along it (layoutGuardrail's spacing). */
+export function guardrailPostXs(material, widthM) {
+    const r = RAILS[material] || RAILS.guardrail_wood;
+    const n = Math.max(1, Math.ceil((widthM - r.post) / r.every)), step = (widthM - r.post) / n;
+    return Array.from({ length: n + 1 }, (_, k) => r.post / 2 + k * step);
+}
+
+/**
  * A guardrail run of widthM in the segment's frame, from y0M (its band's bottom) to topM. skipStart / skipEnd: leave
  * out the post at that end (another guardrail segment shares it). Returns { boxes }.
  */
@@ -955,10 +1030,7 @@ export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart 
     const r = RAILS[material] || RAILS.guardrail_wood;
     const part = material === 'guardrail_wood' ? 'leaf' : 'metal';
     const out = [], w = widthM, top = Math.max(y0M + 0.2, topM);
-    const n = Math.max(1, Math.ceil((w - r.post) / r.every));
-    const step = (w - r.post) / n;
-    const posts = [];
-    for (let k = 0; k <= n; k++) posts.push(r.post / 2 + k * step);
+    const posts = guardrailPostXs(material, w), n = posts.length - 1;
     const ph = r.post / 2;
     posts.forEach((x, k) => {
         if ((k === 0 && skipStart) || (k === n && skipEnd)) return;
@@ -968,7 +1040,7 @@ export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart 
     // (overlapping it z-fought).
     // The other run's post reaches half a post into this one at a corner.
     const rx0 = skipStart ? ph : 0, rx1 = skipEnd ? w - ph : w;
-    if (rx1 > rx0) out.push(box(rx0, rx1, top - r.top.h, top, -r.top.w / 2, r.top.w / 2, part, { uvRot: true }));
+    if (rx1 > rx0) out.push(box(rx0, rx1, top - r.top.h, top, -r.top.w / 2, r.top.w / 2, part, { uvRot: true, topRail: true }));
     const by = y0M + 0.1;
     for (let k = 0; k < n; k++) {
         const x0 = k === 0 && skipStart ? ph : posts[k] + ph, x1 = k === n - 1 && skipEnd ? w - ph : posts[k + 1] - ph;
@@ -1090,6 +1162,339 @@ function _findHostSegment(walls, skipWi, p, q, kindOf, tol) {
     return null;
 }
 
+// -- attached extensions: carports, porches, decks, balconies ------------------------------------------------------
+
+export const EXT_END_TOL_M = 0.15;
+/** A run's end may stop this far short of the outline: the gap is an opening (a stair or a walk-off). */
+export const EXT_GAP_MAX_M = 2.0;
+/** A run's end may reach this far inside the outline and still count as on it. */
+const EXT_END_IN_M = 0.5;
+/** An extension's roof and floor values. KEEP IN SYNC: ExtensionKinds (C#), floorPlanEditor.js _extRowsHtml. */
+// 'metal': a lean-to covered in standing-seam metal (a deck cover); 'lean-to' is shingled; 'gable' a porch's own pitched
+// roof, its ridge running out from the wall.
+export const EXT_ROOFS = ['lean-to', 'metal', 'gable', 'none'];
+export const EXT_SURFACES = ['concrete', 'deck'];
+/** The furthest an extension sits above or below its floor (one wall height). KEEP IN SYNC: ExtensionKinds.OffsetMaxM (C#). */
+export const EXT_OFFSET_MAX_M = 2.9;
+
+const _segKindOf = (w, i, kindOf) => kindOf((w.materials && w.materials[i]) || w.material);
+// Closed as the builder's outline and the editor's joins read it: ends within 5 cm (a drawn loop can close short).
+const _closed = (p) => p.length >= 4 && Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) <= 0.05;
+
+function _areaXY(loop) {
+    let a = 0;
+    for (let i = 0; i < loop.length; i++) {
+        const p = loop[i], q = loop[(i + 1) % loop.length];
+        a += p.x * q.y - q.x * p.y;
+    }
+    return a / 2;
+}
+
+function _insideXY(pt, loop) {
+    let inside = false;
+    for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+        const a = loop[i], b = loop[j];
+        if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+}
+
+function _loopDistXY(pt, loop) {
+    let best = Infinity;
+    for (let i = 0; i < loop.length; i++) best = Math.min(best, _pointSegDist(pt, loop[i], loop[(i + 1) % loop.length]));
+    return best;
+}
+
+// Clear of the loop: not inside it, and more than the end tolerance from its edge.
+const _outside = (pt, loop) => !_insideXY(pt, loop) && _loopDistXY(pt, loop) > EXT_END_TOL_M;
+
+/**
+ * A floor's main loop: the largest closed wall (4 or more points, first and last within 5 cm) that is not all
+ * guardrail. Its points without the repeated last one, or null. walls and kindOf as for extensionRuns.
+ */
+export function floorMainLoop(walls, kindOf) {
+    let best = null, area = 0;
+    for (const w of walls || []) {
+        const p = w.points || [];
+        if (!_closed(p)) continue;
+        let rails = true;
+        for (let i = 0; i < p.length - 1 && rails; i++) if (_segKindOf(w, i, kindOf) !== 'guardrail') rails = false;
+        if (rails) continue;
+        const a = Math.abs(_areaXY(p.slice(0, -1)));
+        if (a > area) { area = a; best = p.slice(0, -1); }
+    }
+    return best;
+}
+
+// The nearest point of the loop to pt: { k, t } on edge k (loop[k] to loop[k + 1]), t from 0 to 1.
+function _projectOnLoop(pt, loop) {
+    let best = { k: 0, t: 0, d: Infinity };
+    for (let k = 0; k < loop.length; k++) {
+        const a = loop[k], b = loop[(k + 1) % loop.length], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+        const t = L2 ? Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / L2)) : 0;
+        const d = Math.hypot(pt.x - a.x - t * dx, pt.y - a.y - t * dy);
+        if (d < best.d) best = { k, t, d };
+    }
+    return best;
+}
+
+// A run's footprint: its points, then each end's nearest point on the loop and the loop's vertices between them,
+// from its last end back to its first, the way round that encloses the smaller area. An end short of the loop (an
+// opening) closes to the loop across the gap. Points within 1e-6 of the one before are dropped.
+function _runFootprint(wallPts, loop) {
+    const n = loop.length, e0 = _projectOnLoop(wallPts[0], loop), e1 = _projectOnLoop(wallPts[wallPts.length - 1], loop);
+    const on = (e) => { const a = loop[e.k], b = loop[(e.k + 1) % n]; return { x: a.x + (b.x - a.x) * e.t, y: a.y + (b.y - a.y) * e.t }; };
+    const pts = [...wallPts, on(e1)], start = on(e0);
+    const mod = (v) => ((v % n) + n) % n;
+    const same = e0.k === e1.k;
+    // Forward from the last end: loop[k1 + 1] .. loop[k0]. Backward: loop[k1] .. loop[k0 + 1].
+    let fwd = mod(e0.k - e1.k), back = mod(e1.k - e0.k);
+    if (same) { fwd = e1.t <= e0.t ? 0 : n; back = e1.t >= e0.t ? 0 : n; }
+    const way = (count, step) => {
+        const out = [];
+        for (let j = 0; j < count; j++) out.push(loop[mod(step > 0 ? e1.k + 1 + j : e1.k - j)]);
+        return out;
+    };
+    const clean = (poly) => {
+        const out = [];
+        for (const p of poly) {
+            const last = out[out.length - 1];
+            if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 1e-6) out.push({ x: p.x, y: p.y });
+        }
+        while (out.length > 1 && Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) <= 1e-6) out.pop();
+        return out;
+    };
+    const fw = way(fwd, 1), bw = way(back, -1);
+    const a = clean([...pts, ...fw, start]), b = clean([...pts, ...bw, start]);
+    const useA = Math.abs(_areaXY(a)) <= Math.abs(_areaXY(b));
+    // The ledger: the longest stretch of the building's side between the two ends.
+    const side = [pts[pts.length - 1], ...(useA ? fw : bw), start];
+    let ledger = { a: side[0], b: side[side.length - 1] }, best = -1;
+    for (let i = 0; i < side.length - 1; i++) {
+        const L = Math.hypot(side[i + 1].x - side[i].x, side[i + 1].y - side[i].y);
+        if (L > best) { best = L; ledger = { a: { x: side[i].x, y: side[i].y }, b: { x: side[i + 1].x, y: side[i + 1].y } }; }
+    }
+    return { footprint: useA ? a : b, ledger };
+}
+
+/**
+ * A wall drawn as railing and solid wall in one line (a deck's railing drawn on into a shed's walls) split where the
+ * two meet, so the railing reads as a deck and the solid part as walls. A door beside a railing segment is that
+ * railing's gate. walls as extensionRuns takes them; a new list (unmixed walls are the same objects). A piece's
+ * `_from` holds the wall it was cut from.
+ */
+export function splitMixedRails(walls, kindOf) {
+    const out = [];
+    const main = floorMainLoop(walls || [], kindOf);
+    const KEYS = ['materials', 'bands', 'spans', 'colors', 'styles'];
+    const seg = (w, key, i) => key === 'materials' ? ((w.materials && w.materials[i]) || w.material) : (w[key] ? w[key][i] ?? null : null);
+    for (const w of walls || []) {
+        const p = w && w.points || [], n = p.length - 1;
+        if (n < 2) { out.push(w); continue; }
+        const kinds = Array.from({ length: n }, (_, i) => _segKindOf(w, i, kindOf));
+        const closed = _closed(p);
+        const at = (i) => kinds[closed ? (i + n) % n : i];
+        const light = kinds.map((k, i) => k === 'guardrail' || k === 'open' || (k === 'door' && (at(i - 1) === 'guardrail' || at(i + 1) === 'guardrail')));
+        // Open (Posts) at a line's end is the railing's opening only where it reaches the building; out in the open it is
+        // a line of posts (a porch roof's front) and part of the building.
+        if (!closed && main) {
+            for (const [ends, pt] of [[[...kinds.keys()], p[0]], [[...kinds.keys()].reverse(), p[n]]]) {
+                if (_loopDistXY(pt, main) <= EXT_END_TOL_M) continue;
+                for (const i of ends) { if (kinds[i] !== 'open') break; light[i] = false; }
+            }
+        }
+        if (light.every(Boolean) || !light.some(Boolean)) { out.push(w); continue; }
+        // A closed wall starts at a boundary, so no piece wraps round its first point.
+        let start = 0;
+        if (closed) while (light[start] === light[(start + n - 1) % n]) start++;
+        const order = Array.from({ length: n }, (_, k) => (start + k) % n);
+        let piece = null;
+        const flush = () => {
+            if (!piece) return;
+            const vals = {};
+            for (const k of KEYS) vals[k] = piece.idx.map((i) => seg(w, k, i));
+            const q = { ...w, points: piece.points, material: vals.materials[0], _from: [...(w._from || [w])] };
+            for (const k of KEYS) { if (k === 'materials' || vals[k].some((v) => v != null)) q[k] = vals[k]; else delete q[k]; }
+            out.push(q);
+        };
+        for (const i of order) {
+            if (!piece || piece.light !== light[i]) { flush(); piece = { light: light[i], points: [p[i]], idx: [] }; }
+            piece.points.push(p[i + 1]);
+            piece.idx.push(i);
+        }
+        flush();
+    }
+    return out;
+}
+
+/**
+ * Railing lines whose free ends meet in the open, within EXT_GAP_MAX_M (an opening left in a deck's railing), joined
+ * into one wall with an Open (Posts) piece across the gap, so the run reads as one deck. walls: as extensionRuns takes
+ * them; returns a new list (the walls joined are replaced, every other wall is the same object). A joined wall's
+ * `_from` holds the walls it was made of. An end nearer the building than the other line stays as it is (its gap is
+ * the run's opening at the building).
+ */
+export function joinRailGaps(walls, kindOf) {
+    const list = splitMixedRails(walls, kindOf);
+    const main = floorMainLoop(list, kindOf);
+    const isRail = (w) => {
+        const p = w && w.points || [], n = p.length - 1;
+        if (n < 1 || _closed(p)) return false;
+        let rails = false;
+        for (let i = 0; i < n; i++) if (_segKindOf(w, i, kindOf) === 'guardrail') rails = true;
+        if (!rails) return false;
+        for (let i = 0; i < n; i++) { const k = _segKindOf(w, i, kindOf); if (k !== 'guardrail' && k !== 'open' && k !== 'door') return false; }
+        return true;
+    };
+    // An end nearer the building than the other line is the run's own opening at the building: never joined across.
+    const free = (q, gap) => !main || _loopDistXY(q, main) > gap;
+    const KEYS = ['materials', 'bands', 'spans', 'colors', 'styles'];
+    const seg = (w, key, i) => key === 'materials' ? ((w.materials && w.materials[i]) || w.material) : (w[key] ? w[key][i] ?? null : null);
+    // A wall's points and per-segment values, reversed when asked (a color's two sides swap with the direction).
+    const run = (w, rev) => {
+        const n = w.points.length - 1, idx = Array.from({ length: n }, (_, i) => (rev ? n - 1 - i : i));
+        const out = { points: rev ? w.points.slice().reverse() : w.points.slice() };
+        for (const k of KEYS) out[k] = idx.map((i) => {
+            const v = seg(w, k, i);
+            return rev && k === 'colors' && v ? (Array.isArray(v) ? [v[1], v[0]] : { a: v.b, b: v.a }) : v;
+        });
+        return out;
+    };
+    for (let joined = true; joined;) {
+        joined = false;
+        for (let i = 0; i < list.length && !joined; i++) for (let j = 0; j < list.length && !joined; j++) {
+            const A = list[i], B = list[j];
+            if (i === j || !isRail(A) || !isRail(B)) continue;
+            for (const ra of [false, true]) for (const rb of [false, true]) {
+                if (joined) break;
+                const ea = ra ? A.points[0] : A.points[A.points.length - 1], eb = rb ? B.points[B.points.length - 1] : B.points[0];
+                const gap = Math.hypot(ea.x - eb.x, ea.y - eb.y);
+                if (gap <= EXT_END_TOL_M || gap > EXT_GAP_MAX_M || !free(ea, gap) || !free(eb, gap)) continue;
+                const a = run(A, ra), b = run(B, rb);
+                const w = { ...A, points: a.points.concat(b.points), material: a.materials[0], _from: [...(A._from || [A]), ...(B._from || [B])] };
+                // A run's settings: the first line's, else the second's (either line's popup may have set them).
+                for (const k of ['roof', 'surface', 'offsetM']) if (w[k] == null && B[k] != null) w[k] = B[k];
+                for (const k of KEYS) {
+                    const vals = a[k].concat([k === 'materials' ? 'open_posts' : null], b[k]);
+                    if (k === 'materials' || vals.some((v) => v != null)) w[k] = vals; else delete w[k];
+                }
+                list.splice(Math.max(i, j), 1); list.splice(Math.min(i, j), 1, w);
+                joined = true;
+            }
+        }
+    }
+    return list;
+}
+
+/**
+ * The attached extensions among a floor's walls: carports, porches, decks, balconies.
+ * walls: [{ points: [{x, y}] in plan meters, material, materials?, roof?, surface?, offsetM? }], not changed.
+ * kindOf(material): 'door' | 'window' | 'guardrail' | 'open' | 'wall'.
+ * Returns Map(wall -> { shape: 'run' | 'span' | 'loop', roof: 'lean-to' | 'metal' | 'gable' | 'none', surface: 'concrete' | 'deck',
+ *                       rails: boolean, offsetM, footprint: [{x, y}], ledger: { a, b } }), the footprint not repeated
+ *                       at its end. ledger: the line deck boards run along, the longest stretch of the building's
+ *                       side between a run's or span's ends, or a loop's longest segment. attached: [first, last],
+ *                       whether each end is on the outline (a run's end may stop short of it: an opening).
+ *   run:  an open run of 3 or more points off the outline, every inner vertex outside it, each end on the outline or
+ *         outside it within EXT_GAP_MAX_M (the gap is an opening in the railing).
+ *   span: one straight segment across an alcove of the outline, its midpoint outside it. Never roofed.
+ *   loop: a closed guardrail loop clear of the outline, or on a floor with no outline (a freestanding deck). Never roofed.
+ * Run and span footprints: the wall's points, then the outline's points from its last end back to its first.
+ */
+export function extensionRuns(walls, kindOf) {
+    const out = new Map();
+    const main = floorMainLoop(walls, kindOf);
+    for (const w of walls || []) {
+        const p = w.points || [], nSeg = p.length - 1;
+        if (nSeg < 1) continue;
+        // A door in a railing is its gate: part of the railing, never a wall that joins the run to the building.
+        let rails = false;
+        for (let i = 0; i < nSeg; i++) if (_segKindOf(w, i, kindOf) === 'guardrail') rails = true;
+        let light = true, allRails = true;
+        for (let i = 0; i < nSeg; i++) {
+            const k = _segKindOf(w, i, kindOf), gate = rails && k === 'door';
+            if (k !== 'guardrail' && !gate) allRails = false;
+            if (k !== 'guardrail' && k !== 'open' && !gate) light = false;
+        }
+        if (!light) continue;
+        const first = p[0], last = p[nSeg];
+        let shape = null, attached = [true, true];
+        if (_closed(p)) {
+            if (!allRails) continue;
+            const pts = p.slice(0, -1);
+            if (main && (pts.some((q) => _insideXY(q, main) && _loopDistXY(q, main) > EXT_END_TOL_M) || main.some((q) => _insideXY(q, pts)))) continue;
+            shape = 'loop';
+        } else {
+            if (!main || Math.hypot(first.x - last.x, first.y - last.y) <= EXT_END_TOL_M) continue;
+            const d0 = _loopDistXY(first, main), d1 = _loopDistXY(last, main);
+            if (p.length === 2) {
+                if (d0 > EXT_END_TOL_M || d1 > EXT_END_TOL_M) continue;
+                if (!_outside({ x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 }, main)) continue;
+                shape = 'span';
+            } else {
+                // An end may stop short of the outline, outside it (the gap is an opening in the railing), or run a little
+                // past it into the wall (snapped to an interior wall's end): that end is on the building.
+                const on = (q, d) => d <= EXT_END_TOL_M || (d <= EXT_END_IN_M && _insideXY(q, main));
+                const endOk = (q, d) => on(q, d) || (d <= EXT_GAP_MAX_M && !_insideXY(q, main));
+                if (!endOk(first, d0) || !endOk(last, d1)) continue;
+                if (!p.slice(1, -1).every((q) => _outside(q, main))) continue;
+                shape = 'run';
+                attached = [on(first, d0), on(last, d1)];
+            }
+        }
+        const surface = EXT_SURFACES.includes(w.surface) ? w.surface : rails ? 'deck' : 'concrete';
+        const roof = shape !== 'run' ? 'none' : EXT_ROOFS.includes(w.roof) ? w.roof : rails ? 'none' : 'lean-to';
+        const off = typeof w.offsetM === 'number' && Number.isFinite(w.offsetM) ? Math.max(-EXT_OFFSET_MAX_M, Math.min(EXT_OFFSET_MAX_M, w.offsetM)) : 0;
+        let footprint, ledger;
+        if (shape === 'loop') {
+            footprint = p.slice(0, -1).map((q) => ({ x: q.x, y: q.y }));
+            let best = -1;
+            for (let i = 0; i < nSeg; i++) {
+                const L = Math.hypot(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y);
+                if (L > best) { best = L; ledger = { a: { x: p[i].x, y: p[i].y }, b: { x: p[i + 1].x, y: p[i + 1].y } }; }
+            }
+        } else ({ footprint, ledger } = _runFootprint(p, main));
+        out.set(w, { shape, roof, surface, rails, offsetM: off, footprint, ledger, attached });
+    }
+    return out;
+}
+
+/** A stair's materials. KEEP IN SYNC: StairMaterials (C#), floorPlanEditor.js _stairMaterials. */
+export const STAIR_MATERIALS = ['painted', 'wood', 'metal', 'concrete'];
+const STAIR_JOIN_M = 0.3;
+
+/**
+ * A stair's Auto material. points: its center line, floor end first ({x, y} plan meters). here / there: { main,
+ * extensions } for the stair's floor and the floor its other end reaches (there null when none): main from
+ * floorMainLoop, extensions the values of extensionRuns. An end that joins an extension (inside its footprint or
+ * within 0.3 m of it; the nearest wins) takes its look: Deck Boards 'wood', Concrete Slab 'concrete'. Else a stair
+ * outside its floor's outline is 'wood', and one inside it keeps 'painted'.
+ */
+export function stairAutoMaterial(points, here, there) {
+    if (!points || points.length < 2) return 'painted';
+    const joined = (pt, ctx) => {
+        let best = null, bestD = Infinity;
+        for (const x of (ctx && ctx.extensions) || []) {
+            if (!x.footprint || x.footprint.length < 3) continue;
+            const d = _insideXY(pt, x.footprint) ? 0 : _loopDistXY(pt, x.footprint);
+            if (d <= STAIR_JOIN_M && d < bestD) { bestD = d; best = x; }
+        }
+        return best ? (best.surface === 'deck' ? 'wood' : 'concrete') : null;
+    };
+    const look = joined(points[0], here) || joined(points[points.length - 1], there);
+    if (look) return look;
+    // The middle of the center line, by length.
+    let total = 0;
+    for (let i = 1; i < points.length; i++) total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    let mid = points[0], walked = 0;
+    for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i], L = Math.hypot(b.x - a.x, b.y - a.y);
+        if (walked + L >= total / 2 && L > 0) { const t = (total / 2 - walked) / L; mid = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; break; }
+        walked += L;
+    }
+    return here && here.main && !_insideXY(mid, here.main) ? 'wood' : 'painted';
+}
+
 // -- cabinets ------------------------------------------------------------------------------------------------------
 
 /** Cabinet kinds, styles, and countertops. KEEP IN SYNC: CabinetKinds, CabinetStyles, Countertops (C#), floorPlanEditor.js. */
@@ -1103,7 +1508,7 @@ const COUNTER_T = 0.03, COUNTER_OVER = 0.025, TOE_H = 0.1, TOE_IN = 0.075, FRONT
 const CAB_RAIL = 0.06, DRAWER_H = 0.15, PULL = { w: 0.012, len: 0.12, d: 0.025 };
 
 /** A cabinet's band in meters, capped 0.05 m under a ceiling of ceilingM. */
-export function cabinetBand(kind, ceilingM = 2.9) {
+export function cabinetBand(kind, ceilingM = 2.44) {
     const [b, t] = CABINET_BANDS[kind] || CABINET_BANDS.base;
     return [b, Math.min(t, ceilingM - 0.05)];
 }
@@ -1172,7 +1577,7 @@ function pull(out, x, y, vertical) {
  * at z from -depthM to 0, fronts proud of it. spec: { kind, style, counter }. Parts: carcass, front, counter, dark,
  * metal, glass. Fronts come in units of about 0.5 m.
  */
-export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.9) {
+export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44) {
     const out = [], L = lengthM, D = depthM;
     const kind = CABINET_KINDS.includes(spec.kind) ? spec.kind : 'base';
     let style = CABINET_STYLES.includes(spec.style) ? spec.style : 'shaker';

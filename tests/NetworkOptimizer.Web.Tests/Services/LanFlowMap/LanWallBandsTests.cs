@@ -8,7 +8,8 @@ namespace NetworkOptimizer.Web.Tests.Services.LanFlowMap;
 
 public class LanWallBandsTests
 {
-    private const double H = WallHeights.StandardWallHeightM;
+    // Bands are fractions of the wall height: the standard ceiling plus the framing above it.
+    private const double H = WallHeights.StandardStoreyHeightM;
     private static readonly Func<double, double, (double X, double Y)> Project = (lat, lng) => (lng * 1e5, lat * 1e5);
 
     // Points ~1 m apart along a line of latitude, then a 3 m segment.
@@ -33,9 +34,9 @@ public class LanWallBandsTests
 
         lan.Bands.Should().HaveCount(4);
         lan.Bands[0][0].Should().Be(0);
-        lan.Bands[0][1].Should().BeApproximately(0.5, 1e-9);
+        lan.Bands[0][1].Should().BeApproximately(1.45 / H, 1e-9);
         lan.Bands[1][1].Should().BeApproximately(WallHeights.DoorHeadM / H, 1e-9);
-        lan.Bands[2][0].Should().BeApproximately(0.7, 1e-9);
+        lan.Bands[2][0].Should().BeApproximately(2.03 / H, 1e-9);
         lan.Bands[2][1].Should().Be(1);
         lan.Bands[3][1].Should().BeApproximately(WallHeights.GuardrailHeightM / H, 1e-9);
         lan.Points.Should().HaveCount(5);

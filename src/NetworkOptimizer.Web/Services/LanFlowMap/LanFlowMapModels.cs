@@ -289,6 +289,13 @@ public class LanLink
     /// so the link is drawn dashed. False for a modem on a gateway WAN port.</summary>
     public bool ViaTunnel { get; set; }
 
+    /// <summary>
+    /// A wired-client link that is really over the air: a member of a shared port whose devices mesh among
+    /// themselves (Sonos: one speaker on the cable, the rest on SonosNet). The port and its hub stay wired;
+    /// the maps draw this leaf as a Wi-Fi link.
+    /// </summary>
+    public bool Radio { get; set; }
+
     /// <summary>Wireless band ("2.4"/"5"/"6") for wifi-client and mesh links.</summary>
     public string? Band { get; set; }
 
@@ -635,6 +642,10 @@ public class LanBuilding
     /// <summary>Roof shape (RoofShapes) and covering; null = Auto (lan-flow-buildings.js decides).</summary>
     public string? RoofShape { get; set; }
     public string? RoofCovering { get; set; }
+    /// <summary>Gutters and downspouts (RoofShapes.Gutters): on or off; null = Auto (on a residential exterior).</summary>
+    public string? Gutters { get; set; }
+    /// <summary>Meters above the site datum (Building.ElevationM); every floor's Z already includes it.</summary>
+    public double ElevationM { get; set; }
     public List<LanBuildingFloor> Floors { get; set; } = new();
 }
 
@@ -647,6 +658,10 @@ public class LanBuildingFloor
     public double NeX { get; set; }
     public double NeY { get; set; }
     public double Z { get; set; }
+    /// <summary>Floor to ceiling in meters: the stored height, else the standard (WallHeights.CeilingM).</summary>
+    public double CeilingM { get; set; } = NetworkOptimizer.WiFi.Data.WallHeights.StandardWallHeightM;
+    /// <summary>How tall the floor's walls stand in meters; wall bands are fractions of it (WallHeights.Resolve).</summary>
+    public double WallHeightM { get; set; } = NetworkOptimizer.WiFi.Data.WallHeights.StandardStoreyHeightM;
     public List<LanWall> Walls { get; set; } = new();
     public List<LanStair> Stairs { get; set; } = new();
     public List<LanCabinet> Cabinets { get; set; } = new();
@@ -663,6 +678,8 @@ public class LanStair
     public string Turn { get; set; } = "right";
     /// <summary>False for a stair with no handrails (one enclosed by walls).</summary>
     public bool Rails { get; set; } = true;
+    /// <summary>The stair's material (StairMaterials); null = Auto (lan-flow-openings.js stairAutoMaterial).</summary>
+    public string? Material { get; set; }
 }
 
 public class LanWall
@@ -679,6 +696,15 @@ public class LanWall
 
     /// <summary>Styles[i] = the wood door style of segment i (DoorStyles), null = Auto. Null when no segment has one.</summary>
     public List<string?>? Styles { get; set; }
+
+    /// <summary>An attached run's roof (ExtensionKinds.Roofs); null = Auto (lan-flow-openings.js extensionRuns decides).</summary>
+    public string? Roof { get; set; }
+
+    /// <summary>An attached run's floor surface (ExtensionKinds.Surfaces); null = Auto (lan-flow-openings.js extensionRuns decides).</summary>
+    public string? Surface { get; set; }
+
+    /// <summary>An attached run's height above its floor in meters; null = at the floor's level.</summary>
+    public double? OffsetM { get; set; }
 }
 
 /// <summary>A cabinet run for the 3D map: the rectangle in scene meters and what to build there.</summary>

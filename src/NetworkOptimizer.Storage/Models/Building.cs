@@ -30,5 +30,12 @@ public class Building
     [MaxLength(20)]
     public string? RoofCovering { get; set; }
 
+    /// <summary>Gutters and downspouts on the 3D map: on or off; null = Auto (on a residential exterior's roof).</summary>
+    [MaxLength(10)]
+    public string? Gutters { get; set; }
+
+    /// <summary>Meters above the site datum (negative below it): floor 1 sits this high on the 3D map and in the heatmap; null = 0.</summary>
+    public double? ElevationM { get; set; }
+
     public List<FloorPlan> Floors { get; set; } = new();
 }

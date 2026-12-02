@@ -126,6 +126,34 @@ public class PropagationWall
     /// the 3D map only; RF ignores them.
     /// </summary>
     public List<string?>? Styles { get; set; }
+
+    /// <summary>
+    /// An attached run's roof (<see cref="ExtensionKinds.Roofs"/>); null = Auto. Drawn by the 3D map only; RF ignores it.
+    /// </summary>
+    public string? Roof { get; set; }
+
+    /// <summary>
+    /// An attached run's floor surface (<see cref="ExtensionKinds.Surfaces"/>); null = Auto. Drawn by the 3D map only;
+    /// RF ignores it.
+    /// </summary>
+    public string? Surface { get; set; }
+
+    /// <summary>
+    /// An attached run's height above its floor in meters (up to <see cref="ExtensionKinds.OffsetMaxM"/> either way);
+    /// null = at the floor's level. Drawn by the 3D map only; RF ignores it.
+    /// </summary>
+    public double? OffsetM { get; set; }
+}
+
+/// <summary>
+/// An attached run's roof, floor, and offset on the 3D map. KEEP IN SYNC: lan-flow-openings.js EXT_ROOFS, EXT_SURFACES,
+/// EXT_OFFSET_MAX_M, floorPlanEditor.js _extRowsHtml.
+/// </summary>
+public static class ExtensionKinds
+{
+    public static readonly IReadOnlySet<string> Roofs = new HashSet<string>(StringComparer.Ordinal) { "lean-to", "metal", "gable", "none" };
+    public static readonly IReadOnlySet<string> Surfaces = new HashSet<string>(StringComparer.Ordinal) { "concrete", "deck" };
+    public const double OffsetMaxM = 2.9;
 }
 
 /// <summary>
@@ -168,6 +196,8 @@ public static class RoofShapes
 {
     public static readonly IReadOnlySet<string> Shapes = new HashSet<string>(StringComparer.Ordinal) { "gable", "lean-to", "flat" };
     public static readonly IReadOnlySet<string> Coverings = new HashSet<string>(StringComparer.Ordinal) { "shingles", "architectural-shingles", "glass" };
+    /// <summary>Gutters and downspouts; null = Auto (on a residential exterior). KEEP IN SYNC: lan-flow-buildings.js _buildRoof.</summary>
+    public static readonly IReadOnlySet<string> Gutters = new HashSet<string>(StringComparer.Ordinal) { "on", "off" };
 }
 
 /// <summary>Wood door styles for the 3D map. KEEP IN SYNC: lan-flow-openings.js DOOR_STYLES, floorPlanEditor.js _doorStyles.</summary>
@@ -175,8 +205,14 @@ public static class DoorStyles
 {
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        "six-panel", "shaker", "two-panel", "flat", "louvered", "glass", "barn", "shed", "shed-glass",
+        "six-panel", "shaker", "two-panel", "flat", "louvered", "glass", "barn", "shed", "shed-glass", "deck-gate",
     };
+}
+
+/// <summary>Stair materials for the 3D map. KEEP IN SYNC: lan-flow-openings.js STAIR_MATERIALS, floorPlanEditor.js _stairMaterials.</summary>
+public static class StairMaterials
+{
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { "painted", "wood", "metal", "concrete" };
 }
 
 /// <summary>
@@ -199,6 +235,8 @@ public class PropagationStair
     public string Turn { get; set; } = "right";
     /// <summary>False for a stair with no handrails (one enclosed by walls); null or true = handrails. 3D map only.</summary>
     public bool? Rails { get; set; }
+    /// <summary>The stair's material (<see cref="StairMaterials"/>); null = Auto. 3D map only.</summary>
+    public string? Material { get; set; }
 }
 
 /// <summary>Vertical extent of a wall segment in metres above the floor; null = the floor or the ceiling.</summary>
@@ -249,6 +287,9 @@ public class BuildingFloorInfo
     /// (StairFootprint). A ray through one pays no loss for that slab.
     /// </summary>
     public Dictionary<int, List<List<LatLng>>> Openings { get; set; } = new();
+
+    /// <summary>The building's elevation above the site datum in meters (Building.ElevationM; 0 = none).</summary>
+    public double ElevationM { get; set; }
 }
 
 /// <summary>

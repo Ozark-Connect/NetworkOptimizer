@@ -276,7 +276,9 @@
             <div class="fp-edit-hint fp-wall-hint"><!--!--><span>Click Draw Layout to draw walls, windows, doors, etc.</span></div>
         }
 
-        @if (_mode is "walls" or "stairs" or "cabinets")
+        @* Select walls (a click picks a wall, never places a point) has no hint, as outside drawing; with Pan on a click still
+           places a point. *@
+        @if (_mode is "walls" or "stairs" or "cabinets" && _drawTool != "select")
         {
             <div class="fp-edit-hint fp-wall-hint">
                 <span>Click to place points · Shift = free-form@(_isDrawingShape ? "" : " · Esc or Done Drawing to finish")</span>
@@ -406,6 +408,18 @@
                         <option value="architectural-shingles">Architectural Shingles</option>
                         <option value="glass">Glass</option>
                     </select>
+                    @* Auto: gutters and downspouts on a residential exterior's roof. *@
+                    <select class="fp-select fp-select-sm" value="@(_selectedBuilding?.Gutters ?? "")" @onchange="OnGuttersChange">
+                        <option value="">Gutters: Auto</option>
+                        <option value="on">Gutters</option>
+                        <option value="off">No Gutters</option>
+                    </select>
+                </div>
+                @* Floor 1's height above the site datum: the 3D map and the heatmap set the whole building that high. *@
+                <div class="fp-opacity-control">
+                    <span>Elevation:</span>
+                    <input type="number" step="0.5" class="fp-select fp-select-sm fp-elevation" value="@ElevationFt" @onchange="OnElevationChange" />
+                    <span>ft</span>
                 </div>
                 <button class="fp-btn fp-btn-danger" @onclick="() => _showDeleteFloor = true">Delete Floor</button>
                 <button class="fp-btn" @onclick="StartBuildingMove">Move Building</button>
@@ -1223,6 +1237,10 @@
     .fp-ap-popup-move:disabled {
         opacity: 0.45;
         cursor: default;
+        pointer-events: none;   /* its wrapper (.fp-ap-move-wrap) takes the hover for the tooltip */
+    }
+    .fp-ap-move-wrap {
+        display: block;   /* the button inside stays full width */
     }
 
     .fp-ap-menu {
@@ -1308,24 +1326,34 @@
     }
 
     /* Wall length labels */
-    .fp-wall-length {
-        font-size: 11px;
-        font-weight: 700;
-        color: #1e293b;
-        background: rgba(255, 255, 255, 0.92) !important;
-        padding: 2px 6px;
-        border-radius: var(--border-radius);
-        border: 1px solid rgba(0, 0, 0, 0.25) !important;
-        white-space: nowrap;
-        text-align: center;
+    /* A length label's anchor: zero size at the segment's middle (fpEditor._lengthIcon). */
+    .fp-wall-length-anchor {
         pointer-events: none;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     }
 
-    .fp-wall-length-live {
-        background: rgba(129, 140, 248, 0.95) !important;
+    /* Sized to its text and centered on the anchor; shrinks as the map zooms out (--fp-len-scale), never under 9px. */
+    .fp-wall-length {
+        position: absolute;
+        left: 0;
+        top: 0;
+        transform: translate(-50%, -50%);
+        font-size: max(9px, calc(11px * var(--fp-len-scale, 1)));
+        line-height: 1.15;
+        font-weight: 700;
+        color: #1e293b;
+        background: rgba(255, 255, 255, 0.92);
+        padding: 0 0.3em;
+        border-radius: 3px;
+        border: 1px solid rgba(0, 0, 0, 0.25);
+        white-space: nowrap;
+        pointer-events: none;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    }
+
+    .fp-wall-length.fp-wall-length-live {
+        background: rgba(129, 140, 248, 0.95);
         color: #fff;
-        border-color: rgba(99, 102, 241, 0.6) !important;
+        border-color: rgba(99, 102, 241, 0.6);
     }
 
     /* Wall vertex dots during drawing */
@@ -1484,6 +1512,11 @@
         min-width: 70px;
         color: #94a3b8;
         flex-shrink: 0;
+    }
+
+    /* An attached run's rows: a wider label column keeps Vertical Offset on one line, in line with Roof and Floor. */
+    .fp-ext-rows .fp-pf-l {
+        min-width: 96px;
     }
 
     /* A color row's palette, under its field column. */
@@ -1814,6 +1847,9 @@
     private int _globalActiveFloor = 1;
     private string _heatmapBand = "5";
     private string _wallMaterial = "drywall";
+    // The building a wall material was picked in: while it stays selected, lines keep the user's pick and nothing is
+    // inferred from the wall a line starts on; selecting another building starts inferring again.
+    private int? _materialPickedInBuilding;
     // Last interior material (wall, door, window) picked per building; the default once a floor has its outline.
     // Another building starts again at drywall.
     private readonly Dictionary<int, string> _interiorMaterialByBuilding = new();
@@ -2133,7 +2169,7 @@
             {
                 Id = b.Id, Name = b.Name,
                 CenterLatitude = b.CenterLatitude, CenterLongitude = b.CenterLongitude,
-                RoofShape = b.RoofShape, RoofCovering = b.RoofCovering,
+                RoofShape = b.RoofShape, RoofCovering = b.RoofCovering, Gutters = b.Gutters, ElevationM = b.ElevationM,
                 Floors = b.Floors.Select(f => new FloorDto
                 {
                     Id = f.Id, BuildingId = f.BuildingId, FloorNumber = f.FloorNumber, Label = f.Label,
@@ -2390,7 +2426,8 @@
     {
         if (_selectedFloor == null || !_mapInitialized) return;
         var baseUrl = Nav.BaseUri.TrimEnd('/');
-        var imageUrl = _selectedFloor.HasImage ? baseUrl + "/api/floor-plan/floors/" + _selectedFloor.Id + "/image" : "";
+        // The site on the URL: an <img> request carries no site of its own, and the browser's default site answered.
+        var imageUrl = _selectedFloor.HasImage ? SiteContextService.WithSiteParam(baseUrl + "/api/floor-plan/floors/" + _selectedFloor.Id + "/image", SiteContext.Slug) : "";
         await JS.InvokeVoidAsync("fpEditor.updateFloorOverlay", imageUrl,
             _selectedFloor.SwLatitude, _selectedFloor.SwLongitude,
             _selectedFloor.NeLatitude, _selectedFloor.NeLongitude, _floorOpacity);
@@ -2436,7 +2473,9 @@
         var overlayData = _floorImages.Select(img => new
         {
             id = img.Id,
-            imageUrl = baseUrl + "/api/floor-plan/images/" + img.Id + "/file",
+            // The site on the URL: an <img> request carries no site of its own, and the browser's default site answered
+            // (another site's image id: none, or the wrong image).
+            imageUrl = SiteContextService.WithSiteParam(baseUrl + "/api/floor-plan/images/" + img.Id + "/file", SiteContext.Slug),
             swLatitude = img.SwLatitude,
             swLongitude = img.SwLongitude,
             neLatitude = img.NeLatitude,
@@ -3631,9 +3670,13 @@
     }
 
     [JSInvokable]
-    public async Task OnMapClickForWall(double lat, double lng)
+    public async Task OnMapClickForWall(double lat, double lng, string? startOn = null)
     {
         if (_mode is not ("walls" or "stairs" or "cabinets")) return;
+        // A new line starting on a wall takes its material from that wall unless one was picked in this building.
+        if (_mode == "walls" && !_isDrawingShape && startOn != null && _materialPickedInBuilding != _selectedBuilding?.Id)
+            _wallMaterial = FloorPlanWallMaterials.LineStartMaterial(startOn,
+                FloorPlanWallMaterials.HasOutline(_selectedFloor?.WallsJson), LastInteriorMaterial) ?? _wallMaterial;
         var color = _mode == "stairs" ? "#a0a0a8" : _mode == "cabinets" ? "#b08a5a" : MaterialAttenuation.MaterialColors.GetValueOrDefault(_wallMaterial, "#94a3b8");
         if (!_isDrawingShape) { _isDrawingShape = true; StateHasChanged(); }
         await JS.InvokeVoidAsync("fpEditor.addWallPoint", lat, lng, _wallMaterial, color);
@@ -3645,6 +3688,7 @@
     private void OnWallMaterialPicked()
     {
         if (_selectedBuilding == null) return;
+        _materialPickedInBuilding = _selectedBuilding.Id;
         // A guardrail is neither the outline nor the interior material: drawing never starts on one by itself.
         if (_wallMaterial.StartsWith("guardrail_", StringComparison.OrdinalIgnoreCase)) return;
         if (!FloorPlanWallMaterials.HasOutline(_selectedFloor?.WallsJson))
@@ -3661,6 +3705,39 @@
         if (_selectedBuilding == null) return FloorPlanWallMaterials.DefaultExterior;
         _outlineMaterialByBuilding.TryGetValue(_selectedBuilding.Id, out var picked);
         return FloorPlanWallMaterials.BuildingOutlineMaterial(picked, _selectedBuilding.Floors.Select(f => f.WallsJson));
+    }
+
+    // Select walls outside drawing pauses the heatmap as Draw Layout does, and Pan brings it back.
+    private bool _selectHeatmapWasOn;
+
+    [JSInvokable]
+    public async Task OnWallToolChanged(string tool)
+    {
+        if (tool == "select")
+        {
+            if (!_showHeatmap) return;
+            _selectHeatmapWasOn = true;
+            _showHeatmap = false;
+            await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
+        }
+        else if (_selectHeatmapWasOn)
+        {
+            _selectHeatmapWasOn = false;
+            if (_mode is "walls" or "stairs" or "cabinets") { _heatmapWasOn = true; return; }
+            _showHeatmap = true;
+            await ComputeHeatmap();
+        }
+        StateHasChanged();
+    }
+
+    // The tool in use while drawing (floorPlanEditor.js _reportDrawTool): 'draw', 'select', or 'pan'.
+    private string _drawTool = "draw";
+
+    [JSInvokable]
+    public void OnDrawToolChanged(string tool)
+    {
+        _drawTool = tool is "select" or "pan" ? tool : "draw";
+        StateHasChanged();
     }
 
     [JSInvokable]
@@ -4152,7 +4229,28 @@
         var v = e.Value?.ToString();
         if (string.IsNullOrEmpty(v)) v = null;
         if (covering) _selectedBuilding.RoofCovering = v; else _selectedBuilding.RoofShape = v;
-        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering);
+        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering, _selectedBuilding.Gutters);
+    }
+
+    // The selected building's elevation in feet (the field shows feet; meters are stored).
+    private string ElevationFt => (_selectedBuilding?.ElevationM is double m ? Math.Round(m * 3.28084, 1) : 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task OnElevationChange(ChangeEventArgs e)
+    {
+        if (_selectedBuilding == null) return;
+        if (!double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ft)) ft = 0;
+        var saved = await FloorPlanAdmin.UpdateBuildingElevationAsync(_selectedBuilding.Id, ft / 3.28084);
+        _selectedBuilding.ElevationM = saved?.ElevationM;
+        HeatmapCache.Invalidate();
+    }
+
+    // Gutters and downspouts on the 3D map: on, off, or empty for Auto.
+    private async Task OnGuttersChange(ChangeEventArgs e)
+    {
+        if (_selectedBuilding == null) return;
+        var v = e.Value?.ToString();
+        _selectedBuilding.Gutters = string.IsNullOrEmpty(v) ? null : v;
+        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering, _selectedBuilding.Gutters);
     }
 
     private async Task OnFloorMaterialChange(ChangeEventArgs e)
@@ -4518,9 +4616,13 @@
 
     // ── Global floor picker ────────────────────────────────────────
 
+    // The buildings' floors, and any floor an AP or a planned AP is placed on (an AP upstairs where no floor is drawn
+    // yet), so every placed AP's floor can be picked.
     private IEnumerable<int> AllFloorNumbers => _buildings
         .SelectMany(b => b.Floors)
         .Select(f => f.FloorNumber)
+        .Concat(_apMarkers.Where(a => a.Latitude.HasValue && a.Longitude.HasValue).Select(a => a.Floor ?? 1))
+        .Concat(_plannedAps.Select(p => p.Floor))
         .Distinct()
         .OrderByDescending(n => n);
 
@@ -4790,6 +4892,8 @@
         public double CenterLongitude { get; set; }
         public string? RoofShape { get; set; }
         public string? RoofCovering { get; set; }
+        public string? Gutters { get; set; }
+        public double? ElevationM { get; set; }
         public List<FloorDto> Floors { get; set; } = new();
     }
 

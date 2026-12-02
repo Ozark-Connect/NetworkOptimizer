@@ -99,7 +99,7 @@ function offsetPolyline(pts, a, b) {
 }
 
 // A wall segment's kind by its material prefix (WallHeights.KindOf) and its band [bottom, top] as fractions of the wall
-// height: the snapshot's, else full height for a wall and 0.91 m of 2.9 for a guardrail (an older server sends none).
+// height: the snapshot's, else full height for a wall and 0.91 m of a storey for a guardrail (an older server sends none).
 function _segKind(w, i) {
     const m = String((w.materials && w.materials[i]) || w.material || '');
     return m.startsWith('door_') ? 'door' : m.startsWith('window_') ? 'window' : m.startsWith('guardrail_') ? 'guardrail'
@@ -108,7 +108,7 @@ function _segKind(w, i) {
 function _segBand(w, i) {
     const b = w.bands && w.bands[i];
     if (Array.isArray(b) && b.length === 2 && b[1] > b[0]) return b;
-    return _segKind(w, i) === 'guardrail' ? [0, 0.91 / 2.9] : [0, 1];
+    return _segKind(w, i) === 'guardrail' ? [0, 0.91 / STOREY_M] : [0, 1];
 }
 // True for a segment cables route along: any opening, and a wall or guardrail that runs floor to (near) ceiling.
 function _cableWall(w, i) {
@@ -117,6 +117,20 @@ function _cableWall(w, i) {
     if (k === 'open') return false;
     const [b0, b1] = _segBand(w, i);
     return b0 <= 0.02 && b1 >= 0.9;
+}
+
+// Places a floating element (a tooltip, a context menu) at stage point (x, y): right of and below it by gap, flipped
+// to the left or above where it would leave the stage or the window, then held inside both. In fullscreen the stage
+// is the screen; in the page it may run past the window's edge.
+function _placeInStage(el, stage, x, y, gap) {
+    const sr = stage.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight, pad = 4;
+    const vl = Math.max(0, -sr.left) + pad, vt = Math.max(0, -sr.top) + pad;
+    const vr = Math.min(sr.width, window.innerWidth - sr.left) - pad, vb = Math.min(sr.height, window.innerHeight - sr.top) - pad;
+    let tx = x + gap, ty = y + gap;
+    if (tx + w > vr) tx = x - gap - w;
+    if (ty + h > vb) ty = y - gap - h;
+    el.style.left = `${Math.max(vl, Math.min(tx, vr - w))}px`;
+    el.style.top = `${Math.max(vt, Math.min(ty, vb - h))}px`;
 }
 
 // The detail tier saved per browser (not per site: it belongs to the device), and the crash guard's boot flag.
@@ -144,12 +158,12 @@ class MapAOPass extends GTAOPass {
         this.scene.traverse((o) => {
             if (!o.visible) return;
             const m = Array.isArray(o.material) ? o.material[0] : o.material;
-            if (o.isSprite || o.userData?.wall?.front || o.userData?.isHalo || (m && m.transparent && m.opacity < 0.3)) o.visible = false;
+            if (o.isSprite || o.userData?.wall?.front || o.userData?.isHalo || o.userData?.depthTwin || (m && m.transparent && m.opacity < 0.3)) o.visible = false;
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=56';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=10';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=147';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=12';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -157,7 +171,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
-import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=39';
+import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=40';
 
 const COLORS = {
     background: 0x1c2128,
@@ -204,12 +218,16 @@ function bandBaseColor(band) {
 // read apart; both shift to amber and red, and firm up, under load.
 // radioClouds: the ids of access ISP globes reached over the air (Cellular, Fixed Wireless, Satellite),
 // whose WAN link is a radio link too.
+// link.radio: a shared port's member that meshes over the air (a Sonos behind the one on the cable).
 function isRadioLink(link, radioClouds) {
-    if (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul) return true;
+    if (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul || link.radio) return true;
     return link.kind === LINK_KIND.Wan && !!radioClouds && (radioClouds.has(link.toNodeId) || radioClouds.has(link.fromNodeId));
 }
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
 function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
+
+// A Wi-Fi link's assumed rate when none is known: 144 Mbps, a 2x2 802.11n radio at 20 MHz.
+const WIFI_ASSUMED_BPS = 144_000_000;
 
 // A cable's resting opacity: solid enough to read as a cable, not faded.
 const CABLE_REST_OPACITY = 0.7;
@@ -226,7 +244,9 @@ const ROAM_FADE_MS = 350;
 const REPOSITION_NUDGE_RATE = 0.16;
 
 // Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
-const STOREY_M = 2.9;
+// Floor to floor, and the standard ceiling. KEEP IN SYNC: WallHeights (C#), lan-flow-buildings.js.
+const STOREY_M = 2.74;
+const CEILING_M = 2.44;
 
 // Opens an app page from the map, stamped with the tab's site, through Blazor's router so the page
 // it opens has Back (setting location.href is a full load that starts history over).
@@ -301,8 +321,11 @@ const DEVICE_ZOOM_MIN = 0.6;
 const DEVICE_ZOOM_MAX = 1.6;
 // Network devices (gateway, switches, APs) are the biggest bodies on the map and loomed over a zoomed-out
 // site: they reach design size farther out, grow with the square root of distance past it, and stop sooner.
-const INFRA_ZOOM_REF_DIST = 80;
-const INFRA_ZOOM_MAX = 1.1;
+// A network device's size factor by camera distance (scene units), interpolated between points. Tuned on screen with
+// ?sizeDebug as AP heights in pixels: 37 px at 34, 30 at 62, 28 at 81, 27 at 87, 26 at 95, 21 at 120. Below the first
+// point it keeps the first point's screen size; past the last it holds the last factor.
+const INFRA_ZOOM_CURVE = [[34, 0.342], [62, 0.506], [81, 0.617], [87, 0.639], [95, 0.672], [120, 0.686]];
+const INFRA_ZOOM_MAX = 0.8;
 // Pipes/particles get the same treatment on a tighter band: a decent floor so
 // they never go skinny, and a capped ceiling zoomed out - just fat enough to
 // still see what's flowing without turning into hoses.
@@ -330,6 +353,7 @@ const LABEL_ZOOM_MIN = 0.25;
 // Client name labels draw at this share of their old size: the icon bodies now say what a
 // client is, and at full size the labels crowd them out.
 const CLIENT_LABEL_SCALE = 0.75;
+const RTT_LABEL_MIN_SCALE = 0.55;   // a WAN globe's RTT label never shrinks below this
 const LABEL_FADE_START_DIST = 82;
 const LABEL_FADE_END_DIST = 128;
 // Network device (DOM) labels fade sooner than the client sprites above -
@@ -464,6 +488,8 @@ export class LanFlowMap {
     constructor(canvasEl, options = {}) {
         this.canvas = canvasEl;
         this.stage = canvasEl.parentElement || canvasEl;
+        // ?sizeDebug in the page's URL: a readout of each UniFi device's distance, size factor, and height on screen.
+        this._sizeDebug = new URLSearchParams(location.search).has('sizeDebug');
         this.apiBase = options.apiBase ?? '/api/monitoring/lan-flow-map';
         this.pollIntervalMs = options.pollIntervalMs ?? 1000;
         this.onError = options.onError ?? ((err) => console.error('[LanFlowMap]', err));
@@ -637,7 +663,11 @@ export class LanFlowMap {
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
         this.controls.enableDamping = true;
         this.controls.dampingFactor = 0.08;
-        this.controls.rotateSpeed = 0.65;
+        this.controls.rotateSpeed = 0.35;   // at 0.65 a small drag swung the view too far
+        // A finger turns at 0.5: at the mouse's 0.35 a swipe barely moved the view. Set as each drag starts.
+        this.renderer.domElement.addEventListener('pointerdown', (e) => {
+            this.controls.rotateSpeed = e.pointerType === 'touch' ? 0.5 : 0.35;
+        }, { capture: true });
         this.controls.zoomSpeed = 0.75;
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
@@ -895,8 +925,16 @@ export class LanFlowMap {
         this._wakeEvents = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'input', 'change'];
         for (const ev of this._wakeEvents) document.addEventListener(ev, this._wake, { passive: true, capture: true });
 
-        // A finger shows a tooltip only by a tap (pointerup below), never while it drags to rotate.
-        this.canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this._onPointerMove(e); });
+        // A finger shows a tooltip only by a tap (pointerup below), never while it drags to rotate. A mouse with a
+        // button down is rotating or panning: no tooltip or hover glow then either, and one already open closes.
+        this.canvas.addEventListener('pointermove', (e) => {
+            if (e.pointerType !== 'mouse') return;
+            if (e.buttons) {
+                if (this._hoverTarget || this._hoverLink) { this._clearHover(); this._hoverLinkAt(null); }
+                return;
+            }
+            this._onPointerMove(e);
+        });
         // A touch fires pointerleave on every lift: a tapped tooltip stays until the next press, as on the 2D map.
         this.canvas.addEventListener('pointerleave', (e) => {
             if (e.pointerType !== 'mouse') return;
@@ -955,7 +993,7 @@ export class LanFlowMap {
             }
         });
 
-        // WASD keyboard navigation: W/S = zoom in/out, A/D = orbit left/right
+        // WASD keyboard navigation: W/S = zoom in/out, A/D = orbit left/right, Q/E = down/up
         this._keys = {};
         this._onKeyDown = (e) => {
             if (e.key === 'Enter' && this._repositionMode) {
@@ -998,6 +1036,16 @@ export class LanFlowMap {
         };
         document.addEventListener('keydown', this._onKeyDown);
         document.addEventListener('keyup', this._onKeyUp);
+        // A key let go while another window has focus sends this page no keyup, and the camera kept moving: losing
+        // focus releases every key.
+        this._releaseKeys = () => {
+            for (const k of Object.keys(this._keys)) this._keys[k] = false;
+            this._arrowScrubStart = null;
+            this._kbScrubTime = null;
+        };
+        this._releaseKeysOnHide = () => { if (document.hidden) this._releaseKeys(); };
+        window.addEventListener('blur', this._releaseKeys);
+        document.addEventListener('visibilitychange', this._releaseKeysOnHide);
     }
 
     _shouldAcceptKeys(e) {
@@ -1125,6 +1173,8 @@ export class LanFlowMap {
         clearTimeout(this._onScreenTimer);
         if (this._onKeyDown) document.removeEventListener('keydown', this._onKeyDown);
         if (this._onKeyUp) document.removeEventListener('keyup', this._onKeyUp);
+        if (this._releaseKeys) window.removeEventListener('blur', this._releaseKeys);
+        if (this._releaseKeysOnHide) document.removeEventListener('visibilitychange', this._releaseKeysOnHide);
         this._wheelGate?.dispose();
         this._disposeOutsidePanelPress?.();
         if (this._spanLift) {
@@ -1348,6 +1398,7 @@ export class LanFlowMap {
         // Whether the scene has real metres: without a placed device the scale is arbitrary.
         this._anchored = (bounds.anchorCount || 0) > 0;
         this._buildings = snap.buildings || [];
+        this._footprints = null;
         const sizeRatio = scale / REF_WORLD_SCALE;
         this._deviceScale = Math.max(DEVICE_SCALE_MIN, Math.min(1.0, sizeRatio));
         this._cloudScale = Math.max(CLOUD_SCALE_MIN, Math.min(CLOUD_SCALE_MAX, sizeRatio));
@@ -1358,7 +1409,7 @@ export class LanFlowMap {
 
         // Mount height offsets within a floor (in meters, pre-scale).
         // ceiling = near ceiling, wall = mid-height, desktop = near floor.
-        const WALL_H_M = 2.9;
+        const WALL_H_M = CEILING_M;
         const mountOffsetM = { ceiling: WALL_H_M * 0.85, wall: WALL_H_M * 0.5, desktop: WALL_H_M * 0.15 };
 
         for (const node of snap.nodes) {
@@ -1373,9 +1424,11 @@ export class LanFlowMap {
                     // Precise saved height (3D reposition) wins over the
                     // MountType / device-kind estimate. p.z is the floor's base
                     // elevation in metres; heightM is metres above that.
-                    // A ceiling-mount AP sits flush under the drawn ceiling (walls are WALL_H_M tall),
-                    // whatever height was saved: below it, it hung on its cable from the attic.
-                    const mountM = node.mountType === 'ceiling' ? WALL_H_M - CEILING_AP_DROP_M
+                    // A ceiling-mount AP sits flush under its floor's ceiling, whatever height was saved: below
+                    // it, it hung on its cable from the attic. The body's top meets the ceiling once its size is known.
+                    const rise = this._groundOffsetM(p.x, p.y);
+                    const ceilM = node.mountType === 'ceiling' ? this._ceilingAtM(p.x, p.y, p.z + rise) : null;
+                    const mountM = ceilM != null ? ceilM - CEILING_AP_DROP_M
                         : Number.isFinite(p.heightM) ? p.heightM
                         : node.mountType ? (mountOffsetM[node.mountType] || 0)
                         : isClient ? WALL_H_M * 0.5
@@ -1383,15 +1436,16 @@ export class LanFlowMap {
                         : 0;
                     positions.set(node.id, {
                         x: -p.x * scale,
-                        y: p.z * scale * 0.8 + mountM * scale * 0.8,
+                        y: (p.z + rise) * scale + mountM * scale,
                         z: p.y * scale,
                         pinned: true,
+                        ...(ceilM != null ? { ceilingY: (p.z + ceilM + rise) * scale } : {}),
                     });
                     anchors.set(node.id, true);
                 } else {
                     positions.set(node.id, {
                         x: -p.x * scale,
-                        y: p.z * scale * 0.8 - 4,
+                        y: (p.z + this._groundOffsetM(p.x, p.y)) * scale - 4,
                         z: p.y * scale,
                         pinned: false,
                     });
@@ -1618,6 +1672,7 @@ export class LanFlowMap {
                 halo.material.opacity = 0.05;
             }
             group.userData = { node, core, halo, baseEmissive };
+            if (pos.ceilingY != null) { group.userData.ceilingY = pos.ceilingY; this._hangFromCeiling(group, pos); }
             this.nodeGroup.add(group);
             this._nodeMeshes.set(node.id, group);
             this._applyIconBody(group);
@@ -1644,7 +1699,9 @@ export class LanFlowMap {
         if (isClient || node.kind === NODE_KIND.VirtualHub) {
             // The server's depth class for the client: a panel, a small box, or a deep box.
             const depth = [DEPTH.client, DEPTH.clientMid, DEPTH.chassis][isClient ? node.bodyDepth ?? 0 : 0] ?? DEPTH.client;
-            return node.iconUrl ? { url: node.iconUrl, shape: { depth } } : null;
+            // A thin client the map hangs on a wall is a TV: its body takes its bezel's colour, not its screen's.
+            const screen = isClient && (node.bodyDepth ?? 0) === 0 && !!node.wallFlat;
+            return node.iconUrl ? { url: node.iconUrl, shape: { depth, screen } } : null;
         }
         const url = deviceIconUrl(node.model);
         if (!url) return null;
@@ -1730,6 +1787,7 @@ export class LanFlowMap {
         group.userData.iconBody = true;
         group.userData.bodyHolder = holder;
         group.userData.topHalf = box.max.y * size;
+        if (group.userData.ceilingY != null) this._hangFromCeiling(group, this._positions.get(node.id));
         // No saved orientation (clients, switches, gateways, unplaced APs): the body stands
         // upright and the zoom pass turns its face to the camera.
         group.userData.faceCamera = posed || wallYaw != null ? null : holder;
@@ -1768,11 +1826,11 @@ export class LanFlowMap {
     // body sits parallel to that wall. Null when no wall is within reach.
     _wallFacingYaw(pos, reach = 6 * this._anchorScale) {
         if (!this._anchored || !this._buildings?.length) return null;
-        const scale = this._anchorScale, wallH = 2.9 * scale * 0.8;
+        const scale = this._anchorScale, wallH = STOREY_M * scale;
         let best = null;
         for (const building of this._buildings) {
             for (const floor of building.floors || []) {
-                const floorY = floor.z * scale * 0.8;
+                const floorY = floor.z * scale;
                 if (pos.y < floorY - wallH * 0.2 || pos.y > floorY + wallH * 1.2) continue;
                 for (const wall of floor.walls || []) {
                     const pts = wall.points || [];
@@ -1804,13 +1862,135 @@ export class LanFlowMap {
 
     // Camera-distance scale of a node's core and halo. A body with a known size class has its own
     // floor, so it settles at that size as the camera closes in.
+    // The ?sizeDebug readout, four times a second: each Gateway, Switch, and AP nearest first, with its distance (scene
+    // units), size factor, the rule that set it (floor, curve, cap), and its body's height on screen in pixels.
+    _sizeDebugTick(devMax) {
+        const rows = this._sizeDebugRows;
+        if (!rows) return;
+        const now = performance.now();
+        if (now - (this._sizeDebugAt || 0) < 250) return;
+        this._sizeDebugAt = now;
+        let panel = this._sizeDebugPanel;
+        if (!panel) {
+            panel = document.createElement('div');
+            panel.style.cssText = 'position:absolute;left:8px;bottom:8px;z-index:20;max-height:45%;overflow:auto;background:rgba(15,15,17,0.85);'
+                + 'color:#ededef;font:11px/1.35 ui-monospace,monospace;padding:6px 8px;border-radius:4px;pointer-events:none;white-space:pre';
+            this.stage.appendChild(panel);
+            this._sizeDebugPanel = panel;
+        }
+        const f = this.renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+        const box = new THREE.Box3(), size = new THREE.Vector3(), cap = Math.min(devMax, INFRA_ZOOM_MAX), lines = [];
+        for (const { group, dist, z } of rows.sort((a, b) => a.dist - b.dist)) {
+            const node = group.userData?.node, kind = node?.kind;
+            if (kind !== NODE_KIND.Gateway && kind !== NODE_KIND.Switch && kind !== NODE_KIND.AccessPoint) continue;
+            const floor = group.userData.zoomMin ?? DEVICE_ZOOM_MIN;
+            const rule = z <= floor + 1e-6 ? 'floor' : z >= cap - 1e-6 ? 'cap' : 'curve';
+            box.setFromObject(group.userData.core).getSize(size);
+            const px = size.y / Math.max(dist, 1e-6) * f;
+            lines.push(`${String(node.name || node.id).slice(0, 22).padEnd(22)} d ${dist.toFixed(0).padStart(4)}  z ${z.toFixed(2)}  ${rule.padEnd(5)} ${px.toFixed(0).padStart(4)} px  h ${this._horizonTrim(group).toFixed(2)}`);
+        }
+        panel.textContent = 'UniFi device size  (floor ' + DEVICE_ZOOM_MIN + ', cap ' + cap.toFixed(2) + ')\n' + lines.join('\n');
+    }
+
+    // Each visible device's drawn box with its screen rectangle (NDC) and nearest distance from the camera: what a dot
+    // behind it is tested against.
+    _dotOccluders(boundsOf) {
+        const cam = this.camera.position, list = [], v = new THREE.Vector3();
+        for (const id of this._nodeMeshes.keys()) {
+            const box = boundsOf(id);
+            if (!box || box.containsPoint(cam)) continue;
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, behind = false;
+            for (let c = 0; c < 8; c++) {
+                v.set(c & 1 ? box.max.x : box.min.x, c & 2 ? box.max.y : box.min.y, c & 4 ? box.max.z : box.min.z).project(this.camera);
+                if (v.z > 1) { behind = true; break; }
+                x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+            }
+            if (behind) continue;
+            list.push({ id, box, near: box.distanceToPoint(cam), x0, y0, x1, y1 });
+        }
+        return list;
+    }
+
     _deviceZoom(group, dist, devMax) {
         const kind = group.userData?.node?.kind;
         const client = kind === NODE_KIND.WifiClient || kind === NODE_KIND.WiredClient || kind === NODE_KIND.VirtualHub || kind === NODE_KIND.Cloud;
         const floor = group.userData?.zoomMin ?? DEVICE_ZOOM_MIN;
         if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
-        const r = dist / INFRA_ZOOM_REF_DIST;
-        return Math.max(floor, Math.min(Math.min(devMax, INFRA_ZOOM_MAX), r > 1 ? Math.sqrt(r) : r));
+        // A network device follows INFRA_ZOOM_CURVE, never above INFRA_ZOOM_MAX; up close its real-size floor wins.
+        return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, this._infraCurve(dist) * this._horizonTrim(group)));
+    }
+
+    // Seen near the horizon a far device stands among real-size things and reads large: up to 20% off as the sight line
+    // nears level (none at 15 degrees down or steeper). Never by camera height: a cap from it shrank every device.
+    _horizonTrim(group) {
+        const cam = this.camera.position, p = group.position;
+        const down = Math.atan2(cam.y - p.y, Math.hypot(cam.x - p.x, cam.z - p.z)) * 180 / Math.PI;
+        return 0.8 + 0.2 * Math.min(1, Math.max(0, down / 15));
+    }
+
+    _infraCurve(dist) {
+        const c = INFRA_ZOOM_CURVE;
+        if (dist <= c[0][0]) return c[0][1] * dist / c[0][0];
+        for (let i = 1; i < c.length; i++) {
+            if (dist <= c[i][0]) {
+                const [d0, z0] = c[i - 1], [d1, z1] = c[i];
+                return z0 + (z1 - z0) * (dist - d0) / (d1 - d0);
+            }
+        }
+        return c[c.length - 1][1];
+    }
+
+    // How far the ground under a plan point stands above the site datum (meters), so a device keeps its height above its
+    // ground as a building is raised: inside a building's footprint its elevation; elsewhere the buildings' elevations
+    // blended by inverse distance from their outline corners (KEEP IN SYNC: the terrain in lan-flow-buildings.js). 0 while
+    // no building is raised, so placements never move.
+    _groundOffsetM(x, y) {
+        const fps = (this._footprints ??= (this._buildings || []).map((b) => {
+            const floors = (b.floors || []).filter((f) => f.floorNumber >= 1).sort((p, q) => p.floorNumber - q.floorNumber);
+            let loop = null, best = 0;
+            for (const w of floors[0]?.walls || []) {
+                const pts = w.points || [];
+                if (pts.length < 4 || Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) > 0.05) continue;
+                let a = 0;
+                for (let i = 0; i < pts.length - 1; i++) a += pts[i].x * pts[i + 1].y - pts[i + 1].x * pts[i].y;
+                if (Math.abs(a) > best) { best = Math.abs(a); loop = pts.slice(0, -1); }
+            }
+            return loop ? { loop, e: Number.isFinite(b.elevationM) ? b.elevationM : 0 } : null;
+        }).filter(Boolean));
+        if (!fps.some((f) => f.e)) return 0;
+        for (const f of fps) {
+            let inside = false;
+            for (let i = 0, j = f.loop.length - 1; i < f.loop.length; j = i++) {
+                const a = f.loop[i], b = f.loop[j];
+                if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+            }
+            if (inside) return f.e;
+        }
+        let ws = 0, es = 0;
+        for (const f of fps) for (const q of f.loop) {
+            const d2 = (q.x - x) ** 2 + (q.y - y) ** 2;
+            if (d2 < 1e-9) return f.e;
+            ws += 1 / d2; es += f.e / d2;
+        }
+        return ws ? es / ws : 0;
+    }
+
+    // A floor's ceiling height (meters) at a plan point: the floor at that elevation whose walls span the point, else
+    // the standard ceiling.
+    _ceilingAtM(x, y, z) {
+        for (const b of this._buildings || []) for (const f of b.floors || []) {
+            if (Math.abs((f.z ?? 0) - z) > 0.01 || !(f.ceilingM > 0.5)) continue;
+            const pts = (f.walls || []).flatMap((w) => w.points || []);
+            if (pts.length && x >= Math.min(...pts.map((q) => q.x)) && x <= Math.max(...pts.map((q) => q.x))
+                && y >= Math.min(...pts.map((q) => q.y)) && y <= Math.max(...pts.map((q) => q.y))) return f.ceilingM;
+        }
+        return CEILING_M;
+    }
+
+    // A ceiling-mount AP's body with its top against the ceiling (userData.ceilingY, scene), at its zoom scale.
+    _hangFromCeiling(group, pos) {
+        group.position.y = group.userData.ceilingY - this._topHalf(group) * (group.userData.core?.scale.y || 1);
+        if (pos) pos.y = group.position.y;
     }
 
     // Half-height of a node's body above its centre, for anchoring labels to its top.
@@ -1959,7 +2139,7 @@ export class LanFlowMap {
         // its dish points. Without buildings or a scale, a storey and a half above the other access globes.
         const topZ = Math.max(-Infinity, ...(snap.buildings || []).flatMap((b) => (b.floors || []).map((f) => f.z ?? 0)));
         const s = this._anchorScale;
-        const skyY = Number.isFinite(topZ) && Number.isFinite(s) ? (topZ + 2 * STOREY_M) * s * 0.8 : gwY + 8;
+        const skyY = Number.isFinite(topZ) && Number.isFinite(s) ? (topZ + 2 * STOREY_M) * s : gwY + 8;
         // A cellular or fixed-wireless ISP's globe sits halfway between that and a wired ISP's (TJ).
         const groundY = gwY + 4, sky = Math.max(skyY, groundY);
         const accessY = (cloud) => cloud.accessTechnology === 'Satellite' ? sky
@@ -1998,7 +2178,7 @@ export class LanFlowMap {
         const placeCloud = (cloud, x, y, z) => {
             const p = cloud.placement;
             if (p && p.source === PLACEMENT_SOURCE.Anchor && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(s)) {
-                const at = { x: -p.x * s, y: (p.z + (Number.isFinite(p.heightM) ? p.heightM : 0)) * s * 0.8, z: p.y * s, pinned: true };
+                const at = { x: -p.x * s, y: (p.z + this._groundOffsetM(p.x, p.y) + (Number.isFinite(p.heightM) ? p.heightM : 0)) * s, z: p.y * s, pinned: true };
                 this._placedClouds.add(cloud.id);
                 this._positions.set(cloud.id, at);
                 return at;
@@ -2147,13 +2327,23 @@ export class LanFlowMap {
         // A Virtual Hub's member link has no speed of its own (one physical port, no per-member rate):
         // it is that port, so it takes the hub link's speed. Left speedless it drew thinner than 100 Mbps
         // beside a hub on 10 GbE. The 2D map draws members inside the hub, so only the hub link shows.
-        const baseRadius = this._pipeRadiusForCapacity(link.capacityBps || this._hubPortCapacity?.get(link.fromNodeId));
+        // A radio link with no known rate (a Sonos speaker on its mesh, a client UniFi has no rate for) draws at
+        // WIFI_ASSUMED_BPS: a 2x2 802.11n radio at 20 MHz. A radio member never takes its hub's port speed.
+        const cap = link.radio ? null : link.capacityBps || this._hubPortCapacity?.get(link.fromNodeId);
+        const baseRadius = this._pipeRadiusForCapacity(cap || (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul || link.radio ? WIFI_ASSUMED_BPS : null));
         if (!Number.isFinite(baseRadius)) {
             console.warn('[LanFlowMap] NaN pipe radius for link', link.id,
                 '| capacityBps:', link.capacityBps, '(type:', typeof link.capacityBps, ')');
             return new THREE.Group();
         }
         const route = this._cableRoute(link, a, b);
+        // A hidden hub's radio member: the port's cable runs to the split (its trunk link draws it), and the member
+        // is reached over the air from there.
+        if (route?.radioFrom) {
+            const pipe = this._makePipeMesh(route.radioFrom, b, { ...link, bundle: undefined });
+            if (pipe.userData) { pipe.userData.link = link; pipe.userData.path = [new THREE.Vector3(route.radioFrom.x, route.radioFrom.y, route.radioFrom.z), to.clone()]; }
+            return pipe;
+        }
         // A cable draws at CABLE_GIRTH of a straight pipe's girth inside a building, where it runs beside walls
         // and other cables (at full girth it read as a hose), and at full girth outdoors and underground. A cable
         // between buildings tapers: thin where it runs within a building, full between them (TJ: beside an in-
@@ -2734,6 +2924,19 @@ export class LanFlowMap {
 
     // Rebuild a link's pipe and particle streams between two placed nodes (geometry is baked,
     // so a moved endpoint means new meshes). Keeps the link object, so rates still key off it.
+    // Plans every cable again from the devices' current spots (_planCables) and rebuilds each wired pipe on its new route.
+    _replanCables() {
+        this._planCables({ links: [...this._linkMeshes.values()].map((o) => o.link) });
+        for (const [linkId, { link }] of [...this._linkMeshes]) {
+            if (!(link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient || this._isWiredWan(link) || this._isRoofWan(link))) continue;
+            const fromId = link.fromNodeId, toId = this._linkDrawnToId(link);
+            const a = this._positions.get(fromId), b = this._positions.get(toId);
+            if (!a || !b) continue;
+            const ends = this._pipeEnds(link, a, b);
+            this._rebuildLinkPipe(linkId, fromId, toId, ends.a, ends.b);
+        }
+    }
+
     _rebuildLinkPipe(linkId, fromId, toId, fromPos = this._positions.get(fromId), toPos = this._positions.get(toId)) {
         const old = this._linkMeshes.get(linkId);
         if (!old || !fromPos || !toPos) return;
@@ -2977,7 +3180,7 @@ export class LanFlowMap {
                     // scene distance spans far more real-world meters. A rate per
                     // second (not per frame), ramping from about a third to full over a
                     // second's hold so a tap is a fine nudge; Shift for precise,
-                    // Q/E at half rate (a floor is only 2.9 m tall).
+                    // Q/E at half rate (a floor is under 3 m tall).
                     const moving = ['w', 'a', 's', 'd', 'q', 'e'].some((k) => this._keys[k]);
                     if (!moving) this._nudgeHeldSince = null;
                     else this._nudgeHeldSince ??= now;
@@ -3006,22 +3209,35 @@ export class LanFlowMap {
                     }
                 }
             } else {
-                // WASD: W/S zoom, A/D orbit around target
+                // WASD: in Map mode W/S move forward and back across the ground (as a walk), in Orbit zoom; A/D slide
+                // sideways; Q/E lower and raise the camera and its target together.
                 if (this._keys) {
                     const cam = this.camera;
                     const target = this.controls.target;
                     const offset = cam.position.clone().sub(target);
                     const dist = offset.length();
-                    const zoomStep = dist * 0.015;
-                    const panDist = dist * 0.008;
+                    // Per second, not per frame (a faster screen moved faster): 5/8 of the old 60 fps rates, which were too quick.
+                    const zoomStep = dist * 0.5625 * dt;
+                    const panDist = dist * 0.3 * dt;
 
-                    if (this._keys['w'] && dist > this.controls.minDistance + zoomStep) {
-                        offset.multiplyScalar(1 - zoomStep / dist);
-                        cam.position.copy(target).add(offset);
-                    }
-                    if (this._keys['s'] && dist < this.controls.maxDistance - zoomStep) {
-                        offset.multiplyScalar(1 + zoomStep / dist);
-                        cam.position.copy(target).add(offset);
+                    if (this._controlMode === 'map' && (this._keys['w'] || this._keys['s'])) {
+                        const ahead = new THREE.Vector3();
+                        cam.getWorldDirection(ahead);
+                        ahead.y = 0;
+                        if (ahead.lengthSq() > 1e-9) {
+                            ahead.normalize().multiplyScalar(this._keys['w'] ? panDist : -panDist);
+                            cam.position.add(ahead);
+                            target.add(ahead);
+                        }
+                    } else {
+                        if (this._keys['w'] && dist > this.controls.minDistance + zoomStep) {
+                            offset.multiplyScalar(1 - zoomStep / dist);
+                            cam.position.copy(target).add(offset);
+                        }
+                        if (this._keys['s'] && dist < this.controls.maxDistance - zoomStep) {
+                            offset.multiplyScalar(1 + zoomStep / dist);
+                            cam.position.copy(target).add(offset);
+                        }
                     }
                     if (this._keys['a'] || this._keys['d']) {
                         const right = new THREE.Vector3();
@@ -3030,6 +3246,11 @@ export class LanFlowMap {
                         const panOffset = right.multiplyScalar(this._keys['a'] ? -panDist : panDist);
                         cam.position.add(panOffset);
                         target.add(panOffset);
+                    }
+                    if (this._keys['q'] || this._keys['e']) {
+                        const lift = (this._keys['e'] ? 1 : -1) * panDist;
+                        cam.position.y += lift;
+                        target.y += lift;
                     }
                 }
                 this.controls?.update();
@@ -3113,12 +3334,17 @@ export class LanFlowMap {
                     bounds.set(id, box && !box.isEmpty() ? box : null);
                     return bounds.get(id);
                 };
+                // Every device, a link's own ends included, hides the dots behind it; dots in front of a device still
+                // draw over it, as the dots skip the depth test. Its box, screen rectangle, and nearest distance, once per frame.
+                const occluders = this._dotOccluders(boundsOf);
                 for (const link of this._linkMeshes.values()) {
                     const ends = [boundsOf(link.link.fromNodeId), boundsOf(this._linkDrawnToId(link.link))].filter(Boolean);
                     link.down.skip = ends;
                     link.up.skip = ends;
-                    link.down.advance(dt);
-                    link.up.advance(dt);
+                    link.down.occluders = occluders;
+                    link.up.occluders = occluders;
+                    link.down.advance(dt, this.camera);
+                    link.up.advance(dt, this.camera);
                 }
             }
             // Subtle node breathing: every infrastructure node's emissive intensity
@@ -3265,12 +3491,15 @@ export class LanFlowMap {
         // Zoom-in floor is relative like the ceiling: large properties thin
         // their pipes further up close; single-home keeps the designed floor.
         const linkMin = LINK_ZOOM_MIN * this._linkScale;
+        this._sizeDebugRows = this._sizeDebug ? [] : null;
         for (const group of this._nodeMeshes.values()) {
             const { core, halo } = group.userData ?? {};
             if (!core) continue;
             const dist = camPos.distanceTo(group.position);
             const z = this._deviceZoom(group, dist, devMax);
             core.scale.setScalar(z);
+            if (this._sizeDebug) this._sizeDebugRows?.push({ group, dist, z });
+            if (group.userData.ceilingY != null) this._hangFromCeiling(group, this._positions?.get(group.userData.node?.id));
             if (halo) {
                 // A client's unseen halo is a pick target of one size for every client. Never scale
                 // it with the body: around a TV it grows into a sphere that swallows its neighbours.
@@ -3288,6 +3517,7 @@ export class LanFlowMap {
             const facing = group.userData.faceCamera;
             if (facing) facing.rotation.y = Math.atan2(camPos.x - group.position.x, camPos.z - group.position.z);
         }
+        this._sizeDebugTick(devMax);
         // A pipe's girth follows the camera's distance to its nearest point, never its midpoint: a long link
         // (a mesh backhaul to a far AP) has a distant midpoint, and scaled from it, it was drawn about three
         // times as thick as the short pipes beside it where you were looking.
@@ -3454,11 +3684,19 @@ export class LanFlowMap {
     // the caller falls back to the ring.
     _buildRoomWalls(snap, scale, anyPlaced) {
         this._wallSegs = [];
-        const segMat = (w, i) => (w.materials && w.materials[i]) || w.material;
-        const guardrailOnly = (w) => {
-            const n = (w.points || []).length - 1;
-            for (let i = 0; i < n; i++) if (!String(segMat(w, i) || '').startsWith('guardrail_')) return false;
-            return n > 0;
+        // Never the building's outline: a guardrail-only wall, or an open run of guardrail and Open (Posts) segments
+        // (a deck, porch, or carport drawn off the outline).
+        const nonStructural = (w) => {
+            const pts = w.points || [], n = pts.length - 1;
+            if (n < 1) return false;
+            let rails = true, light = true;
+            for (let i = 0; i < n; i++) {
+                const k = _segKind(w, i);
+                if (k !== 'guardrail') rails = false;
+                if (k !== 'guardrail' && k !== 'open') light = false;
+            }
+            const open = Math.hypot(pts[0].x - pts[n].x, pts[0].y - pts[n].y) > 0.15;
+            return rails || (light && open);
         };
         (snap.buildings || []).forEach((b, building) => {
             for (const f of b.floors || []) {
@@ -3473,8 +3711,7 @@ export class LanFlowMap {
                         // stay in it (part of the wall line; without them the graph breaks at every doorway).
                         if (_cableWall(w, i - 1)) cableSegs.push([pts[i - 1], pts[i]]);
                     }
-                    // A guardrail is never the building's outline (a deck railing round the house).
-                    if (pts.length < 3 || guardrailOnly(w)) continue;
+                    if (pts.length < 3 || nonStructural(w)) continue;
                     let a = 0;
                     for (let i = 0; i < pts.length; i++) {
                         const p = pts[i], q = pts[(i + 1) % pts.length];
@@ -3489,7 +3726,7 @@ export class LanFlowMap {
         // slack match _placeInRoom, so a cable and its devices agree on which floor they are on. A floor with only
         // guardrails and half walls keeps them all: a floor with no segments drops out of the graph (floorAt).
         const graphs = buildFloorGraphs(this._wallSegs.map(f => ({
-            baseY: (f.z ?? 0) * scale * 0.8, level: f.level, building: f.building,
+            baseY: (f.z ?? 0) * scale, level: f.level, building: f.building,
             segs: f.cableSegs.length ? f.cableSegs : f.segs, outline: f.outline,
         })), 0.15 * scale);
         // No walls and no placed device: only the auto layout, whose tiers sit far apart, so a routed cable dropped
@@ -3499,9 +3736,11 @@ export class LanFlowMap {
             return;
         }
         this._cableRouter = new CableRouter(graphs, {
-            metre: scale * 0.8, planMetre: scale, slack: 0.35 * scale * 0.8, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
+            metre: scale, planMetre: scale, wallHeightM: CEILING_M, slack: 0.35 * scale, inset: CABLE_INSET + DRAWN_WALL_M * scale / 2 + WALL_CLEAR_M * scale, laneStep: CABLE_LANE_STEP,
             // The wall's drawn face plus a cable's width: a drop behind a wall-hung device clears the wall.
             face: DRAWN_WALL_M * scale / 2 + CABLE_INSET / 3 + WALL_CLEAR_M * scale,
+            // The buildings' terrain (lan-flow-buildings.js), read when a cable is planned: it is rebuilt with them.
+            groundAt: (x, z) => this.buildingGroup?.userData?.groundAt?.(x, z) ?? null,
         });
     }
 
@@ -3520,9 +3759,11 @@ export class LanFlowMap {
             // see-through tubes do not stack up opaque as they did when every member drew the same trunk.
             // A hidden hub's members are one physical cable to the split (TJ): one pipe, drawn by one member, the
             // rest drawing only their branch.
+            if (link.radio) return { radioFrom: split };
             const off = this._bundleOffsets?.get(c.id);
             const r = this._cableRouter;
             const trunk = offsetAlongWall(r.routeOne(this._trunkFor(c, split)), off?.s ?? 0, (p) => this._wallNormalAt(p));
+            if (link.trunkOnly) return { points: trunk, drawFrom: 0, inside, mid: trunk[Math.floor(trunk.length / 2)] };
             // A fanned branch: level along the wall from this strand's place to its port, then its lane.
             const fan = this._bundleFans?.get(c.id), end = trunk[trunk.length - 1];
             const points = fan?.length
@@ -3583,6 +3824,7 @@ export class LanFlowMap {
     _cableFor(link, a, b) {
         // A shown hub's members hang off it straight: the hub is their split point, beside its host.
         if (this._hubIds?.has(link.fromNodeId)) return null;
+        if (link.radio && !link.bundle) return null;
         if (link.kind === LINK_KIND.Uplink || link.kind === LINK_KIND.WiredClient) {
             const toKey = this._linkDrawnToId(link);
             const rack = !!this._rackIds && (this._rackIds.has(link.fromNodeId) || this._rackIds.has(toKey));
@@ -3793,13 +4035,13 @@ export class LanFlowMap {
         // floor above, and on a large site the whole scene shrinks until a fixed unit slack would
         // read that AP as belonging upstairs. Mount type otherwise does not matter here - wall,
         // desk and ceiling APs on one storey all resolve to the same room.
-        const slack = 0.35 * scale * 0.8;
+        const slack = 0.35 * scale;
         // The floor of the building the AP stands in. Every building has a floor 1 at the same
         // height, so height alone picks whichever building comes first: a tiny home's AP was
         // measured against the main house's walls and its clients placed outside both.
         let floor = null, floorHasAp = false;
         for (const f of this._wallSegs || []) {
-            const baseY = (f.z ?? 0) * scale * 0.8;
+            const baseY = (f.z ?? 0) * scale;
             if (baseY - slack > parentPos.y) continue;
             const hasAp = !!f.outline && this._insideOutline(f.outline, parentPos.x, parentPos.z, 0);
             const better = floor === null
@@ -3895,7 +4137,7 @@ export class LanFlowMap {
                 // inside it, so a busy room reads with depth. No floor to measure from means no
                 // room either, so those sit below the AP as before.
                 const band = (this._roomBand = ((this._roomBand ?? -1) + 1) % 5);
-                const wallH = 2.9 * scale * 0.8;
+                const wallH = CEILING_M * scale;
                 const y = floor
                     ? floor.baseY + wallH * (0.1 + band * 0.19 + rnd() * 0.13)
                     : parentPos.y - 1.5 + rnd() * 2;
@@ -3944,10 +4186,10 @@ export class LanFlowMap {
         let pos;
         if (p && p.source === PLACEMENT_SOURCE.Anchor && Number.isFinite(scale)
             && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) {
-            const mountM = Number.isFinite(p.heightM) ? p.heightM : 2.9 * 0.5;
+            const mountM = Number.isFinite(p.heightM) ? p.heightM : CEILING_M * 0.5;
             pos = {
                 x: -p.x * scale,
-                y: p.z * scale * 0.8 + mountM * scale * 0.8,
+                y: (p.z + this._groundOffsetM(p.x, p.y)) * scale + mountM * scale,
                 z: p.y * scale,
                 pinned: true,
             };
@@ -4356,10 +4598,12 @@ export class LanFlowMap {
         helpBody.innerHTML = `
             ${MODE_ROW}
             <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd" data-help="rotate">Right-drag</span></div>
-            <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span class="kbd">A</span> <span class="kbd">D</span></div>
-            <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span> or <span class="kbd">W</span> <span class="kbd">S</span></div>
+            <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span data-help="pan-keys"></span></div>
+            <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span><span data-help="zoom-keys"></span></div>
+            <div class="lan-flow-map-help-row"><span>Height</span><span class="kbd">Q</span> <span class="kbd">E</span></div>
             <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
             <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
+            <div class="lan-flow-map-help-row"><span>Open ISP Health</span><span class="kbd">Double-click</span></div>
             <div class="lan-flow-map-help-row"><span>Open a link's LAN Health</span><span class="kbd">Double-click</span></div>
             <div class="lan-flow-map-help-row"><span>Move device</span><span class="kbd">Right-click</span></div>
             <div class="lan-flow-map-help-row"><span>Precise move</span><span class="kbd">Shift</span> + <span class="kbd">W</span> <span class="kbd">A</span> <span class="kbd">S</span> <span class="kbd">D</span></div>
@@ -4677,6 +4921,10 @@ export class LanFlowMap {
         }
         body.querySelector('[data-help="rotate"]').textContent = map ? 'Right-drag' : 'Left-drag';
         body.querySelector('[data-help="pan"]').textContent = map ? 'Left-drag' : 'Right-drag';
+        // Map: W/S move forward and back, so they pan with A/D; Orbit: W/S zoom.
+        const keys = (ks) => ks.map((k) => `<span class="kbd">${k}</span>`).join(' ');
+        body.querySelector('[data-help="pan-keys"]').innerHTML = map ? keys(['W', 'A', 'S', 'D']) : keys(['A', 'D']);
+        body.querySelector('[data-help="zoom-keys"]').innerHTML = map ? '' : ` or ${keys(['W', 'S'])}`;
     }
 
     // ---- Hide Device: clients this user took out of the picture on this site ----
@@ -4706,6 +4954,7 @@ export class LanFlowMap {
         // takes the port's counters: the one member with a vendor NIC MAC, else the member the group stands in for.
         for (const hubId of gone) {
             const hub = raw.nodes.find((n) => n.id === hubId);
+            if ((raw.links ?? []).some((l) => l.fromNodeId === hubId && l.radio)) continue;   // its trunk link keeps the port's rates
             const uplink = (raw.links ?? []).find((l) => l.toNodeId === hubId);
             const members = (raw.nodes ?? []).filter((n) => n.parentId === hubId);
             const nics = members.filter((n) => isVendorNicMac(n.mac));
@@ -4726,8 +4975,20 @@ export class LanFlowMap {
         // speed, which only the hub's dropped uplink carries, or its pipe draws at the speedless girth.
         const hubCapacity = new Map();
         for (const l of raw.links ?? []) if (gone.has(l.toNodeId) && l.capacityBps > 0) hubCapacity.set(l.toNodeId, l.capacityBps);
+        // A hidden radio hub (Sonos: one speaker on the port, the rest on their own mesh) keeps its uplink as the
+        // port's one cable, run to where its members split off and drawn alone (`trunkOnly`); the members are
+        // radio from there. Its rates stay the port's.
+        const radioHubs = new Map();
+        for (const hubId of gone) {
+            const leaves = (raw.links ?? []).filter((l) => l.fromNodeId === hubId);
+            if (leaves.length && leaves.every((l) => l.radio)) radioHubs.set(hubId, leaves[0].toNodeId);
+        }
         const links = [];
         for (const l of raw.links ?? []) {
+            if (gone.has(l.toNodeId) && radioHubs.has(l.toNodeId) && !gone.has(l.fromNodeId)) {
+                links.push({ ...l, toNodeId: radioHubs.get(l.toNodeId), bundle: l.toNodeId, trunkOnly: true });
+                continue;
+            }
             if (gone.has(l.toNodeId)) continue;                 // the hidden group's own uplink
             if (!gone.has(l.fromNodeId)) { links.push(l); continue; }
             const from = visibleUpstream(l.fromNodeId);
@@ -5522,10 +5783,13 @@ export class LanFlowMap {
                 if (tmp.z > 1) { lbl.classList.remove('is-visible'); continue; }
                 const x = (tmp.x * halfW) + halfW;
                 const y = -(tmp.y * halfH) + halfH;
-                const scale = Math.max(MIN_SCALE, Math.min(1.0, REF_DIST / Math.max(dist, 1)));
+                // The WAN's RTT stays readable zoomed out: it shrinks with the square root of the distance ratio, to
+                // RTT_LABEL_MIN_SCALE, where the other labels shrink with the ratio itself.
+                const ratio = REF_DIST / Math.max(dist, 1), pillScale = Math.max(MIN_SCALE, Math.min(1.0, ratio));
+                const scale = Math.max(RTT_LABEL_MIN_SCALE, Math.min(1.0, Math.sqrt(ratio)));
                 const wanIface = cloudId.replace('cloud-access-', '');
                 const pill = this._wanPills.get(wanIface);
-                const pillOffset = pill?.classList.contains('is-visible') ? (pill.offsetHeight * scale + 6) : 0;
+                const pillOffset = pill?.classList.contains('is-visible') ? (pill.offsetHeight * pillScale + 6) : 0;
                 lbl.style.transform = `translate(-50%, 0%) scale(${scale.toFixed(3)})`;
                 lbl.style.transformOrigin = 'center top';
                 lbl.style.zIndex = ABOVE_LINK_PILLS_Z;
@@ -5803,6 +6067,12 @@ export class LanFlowMap {
         const hits = this._raycaster.intersectObjects(candidates, false);
         if (hits.length === 0) {
             if (this._hoverTarget) this._clearHover();
+            // A WAN globe opens its ISP Health report on a double-click, so it takes the pointer as on the 2D map.
+            if (this._wanGlobeAt()) {
+                this._hoverLinkAt(null);
+                this.canvas.style.cursor = 'pointer';
+                return;
+            }
             this._hoverLinkAt(this._linkPipeAt());
             this.canvas.style.cursor = this._hoverLink ? 'pointer' : '';
             return;
@@ -5816,6 +6086,18 @@ export class LanFlowMap {
         this._showHover(g.userData.node);
         // A pointer over anything a double-click opens.
         this.canvas.style.cursor = this._opens(g.userData.node) ? 'pointer' : '';
+    }
+
+    // The WAN (access-ISP) globe under the raycaster's current ray, or null.
+    _wanGlobeAt() {
+        const meshes = [];
+        for (const group of this._cloudMeshes.values()) {
+            if (group.visible && group.userData.cloud?.kind === 0) for (const c of group.children) if (c.isMesh) meshes.push(c);
+        }
+        if (!meshes.length) return null;
+        let g = this._raycaster.intersectObjects(meshes, false)[0]?.object;
+        while (g && !g.userData?.cloud) g = g.parent;
+        return g?.userData.cloud ?? null;
     }
 
     // Whether a double-click on this node opens anything (mirrors _onDoubleClick).
@@ -5859,8 +6141,7 @@ export class LanFlowMap {
     }
 
     _placeLinkHint() {
-        this._tooltipEl.style.left = `${this._pointerScreen.x + 14}px`;
-        this._tooltipEl.style.top = `${this._pointerScreen.y + 14}px`;
+        _placeInStage(this._tooltipEl, this.stage, this._pointerScreen.x, this._pointerScreen.y, 14);
     }
 
     // Eases a pipe's girth (its local X and Z; the cylinder runs along local Y) to `to`.
@@ -5910,6 +6191,10 @@ export class LanFlowMap {
             // An icon body sits inside its holder, not on the group: pick it by its own shape too.
             if (group.userData.iconBody) candidates.push(group.userData.core);
         }
+        for (const group of this._cloudMeshes.values()) {
+            if (!group.visible) continue;
+            for (const child of group.children) if (child.isMesh) candidates.push(child);
+        }
         const hits = this._raycaster.intersectObjects(candidates, false);
         if (hits.length === 0) {
             // A link LAN Health has a page for opens it; a node over the link wins, above.
@@ -5918,8 +6203,17 @@ export class LanFlowMap {
             return;
         }
         let g = hits[0].object;
-        while (g && !(g.userData?.node)) g = g.parent;
+        while (g && !(g.userData?.node || g.userData?.cloud)) g = g.parent;
         if (!g) return;
+        // A WAN globe opens that WAN's ISP Health report, as on the 2D map; other globes open nothing.
+        if (g.userData.cloud) {
+            const cloud = g.userData.cloud;
+            if (cloud.kind === 0) {
+                const wan = cloud.wanInterface;
+                navigate('/monitoring?tab=isp-health' + (wan ? '&wan=' + encodeURIComponent(wan) : ''));
+            }
+            return;
+        }
         const node = g.userData.node;
         // A monitored cellular modem opens its series in Cellular Stats, as the Dashboard card does;
         // its ports say little. A Gateway with a modem inside keeps Port Statistics.
@@ -6093,8 +6387,7 @@ export class LanFlowMap {
         const html = `<div class="lan-flow-map-tooltip-title">${escapeHtml(node.name || node.mac || '')}</div>` +
             rows.map(([k, v]) => `<div class="lan-flow-map-tooltip-row"><span>${k}</span><span class="v">${escapeHtml(String(v))}</span></div>`).join('');
         this._tooltipEl.innerHTML = html;
-        this._tooltipEl.style.left = `${this._pointerScreen.x + 14}px`;
-        this._tooltipEl.style.top = `${this._pointerScreen.y + 14}px`;
+        _placeInStage(this._tooltipEl, this.stage, this._pointerScreen.x, this._pointerScreen.y, 14);
         this._tooltipEl.classList.add('is-visible');
         this._hoverTarget = node;
     }
@@ -6199,9 +6492,8 @@ export class LanFlowMap {
         if (!menu.firstChild) return;
 
         const stageRect = this.stage.getBoundingClientRect();
-        menu.style.left = `${clientX - stageRect.left}px`;
-        menu.style.top = `${clientY - stageRect.top}px`;
         this.stage.appendChild(menu);
+        _placeInStage(menu, this.stage, clientX - stageRect.left, clientY - stageRect.top, 0);
         this._contextMenuEl = menu;
     }
 
@@ -6239,9 +6531,8 @@ export class LanFlowMap {
         }
 
         const stageRect = this.stage.getBoundingClientRect();
-        menu.style.left = `${clientX - stageRect.left}px`;
-        menu.style.top = `${clientY - stageRect.top}px`;
         this.stage.appendChild(menu);
+        _placeInStage(menu, this.stage, clientX - stageRect.left, clientY - stageRect.top, 0);
         this._contextMenuEl = menu;
     }
 
@@ -6439,6 +6730,11 @@ export class LanFlowMap {
         this._positions.set(node.id, {
             x: pos.x, y: pos.y, z: pos.z, pinned: true,
         });
+        // A bundled cable's split and fan lanes were planned from where its devices were: re-plan them all, or the
+        // moved device's cable kept running to its old spot until a reload.
+        const bundled = [...this._linkMeshes.values()].some(({ link }) => (link.fromNodeId === node.id || this._linkDrawnToId(link) === node.id)
+            && (link.bundle || this._cableBundle?.get(link.id)));
+        if (bundled) this._replanCables();
 
         // Reverse-project 3D scene coords back to geo
         const bounds = this._snapshot?.bounds;
@@ -6453,7 +6749,7 @@ export class LanFlowMap {
         const EARTH_RADIUS = 6_371_000.0;
 
         // Undo JS transform: posX = -(local.x * scale), posZ = local.y * scale
-        // (posY = local.z * scale * 0.8 but we don't save floor from 3D)
+        // (posY = local.z * scale, but we don't save floor from 3D)
         const localX = -(pos.x / scale);
         const localY = pos.z / scale; // JS z maps to projection y
 
@@ -6463,13 +6759,14 @@ export class LanFlowMap {
         const lat = bounds.centerLat + dLat * 180 / Math.PI;
         const lng = bounds.centerLng + dLng * 180 / Math.PI;
 
-        // Reverse Y exactly: rendered y = (floor * 2.9 + heightM) * scale * 0.8.
+        // Reverse Y exactly: rendered y = (floor * STOREY_M + heightM) * scale.
         // Floor = the story the device is physically in (carries through to the
         // Signal Map); heightM = metres above that floor's base, so the next
         // load reproduces this position bit-for-bit.
-        const totalM = pos.y / (scale * 0.8);
-        const floor = Math.floor(totalM / 2.9);
-        const heightM = totalM - floor * 2.9;
+        // Above its ground: a raised building's elevation, or the terrain's rise outside one (_groundOffsetM).
+        const totalM = pos.y / scale - this._groundOffsetM(localX, localY);
+        const floor = Math.floor(totalM / STOREY_M);
+        const heightM = totalM - floor * STOREY_M;
 
         try {
             // A globe saves under its WAN and ISP, and from now on stays put when the gateway moves.
@@ -6552,6 +6849,9 @@ class SampledCurve extends THREE.Curve {
 }
 
 const _skipPoint = new THREE.Vector3();
+const _skipNdc = new THREE.Vector3();
+const _skipHit = new THREE.Vector3();
+const _skipRay = new THREE.Ray();
 
 // A MAC burned into a physical NIC: not locally administered (VMs, containers, randomized clients), and not a
 // hypervisor vendor's VM range (VMware, Hyper-V, Xen, QEMU, VirtualBox, Parallels, Proxmox).
@@ -6725,7 +7025,7 @@ class ParticleStream {
         this._direction.normalize();
     }
 
-    advance(dt) {
+    advance(dt, camera = null) {
         // Model dot emission like the sender pushing bytes onto the wire:
         // a constant per-second emission rate proportional to bitrate,
         // independent of link length. Link length only changes how long
@@ -6797,6 +7097,27 @@ class ParticleStream {
             this._positions[i * 3 + 2] = lerpZ;
         }
         // Inside one of the link's end devices (`skip`, set by the map each frame): parked for this frame only.
+        // Behind a device (`occluders`, set by the map each frame): parked likewise.
+        if (this.occluders?.length && camera) {
+            const p = _skipPoint, ndc = _skipNdc, ray = _skipRay, hit = _skipHit, cam = camera.position;
+            for (let i = 0; i < this._max; i += 1) {
+                if (this._t[i] < 0) continue;
+                p.set(this._positions[i * 3], this._positions[i * 3 + 1], this._positions[i * 3 + 2]);
+                const d = p.distanceTo(cam);
+                ndc.copy(p).project(camera);
+                for (const o of this.occluders) {
+                    if (o.near >= d || ndc.x < o.x0 || ndc.x > o.x1 || ndc.y < o.y0 || ndc.y > o.y1) continue;
+                    ray.origin.copy(cam);
+                    ray.direction.subVectors(p, cam).normalize();
+                    if (ray.intersectBox(o.box, hit) && hit.distanceTo(cam) < d) {
+                        this._positions[i * 3 + 0] = this._park;
+                        this._positions[i * 3 + 1] = this._park;
+                        this._positions[i * 3 + 2] = this._park;
+                        break;
+                    }
+                }
+            }
+        }
         if (this.skip?.length) {
             const p = _skipPoint;
             for (let i = 0; i < this._max; i += 1) {
