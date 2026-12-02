@@ -319,6 +319,7 @@ const LINK_SCALE_MIN = 0.6;
 const DEVICE_ZOOM_REF_DIST = 60;
 const DEVICE_ZOOM_MIN = 0.6;
 const DEVICE_ZOOM_MAX = 1.6;
+const AP_REAL_M = 0.22;   // a ceiling AP's width: a client body smaller than this never draws larger than an AP
 // Network devices (gateway, switches, APs) are the biggest bodies on the map and loomed over a zoomed-out
 // site: they reach design size farther out, grow with the square root of distance past it, and stop sooner.
 // A network device's size factor by camera distance (scene units), interpolated between points. Tuned on screen with
@@ -1935,7 +1936,16 @@ export class LanFlowMap {
         const kind = group.userData?.node?.kind;
         const client = kind === NODE_KIND.WifiClient || kind === NODE_KIND.WiredClient || kind === NODE_KIND.VirtualHub || kind === NODE_KIND.Cloud;
         const floor = group.userData?.zoomMin ?? DEVICE_ZOOM_MIN;
-        if (client) return Math.max(floor, Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST));
+        if (client) {
+            const z = Math.min(devMax, dist / DEVICE_ZOOM_REF_DIST), body = group.userData?.node?.bodySizeM;
+            // A client whose class is smaller than an AP (a thermostat) keeps that proportion to an AP at the same
+            // distance: growing like every other client zoomed out, it drew larger than the APs beside it.
+            if (body > 0 && body < AP_REAL_M) {
+                const ap = Math.min(INFRA_ZOOM_MAX, this._infraCurve(dist)) * NODE_RADIUS.ap / NODE_RADIUS.wifiClient * (body / AP_REAL_M);
+                return Math.max(floor, Math.min(z, ap));
+            }
+            return Math.max(floor, z);
+        }
         // A network device follows INFRA_ZOOM_CURVE, never above INFRA_ZOOM_MAX; up close its real-size floor wins.
         return Math.max(floor, Math.min(devMax, INFRA_ZOOM_MAX, this._infraCurve(dist) * this._horizonTrim(group)));
     }
