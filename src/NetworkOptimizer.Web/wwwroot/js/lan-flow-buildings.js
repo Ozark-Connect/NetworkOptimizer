@@ -3405,12 +3405,15 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         part.userData.frontOnly = _frontOnlyTwins(part);
     }
     // A side's trim (gutter, soffit, fascia, downspouts) also fades with the wall under it: one cutaway state per wall
-    // line, fading on the camera's side as that wall does. A piece takes whichever is cut more, its roof or its wall(s).
+    // line, cut on the camera's side as that wall is, and seen through the house (the camera behind its wall, inside or
+    // beyond) at a deck's through opacity. A piece takes whichever is cut more, its roof or its wall(s).
     const sideStates = new Map();
+    const throughK = (EXT_THROUGH_OPACITY - TRIM_CUT_OPACITY) / (1 - TRIM_CUT_OPACITY);
     for (const part of trims) for (const i of part.userData.trimSides || []) {
         if (sideStates.has(i)) continue;
         const s = trimSides[i];
-        const st = { x: s.x, z: s.z, ox: s.ox, oz: s.oz, front: false, k: 1, kFront: 0, meshes: [], apply: () => state.apply?.(state.k) };
+        const st = { x: s.x, z: s.z, ox: s.ox, oz: s.oz, k: 1, meshes: [], apply: () => state.apply?.(state.k),
+            targetFor: (c) => ((c.x - s.x) * s.ox + (c.z - s.z) * s.oz > 0 ? 0 : throughK) };
         sideStates.set(i, st);
         reg.wallStates.push(st);
     }
