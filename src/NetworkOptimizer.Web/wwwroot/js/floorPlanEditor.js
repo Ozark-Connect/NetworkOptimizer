@@ -3787,6 +3787,11 @@ window.fpEditor = {
         cabinets: '<rect x="3" y="11" width="18" height="9" rx="1"/><path d="M3 14h18M12 14v6M3 4h18v4H3z"/><path d="M10 17h-1M15 17h-1"/>',
         // AppIcon.razor's "check"
         done: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+        // A transform box: corner handles joined by edges, with a resize arrow
+        position: '<path d="M8 4.5h8M8 19.5h8M4.5 8v8M19.5 8v8"/>' +
+            '<rect x="3" y="3" width="4" height="4" rx="0.5"/><rect x="17" y="3" width="4" height="4" rx="0.5"/>' +
+            '<rect x="3" y="17" width="4" height="4" rx="0.5"/><rect x="17" y="17" width="4" height="4" rx="0.5"/>' +
+            '<path d="M9.5 14.5l5-5M11 9.5h3.5V13"/>',
         // AppIcon.razor's "access-point" puck (same paths and 1.6 stroke), so the toolbox AP matches
         // the device cards and path-trace hops
         aps: '<g stroke-width="1.6"><path d="M2.5 11v2.5c0 2.2 4.25 4 9.5 4s9.5-1.8 9.5-4V11" fill="currentColor" fill-opacity="0.18"/>' +
@@ -3820,6 +3825,7 @@ window.fpEditor = {
                     '<div class="fp-tool-group" data-group="walls">' + btn('pan', 'pan') + btn('select', 'select') + '</div>' +
                     '<div class="fp-tool-group" data-group="draw">' + btn('draw', 'draw') + btn('stairs', 'stairs') + btn('cabinets', 'cabinets') + btn('undo', 'undo') + '</div>' +
                     '<div class="fp-tool-group" data-group="aps">' + btn('aps', 'aps') + btn('plan-aps', 'plan') + '</div>' +
+                    '<div class="fp-tool-group" data-group="underlay">' + btn('position', 'position') + '</div>' +
                     '<div class="fp-tool-group" data-group="done">' + btn('done', 'done') + '</div>';
                 L.DomEvent.disableClickPropagation(div);
                 L.DomEvent.on(div, 'click', function (e) {
@@ -3992,6 +3998,7 @@ window.fpEditor = {
         var self = this;
         var stairsMode = st.mode === 'stairs', cabinetsMode = st.mode === 'cabinets';
         var drawing = st.mode === 'walls' || stairsMode || cabinetsMode;
+        var positioning = st.mode === 'image-position';
         var labels = {
             pan: drawing ? 'Pan: drag to move the map while drawing' : 'Pan',
             select: 'Select walls: drag a box (Shift adds), then click or right-click one to change material',
@@ -4002,17 +4009,23 @@ window.fpEditor = {
             undo: drawing && !this._drawSelect ? 'Undo Point' : 'Undo Wall',
             aps: st.mode === 'aps' ? 'Done' : st.apLabel,
             'plan-aps': st.mode === 'plan-aps' ? 'Done' : st.planLabel,
+            position: positioning ? 'Done Positioning' : 'Position Underlay',
+            // Done ends the innermost thing: the shape, the mode, the selected underlay, then the building's editing.
             done: this._drawSelect ? 'Done Selecting'
                 : drawing ? (st.shape ? 'Finish Shape' : 'Done Drawing')
-                : (st.mode === 'aps' || st.mode === 'plan-aps') ? 'Done' : 'Done Editing'
+                : (st.mode === 'aps' || st.mode === 'plan-aps') ? 'Done'
+                : positioning ? 'Done Positioning'
+                : st.underlay ? 'Done with Underlay' : 'Done Editing'
         };
         var active = {
-            pan: drawing ? !!this._drawPan && !this._drawSelect : (this._wallTool === 'pan' && st.mode !== 'aps' && st.mode !== 'plan-aps'),
+            pan: drawing ? !!this._drawPan && !this._drawSelect : (this._wallTool === 'pan' && st.mode !== 'aps' && st.mode !== 'plan-aps' && !positioning),
             select: this._selectActive(),
-            draw: st.mode === 'walls', stairs: stairsMode, cabinets: cabinetsMode, undo: false, aps: st.mode === 'aps', 'plan-aps': st.mode === 'plan-aps'
+            draw: st.mode === 'walls', stairs: stairsMode, cabinets: cabinetsMode, undo: false, aps: st.mode === 'aps', 'plan-aps': st.mode === 'plan-aps',
+            position: positioning
         };
         var disabled = {
-            pan: false, select: !this._selectOffered,
+            // Position starts only from plain view: a drawing or AP mode is finished with its own Done first.
+            pan: false, select: !this._selectOffered, position: !(st.mode === 'view' || positioning),
             draw: !st.floor, stairs: !st.floor, cabinets: !st.floor, aps: false, 'plan-aps': false,
             // Outside drawing (and while selecting), Undo Wall needs a change to step back.
             undo: !st.floor || (!this._drawing() && !(this._wallHistory && this._wallHistory.length))
@@ -4028,6 +4041,7 @@ window.fpEditor = {
                 if (a._tippy) a._tippy.setContent(labels[t]);
             });
             el.querySelector('[data-group="draw"]').style.display = st.floor ? '' : 'none';
+            el.querySelector('[data-group="underlay"]').style.display = st.underlay ? '' : 'none';
             var editing = drawing || st.mode === 'aps' || st.mode === 'plan-aps' || !!st.building;
             el.querySelector('[data-group="done"]').style.display = editing ? '' : 'none';
             el.querySelector('[data-group="walls"] [data-tool="select"]').style.display = st.floor ? '' : 'none';

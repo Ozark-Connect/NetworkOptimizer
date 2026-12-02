@@ -3336,6 +3336,7 @@
             mode = _mode,
             shape = _isDrawingShape,
             building = _selectedBuilding != null,
+            underlay = _selectedImage != null,
             apLabel = _apMarkers.Any(a => a.Latitude.HasValue) ? "Edit APs" : "Place APs",
             planLabel = _plannedAps.Count > 0 ? "Edit Planned APs" : "Add Planned APs"
         };
@@ -3350,8 +3351,14 @@
     public async Task OnToolboxAction(string action)
     {
         if (IsReadOnly) return;
+        // Any other mode starts from outside Position: its handles never stay up under a drawing or placement mode.
+        if (_mode == "image-position" && action is "draw" or "stairs" or "cabinets" or "aps" or "plan-aps")
+            await ToggleImagePositionMode();
         switch (action)
         {
+            case "position" when _selectedImage != null:
+                await ToggleImagePositionMode();
+                break;
             case "draw" when _selectedFloor != null:
                 await ToggleWallDrawMode();
                 break;
@@ -3380,6 +3387,12 @@
                 break;
             case "done" when _mode == "plan-aps":
                 await TogglePlanApMode();
+                break;
+            case "done" when _mode == "image-position":
+                await ToggleImagePositionMode();
+                break;
+            case "done" when _selectedImage != null:
+                await DeselectImage();
                 break;
             case "done" when _selectedBuilding != null:
                 await DeselectBuilding();
@@ -4722,6 +4735,8 @@
             await ToggleApEditMode();
         else if (_mode == "plan-aps")
             await TogglePlanApMode();
+        else if (_selectedImage != null)
+            await DeselectImage();
         else if (_selectedBuilding != null)
             await DeselectBuilding();
         else if (_isFullscreen)
