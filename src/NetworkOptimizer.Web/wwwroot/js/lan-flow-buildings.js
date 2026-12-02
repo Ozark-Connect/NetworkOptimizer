@@ -352,7 +352,6 @@ export function buildBuildings(snap, opts = {}) {
         const structural = structurals[bi];
         const bGroup = new THREE.Group();
         bGroup.name = `building-${building.id}`;
-        let maxFloorNum = -Infinity;
 
         // Determine winding direction from the longest wall loop to decide
         // which BoxGeometry face (+Z or -Z) is the exterior.
@@ -377,10 +376,30 @@ export function buildBuildings(snap, opts = {}) {
         const holes = _buildStairs(building, scale, bGroup, reg, { decks, groundAt: groundAtXZ, main: mains[bi] });
         // The ground under this building: its lowest floor at or above 1 (floor 1 is flush with the ground).
         const groundFloor = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
+        // The main roof: on the top floor with walls (a floor holding only stairs or cabinets never lifts it). Its shape
+        // and planes are known before the floors build, so a top-floor porch's own gable can run back and meet it.
+        let topNum = -Infinity;
+        building.floors.forEach((f, fi) => { if (f.floorNumber > topNum && (structural.floors[fi]?.walls || []).length) topNum = f.floorNumber; });
+        const roofPlan = (() => {
+            const topIdx = building.floors.findIndex((f) => f.floorNumber === topNum);
+            if (topIdx < 0) return null;
+            // Only a building against a larger one leans on it: the patio, never the house.
+            const area = (m) => (m ? Math.abs(_signedArea(m)) : 0);
+            const shared = mains[bi] ? _sharedEdge(mains[bi], mains.filter((m, j) => j !== bi && m && area(m) > area(mains[bi])), 0.3 * scale) : null;
+            const shape = ROOF_SHAPES.includes(building.roofShape) ? building.roofShape : shared ? 'lean-to' : 'gable';
+            const topH = building.floors[topIdx].wallHeightM > 0.5 ? building.floors[topIdx].wallHeightM : STOREY_M;
+            return { topIdx, shape, topH, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])) };
+        })();
+        let roofSurface;
+        const mainRoofAt = () => {
+            if (roofSurface === undefined) {
+                const geo = roofPlan && _roofGeometry(structural.floors[roofPlan.topIdx], structural, scale, roofPlan.topH * scale, roofPlan);
+                roofSurface = geo?.verts ? _roofSurfaceAt(geo.verts) : null;
+            }
+            return roofSurface;
+        };
 
         building.floors.forEach((floor, fi) => {
-            // The roof sits on the top floor with walls: a floor holding only stairs or cabinets never lifts it.
-            if (floor.floorNumber > maxFloorNum && (structural.floors[fi]?.walls || []).length) maxFloorNum = floor.floorNumber;
             _wallH = floor.wallHeightM > 0.5 ? floor.wallHeightM : STOREY_M;
             const wallHScene = _wallH * scale;
             const floorY = floor.z * scale;
@@ -436,7 +455,8 @@ export function buildBuildings(snap, opts = {}) {
                 _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
                 _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
             }
-            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, groundAtXZ, deckCeilings, decks);
+            _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, groundAtXZ, deckCeilings, decks,
+                floor.floorNumber === topNum ? { at: mainRoofAt, outline: mains[bi] } : null);
             _buildCabinets(built, scale, floorY, bGroup, reg);
             // Under a floor above: a drywall ceiling in a finished room, the floor's OSB subfloor over bare walls.
             if (building.floors.some((f) => f.floorNumber > floor.floorNumber)) {
@@ -445,17 +465,11 @@ export function buildBuildings(snap, opts = {}) {
             }
         });
 
-        const topIdx = building.floors.findIndex(f => f.floorNumber === maxFloorNum);
-        if (topIdx >= 0) {
-            // Only a building against a larger one leans on it: the patio, never the house.
-            const area = (m) => (m ? Math.abs(_signedArea(m)) : 0);
-            const shared = mains[bi] ? _sharedEdge(mains[bi], mains.filter((m, j) => j !== bi && m && area(m) > area(mains[bi])), 0.3 * scale) : null;
-            const shape = ROOF_SHAPES.includes(building.roofShape) ? building.roofShape : shared ? 'lean-to' : 'gable';
+        if (roofPlan) {
+            const { topIdx, shape, topH, highEdge } = roofPlan;
             const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering
                 : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
-            const topH = building.floors[topIdx].wallHeightM > 0.5 ? building.floors[topIdx].wallHeightM : STOREY_M;
-            _buildRoof(structural.floors[topIdx], structural, scale, topH * scale, bGroup, reg,
-                { shape, covering, highEdge: shared || (mains[bi] && _longestEdge(mains[bi])), groundAt: groundAtXZ });
+            _buildRoof(structural.floors[topIdx], structural, scale, topH * scale, bGroup, reg, { shape, covering, highEdge, groundAt: groundAtXZ });
         }
 
         group.add(bGroup);
@@ -3137,7 +3151,10 @@ export function updateWallCutaway(group, camera, dt = 0) {
 // panels: standing-seam metal in place of shingles (a run's Metal Cover). fall(p): the way the roof falls at a scene
 // point ({x, z}, horizontal), when the caller knows it (a run's roof): courses run square to it and seams along it, on
 // however shallow a pitch.
-function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false, fall = null } = {}) {
+// A building's roof planes before _buildRoof dresses them: its outlines, siding look, overhangs, the plane's base
+// height, and the triangles (verts: x, y, z per vertex; roof faces and near-vertical gable ends). given: an attached
+// run's own planes, used as they are.
+function _roofGeometry(topFloor, building, scale, wallH, { shape = 'gable', highEdge = null, given = null } = {}) {
     const eaveY = topFloor.z * scale + wallH;
     const maxRidgeScene = MAX_RIDGE_M * scale;
 
@@ -3160,6 +3177,38 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
     else if (outlines && shape === 'flat') verts = _flatVerts(outlines[0], roofBase, scale);
     verts ??= (outlines && _crossGableVerts(outlines, roofBase, maxRidgeScene, scale, overhangs))
         || _boxGableVerts(building, scale, roofBase, maxRidgeScene, overhangs.eave);
+    return { eaveY, maxRidgeScene, outlines, sidingLook, smallShed, overhangs, roofBase, verts };
+}
+
+// The roof's surface height at a plan point (scene x, z): the highest roof face over it, with that face's plane
+// (y = a x + b z + c), or null where no roof face covers it. Gable ends are left out.
+function _roofSurfaceAt(verts) {
+    const faces = [];
+    for (let t = 0; t < verts.length / 9; t++) {
+        const o = t * 9, P = [0, 1, 2].map((k) => ({ x: verts[o + k * 3], y: verts[o + k * 3 + 1], z: verts[o + k * 3 + 2] }));
+        const ux = P[1].x - P[0].x, uy = P[1].y - P[0].y, uz = P[1].z - P[0].z, vx = P[2].x - P[0].x, vy = P[2].y - P[0].y, vz = P[2].z - P[0].z;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.hypot(nx, ny, nz);
+        if (!nl || Math.abs(ny / nl) < 0.2) continue;
+        faces.push({ P, a: -nx / ny, b: -nz / ny, c: (nx * P[0].x + ny * P[0].y + nz * P[0].z) / ny });
+    }
+    return (x, z) => {
+        let best = null;
+        for (const f of faces) {
+            const [A, B, C] = f.P, den = (B.z - C.z) * (A.x - C.x) + (C.x - B.x) * (A.z - C.z);
+            if (Math.abs(den) < 1e-12) continue;
+            const l0 = ((B.z - C.z) * (x - C.x) + (C.x - B.x) * (z - C.z)) / den, l1 = ((C.z - A.z) * (x - C.x) + (A.x - C.x) * (z - C.z)) / den;
+            if (l0 < -1e-6 || l1 < -1e-6 || 1 - l0 - l1 < -1e-6) continue;
+            const y = f.a * x + f.b * z + f.c;
+            if (!best || y > best.y) best = { y, plane: f };
+        }
+        return best;
+    };
+}
+
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false, fall = null, trimOutside = null } = {}) {
+    const g = _roofGeometry(topFloor, building, scale, wallH, { shape, highEdge, given });
+    const { eaveY, maxRidgeScene, outlines, sidingLook, smallShed, overhangs, roofBase } = g;
+    const verts = g.verts;
     if (!verts) return;
     if (roofBase !== eaveY) {
         for (let t = 0; t < verts.length / 9; t++) {
@@ -3265,7 +3314,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         }
         ({ trim: trims, trusses, sides: trimSides } = _roofTrim(pos, roofIdx.length, scale, {
             trimColor: residential ? TRIM_COLOR : 0x5c626c, gutters: gutters && !given,
-            outline: topLoop, soffits: !smallShed, groundAt, groundY: (ground ? ground.z : topFloor.z) * scale, eaveY, overhangs,
+            outline: topLoop, soffits: !smallShed, groundAt, groundY: (ground ? ground.z : topFloor.z) * scale, eaveY, overhangs, trimOutside,
         }));
         underside = _roofUnderside(pos, uv, roofIdx.length, scale);
         // Under the trusses' bottom chords (_trusses hangs them below the roof plane, which meets the wall tops).
@@ -3386,7 +3435,9 @@ const TRIM_CORNER_SLACK_M = 0.6;    // a downspout takes a second wall within th
 
 // pos / roofTris: the roof's triangles (scene units), roof faces first. opts: { trimColor, gutters, outline (the top
 // floor's loop, which the eaves overhang), groundY }. Returns the meshes.
-function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits = true, groundAt = null, groundY, eaveY, overhangs = ROOF_OVERHANG.residential }) {
+// trimOutside: a loop (scene) whose inside takes no fascia, gutter, or soffit: where an attached run's roof runs back over
+// the house to meet its roof, its edges there are valleys.
+function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits = true, groundAt = null, groundY, eaveY, overhangs = ROOF_OVERHANG.residential, trimOutside = null }) {
     const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
     const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
     const sy = scale, up = new THREE.Vector3(0, 1, 0);
@@ -3444,6 +3495,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             continue;
         }
         const f = e.faces[0];
+        if (trimOutside && _inPoly((e.a.x + e.b.x) / 2, (e.a.z + e.b.z) / 2, trimOutside)) continue;
         fascia.push({ a: e.a, b: e.b, ka: e.ka, kb: e.kb, n: f.n, id: f.id });
         // An eave: level, with its plane rising away from it. Gathered, then joined into runs below. A sloped plane and
         // any rise at all: a plane cut into thin strips along its eave rises only a few centimeters across each.
@@ -4441,7 +4493,9 @@ function _offsetRun(run, fpScene, d, loop) {
 // without it every post stands on the extension's ground.
 // ceilings: the decks' caps on the ground (see buildBuildings); each deck adds its own before standing its posts.
 // decks: the building's decks on every floor (buildBuildings); a roof stops round a higher one it would cut through.
-function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null, ceilings = null, decks = []) {
+// mainRoof: on the building's top floor, { at() -> the main roof's surface lookup (_roofSurfaceAt) or null, outline (the
+// building's main loop, scene) }: a porch's own gable runs back over the house to meet that roof.
+function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, parent, reg, surfaceY = new Map(), groundAt = new Map(), slopeAt = null, ceilings = null, decks = [], mainRoof = null) {
     if (!ext.size) return;
     const sy = scale, highY = floorY + wallH, maxRise = 1.2 * sy;
     const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering : 'shingles';
@@ -4466,7 +4520,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         }
 
         // A roofed run: posts and a header along the run, the roof falling from the eave at the outline to them.
-        let roofVerts = null, roofFall = null;
+        let roofVerts = null, roofFall = null, roofTrimOutside = null;
         const bays = [], gates = [];
         if (EXT_ROOFED.includes(x.roof)) {
             let nx = -dz / L, nz = dx / L;
@@ -4491,11 +4545,12 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 // eaves along its sides at the clearance or higher (the ridge meets the wall tops where the eaves allow),
                 // the gable closed at the front. The header stays level at the eaves.
                 const gable = x.roof === 'gable';
-                let eaveG = top, uOf = null, mid = 0;
+                let eaveG = top, uOf = null, mid = 0, half = 0;
+                const ux = dx / L, uz = dz / L;
                 if (gable) {
-                    const ux = dx / L, uz = dz / L;
                     uOf = (p) => (p.x - edge.a.x) * ux + (p.z - edge.a.z) * uz;
-                    const us = pts.map(uOf), u0 = Math.min(...us), u1 = Math.max(...us), half = (u1 - u0) / 2;
+                    const us = pts.map(uOf), u0 = Math.min(...us), u1 = Math.max(...us);
+                    half = (u1 - u0) / 2;
                     mid = (u0 + u1) / 2;
                     eaveG = Math.max(minTop, highY - half * ROOF_PITCH);
                     y = (p) => eaveG + ROOF_PITCH * Math.max(0, half - Math.abs(uOf(p) - mid));
@@ -4563,7 +4618,30 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                     const side = (sg) => (q) => sg * (uOf(q) - mid);
                     const onRidge = (a, b) => Math.abs(uOf(a) - mid) < 1e-4 * scale && Math.abs(uOf(b) - mid) < 1e-4 * scale;
                     const halves = [-1, 1].map((sg) => _planeRoof(_clipLoop(fpS, side(sg)), _clipLoop(eaves, side(sg)), y, eaveG, [], onRidge));
-                    roofVerts = new Float32Array([...halves[0], ...halves[1]]);
+                    // Under the house's own roof (a porch off the top floor), the gable runs on back over the house until its
+                    // ridge meets that roof, each plane cut where it drops below the roof's: the two valleys of a cross-gable.
+                    // Stopped at the wall, it stood against the house with the main roof above and behind it.
+                    const surf = mainRoof?.at();
+                    const ridgeY = eaveG + ROOF_PITCH * half;
+                    const wallAt = (u) => ({ x: edge.a.x + ux * u, z: edge.a.z + uz * u });
+                    let back = 0, plane = null;
+                    for (let s = 0.05 * scale; surf && s < 30 * scale; s += 0.05 * scale) {
+                        const q = wallAt(mid), hit = surf(q.x - nx * s, q.z - nz * s);
+                        if (hit && hit.y >= ridgeY) { back = s; plane = hit.plane; break; }
+                    }
+                    if (plane) {
+                        const eu = eaves.map(uOf), e0 = Math.min(...eu), e1 = Math.max(...eu), far = back + 0.2 * scale;
+                        const a0 = wallAt(e0), a1 = wallAt(e1);
+                        const over = [a0, a1, { x: a1.x - nx * far, z: a1.z - nz * far }, { x: a0.x - nx * far, z: a0.z - nz * far }];
+                        // Kept where the porch's plane stands above the house roof's (f <= 0 keeps).
+                        const below = (q) => (plane.a * q.x + plane.b * q.z + plane.c) - y(q);
+                        for (const sg of [-1, 1]) {
+                            const part = _clipLoop(_clipLoop(over, side(sg)), below);
+                            if (part.length >= 3) halves.push(_planeRoof(part, part, y, eaveG, [], onRidge));
+                        }
+                        roofTrimOutside = mainRoof.outline;
+                    }
+                    roofVerts = new Float32Array(halves.flatMap((h) => [...h]));
                 } else roofVerts = _planeRoof(fpS, eaves, y, top, cuts);
             }
         }
@@ -4728,7 +4806,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         for (const s of gates) _buildOpening(s, w, scale, surfY, 0, (mesh) => { parent.add(mesh); reg.solids.push(mesh); });
         // Metal Cover: standing-seam metal panels; Lean-to: the building's covering (shingles unless it is set otherwise).
         if (roofVerts) _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg,
-            { covering, verts: roofVerts, panels: x.roof === 'metal', fall: roofFall });
+            { covering, verts: roofVerts, panels: x.roof === 'metal', fall: roofFall, trimOutside: roofTrimOutside });
         // The deck, its railings, and a stair to or from it fade with the cutaway (its roof has its own).
         const fp = x.footprint.map((q) => ({ x: q.x, z: q.y }));
         const parts = [...new Set([
