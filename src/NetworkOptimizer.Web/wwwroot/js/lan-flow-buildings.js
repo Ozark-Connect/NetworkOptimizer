@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=32';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=33';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -2839,7 +2839,10 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
     const holes = new Map();
     const floors = [...(building.floors || [])].sort((a, b) => a.floorNumber - b.floorNumber);
     // Each floor's outline and extensions, for a stair's Auto material (raw walls: both ignore doors and windows).
-    const ctx = new Map(floors.map((f) => [f.floorNumber, { main: floorMainLoop(f.walls || [], _kindOf), extensions: [...extensionRuns(f.walls || [], _kindOf).values()] }]));
+    const metalRails = (f) => (f.walls || []).flatMap((w) => (w.points || []).slice(1).map((q, i) => ({ a: w.points[i], b: q, m: _segMat(w, i) })))
+        .filter((s) => s.m === 'guardrail_metal');
+    const ctx = new Map(floors.map((f) => [f.floorNumber, { main: floorMainLoop(f.walls || [], _kindOf),
+        extensions: [...extensionRuns(f.walls || [], _kindOf).values()], metalRails: metalRails(f) }]));
     const looks = new Map();
     for (const floor of floors) {
         for (const st of floor.stairs || []) {
@@ -2911,10 +2914,15 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
 }
 
 // A stair look's [tread, trim, rail] materials: trim is the risers and stringers, rail the handrails, posts, and
-// balusters. Painted Wood is wood treads with white paint; Concrete takes metal rails.
+// balusters. Painted Wood is wood treads with white paint; Concrete takes metal rails, and so does Auto's painted-metal
+// (an indoor stair beside a metal railing).
 function _stairMaterials(look) {
     const metal = () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH });
     switch (look) {
+        case 'painted-metal': {
+            const trim = new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0 });
+            return [_stairTreadMaterial(), trim, metal()];
+        }
         case 'wood': { const t = _stairTreadMaterial(); return [t, t, t]; }
         case 'metal': { const m = metal(); return [m, m, m]; }
         case 'concrete': {

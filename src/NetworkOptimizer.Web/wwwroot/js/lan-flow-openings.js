@@ -1603,7 +1603,21 @@ export function stairAutoMaterial(points, here, there) {
         if (walked + L >= total / 2 && L > 0) { const t = (total / 2 - walked) / L; mid = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; break; }
         walked += L;
     }
-    return here && here.main && !_insideXY(mid, here.main) ? 'wood' : 'painted';
+    if (here && here.main && !_insideXY(mid, here.main)) return 'wood';
+    // Indoors, a stair beside a metal railing (its stairwell's, on either floor) takes metal rails to match it.
+    const near = (ctx) => ((ctx && ctx.metalRails) || []).some((r) => points.some((p, i) => {
+        const q = points[Math.min(i + 1, points.length - 1)];
+        return [0, 0.25, 0.5, 0.75, 1].some((k) => _segDistXY({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k }, r.a, r.b) <= STAIR_METAL_RAIL_M);
+    }));
+    return near(here) || near(there) ? 'painted-metal' : 'painted';
+}
+
+const STAIR_METAL_RAIL_M = 1.0;   // a metal railing this near a stair's line sets its rails metal
+
+function _segDistXY(p, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+    return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
 }
 
 // -- cabinets ------------------------------------------------------------------------------------------------------
