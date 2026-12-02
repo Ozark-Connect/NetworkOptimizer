@@ -3074,6 +3074,16 @@
         StateHasChanged();
     }
 
+    /// <summary>Delete with an underlay selected: the same confirm as the Delete Underlay button.</summary>
+    [JSInvokable]
+    public Task OnUnderlayDeleteKeyFromJs()
+    {
+        if (IsReadOnly || _selectedImage == null) return Task.CompletedTask;
+        _showDeleteUnderlay = true;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
     // ── AP markers (match Coverage Map) ──────────────────────────────
 
     /// <summary>
