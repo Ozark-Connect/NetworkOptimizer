@@ -3351,7 +3351,8 @@ export class LanFlowMap {
                         target.add(panOffset);
                     }
                     if (this._keys['q'] || this._keys['e']) {
-                        const lift = (this._keys['e'] ? 1 : -1) * panDist;
+                        // At least a storey a second: the pace shrinks with height over the floor, so near one it crawled.
+                        const lift = (this._keys['e'] ? 1 : -1) * Math.max(panDist, CEILING_M * (this._anchorScale || 1) * dt);
                         cam.position.y += lift;
                         target.y += lift;
                     }
