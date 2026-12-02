@@ -71,6 +71,26 @@ public class FloorPlanWallMaterialsTests
             Line("exterior_residential", (0, 0), (0, S), (S, S)),
             Line("exterior_residential", (S, S), (S, 0), (2e-6, 0)))).Should().BeFalse();
 
+    // A wall through points with a material per segment.
+    private static string Mixed(string[] materials, params (double Lat, double Lng)[] pts) =>
+        "{\"points\":[" + string.Join(",", pts.Select(p => FormattableString.Invariant($"{{\"lat\":{p.Lat},\"lng\":{p.Lng}}}"))) +
+        "],\"material\":\"" + materials[0] + "\",\"materials\":[" + string.Join(",", materials.Select(m => "\"" + m + "\"")) + "]}";
+
+    [Fact]
+    public void An_outline_side_that_runs_on_indoors_still_closes_the_outline() =>
+        // The last two sides start a wall that carries on through the house as drywall, a door in it.
+        FloorPlanWallMaterials.HasOutline(Floor(
+            Mixed(new[] { "exterior_residential", "door_metal", "exterior_residential", "exterior_commercial" },
+                (S, 0), (S, S / 4), (S, S / 2), (S, S), (0, S)),
+            Mixed(new[] { "exterior_residential", "exterior_residential", "drywall", "door_wood" },
+                (0, S), (0, 0), (S, 0), (S / 2, S / 2), (S / 4, S / 4)))).Should().BeTrue();
+
+    [Fact]
+    public void Interior_walls_meeting_in_a_loop_are_not_the_outline_in_pieces() =>
+        FloorPlanWallMaterials.HasOutline(Floor(
+            Line("drywall", (0, 0), (0, S), (S, S)),
+            Line("drywall", (S, S), (S, 0), (0, 0)))).Should().BeFalse();
+
     [Fact]
     public void Railing_pieces_meeting_end_to_end_are_not_an_outline() =>
         FloorPlanWallMaterials.HasOutline(Floor(

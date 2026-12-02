@@ -137,58 +137,63 @@ public static class FloorPlanWallMaterials
     private const double OutlineJoinM = 0.05;
 
     /// <summary>
-    /// The floor's closed shapes: each closed wall, and each loop of open structural walls (any segment not a
-    /// guardrail or Open (Posts)) that meet end to end within <see cref="OutlineJoinM"/>, as one closed wall (a wall
-    /// may run either way). An outline drawn in pieces is still its outline. KEEP IN SYNC: lan-flow-openings.js
-    /// joinOutlineChains.
+    /// The floor's closed shapes: each closed wall, and the outline drawn in pieces, as one closed wall: a loop of
+    /// exterior segments (and the doors and windows beside them), wherever they sit in their walls (an outline side
+    /// can be the start of a wall that runs on indoors), whose ends meet within <see cref="OutlineJoinM"/>.
+    /// KEEP IN SYNC: lan-flow-openings.js floorMainLoop's outline in pieces.
     /// </summary>
     private static IEnumerable<Wall> Loops(List<Wall> walls)
     {
         foreach (var w in walls.Where(IsClosed)) yield return w;
-        var open = walls.Where(w => w.Points.Count >= 2 && !IsClosed(w) && SegmentMaterials(w).Any(Structural)).ToList();
-        var used = new HashSet<Wall>();
-        foreach (var first in open)
+        // The outline's segments: exterior ones, and an opening with an exterior segment beside it in its wall.
+        var segs = new List<(Point A, Point B, string Mat)>();
+        foreach (var w in walls.Where(w => !IsClosed(w) && w.Points.Count >= 2))
         {
-            if (used.Contains(first)) continue;
-            var members = new List<Wall> { first };
-            var points = new List<Point>(first.Points);
-            var materials = new List<string>(SegmentMaterials(first));
+            var mats = SegmentMaterials(w).ToList();
+            bool Ext(int i) => i >= 0 && i < mats.Count && mats[i].StartsWith("exterior", StringComparison.OrdinalIgnoreCase);
+            for (var i = 0; i < mats.Count; i++)
+            {
+                var kind = WiFi.Data.WallHeights.KindOf(mats[i]);
+                var opening = kind is WiFi.Data.WallKind.Door or WiFi.Data.WallKind.Window;
+                if (!Ext(i) && !(opening && (Ext(i - 1) || Ext(i + 1)))) continue;
+                if (Near(w.Points[i], w.Points[i + 1], 0.01)) continue;   // a doubled point
+                segs.Add((w.Points[i], w.Points[i + 1], mats[i]));
+            }
+        }
+        var used = new bool[segs.Count];
+        for (var s0 = 0; s0 < segs.Count; s0++)
+        {
+            if (used[s0]) continue;
+            var taken = new List<int> { s0 };
+            var points = new List<Point> { segs[s0].A, segs[s0].B };
+            var materials = new List<string> { segs[s0].Mat };
             var closes = false;
             while (true)
             {
                 var end = points[^1];
-                if (members.Count > 1 && Near(end, first.Points[0])) { closes = true; break; }
-                // An interior wall can start at an outline corner too: an exterior start prefers an exterior piece.
-                var at = open.Where(w => !members.Contains(w) && !used.Contains(w) && (Near(w.Points[0], end) || Near(w.Points[^1], end))).ToList();
-                var next = (IsExterior(first) ? at.FirstOrDefault(IsExterior) : null) ?? at.FirstOrDefault();
-                if (next == null) break;
-                var reversed = !Near(next.Points[0], end);
-                var nextPoints = reversed ? Enumerable.Reverse(next.Points).ToList() : next.Points;
-                var nextMaterials = SegmentMaterials(next).ToList();
-                if (reversed) nextMaterials.Reverse();
-                points.AddRange(nextPoints.Skip(1));
-                materials.AddRange(nextMaterials);
-                members.Add(next);
+                if (taken.Count > 2 && Near(end, points[0])) { closes = true; break; }
+                var next = -1;
+                for (var j = 0; j < segs.Count && next < 0; j++)
+                    if (!used[j] && !taken.Contains(j) && (Near(segs[j].A, end) || Near(segs[j].B, end))) next = j;
+                if (next < 0) break;
+                var forward = Near(segs[next].A, end);
+                points.Add(forward ? segs[next].B : segs[next].A);
+                materials.Add(segs[next].Mat);
+                taken.Add(next);
             }
-            if (!closes || points.Count < 4) continue;
+            if (!closes) continue;
             points[^1] = new Point { Lat = points[0].Lat, Lng = points[0].Lng };
-            foreach (var m in members) used.Add(m);
+            foreach (var j in taken) used[j] = true;
             yield return new Wall { Points = points, Material = materials[0], Materials = materials };
         }
     }
 
-    private static bool Structural(string material) =>
-        WiFi.Data.WallHeights.KindOf(material) != WiFi.Data.WallKind.Guardrail && material != "open_posts";
-
-    private static bool IsExterior(Wall w) =>
-        SegmentMaterials(w).Any(m => m.StartsWith("exterior", StringComparison.OrdinalIgnoreCase));
-
     // Plan distance between two lat/lng points, in meters (flat over a building's size).
-    private static bool Near(Point a, Point b)
+    private static bool Near(Point a, Point b, double withinM = OutlineJoinM)
     {
         var dy = (a.Lat - b.Lat) * 110540;
         var dx = (a.Lng - b.Lng) * 111320 * Math.Cos(a.Lat * Math.PI / 180);
-        return Math.Sqrt(dx * dx + dy * dy) <= OutlineJoinM;
+        return Math.Sqrt(dx * dx + dy * dy) <= withinM;
     }
 
     private static bool IsClosed(Wall w) =>

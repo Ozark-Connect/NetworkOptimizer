@@ -1211,7 +1211,8 @@ const _outside = (pt, loop) => !_insideXY(pt, loop) && _loopDistXY(pt, loop) > E
 
 /**
  * A floor's main loop: the largest closed wall (4 or more points, first and last within 5 cm) that is not all
- * guardrail. Its points without the repeated last one, or null. walls and kindOf as for extensionRuns.
+ * guardrail; with none, the outline drawn in pieces (_outlineInPieces). Its points without the repeated last one, or
+ * null. walls and kindOf as for extensionRuns.
  */
 export function floorMainLoop(walls, kindOf) {
     let best = null, area = 0;
@@ -1224,7 +1225,52 @@ export function floorMainLoop(walls, kindOf) {
         const a = Math.abs(_areaXY(p.slice(0, -1)));
         if (a > area) { area = a; best = p.slice(0, -1); }
     }
+    if (best) return best;
+    for (const loop of _outlineInPieces(walls, kindOf)) {
+        const a = Math.abs(_areaXY(loop));
+        if (a > area) { area = a; best = loop; }
+    }
     return best;
+}
+
+/**
+ * The outline drawn in pieces: loops of exterior segments (and a door or window beside one in its wall), wherever they
+ * sit in their open walls (an outline side can start a wall that runs on indoors), ends meeting within
+ * OUTLINE_JOIN_M. Each loop's points, the last not repeated. KEEP IN SYNC: FloorPlanWallMaterials.Loops (C#).
+ */
+function _outlineInPieces(walls, kindOf) {
+    const segs = [];
+    for (const w of walls || []) {
+        const p = w && w.points || [], n = p.length - 1;
+        if (n < 1 || _closed(p)) continue;
+        const mat = (i) => (w.materials && w.materials[i]) || w.material;
+        const ext = (i) => i >= 0 && i < n && typeof mat(i) === 'string' && mat(i).startsWith('exterior');
+        for (let i = 0; i < n; i++) {
+            const k = _segKindOf(w, i, kindOf), opening = k === 'door' || k === 'window';
+            if (!ext(i) && !(opening && (ext(i - 1) || ext(i + 1)))) continue;
+            if (Math.hypot(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y) <= 0.01) continue;   // a doubled point
+            segs.push([p[i], p[i + 1]]);
+        }
+    }
+    const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= OUTLINE_JOIN_M;
+    const used = new Set(), loops = [];
+    for (let s0 = 0; s0 < segs.length; s0++) {
+        if (used.has(s0)) continue;
+        const taken = [s0], pts = [segs[s0][0], segs[s0][1]];
+        let closes = false;
+        for (;;) {
+            const end = pts[pts.length - 1];
+            if (taken.length > 2 && near(end, pts[0])) { closes = true; break; }
+            const j = segs.findIndex((s, k) => !used.has(k) && !taken.includes(k) && (near(s[0], end) || near(s[1], end)));
+            if (j < 0) break;
+            pts.push(near(segs[j][0], end) ? segs[j][1] : segs[j][0]);
+            taken.push(j);
+        }
+        if (!closes) continue;
+        for (const k of taken) used.add(k);
+        loops.push(pts.slice(0, -1));
+    }
+    return loops;
 }
 
 // The nearest point of the loop to pt: { k, t } on edge k (loop[k] to loop[k + 1]), t from 0 to 1.
@@ -1333,7 +1379,8 @@ export function splitMixedRails(walls, kindOf) {
  * within OUTLINE_JOIN_M and close a loop, joined into one closed wall, so the floor has its outline (floorMainLoop and
  * everything after it want one closed wall). A wall may run either way (reversed, its sides' colors swap); the loop's
  * last point is its first. Returns a new list: the joined walls are replaced, every other wall is the same object; a
- * joined wall's `_from` holds the walls it was made of. KEEP IN SYNC: FloorPlanWallMaterials.Loops (C#).
+ * joined wall's `_from` holds the walls it was made of. Whole walls only, for the build to draw one closed wall: an
+ * outline whose side runs on indoors in the same wall stays in its walls, and floorMainLoop finds it by its segments.
  */
 export function joinOutlineChains(walls, kindOf) {
     const KEYS = ['materials', 'bands', 'spans', 'colors', 'styles'];
