@@ -2520,6 +2520,22 @@ function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn,
 // A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. Opaque (only the glass
 // infill is see-through), never part of the cutaway: it is low and never hides a room. It casts its own shadow.
 // mitreA / mitreB: the scene cut planes' normals where the top rail turns into another run's (null: square).
+// A wood guardrail's look: grain in its paint color, else the bare guardrail wood.
+function _railWoodMaterial(color) {
+    const entry = _texEntry('leaf_grain');
+    const m = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0 });
+    m.color.copy(color ? _paintColor(color, entry.mean, 'guardrail_wood') : new THREE.Color(REALISTIC_COLORS.guardrail_wood));
+    return m;
+}
+
+// The same look without the grain, for an instanced unit box (a texture would stretch along it): the tint times the
+// grain's mean, in linear.
+function _railWoodFlatMaterial(color) {
+    const entry = _texEntry('leaf_grain');
+    const tint = color ? _paintColor(color, entry.mean, 'guardrail_wood') : new THREE.Color(REALISTIC_COLORS.guardrail_wood);
+    return new THREE.MeshStandardMaterial({ color: tint.multiplyScalar(Math.pow(entry.mean, 2.2)), roughness: 0.6, metalness: 0 });
+}
+
 function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd, mitreA = null, mitreB = null }) {
     const first = parent.children.length;
     const H = _wallH;
@@ -2527,11 +2543,8 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
     const [colorA, colorB] = _segColors(wall, s.i);
     const color = [colorA, colorB].find((c) => c && c !== UNFINISHED) || null;
     let solid;
-    if (s.mat === 'guardrail_wood') {
-        const entry = _texEntry('leaf_grain');
-        solid = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0 });
-        solid.color.copy(color ? _paintColor(color, entry.mean, 'guardrail_wood') : new THREE.Color(REALISTIC_COLORS.guardrail_wood));
-    } else {
+    if (s.mat === 'guardrail_wood') solid = _railWoodMaterial(color);
+    else {
         solid = new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH });
     }
     const geo = new Geo(), glassGeo = new Geo();
@@ -4482,7 +4495,14 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         gates.push({ a, b, segLenM, mat, i: s.i, band: _segBand(w, s.i, mat, segLenM), doorStyle: _segStyle(w, s.i) });
                     }
                 }
-                const posts = _barsMesh(bars, wood(), scale);
+                // Posts and header match the run's wood railing (its paint, else its bare wood); with none, plain wood.
+                let railLook = null;
+                for (let i = 0; i < w.points.length - 1 && !railLook?.color; i++) {
+                    if (_segMat(w, i) !== 'guardrail_wood') continue;
+                    const c = _segColors(w, i).find((v) => v && v !== UNFINISHED) || null;
+                    if (!railLook || c) railLook = { color: c };
+                }
+                const posts = _barsMesh(bars, railLook ? _railWoodFlatMaterial(railLook.color) : wood(), scale);
                 parent.add(posts);
                 reg.solids.push(posts);
                 // Over the whole footprint, which closes across a railing's opening to the building (an exit-way), not
