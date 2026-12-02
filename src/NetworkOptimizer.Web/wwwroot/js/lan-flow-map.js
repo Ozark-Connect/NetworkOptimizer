@@ -172,6 +172,7 @@ import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
 import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=40';
+import { floorMainLoop } from './lan-flow-openings.js?v=34';
 
 const COLORS = {
     background: 0x1c2128,
@@ -3749,6 +3750,11 @@ export class LanFlowMap {
                     }
                     if (Math.abs(a) / 2 > outlineArea) { outlineArea = Math.abs(a) / 2; outline = pts; }
                 }
+                // The floor's main loop where it has one (an outline drawn in pieces, or one wall that runs on indoors past
+                // where it closes), as the 3D builder and Signal Map read it: a whole wall taken as a loop then cut across
+                // the house, and devices inside read as outdoors.
+                const main = floorMainLoop(f.walls || [], (m) => _segKind({ material: m }, 0));
+                if (main) outline = main.map((pt) => ({ x: -pt.x * scale, z: pt.y * scale }));
                 if (segs.length) this._wallSegs.push({ z: f.z ?? 0, level: f.floorNumber, segs, cableSegs, outline, building });
             }
         });
