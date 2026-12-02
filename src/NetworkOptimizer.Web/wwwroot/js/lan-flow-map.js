@@ -244,7 +244,10 @@ const ROAM_FADE_MS = 350;
 // Reposition keys (WASD): the share of the camera's distance a device moves per second at full speed.
 const REPOSITION_NUDGE_RATE = 0.16;
 
-// Map mode's pace (_groundRange): the shallowest look down it measures along, as -dir.y (sin 15 degrees).
+// Map mode's WASD/QE pace, in metres per second, the same wherever the camera is.
+const MAP_KEY_PACE_M = 3;
+
+// Map mode's wheel and drag pace (_groundRange): the shallowest look down it measures along, as -dir.y (sin 15 degrees).
 const MIN_PACE_PITCH = 0.26;
 
 // Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
@@ -3316,12 +3319,11 @@ export class LanFlowMap {
                     const cam = this.camera;
                     const target = this.controls.target;
                     const offset = cam.position.clone().sub(target);
-                    // Map mode's pivot sits a head's turn in front of the camera (_holdHeadTurn): its moves keep the pace
-                    // of the ground in view instead.
-                    const dist = this._controlMode === 'map' ? this._groundRange() : offset.length();
+                    const dist = offset.length();
                     // Per second, not per frame (a faster screen moved faster): 5/8 of the old 60 fps rates, which were too quick.
+                    // Map mode moves at one fixed pace wherever the camera is; Orbit's scales with its distance to the pivot.
                     const zoomStep = dist * 0.5625 * dt;
-                    const panDist = dist * 0.3 * dt;
+                    const panDist = this._controlMode === 'map' ? MAP_KEY_PACE_M * (this._anchorScale || 1) * dt : dist * 0.3 * dt;
 
                     if (this._controlMode === 'map' && (this._keys['w'] || this._keys['s'])) {
                         const ahead = new THREE.Vector3();
@@ -3351,8 +3353,7 @@ export class LanFlowMap {
                         target.add(panOffset);
                     }
                     if (this._keys['q'] || this._keys['e']) {
-                        // At least a storey a second: the pace shrinks with height over the floor, so near one it crawled.
-                        const lift = (this._keys['e'] ? 1 : -1) * Math.max(panDist, CEILING_M * (this._anchorScale || 1) * dt);
+                        const lift = (this._keys['e'] ? 1 : -1) * panDist;
                         cam.position.y += lift;
                         target.y += lift;
                     }
@@ -5092,7 +5093,7 @@ export class LanFlowMap {
     }
 
     // How far the camera looks to the surface under it (the floor it is over, else the ground) along its view, within
-    // the zoom limits: the pace a pan or a key move keeps. Never the y = 0 plane: a basement camera sat under it and
+    // the zoom limits: the pace a wheel walk or a drag pan keeps (keys move at MAP_KEY_PACE_M). Never the y = 0 plane: a basement camera sat under it and
     // crawled. A level or upward view counts as 15 degrees down, so the pace never jumps to the far limit.
     _groundRange() {
         const dir = new THREE.Vector3();
