@@ -4167,6 +4167,38 @@ window.fpEditor = {
         if (!cur.styles || !cur.styles.some(function (s) { return s; })) delete cur.styles;
     },
 
+    // A door or window drawn from partway along a wall's end segment, across that wall's end (over a gap, to another
+    // wall's end): the covered stretch of that wall goes, its end moving to the opening's end on it, so the two never
+    // overlap and the opening joins there. Within 15 cm of the line counts as on it.
+    _trimCoveredEnds: function (cw) {
+        var m = this._map, A = cw.points[0], B = cw.points[1];
+        var cosLat = Math.cos(A.lat * Math.PI / 180);
+        var xy = function (p) { return { x: (p.lng - A.lng) * cosLat * 111320, y: (p.lat - A.lat) * 110540 }; };
+        var b = xy(B), len = Math.hypot(b.x, b.y);
+        if (len < 0.05) return;
+        var ux = b.x / len, uy = b.y / len;
+        var along = function (p) { var q = xy(p); return q.x * ux + q.y * uy; };
+        var off = function (p) { var q = xy(p); return Math.abs(q.x * uy - q.y * ux); };
+        // The point on segment s-e nearest P, if P is within 15 cm of it.
+        var onSeg = function (P, s, e) {
+            var ps = xy(P), ss = xy(s), es = xy(e), dx = es.x - ss.x, dy = es.y - ss.y, l2 = dx * dx + dy * dy;
+            if (l2 < 1e-6) return false;
+            var t = ((ps.x - ss.x) * dx + (ps.y - ss.y) * dy) / l2;
+            return t > 0 && t < 1 && Math.hypot(ss.x + t * dx - ps.x, ss.y + t * dy - ps.y) <= 0.15;
+        };
+        (this._allWalls || []).forEach(function (w) {
+            var p = w.points, n = p.length - 1;
+            if (n < 1 || m.distance(L.latLng(p[0].lat, p[0].lng), L.latLng(p[n].lat, p[n].lng)) <= 0.05) return;
+            [[n, n - 1], [0, 1]].forEach(function (ends) {
+                var E = p[ends[0]], S = p[ends[1]];
+                if (off(E) > 0.15 || along(E) <= 0.05 || along(E) >= len - 0.05) return;
+                // The opening's end that lies on this wall's end segment: the wall's end moves there.
+                var P = onSeg(A, S, E) ? A : onSeg(B, S, E) ? B : null;
+                if (P) p[ends[0]] = { lat: P.lat, lng: P.lng };
+            });
+        });
+    },
+
     // A door just drawn into a partial wall (both its ends among the drawn wall's points) fills that wall's extent,
     // as a door cut into it does: a crawl space access door, not a full door from the floor. Its neighbors' spans,
     // averaged when both are partial.
@@ -5769,6 +5801,7 @@ window.fpEditor = {
             }
 
             if (!didSplit) {
+                if (cw.points.length === 2 && /^(door_|window_)/.test(cw.material || '')) this._trimCoveredEnds(cw);
                 this._allWalls.push(cw);
                 this._joinAtEnds(cw);
             }
