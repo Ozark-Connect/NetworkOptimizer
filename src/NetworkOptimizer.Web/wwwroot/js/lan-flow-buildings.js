@@ -348,6 +348,18 @@ export function buildBuildings(snap, opts = {}) {
         return y;
     });
     group.userData.groundAt = groundAtXZ;
+    // The surface a viewer at (x, y, z) stands over: the highest floor at or under y inside a building's outline, else
+    // the ground. Map mode's moves keep its pace (lan-flow-map.js _groundRange).
+    const levels = buildings.map((b, bi) => mains[bi] && { loop: mains[bi], ys: b.floors.map((f) => f.z * scale).sort((p, q) => q - p) }).filter(Boolean);
+    group.userData.surfaceUnder = (x, y, z) => {
+        let best = null;
+        for (const l of levels) {
+            if (!_insidePoly(l.loop, x, z)) continue;
+            const s = l.ys.find((fy) => fy <= y);
+            if (s != null && (best == null || s > best)) best = s;
+        }
+        return best ?? (groundAtXZ ? groundAtXZ(x, z) : 0);
+    };
 
     buildings.forEach((building, bi) => {
         const structural = structurals[bi];

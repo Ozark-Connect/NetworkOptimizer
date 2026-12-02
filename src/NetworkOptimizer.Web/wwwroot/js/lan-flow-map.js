@@ -162,7 +162,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=166';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=167';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=12';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -243,6 +243,9 @@ const ROAM_FADE_MS = 350;
 
 // Reposition keys (WASD): the share of the camera's distance a device moves per second at full speed.
 const REPOSITION_NUDGE_RATE = 0.16;
+
+// Map mode's pace (_groundRange): the shallowest look down it measures along, as -dir.y (sin 15 degrees).
+const MIN_PACE_PITCH = 0.26;
 
 // Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
 // Floor to floor, and the standard ceiling. KEEP IN SYNC: WallHeights (C#), lan-flow-buildings.js.
@@ -5087,13 +5090,15 @@ export class LanFlowMap {
         this.controls.dispatchEvent({ type: 'change' });
     }
 
-    // How far the camera looks to the ground (y = 0) along its view, within the zoom limits: what the pivot's distance
-    // stood for before Map mode pinned it, and the pace a pan or a key move keeps.
+    // How far the camera looks to the surface under it (the floor it is over, else the ground) along its view, within
+    // the zoom limits: the pace a pan or a key move keeps. Never the y = 0 plane: a basement camera sat under it and
+    // crawled. A level or upward view counts as 15 degrees down, so the pace never jumps to the far limit.
     _groundRange() {
         const dir = new THREE.Vector3();
         this.camera.getWorldDirection(dir);
-        const lo = this.controls.minDistance, hi = this.controls.maxDistance;
-        const r = dir.y < -0.05 ? this.camera.position.y / -dir.y : hi;
+        const lo = this.controls.minDistance, hi = this.controls.maxDistance, p = this.camera.position;
+        const under = this.buildingGroup?.userData?.surfaceUnder?.(p.x, p.y, p.z) ?? 0;
+        const r = Math.max(0, p.y - under) / Math.max(-dir.y, MIN_PACE_PITCH);
         return Math.max(lo, Math.min(hi, r));
     }
 
