@@ -244,8 +244,10 @@ const ROAM_FADE_MS = 350;
 // Reposition keys (WASD): the share of the camera's distance a device moves per second at full speed.
 const REPOSITION_NUDGE_RATE = 0.16;
 
-// Map mode's pace (_mapPace), in metres: keys move 0.3 of it a second (12 m/s), and the wheel and a drag scale by it.
-const MAP_PACE_M = 40;
+// Map mode's key speed (_mapPace), in metres per second: LOW up to the highest roof, HIGH from BAND_M above it.
+const MAP_SPEED_LOW = 8;
+const MAP_SPEED_HIGH = 12;
+const MAP_SPEED_BAND_M = 4;
 
 // Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
 // Floor to floor, and the standard ceiling. KEEP IN SYNC: WallHeights (C#), lan-flow-buildings.js.
@@ -5089,10 +5091,19 @@ export class LanFlowMap {
         this.controls.dispatchEvent({ type: 'change' });
     }
 
-    // Map mode's pace for every move (keys, wheel walk, drag pan), in scene units: fixed wherever the camera is. Never
-    // scale it with height or view: a camera in a basement crawled while one above the roof raced.
+    // Map mode's pace for every move (keys move 0.3 of it a second; the wheel and a drag scale by it), in scene units.
+    // MAP_SPEED_LOW up to the highest roof, easing to MAP_SPEED_HIGH over MAP_SPEED_BAND_M above it. Never scale it with
+    // height over the floor or the view's tilt: a camera in a basement crawled while one above the roof raced.
     _mapPace() {
-        return MAP_PACE_M * (this._anchorScale || 1);
+        const s = this._anchorScale || 1, g = this.buildingGroup;
+        if (g && this._roofTopFor !== g) {
+            this._roofTopFor = g;
+            const box = new THREE.Box3().setFromObject(g);
+            this._roofTop = box.isEmpty() ? 0 : box.max.y;
+        }
+        const t = Math.min(1, Math.max(0, (this.camera.position.y - (this._roofTop || 0)) / (MAP_SPEED_BAND_M * s)));
+        const speed = MAP_SPEED_LOW + (MAP_SPEED_HIGH - MAP_SPEED_LOW) * t * t * (3 - 2 * t);
+        return speed / 0.3 * s;
     }
 
     // Map mode keeps the camera's distance: a turn circles the view's center at a fixed radius, and W/S and Q/E move
