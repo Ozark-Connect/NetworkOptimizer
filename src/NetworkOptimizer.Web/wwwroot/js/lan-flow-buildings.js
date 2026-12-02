@@ -2285,7 +2285,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         // A gate stands on its deck, as the railing beside it does (lifted to the deck's surface), and like the railing is
         // no part of a wall's cutaway: it fades with its run's. In the wall's too, two states set its opacity.
         if (opening) _buildOpening(s, wall, scale, floorY + (lifts.get(wall) || 0), extSign,
-            gate ? (mesh) => { mesh.castShadow = mesh.receiveShadow = true; parent.add(mesh); reg.solids.push(mesh); } : add);
+            gate ? (mesh) => { mesh.castShadow = mesh.receiveShadow = true; mesh.userData.extWall = wall; parent.add(mesh); reg.solids.push(mesh); } : add);
         if (hostMat === 'exterior_shed') {
             // An outside corner where this shed wall meets another: the next wall turns away from this one's outside.
             const outSign = extSign || side, n = { x: -dz / segLen, z: dx / segLen };
@@ -2954,6 +2954,27 @@ function _distToCorner(wall, i, dir) {
         j = nj;
     }
     return d;
+}
+
+// Plan distance (scene units) from p to the segment line {a, b}.
+function _segDist(p, { a, b }) {
+    const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz;
+    const u = L2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / L2)) : 0;
+    return Math.hypot(p.x - a.x - u * dx, p.z - a.z - u * dz);
+}
+
+// A square upright (a post) at p, its faces square to dir, half wide each way, from y0 to y1. UVs in tiles of `tile`
+// (scene units), the grain (v) running up it.
+function _uprightBox(geo, p, dir, half, y0, y1, tile) {
+    const len = Math.hypot(dir.x, dir.z) || 1, d = { x: dir.x / len, z: dir.z / len }, n = { x: -d.z, z: d.x };
+    const C = (sd, sn, y) => ({ x: p.x + (d.x * sd + n.x * sn) * half, y, z: p.z + (d.z * sd + n.z * sn) * half });
+    const W = 2 * half / tile, H = (y1 - y0) / tile, side = [[0, 0], [W, 0], [W, H], [0, H]], cap = [[0, 0], [W, 0], [W, W], [0, W]];
+    const faces = [[[-1, 1], [1, 1], n], [[1, -1], [-1, -1], { x: -n.x, z: -n.z }], [[1, 1], [1, -1], d], [[-1, -1], [-1, 1], { x: -d.x, z: -d.z }]];
+    for (const [[a0, a1], [b0, b1], o] of faces) {
+        geo.quad([C(a0, a1, y0), C(b0, b1, y0), C(b0, b1, y1), C(a0, a1, y1)], { x: o.x, y: 0, z: o.z }, side, 0);
+    }
+    geo.quad([C(-1, 1, y1), C(1, 1, y1), C(1, -1, y1), C(-1, -1, y1)], { x: 0, y: 1, z: 0 }, cap, 0);
+    geo.quad([C(-1, -1, y0), C(1, -1, y0), C(1, 1, y0), C(-1, 1, y0)], { x: 0, y: -1, z: 0 }, cap, 0);
 }
 
 // A box along a to b, halfW to each side of the line, from y0 to y1: square ends. Plain UVs (0..1 a face), or with
@@ -4654,9 +4675,17 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 }
             }
         }
-        if (under.length) {
-            const mat = deck ? wood() : new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0 });
-            const mesh = _barsMesh(under, mat, scale);
+        if (under.length && deck) {
+            // A deck's posts in the wood railing's own material, grain running up them: flat, the corner posts running up
+            // into the railing read washed out beside it.
+            const geo = new Geo(), tile = RAIL_GRAIN_TILE_M * scale;
+            for (const u of under) _uprightBox(geo, u.a, u.n, u.size.w * scale / 2, u.a.y, u.b.y, tile);
+            const mesh = new THREE.Mesh(geo.build(), _railWoodMaterial(null));
+            mesh.castShadow = mesh.receiveShadow = true;
+            parent.add(mesh);
+            reg.solids.push(mesh);
+        } else if (under.length) {
+            const mesh = _barsMesh(under, new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0 }), scale);
             parent.add(mesh);
             reg.solids.push(mesh);
         }
@@ -4705,6 +4734,8 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         const parts = [...new Set([
             ...parent.children.slice(firstPart).filter((o) => !o.userData.wall),
             ...parent.children.filter((o) => o.userData.extWall === w),
+            // An Open (Posts) side's posts and header the run stands against (_buildPosts): a run point on their line.
+            ...parent.children.filter((o) => o.userData.postLine && pts.some((q) => _segDist(q, o.userData.postLine) < 0.3 * scale)),
             ...parent.children.filter((o) => o.userData.stairEnds?.some((q) => _insidePoly(fp, q.x, q.y))),
         ])].filter((o) => o.isMesh);
         _extCutaway(parts, x, scale, reg);
@@ -5111,7 +5142,8 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
     }
     if (!outline) return;
     const H = _wallH, top = floorY + H * scale, half = POST_W_M * scale / 2;
-    const geos = { wood: new Geo(), metal: new Geo() }, seen = new Set();
+    const seen = new Set(), mats = { wood: () => _railWoodMaterial(null),
+        metal: () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH }) };
     // The outline's open sides and guardrails, and any other building wall's Open (Posts) (a line of posts out from
     // the house holding a porch roof's front).
     for (const wall of sFloor.walls || []) {
@@ -5120,7 +5152,7 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
         for (let i = 0; i < pts.length - 1; i++) {
             const mat = _segMat(wall, i), kind = _kindOf(mat);
             if (kind !== 'open' && (kind !== 'guardrail' || wall !== outline)) continue;
-            const geo = mat === 'guardrail_metal' ? geos.metal : geos.wood;
+            const geo = new Geo();
             const p = pts[i], q = pts[i + 1], L = Math.hypot(q.x - p.x, q.y - p.y);
             if (L < 0.05) continue;
             // An Open (Posts) side spans up to a car bay between posts (a drive-in end stays open); a guardrail's run
@@ -5135,18 +5167,15 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
                 geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0, RAIL_GRAIN_TILE_M * scale);
             }
             _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale, top, 0, RAIL_GRAIN_TILE_M * scale);
+            // One mesh a side, wood posts in the wood railing's own material (grain and shade). Its line lets a deck run
+            // it stands on take it into that run's cutaway (_buildExtensions), so it fades with the deck and railing.
+            const mesh = new THREE.Mesh(geo.build(), (mat === 'guardrail_metal' ? mats.metal : mats.wood)());
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            mesh.userData.postLine = { a: toScene(p, scale), b: toScene(q, scale) };
+            parent.add(mesh);
+            reg.solids.push(mesh);
         }
-    }
-    // Wood posts are the wood railing's own material (grain and shade), as the railing and deck beside them are.
-    const mats = { wood: () => _railWoodMaterial(null),
-        metal: () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH }) };
-    for (const k of ['wood', 'metal']) {
-        if (geos[k].empty) continue;
-        const mesh = new THREE.Mesh(geos[k].build(), mats[k]());
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        parent.add(mesh);
-        reg.solids.push(mesh);
     }
 }
 
