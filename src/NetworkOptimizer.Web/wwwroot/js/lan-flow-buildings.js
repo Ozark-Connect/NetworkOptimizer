@@ -371,10 +371,10 @@ export function buildBuildings(snap, opts = {}) {
                 const m = x.footprint.reduce((s, p) => ({ x: s.x + p.x / x.footprint.length, y: s.y + p.y / x.footprint.length }), { x: 0, y: 0 });
                 // Off a floor above the terrain (floor 1 over a walk-out or crawl space), the ground is the terrain under it.
                 const sc = toScene(m, scale), base = c ? c.y(sc.x, sc.z) : fy, ground = c ? base : Math.min(gy, groundAtXZ ? groundAtXZ(sc.x, sc.z) : gy);
-                decks.push({ floorNumber: f.floorNumber, footprint: x.footprint, y: base + _extLift(x, base, ground, scale) });
+                decks.push({ floorNumber: f.floorNumber, footprint: x.footprint, y: base + _extLift(x, base, ground, scale), kind: x.surface === 'deck' ? 'deck' : 'concrete' });
             }
         });
-        const holes = _buildStairs(building, scale, bGroup, reg, { decks, groundAt: groundAtXZ, main: mains[bi] });
+        const holes = _buildStairs(building, scale, bGroup, reg, { decks, groundAt: groundAtXZ, main: mains[bi], floorKind: (f) => _floorSurfaceKind(f, surface) });
         // A floor's openings to the floor below (a loft's railing across a room): no floor there, and no ceiling under it.
         for (const f of building.floors) {
             // The lowest floor has nothing under it to open onto.
@@ -415,9 +415,7 @@ export function buildBuildings(snap, opts = {}) {
             const floorY = floor.z * scale;
             const sFloor = structural.floors[fi];
 
-            // A floor set to Concrete Slab shows the slab: bare in an unfinished building, polished in a finished one.
-            const slab = floor.floorMaterial === 'floor_concrete';
-            const kind = floor.floorNumber < 1 || (slab && surface === 'osb') ? 'concrete' : slab && surface === 'planks' ? 'polished' : surface;
+            const kind = _floorSurfaceKind(floor, surface);
             const crawl = _crawlSpace(sFloor, scale, floorY, wallHScene);
             // A crawl space has no floor: its ground is dirt.
             if (!crawl) _buildFloorPlane(sFloor, scale, floorY, bGroup, kind, grain,
@@ -1387,7 +1385,7 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     _fixNormals(geo);
 
     // Planks, OSB in a shed, concrete in a garage or below ground; UVs in plan meters. Polished concrete is the same
-    // slab, lighter and smooth: low roughness, no relief.
+    // slab, lighter and smooth: a soft sheen, no relief.
     const polished = kind === 'polished';
     const basement = kind === 'concrete';
     const deck = kind === 'deck';
@@ -1417,8 +1415,8 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
         opacity: deck ? DECK_OPACITY : FLOOR_OPACITY,
         depthWrite: false,
         side: THREE.DoubleSide,
-        roughness: basement ? 0.9 : polished ? 0.3 : deck ? 0.8 : 0.75,
-        envMapIntensity: polished ? 0.75 : 1,
+        roughness: basement ? 0.9 : polished ? 0.5 : deck ? 0.8 : 0.75,
+        envMapIntensity: polished ? 0.5 : 1,
         emissive: glow ? new THREE.Color(0xffe0b8) : new THREE.Color(0x000000),
         emissiveMap: glow,
         emissiveIntensity: glow ? 0.45 : 0,
@@ -1577,6 +1575,13 @@ const FINISHED_EXTERIOR = new Set(['exterior', 'exterior_residential', 'exterior
 // is one; it is not a finished exterior for the floor surface (a shed keeps its OSB floor).
 // KEEP IN SYNC: floorPlanEditor.js _segExtSide (every material starting with "exterior").
 const EXTERIOR_SHELL = new Set([...FINISHED_EXTERIOR, 'exterior_shed']);
+// One floor's surface kind for _buildFloorPlane, from its building's (surface). A floor set to Concrete Slab shows the
+// slab: bare in an unfinished building, polished in a finished one. Below grade is bare concrete.
+function _floorSurfaceKind(floor, surface) {
+    const slab = floor.floorMaterial === 'floor_concrete';
+    return floor.floorNumber < 1 || (slab && surface === 'osb') ? 'concrete' : slab && surface === 'planks' ? 'polished' : surface;
+}
+
 function _buildingFloorKind(building) {
     if (CONCRETE_BUILDING.test(building.name || '')) return 'concrete';
     let outer = null;
@@ -2901,13 +2906,17 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
             const s = pts[0], e = pts[pts.length - 1];
             const startDeck = onDeck(floor.floorNumber, s), startY = startDeck ? startDeck.y : floor.z * scale;
             let endY = target ? target.z * scale : startY + (up ? 1 : -1) * STOREY_M * scale;
+            // The surface kind at each end (a deck's or patio's, a floor's, or null on the ground), for a wood stair's color.
+            let endKind = up ? (target ? onDeck(target.floorNumber, e)?.kind ?? where.floorKind?.(target) : null) : (target ? where.floorKind?.(target) : null);
             if (!up) {
                 const below = (where.decks || []).filter((d) => d.floorNumber < floor.floorNumber && d.y < startY - 0.2 * scale && inFp(d.footprint, e))
                     .sort((a, b) => b.y - a.y)[0];
                 const es = toScene({ x: e.x, y: e.z }, scale);
-                if (below) endY = below.y;
-                else if (where.groundAt && where.main && !_insidePoly(where.main, es.x, es.z)) endY = where.groundAt(es.x, es.z);
+                if (below) { endY = below.y; endKind = below.kind; }
+                else if (where.groundAt && where.main && !_insidePoly(where.main, es.x, es.z)) { endY = where.groundAt(es.x, es.z); endKind = null; }
             }
+            const startKind = startDeck ? startDeck.kind : where.floorKind?.(floor);
+            const woodKind = [startKind, endKind].find((k) => k === 'deck' || k === 'planks') || null;
             const riseM = (endY - startY) / scale;
             // A side running against a wall (on this floor or the one it reaches) needs no rail: at least 3 of 5 points
             // along it lie within STAIR_WALL_M of one.
@@ -2948,7 +2957,8 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
             }
             const look = STAIR_MATERIALS.includes(st.material) ? st.material
                 : stairAutoMaterial(pts.map((p) => ({ x: p.x, y: p.z })), ctx.get(floor.floorNumber), target ? ctx.get(target.floorNumber) : null);
-            if (!looks.has(look)) looks.set(look, _stairMaterials(look));
+            const lookKey = look + '|' + (woodKind || '');
+            if (!looks.has(lookKey)) looks.set(lookKey, _stairMaterials(look, woodKind));
             const geo = new Geo();
             for (const b of lay.boxes) {
                 const g = new THREE.BoxGeometry(b.len, b.h, b.w);
@@ -2964,7 +2974,7 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
             // out, so the winding flips back.
             g.applyMatrix4(new THREE.Matrix4().makeTranslation(0, startY, 0).multiply(new THREE.Matrix4().makeScale(-scale, scale, scale)));
             _flipWinding(g);
-            const mesh = new THREE.Mesh(g, looks.get(look));
+            const mesh = new THREE.Mesh(g, looks.get(lookKey));
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             _seeThroughFixture(mesh);
@@ -3010,14 +3020,16 @@ function _stairWalls(footprints, segs, scale) {
 // A stair look's [tread, trim, rail] materials: trim is the risers and stringers, rail the handrails, posts, and
 // balusters. Painted Wood is wood treads with white paint; Concrete takes metal rails, and so does Auto's painted-metal
 // (an indoor stair beside a metal railing).
-function _stairMaterials(look) {
+// woodKind: the wood surface the stair is attached to ('deck' or 'planks'), whose color its wood takes; null keeps
+// the guardrail wood.
+function _stairMaterials(look, woodKind = null) {
     const metal = () => new THREE.MeshStandardMaterial({ color: METAL_COLOR, ...METAL_FINISH });
     switch (look) {
         case 'painted-metal': {
             const trim = new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0 });
-            return [_stairTreadMaterial(), trim, metal()];
+            return [_stairTreadMaterial(woodKind), trim, metal()];
         }
-        case 'wood': { const t = _stairTreadMaterial(); return [t, t, t]; }
+        case 'wood': { const t = _stairTreadMaterial(woodKind); return [t, t, t]; }
         case 'metal': { const m = metal(); return [m, m, m]; }
         case 'concrete': {
             const c = new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0, map: _tiledWallTex(_texEntry('concrete')) });
@@ -3025,16 +3037,42 @@ function _stairMaterials(look) {
         }
         default: {
             const trim = new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.55, metalness: 0 });
-            return [_stairTreadMaterial(), trim, trim];
+            return [_stairTreadMaterial(woodKind), trim, trim];
         }
     }
 }
 
-function _stairTreadMaterial() {
+// Grain tinted so it averages the wood surface's color (the surface texture's mean times its material color, linear).
+function _stairTreadMaterial(woodKind = null) {
     const entry = _texEntry('leaf_grain');
     const m = new THREE.MeshStandardMaterial({ map: _tiledWallTex(entry), roughness: 0.6, metalness: 0 });
-    m.color.set(REALISTIC_COLORS.guardrail_wood);
+    const avg = woodKind && _woodSurfaceMean(woodKind);
+    if (avg) m.color.copy(avg).multiplyScalar(1 / Math.max(0.2, Math.pow(entry.mean, 2.2)));
+    else m.color.set(REALISTIC_COLORS.guardrail_wood);
     return m;
+}
+
+// The average color (linear) of a wood floor surface as _buildFloorPlane draws it: deck boards, or planks under
+// FLOOR_COLOR. Cached per kind and texture size.
+const _woodMeans = new Map();
+function _woodSurfaceMean(kind) {
+    const src = kind === 'deck' ? _deckFloorTexture() : kind === 'planks' ? _floorTexture() : null;
+    const img = src?.tex.image;
+    if (!img) return null;
+    const key = kind + '|' + (src.size || 0);
+    if (_woodMeans.has(key)) return _woodMeans.get(key);
+    const N = 32, c = document.createElement('canvas');
+    c.width = c.height = N;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, N, N);
+    const d = ctx.getImageData(0, 0, N, N).data;
+    const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) { r += lin(d[i]); g += lin(d[i + 1]); b += lin(d[i + 2]); }
+    const n = d.length / 4, mean = new THREE.Color().setRGB(r / n, g / n, b / n, THREE.LinearSRGBColorSpace);
+    if (kind === 'planks') mean.multiply(new THREE.Color(FLOOR_COLOR));
+    _woodMeans.set(key, mean);
+    return mean;
 }
 
 // Reverses every triangle of an indexed geometry (after a mirroring transform).
