@@ -2803,12 +2803,17 @@ window.fpEditor = {
     // an interior partition. Doors, windows, and other unpaintable segments in the selection are left alone.
     _applyRoleColor: function (segs, role, hex) {
         var self = this, touched = [], value = hex ? String(hex).toLowerCase() : null;
+        var plainWall = function (mat) { return self._wallKind(mat) === 'wall' && String(mat).indexOf('guardrail_') !== 0; };
+        // With a wall to paint, the color is the walls' alone: a door or guardrail in the shape or selection keeps its own
+        // color. A selection of only guardrails or doors paints them.
+        var wallsOnly = segs.some(function (s) {
+            var w = self._allWalls[s.wi], m = w && self._segMaterial(w, s.si);
+            return m && self._isPaintable(m) && plainWall(m);
+        });
         segs.forEach(function (s) {
             var wall = self._allWalls[s.wi];
             var mat = wall && self._segMaterial(wall, s.si);
-            // A wall color paints walls only: a door or guardrail in the shape or selection keeps its own color
-            // (set from its own popup).
-            if (!wall || !self._isPaintable(mat) || self._wallKind(mat) !== 'wall' || String(mat).indexOf('guardrail_') === 0) return;
+            if (!wall || !self._isPaintable(mat) || (wallsOnly && !plainWall(mat))) return;
             var ext = self._segExtSide(wall, s.si);
             if (ext === 0) {
                 if (role !== 'int') return;
