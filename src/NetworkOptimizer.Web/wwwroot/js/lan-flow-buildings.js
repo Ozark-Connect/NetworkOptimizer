@@ -3495,7 +3495,12 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             continue;
         }
         const f = e.faces[0];
-        if (trimOutside && _inPoly((e.a.x + e.b.x) / 2, (e.a.z + e.b.z) / 2, trimOutside)) continue;
+        if (trimOutside) {
+            // Inside the house, or on its outline's line (the run's back edge along the wall, where a fascia hung under
+            // the ridge): a valley or the wall, never an eave.
+            const mx = (e.a.x + e.b.x) / 2, mz = (e.a.z + e.b.z) / 2;
+            if (_inPoly(mx, mz, trimOutside) || _distToLoop({ x: mx, z: mz }, trimOutside) <= WALL_THICKNESS_M * scale) continue;
+        }
         fascia.push({ a: e.a, b: e.b, ka: e.ka, kb: e.kb, n: f.n, id: f.id });
         // An eave: level, with its plane rising away from it. Gathered, then joined into runs below. A sloped plane and
         // any rise at all: a plane cut into thin strips along its eave rises only a few centimeters across each.
