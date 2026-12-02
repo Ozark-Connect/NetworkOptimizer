@@ -2631,8 +2631,8 @@
         if (BuildingHasWalls())
         {
             double aspectRatio = (imgWidth > 0 && imgHeight > 0) ? (double)imgWidth / imgHeight : 0;
-            var fitted = await FitUnderlayToBuilding(imageId, aspectRatio, outline);
-            _underlayFitMessage = fitted ? UnderlayFittedMessage : UnderlayNotFittedMessage;
+            var fitted = await FitUnderlayToBuilding(imageId, aspectRatio, outline, wholeImageFallback: true);
+            _underlayFitMessage = fitted ? UnderlayFittedMessage : UnderlayWholeImageMessage;
         }
 
         await UpdateFloorOverlays();
@@ -2646,7 +2646,8 @@
     }
 
     private const string UnderlayFittedMessage = "Fitted to the building outline";
-    private const string UnderlayNotFittedMessage = "No building outline found in the image: fitted the whole image";
+    private const string UnderlayWholeImageMessage = "Couldn't match the plan's outline to the walls: fitted the whole image";
+    private const string UnderlayUnchangedMessage = "Couldn't match the plan's outline to the walls: placement unchanged";
 
     // The last Fit to Building or upload result, shown beside the underlay controls until the selection changes.
     private string? _underlayFitMessage;
@@ -2678,10 +2679,11 @@
 
     /// <summary>
     /// Places an underlay on the building: the detected plan outline onto the drawn outline when that fit is
-    /// trusted, else the whole image onto the building's rectangle (the behavior before outline detection).
-    /// True when the outline fit was used.
+    /// trusted. Without one, a new upload takes the whole image onto the building's rectangle (the behavior before
+    /// outline detection), and a placed underlay (<paramref name="wholeImageFallback"/> false) is left where it is:
+    /// a hand placement is never replaced by a worse fit. True when the outline fit was used.
     /// </summary>
-    private async Task<bool> FitUnderlayToBuilding(int imageId, double aspectRatio, UnderlayOutlineDetection? detection)
+    private async Task<bool> FitUnderlayToBuilding(int imageId, double aspectRatio, UnderlayOutlineDetection? detection, bool wholeImageFallback)
     {
         UnderlayPlacement? fit = null;
         try
@@ -2690,8 +2692,9 @@
         }
         catch (Exception ex)
         {
-            Logger.LogWarning(ex, "Underlay outline fit failed for image {ImageId}; fitting the whole image", imageId);
+            Logger.LogWarning(ex, "Underlay outline fit failed for image {ImageId}", imageId);
         }
+        if (fit == null && !wholeImageFallback) return false;
 
         double swLat, swLng, neLat, neLng, rotationDeg;
         if (fit is { } f)
@@ -2727,16 +2730,15 @@
         {
             detection = await JS.InvokeAsync<UnderlayOutlineDetection?>("fpEditor.detectUnderlayOutline", imageId);
         }
-        catch (Exception ex) when (ex is JSException or TaskCanceledException or System.Text.Json.JsonException)
+        catch (Exception ex)
         {
-            Logger.LogWarning(ex, "Underlay outline detection failed for image {ImageId}; fitting the whole image", imageId);
+            // Any failure, a lost circuit included, means no outline: the placement stays as it is.
+            Logger.LogWarning(ex, "Underlay outline detection failed for image {ImageId}", imageId);
         }
-        var aspectRatio = detection is { Width: > 0, Height: > 0 } ? detection.Width / detection.Height : 0;
-
         var wasPositioning = _mode == "image-position";
         if (wasPositioning) await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
-        var fitted = await FitUnderlayToBuilding(imageId, aspectRatio, detection);
-        _underlayFitMessage = fitted ? UnderlayFittedMessage : UnderlayNotFittedMessage;
+        var fitted = await FitUnderlayToBuilding(imageId, 0, detection, wholeImageFallback: false);
+        _underlayFitMessage = fitted ? UnderlayFittedMessage : UnderlayUnchangedMessage;
         await UpdateFloorOverlays();
         _selectedImage = _floorImages.FirstOrDefault(i => i.Id == imageId);
         if (wasPositioning && _selectedImage != null)

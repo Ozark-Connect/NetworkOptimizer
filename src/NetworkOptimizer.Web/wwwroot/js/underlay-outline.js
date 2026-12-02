@@ -237,11 +237,13 @@
         }
     }
 
+    // Rejects past the time budget too: the upload waits on detection, so an image that never loads must not hang it.
     function loadImage(src) {
         return new Promise(function (resolve, reject) {
             var img = new Image();
-            img.onload = function () { resolve(img); };
-            img.onerror = function () { reject(new Error('image load failed')); };
+            var timer = setTimeout(function () { reject(new Error('image load timed out')); }, 2 * BUDGET_MS);
+            img.onload = function () { clearTimeout(timer); resolve(img); };
+            img.onerror = function () { clearTimeout(timer); reject(new Error('image load failed')); };
             img.src = src;
         });
     }
