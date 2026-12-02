@@ -1004,6 +1004,20 @@ export class LanFlowMap {
             if (r.pending && !r.moved) this._onContextMenu(r.pending);
             r.pending = null;
         });
+        // A right-drag that began on the map and is let go outside it (on the page or a panel) opens the browser's menu
+        // where it lands: dropped, for that press only. A press anywhere else ends it.
+        this._rightDragOut = (e) => {
+            if (e.type === 'pointerdown') {
+                if (e.target !== this.canvas) this._rightPress = null;
+            } else if (e.type === 'pointerup') {
+                if (this._rightPress && e.pointerType === 'mouse' && e.button === 2) this._rightDragUntil = performance.now() + 400;
+            } else if (e.target !== this.canvas && this._rightPress
+                && (!this._rightPress.up || performance.now() < (this._rightDragUntil || 0))) {
+                e.preventDefault();
+                this._rightPress = null;
+            }
+        };
+        for (const ev of ['pointerdown', 'pointerup', 'contextmenu']) document.addEventListener(ev, this._rightDragOut, true);
         this.canvas.addEventListener('pointerdown', (e) => {
             if (this._repositionMode) return;
             this._dismissContextMenu();
@@ -1191,6 +1205,7 @@ export class LanFlowMap {
         // Leaving the page saves the view (pagehide); unmounting does too, before the listeners go.
         this._saveCameraOnLeave?.();
         if (this._wake) for (const ev of this._wakeEvents) document.removeEventListener(ev, this._wake, { capture: true });
+        if (this._rightDragOut) for (const ev of ['pointerdown', 'pointerup', 'contextmenu']) document.removeEventListener(ev, this._rightDragOut, true);
         if (this._saveCameraOnHide) document.removeEventListener('visibilitychange', this._saveCameraOnHide);
         if (this._saveCameraOnLeave) window.removeEventListener('pagehide', this._saveCameraOnLeave);
         this._destroyed = true;
