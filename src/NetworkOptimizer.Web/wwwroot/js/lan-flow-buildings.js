@@ -4414,7 +4414,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
 
         // A roofed run: posts and a header along the run, the roof falling from the eave at the outline to them.
         let roofVerts = null, roofFall = null;
-        const bays = [];
+        const bays = [], gates = [];
         if (EXT_ROOFED.includes(x.roof)) {
             let nx = -dz / L, nz = dx / L;
             const c = pts.reduce((s, p) => ({ x: s.x + p.x / pts.length, z: s.z + p.z / pts.length }), { x: 0, z: 0 });
@@ -4475,6 +4475,10 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const p0 = w.points[s.i], p1 = w.points[s.i + 1], segLenM = Math.hypot(p1.x - p0.x, p1.y - p0.y);
                         const band = _segBand(w, s.i, mat, segLenM);
                         for (let k = 0; k < n; k++) bays.push({ a: at(k), b: at(k + 1), mat, i: s.i, segLenM: segLenM / n, band });
+                    } else if (_kindOf(mat) === 'door' && (w.materials || []).some((m) => _kindOf(m) === 'guardrail')) {
+                        // Its gate, between the posts at its ends: this run's walls are built here, never by _buildWalls.
+                        const p0 = w.points[s.i], p1 = w.points[s.i + 1], segLenM = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+                        gates.push({ a, b, segLenM, mat, i: s.i, band: _segBand(w, s.i, mat, segLenM), doorStyle: _segStyle(w, s.i) });
                     }
                 }
                 const posts = _barsMesh(bars, wood(), scale);
@@ -4646,6 +4650,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         _buildFloorPlane({ walls: [{ points: closed }] }, scale, surfY, parent, deck ? 'deck' : 'concrete',
             deck ? Math.atan2(lb.z - la.z, lb.x - la.x) : 0, [], { light: EXT_ROOFED.includes(x.roof) });
         for (const s of bays) _buildGuardrail(s, w, scale, surfY, parent, reg, { skipStart: true, skipEnd: true });
+        for (const s of gates) _buildOpening(s, w, scale, surfY, 0, (mesh) => { parent.add(mesh); reg.solids.push(mesh); });
         // Metal Cover: standing-seam metal panels; Lean-to: the building's covering (shingles unless it is set otherwise).
         if (roofVerts) _buildRoof({ ...floor, walls: [] }, { ...building, floors: [] }, scale, wallH, parent, reg,
             { covering, verts: roofVerts, panels: x.roof === 'metal', fall: roofFall });
