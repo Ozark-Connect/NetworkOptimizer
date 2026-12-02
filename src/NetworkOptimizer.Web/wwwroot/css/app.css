@@ -20657,7 +20657,7 @@ tr.stats-row-filtered {
     position: absolute;
     z-index: 6;
     right: 0.75rem;
-    bottom: 3.1rem;
+    bottom: 3.75rem;
     flex-direction: column;
     gap: 0.35rem;
     pointer-events: auto;
@@ -20692,7 +20692,7 @@ tr.stats-row-filtered {
 @media (max-width: 768px) {
     .lan-flow-map-height {
         right: 0.5rem;
-        bottom: 2.4rem;
+        bottom: 2.9rem;
     }
 }
 /* Open Signal Map: left of Fit all in the 3D map's top row; third in the column on a phone. */
