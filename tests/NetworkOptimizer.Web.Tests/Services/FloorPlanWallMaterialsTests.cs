@@ -38,6 +38,51 @@ public class FloorPlanWallMaterialsTests
     public void An_outline_drawn_in_pieces_is_not_an_outline_until_closed() =>
         FloorPlanWallMaterials.HasOutline(Floor(Open("exterior_residential"))).Should().BeFalse();
 
+    // A wall through the given (lat, lng) points: building-sized (1e-4 degrees is about 11 m).
+    private static string Line(string material, params (double Lat, double Lng)[] pts) =>
+        "{\"points\":[" + string.Join(",", pts.Select(p => FormattableString.Invariant($"{{\"lat\":{p.Lat},\"lng\":{p.Lng}}}"))) +
+        "],\"material\":\"" + material + "\"}";
+
+    private const double S = 1e-4;
+
+    [Fact]
+    public void An_outline_in_two_walls_meeting_end_to_end_is_an_outline() =>
+        FloorPlanWallMaterials.HasOutline(Floor(
+            Line("exterior_residential", (0, 0), (0, S), (S, S)),
+            Line("exterior_commercial", (S, S), (S, 0), (0, 0)))).Should().BeTrue();
+
+    [Fact]
+    public void An_outline_piece_ending_a_little_short_still_closes_it() =>
+        // 1.5 cm short of the corner it closes on, as one drawn by hand.
+        FloorPlanWallMaterials.HasOutline(Floor(
+            Line("exterior_residential", (0, 0), (0, S), (S, S)),
+            Line("exterior_residential", (S, S), (S, 0), (1.35e-7, 0)))).Should().BeTrue();
+
+    [Fact]
+    public void An_outline_piece_drawn_the_other_way_still_closes_it() =>
+        FloorPlanWallMaterials.HasOutline(Floor(
+            Line("exterior_residential", (0, 0), (0, S), (S, S)),
+            Line("exterior_residential", (0, 0), (S, 0), (S, S)))).Should().BeTrue();
+
+    [Fact]
+    public void Outline_pieces_with_a_gap_are_not_an_outline() =>
+        // About 22 cm apart: a gap, not a joint.
+        FloorPlanWallMaterials.HasOutline(Floor(
+            Line("exterior_residential", (0, 0), (0, S), (S, S)),
+            Line("exterior_residential", (S, S), (S, 0), (2e-6, 0)))).Should().BeFalse();
+
+    [Fact]
+    public void Railing_pieces_meeting_end_to_end_are_not_an_outline() =>
+        FloorPlanWallMaterials.HasOutline(Floor(
+            Line("guardrail_wood", (0, 0), (0, S), (S, S)),
+            Line("guardrail_wood", (S, S), (S, 0), (0, 0)))).Should().BeFalse();
+
+    [Fact]
+    public void An_outline_in_pieces_switches_drawing_to_the_interior_material() =>
+        FloorPlanWallMaterials.DrawStartMaterial(Floor(
+            Line("exterior_residential", (0, 0), (0, S), (S, S)),
+            Line("exterior_residential", (S, S), (S, 0), (0, 0))), "exterior_residential", null).Should().Be("drywall");
+
     [Fact]
     public void A_picked_outline_material_wins_over_saved_floors() =>
         FloorPlanWallMaterials.BuildingOutlineMaterial("metal", new[] { Floor(Square("exterior_residential")) })

@@ -35,10 +35,10 @@ public static class FloorPlanWallMaterials
 
     /// <summary>
     /// True when the floor has its outline: any closed shape, whatever its material, so a metal shed
-    /// or a wood outbuilding counts. Until then, drawing stays on the building's outline material so an
-    /// outline drawn in pieces keeps it.
+    /// or a wood outbuilding counts, including one drawn in pieces whose ends meet (<see cref="Loops"/>).
+    /// Until then, drawing stays on the building's outline material so an outline drawn in pieces keeps it.
     /// </summary>
-    public static bool HasOutline(string? wallsJson) => Parse(wallsJson).Any(IsClosed);
+    public static bool HasOutline(string? wallsJson) => Loops(Parse(wallsJson)).Any();
 
     /// <summary>
     /// The building's outline material: the one picked this session, else the most common outline
@@ -65,7 +65,7 @@ public static class FloorPlanWallMaterials
         int residential = 0, commercial = 0;
         foreach (var json in siteFloorWallsJson)
         {
-            var outline = Parse(json).Where(IsClosed).OrderByDescending(Area).FirstOrDefault();
+            var outline = Loops(Parse(json)).OrderByDescending(Area).FirstOrDefault();
             if (outline == null) continue;
             foreach (var m in SegmentMaterials(outline))
             {
@@ -78,7 +78,7 @@ public static class FloorPlanWallMaterials
 
     /// <summary>A floor's outline (its largest closed shape) as lat/lng points, or null when it has none.</summary>
     public static List<(double Lat, double Lng)>? OutlinePoints(string? wallsJson) =>
-        Parse(wallsJson).Where(IsClosed).OrderByDescending(Area)
+        Loops(Parse(wallsJson)).OrderByDescending(Area)
             .Select(w => w.Points.Take(w.Points.Count - 1).Select(p => (p.Lat, p.Lng)).ToList())
             .FirstOrDefault();
 
@@ -128,11 +128,68 @@ public static class FloorPlanWallMaterials
     // A floor's outline is its largest closed shape (interior rooms can be closed too); its material
     // is the shape's most common segment material, so a door or window cut into it does not count.
     private static string? OutlineMaterial(string? wallsJson) =>
-        Parse(wallsJson)
-            .Where(IsClosed)
+        Loops(Parse(wallsJson))
             .OrderByDescending(Area)
             .Select(w => SegmentMaterials(w).GroupBy(m => m).OrderByDescending(g => g.Count()).First().Key)
             .FirstOrDefault();
+
+    /// <summary>Outline walls whose ends meet within this many meters close one outline.</summary>
+    private const double OutlineJoinM = 0.05;
+
+    /// <summary>
+    /// The floor's closed shapes: each closed wall, and each loop of open structural walls (any segment not a
+    /// guardrail or Open (Posts)) that meet end to end within <see cref="OutlineJoinM"/>, as one closed wall (a wall
+    /// may run either way). An outline drawn in pieces is still its outline. KEEP IN SYNC: lan-flow-openings.js
+    /// joinOutlineChains.
+    /// </summary>
+    private static IEnumerable<Wall> Loops(List<Wall> walls)
+    {
+        foreach (var w in walls.Where(IsClosed)) yield return w;
+        var open = walls.Where(w => w.Points.Count >= 2 && !IsClosed(w) && SegmentMaterials(w).Any(Structural)).ToList();
+        var used = new HashSet<Wall>();
+        foreach (var first in open)
+        {
+            if (used.Contains(first)) continue;
+            var members = new List<Wall> { first };
+            var points = new List<Point>(first.Points);
+            var materials = new List<string>(SegmentMaterials(first));
+            var closes = false;
+            while (true)
+            {
+                var end = points[^1];
+                if (members.Count > 1 && Near(end, first.Points[0])) { closes = true; break; }
+                // An interior wall can start at an outline corner too: an exterior start prefers an exterior piece.
+                var at = open.Where(w => !members.Contains(w) && !used.Contains(w) && (Near(w.Points[0], end) || Near(w.Points[^1], end))).ToList();
+                var next = (IsExterior(first) ? at.FirstOrDefault(IsExterior) : null) ?? at.FirstOrDefault();
+                if (next == null) break;
+                var reversed = !Near(next.Points[0], end);
+                var nextPoints = reversed ? Enumerable.Reverse(next.Points).ToList() : next.Points;
+                var nextMaterials = SegmentMaterials(next).ToList();
+                if (reversed) nextMaterials.Reverse();
+                points.AddRange(nextPoints.Skip(1));
+                materials.AddRange(nextMaterials);
+                members.Add(next);
+            }
+            if (!closes || points.Count < 4) continue;
+            points[^1] = new Point { Lat = points[0].Lat, Lng = points[0].Lng };
+            foreach (var m in members) used.Add(m);
+            yield return new Wall { Points = points, Material = materials[0], Materials = materials };
+        }
+    }
+
+    private static bool Structural(string material) =>
+        WiFi.Data.WallHeights.KindOf(material) != WiFi.Data.WallKind.Guardrail && material != "open_posts";
+
+    private static bool IsExterior(Wall w) =>
+        SegmentMaterials(w).Any(m => m.StartsWith("exterior", StringComparison.OrdinalIgnoreCase));
+
+    // Plan distance between two lat/lng points, in meters (flat over a building's size).
+    private static bool Near(Point a, Point b)
+    {
+        var dy = (a.Lat - b.Lat) * 110540;
+        var dx = (a.Lng - b.Lng) * 111320 * Math.Cos(a.Lat * Math.PI / 180);
+        return Math.Sqrt(dx * dx + dy * dy) <= OutlineJoinM;
+    }
 
     private static bool IsClosed(Wall w) =>
         w.Points.Count >= 4

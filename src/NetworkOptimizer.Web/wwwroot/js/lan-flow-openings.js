@@ -1179,6 +1179,7 @@ export const EXT_OFFSET_MAX_M = 2.9;
 
 const _segKindOf = (w, i, kindOf) => kindOf((w.materials && w.materials[i]) || w.material);
 // Closed as the builder's outline and the editor's joins read it: ends within 5 cm (a drawn loop can close short).
+const OUTLINE_JOIN_M = 0.05;   // outline walls whose ends meet within this are one closed outline (joinOutlineChains)
 const _closed = (p) => p.length >= 4 && Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) <= 0.05;
 
 function _areaXY(loop) {
@@ -1328,6 +1329,69 @@ export function splitMixedRails(walls, kindOf) {
 }
 
 /**
+ * An outline drawn in pieces: open structural walls (any segment not guardrail or Open (Posts)) that meet end to end
+ * within OUTLINE_JOIN_M and close a loop, joined into one closed wall, so the floor has its outline (floorMainLoop and
+ * everything after it want one closed wall). A wall may run either way (reversed, its sides' colors swap); the loop's
+ * last point is its first. Returns a new list: the joined walls are replaced, every other wall is the same object; a
+ * joined wall's `_from` holds the walls it was made of. KEEP IN SYNC: FloorPlanWallMaterials.Loops (C#).
+ */
+export function joinOutlineChains(walls, kindOf) {
+    const KEYS = ['materials', 'bands', 'spans', 'colors', 'styles'];
+    const seg = (w, key, i) => key === 'materials' ? ((w.materials && w.materials[i]) || w.material) : (w[key] ? w[key][i] ?? null : null);
+    const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= OUTLINE_JOIN_M;
+    const open = (walls || []).filter((w) => {
+        const p = w && w.points || [], n = p.length - 1;
+        if (n < 1 || _closed(p)) return false;
+        for (let i = 0; i < n; i++) { const k = _segKindOf(w, i, kindOf); if (k !== 'guardrail' && k !== 'open') return true; }
+        return false;
+    });
+    if (open.length < 2) return walls;
+    const exterior = (w) => (w.materials || [w.material]).some((m) => typeof m === 'string' && m.startsWith('exterior'));
+    const run = (w, rev) => {
+        const n = w.points.length - 1, idx = Array.from({ length: n }, (_, i) => (rev ? n - 1 - i : i));
+        const out = { points: rev ? w.points.slice().reverse() : w.points.slice() };
+        for (const k of KEYS) out[k] = idx.map((i) => {
+            const v = seg(w, k, i);
+            return rev && k === 'colors' && v ? (Array.isArray(v) ? [v[1], v[0]] : { a: v.b, b: v.a }) : v;
+        });
+        return out;
+    };
+    const used = new Set(), joined = new Map();
+    for (const first of open) {
+        if (used.has(first)) continue;
+        const chain = [run(first, false)], members = [first];
+        let end = first.points[first.points.length - 1], closes = false;
+        for (;;) {
+            if (members.length > 1 && near(end, first.points[0])) { closes = true; break; }
+            // An interior wall can start at an outline corner too: an exterior start prefers an exterior next piece.
+            const at = open.filter((w) => !members.includes(w) && !used.has(w)
+                && (near(w.points[0], end) || near(w.points[w.points.length - 1], end)));
+            const next = (exterior(first) && at.find(exterior)) || at[0];
+            if (!next) break;
+            const rev = !near(next.points[0], end);
+            chain.push(run(next, rev));
+            members.push(next);
+            end = chain[chain.length - 1].points[chain[chain.length - 1].points.length - 1];
+        }
+        if (!closes) continue;
+        const points = [chain[0].points[0]];
+        for (const c of chain) points.push(...c.points.slice(1));
+        points[points.length - 1] = { ...points[0] };
+        if (points.length < 4) continue;
+        const w = { ...first, points, _from: members.flatMap((m) => m._from || [m]) };
+        for (const k of KEYS) {
+            const vals = chain.flatMap((c) => c[k]);
+            if (k === 'materials' || vals.some((v) => v != null)) w[k] = vals; else delete w[k];
+        }
+        w.material = w.materials[0];
+        for (const m of members) used.add(m);
+        joined.set(first, w);
+    }
+    if (!joined.size) return walls;
+    return walls.filter((w) => !used.has(w) || joined.has(w)).map((w) => joined.get(w) || w);
+}
+
+/**
  * Railing lines whose free ends meet in the open, within EXT_GAP_MAX_M (an opening left in a deck's railing), joined
  * into one wall with an Open (Posts) piece across the gap, so the run reads as one deck. walls: as extensionRuns takes
  * them; returns a new list (the walls joined are replaced, every other wall is the same object). A joined wall's
@@ -1335,7 +1399,7 @@ export function splitMixedRails(walls, kindOf) {
  * the run's opening at the building).
  */
 export function joinRailGaps(walls, kindOf) {
-    const list = splitMixedRails(walls, kindOf);
+    const list = splitMixedRails(joinOutlineChains(walls, kindOf), kindOf);
     const main = floorMainLoop(list, kindOf);
     const isRail = (w) => {
         const p = w && w.points || [], n = p.length - 1;
