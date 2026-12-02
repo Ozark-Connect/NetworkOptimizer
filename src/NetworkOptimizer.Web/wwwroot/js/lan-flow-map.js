@@ -321,7 +321,7 @@ const DEVICE_ZOOM_MIN = 0.6;
 const DEVICE_ZOOM_MAX = 1.6;
 // Network devices (gateway, switches, APs) are the biggest bodies on the map and loomed over a zoomed-out
 // site: they reach design size farther out, grow with the square root of distance past it, and stop sooner.
-const INFRA_ZOOM_REF_DIST = 80;
+const INFRA_ZOOM_REF_DIST = 105;   // with INFRA_ZOOM_MAX 0.8, the cap is reached at 84 scene units
 const INFRA_ZOOM_MAX = 0.8;
 // Pipes/particles get the same treatment on a tighter band: a decent floor so
 // they never go skinny, and a capped ceiling zoomed out - just fat enough to
