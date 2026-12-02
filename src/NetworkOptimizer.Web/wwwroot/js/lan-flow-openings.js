@@ -1032,15 +1032,17 @@ export function layoutGuardrail(material, widthM, topM, T, { y0M = 0, skipStart 
     const out = [], w = widthM, top = Math.max(y0M + 0.2, topM);
     const posts = guardrailPostXs(material, w), n = posts.length - 1;
     const ph = r.post / 2;
+    // A post stops 5 mm under the rail's top and the rail is 1 cm wider than the post: equal faces in one plane
+    // z-fought, seen through a see-through railing.
     posts.forEach((x, k) => {
         if ((k === 0 && skipStart) || (k === n && skipEnd)) return;
-        out.push(box(x - ph, x + ph, y0M, top, -ph, ph, part));
+        out.push(box(x - ph, x + ph, y0M, top - 0.005, -ph, ph, part));
     });
     // Top rail over the run, bottom rail between posts. At a shared joint the rail stops at the other run's post
     // (overlapping it z-fought).
     // The other run's post reaches half a post into this one at a corner.
-    const rx0 = skipStart ? ph : 0, rx1 = skipEnd ? w - ph : w;
-    if (rx1 > rx0) out.push(box(rx0, rx1, top - r.top.h, top, -r.top.w / 2, r.top.w / 2, part, { uvRot: true, topRail: true }));
+    const rx0 = skipStart ? ph : 0, rx1 = skipEnd ? w - ph : w, rw = Math.max(r.top.w, r.post + 0.01) / 2;
+    if (rx1 > rx0) out.push(box(rx0, rx1, top - r.top.h, top, -rw, rw, part, { uvRot: true, topRail: true }));
     const by = y0M + 0.1;
     for (let k = 0; k < n; k++) {
         const x0 = k === 0 && skipStart ? ph : posts[k] + ph, x1 = k === n - 1 && skipEnd ? w - ph : posts[k + 1] - ph;

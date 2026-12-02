@@ -3082,7 +3082,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=34');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=35');
         return this._openingsMod;
     },
 
