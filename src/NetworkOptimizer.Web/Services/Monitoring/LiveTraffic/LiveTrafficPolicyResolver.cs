@@ -259,6 +259,7 @@ public sealed class LiveTrafficPolicyResolver : ISiteScopedRegistry
                 }
                 state.Collections[key] = objects;
             }
+            await reader.ResolveDynamicListsAsync(api, state, ct);
             // UniFi's predefined policies for a custom zone are generated, so they are filled in as the Audit does.
             state = ZonePaths.WithCustomZoneDefaults(state);
             var loaded = new SiteRules(DateTime.UtcNow, state, ZonePaths.Parse(state, state.Get("firewall_policy")), ZonePaths.ZoneOfNetwork(state));

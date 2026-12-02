@@ -185,6 +185,7 @@ public static class ImpactAnalyzer
         IReadOnlyList<(Readdressing.Subnet Old, Readdressing.Subnet New)>? moves = null)
     {
         var groups = Typed<UniFiFirewallGroup>(state, "firewallgroup");
+        if (groups != null) ZonePaths.WithDynamicMembers(state, groups);
         if (groups == null || liveGroups == null) return groups;
         var byId = liveGroups.Where(g => g.Id.Length > 0).GroupBy(g => g.Id).ToDictionary(g => g.Key, g => g.First());
         var byName = liveGroups.GroupBy(g => g.Name).ToDictionary(g => g.Key, g => g.First());

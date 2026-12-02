@@ -1793,11 +1793,18 @@ public partial class UniFiApiClient : IDisposable
     {
         _dynamicGroups ??= new DynamicFirewallGroups(PreviewFirewallGroupAsync);
         foreach (var group in await _dynamicGroups.ResolveAsync(groups, cancellationToken))
-            _logger.LogWarning("Could not read the addresses of dynamic Network List {Name} ({Url}); rules using it match no address",
-                group.Name, group.Url);
+        {
+            // Config reads repeat every few minutes: warn once per list, then only at Debug.
+            if (_unresolvedListsWarned.TryAdd(group.Url!, 0))
+                _logger.LogWarning("Could not read the addresses of dynamic Network List {Name} ({Url}); rules using it match no address",
+                    group.Name, group.Url);
+            else
+                _logger.LogDebug("Dynamic Network List {Name} still unresolved", group.Name);
+        }
     }
 
     private DynamicFirewallGroups? _dynamicGroups;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _unresolvedListsWarned = new(StringComparer.Ordinal);
 
     /// <summary>
     /// POST v2/api/site/{site}/firewall-groups/preview - the entries the console reads from a Network List URL, as

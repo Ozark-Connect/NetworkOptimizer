@@ -48,6 +48,16 @@ internal sealed class FakeConsole : IUniFiConfigApi
 
     public bool IsConnected => Connected;
 
+    /// <summary>What the console's preview answers for each dynamic Network List URL.</summary>
+    public Dictionary<string, List<string>> DynamicLists { get; } = new(StringComparer.Ordinal);
+
+    public Task ResolveDynamicListsAsync(IEnumerable<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup> groups, CancellationToken cancellationToken = default)
+    {
+        foreach (var group in groups)
+            if (group.Url != null && DynamicLists.TryGetValue(group.Url, out var members)) group.GroupMembers = [.. members];
+        return Task.CompletedTask;
+    }
+
     public Task<(int Status, byte[] Bytes)> GetBytesAsync(UniFiApiScope scope, string path, CancellationToken cancellationToken = default) =>
         Task.FromResult((404, Array.Empty<byte>()));
 

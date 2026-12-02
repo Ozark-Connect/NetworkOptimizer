@@ -13,9 +13,12 @@ public sealed class DynamicFirewallGroups
     /// <summary>How long a list's members are reused before the console is asked again.</summary>
     public static readonly TimeSpan CacheFor = TimeSpan.FromHours(1);
 
+    /// <summary>How long a failed preview is reused, so every config read does not ask the console again.</summary>
+    public static readonly TimeSpan FailureCacheFor = TimeSpan.FromMinutes(5);
+
     private readonly Func<string, string, CancellationToken, Task<IReadOnlyList<string>?>> _preview;
     private readonly TimeProvider _time;
-    private readonly ConcurrentDictionary<(string Url, string Type), (IReadOnlyList<string> Members, DateTimeOffset At)> _cache = new();
+    private readonly ConcurrentDictionary<(string Url, string Type), (IReadOnlyList<string>? Members, DateTimeOffset At)> _cache = new();
 
     /// <param name="preview">The console's preview of a list: (url, group type) to its entries, or null when unavailable.</param>
     /// <param name="time">Clock for the cache; the system clock when null.</param>
@@ -54,7 +57,8 @@ public sealed class DynamicFirewallGroups
     {
         var key = (url, type);
         var now = _time.GetUtcNow();
-        if (_cache.TryGetValue(key, out var cached) && now - cached.At < CacheFor)
+        if (_cache.TryGetValue(key, out var cached)
+            && now - cached.At < (cached.Members is { Count: > 0 } ? CacheFor : FailureCacheFor))
             return cached.Members;
 
         IReadOnlyList<string>? members;
@@ -66,9 +70,7 @@ public sealed class DynamicFirewallGroups
         {
             members = null;
         }
-        // Never cache a failure: the next audit asks again.
-        if (members is { Count: > 0 })
-            _cache[key] = (members, now);
+        _cache[key] = (members, now);
         return members;
     }
 }

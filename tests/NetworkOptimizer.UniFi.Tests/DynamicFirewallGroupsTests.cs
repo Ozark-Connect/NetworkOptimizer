@@ -91,18 +91,35 @@ public class DynamicFirewallGroupsTests
     }
 
     [Fact]
-    public async Task Resolve_FailedPreview_ReturnsTheListUnresolved_AndIsNotCached()
+    public async Task Resolve_FailedPreview_ReturnsTheListUnresolved_AndRetriesAfterFiveMinutes()
     {
         var preview = new Preview { Answer = () => null };
-        var resolver = new DynamicFirewallGroups(preview.Invoke);
+        var clock = new Clock();
+        var resolver = new DynamicFirewallGroups(preview.Invoke, clock);
         var group = Dynamic();
 
         (await resolver.ResolveAsync([group])).Should().ContainSingle().Which.Should().BeSameAs(group);
         group.GroupMembers.Should().BeEmpty();
 
         preview.Answer = () => ["192.0.2.1"];
+        clock.Now += TimeSpan.FromMinutes(4);
+        (await resolver.ResolveAsync([group])).Should().ContainSingle("a failure is reused briefly, so each config read does not ask again");
+        preview.Calls.Should().Be(1);
+
+        clock.Now += TimeSpan.FromMinutes(2);
         (await resolver.ResolveAsync([group])).Should().BeEmpty();
         group.GroupMembers.Should().Equal("192.0.2.1");
+    }
+
+    [Fact]
+    public void PreviewPost_IsNotJournaledAsAWrite()
+    {
+        UniFiApiClient.ClassifyWrite(HttpMethod.Post,
+            new Uri("https://console.example/proxy/network/v2/api/site/default/firewall-groups/preview"), "default")
+            .Should().BeNull("the preview reads a list; it changes nothing");
+        UniFiApiClient.ClassifyWrite(HttpMethod.Post,
+            new Uri("https://console.example/proxy/network/api/s/default/rest/firewallgroup"), "default")
+            .Should().NotBeNull();
     }
 
     [Fact]
