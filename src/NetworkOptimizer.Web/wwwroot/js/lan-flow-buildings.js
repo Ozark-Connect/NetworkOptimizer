@@ -3045,6 +3045,16 @@ export function updateWallCutaway(group, camera, dt = 0) {
         group.userData.cutCam = { x: c.x, y: c.y, z: c.z };
         for (const w of states) {
             w.onCamera?.(c);
+            // A state with more than two looks names its own target for the camera's place.
+            if (w.targetFor) {
+                const target = w.targetFor(c);
+                if (target === (w.target ?? 1)) continue;
+                w.target = target;
+                w.from = w.k;
+                w.p = 0;
+                fading.add(w);
+                continue;
+            }
             const front = w.roof ? c.y > w.eaveY : (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0;
             if (front === w.front) continue;
             w.front = front;
@@ -4646,7 +4656,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
             ...parent.children.filter((o) => o.userData.extWall === w),
             ...parent.children.filter((o) => o.userData.stairEnds?.some((q) => _insidePoly(fp, q.x, q.y))),
         ])].filter((o) => o.isMesh);
-        _extCutaway(parts, x, scale, reg);
+        _extCutaway(parts, x, scale, reg, floor);
     }
 }
 
@@ -4673,7 +4683,7 @@ function _boardLine(x, pts, scale) {
 
 // An attached run's cutaway: its parts fade while the camera is beyond its ledger on the run's side, as the house wall
 // it stands against does, so the rooms behind show. A freestanding loop stays solid. Each part takes its own materials.
-function _extCutaway(parts, x, scale, reg) {
+function _extCutaway(parts, x, scale, reg, floor = null) {
     if (!parts.length || x.shape === 'loop' || !x.ledger) return;
     const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
     const mx = (la.x + lb.x) / 2, mz = (la.z + lb.z) / 2;
@@ -4693,9 +4703,17 @@ function _extCutaway(parts, x, scale, reg) {
             mats.push(m);
         }
     }
+    // Seen through its building from outside it (the camera on the house's side of the ledger, outside the outline), the
+    // run draws at the back walls' opacity it is seen through; from inside the house, looking out, it stays solid.
+    const mainPlan = floor ? floorMainLoop(floor.walls || [], _kindOf) : null;
+    const main = mainPlan?.length >= 3 ? mainPlan.map((q) => toScene(q, scale)) : null;
     let solid = true;
     reg.wallStates.push({
         x: mx, z: mz, ox: ox / len, oz: oz / len, front: false, k: 1, kFront: EXT_CUT_OPACITY, meshes: parts,
+        targetFor: (c) => {
+            if ((c.x - mx) * ox + (c.z - mz) * oz > 0) return EXT_CUT_OPACITY;
+            return main && !_inPoly(c.x, c.z, main) ? WALL_OPACITY : 1;
+        },
         apply: (k) => {
             const now = k > 0.999;
             if (now === solid) return;
