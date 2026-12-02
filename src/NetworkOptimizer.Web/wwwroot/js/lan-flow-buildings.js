@@ -3801,7 +3801,10 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             return { wall, sgn, outside, far };
         }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline))
             .sort((p, q) => (q.outside - p.outside) || (q.far - p.far));
-        for (const { wall } of r.len > DOWNSPOUT_SPAN_M * scale ? ends : ends.slice(0, 1)) {
+        // A long run drains at both ends only where both are outside corners (or neither is): an inside corner is
+        // never a second downspout's place while the run has an outside one.
+        const outs = ends.filter((s) => s.outside);
+        for (const { wall } of r.len > DOWNSPOUT_SPAN_M * scale ? (outs.length ? outs : ends) : ends.slice(0, 1)) {
             if (spoutsAt.some((q) => Math.hypot(q.x - wall.x, q.z - wall.z) < DOWNSPOUT_SHARE_M * scale)) continue;
             // The outlet under the gutter's bottom, centered in the channel, at the wall point's place along the run, kept
             // inside the gutter: at an inside corner the wall's corner lies past this run's mitred end, so the pipe slides
