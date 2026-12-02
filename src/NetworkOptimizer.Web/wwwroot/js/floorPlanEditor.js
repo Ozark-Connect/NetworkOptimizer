@@ -982,9 +982,29 @@ window.fpEditor = {
                 el.style.outlineOffset = '';
             }
         });
+        // A map click off every underlay deselects this one (and ends Position mode), in plain view or
+        // Position only: in a drawing or AP mode the click belongs to that mode. A click on an underlay
+        // is its own: it selects or toggles that underlay.
+        if (this._map && !this._underlayOutsideClick) {
+            this._underlayOutsideClick = function (e) {
+                var mode = self._toolboxState && self._toolboxState.mode;
+                if (self._selectedOverlayId === null || self._selectedOverlayId === undefined) return;
+                if (self._isDrawing || (mode !== 'view' && mode !== 'image-position')) return;
+                // The click that ends a handle or body drag lands wherever the pointer stopped: never a deselect.
+                if (self._positionDragState || Date.now() - (self._positionDragEndedAt || 0) < 400) return;
+                var t = e.originalEvent && e.originalEvent.target;
+                if (t && t.classList && t.classList.contains('fp-image-overlay')) return;
+                if (self._dotNetRef) self._dotNetRef.invokeMethodAsync('OnImageSelectedFromJs', self._selectedOverlayId);
+            };
+            this._map.on('click', this._underlayOutsideClick);
+        }
     },
 
     deselectOverlay: function () {
+        if (this._map && this._underlayOutsideClick) {
+            this._map.off('click', this._underlayOutsideClick);
+            this._underlayOutsideClick = null;
+        }
         this._selectedOverlayId = null;
         this._overlays.forEach(function (o) {
             var el = o.overlay.getElement();
@@ -6176,6 +6196,7 @@ window.fpEditor = {
         function endDrag() {
             if (!self._positionDragState) return;
             self._positionDragState = null;
+            self._positionDragEndedAt = Date.now();
             m.dragging.enable();
             save();
         }
@@ -6194,6 +6215,7 @@ window.fpEditor = {
                 e.preventDefault();
                 e.stopImmediatePropagation();
                 self._positionDragState = null;
+                self._positionDragEndedAt = Date.now();
                 m.dragging.enable();
                 applyBounds(ds.startBounds);
                 return;
