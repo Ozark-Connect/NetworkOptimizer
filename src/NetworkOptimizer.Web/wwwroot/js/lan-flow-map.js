@@ -448,6 +448,8 @@ const WAN_LABEL_THRESHOLD_BPS = 500_000;
 const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
+// Map mode's turning radius in meters: from a normal room's middle, a turn sweeps round its walls (_holdHeadTurn).
+const HEAD_TURN_M = 2;
 // A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
 const WALL_CLEAR_M = 0.01;
 const CABLE_LANE_STEP = 0.65;
@@ -725,7 +727,7 @@ export class LanFlowMap {
         }, true);
         // The wheel zooms, and one finger pans, after a rest or a tap on the map (wheel-gate.js); always in fullscreen.
         this._wheelGate = window.WheelGate?.attach(this.stage, {
-            onChange: (armed) => { this.controls.enableZoom = armed; },
+            onChange: (armed) => { this._zoomArmed = armed; this._syncZoom(); },
             exempt: () => this.stage.classList.contains('lan-flow-map-fullscreen'),
             touchSurfaces: () => [this.renderer.domElement, this._labelsLayer],
         });
@@ -3246,7 +3248,9 @@ export class LanFlowMap {
                     const cam = this.camera;
                     const target = this.controls.target;
                     const offset = cam.position.clone().sub(target);
-                    const dist = offset.length();
+                    // Map mode's pivot sits a head's turn in front of the camera (_holdHeadTurn): its moves keep the pace
+                    // of the ground in view instead.
+                    const dist = this._controlMode === 'map' ? this._groundRange() : offset.length();
                     // Per second, not per frame (a faster screen moved faster): 5/8 of the old 60 fps rates, which were too quick.
                     const zoomStep = dist * 0.5625 * dt;
                     const panDist = dist * 0.3 * dt;
@@ -3284,7 +3288,9 @@ export class LanFlowMap {
                         target.y += lift;
                     }
                 }
+                if (this.controls && this._controlMode === 'map') this.controls.panSpeed = this._groundRange() / this._headTurnR();
                 this.controls?.update();
+                if (now >= (this._flyInUntil || 0)) this._holdHeadTurn();
             }
 
             // Left/right arrow: scrub timeline. Throttled to 5 ticks/sec.
@@ -4635,7 +4641,7 @@ export class LanFlowMap {
             ${MODE_ROW}
             <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd" data-help="rotate">Right-drag</span></div>
             <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span data-help="pan-keys"></span></div>
-            <div class="lan-flow-map-help-row"><span>Zoom</span><span class="kbd">Scroll</span><span data-help="zoom-keys"></span></div>
+            <div class="lan-flow-map-help-row" data-help="zoom-row"><span>Zoom</span><span class="kbd">Scroll</span><span data-help="zoom-keys"></span></div>
             <div class="lan-flow-map-help-row"><span>Height</span><span class="kbd">Q</span> <span class="kbd">E</span></div>
             <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
             <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
@@ -4928,7 +4934,41 @@ export class LanFlowMap {
             : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
         this.controls.screenSpacePanning = !map;
         this.controls.zoomToCursor = false;
+        if (!map) this.controls.panSpeed = 1;
+        this._syncZoom();
         this._renderControlsHelp();
+    }
+
+    // Map mode turns the view round a pivot HEAD_TURN_M in front of the camera (a turn sweeps a room's walls from its
+    // middle), moved along the line of sight so the view itself never jumps (a saved view, a fly-in, and a pan all
+    // land with a far pivot). Orbit keeps its pivot where the viewer put it.
+    _headTurnR() {
+        return Math.max(this.controls.minDistance, HEAD_TURN_M * (this._anchorScale || 1));
+    }
+
+    _holdHeadTurn() {
+        if (this._controlMode !== 'map' || !this.controls) return;
+        const cam = this.camera.position, target = this.controls.target, R = this._headTurnR();
+        const offset = target.clone().sub(cam), d = offset.length();
+        if (d < 1e-6 || Math.abs(d - R) < 1e-3) return;
+        target.copy(cam).addScaledVector(offset, R / d);
+    }
+
+    // How far the camera looks to the ground (y = 0) along its view, within the zoom limits: what the pivot's distance
+    // stood for before Map mode pinned it, and the pace a pan or a key move keeps.
+    _groundRange() {
+        const dir = new THREE.Vector3();
+        this.camera.getWorldDirection(dir);
+        const lo = this.controls.minDistance, hi = this.controls.maxDistance;
+        const r = dir.y < -0.05 ? this.camera.position.y / -dir.y : hi;
+        return Math.max(lo, Math.min(hi, r));
+    }
+
+    // Map mode keeps the camera's distance: a turn circles the view's center at a fixed radius, and W/S and Q/E move
+    // the camera and that center together. Neither the wheel nor a pinch zooms there. Orbit zooms once the wheel gate
+    // arms it (wheel-gate.js).
+    _syncZoom() {
+        if (this.controls) this.controls.enableZoom = (this._zoomArmed ?? true) && this._controlMode !== 'map';
     }
 
     async _loadControlMode() {
@@ -4961,6 +5001,8 @@ export class LanFlowMap {
         const keys = (ks) => ks.map((k) => `<span class="kbd">${k}</span>`).join(' ');
         body.querySelector('[data-help="pan-keys"]').innerHTML = map ? keys(['W', 'A', 'S', 'D']) : keys(['A', 'D']);
         body.querySelector('[data-help="zoom-keys"]').innerHTML = map ? '' : ` or ${keys(['W', 'S'])}`;
+        // Map mode has no zoom (_syncZoom).
+        body.querySelector('[data-help="zoom-row"]').style.display = map ? 'none' : '';
     }
 
     // ---- Hide Device: clients this user took out of the picture on this site ----
