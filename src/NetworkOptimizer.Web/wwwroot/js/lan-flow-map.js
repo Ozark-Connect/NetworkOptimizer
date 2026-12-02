@@ -248,6 +248,7 @@ const REPOSITION_NUDGE_RATE = 0.16;
 const MAP_SPEED_LOW = 8;
 const MAP_SPEED_HIGH = 12;
 const MAP_SPEED_BAND_M = 4;
+const MAP_SHIFT_BOOST = 2;
 
 // Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
 // Floor to floor, and the standard ceiling. KEEP IN SYNC: WallHeights (C#), lan-flow-buildings.js.
@@ -3322,7 +3323,8 @@ export class LanFlowMap {
                     // Per second, not per frame (a faster screen moved faster): 5/8 of the old 60 fps rates, which were too quick.
                     // Map mode moves at one fixed pace wherever the camera is; Orbit's scales with its distance to the pivot.
                     const zoomStep = dist * 0.5625 * dt;
-                    const panDist = (this._controlMode === 'map' ? this._mapPace() : dist) * 0.3 * dt;
+                    // Shift runs Map mode's keys at MAP_SHIFT_BOOST.
+                    const panDist = (this._controlMode === 'map' ? this._mapPace() * (this._keys.shift ? MAP_SHIFT_BOOST : 1) : dist) * 0.3 * dt;
 
                     if (this._controlMode === 'map' && (this._keys['w'] || this._keys['s'])) {
                         const ahead = new THREE.Vector3();
@@ -4743,6 +4745,7 @@ export class LanFlowMap {
             <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span data-help="pan-keys"></span></div>
             <div class="lan-flow-map-help-row" data-help="zoom-row"><span data-help="zoom-label">Zoom</span><span class="kbd">Scroll</span><span data-help="zoom-keys"></span></div>
             <div class="lan-flow-map-help-row"><span>Height</span><span class="kbd">Q</span> <span class="kbd">E</span></div>
+            <div class="lan-flow-map-help-row" data-help="fast-row"><span>Fast move</span><span class="kbd">Shift</span> + <span class="kbd">W</span> <span class="kbd">A</span> <span class="kbd">S</span> <span class="kbd">D</span> <span class="kbd">Q</span> <span class="kbd">E</span></div>
             <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
             <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
             <div class="lan-flow-map-help-row"><span>Open ISP Health</span><span class="kbd">Double-click</span></div>
@@ -5145,6 +5148,7 @@ export class LanFlowMap {
         body.querySelector('[data-help="zoom-keys"]').innerHTML = map ? '' : ` or ${keys(['W', 'S'])}`;
         // Map mode has no zoom (_syncZoom): the wheel walks forward and back instead (_mapWalk).
         body.querySelector('[data-help="zoom-label"]').textContent = map ? 'Forward / Back' : 'Zoom';
+        body.querySelector('[data-help="fast-row"]').style.display = map ? '' : 'none';
     }
 
     // ---- Hide Device: clients this user took out of the picture on this site ----
