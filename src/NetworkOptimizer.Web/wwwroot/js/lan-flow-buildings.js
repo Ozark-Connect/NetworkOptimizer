@@ -2825,7 +2825,8 @@ function _seeThroughFixture(mesh) {
     };
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map(one) : one(mesh.material);
     mesh.renderOrder = CUTAWAY_FADE_ORDER;
-    _frontOnlyTwins(mesh)(true);
+    mesh.userData.frontOnly = _frontOnlyTwins(mesh);
+    mesh.userData.frontOnly(true);
 }
 
 // Dollhouse treatment for a cabinet run against a wall: it fades to CUT_OPACITY with the cutaway while the camera is
@@ -5024,10 +5025,17 @@ function _extCutaway(parts, x, scale, reg) {
         const own = mesh.userData.fixtureState;
         const at = own ? reg.wallStates.indexOf(own) : -1;
         if (at >= 0) reg.wallStates.splice(at, 1);
+        // A stair to or from the deck is solid like its railings (FIXTURE_OPACITY let the ground behind gray it), its
+        // twins on only while fading.
+        if (mesh.userData.frontOnly) {
+            for (const m of [].concat(mesh.material)) { m.transparent = false; m.opacity = 1; m.depthWrite = true; }
+            mesh.userData.frontOnly(false);
+        }
         mesh.renderOrder = CUTAWAY_FADE_ORDER;
         // Parts that stay see-through when solid (the joists) keep showing what is inside them.
         // Any solid material qualifies a part: a gate's latch is slightly see-through, and every-material left it out.
-        if ([].concat(mesh.material).some((m) => m.depthWrite && !(m.transparent && m.opacity < 1))) twins.push(_frontOnlyTwins(mesh));
+        if (mesh.userData.frontOnly) twins.push(mesh.userData.frontOnly);
+        else if ([].concat(mesh.material).some((m) => m.depthWrite && !(m.transparent && m.opacity < 1))) twins.push(_frontOnlyTwins(mesh));
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone();
         for (const m of [].concat(mesh.material)) {
             m.userData.base = m.transparent ? m.opacity : 1;
