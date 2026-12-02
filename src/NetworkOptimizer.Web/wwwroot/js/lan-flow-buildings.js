@@ -1695,7 +1695,7 @@ function _terrain(grades, scale) {
     };
 }
 
-// The ground (TJ): a see-through terrain round the buildings. Along each building's outline it meets that building's
+// The ground: a see-through terrain round the buildings. Along each building's outline it meets that building's
 // grade (its crawl space's floor where the foundation walls' bottoms meet it, else its floor 1); between buildings it
 // blends by inverse distance, leveling off toward the site's edge. A crawl space's footprint is its dirt floor; every
 // other building's ground-floor footprint is cut out. It catches shadows and fades out at its edge.
