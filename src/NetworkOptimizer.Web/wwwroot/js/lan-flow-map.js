@@ -6024,6 +6024,12 @@ export class LanFlowMap {
         const hits = this._raycaster.intersectObjects(candidates, false);
         if (hits.length === 0) {
             if (this._hoverTarget) this._clearHover();
+            // A WAN globe opens its ISP Health report on a double-click, so it takes the pointer as on the 2D map.
+            if (this._wanGlobeAt()) {
+                this._hoverLinkAt(null);
+                this.canvas.style.cursor = 'pointer';
+                return;
+            }
             this._hoverLinkAt(this._linkPipeAt());
             this.canvas.style.cursor = this._hoverLink ? 'pointer' : '';
             return;
@@ -6037,6 +6043,18 @@ export class LanFlowMap {
         this._showHover(g.userData.node);
         // A pointer over anything a double-click opens.
         this.canvas.style.cursor = this._opens(g.userData.node) ? 'pointer' : '';
+    }
+
+    // The WAN (access-ISP) globe under the raycaster's current ray, or null.
+    _wanGlobeAt() {
+        const meshes = [];
+        for (const group of this._cloudMeshes.values()) {
+            if (group.visible && group.userData.cloud?.kind === 0) for (const c of group.children) if (c.isMesh) meshes.push(c);
+        }
+        if (!meshes.length) return null;
+        let g = this._raycaster.intersectObjects(meshes, false)[0]?.object;
+        while (g && !g.userData?.cloud) g = g.parent;
+        return g?.userData.cloud ?? null;
     }
 
     // Whether a double-click on this node opens anything (mirrors _onDoubleClick).
@@ -6130,6 +6148,10 @@ export class LanFlowMap {
             // An icon body sits inside its holder, not on the group: pick it by its own shape too.
             if (group.userData.iconBody) candidates.push(group.userData.core);
         }
+        for (const group of this._cloudMeshes.values()) {
+            if (!group.visible) continue;
+            for (const child of group.children) if (child.isMesh) candidates.push(child);
+        }
         const hits = this._raycaster.intersectObjects(candidates, false);
         if (hits.length === 0) {
             // A link LAN Health has a page for opens it; a node over the link wins, above.
@@ -6138,8 +6160,17 @@ export class LanFlowMap {
             return;
         }
         let g = hits[0].object;
-        while (g && !(g.userData?.node)) g = g.parent;
+        while (g && !(g.userData?.node || g.userData?.cloud)) g = g.parent;
         if (!g) return;
+        // A WAN globe opens that WAN's ISP Health report, as on the 2D map; other globes open nothing.
+        if (g.userData.cloud) {
+            const cloud = g.userData.cloud;
+            if (cloud.kind === 0) {
+                const wan = cloud.wanInterface;
+                navigate('/monitoring?tab=isp-health' + (wan ? '&wan=' + encodeURIComponent(wan) : ''));
+            }
+            return;
+        }
         const node = g.userData.node;
         // A monitored cellular modem opens its series in Cellular Stats, as the Dashboard card does;
         // its ports say little. A Gateway with a modem inside keeps Port Statistics.
