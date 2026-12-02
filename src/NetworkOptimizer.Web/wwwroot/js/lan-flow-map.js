@@ -162,7 +162,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=167';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=168';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=12';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -244,11 +244,8 @@ const ROAM_FADE_MS = 350;
 // Reposition keys (WASD): the share of the camera's distance a device moves per second at full speed.
 const REPOSITION_NUDGE_RATE = 0.16;
 
-// Map mode's WASD/QE pace, in metres per second, the same wherever the camera is.
-const MAP_KEY_PACE_M = 3;
-
-// Map mode's wheel and drag pace (_groundRange): the shallowest look down it measures along, as -dir.y (sin 15 degrees).
-const MIN_PACE_PITCH = 0.26;
+// Map mode's pace (_mapPace), in metres: keys move 0.3 of it a second (12 m/s), and the wheel and a drag scale by it.
+const MAP_PACE_M = 40;
 
 // Storey height on the map, in metres (lan-flow-buildings.js draws walls this tall).
 // Floor to floor, and the standard ceiling. KEEP IN SYNC: WallHeights (C#), lan-flow-buildings.js.
@@ -743,7 +740,7 @@ export class LanFlowMap {
             if (this._controlMode !== 'map' || !this._mapArmed()) return;
             e.preventDefault();
             const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
-            this._queueWalk(-this._groundRange() * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK)));
+            this._queueWalk(-this._mapPace() * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK)));
         }, { passive: false });
         // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
         // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
@@ -3323,7 +3320,7 @@ export class LanFlowMap {
                     // Per second, not per frame (a faster screen moved faster): 5/8 of the old 60 fps rates, which were too quick.
                     // Map mode moves at one fixed pace wherever the camera is; Orbit's scales with its distance to the pivot.
                     const zoomStep = dist * 0.5625 * dt;
-                    const panDist = this._controlMode === 'map' ? MAP_KEY_PACE_M * (this._anchorScale || 1) * dt : dist * 0.3 * dt;
+                    const panDist = (this._controlMode === 'map' ? this._mapPace() : dist) * 0.3 * dt;
 
                     if (this._controlMode === 'map' && (this._keys['w'] || this._keys['s'])) {
                         const ahead = new THREE.Vector3();
@@ -3360,7 +3357,7 @@ export class LanFlowMap {
                 }
                 if (this._controlMode === 'map') this._easeWalk(dt);
                 else this._walkPending = 0;
-                if (this.controls && this._controlMode === 'map') this.controls.panSpeed = this._groundRange() / this._headTurnR();
+                if (this.controls && this._controlMode === 'map') this.controls.panSpeed = this._mapPace() / this._headTurnR();
                 this.controls?.update();
                 if (now >= (this._flyInUntil || 0)) this._holdHeadTurn();
             }
@@ -5092,16 +5089,10 @@ export class LanFlowMap {
         this.controls.dispatchEvent({ type: 'change' });
     }
 
-    // How far the camera looks to the surface under it (the floor it is over, else the ground) along its view, within
-    // the zoom limits: the pace a wheel walk or a drag pan keeps (keys move at MAP_KEY_PACE_M). Never the y = 0 plane: a basement camera sat under it and
-    // crawled. A level or upward view counts as 15 degrees down, so the pace never jumps to the far limit.
-    _groundRange() {
-        const dir = new THREE.Vector3();
-        this.camera.getWorldDirection(dir);
-        const lo = this.controls.minDistance, hi = this.controls.maxDistance, p = this.camera.position;
-        const under = this.buildingGroup?.userData?.surfaceUnder?.(p.x, p.y, p.z) ?? 0;
-        const r = Math.max(0, p.y - under) / Math.max(-dir.y, MIN_PACE_PITCH);
-        return Math.max(lo, Math.min(hi, r));
+    // Map mode's pace for every move (keys, wheel walk, drag pan), in scene units: fixed wherever the camera is. Never
+    // scale it with height or view: a camera in a basement crawled while one above the roof raced.
+    _mapPace() {
+        return MAP_PACE_M * (this._anchorScale || 1);
     }
 
     // Map mode keeps the camera's distance: a turn circles the view's center at a fixed radius, and W/S and Q/E move
