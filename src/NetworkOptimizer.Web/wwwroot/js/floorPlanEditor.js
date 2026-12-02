@@ -5227,18 +5227,33 @@ window.fpEditor = {
             return k === 'door' || k === 'window';
         };
 
-        // A door's width catches on a standard size within 3 cm: 24, 28, 30, 32, and 36 in single doors, 48, 60, and 72 in
+        // A door's width catches on a standard size within 5 cm: 24, 28, 30, 32, and 36 in single doors, 48, 60, and 72 in
         // pairs and sliders, 8, 9, and 16 ft garage doors. A window draws free. curLen in the snap's units; the snapped
         // length, or null.
         var DOOR_WIDTHS_IN = [24, 28, 30, 32, 36, 48, 60, 72, 96, 108, 192];
         this._snapDoorWidth = function (curLen) {
             if (self._wallKind(self._currentWall && self._currentWall.material) !== 'door') return null;
-            var k = 111320, cur = curLen * k, best = null, bestD = 0.03;
+            var k = 111320, cur = curLen * k, best = null, bestD = 0.05;
             DOOR_WIDTHS_IN.forEach(function (w) {
                 var d = Math.abs(w * 0.0254 - cur);
                 if (d < bestD) { bestD = d; best = w * 0.0254 / k; }
             });
             return best;
+        };
+
+        // A door drawn along a wall it snapped onto: its end slides along that wall to a standard width (_snapDoorWidth),
+        // since the wall snap places the point and skips _snapPoint. target and the result are {lat, lng}.
+        this._doorWidthAlong = function (prev, target, seg) {
+            if (!prev || !seg || !seg.segA || !seg.segB || !self._drawingOpening()) return target;
+            var cosLat = Math.cos(prev.lat * Math.PI / 180);
+            var dx = (seg.segB.lng - seg.segA.lng) * cosLat, dy = seg.segB.lat - seg.segA.lat, dl = Math.hypot(dx, dy);
+            if (dl < 1e-12) return target;
+            var ux = dx / dl, uy = dy / dl;
+            var vx = (target.lng - prev.lng) * cosLat, vy = target.lat - prev.lat, s = vx * ux + vy * uy;
+            var w = self._snapDoorWidth(Math.abs(s));
+            if (w === null) return target;
+            var sg = s >= 0 ? 1 : -1, px = vx - s * ux, py = vy - s * uy;
+            return { lat: prev.lat + py + sg * w * uy, lng: prev.lng + (px + sg * w * ux) / cosLat };
         };
 
         // End alignment: the line ends square across from a nearby wall's corner (within 6 m to the side), so it lines
@@ -5329,8 +5344,9 @@ window.fpEditor = {
                             lat = perpAdj.lat;
                             lng = perpAdj.lng;
                         } else {
-                            lat = vtxSnap.lat;
-                            lng = vtxSnap.lng;
+                            var along = self._doorWidthAlong(prevPt, vtxSnap, vtxSnap);
+                            lat = along.lat;
+                            lng = along.lng;
                         }
                     } else {
                         lat = vtxSnap.lat;
@@ -5508,7 +5524,7 @@ window.fpEditor = {
             if (vtxSnap) {
                 // For segment snaps, check if we're within ±5° of perpendicular and adjust
                 var perpAdj = (vtxSnap.type === 'segment') ? self._perpSnap(prev, vtxSnap) : null;
-                var snapTarget = perpAdj || vtxSnap;
+                var snapTarget = perpAdj || (vtxSnap.type === 'segment' ? self._doorWidthAlong(prev, vtxSnap, vtxSnap) : vtxSnap);
 
                 // Preview line: always dashed blue for snap (green right-angle marker is sufficient for perp feedback)
                 var lineStyle = { color: '#60a5fa', weight: 2, dashArray: '6,4', opacity: 0.8 };
