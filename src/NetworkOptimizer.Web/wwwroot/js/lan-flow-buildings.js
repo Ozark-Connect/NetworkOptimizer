@@ -3576,8 +3576,9 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
 // K-style gutter along every eave run with a 2x3 downspout from each run's end down the wall corner to the ground.
 const FASCIA = { w: 0.04, d: 0.14 }, RIDGE_CAP = { w: 0.3, t: 0.012 };
 const DOWNSPOUT = { w: 0.075, d: 0.05 };          // a 2x3 rectangular downspout: 3 in along the wall, 2 in out from it
-const DOWNSPOUT_SPAN_M = 6;
-const DOWNSPOUT_SHARE_M = 1.2;                       // downspouts closer than this are one (two runs' shared corner)                         // an eave run longer than this drains at both ends
+const DOWNSPOUT_SPAN_M = 6;                          // an eave run longer than this drains at both outside-corner ends
+const DOWNSPOUT_INSIDE_SPAN_M = 12;                  // ...and at an inside-corner end past this (about 40 ft of gutter per downspout)
+const DOWNSPOUT_SHARE_M = 1.2;                       // downspouts closer than this are one (two runs' shared corner)
 const GUTTER_COLOR = 0xe9e7e1;
 const SOFFIT_LIP_M = 0.03;                          // the fascia's lip below a boxed soffit
 const TRIM_CUT_OPACITY = 0.12;
@@ -3801,10 +3802,12 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             return { wall, sgn, outside, far };
         }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline))
             .sort((p, q) => (q.outside - p.outside) || (q.far - p.far));
-        // A long run drains at both ends only where both are outside corners (or neither is): an inside corner is
-        // never a second downspout's place while the run has an outside one.
+        // A long run drains at both ends where both are outside corners (or neither is). An end at an inside corner (or
+        // a mid-wall eave break) takes the second downspout only past DOWNSPOUT_INSIDE_SPAN_M.
         const outs = ends.filter((s) => s.outside);
-        for (const { wall } of r.len > DOWNSPOUT_SPAN_M * scale ? (outs.length ? outs : ends) : ends.slice(0, 1)) {
+        const pick = r.len <= DOWNSPOUT_SPAN_M * scale ? ends.slice(0, 1)
+            : outs.length && r.len <= DOWNSPOUT_INSIDE_SPAN_M * scale ? outs : ends;
+        for (const { wall } of pick) {
             if (spoutsAt.some((q) => Math.hypot(q.x - wall.x, q.z - wall.z) < DOWNSPOUT_SHARE_M * scale)) continue;
             // The outlet under the gutter's bottom, centered in the channel, at the wall point's place along the run, kept
             // inside the gutter: at an inside corner the wall's corner lies past this run's mitred end, so the pipe slides
