@@ -22,6 +22,7 @@ const LIGHT_POOL_M = 4.2;
 // updateWallCutaway applies it as the camera moves.
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
+const EXT_THROUGH_OPACITY = 0.2;                     // a deck seen from its house's side, through or from inside the house
 const EXT_CUT_OPACITY = 0.4;                         // a deck, its railings, and stairs cut away less: outdoors, nothing hides behind them but the house
 const CUT_FADE_S = 1.0;
 const ROOF_OPACITY = 0.45;
@@ -4708,12 +4709,12 @@ function _extCutaway(parts, x, scale, reg) {
             mats.push(m);
         }
     }
-    // From the house's side of the ledger, inside the house or looking through it, the run draws at the back walls'
-    // opacity: solid, it read stronger than the walls it is seen through.
+    // From the house's side of the ledger, inside the house or looking through it, the run draws at EXT_THROUGH_OPACITY:
+    // solid, it read stronger than the walls it is seen through.
     let solid = true;
     reg.wallStates.push({
         x: mx, z: mz, ox: ox / len, oz: oz / len, front: false, k: 1, kFront: EXT_CUT_OPACITY, meshes: parts,
-        targetFor: (c) => ((c.x - mx) * ox + (c.z - mz) * oz > 0 ? EXT_CUT_OPACITY : WALL_OPACITY),
+        targetFor: (c) => ((c.x - mx) * ox + (c.z - mz) * oz > 0 ? EXT_CUT_OPACITY : EXT_THROUGH_OPACITY),
         apply: (k) => {
             const now = k > 0.999;
             if (now === solid) return;
