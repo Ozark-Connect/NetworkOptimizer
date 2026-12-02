@@ -4488,8 +4488,11 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         bars.push({ a: new THREE.Vector3(p.x, surfY, p.z), b: new THREE.Vector3(p.x, yPost(p) - headerH, p.z), n: dir,
                             size: { w: POST_W_M, d: POST_W_M } });
                     }
+                    // Every other header 4 mm larger each way: two meeting over a corner post share its top, and at one size their
+                    // top and bottom faces lay in the same planes there and flickered. The post's top hides inside it.
+                    const grow = segs.indexOf(s) % 2 ? Z_FIGHT_M * 2 : 0;
                     bars.push({ a: new THREE.Vector3(a.x, yPost(a) - headerH / 2, a.z), b: new THREE.Vector3(b.x, yPost(b) - headerH / 2, b.z),
-                        n: up, size: { w: POST_W_M, d: HEADER_H_M } });
+                        n: up, size: { w: POST_W_M + grow, d: HEADER_H_M + grow } });
                     // A guardrail segment's railing stands between the roof posts, a panel per bay.
                     const mat = _segMat(w, s.i);
                     if (_kindOf(mat) === 'guardrail') {
@@ -4571,7 +4574,8 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 const ll = Math.hypot(lb.x - la.x, lb.z - la.z);
                 if (ll > 1e-6) {
                     const L = { x: (lb.x - la.x) / ll, z: (lb.z - la.z) / ll }, N = { x: -L.z, z: L.x };
-                    const fp = _growFootprint(x.footprint, pts.map((q) => ({ x: -q.x / scale, y: q.z / scale })), reach).map((q) => toScene(q, scale));
+                    // To the rim's middle, inside it: run to the deck's edge, a joist's end lay on the rim's outer face and flickered.
+                    const fp = _growFootprint(x.footprint, pts.map((q) => ({ x: -q.x / scale, y: q.z / scale })), reach - DECK_RIM.w / 2).map((q) => toScene(q, scale));
                     const along = fp.map((q) => (q.x - la.x) * L.x + (q.z - la.z) * L.z);
                     const jy = surfY - (DECK_BOARD_T_M + DECK_JOIST.d / 2) * sy;
                     for (let s = Math.min(...along) + DECK_JOIST.w * scale; s < Math.max(...along) - 0.02 * scale; s += DECK_JOIST_M * scale) {
@@ -4628,8 +4632,11 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const foot = onDeck ? onDeck.y : (slopeAt ? slopeAt(p.x, p.z) : groundY) + DECK_FOOTING.h * sy, footTop = Math.min(foot, top);
                         const footBottom = onDeck ? onDeck.y : foot - DECK_FOOTING.depth * sy;
                         const corner = d === 0 || d === lenM;
-                        under.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, corner ? postTop : surfY - DECK_BOARD_T_M * sy, p.z), n: s.dir,
-                            size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
+                        // Kept off every face it meets (Z_FIGHT_M): inside the rim's outer face, over the railing post's top at a
+                        // corner, under the joists' tops between corners. Flush, the shared faces flickered.
+                        const postEnd = corner ? postTop + Z_FIGHT_M * sy : surfY - (DECK_BOARD_T_M + Z_FIGHT_M) * sy;
+                        under.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, postEnd, p.z), n: s.dir,
+                            size: { w: DECK_POST_W_M - 2 * Z_FIGHT_M, d: DECK_POST_W_M - 2 * Z_FIGHT_M } });
                         if (footTop > footBottom) piers.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
                             size: { w: DECK_FOOTING.w, d: DECK_FOOTING.w } });
                     }
@@ -5057,6 +5064,7 @@ function _crossGableVerts(loops, eaveY, maxRidge, scale, { eave = 0.45, rake = 0
 // -- posts, lean-to and flat roofs ----------------------------------------------------------------------------------
 
 const POST_W_M = 0.09, POST_SPACING_M = 2.4, HEADER_H_M = 0.2;
+const Z_FIGHT_M = 0.002;   // two framing members that meet stay this far off each other's faces: coplanar, they flicker
 // A raised deck: 6x6 posts at most 2.4 m apart under a 2x10 rim. A balcony's slab edge is 0.2 m.
 const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 0.235 }, SLAB_EDGE = { w: 0.04, d: 0.2 };
 const DECK_RAISED_M = 0.5;   // higher above the ground than this, a slab shows its edge rather than a skirt
