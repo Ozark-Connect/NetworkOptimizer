@@ -368,7 +368,8 @@ export function buildBuildings(snap, opts = {}) {
             const c = f.floorNumber < 1 ? _crawlSpace(structural.floors[fi], scale, fy, (f.wallHeightM > 0.5 ? f.wallHeightM : STOREY_M) * scale) : null;
             for (const x of extensionRuns(f.walls || [], _kindOf).values()) {
                 const m = x.footprint.reduce((s, p) => ({ x: s.x + p.x / x.footprint.length, y: s.y + p.y / x.footprint.length }), { x: 0, y: 0 });
-                const sc = toScene(m, scale), base = c ? c.y(sc.x, sc.z) : fy, ground = c ? base : gy;
+                // Off a floor above the terrain (floor 1 over a walk-out or crawl space), the ground is the terrain under it.
+                const sc = toScene(m, scale), base = c ? c.y(sc.x, sc.z) : fy, ground = c ? base : Math.min(gy, groundAtXZ ? groundAtXZ(sc.x, sc.z) : gy);
                 decks.push({ floorNumber: f.floorNumber, footprint: x.footprint, y: base + _extLift(x, base, ground, scale) });
             }
         });
@@ -415,7 +416,8 @@ export function buildBuildings(snap, opts = {}) {
             const surfaceY = new Map(), groundAt = new Map();
             for (const [w, x] of ext) {
                 const c = x.footprint.reduce((s, p) => ({ x: s.x + p.x / x.footprint.length, y: s.y + p.y / x.footprint.length }), { x: 0, y: 0 });
-                const sc = toScene(c, scale), base = crawlWall ? crawl.y(sc.x, sc.z) : floorY, ground = crawlWall ? base : groundY;
+                const sc = toScene(c, scale), base = crawlWall ? crawl.y(sc.x, sc.z) : floorY;
+                const ground = crawlWall ? base : Math.min(groundY, groundAtXZ ? groundAtXZ(sc.x, sc.z) : groundY);
                 surfaceY.set(w, base + _extLift(x, base, ground, scale));
                 groundAt.set(w, ground);
             }
@@ -4447,7 +4449,13 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 // joint), and a post between corners runs up to the boards' underside.
                 const top = surfY - DECK_RIM.d * sy, seen = new Set();
                 const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]].filter((e, i) => !x.attached || x.attached[i]);
-                for (const s of segs) {
+                // A deck no deeper than DECK_CANTILEVER_M off its ledger is cantilevered on its joists: no posts.
+                const lg = x.ledger, lgLen = lg ? Math.hypot(lg.b.x - lg.a.x, lg.b.y - lg.a.y) : 0;
+                const depthM = lgLen > 1e-6 ? Math.max(...x.footprint.map((q) => Math.abs((lg.b.x - lg.a.x) * (q.y - lg.a.y) - (lg.b.y - lg.a.y) * (q.x - lg.a.x)) / lgLen)) : Infinity;
+                const cantilever = x.shape !== 'loop' && depthM <= DECK_CANTILEVER_M;
+                // A post over a lower floor's deck stands on that deck's boards (no footing).
+                const lower = decks.filter((d) => d.floorNumber < floor.floorNumber && d.y < top).map((d) => ({ y: d.y, loop: d.footprint.map((q) => toScene(q, scale)) }));
+                for (const s of cantilever ? [] : segs) {
                     const mat = _segMat(w, s.i), lenM = s.len / scale, railed = _kindOf(mat) === 'guardrail';
                     let at;
                     if (railed) {
@@ -4467,8 +4475,9 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         seen.add(id);
                         // The footing on the ground at its own spot, its top never above the rim's bottom (where the ground
                         // comes up to the rim the deck rests on it); the post runs from inside it.
-                        const foot = (slopeAt ? slopeAt(p.x, p.z) : groundY) + DECK_FOOTING.h * sy, footTop = Math.min(foot, top);
-                        const footBottom = foot - DECK_FOOTING.depth * sy;
+                        const onDeck = lower.find((d) => _inPoly(p.x, p.z, d.loop));
+                        const foot = onDeck ? onDeck.y : (slopeAt ? slopeAt(p.x, p.z) : groundY) + DECK_FOOTING.h * sy, footTop = Math.min(foot, top);
+                        const footBottom = onDeck ? onDeck.y : foot - DECK_FOOTING.depth * sy;
                         const corner = d === 0 || d === lenM;
                         under.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, corner ? postTop : surfY - DECK_BOARD_T_M * sy, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M, d: DECK_POST_W_M } });
@@ -4889,6 +4898,7 @@ function _extLift(x, baseY, groundY, scale) {
     return Math.max(0, floorAt - baseY);
 }
 const DECK_TILE_M = 2.4, DECK_BOARD_M = 0.14;
+const DECK_CANTILEVER_M = 0.61;   // 2 ft: the usual limit a deck's joists carry past its ledger with no posts
 
 // A floor's open sides: 4x4 posts at the ends of every Open (Posts) or guardrail segment of its outline and at most
 // ANNEX_BAY_M (open) or POST_SPACING_M (guardrail) apart, and a header beam under the eave along each. Wood, or metal along a metal guardrail.
