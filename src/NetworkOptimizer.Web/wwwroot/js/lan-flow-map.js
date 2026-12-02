@@ -660,6 +660,10 @@ export class LanFlowMap {
         this.controls.enableDamping = true;
         this.controls.dampingFactor = 0.08;
         this.controls.rotateSpeed = 0.35;   // at 0.65 a small drag swung the view too far
+        // A finger turns at 0.5: at the mouse's 0.35 a swipe barely moved the view. Set as each drag starts.
+        this.renderer.domElement.addEventListener('pointerdown', (e) => {
+            this.controls.rotateSpeed = e.pointerType === 'touch' ? 0.5 : 0.35;
+        }, { capture: true });
         this.controls.zoomSpeed = 0.75;
         this.controls.minDistance = 5;
         this.controls.maxDistance = 220;
