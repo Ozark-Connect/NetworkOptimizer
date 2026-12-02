@@ -1767,7 +1767,8 @@ export class LanFlowMap {
         holder.scale.setScalar(size);
         const posed = node.kind === NODE_KIND.AccessPoint && !!node.mountType && Number.isFinite(node.orientationDeg);
         if (posed) {
-            holder.quaternion.copy(poseQuaternion(node.mountType, node.orientationDeg,
+            const heading = node.mountType === 'wall' ? this._wallSquareHeading(group.position, node.orientationDeg) : node.orientationDeg;
+            holder.quaternion.copy(poseQuaternion(node.mountType, heading,
                 { round: !!spec.shape.round, stand: isStandMountModel(node.model) }));
         }
         // A big flat panel (a TV) hangs on or stands against a wall: turn it parallel to the nearest one. A
@@ -1825,6 +1826,27 @@ export class LanFlowMap {
     // The yaw that turns an upright body's face away from the nearest wall on its floor, so the
     // body sits parallel to that wall. Null when no wall is within reach.
     _wallFacingYaw(pos, reach = 6 * this._anchorScale) {
+        const best = this._nearestWall(pos, reach);
+        if (!best) return null;
+        // Standing on the wall line itself: either side will do.
+        return best.d > 1e-6 ? Math.atan2(best.nx, best.nz) : Math.atan2(-best.dz, best.dx);
+    }
+
+    // A wall-mounted AP's heading (degrees, as poseQuaternion takes it) squared to the nearest wall within reach: of the
+    // two ways across that wall, the one nearer its saved heading, so it sits flat against the wall. Turned by its own
+    // arrow, an arrow a few degrees off left it skewed to the wall. The saved heading when no wall is within reach.
+    _wallSquareHeading(pos, headingDeg, reach = NET_WALL_LOCK_M * this._anchorScale) {
+        const best = this._nearestWall(pos, reach);
+        if (!best) return headingDeg;
+        const len = Math.hypot(best.dx, best.dz) || 1, nx = -best.dz / len, nz = best.dx / len;
+        const across = Math.atan2(-nx, nz) * 180 / Math.PI;
+        const off = (a) => Math.abs(((a - headingDeg) % 360 + 540) % 360 - 180);
+        return off(across) <= off(across + 180) ? across : across + 180;
+    }
+
+    // The nearest wall segment to pos on its floor within reach ({ d, nx, nz: from the wall to pos; dx, dz: along it }),
+    // or null. A guardrail or Open (Posts) never, and a partial wall only within its height.
+    _nearestWall(pos, reach) {
         if (!this._anchored || !this._buildings?.length) return null;
         const scale = this._anchorScale, wallH = STOREY_M * scale;
         let best = null;
@@ -1855,9 +1877,7 @@ export class LanFlowMap {
                 }
             }
         }
-        if (!best) return null;
-        // Standing on the wall line itself: either side will do.
-        return best.d > 1e-6 ? Math.atan2(best.nx, best.nz) : Math.atan2(-best.dz, best.dx);
+        return best;
     }
 
     // Camera-distance scale of a node's core and halo. A body with a known size class has its own
