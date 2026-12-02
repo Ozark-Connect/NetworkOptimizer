@@ -4418,7 +4418,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
             if (deck) {
                 // Joists: square to the ledger, every DECK_JOIST_M along it, across the footprint (each run of the line
                 // inside it), hung under the boards.
-                const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
+                const { a: la, b: lb } = _boardLine(x, pts, scale);
                 const ll = Math.hypot(lb.x - la.x, lb.z - la.z);
                 if (ll > 1e-6) {
                     const L = { x: (lb.x - la.x) / ll, z: (lb.z - la.z) / ll }, N = { x: -L.z, z: L.x };
@@ -4525,7 +4525,7 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         // light only under a roof.
         const surface = reach ? _growFootprint(x.footprint, pts.map((q) => ({ x: -q.x / scale, y: q.z / scale })), reach) : x.footprint;
         const closed = [...surface, surface[0]];
-        const la = toScene(x.ledger.a, scale), lb = toScene(x.ledger.b, scale);
+        const { a: la, b: lb } = _boardLine(x, pts, scale);
         _buildFloorPlane({ walls: [{ points: closed }] }, scale, surfY, parent, deck ? 'deck' : 'concrete',
             deck ? Math.atan2(lb.z - la.z, lb.x - la.x) : 0, [], { light: EXT_ROOFED.includes(x.roof) });
         for (const s of bays) _buildGuardrail(s, w, scale, surfY, parent, reg, { skipStart: true, skipEnd: true });
@@ -4541,6 +4541,27 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
         ])].filter((o) => o.isMesh);
         _extCutaway(parts, x, scale, reg);
     }
+}
+
+// The line a deck's boards run along (scene {a, b}): its ledger, turned to the nearest direction of the run's own
+// segments (square or parallel), so the boards and joists follow the deck's shape where the house wall it meets is
+// angled (a bay). The roof keeps the ledger itself, to meet the wall.
+function _boardLine(x, pts, scale) {
+    const a = toScene(x.ledger.a, scale), b = toScene(x.ledger.b, scale), len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1e-6) return { a, b };
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    let best = null, bestD = Infinity;
+    for (let i = 1; i < pts.length; i++) {
+        const dx = pts[i].x - pts[i - 1].x, dz = pts[i].z - pts[i - 1].z;
+        if (Math.hypot(dx, dz) < 0.3 * scale) continue;
+        // The run segment's direction folded to the quarter turn nearest the ledger's.
+        let s = Math.atan2(dz, dx);
+        s += Math.round((ang - s) / (Math.PI / 2)) * (Math.PI / 2);
+        const d = Math.abs(s - ang);
+        if (d < bestD) { bestD = d; best = s; }
+    }
+    if (best === null || bestD < 1e-4) return { a, b };
+    return { a, b: { x: a.x + Math.cos(best) * len, y: a.y, z: a.z + Math.sin(best) * len } };
 }
 
 // An attached run's cutaway: its parts fade while the camera is beyond its ledger on the run's side, as the house wall
