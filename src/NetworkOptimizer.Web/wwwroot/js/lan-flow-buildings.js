@@ -22,6 +22,7 @@ const LIGHT_POOL_M = 4.2;
 // updateWallCutaway applies it as the camera moves.
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
+const FIXTURE_OPACITY = 0.7;                         // cabinets, stairs, and guardrails: see-through like the walls, a little stronger
 const EXT_THROUGH_OPACITY = 0.2;                     // a deck seen from its house's side, through or from inside the house
 const EXT_CUT_OPACITY = 0.4;                         // a deck, its railings, and stairs cut away less: outdoors, nothing hides behind them but the house
 const CUT_FADE_S = 1.0;
@@ -426,6 +427,8 @@ export function buildBuildings(snap, opts = {}) {
             const built = { ...floor, walls: absorbOverlayOpenings(floor.walls, _kindOf) };
             // An attached extension is built on its own (_buildExtensions): never part of the outline the walls and posts read.
             const ext = extensionRuns(built.walls, _kindOf);
+            // Its railings fade with their deck (_extCutaway), not as the building's guardrails do.
+            reg.extWalls = ext;
             let builtStructural = { ...sFloor, walls: built.walls.filter((w) => !_isGuardrailOnly(w) && !ext.has(w)) };
             // A roofed run's railings are built per bay between its roof posts (_buildExtensions), never here. A run
             // with no roof stays: its guardrail segments build as railings (lifted by its offset), its Open (Posts)
@@ -1952,7 +1955,7 @@ function _uncovered(band, cover) {
 }
 
 // `reg` collects what the cutaway and the sun need: walls (every see-through mesh, for _fitSun), wallStates (one per
-// segment or roof, for updateWallCutaway), solids (opaque builds: guardrails, stairs).
+// segment or roof, for updateWallCutaway), solids (built parts the sun frames: guardrails, stairs, cabinets).
 // A lone door or window line (no wall beside it in its own line) takes the material of the plain wall nearest its
 // ends, within 0.6 m, for the wall above and below it: the rooms it joins, not drywall by default.
 function _nearestWallMat(s, segs) {
@@ -2184,8 +2187,16 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         if (kind === 'guardrail') {
             const skipStart = railPosts.has(key(a)), skipEnd = railPosts.has(key(b));
             railPosts.add(key(a)); railPosts.add(key(b));
+            // A building's guardrail fades as a wall does, outward away from the middle of the floor.
+            let fade = null;
+            if (!reg.extWalls?.has(wall)) {
+                const L = Math.hypot(b.x - a.x, b.z - a.z) || 1, mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+                let ox = -(b.z - a.z) / L, oz = (b.x - a.x) / L;
+                if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
+                fade = { x: mx, z: mz, ox, oz };
+            }
             _buildGuardrail(s, wall, scale, floorY + (lifts.get(wall) || 0), parent, reg, { skipStart, skipEnd,
-                mitreA: mitreAt(s, a, b), mitreB: mitreAt(s, b, a) });
+                mitreA: mitreAt(s, a, b), mitreB: mitreAt(s, b, a), fade });
             continue;
         }
         const dx = b.x - a.x, dz = b.z - a.z, segLen = Math.hypot(dx, dz);
@@ -2560,8 +2571,7 @@ function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn,
     if (!trim.empty) { const g = trim.build(); g.applyMatrix4(M); add(new THREE.Mesh(g, _partMaterial('trim'))); }
 }
 
-// A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. Opaque (only the glass
-// infill is see-through), never part of the cutaway: it is low and never hides a room. It casts its own shadow.
+// A guardrail: posts, rails, and balusters or a glass panel, from its band's bottom to its top. It casts its own shadow.
 // mitreA / mitreB: the scene cut planes' normals where the top rail turns into another run's (null: square).
 // A wood guardrail's look: grain in its paint color, else the bare guardrail wood. Bare, the tint is raised by the
 // grain's mean so the railing averages REALISTIC_COLORS.guardrail_wood, as the deck's boards and framing do: tinted
@@ -2584,7 +2594,9 @@ function _railWoodFlatMaterial(color) {
     return new THREE.MeshStandardMaterial({ color: tint.multiplyScalar(Math.pow(entry.mean, 2.2)), roughness: 0.6, metalness: 0 });
 }
 
-function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd, mitreA = null, mitreB = null }) {
+// fade: { x, z, ox, oz } for a building's guardrail, which draws at FIXTURE_OPACITY and fades to CUT_OPACITY while the
+// camera is on that outward side, as a wall does. Null for a deck's railing: opaque, it fades with its deck.
+function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd, mitreA = null, mitreB = null, fade = null }) {
     const first = parent.children.length;
     const H = _wallH;
     const lay = layoutGuardrail(s.mat, s.segLenM, s.band[1] * H, WALL_THICKNESS_M, { y0M: s.band[0] * H, skipStart, skipEnd });
@@ -2635,6 +2647,14 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
     }
     // Which wall it belongs to: an attached run's railing fades with its deck (_extCutaway).
     for (const o of parent.children.slice(first)) o.userData.extWall = wall;
+    if (fade) {
+        const meshes = parent.children.slice(first).filter((o) => o.isMesh);
+        for (const o of meshes) {
+            if ([].concat(o.material).some((m) => m.depthWrite)) _seeThroughFixture(o);
+            else for (const m of [].concat(o.material)) m.userData.base = m.opacity;
+        }
+        reg.wallStates.push({ ...fade, front: false, k: 1, kFront: CUT_OPACITY / FIXTURE_OPACITY, meshes });
+    }
 }
 
 // -- cabinets -----------------------------------------------------------------------------------------------------
@@ -2675,7 +2695,7 @@ function _cabinetToWallFaces(pa, pb, pc, segs) {
     return { pa: P(s0, 0), pb: P(s1, 0), L: s1 - s0, D: back, center: P((s0 + s1) / 2, back / 2) };
 }
 
-// A floor's cabinet runs, as opaque solids: carcass and fronts in the run's paint, a countertop on a base run.
+// A floor's cabinet runs, see-through at FIXTURE_OPACITY: carcass and fronts in the run's paint, a countertop on a base run.
 // The front is the stored edge, else Auto (cabinetFront against the floor's walls).
 function _buildCabinets(floor, scale, floorY, parent, reg) {
     const cabs = floor.cabinets || [];
@@ -2725,9 +2745,10 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
         const mesh = new THREE.Mesh(g, mats);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        _seeThroughFixture(mesh);
         parent.add(mesh);
         reg.solids.push(mesh);
-        const cut = _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg);
+        const cut = _cabinetCutaway(pts, f, segs, scale, mesh, reg);
         if (!glassGeo.empty) {
             const gg = glassGeo.build(); gg.applyMatrix4(M);
             // Its own copy of the glass when the run fades: the shared glass would stay behind, floating.
@@ -2787,10 +2808,24 @@ function _frontOnlyDepthMaterial(erase) {
     return (_frontOnlyDepthMats[i] = mat);
 }
 
-// Dollhouse treatment for a cabinet run against a wall: it fades with the cutaway while the camera is beyond the wall it
-// stands against (that wall has faded then), and is solid again from the room side. Opaque while solid (its own faces
-// must hide each other), see-through only while fading.
-function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
+// Cabinets, stairs, and guardrails draw see-through like the walls, at FIXTURE_OPACITY, so labels behind them show; the
+// front-only twins keep their own inner faces hidden. The materials are cloned: a stair look's are shared.
+function _seeThroughFixture(mesh) {
+    const one = (m) => {
+        const c = m.clone();
+        c.transparent = true;
+        c.opacity = c.userData.base = FIXTURE_OPACITY;
+        c.depthWrite = true;
+        return c;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(one) : one(mesh.material);
+    mesh.renderOrder = CUTAWAY_FADE_ORDER;
+    _frontOnlyTwins(mesh)(true);
+}
+
+// Dollhouse treatment for a cabinet run against a wall: it fades to CUT_OPACITY with the cutaway while the camera is
+// beyond the wall it stands against (that wall has faded then), and returns to FIXTURE_OPACITY from the room side.
+function _cabinetCutaway(pts, f, segs, scale, mesh, reg) {
     // The edge that stands against a wall: its back when that touches one, else whichever edge touches (a peninsula's
     // end on the wall). A run touching no wall (an island) stays solid.
     const edgeMid = (e) => ({ x: (pts[e].x + pts[(e + 1) % 4].x) / 2, y: (pts[e].y + pts[(e + 1) % 4].y) / 2 });
@@ -2816,27 +2851,28 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, mats, reg) {
     const mid = new THREE.Vector3(em.x, 0, em.z);
     const back = new THREE.Vector3(em.x - cs.x, 0, em.z - cs.z);
     const len = Math.hypot(back.x, back.z) || 1;
-    for (const m of mats) m.userData.base = 1;
-    mesh.renderOrder = CUTAWAY_FADE_ORDER;
-    const frontOnly = _frontOnlyTwins(mesh);
-    let solid = true;
-    const state = {
-        x: mid.x, z: mid.z, ox: back.x / len, oz: back.z / len, front: false, k: 1, kFront: CUT_OPACITY, meshes: [mesh],
-        apply: (k) => {
-            const now = k > 0.999;
-            if (now === solid) return;
-            solid = now;
-            for (const m of mats) { m.transparent = !now; m.depthWrite = now; m.needsUpdate = true; }
-            frontOnly(!now);
-        },
-    };
+    const state = { x: mid.x, z: mid.z, ox: back.x / len, oz: back.z / len, front: false, k: 1, kFront: CUT_OPACITY / FIXTURE_OPACITY, meshes: [mesh] };
     reg.wallStates.push(state);
     return state;
 }
 
+// A stair's cutaway: it fades to CUT_OPACITY while the camera is beyond any wall it runs against, as a cabinet does.
+// walls: [{ x, z, ox, oz }] in the scene, each a point on the wall and the direction out through it from the stair.
+function _stairCutaway(mesh, walls, reg) {
+    if (!walls.length) return;
+    const kFront = CUT_OPACITY / FIXTURE_OPACITY;
+    const state = {
+        k: 1, meshes: [mesh],
+        targetFor: (c) => (walls.some((w) => (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0) ? kFront : 1),
+    };
+    reg.wallStates.push(state);
+    // A stair to or from a deck fades with the deck instead (_extCutaway drops this state).
+    mesh.userData.fixtureState = state;
+}
+
 // -- stairs -------------------------------------------------------------------------------------------------------
 
-// Every stair of the building: its flight (treads, risers, stringers, rails) as one opaque mesh on its floor, and the
+// Every stair of the building: its flight (treads, risers, stringers, rails) as one mesh at FIXTURE_OPACITY, and the
 // opening it cuts in the floor above. Returns that opening per floor number, in plan meters ({x, z}, z = plan y).
 // The other end goes to the building's next existing floor that way (floor 0 often does not exist: 1 goes down to
 // -1), or one wall height when there is none.
@@ -2930,13 +2966,44 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
             const mesh = new THREE.Mesh(g, looks.get(look));
             mesh.castShadow = true;
             mesh.receiveShadow = true;
+            _seeThroughFixture(mesh);
             // Its ends in plan meters: a stair to or from a deck fades with it (_extCutaway).
             mesh.userData.stairEnds = [{ x: s.x, y: s.z }, { x: e.x, y: e.z }];
             parent.add(mesh);
             reg.solids.push(mesh);
+            _stairCutaway(mesh, _stairWalls(lay.footprints, [...lowSegs, ...highSegs], scale), reg);
         }
     }
     return holes;
+}
+
+// The walls a stair runs against, for its cutaway: a footprint edge with 3 of 5 points within STAIR_WALL_M + 0.1 of
+// one wall segment. Footprints are plan {x, z}, segments plan {a, b} of {x, y}. Returns scene { x, z, ox, oz }.
+function _stairWalls(footprints, segs, scale) {
+    const out = [], used = new Set();
+    const nearest = (sg, p) => {
+        const dx = sg.b.x - sg.a.x, dy = sg.b.y - sg.a.y, l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((p.x - sg.a.x) * dx + (p.z - sg.a.y) * dy) / l2)) : 0;
+        return { x: sg.a.x + dx * t, y: sg.a.y + dy * t };
+    };
+    for (const fp of footprints) {
+        const c = { x: fp.reduce((s, p) => s + p.x, 0) / fp.length, y: fp.reduce((s, p) => s + p.z, 0) / fp.length };
+        for (let i = 0; i < fp.length; i++) {
+            const p = fp[i], q = fp[(i + 1) % fp.length];
+            const samples = [0.1, 0.3, 0.5, 0.7, 0.9].map((k) => ({ x: p.x + (q.x - p.x) * k, z: p.z + (q.z - p.z) * k }));
+            for (const sg of segs) {
+                if (used.has(sg)) continue;
+                const hits = samples.filter((s) => { const n = nearest(sg, s); return Math.hypot(s.x - n.x, s.z - n.y) < STAIR_WALL_M + 0.1; }).length;
+                if (hits < 3) continue;
+                used.add(sg);
+                const m = nearest(sg, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 });
+                const ms = toScene(m, scale), cs = toScene(c, scale);
+                const len = Math.hypot(ms.x - cs.x, ms.z - cs.z) || 1;
+                out.push({ x: ms.x, z: ms.z, ox: (ms.x - cs.x) / len, oz: (ms.z - cs.z) / len });
+            }
+        }
+    }
+    return out;
 }
 
 // A stair look's [tread, trim, rail] materials: trim is the risers and stringers, rail the handrails, posts, and
@@ -4916,6 +4983,9 @@ function _extCutaway(parts, x, scale, reg) {
     const len = Math.hypot(ox, oz) || 1;
     const mats = [], twins = [];
     for (const mesh of parts) {
+        const own = mesh.userData.fixtureState;
+        const at = own ? reg.wallStates.indexOf(own) : -1;
+        if (at >= 0) reg.wallStates.splice(at, 1);
         mesh.renderOrder = CUTAWAY_FADE_ORDER;
         // Parts that stay see-through when solid (the joists) keep showing what is inside them.
         // Any solid material qualifies a part: a gate's latch is slightly see-through, and every-material left it out.
