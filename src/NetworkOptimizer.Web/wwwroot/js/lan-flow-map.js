@@ -448,11 +448,10 @@ const WAN_LABEL_THRESHOLD_BPS = 500_000;
 const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
-// Map mode's walk per wheel pixel and per pinch, as a share of the ground distance in view (_mapWalk): a wheel notch
-// (100 px) steps a tenth of the way, as W held for a third of a second does.
+// Map mode's walk per wheel pixel, as a share of the ground distance in view (_mapWalk): a wheel notch (100 px) steps
+// a tenth of the way, as W held for a third of a second does.
 const WHEEL_WALK = 0.001;
-const PINCH_WALK = 0.4;   // per unit of log(spread ratio): fingers spread to twice their span walk 28% of the way
-const WALK_EASE = 12;     // the rate (per second) a scroll's or pinch's walk eases out at (_easeWalk)
+const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
 // Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
 const HEAD_TURN_M = 10;
 // A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
@@ -689,10 +688,10 @@ export class LanFlowMap {
         // closed 8% from where they started. Each finger's move is its own event, so the span is read only once both
         // have moved: one finger's step alone narrows or widens it for an event.
         const span = new Map(), moved = new Set();
-        let startSpan = 0, lastSpan = 0;
+        let startSpan = 0;
         this.stage.addEventListener('pointerdown', (e) => {
             this.controls.zoomToCursor = false;
-            if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; lastSpan = 0; moved.clear(); }
+            if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; moved.clear(); }
         }, true);
         this.stage.addEventListener('pointermove', (e) => {
             if (!span.has(e.pointerId)) return;
@@ -703,13 +702,11 @@ export class LanFlowMap {
             const [a, b] = [...span.values()];
             const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
             if (!startSpan) startSpan = d;
-            if (this._controlMode === 'map') {
-                // Map mode has no zoom: a pinch walks forward (spread) and back (close), once past the same 8% as a turn.
-                if (lastSpan && this._mapArmed() && Math.abs(d / startSpan - 1) > 0.08) this._queueWalk(this._groundRange() * Math.log(d / lastSpan) * PINCH_WALK);
-                lastSpan = d;
-            }
+            // Map mode has no zoom, and a pinch does not walk either (never smooth enough): two fingers only turn there.
+            if (this._controlMode === 'map') return;
+            if (!this.controls.zoomToCursor && Math.abs(d / startSpan - 1) > 0.08) this.controls.zoomToCursor = true;
         }, true);
-        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; lastSpan = 0; moved.clear(); } };
+        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; moved.clear(); } };
         document.addEventListener('pointerup', spanLift, true);
         document.addEventListener('pointercancel', spanLift, true);
         this._spanLift = spanLift;
@@ -4977,7 +4974,7 @@ export class LanFlowMap {
         return (this._zoomArmed ?? true) || this.stage.classList.contains('lan-flow-map-fullscreen');
     }
 
-    // A scroll's or pinch's walk, eased out over the next frames (_easeWalk) rather than taken in one jump.
+    // A scroll's walk, eased out over the next frames (_easeWalk) rather than taken in one jump.
     _queueWalk(dist) {
         this._walkPending = (this._walkPending || 0) + dist;
     }
