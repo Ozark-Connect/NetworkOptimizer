@@ -1458,7 +1458,8 @@ export function joinRailGaps(walls, kindOf) {
         return true;
     };
     // An end nearer the building than the other line is the run's own opening at the building: never joined across.
-    const free = (q, gap) => !main || _loopDistXY(q, main) > gap;
+    // An end inside the building is an indoor railing's (a stairwell's): never a deck's opening.
+    const free = (q, gap) => !main || (!_insideXY(q, main) && _loopDistXY(q, main) > gap);
     const KEYS = ['materials', 'bands', 'spans', 'colors', 'styles'];
     const seg = (w, key, i) => key === 'materials' ? ((w.materials && w.materials[i]) || w.material) : (w[key] ? w[key][i] ?? null : null);
     // A wall's points and per-segment values, reversed when asked (a color's two sides swap with the direction).

@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=33';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=34';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -2866,16 +2866,34 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
             const riseM = (endY - startY) / scale;
             // A side running against a wall (on this floor or the one it reaches) needs no rail: at least 3 of 5 points
             // along it lie within STAIR_WALL_M of one.
-            const segs = [floor, target].filter(Boolean).flatMap((f) => (f.walls || []).flatMap((wl) =>
-                (wl.points || []).slice(1).map((q, i) => ({ a: wl.points[i], b: q, k: _kindOf(_segMat(wl, i)) }))))
-                .filter((sg) => sg.k !== 'open');
-            const nearWall = (p) => segs.some((sg) => {
+            // The floor above's walls enclose the stair only where it has climbed within STAIR_UPPER_WALL_M of that floor:
+            // below that, a stairwell's railing overhead leaves the stair's side open.
+            const wallSegs = (f) => (f.walls || []).flatMap((wl) =>
+                (wl.points || []).slice(1).map((q, i) => ({ a: wl.points[i], b: q, k: _kindOf(_segMat(wl, i)) }))).filter((sg) => sg.k !== 'open');
+            const lower = up ? floor : target, upper = up ? target : floor;
+            const lowSegs = lower ? wallSegs(lower) : [], highSegs = upper ? wallSegs(upper) : [];
+            const runLen = pts.slice(1).reduce((s, q, i) => s + Math.hypot(q.x - pts[i].x, q.z - pts[i].z), 0);
+            // A point's height over the lower floor, from where it falls along the center line (a straight run: exact).
+            const climbed = (p) => {
+                let best = Infinity, at = 0, walked = 0;
+                for (let i = 1; i < pts.length; i++) {
+                    const a = pts[i - 1], b = pts[i], dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz);
+                    const t = L ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / L ** 2)) : 0;
+                    const d = Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t);
+                    if (d < best) { best = d; at = walked + t * L; }
+                    walked += L;
+                }
+                const k = runLen ? at / runLen : 0;
+                return Math.abs(riseM) * (up ? k : 1 - k);
+            };
+            const nearWall = (p) => [...lowSegs, ...(climbed(p) >= Math.abs(riseM) - STAIR_UPPER_WALL_M ? highSegs : [])].some((sg) => {
                 const dx = sg.b.x - sg.a.x, dy = sg.b.y - sg.a.y, l2 = dx * dx + dy * dy;
                 const t = l2 ? Math.max(0, Math.min(1, ((p.x - sg.a.x) * dx + (p.z - sg.a.y) * dy) / l2)) : 0;
                 return Math.hypot(p.x - (sg.a.x + dx * t), p.z - (sg.a.y + dy * t)) < STAIR_WALL_M;
             });
             const railed = st.rails === false ? false
-                : (a, b) => [0.1, 0.3, 0.5, 0.7, 0.9].filter((k) => nearWall({ x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k })).length < 3;
+                // Railed where any stretch of the side is open (two of seven points clear of a wall).
+                : (a, b) => [0.07, 0.21, 0.36, 0.5, 0.64, 0.79, 0.93].filter((k) => !nearWall({ x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k })).length >= 2;
             const lay = layoutStairs(pts, st.widthM, riseM, st.shape, st.turn, railed);
             // The upper floor of the pair gets the opening.
             const upperNum = up ? (target ? target.floorNumber : null) : floor.floorNumber;
@@ -5226,6 +5244,7 @@ const DECK_POST_W_M = 0.14, DECK_POST_SPACING_M = 2.4, DECK_RIM = { w: 0.04, d: 
 const DECK_RAISED_M = 0.5;   // higher above the ground than this, a slab shows its edge rather than a skirt
 const DECK_JOIST = { w: 0.038, d: 0.184 }, DECK_JOIST_M = 0.41, DECK_BOARD_T_M = 0.025;   // 2x8 joists at 16 in, 1 in boards
 const STAIR_WALL_M = 0.2;   // a stair side this close to a wall runs against it: no rail on that side
+const STAIR_UPPER_WALL_M = 1.0;   // the floor above's walls enclose a stair only within this of that floor
 const DECK_CLEAR_M = 0.1, DECK_CEILING_RISE = 0.5;   // the ground at least 10 cm under a deck's rim, rising 1 in 2 from its edge
 const DECK_FOOTING = { w: 0.3, h: 0.05, depth: 0.15 };   // a 12 in concrete footing, 6 in tall, 2 in out of the ground
 const DECK_GRADE_M = 0.2;    // a deck at grade stands on its joists: its boards at least this far above the ground
