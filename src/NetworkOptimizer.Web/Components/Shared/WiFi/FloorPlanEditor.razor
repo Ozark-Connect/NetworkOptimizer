@@ -2426,7 +2426,8 @@
     {
         if (_selectedFloor == null || !_mapInitialized) return;
         var baseUrl = Nav.BaseUri.TrimEnd('/');
-        var imageUrl = _selectedFloor.HasImage ? baseUrl + "/api/floor-plan/floors/" + _selectedFloor.Id + "/image" : "";
+        // The site on the URL: an <img> request carries no site of its own, and the browser's default site answered.
+        var imageUrl = _selectedFloor.HasImage ? SiteContextService.WithSiteParam(baseUrl + "/api/floor-plan/floors/" + _selectedFloor.Id + "/image", SiteContext.Slug) : "";
         await JS.InvokeVoidAsync("fpEditor.updateFloorOverlay", imageUrl,
             _selectedFloor.SwLatitude, _selectedFloor.SwLongitude,
             _selectedFloor.NeLatitude, _selectedFloor.NeLongitude, _floorOpacity);
@@ -2472,7 +2473,9 @@
         var overlayData = _floorImages.Select(img => new
         {
             id = img.Id,
-            imageUrl = baseUrl + "/api/floor-plan/images/" + img.Id + "/file",
+            // The site on the URL: an <img> request carries no site of its own, and the browser's default site answered
+            // (another site's image id: none, or the wrong image).
+            imageUrl = SiteContextService.WithSiteParam(baseUrl + "/api/floor-plan/images/" + img.Id + "/file", SiteContext.Slug),
             swLatitude = img.SwLatitude,
             swLongitude = img.SwLongitude,
             neLatitude = img.NeLatitude,
