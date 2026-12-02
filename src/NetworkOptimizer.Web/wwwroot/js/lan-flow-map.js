@@ -1035,6 +1035,16 @@ export class LanFlowMap {
         };
         document.addEventListener('keydown', this._onKeyDown);
         document.addEventListener('keyup', this._onKeyUp);
+        // A key let go while another window has focus sends this page no keyup, and the camera kept moving: losing
+        // focus releases every key.
+        this._releaseKeys = () => {
+            for (const k of Object.keys(this._keys)) this._keys[k] = false;
+            this._arrowScrubStart = null;
+            this._kbScrubTime = null;
+        };
+        this._releaseKeysOnHide = () => { if (document.hidden) this._releaseKeys(); };
+        window.addEventListener('blur', this._releaseKeys);
+        document.addEventListener('visibilitychange', this._releaseKeysOnHide);
     }
 
     _shouldAcceptKeys(e) {
@@ -1162,6 +1172,8 @@ export class LanFlowMap {
         clearTimeout(this._onScreenTimer);
         if (this._onKeyDown) document.removeEventListener('keydown', this._onKeyDown);
         if (this._onKeyUp) document.removeEventListener('keyup', this._onKeyUp);
+        if (this._releaseKeys) window.removeEventListener('blur', this._releaseKeys);
+        if (this._releaseKeysOnHide) document.removeEventListener('visibilitychange', this._releaseKeysOnHide);
         this._wheelGate?.dispose();
         this._disposeOutsidePanelPress?.();
         if (this._spanLift) {
