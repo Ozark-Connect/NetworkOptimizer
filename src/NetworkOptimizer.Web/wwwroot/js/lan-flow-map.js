@@ -3392,13 +3392,10 @@ export class LanFlowMap {
         // Zoom-in floor is relative like the ceiling: large properties thin
         // their pipes further up close; single-home keeps the designed floor.
         const linkMin = LINK_ZOOM_MIN * this._linkScale;
-        // Devices grow with the zoom (the camera's distance to what it looks at), never past it with their own distance: a
-        // device across the map grew with its distance and drew larger than one in front of you.
-        const zoomDist = this.controls?.target ? camPos.distanceTo(this.controls.target) : Infinity;
         for (const group of this._nodeMeshes.values()) {
             const { core, halo } = group.userData ?? {};
             if (!core) continue;
-            const dist = Math.min(camPos.distanceTo(group.position), zoomDist);
+            const dist = camPos.distanceTo(group.position);
             const z = this._deviceZoom(group, dist, devMax);
             core.scale.setScalar(z);
             if (group.userData.ceilingY != null) this._hangFromCeiling(group, this._positions?.get(group.userData.node?.id));
