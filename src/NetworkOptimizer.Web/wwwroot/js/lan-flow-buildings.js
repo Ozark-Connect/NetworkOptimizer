@@ -414,12 +414,12 @@ export function buildBuildings(snap, opts = {}) {
             const floorY = floor.z * scale;
             const sFloor = structural.floors[fi];
 
-            // An unfinished building's floor set to Concrete Slab shows the slab, not OSB; a finished one keeps its finished
-            // floor over the slab (Concrete Slab is the construction, as the heatmap reads it).
-            const slab = floor.floorNumber < 1 || (floor.floorMaterial === 'floor_concrete' && surface === 'osb');
+            // A floor set to Concrete Slab shows the slab: bare in an unfinished building, polished in a finished one.
+            const slab = floor.floorMaterial === 'floor_concrete';
+            const kind = floor.floorNumber < 1 || (slab && surface === 'osb') ? 'concrete' : slab && surface === 'planks' ? 'polished' : surface;
             const crawl = _crawlSpace(sFloor, scale, floorY, wallHScene);
             // A crawl space has no floor: its ground is dirt.
-            if (!crawl) _buildFloorPlane(sFloor, scale, floorY, bGroup, slab ? 'concrete' : surface, grain,
+            if (!crawl) _buildFloorPlane(sFloor, scale, floorY, bGroup, kind, grain,
                 (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
             // A door or window drawn over a wall is built as an opening in it.
             // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
@@ -1383,10 +1383,12 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     geo.computeVertexNormals();
     _fixNormals(geo);
 
-    // Planks, OSB in a shed, concrete in a garage or below ground (TJ); UVs in plan meters.
+    // Planks, OSB in a shed, concrete in a garage or below ground; UVs in plan meters. Polished concrete is the same
+    // slab, lighter and smooth: low roughness, no relief.
+    const polished = kind === 'polished';
     const basement = kind === 'concrete';
     const deck = kind === 'deck';
-    const surface = kind === 'concrete' ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : deck ? _deckFloorTexture() : _floorTexture();
+    const surface = basement || polished ? _concreteFloorTexture() : kind === 'osb' ? _osbFloorTexture() : deck ? _deckFloorTexture() : _floorTexture();
     // Laid along the building's grain (_buildingGrain), not the map's axes (TJ: planks ran diagonally in a rotated plan).
     const ca = Math.cos(-grain), sa = Math.sin(-grain);
     const uv = new Float32Array(triCount * 6), tileScene = surface.tileM * scale;
@@ -1405,20 +1407,20 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     geo.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
     const glow = light ? _ceilingLightMap(outlines, x0, x1, z0, z1, scale) : null;
     const mat = new THREE.MeshStandardMaterial({
-        color: basement ? 0x9a9a98 : kind === 'osb' ? 0xc8b08a : deck ? 0xffffff : FLOOR_COLOR,
+        color: basement ? 0x9a9a98 : polished ? 0xb4b2ae : kind === 'osb' ? 0xc8b08a : deck ? 0xffffff : FLOOR_COLOR,
         map: surface.tex,
         transparent: true,
         // Deck boards near solid: nothing under a deck needs seeing through them, and its joists read as clutter.
         opacity: deck ? DECK_OPACITY : FLOOR_OPACITY,
         depthWrite: false,
         side: THREE.DoubleSide,
-        roughness: basement ? 0.9 : deck ? 0.8 : 0.75,
+        roughness: basement ? 0.9 : polished ? 0.3 : deck ? 0.8 : 0.75,
         emissive: glow ? new THREE.Color(0xffe0b8) : new THREE.Color(0x000000),
         emissiveMap: glow,
         emissiveIntensity: glow ? 0.45 : 0,
     });
     surface.tex.anisotropy = Math.min(_tier === 'high' ? 8 : 2, _maxAniso);
-    _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : deck ? 'deck' : 'planks', surface.heightSrc || surface.tex.image);
+    if (!polished) _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : deck ? 'deck' : 'planks', surface.heightSrc || surface.tex.image);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     parent.add(mesh);
@@ -2338,6 +2340,12 @@ function _addWallMesh(mesh, state, parent, reg, cast = true) {
     mesh.userData.wall = state;
     state.meshes.push(mesh);
     for (const m of [].concat(mesh.material)) if (m && m.userData.base == null) m.userData.base = m.opacity;
+    // A see-through part that writes depth (a door's frame and leaves, trim, framing) hides its own inner faces, and
+    // its twins clear that depth after it draws: written depth left in place hid the device labels behind it.
+    if ([].concat(mesh.material).some((m) => m?.transparent && m.depthWrite)) {
+        mesh.renderOrder = CUTAWAY_FADE_ORDER;
+        _frontOnlyTwins(mesh)(true);
+    }
     mesh.castShadow = cast;
     mesh.receiveShadow = true;
     if (cast) mesh.customDepthMaterial = state.shade.material;
