@@ -448,6 +448,10 @@ const WAN_LABEL_THRESHOLD_BPS = 500_000;
 const CABLE_INSET = 0.12;
 // Walls draw this thick (lan-flow-buildings.js WALL_THICKNESS_M), scaled with the property.
 const DRAWN_WALL_M = 0.15;
+// Map mode's walk per wheel pixel and per pinch, as a share of the ground distance in view (_mapWalk): a wheel notch
+// (100 px) steps a tenth of the way, as W held for a third of a second does.
+const WHEEL_WALK = 0.001;
+const PINCH_WALK = 1.5;
 // Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
 const HEAD_TURN_M = 10;
 // A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
@@ -684,10 +688,10 @@ export class LanFlowMap {
         // closed 8% from where they started. Each finger's move is its own event, so the span is read only once both
         // have moved: one finger's step alone narrows or widens it for an event.
         const span = new Map(), moved = new Set();
-        let startSpan = 0;
+        let startSpan = 0, lastSpan = 0;
         this.stage.addEventListener('pointerdown', (e) => {
             this.controls.zoomToCursor = false;
-            if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; moved.clear(); }
+            if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; lastSpan = 0; moved.clear(); }
         }, true);
         this.stage.addEventListener('pointermove', (e) => {
             if (!span.has(e.pointerId)) return;
@@ -698,13 +702,24 @@ export class LanFlowMap {
             const [a, b] = [...span.values()];
             const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
             if (!startSpan) startSpan = d;
-            if (this._controlMode === 'map' && !this.controls.zoomToCursor && Math.abs(d / startSpan - 1) > 0.08) this.controls.zoomToCursor = true;
+            if (this._controlMode === 'map') {
+                // Map mode has no zoom: a pinch walks forward (spread) and back (close), once past the same 8% as a turn.
+                if (lastSpan && this._mapArmed() && Math.abs(d / startSpan - 1) > 0.08) this._mapWalk(this._groundRange() * (d / lastSpan - 1) * PINCH_WALK);
+                lastSpan = d;
+            }
         }, true);
-        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; moved.clear(); } };
+        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; lastSpan = 0; moved.clear(); } };
         document.addEventListener('pointerup', spanLift, true);
         document.addEventListener('pointercancel', spanLift, true);
         this._spanLift = spanLift;
-        this.stage.addEventListener('wheel', () => { this.controls.zoomToCursor = this._controlMode === 'map'; }, { capture: true, passive: true });
+        // Map mode has no zoom: the wheel walks forward (up) and back (down) at the pace of the ground in view, once the
+        // map has the wheel (wheel-gate.js; always in fullscreen). Disarmed, it scrolls the page.
+        this.renderer.domElement.addEventListener('wheel', (e) => {
+            if (this._controlMode !== 'map' || !this._mapArmed()) return;
+            e.preventDefault();
+            const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+            this._mapWalk(-this._groundRange() * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK)));
+        }, { passive: false });
         // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
         // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
         const canvasEl = this.renderer.domElement;
@@ -4642,7 +4657,7 @@ export class LanFlowMap {
             ${MODE_ROW}
             <div class="lan-flow-map-help-row"><span>Rotate</span><span class="kbd" data-help="rotate">Right-drag</span></div>
             <div class="lan-flow-map-help-row"><span>Pan</span><span class="kbd" data-help="pan">Left-drag</span> or <span data-help="pan-keys"></span></div>
-            <div class="lan-flow-map-help-row" data-help="zoom-row"><span>Zoom</span><span class="kbd">Scroll</span><span data-help="zoom-keys"></span></div>
+            <div class="lan-flow-map-help-row" data-help="zoom-row"><span data-help="zoom-label">Zoom</span><span class="kbd">Scroll</span><span data-help="zoom-keys"></span></div>
             <div class="lan-flow-map-help-row"><span>Height</span><span class="kbd">Q</span> <span class="kbd">E</span></div>
             <div class="lan-flow-map-help-row"><span>Hover detail</span><span class="kbd">Mouse over</span></div>
             <div class="lan-flow-map-help-row"><span>Open Client</span><span class="kbd">Double-click</span></div>
@@ -4954,6 +4969,25 @@ export class LanFlowMap {
         target.copy(cam).addScaledVector(offset, R / d);
     }
 
+    // Whether the map has the wheel and two-finger gestures now (wheel-gate.js), or is fullscreen.
+    _mapArmed() {
+        return (this._zoomArmed ?? true) || this.stage.classList.contains('lan-flow-map-fullscreen');
+    }
+
+    // Moves the camera and its pivot by dist along the ground, the way it faces (negative: back), as W and S do.
+    _mapWalk(dist) {
+        const ahead = new THREE.Vector3();
+        this.camera.getWorldDirection(ahead);
+        ahead.y = 0;
+        if (!dist || ahead.lengthSq() < 1e-9) return;
+        ahead.normalize().multiplyScalar(dist);
+        this.camera.position.add(ahead);
+        this.controls.target.add(ahead);
+        this._camUser = true;
+        this.controls.update();
+        this.controls.dispatchEvent({ type: 'change' });
+    }
+
     // How far the camera looks to the ground (y = 0) along its view, within the zoom limits: what the pivot's distance
     // stood for before Map mode pinned it, and the pace a pan or a key move keeps.
     _groundRange() {
@@ -5001,8 +5035,8 @@ export class LanFlowMap {
         const keys = (ks) => ks.map((k) => `<span class="kbd">${k}</span>`).join(' ');
         body.querySelector('[data-help="pan-keys"]').innerHTML = map ? keys(['W', 'A', 'S', 'D']) : keys(['A', 'D']);
         body.querySelector('[data-help="zoom-keys"]').innerHTML = map ? '' : ` or ${keys(['W', 'S'])}`;
-        // Map mode has no zoom (_syncZoom).
-        body.querySelector('[data-help="zoom-row"]').style.display = map ? 'none' : '';
+        // Map mode has no zoom (_syncZoom): the wheel walks forward and back instead (_mapWalk).
+        body.querySelector('[data-help="zoom-label"]').textContent = map ? 'Forward / Back' : 'Zoom';
     }
 
     // ---- Hide Device: clients this user took out of the picture on this site ----
