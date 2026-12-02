@@ -1724,3 +1724,154 @@ export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44) {
     if (kind === 'base') out.push(box(-COUNTER_OVER, L + COUNTER_OVER, y1, y1 + COUNTER_T, -D, COUNTER_OVER, 'counter'));
     return { boxes: out };
 }
+// -- openings to the floor below ---------------------------------------------------------------------------------------
+
+const OPEN_CELL_M = 0.05;      // the grid an opening is found on
+const OPEN_WALL_HALF_M = 0.07; // half a wall's or railing's width on that grid
+const OPEN_MIN_M2 = 1.0;       // a region smaller than this is a gap between walls, never an opening
+const OPEN_MAX_CELLS = 400000; // a floor's grid is never bigger than this
+
+/**
+ * A floor's openings to the floor below: regions inside its outline bounded by a railing that no door leads into (a
+ * loft's railing across a room, a balcony over a great room). The floor is cut into regions by its walls, windows, and
+ * railings (doors are walls here, so a room is its own region); a region beside a railing with no door on its edge is
+ * open. When every region beside a railing is doorless the railing settles nothing and none opens, unless a region is
+ * bounded by railing alone (a railing loop in the middle of a floor). A railing's openBelow overrides that for the
+ * regions beside it: 'a' opens its side A (left of travel, as a wall's colors take sides) and closes side B, 'b' the
+ * reverse, 'none' closes both. walls: plan meters, as extensionRuns takes them; kindOf as there. Returns loops of plan
+ * points ({ x, y }), each a region's outline. KEEP IN SYNC: FloorOpenings.Find (C#).
+ */
+export function floorOpenings(walls, kindOf) {
+    const main = floorMainLoop(walls || [], kindOf);
+    if (!main) return [];
+    const segs = [], marked = [];
+    let rails = 0;
+    for (const w of walls || []) {
+        const p = w && w.points || [];
+        for (let i = 0; i < p.length - 1; i++) {
+            const k = _segKindOf(w, i, kindOf);
+            if (k === 'open') continue;
+            const mid = { x: (p[i].x + p[i + 1].x) / 2, y: (p[i].y + p[i + 1].y) / 2 };
+            if (k === 'guardrail') {
+                if (!_insideXY(mid, main) || _loopDistXY(mid, main) <= EXT_END_TOL_M) continue;
+                rails++;
+                if (['a', 'b', 'none'].includes(w.openBelow)) marked.push({ a: p[i], b: p[i + 1], mode: w.openBelow });
+            }
+            segs.push({ a: p[i], b: p[i + 1], k });
+        }
+    }
+    if (!rails) return [];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of main) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    // A big floor takes coarser cells (at most OPEN_MAX_CELLS), its walls drawn at least a cell and a half wide so none leaks.
+    const c = Math.max(OPEN_CELL_M, Math.sqrt((x1 - x0) * (y1 - y0) / OPEN_MAX_CELLS)), half = Math.max(OPEN_WALL_HALF_M, c * 0.75);
+    const nx = Math.ceil((x1 - x0) / c) + 2, ny = Math.ceil((y1 - y0) / c) + 2;
+    const at = (i, j) => ({ x: x0 + (i - 0.5) * c, y: y0 + (j - 0.5) * c });
+    // 0 free, 1 wall or window, 2 door, 3 railing, 4 outside the outline.
+    const grid = new Uint8Array(nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (!_insideXY(at(i, j), main)) grid[j * nx + i] = 4;
+    const r = Math.ceil(half / c);
+    for (const s of segs) {
+        const v = s.k === 'door' ? 2 : s.k === 'guardrail' ? 3 : 1, len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+        const steps = Math.max(1, Math.ceil(len / (c / 2)));
+        for (let t = 0; t <= steps; t++) {
+            const px = s.a.x + (s.b.x - s.a.x) * t / steps, py = s.a.y + (s.b.y - s.a.y) * t / steps;
+            const ci = Math.floor((px - x0) / c + 0.5), cj = Math.floor((py - y0) / c + 0.5);
+            for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+                const i = ci + di, j = cj + dj;
+                if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
+                const q = at(i, j);
+                if (Math.hypot(q.x - px, q.y - py) > half) continue;
+                const o = j * nx + i;
+                if (grid[o] !== 4 && (grid[o] === 0 || v === 2)) grid[o] = v;   // a door wins its cells
+            }
+        }
+    }
+    // Regions: 4-connected free cells, each with what borders it.
+    const region = new Int32Array(nx * ny).fill(-1), info = [];
+    for (let s0 = 0; s0 < nx * ny; s0++) {
+        if (grid[s0] !== 0 || region[s0] >= 0) continue;
+        const id = info.length, stack = [s0], cells = [];
+        const r0 = { cells, rail: false, door: false, wall: false };
+        info.push(r0);
+        region[s0] = id;
+        while (stack.length) {
+            const o = stack.pop(), i = o % nx, j = (o - i) / nx;
+            cells.push(o);
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const ii = i + di, jj = j + dj;
+                if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+                const n = jj * nx + ii, g = grid[n];
+                if (g === 0) { if (region[n] < 0) { region[n] = id; stack.push(n); } }
+                else if (g === 3) r0.rail = true;
+                else if (g === 2) r0.door = true;
+                else r0.wall = true;
+            }
+        }
+    }
+    const beside = info.filter((g) => g.rail && g.cells.length * c * c >= OPEN_MIN_M2);
+    const loopOnly = beside.filter((g) => !g.wall && !g.door);
+    const auto = new Set(beside.every((g) => !g.door) ? loopOnly : beside.filter((g) => !g.door));
+    // A railing's own setting: the region just off each side of its middle (stepping out past its width).
+    const sideOf = (s, sg) => {
+        const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, L = Math.hypot(dx, dy) || 1, mx = (s.a.x + s.b.x) / 2, my = (s.a.y + s.b.y) / 2;
+        for (let d = half + c; d < half + 0.5 + c; d += c / 2) {
+            const i = Math.floor((mx - sg * dy / L * d - x0) / c + 0.5), j = Math.floor((my + sg * dx / L * d - y0) / c + 0.5);
+            if (i < 0 || j < 0 || i >= nx || j >= ny) return null;
+            const id = region[j * nx + i];
+            if (id >= 0) return info[id];
+            if (grid[j * nx + i] !== 3) return null;   // past its own width there is a wall, not a region
+        }
+        return null;
+    };
+    const forced = new Set(), closed = new Set();
+    for (const s of marked) {
+        const A = sideOf(s, 1), B = sideOf(s, -1);
+        if (s.mode === 'a') { if (A) forced.add(A); if (B) closed.add(B); }
+        else if (s.mode === 'b') { if (B) forced.add(B); if (A) closed.add(A); }
+        else { if (A) closed.add(A); if (B) closed.add(B); }
+    }
+    const open = [...new Set([...forced, ...[...auto].filter((g) => !closed.has(g))])];
+    return open.map((g) => _regionOutline(g.cells, nx, c, x0, y0, half)).filter((l) => l.length >= 3);
+}
+
+// A region's outline (plan points) from its cells: the cell edges between it and the rest, chained into loops, the
+// longest kept, its staircase simplified (Douglas-Peucker, half a wall's width).
+function _regionOutline(cells, nx, c, x0, y0, tol) {
+    const inR = new Set(cells), next = new Map();
+    const key = (i, j) => `${i},${j}`;
+    for (const o of cells) {
+        const i = o % nx, j = (o - i) / nx;
+        // Counter-clockwise round the cell, each edge kept where the neighbor across it is outside the region.
+        if (!inR.has(o - nx)) next.set(key(i, j), key(i + 1, j));
+        if (!inR.has(o + 1)) next.set(key(i + 1, j), key(i + 1, j + 1));
+        if (!inR.has(o + nx)) next.set(key(i + 1, j + 1), key(i, j + 1));
+        if (!inR.has(o - 1)) next.set(key(i, j + 1), key(i, j));
+    }
+    let best = [];
+    const seen = new Set();
+    for (const start of next.keys()) {
+        if (seen.has(start)) continue;
+        const loop = [];
+        for (let k = start; k && !seen.has(k); k = next.get(k)) { seen.add(k); loop.push(k); }
+        if (loop.length > best.length) best = loop;
+    }
+    const pts = best.map((k) => { const [i, j] = k.split(',').map(Number); return { x: x0 + (i - 1) * c, y: y0 + (j - 1) * c }; });
+    const simplify = (p, tol) => {
+        if (p.length < 3) return p;
+        const a = p[0], b = p[p.length - 1];
+        let far = 0, at = 0;
+        for (let i = 1; i < p.length - 1; i++) {
+            const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
+            const d = Math.abs((p[i].x - a.x) * dy - (p[i].y - a.y) * dx) / L;
+            if (d > far) { far = d; at = i; }
+        }
+        return far > tol ? [...simplify(p.slice(0, at + 1), tol).slice(0, -1), ...simplify(p.slice(at), tol)] : [a, b];
+    };
+    // Split the loop at its two farthest-apart points so each half simplifies as an open line.
+    if (pts.length < 4) return pts;
+    let fi = 0, fd = 0;
+    for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i].x - pts[0].x, pts[i].y - pts[0].y); if (d > fd) { fd = d; fi = i; } }
+    const h1 = simplify(pts.slice(0, fi + 1), tol), h2 = simplify([...pts.slice(fi), pts[0]], tol);
+    return [...h1.slice(0, -1), ...h2.slice(0, -1)];
+}

@@ -705,6 +705,9 @@ public class LanWall
 
     /// <summary>An attached run's height above its floor in meters; null = at the floor's level.</summary>
     public double? OffsetM { get; set; }
+
+    /// <summary>A railing's side open to the floor below ("a", "b", "none"); null = found from the floor (floorOpenings).</summary>
+    public string? OpenBelow { get; set; }
 }
 
 /// <summary>A cabinet run for the 3D map: the rectangle in scene meters and what to build there.</summary>

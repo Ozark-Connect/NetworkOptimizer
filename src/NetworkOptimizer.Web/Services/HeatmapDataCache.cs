@@ -82,7 +82,7 @@ public sealed class HeatmapDataCache
                 NeLat = floors.Max(f => f.NeLatitude),
                 NeLng = floors.Max(f => f.NeLongitude),
                 FloorMaterials = floors.ToDictionary(f => f.FloorNumber, f => f.FloorMaterial),
-                Openings = StairOpenings(floors),
+                Openings = SlabOpenings(floors),
                 ElevationM = building.ElevationM ?? 0,
             };
         }).OfType<BuildingFloorInfo>().ToList();
@@ -121,6 +121,30 @@ public sealed class HeatmapDataCache
                 Material = "wood",
                 Spans = Enumerable.Repeat<WallSpanValue?>(span, 4).ToList(),
             });
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Every opening in a building's slabs, keyed by the floor whose slab each opens: its stairs' (<see cref="StairOpenings"/>)
+    /// and each floor's open-to-below regions behind a railing (<see cref="FloorOpenings"/>).
+    /// </summary>
+    internal static Dictionary<int, List<List<LatLng>>> SlabOpenings(IEnumerable<FloorPlan> floors)
+    {
+        var list = floors.ToList();
+        var result = StairOpenings(list);
+        var opts = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        foreach (var f in list)
+        {
+            if (string.IsNullOrWhiteSpace(f.WallsJson) || !list.Any(o => o.FloorNumber < f.FloorNumber)) continue;
+            List<PropagationWall>? walls;
+            try { walls = System.Text.Json.JsonSerializer.Deserialize<List<PropagationWall>>(f.WallsJson, opts); }
+            catch (System.Text.Json.JsonException) { continue; }
+            var open = FloorOpenings.Find(walls?.Where(w => w?.Points is { Count: >= 2 } && w.Points.All(p => p != null)).ToList() ?? new(),
+                FloorPlanWallMaterials.OutlinePoints(f.WallsJson));
+            if (open.Count == 0) continue;
+            if (!result.TryGetValue(f.FloorNumber, out var into)) result[f.FloorNumber] = into = new();
+            into.AddRange(open);
         }
         return result;
     }

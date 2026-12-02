@@ -3501,6 +3501,8 @@
         {
             floorHeightM = _selectedFloor.HeightM ?? WallHeights.StandardWallHeightM,
             guardrailHeightM = WallHeights.GuardrailHeightM,
+            // A railing opens a floor only onto one below it (FloorOpenings).
+            floorBelow = _floors.Any(f => f.BuildingId == _selectedFloor.BuildingId && f.FloorNumber < _selectedFloor.FloorNumber),
         });
         await JS.InvokeVoidAsync("fpEditor.updateWalls", wallsJson, colorsJson, labelsJson, !IsReadOnly, heightCfg);
         await UpdateStairs();

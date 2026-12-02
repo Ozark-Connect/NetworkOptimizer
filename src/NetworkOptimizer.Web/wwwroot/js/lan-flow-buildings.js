@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps } from './lan-flow-openings.js?v=31';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=32';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -374,6 +374,15 @@ export function buildBuildings(snap, opts = {}) {
             }
         });
         const holes = _buildStairs(building, scale, bGroup, reg, { decks, groundAt: groundAtXZ, main: mains[bi] });
+        // A floor's openings to the floor below (a loft's railing across a room): no floor there, and no ceiling under it.
+        for (const f of building.floors) {
+            // The lowest floor has nothing under it to open onto.
+            if (!building.floors.some((g) => g.floorNumber < f.floorNumber)) continue;
+            const open = floorOpenings(f.walls || [], _kindOf);
+            if (!open.length) continue;
+            if (!holes.has(f.floorNumber)) holes.set(f.floorNumber, []);
+            holes.get(f.floorNumber).push(...open.map((loop) => loop.map((q) => ({ x: q.x, z: q.y }))));
+        }
         // The ground under this building: its lowest floor at or above 1 (floor 1 is flush with the ground).
         const groundFloor = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
         // The main roof: on the top floor with walls (a floor holding only stairs or cabinets never lifts it). Its shape
@@ -460,7 +469,10 @@ export function buildBuildings(snap, opts = {}) {
             _buildCabinets(built, scale, floorY, bGroup, reg);
             // Under a floor above: a drywall ceiling in a finished room, the floor's OSB subfloor over bare walls.
             if (building.floors.some((f) => f.floorNumber > floor.floorNumber)) {
-                const below = _ceilingUnderFloor(builtStructural, floor, scale, floorY, wallHScene, !!crawlWall);
+                // The floor above's stair and open-to-below holes leave the ceiling open under them too.
+                const upperNum = Math.min(...building.floors.filter((f) => f.floorNumber > floor.floorNumber).map((f) => f.floorNumber));
+                const upperHoles = (holes.get(upperNum) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale)));
+                const below = _ceilingUnderFloor(builtStructural, floor, scale, floorY, wallHScene, !!crawlWall, upperHoles);
                 if (below) bGroup.add(below);
             }
         });
@@ -3923,13 +3935,16 @@ function _soffitTexture() {
 
 // The top floor's ceiling under the roof: drywall across its outline at the wall tops, facing down (seen from the rooms
 // and from below, never from above), see-through like the walls. It dims the attic's trusses from the rooms.
-function _ceiling(loop, y, scale) {
+// holes: loops (scene) left open, those inside the outline (a stair's or an opening's above).
+function _ceiling(loop, y, scale, holes = []) {
     if (!loop || loop.length < 3) return null;
-    const tris = THREE.ShapeUtils.triangulateShape(loop.map((p) => new THREE.Vector2(p.x, p.z)), []);
+    const own = holes.filter((h) => h.length >= 3 && h.every((p) => _inPoly(p.x, p.z, loop)));
+    const all = [...loop, ...own.flat()];
+    const tris = THREE.ShapeUtils.triangulateShape(loop.map((p) => new THREE.Vector2(p.x, p.z)), own.map((h) => h.map((p) => new THREE.Vector2(p.x, p.z))));
     if (!tris.length) return null;
     const P = [];
     for (const [i, j, k] of tris) {
-        const a = loop[i], b = loop[j], c = loop[k];
+        const a = all[i], b = all[j], c = all[k];
         // Wound to face down.
         const ny = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
         for (const q of ny > 0 ? [a, c, b] : [a, b, c]) P.push(q.x, y, q.z);
@@ -3956,7 +3971,7 @@ const FINISHED_WALLS = new Set(['drywall', 'drywall_heavy', 'wood_paneling', 'ex
 // The ceiling of a floor with another floor above it: across its outline, a drywall ceiling at its ceiling height when
 // most of the outline is finished, else the floor above's OSB subfloor seen from below at the wall tops (a crawl space
 // is always bare). Null without a closed outline.
-function _ceilingUnderFloor(sFloor, floor, scale, floorY, wallH, crawl) {
+function _ceilingUnderFloor(sFloor, floor, scale, floorY, wallH, crawl, holes = []) {
     let outline = null, best = 0;
     for (const w of sFloor.walls || []) {
         const p = w.points || [];
@@ -3975,9 +3990,9 @@ function _ceilingUnderFloor(sFloor, floor, scale, floorY, wallH, crawl) {
     const loop = outline.points.slice(0, -1).map((q) => toScene(q, scale));
     if (!crawl && total > 0 && finished / total > 0.5) {
         const ceilM = floor.ceilingM > 0.5 ? floor.ceilingM : STANDARD_WALL_HEIGHT_M;
-        return _ceiling(loop, floorY + Math.min(ceilM * scale, wallH), scale);
+        return _ceiling(loop, floorY + Math.min(ceilM * scale, wallH), scale, holes);
     }
-    const m = _ceiling(loop, floorY + wallH - 0.02 * scale, scale);
+    const m = _ceiling(loop, floorY + wallH - 0.02 * scale, scale, holes);
     if (!m) return null;
     const osb = _osbFloorTexture(), pos = m.geometry.getAttribute('position'), uv = [];
     for (let i = 0; i < pos.count; i++) uv.push(pos.getX(i) / scale / osb.tileM, pos.getZ(i) / scale / osb.tileM);

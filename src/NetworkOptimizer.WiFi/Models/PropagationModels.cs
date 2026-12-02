@@ -122,6 +122,12 @@ public class PropagationWall
     public List<WallColorValue?>? Colors { get; set; }
 
     /// <summary>
+    /// On a railing inside the floor, which side of it is open to the floor below (<see cref="Data.FloorOpenings"/>):
+    /// "a" (left of its travel, as <see cref="Colors"/> take sides), "b", or "none"; null = found from the floor.
+    /// </summary>
+    public string? OpenBelow { get; set; }
+
+    /// <summary>
     /// Per-segment wood door styles, parallel to <see cref="Materials"/> (<see cref="DoorStyles"/>); null = Auto. Drawn by
     /// the 3D map only; RF ignores them.
     /// </summary>

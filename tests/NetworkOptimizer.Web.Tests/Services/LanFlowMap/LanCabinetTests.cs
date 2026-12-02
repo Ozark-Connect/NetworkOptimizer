@@ -81,4 +81,36 @@ public class LanCabinetTests
         };
         HeatmapDataCache.StairOpenings(floors).Should().BeEmpty();
     }
+
+    // A 10 x 6 m floor (meters about lat/lng 0) with a railing across it at x = 4 and a door into the rooms east of it.
+    private static string LoftWallsJson(string? openBelow = null)
+    {
+        object Pt(double x, double y) => new { lat = y / 110540.0, lng = x / 111320.0 };
+        return System.Text.Json.JsonSerializer.Serialize(new object[]
+        {
+            new { material = "exterior_residential", points = new[] { Pt(0, 0), Pt(10, 0), Pt(10, 6), Pt(0, 6), Pt(0, 0) } },
+            new { material = "guardrail_metal", points = new[] { Pt(4, 0), Pt(4, 6) }, openBelow },
+            new { material = "drywall", materials = new[] { "drywall", "door_wood", "drywall" }, points = new[] { Pt(7, 0), Pt(7, 2.5), Pt(7, 3.4), Pt(7, 6) } },
+        });
+    }
+
+    [Fact]
+    public void SlabOpenings_TakesARailingsOpenSide_OnlyOverAFloorBelow()
+    {
+        var two = new[]
+        {
+            new NetworkOptimizer.Storage.Models.FloorPlan { FloorNumber = 1 },
+            new NetworkOptimizer.Storage.Models.FloorPlan { FloorNumber = 2, WallsJson = LoftWallsJson() },
+        };
+        var open = HeatmapDataCache.SlabOpenings(two);
+        open.Keys.Should().Equal(2);
+        open[2].Should().ContainSingle();
+        open[2][0].Average(p => p.Lng * 111320.0).Should().BeInRange(1.5, 2.5);
+
+        // The lowest floor has nothing under it to open onto, and Neither closes the railing's side.
+        HeatmapDataCache.SlabOpenings(new[] { new NetworkOptimizer.Storage.Models.FloorPlan { FloorNumber = 1, WallsJson = LoftWallsJson() } })
+            .Should().BeEmpty();
+        two[1].WallsJson = LoftWallsJson("none");
+        HeatmapDataCache.SlabOpenings(two).Should().BeEmpty();
+    }
 }

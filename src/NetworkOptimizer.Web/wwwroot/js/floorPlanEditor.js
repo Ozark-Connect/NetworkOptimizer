@@ -2043,10 +2043,10 @@ window.fpEditor = {
         this._updateWallToolbox();
 
         // Attached extensions' fills, once the shared module is loaded (it decides what attached).
-        if (this._openingsReady) this._drawExtFills();
+        if (this._openingsReady) { this._drawExtFills(); this._drawFloorOpenings(); }
         else this._stairsModule().then(function (mod) {
             self._openingsReady = mod;
-            if (self._allWalls === walls) self._drawExtFills();
+            if (self._allWalls === walls) { self._drawExtFills(); self._drawFloorOpenings(); }
         });
 
         // A change made from a selection's popup saved and came back here: select the same walls again.
@@ -2241,12 +2241,16 @@ window.fpEditor = {
                 wallOpts + '</select><br/>' +
                 (this._wallsEditable ? this._groupExtrasHtml(allSegs, 'fpEditor.changeWallHeight(' + wi + ')', function (key, hex) {
                     return 'fpEditor.changeWallColor(' + wi + ',\'' + key + '\',' + hex + ')';
-                }, 'fpEditor.changeWallStyle(' + wi + ',this.value)') + this._extRowsHtml(wi) : '') +
+                }, 'fpEditor.changeWallStyle(' + wi + ',this.value)') + this._extRowsHtml(wi) + this._openBelowRowHtml(wi) : '') +
                 '<span style="font-size:11px;color:#94a3b8">' + (wall.points.length - 1) + ' segment' + (wall.points.length > 2 ? 's' : '') + '</span>' +
                 this._popupButtons(
                     '<button onclick="fpEditor.moveWall(' + wi + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Move</button>' +
                     '<button onclick="fpEditor.deleteWall(' + wi + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete</button>') + '</div>';
             L.popup(this._wallPopupOpts).setLatLng(e.latlng).setContent(wallHtml).openOn(m);
+            if (this._wallsEditable && this._openBelowRowHtml(wi)) {
+                for (var gs = 0; gs < wall.points.length - 1; gs++)
+                    if (this._isGuardrail(this._segMaterial(wall, gs))) { this._drawSideLetters(wall, gs); break; }
+            }
             return;
         }
 
@@ -2279,12 +2283,14 @@ window.fpEditor = {
             'onchange="fpEditor.changeSegMat(' + wi + ',' + si + ',this.value)">' +
             opts + '</select><br/>' +
             // A one-segment wall has no whole-shape popup: an alcove span's rows go here.
-            (this._wallsEditable ? this._segExtrasHtml(wall, wi, si) + (wall.points.length === 2 ? this._extRowsHtml(wi) : '') : '') +
+            (this._wallsEditable ? this._segExtrasHtml(wall, wi, si) + (wall.points.length === 2 ? this._extRowsHtml(wi) : '') +
+                (this._isGuardrail(segMat) ? this._openBelowRowHtml(wi) : '') : '') +
             this._popupButtons(
                 '<button onclick="fpEditor.splitSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#4f46e5;color:#fff;border:none;border-radius:3px;cursor:pointer;margin-right:4px">Split</button>' +
                 '<button onclick="fpEditor.deleteSeg(' + wi + ',' + si + ')" style="padding:2px 10px;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer">Delete Seg</button>') + '</div>';
         L.popup(this._wallPopupOpts).setLatLng(e.latlng).setContent(html).openOn(m);
         if (this._wallsEditable && this._isPaintable(segMat) && this._segExtSide(wall, si) === 0) this._drawSideStripes(wall, si);
+        if (this._wallsEditable && this._isGuardrail(segMat) && this._openBelowRowHtml(wi)) this._drawSideLetters(wall, si);
     },
 
     // ── Height and color controls (wall popups) ──────────────────────
@@ -2537,6 +2543,72 @@ window.fpEditor = {
                 self._wallSegClick(ev, e.wi, 0);
             });
         });
+    },
+
+    // ── Open to below ──────────────────────
+
+    // This floor's openings to the floor below (lan-flow-openings.js floorOpenings: a railing with no door behind it),
+    // tinted and dashed under the wall lines, so a railing's effect on the 3D map and the heatmap shows here.
+    _drawFloorOpenings: function () {
+        var mod = this._openingsReady, walls = this._allWalls, self = this;
+        if (!mod || !mod.floorOpenings || !walls || !walls.length || !walls[0].points || !walls[0].points.length) return;
+        if (!this._heightCfg || !this._heightCfg.floorBelow) return;
+        var o = walls[0].points[0], kx = 111320 * Math.cos(o.lat * Math.PI / 180), ky = 110540;
+        var list = walls.map(function (w) {
+            return {
+                points: (w.points || []).map(function (p) { return { x: (p.lng - o.lng) * kx, y: (p.lat - o.lat) * ky }; }),
+                material: w.material, materials: w.materials, openBelow: w.openBelow,
+            };
+        });
+        var kindOf = function (m) { return self._isGuardrail(m) ? 'guardrail' : m === 'open_posts' ? 'open' : self._wallKind(m); };
+        mod.floorOpenings(list, kindOf).forEach(function (loop) {
+            L.polygon(loop.map(function (q) { return [o.lat + q.y / ky, o.lng + q.x / kx]; }), {
+                color: '#4797ff', weight: 1, opacity: 0.6, dashArray: '4 4', fillColor: '#4797ff', fillOpacity: 0.12,
+                interactive: false, pane: 'wallPane',
+            }).addTo(self._wallLayer).bringToBack();
+        });
+    },
+
+    // The Open to Below row on a railing that is not an attached run's: Auto finds the open side from the floor.
+    // KEEP IN SYNC: lan-flow-openings.js floorOpenings, PropagationWall.OpenBelow (C#).
+    _openBelowRowHtml: function (wi) {
+        var wall = this._allWalls[wi], self = this;
+        if (!wall || this._extOf(wi)) return '';
+        var n = (wall.points || []).length - 1, rail = false;
+        for (var i = 0; i < n; i++) if (this._isGuardrail(this._segMaterial(wall, i))) rail = true;
+        if (!rail) return '';
+        var v = wall.openBelow || 'auto';
+        var opts = [['auto', 'Auto'], ['a', 'Side A'], ['b', 'Side B'], ['none', 'Neither']].map(function (o) {
+            return '<option value="' + o[0] + '"' + (v === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+        }).join('');
+        return this._fieldRow('Open to Below', '<select style="' + this._popupInputStyle + '" onchange="fpEditor.changeOpenBelow(' + wi + ',this.value)">' + opts + '</select>');
+    },
+
+    changeOpenBelow: function (wi, v) {
+        var wall = this._allWalls[wi];
+        if (!wall || ['auto', 'a', 'b', 'none'].indexOf(v) < 0) return;
+        if (v === 'auto') delete wall.openBelow;
+        else wall.openBelow = v;
+        this._saveWallsAndClose([wall], this._captureSel());
+    },
+
+    // While a railing's popup is open, an A and a B just off each side of segment si (side a is the left of travel).
+    _drawSideLetters: function (wall, si) {
+        var m = this._map;
+        var a = m.latLngToContainerPoint(L.latLng(wall.points[si].lat, wall.points[si].lng));
+        var b = m.latLngToContainerPoint(L.latLng(wall.points[si + 1].lat, wall.points[si + 1].lng));
+        var len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len < 1) return;
+        var lx = (b.y - a.y) / len, ly = -(b.x - a.x) / len, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        [['A', 1], ['B', -1]].forEach(function (s) {
+            var at = m.containerPointToLatLng(L.point(mx + lx * 16 * s[1], my + ly * 16 * s[1]));
+            L.marker(at, {
+                interactive: false, keyboard: false,
+                icon: L.divIcon({ className: '', iconSize: [16, 16], iconAnchor: [8, 8],
+                    html: '<div style="width:16px;height:16px;line-height:16px;text-align:center;border-radius:50%;background:#1e293b;' +
+                        'border:1px solid #4797ff;color:#e0e0e0;font:600 10px sans-serif">' + s[0] + '</div>' }),
+            }).addTo(this._wallHighlightLayer);
+        }, this);
     },
 
     // The Roof, Floor, and Vertical Offset rows of an extension's popup. Only a run takes a roof: an alcove span and a
@@ -3010,7 +3082,7 @@ window.fpEditor = {
     // The stair layout is shared with the 3D map. This is a classic script, so it loads the module once by dynamic
     // import. KEEP IN SYNC: the same ?v= as lan-flow-buildings.js imports.
     _stairsModule: function () {
-        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=31');
+        if (!this._openingsMod) this._openingsMod = import('./lan-flow-openings.js?v=32');
         return this._openingsMod;
     },
 

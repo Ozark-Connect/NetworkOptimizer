@@ -1672,6 +1672,7 @@ public class LanFlowMapService
             Roof = Known(wall.Roof, ExtensionKinds.Roofs),
             Surface = Known(wall.Surface, ExtensionKinds.Surfaces),
             OffsetM = offset,
+            OpenBelow = wall.OpenBelow is "a" or "b" or "none" ? wall.OpenBelow : null,
         };
         foreach (var pt in wall.Points)
         {
