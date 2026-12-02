@@ -143,7 +143,7 @@ export function poseQuaternion(mount, headingDeg, { round = false, stand = false
 }
 
 function _key(url, shape) {
-    return `${url}|${shape?.round ? 'round' : (shape?.depth ?? DEPTH.client)}${shape?.greyBack ? '|grey' : ''}`;
+    return `${url}|${shape?.round ? 'round' : (shape?.depth ?? DEPTH.client)}${shape?.greyBack ? '|grey' : ''}${shape?.screen ? '|screen' : ''}`;
 }
 
 function _loadImage(url) {
@@ -184,12 +184,13 @@ function _build(img, shape) {
     }
     if (rows.length < 4 || sn === 0 || x1 - x0 < 4) return null;
 
-    // The body colour from a ring just inside the silhouette (each row's outer pixels, the top and bottom rows): the
-    // shell, a TV's bezel. The mean of every opaque pixel took a screen's picture, and a TV's sides and soft edges drew
-    // a halo in its on-screen colour. The outline and depth come from alpha alone, so the shape is unchanged.
-    const ring = Math.max(2, Math.round(0.03 * Math.max(w, h)));
+    // A screen (shape.screen, a TV) takes its body colour from the 2 px just inside its silhouette (each row's ends, the
+    // top and bottom rows): its bezel. The mean of every opaque pixel took its picture, and its sides and soft edges
+    // drew a halo in the on-screen colour. Every other body keeps that mean: an edge ring is a dark outline on a
+    // colourful device (a Nanoleaf, a Raspberry Pi) and edge shading on a white one. The shape comes from alpha alone.
+    const ring = shape?.screen ? Math.max(1, Math.round(Math.max(w, h) / 128)) : 0;
     let rr = 0, rg = 0, rb = 0, rn = 0;
-    for (const { y, l, r } of rows) {
+    for (const { y, l, r } of ring ? rows : []) {
         const all = y - y0 < ring || y1 - 1 - y < ring;
         for (let x = l; x < r; x++) {
             if (!all && x - l >= ring && r - 1 - x >= ring) { x = r - ring - 1; continue; }

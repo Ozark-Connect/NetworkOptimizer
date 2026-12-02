@@ -163,7 +163,7 @@ class MapAOPass extends GTAOPass {
     }
 }
 import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=147';
-import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=11';
+import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=12';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
@@ -1699,7 +1699,9 @@ export class LanFlowMap {
         if (isClient || node.kind === NODE_KIND.VirtualHub) {
             // The server's depth class for the client: a panel, a small box, or a deep box.
             const depth = [DEPTH.client, DEPTH.clientMid, DEPTH.chassis][isClient ? node.bodyDepth ?? 0 : 0] ?? DEPTH.client;
-            return node.iconUrl ? { url: node.iconUrl, shape: { depth } } : null;
+            // A thin client the map hangs on a wall is a TV: its body takes its bezel's colour, not its screen's.
+            const screen = isClient && (node.bodyDepth ?? 0) === 0 && !!node.wallFlat;
+            return node.iconUrl ? { url: node.iconUrl, shape: { depth, screen } } : null;
         }
         const url = deviceIconUrl(node.model);
         if (!url) return null;
