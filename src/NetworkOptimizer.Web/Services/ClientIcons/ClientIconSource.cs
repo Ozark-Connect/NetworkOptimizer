@@ -17,8 +17,11 @@ public sealed record ClientIconRef(string Key, string SourceUrl, bool SiteOwned)
 [VendorSpecific("UniFi", "ai_icon assets, icon_filename, dev_id(_override), and ISP ASNs map to Ubiquiti's icon CDNs")]
 public static partial class ClientIconSource
 {
-    /// <summary>The rendered size fetched: sharp at 2x for the 20-40 px the app draws, small on disk.</summary>
-    private const int Size = 129;
+    /// <summary>
+    /// The rendered size fetched, the largest every catalog and custom icon has (fingerprints stop at 257): sharp
+    /// where the 3D map draws a client large up close. Cached files and served URLs carry it, so a change re-fetches.
+    /// </summary>
+    public const int Size = 257;
 
     private const string FingerprintBase = "https://static.ui.com/fingerprint/0/";
     private const string UniFiDeviceBase = "https://static.ui.com/fingerprint/ui/icons/";
@@ -68,6 +71,22 @@ public static partial class ClientIconSource
         : key.StartsWith("ud-", StringComparison.Ordinal) ? $"{UniFiDeviceBase}{key[3..]}_{Size}x{Size}.png"
         : key.StartsWith("as-", StringComparison.Ordinal) ? $"{AsnBase}{key[3..]}_{AsnSize}x{AsnSize}.png"
         : null;
+
+    /// <summary>The size fetched when a catalog icon has no <see cref="Size"/> render.</summary>
+    private const int FallbackSize = 129;
+
+    /// <summary>
+    /// The smaller render of a catalog icon URL at <see cref="Size"/>, for when that size is missing; null for any other
+    /// URL (a custom icon already picks from the sizes it lists, and ISP logos are fetched at their only size).
+    /// </summary>
+    public static string? FallbackUrl(string url)
+    {
+        var suffix = $"_{Size}x{Size}.png";
+        return (url.StartsWith(FingerprintBase, StringComparison.Ordinal) || url.StartsWith(UniFiDeviceBase, StringComparison.Ordinal))
+            && url.EndsWith(suffix, StringComparison.Ordinal)
+            ? url[..^suffix.Length] + $"_{FallbackSize}x{FallbackSize}.png"
+            : null;
+    }
 
     /// <summary>The key of an ISP's logo by its ASN; null for a non-positive number.</summary>
     public static string? AsnKey(long asn) => asn > 0 && asn <= uint.MaxValue ? "as-" + asn : null;

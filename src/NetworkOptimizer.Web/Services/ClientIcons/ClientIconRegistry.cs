@@ -523,8 +523,17 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
 
     private async Task<bool> DownloadAsync(string url, string path)
     {
+        var (ok, missing) = await DownloadOnceAsync(url, path);
+        // A catalog icon with no large render takes its smaller one rather than none.
+        if (!ok && missing && ClientIconSource.FallbackUrl(url) is { } fallback)
+            (ok, _) = await DownloadOnceAsync(fallback, path);
+        return ok;
+    }
+
+    private async Task<(bool Ok, bool Missing)> DownloadOnceAsync(string url, string path)
+    {
         if (!ClientIconSource.IsAllowedSource(url))
-            return Fail(path, "host not allowed", url);
+            return (Fail(path, "host not allowed", url), false);
 
         await _fetchSlots.WaitAsync();
         try
@@ -535,25 +544,25 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "image/png")
             {
                 var missing = response.StatusCode == System.Net.HttpStatusCode.NotFound || response.IsSuccessStatusCode;
-                return Fail(path, $"{(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType}", url, missing);
+                return (Fail(path, $"{(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType}", url, missing), missing);
             }
             if (response.Content.Headers.ContentLength > MaxImageBytes)
-                return Fail(path, "too large", url);
+                return (Fail(path, "too large", url), false);
 
             var bytes = await response.Content.ReadAsByteArrayAsync();
             if (bytes.Length > MaxImageBytes || !bytes.AsSpan().StartsWith(PngSignature))
-                return Fail(path, "not a PNG", url);
+                return (Fail(path, "not a PNG", url), false);
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
             await File.WriteAllBytesAsync(temp, bytes);
             File.Move(temp, path, overwrite: true);
             _retryAt.TryRemove(path, out _);
-            return true;
+            return (true, false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
         {
-            return Fail(path, ex.Message, url);
+            return (Fail(path, ex.Message, url), false);
         }
         finally
         {
@@ -645,9 +654,11 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             : Path.Combine(_sitesRoot, slug, "client-icons");
 
     private string MapFile(string slug) => Path.Combine(SiteDir(slug), "clients.json");
-    private string CustomDir(string slug) => Path.Combine(SiteDir(slug), "custom");
+    // Icon files sit under the fetched size, so a new ClientIconSource.Size fetches afresh rather than serving old files.
+    private string CustomDir(string slug) => Path.Combine(SiteDir(slug), "custom", IconSizeDir);
     private string SharedDir => Path.Combine(_dataDir, "client-icons", "shared");
-    private string SharedPath(string key) => Path.Combine(SharedDir, key + ".png");
+    private static readonly string IconSizeDir = ClientIconSource.Size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private string SharedPath(string key) => Path.Combine(SharedDir, IconSizeDir, key + ".png");
     private string SitePath(string slug, string key) => Path.Combine(CustomDir(slug), key + ".png");
     private string PathFor(string slug, ClientIconRef icon) => icon.SiteOwned ? SitePath(slug, icon.Key) : SharedPath(icon.Key);
 }
