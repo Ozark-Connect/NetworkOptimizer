@@ -2282,8 +2282,10 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             add(mesh);
         }
 
-        // A gate stands on its deck, as the railing beside it does (lifted to the deck's surface).
-        if (opening) _buildOpening(s, wall, scale, floorY + (lifts.get(wall) || 0), extSign, add);
+        // A gate stands on its deck, as the railing beside it does (lifted to the deck's surface), and like the railing is
+        // no part of a wall's cutaway: it fades with its run's. In the wall's too, two states set its opacity.
+        if (opening) _buildOpening(s, wall, scale, floorY + (lifts.get(wall) || 0), extSign,
+            gate ? (mesh) => { mesh.castShadow = mesh.receiveShadow = true; parent.add(mesh); reg.solids.push(mesh); } : add);
         if (hostMat === 'exterior_shed') {
             // An outside corner where this shed wall meets another: the next wall turns away from this one's outside.
             const outSign = extSign || side, n = { x: -dz / segLen, z: dx / segLen };
@@ -4735,7 +4737,8 @@ function _extCutaway(parts, x, scale, reg) {
     for (const mesh of parts) {
         mesh.renderOrder = CUTAWAY_FADE_ORDER;
         // Parts that stay see-through when solid (the joists) keep showing what is inside them.
-        if ([].concat(mesh.material).every((m) => m.depthWrite && !(m.transparent && m.opacity < 1))) twins.push(_frontOnlyTwins(mesh));
+        // Any solid material qualifies a part: a gate's latch is slightly see-through, and every-material left it out.
+        if ([].concat(mesh.material).some((m) => m.depthWrite && !(m.transparent && m.opacity < 1))) twins.push(_frontOnlyTwins(mesh));
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone();
         for (const m of [].concat(mesh.material)) {
             m.userData.base = m.transparent ? m.opacity : 1;
