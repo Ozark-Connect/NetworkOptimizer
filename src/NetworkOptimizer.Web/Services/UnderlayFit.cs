@@ -79,7 +79,10 @@ public static class UnderlayFit
     private const int SearchSamples = 600;
     private const double MinTolerancePx = 2;
     private const int InkGrid = 256;
-    private const int MaxEvaluations = 4000;
+    // Each refinement gets its own budget, so the orientations refined last are never starved by the first ones;
+    // the total cap is only a backstop on time.
+    private const int EvaluationsPerRefine = 1500;
+    private const int MaxEvaluations = 16_000;
     private const double MaxTurn = 3 * Math.PI / 180;
     private static readonly double MaxScaleDrift = Math.Log(1.15);
 
@@ -252,10 +255,11 @@ public static class UnderlayFit
         var ds = 0.03;
         var dphi = 1.0 * Math.PI / 180;
         var width = capture;
-        while (dt > 0.01 && scorer.Evaluations < MaxEvaluations)
+        var budget = Math.Min(scorer.Evaluations + EvaluationsPerRefine, MaxEvaluations);
+        while (dt > 0.01 && scorer.Evaluations < budget)
         {
             var bestScore = scorer.Soft(samples, best, width);
-            for (var iter = 0; iter < 25 && scorer.Evaluations < MaxEvaluations; iter++)
+            for (var iter = 0; iter < 25 && scorer.Evaluations < budget; iter++)
             {
                 var improved = false;
                 foreach (var next in Neighbors(best, dt, ds, dphi))
