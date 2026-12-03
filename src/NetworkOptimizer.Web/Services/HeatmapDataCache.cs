@@ -46,8 +46,11 @@ public sealed class HeatmapDataCache
 
         // Pre-parse walls from JSON (avoid re-deserializing on every request)
         var wallsByFloor = new Dictionary<int, List<PropagationWall>>();
+        var grades = new Dictionary<NetworkOptimizer.Storage.Models.Building, GradePlane>();
         foreach (var building in allBuildings)
         {
+            // The lowest floor below 1 may be a crawl space whose wall bottoms give the grade's slope.
+            var lowest = building.Floors.Where(f => f.FloorNumber < 1).OrderBy(f => f.FloorNumber).FirstOrDefault();
             foreach (var f in building.Floors)
             {
                 var floorWalls = new List<PropagationWall>();
@@ -60,6 +63,15 @@ public sealed class HeatmapDataCache
                             new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new());
                     }
                     catch { /* ignore bad JSON */ }
+                }
+                if (f == lowest)
+                {
+                    var levelsBelow = building.Floors.Count(o => o.FloorNumber >= f.FloorNumber && o.FloorNumber < 1);
+                    if (CrawlGrade(floorWalls, f.HeightM, levelsBelow) is { } grade)
+                    {
+                        grade.Outline.BelowGrade = true;
+                        grades[building] = grade.Plane;
+                    }
                 }
                 floorWalls.AddRange(CabinetWalls(f.CabinetsJson, f.HeightM));
                 if (floorWalls.Count == 0) continue;
@@ -84,6 +96,7 @@ public sealed class HeatmapDataCache
                 FloorMaterials = floors.ToDictionary(f => f.FloorNumber, f => f.FloorMaterial),
                 Openings = SlabOpenings(floors),
                 ElevationM = building.ElevationM ?? 0,
+                Grade = grades.GetValueOrDefault(building),
             };
         }).OfType<BuildingFloorInfo>().ToList();
 
@@ -91,6 +104,57 @@ public sealed class HeatmapDataCache
         var data = new CachedData(snapshotVersion, allBuildings, wallsByFloor, apMarkers, plannedAps, buildingFloorInfos, radioFingerprint);
         _cached = data;
         return data;
+    }
+
+    /// <summary>
+    /// A crawl space's grade: its outline (the largest closed wall) when every segment's bottom edge is raised (its
+    /// walls reach the ceiling from a raised bottom, its doors have a sill; windows do not count), as the plane through
+    /// those bottoms relative to floor 1's level. levelsBelow: how many floors from this one up to floor 1 (compacted:
+    /// no floor 0 means floor -1 sits directly under 1). Null when the floor is no crawl space.
+    /// KEEP IN SYNC: lan-flow-buildings.js _crawlSpace.
+    /// </summary>
+    internal static (GradePlane Plane, PropagationWall Outline)? CrawlGrade(List<PropagationWall> walls, double? floorHeightM, int levelsBelow)
+    {
+        PropagationWall? outline = null;
+        var best = 0.0;
+        foreach (var w in walls)
+        {
+            var p = w.Points;
+            if (p is not { Count: >= 4 } || p.Any(q => q == null)) continue;
+            if (NetworkOptimizer.WiFi.Services.PropagationService.HaversineDistance(p[0].Lat, p[0].Lng, p[^1].Lat, p[^1].Lng) > 0.05) continue;
+            var area = Math.Abs(ShoelaceDeg(p));
+            if (area > best) { best = area; outline = w; }
+        }
+        if (outline == null) return null;
+
+        var wallH = WallHeights.WallHeightM(floorHeightM);
+        var samples = new List<(double, double, double, double)>();
+        var pts = outline.Points;
+        for (var i = 0; i < pts.Count - 1; i++)
+        {
+            var lenM = NetworkOptimizer.WiFi.Services.PropagationService.HaversineDistance(pts[i].Lat, pts[i].Lng, pts[i + 1].Lat, pts[i + 1].Lng);
+            if (lenM < 0.01) continue;
+            var mat = outline.Materials != null && i < outline.Materials.Count && outline.Materials[i] != null ? outline.Materials[i] : outline.Material;
+            var span = outline.Spans != null && i < outline.Spans.Count ? outline.Spans[i] : null;
+            var (bottom, top) = WallHeights.Resolve(mat, span, floorHeightM, lenM);
+            var kind = WallHeights.KindOf(mat);
+            if (kind == WallKind.Window) continue;
+            var raised = kind == WallKind.Door ? bottom > 0.02
+                : kind == WallKind.Wall && bottom > 0.02 && top >= 0.98;
+            if (!raised) return null;
+            samples.Add(((pts[i].Lat + pts[i + 1].Lat) / 2, (pts[i].Lng + pts[i + 1].Lng) / 2, bottom * wallH - levelsBelow * WallHeights.StandardStoreyHeightM, lenM));
+        }
+        var lo = -levelsBelow * WallHeights.StandardStoreyHeightM;
+        var plane = GradePlane.Fit(samples, lo, lo + wallH * 0.95);
+        return plane == null ? null : (plane, outline);
+    }
+
+    // Twice the signed area in square degrees: only compared between loops of one floor.
+    private static double ShoelaceDeg(List<LatLng> p)
+    {
+        var s = 0.0;
+        for (var i = 0; i < p.Count - 1; i++) s += p[i].Lng * p[i + 1].Lat - p[i + 1].Lng * p[i].Lat;
+        return s;
     }
 
     /// <summary>
