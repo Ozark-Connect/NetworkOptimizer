@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=36';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=37';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -22,7 +22,8 @@ const LIGHT_POOL_M = 4.2;
 // updateWallCutaway applies it as the camera moves.
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
-const FIXTURE_OPACITY = 0.7;                         // cabinets, stairs, and guardrails: see-through like the walls, a little stronger
+const FIXTURE_OPACITY = 0.7;                         // cabinets and guardrails: see-through like the walls, a little stronger
+const STAIR_OPACITY = 0.85;                          // stairs: stronger again, so a flight seen from inside reads as solid
 const EXT_THROUGH_OPACITY = 0.2;                     // a deck seen from its house's side, through or from inside the house
 const EXT_CUT_OPACITY = 0.4;                         // a deck, its railings, and stairs cut away less: outdoors, nothing hides behind them but the house
 const CUT_FADE_S = 1.0;
@@ -2037,7 +2038,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         }
     }
     const isStorefront = (s) => s.kind === 'wall' && (s.mat === 'glass' || s.mat === 'glass_thin');
-    // A wood door onto a closet gets bifolds from 0.75 m (classifyOpening); probed against the floor's walls in plan.
+    // A wood door onto a closet gets bifolds above 3 ft (classifyOpening); probed against the floor's walls in plan.
     // Its style: the one set in the editor, else Auto by context (onto a closet: Louvered; in a shed: Barn).
     const planSegs = segs.filter((s) => s.kind !== 'guardrail' && s.kind !== 'open').map((s) => ({ a: s.wall.points[s.i], b: s.wall.points[s.i + 1] }));
     // A shed: Exterior (Shed) covers most of the outline's length. One odd segment does not change the building.
@@ -2315,7 +2316,9 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
                 const o = atB[0], ol = Math.hypot(o.q.x - b.x, o.q.z - b.z);
                 return Math.abs(((o.q.x - b.x) * dx + (o.q.z - b.z) * dz) / (ol * segLen)) < 0.95;
             })();
-            return [Math.max(0, along(P0)), along(P1) - (turn ? STUD.d : 0)];
+            // The start may lie behind a (a corner's framed face thinned out toward the skin): the framing running through
+            // the corner reaches the other wall's skin, as a corner post does. Never clamp it to a: that left the post empty.
+            return [Math.max(-WALL_THICKNESS_M, along(P0)), along(P1) - (turn ? STUD.d : 0)];
         };
 
         const geo = new Geo();
@@ -2753,8 +2756,13 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
         // The layout puts the body behind the front (local -z): order the front edge so the rectangle lies there.
         let A = toScene(pa, scale), B = toScene(pb, scale);
         const C = toScene(fit.center, scale);
-        if ((C.x - A.x) * -(B.z - A.z) + (C.z - A.z) * (B.x - A.x) > 0) [A, B] = [B, A];
-        const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, floor.ceilingM > 0.5 ? floor.ceilingM : STANDARD_WALL_HEIGHT_M);
+        const flip = (C.x - A.x) * -(B.z - A.z) + (C.z - A.z) * (B.x - A.x) > 0;
+        if (flip) [A, B] = [B, A];
+        // Another run standing against this one's front (a blind corner) hides its fronts there. Measured from pa;
+        // the layout's x runs from A, which is pb when flipped.
+        const blocked = cabinetBlockedSpans(pa, pb, fit.center, cab.kind, cabs.filter((o) => o !== cab))
+            .map(([x0, x1]) => (flip ? [L - x1, L - x0] : [x0, x1]));
+        const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, floor.ceilingM > 0.5 ? floor.ceilingM : STANDARD_WALL_HEIGHT_M, blocked);
         const SLOT = { carcass: 0, front: 1, counter: 2, dark: 3, metal: 4 };
         const geo = new Geo(), glassGeo = new Geo();
         for (const bx of lay.boxes) {
@@ -2875,13 +2883,13 @@ function _frontOnlyDepthMaterial(erase) {
     return (_frontOnlyDepthMats[i] = mat);
 }
 
-// Cabinets, stairs, and guardrails draw see-through like the walls, at FIXTURE_OPACITY, so labels behind them show; the
+// Cabinets, stairs, and guardrails draw see-through like the walls (FIXTURE_OPACITY, stairs STAIR_OPACITY), so labels behind them show; the
 // front-only twins keep their own inner faces hidden. The materials are cloned: a stair look's are shared.
-function _seeThroughFixture(mesh) {
+function _seeThroughFixture(mesh, opacity = FIXTURE_OPACITY) {
     const one = (m) => {
         const c = m.clone();
         c.transparent = true;
-        c.opacity = c.userData.base = FIXTURE_OPACITY;
+        c.opacity = c.userData.base = opacity;
         c.depthWrite = true;
         return c;
     };
@@ -2928,7 +2936,7 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, reg) {
 // walls: [{ x, z, ox, oz }] in the scene, each a point on the wall and the direction out through it from the stair.
 function _stairCutaway(mesh, walls, reg) {
     if (!walls.length) return;
-    const kFront = CUT_OPACITY / FIXTURE_OPACITY;
+    const kFront = CUT_OPACITY / STAIR_OPACITY;
     const state = {
         k: 1, meshes: [mesh],
         targetFor: (c) => (walls.some((w) => (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0) ? kFront : 1),
@@ -3047,7 +3055,7 @@ function _buildStairs(building, scale, parent, reg, where = {}) {
             const mesh = new THREE.Mesh(g, looks.get(lookKey));
             mesh.castShadow = true;
             mesh.receiveShadow = true;
-            _seeThroughFixture(mesh);
+            _seeThroughFixture(mesh, STAIR_OPACITY);
             // Its ends in plan meters: a stair to or from a deck fades with it (_extCutaway).
             mesh.userData.stairEnds = [{ x: s.x, y: s.z }, { x: e.x, y: e.z }];
             parent.add(mesh);

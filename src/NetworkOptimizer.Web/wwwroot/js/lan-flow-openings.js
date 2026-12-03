@@ -54,8 +54,9 @@ const DECK_GATE_PAIR_M = 1.5;   // a deck gate wider than this swings as two lea
 const DECK_GATE = { stile: 0.07, rail: 0.07, t: 0.045, bal: 0.035, clear: 0.11, gap: 0.01, floor: 0.05 };
 const SLIDER_DOOR_M = 1.9;
 const FRENCH_DOUBLE_M = 1.1;
-// An interior wood door onto a closet (closetBehind) from this width gets bifolds; narrower ones stay single.
-const CLOSET_DOOR_MIN_M = 0.75;
+// An interior wood door onto a closet (closetBehind) from this width gets bifolds; narrower ones stay single. Above a
+// 36 in (0.91 m) door, with slack for a drawn 3.0 ft to 3.1 ft opening.
+const CLOSET_DOOR_MIN_M = 0.95;
 // Wider than one leaf (a 36 in door is 0.91 m, jambs included about 0.97) and not onto a closet: an interior double.
 const INTERIOR_WIDE_M = 1.0;
 // A closet: the space behind the door is no deeper and no wider than these. Reach-in closets run 0.6 to 0.75 m deep,
@@ -1713,9 +1714,10 @@ function pull(out, x, y, vertical) {
 /**
  * A cabinet run as boxes in its front edge's frame: x along the front (0 to lengthM), y up, the body behind the front
  * at z from -depthM to 0, fronts proud of it. spec: { kind, style, counter }. Parts: carcass, front, counter, dark,
- * metal, glass. Fronts come in units of about 0.5 m.
+ * metal, glass. Fronts come in units of about 0.5 m. blocked: [[x0, x1], ...] stretches of the front another run stands
+ * against (a blind corner): no fronts there, and the units lay out over each clear stretch of 0.25 m or more.
  */
-export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44) {
+export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44, blocked = []) {
     const out = [], L = lengthM, D = depthM;
     const kind = CABINET_KINDS.includes(spec.kind) ? spec.kind : 'base';
     let style = CABINET_STYLES.includes(spec.style) ? spec.style : 'shaker';
@@ -1726,31 +1728,74 @@ export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44) {
     // The carcass, set back from the front at the toe kick.
     out.push(box(0, L, body0, y1, -D, 0, 'carcass'));
     if (toe) out.push(box(0, L, y0, body0, -D, -TOE_IN, 'dark'));
-    const n = Math.max(1, Math.round(L / 0.5)), u = L / n;
-    for (let i = 0; i < n; i++) {
-        const fx0 = i * u + FRONT_GAP, fx1 = (i + 1) * u - FRONT_GAP, cx = (fx0 + fx1) / 2;
-        // Doors pair up: an even unit hinges left (pull at its right edge), an odd one right.
-        const px = i % 2 === 0 ? fx1 - 0.05 : fx0 + 0.05;
-        if (kind === 'base') {
-            const dTop = y1 - FRONT_GAP, dBot = y1 - DRAWER_H;
-            cabinetFrontPanel(out, style, fx0, fx1, dBot + FRONT_GAP, dTop);
-            pull(out, cx, (dBot + dTop) / 2, false);
-            cabinetFrontPanel(out, style, fx0, fx1, body0 + FRONT_GAP, dBot - FRONT_GAP);
-            pull(out, px, dBot - 0.1, true);
-        } else if (kind === 'upper') {
-            cabinetFrontPanel(out, style, fx0, fx1, y0 + FRONT_GAP, y1 - FRONT_GAP);
-            pull(out, px, y0 + 0.1, true);
-        } else {
-            const split = Math.min(y1 - 0.4, body0 + 1.3);
-            cabinetFrontPanel(out, style, fx0, fx1, body0 + FRONT_GAP, split - FRONT_GAP);
-            cabinetFrontPanel(out, style, fx0, fx1, split + FRONT_GAP, y1 - FRONT_GAP);
-            pull(out, px, split - 0.12, true);
-            pull(out, px, split + 0.12, true);
+    for (const [c0, c1] of cabinetClearSpans(L, blocked)) {
+        const n = Math.max(1, Math.round((c1 - c0) / 0.5)), u = (c1 - c0) / n;
+        for (let i = 0; i < n; i++) {
+            const fx0 = c0 + i * u + FRONT_GAP, fx1 = c0 + (i + 1) * u - FRONT_GAP, cx = (fx0 + fx1) / 2;
+            // Doors pair up: an even unit hinges left (pull at its right edge), an odd one right.
+            const px = i % 2 === 0 ? fx1 - 0.05 : fx0 + 0.05;
+            if (kind === 'base') {
+                const dTop = y1 - FRONT_GAP, dBot = y1 - DRAWER_H;
+                cabinetFrontPanel(out, style, fx0, fx1, dBot + FRONT_GAP, dTop);
+                pull(out, cx, (dBot + dTop) / 2, false);
+                cabinetFrontPanel(out, style, fx0, fx1, body0 + FRONT_GAP, dBot - FRONT_GAP);
+                pull(out, px, dBot - 0.1, true);
+            } else if (kind === 'upper') {
+                cabinetFrontPanel(out, style, fx0, fx1, y0 + FRONT_GAP, y1 - FRONT_GAP);
+                pull(out, px, y0 + 0.1, true);
+            } else {
+                const split = Math.min(y1 - 0.4, body0 + 1.3);
+                cabinetFrontPanel(out, style, fx0, fx1, body0 + FRONT_GAP, split - FRONT_GAP);
+                cabinetFrontPanel(out, style, fx0, fx1, split + FRONT_GAP, y1 - FRONT_GAP);
+                pull(out, px, split - 0.12, true);
+                pull(out, px, split + 0.12, true);
+            }
         }
     }
     if (kind === 'base') out.push(box(-COUNTER_OVER, L + COUNTER_OVER, y1, y1 + COUNTER_T, -D, COUNTER_OVER, 'counter'));
     return { boxes: out };
 }
+/** The stretches of a run's front (0 to lengthM) clear of `blocked`, each 0.25 m or more: where its fronts go. */
+export function cabinetClearSpans(lengthM, blocked = []) {
+    const cuts = blocked.map(([a, b]) => [Math.max(0, Math.min(a, b)), Math.min(lengthM, Math.max(a, b))])
+        .filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
+    const out = [];
+    let at = 0;
+    for (const [a, b] of cuts) {
+        if (a - at >= 0.25) out.push([at, a]);
+        at = Math.max(at, b);
+    }
+    if (lengthM - at >= 0.25) out.push([at, lengthM]);
+    // A run with no stretch that wide keeps its fronts: a mis-detected block never leaves a bare box.
+    return out.length || cuts.length === 0 ? out : [[0, lengthM]];
+}
+
+/**
+ * The stretches of a run's front edge (pa to pb, plan meters, x measured from pa) another run stands against: a sample
+ * 8 cm out in front of the edge falls inside the other's rectangle. Only runs sharing a height count: a base or tall run
+ * against a base or tall one, an upper against an upper or tall. center: the run's own center, which is behind the edge.
+ */
+export function cabinetBlockedSpans(pa, pb, center, kind, others) {
+    const L = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    if (L < 1e-6) return [];
+    const d = { x: (pb.x - pa.x) / L, y: (pb.y - pa.y) / L };
+    let n = { x: -d.y, y: d.x };
+    if ((center.x - pa.x) * n.x + (center.y - pa.y) * n.y > 0) n = { x: -n.x, y: -n.y };
+    const meets = (k) => (kind === 'upper' ? k !== 'base' : k !== 'upper');
+    const rects = others.filter((o) => o.points?.length === 4 && meets(CABINET_KINDS.includes(o.kind) ? o.kind : 'base'));
+    if (!rects.length) return [];
+    const STEP = 0.02, out = [];
+    let start = null;
+    for (let x = STEP / 2; x < L; x += STEP) {
+        const p = { x: pa.x + d.x * x + n.x * 0.08, y: pa.y + d.y * x + n.y * 0.08 };
+        const hit = rects.some((o) => _insideXY(p, o.points));
+        if (hit && start == null) start = x - STEP / 2;
+        if (!hit && start != null) { out.push([start, x - STEP / 2]); start = null; }
+    }
+    if (start != null) out.push([start, L]);
+    return out;
+}
+
 // -- openings to the floor below ---------------------------------------------------------------------------------------
 
 const OPEN_CELL_M = 0.05;      // the grid an opening is found on
