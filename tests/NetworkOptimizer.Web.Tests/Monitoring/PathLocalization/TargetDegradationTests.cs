@@ -336,4 +336,29 @@ public class TargetDegradationTests
         t.Record(now.AddHours(-1), 500, 5, 0, () => false).Should().BeNull();
         t.LastSampleAt.Should().BeBefore(now);
     }
+
+    [Fact]
+    public void OneLossyWindowInALongEpisode_IsNotASustainedElevation()
+    {
+        // An access hop over six clean hours with one window that lost a probe per burst: a trace anchor
+        // must not read that as the access network carrying the problem.
+        var t = WithBaseline(out var opened, rtt: 2.7);
+        var now = Feed(t, opened, TimeSpan.FromHours(3), 2.7);
+        now = Feed(t, now, TimeSpan.FromMinutes(5), 2.7, lostPerBurst: 1);
+        Feed(t, now, TimeSpan.FromHours(3), 2.7);
+
+        t.ElevatedSince(opened).Should().BeTrue();
+        t.SustainedSince(opened).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ARunOfElevatedWindows_IsSustained_AndNothingJudgedIsNull()
+    {
+        var t = WithBaseline(out var opened, rtt: 2.7);
+        var now = Feed(t, opened, TimeSpan.FromHours(1), 2.7);
+        Feed(t, now, TimeSpan.FromMinutes(20), 2.7, lostPerBurst: 1);
+
+        t.SustainedSince(opened).Should().BeTrue();
+        new TargetDegradation("x", Options).SustainedSince(opened).Should().BeNull();
+    }
 }

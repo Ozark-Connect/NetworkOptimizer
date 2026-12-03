@@ -1215,7 +1215,7 @@ public sealed class PathEpisodeWatcher
             {
                 if (monitoredByAddress.TryGetValue(ip, out var id) && _trackers.TryGetValue(id, out var t))
                 {
-                    monitored = t.ElevatedSince(openedAt);
+                    monitored = t.SustainedSince(openedAt);
                     if (monitored != null) KeepSeries(ip, t);
                 }
             }

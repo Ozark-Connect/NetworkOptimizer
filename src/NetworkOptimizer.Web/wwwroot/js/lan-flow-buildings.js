@@ -23,7 +23,8 @@ const LIGHT_POOL_M = 4.2;
 const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
 const FIXTURE_OPACITY = 0.7;                         // cabinets and guardrails: see-through like the walls, a little stronger
-const STAIR_OPACITY = 0.85;                          // stairs: stronger again, so a flight seen from inside reads as solid
+const STAIR_OPACITY = 0.7;                           // stairs: as cabinets from the room side
+const STAIR_RAIL_CUT_OPACITY = 0.3;                  // stairs and guardrails cut away less than walls: at CUT_OPACITY they all but vanished
 const EXT_THROUGH_OPACITY = 0.2;                     // a deck seen from its house's side, through or from inside the house
 const EXT_CUT_OPACITY = 0.4;                         // a deck, its railings, and stairs cut away less: outdoors, nothing hides behind them but the house
 const CUT_FADE_S = 1.0;
@@ -2633,7 +2634,7 @@ function _railWoodFlatMaterial(color) {
     return new THREE.MeshStandardMaterial({ color: tint.multiplyScalar(Math.pow(entry.mean, 2.2)), roughness: 0.6, metalness: 0 });
 }
 
-// fade: { x, z, ox, oz } for a building's guardrail, which draws at FIXTURE_OPACITY and fades to CUT_OPACITY while the
+// fade: { x, z, ox, oz } for a building's guardrail, which draws at FIXTURE_OPACITY and fades to STAIR_RAIL_CUT_OPACITY while the
 // camera is on that outward side, as a wall does. Null for a deck's railing: opaque, it fades with its deck.
 function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipEnd, mitreA = null, mitreB = null, fade = null }) {
     const first = parent.children.length;
@@ -2692,7 +2693,7 @@ function _buildGuardrail(s, wall, scale, floorY, parent, reg, { skipStart, skipE
             if ([].concat(o.material).some((m) => m.depthWrite)) _seeThroughFixture(o);
             else for (const m of [].concat(o.material)) m.userData.base = m.opacity;
         }
-        reg.wallStates.push({ ...fade, front: false, k: 1, kFront: CUT_OPACITY / FIXTURE_OPACITY, meshes });
+        reg.wallStates.push({ ...fade, front: false, k: 1, kFront: STAIR_RAIL_CUT_OPACITY / FIXTURE_OPACITY, meshes });
     }
 }
 
@@ -2932,11 +2933,11 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, reg) {
     return state;
 }
 
-// A stair's cutaway: it fades to CUT_OPACITY while the camera is beyond any wall it runs against, as a cabinet does.
+// A stair's cutaway: it fades to STAIR_RAIL_CUT_OPACITY while the camera is beyond any wall it runs against, as a cabinet does.
 // walls: [{ x, z, ox, oz }] in the scene, each a point on the wall and the direction out through it from the stair.
 function _stairCutaway(mesh, walls, reg) {
     if (!walls.length) return;
-    const kFront = CUT_OPACITY / STAIR_OPACITY;
+    const kFront = STAIR_RAIL_CUT_OPACITY / STAIR_OPACITY;
     const state = {
         k: 1, meshes: [mesh],
         targetFor: (c) => (walls.some((w) => (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0) ? kFront : 1),
