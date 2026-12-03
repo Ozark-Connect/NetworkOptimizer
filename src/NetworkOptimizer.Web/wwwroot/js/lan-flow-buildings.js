@@ -255,8 +255,7 @@ function _fullHeight(wall, crawl, scale, floorY, wallH) {
             const a = toScene(p, scale), b = toScene(q, scale), g = crawl.y((a.x + b.x) / 2, (a.z + b.z) / 2);
             const k = (ceilY - g) / wallH, head = floorY + wallH * band[1];
             const top = ceilY - (ceilY - head) * k;
-            bands.push([(g - floorY) / wallH, (top - floorY) / wallH]);
-        } else bands.push(kind === 'wall' ? [0, band[1]] : band);
+            bands.push([(g - floorY) / wallH, (top - floorY) / wallH]);        } else bands.push(kind === 'wall' ? [0, band[1]] : band);
     }
     return { ...wall, bands };
 }
@@ -267,7 +266,9 @@ function _fullHeight(wall, crawl, scale, floorY, wallH) {
 function _warpToCrawl(objects, crawl, floorY, ceilY) {
     const done = new Set(), eps = 1e-4;
     for (const o of objects) o.traverse((m) => {
-        if (!m.isMesh || m.isInstancedMesh || m.userData.noWarp || done.has(m.geometry)) return;
+        // A depth twin shares its part's geometry (_frontOnlyTwins): the part decides. Warped through the twin, a door
+        // marked noWarp was squashed up toward the ceiling anyway.
+        if (!m.isMesh || m.isInstancedMesh || m.userData.noWarp || m.userData.depthTwin || done.has(m.geometry)) return;
         m.updateMatrix();
         if (!m.matrix.equals(new THREE.Matrix4())) return;
         const pos = m.geometry.attributes.position;
@@ -416,8 +417,7 @@ export function buildBuildings(snap, opts = {}) {
             const sFloor = structural.floors[fi];
 
             const kind = _floorSurfaceKind(floor, surface);
-            const crawl = _crawlSpace(sFloor, scale, floorY, wallHScene);
-            // A crawl space has no floor: its ground is dirt.
+            const crawl = _crawlSpace(sFloor, scale, floorY, wallHScene);            // A crawl space has no floor: its ground is dirt.
             if (!crawl) _buildFloorPlane(sFloor, scale, floorY, bGroup, kind, grain,
                 (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
             // A door or window drawn over a wall is built as an opening in it.
@@ -2103,16 +2103,8 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         if (!e) return null;
         const m = { x: -e.z, z: e.x }, dm = d.x * m.x + d.z * m.z;
         if (Math.abs(dm) < 0.2) return null;   // nearly along the other wall: no stem
-        // The other wall's skin on this side (a framed wall's drywall or sheathing): the stem reaches its core.
-        const skin = FRAMED_WALL.has(throughMat) ? 0.013 * (wallD / WALL_THICKNESS_M) : 0;
-        const side = Math.sign(dm), at = (s) => {
-            const p1 = { x: p.x + n.x * s * halfD, z: p.z + n.z * s * halfD };
-            const k = (side * (halfD - skin) - ((p1.x - p.x) * m.x + (p1.z - p.z) * m.z)) / dm;
-            return { x: p1.x + d.x * k, z: p1.z + d.z * k };
-        };
-        const plus = at(1), minus = at(-1);
-        // Exposed framing on this stem stops at the other wall's face, or in front of that wall's own exposed framing
-        // (a shed wall's inside, an Unfinished side): never into it.
+        // The other wall's open framing on this side (a shed wall's inside, an Unfinished side) sits inside its thickness
+        // (_studSkinM): this stem and its own framing stop at the studs' room face, never in the stud bays.
         const tSeg = throughSegs[0];
         let framed = false;
         if (tSeg) {
@@ -2121,14 +2113,23 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             const [cA, cB] = PAINTABLE.has(tSeg.mat) ? _segColors(tSeg.wall, tSeg.i) : [null, null];
             framed = tSeg.mat === 'exterior_shed' || (sideT > 0 ? cB : cA) === UNFINISHED;
         }
+        const studFace = framed ? _studGapM(throughMat) * (wallD / WALL_THICKNESS_M) : 0;
+        // Else the other wall's skin on this side (a framed wall's drywall or sheathing): the stem reaches its core.
+        const skin = framed ? studFace : FRAMED_WALL.has(throughMat) ? 0.013 * (wallD / WALL_THICKNESS_M) : 0;
+        const side = Math.sign(dm), at = (s) => {
+            const p1 = { x: p.x + n.x * s * halfD, z: p.z + n.z * s * halfD };
+            const k = (side * (halfD - skin) - ((p1.x - p.x) * m.x + (p1.z - p.z) * m.z)) / dm;
+            return { x: p1.x + d.x * k, z: p1.z + d.z * k };
+        };
+        const plus = at(1), minus = at(-1);
         const fAt = (s) => {
             const p1 = { x: p.x + n.x * s * halfD, z: p.z + n.z * s * halfD };
-            const k = (side * (halfD + (framed ? STUD.d * (wallD / WALL_THICKNESS_M) : 0)) - ((p1.x - p.x) * m.x + (p1.z - p.z) * m.z)) / dm;
+            const k = (side * (halfD - studFace) - ((p1.x - p.x) * m.x + (p1.z - p.z) * m.z)) / dm;
             return { x: p1.x + d.x * k, z: p1.z + d.z * k };
         };
         const frame = { plus: fAt(1), minus: fAt(-1) };
         // The other wall's top leaves out its skin strip under this stem (walls are see-through: two tops would blend).
-        if (skin > 0) for (const t of throughSegs) {
+        if (skin > 0 && !framed) for (const t of throughSegs) {
             const tl = Math.hypot(t.b.x - t.a.x, t.b.z - t.a.z), td = { x: (t.b.x - t.a.x) / tl, z: (t.b.z - t.a.z) / tl };
             const tn = { x: -td.z, z: td.x }, u = (P) => (P.x - t.a.x) * td.x + (P.z - t.a.z) * td.z;
             const tSide = Math.sign((q.x - p.x) * tn.x + (q.z - p.z) * tn.z);
@@ -2261,11 +2262,19 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         };
         if (unA) look5 = unA;
         if (unB) look4 = unB;
+        // Which faces show open framing (+normal is slot 4, side b): a shed wall's inside, else an Unfinished side.
+        const shedOut = extSign || side;
+        const framedPlus = hostMat === 'exterior_shed' ? shedOut < 0 : !!unB;
+        const framedMinus = hostMat === 'exterior_shed' ? shedOut > 0 : !!unA;
+        const bareStuds = framedPlus && framedMinus;   // both sides Unfinished: studs alone, no skin
         // Top and underside show the wall in section, never a face's pattern wrapped over it: a framed wall is its two
         // skins (each side's own look and paint) on a wood stud core; masonry is its plain color (a painted brick wall
         // has a painted top course). An end (a wall jutting into a room) wraps a face's covering round it instead, as
         // drywall wraps a corner bead: the room side's look when the two sides differ.
-        const mEnd = _wallSectionMaterial(FRAMED_WALL.has(hostMat)
+        // A face with open framing leaves only the other face's skin in section: its plain color.
+        const mEnd = _wallSectionMaterial(framedPlus !== framedMinus
+            ? { solid: framedPlus ? _lookColor(look5, colorA) : _lookColor(look4, colorB) }
+            : FRAMED_WALL.has(hostMat)
             ? { plus: _lookColor(look4, colorB), minus: _lookColor(look5, colorA), plusM: _skinM(look4), minusM: _skinM(look5) }
             : { solid: _lookColor(extLook, side > 0 ? colorB : colorA) });
         const wrap5 = /^exterior/.test(look4) && !/^exterior/.test(look5);
@@ -2281,7 +2290,17 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         }
 
         const band = opening ? [0, 1] : s.band;
-        const [eA, eB] = s.fe;
+        // A framed face moves in to the skin the studs stand against, along each end's own line (a mitre or a T's face),
+        // so a corner of two framed walls still closes. At b the ends' sides are swapped (faceEnds measured from b).
+        const thinF = framedPlus !== framedMinus ? 1 - _studSkinM(hostMat) / WALL_THICKNESS_M : 0;
+        const lerpP = (p, q, f) => ({ x: p.x + (q.x - p.x) * f, z: p.z + (q.z - p.z) * f });
+        const thin = (e, atB) => {
+            if (!thinF || !e) return e;
+            const movePlus = atB ? framedMinus : framedPlus;
+            const one = (o) => (movePlus ? { ...o, plus: lerpP(o.plus, o.minus, thinF) } : { ...o, minus: lerpP(o.minus, o.plus, thinF) });
+            return { ...one(e), ...(e.frame ? { frame: one(e.frame) } : {}) };
+        };
+        const [eA, eB] = [thin(s.fe[0], false), thin(s.fe[1], true)];
         const openA = _uncovered(band, eA.cover), openB = _uncovered(band, eB.cover);
         // Where the framing on one face runs (meters along the segment, from a): that face's own trimmed ends. At a
         // corner the segment ending there butts its framing against the other's, which runs through: never a cross.
@@ -2307,7 +2326,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         // A gate (a door in a railing) has no wall over it either: the railing is open above.
         const gate = kind === 'door' && (wall.materials || []).some((m) => _kindOf(m) === 'guardrail');
         const pieces = opening ? [[0, s.band[0] - gap], [s.band[1] + gap, 1]].filter(([lo, hi], k) => hi - lo > 0.002 && !(k === 0 && kind === 'door') && !(k === 1 && gate)) : [band];
-        for (const [lo, hi] of pieces) {
+        for (const [lo, hi] of bareStuds ? [] : pieces) {
             const clip = (parts) => parts.map(([pl, ph]) => [Math.max(pl, lo), Math.min(ph, hi)]).filter(([pl, ph]) => ph - pl > 1e-4).map(toY);
             const [y0, y1] = toY([lo, hi]);
             _wallPrism(geo, a, b, eA, eB, clip(openA), clip(openB), y0, y1 - y0, uvc);
@@ -2340,12 +2359,14 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
                 return ((o.q.x - p.x) * n.x + (o.q.z - p.z) * n.z) / ol * outSign < -0.3;
             };
             _buildShedFraming(s, scale, floorY, outSign, opening, { a: corner(a, b), b: corner(b, a) },
-                outSign > 0 ? colorA : colorB, add, frameSpan(-outSign));
+                outSign > 0 ? colorA : colorB, add, frameSpan(-outSign), _studSkinM(hostMat));
         }
         // Open framing on an Unfinished side. The framing goes on the face opposite outSign: side a is -z (outSign 1).
+        // Both sides Unfinished: one row of studs centered in the wall, nothing else.
+        else if (bareStuds) _buildShedFraming(s, scale, floorY, 1, opening, { a: false, b: false }, null, add, frameSpan(-1), (WALL_THICKNESS_M - STUD.d) / 2);
         else {
-            if (unA) _buildShedFraming(s, scale, floorY, 1, opening, { a: false, b: false }, null, add, frameSpan(-1));
-            if (unB) _buildShedFraming(s, scale, floorY, -1, opening, { a: false, b: false }, null, add, frameSpan(1));
+            if (unA) _buildShedFraming(s, scale, floorY, 1, opening, { a: false, b: false }, null, add, frameSpan(-1), _studSkinM(hostMat));
+            if (unB) _buildShedFraming(s, scale, floorY, -1, opening, { a: false, b: false }, null, add, frameSpan(1), _studSkinM(hostMat));
         }
     }
 }
@@ -2535,14 +2556,24 @@ function _buildOpening(s, wall, scale, floorY, extSign, add) {
 // board at each outside corner. Built in the segment's frame, part of the wall (it fades with it). colorIn: the
 // inside face's picked color, which tints the lumber too.
 const STUD = { w: 0.038, d: 0.089, every: 0.406 };
+// The skin open framing stands against, from the wall's other face (meters): a shed wall's sheathing alone, a sided
+// exterior's siding, wrap, and sheathing (the rest of the nominal thickness), a partition's drywall or paneling. The
+// studs sit inside the wall's thickness against it: never on a full-thickness wall's face (that doubled the wall).
+function _studSkinM(hostMat) {
+    if (hostMat === 'exterior_shed') return 0.016;
+    if (/^exterior/.test(hostMat)) return WALL_THICKNESS_M - STUD.d;
+    return 0.013;
+}
+// How far the studs' room face sits behind the wall's nominal face (meters): where a wall ending against it stops.
+function _studGapM(hostMat) { return Math.max(0, WALL_THICKNESS_M - _studSkinM(hostMat) - STUD.d); }
 // span: [from, to] in meters along the segment, the framed face's own trimmed run (corners and T's); default the whole
-// segment.
-function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn, add, span = null) {
+// segment. skin: the covering behind the studs, from the outSign face (_studSkinM).
+function _buildShedFraming(s, scale, floorY, outSign, opening, corners, colorIn, add, span = null, skin = _studSkinM('exterior_shed')) {
     const H = _wallH, T = WALL_THICKNESS_M;
     const [fx0, fx1] = span && span[1] - span[0] > 2 * STUD.w ? span : [0, s.segLenM], w = fx1 - fx0;
     const [b0, b1] = opening ? [0, 1] : s.band;
     const y0 = b0 * H, y1 = b1 * H;
-    const zf = -outSign * T / 2, z0 = Math.min(zf, zf - outSign * STUD.d), z1 = Math.max(zf, zf - outSign * STUD.d);
+    const zs = outSign * (T / 2 - skin), z0 = Math.min(zs, zs - outSign * STUD.d), z1 = Math.max(zs, zs - outSign * STUD.d);
     const geo = new Geo(), trim = new Geo();
     const bx = (x0, x1, ya, yb, rot = false) => geo.box(fx0 + x0, fx0 + x1, ya, yb, z0, z1, 0, 0.6, rot);
     if (opening) {
@@ -2790,7 +2821,38 @@ function _frontOnlyTwins(mesh) {
         mesh.add(m);
         return m;
     });
+    mesh.userData.depthTwins = twins;
     return (on) => { for (const m of twins) m.visible = on; };
+}
+
+// Each twinned part's own draw slot, far to near from the camera, its twins just before and after it. Never one shared
+// order for every part: then every part's depth went down before any part drew, so a part behind another (a cabinet
+// behind a stair) failed against the nearer one's depth and the nearer one showed straight through to the background.
+// Stays inside CUTAWAY_FADE_ORDER's band (after devices and cables at 0, before the cables' erase at 0.5).
+const TWIN_ORDER_LO = 0.1, TWIN_ORDER_SPAN = 0.3;
+const _twinCenter = new THREE.Vector3();
+function _orderTwinnedParts(group, camera) {
+    const parts = (group.userData.twinParts ??= (() => {
+        const out = [];
+        group.traverse((o) => { if (o.userData.depthTwins) out.push(o); });
+        return out;
+    })());
+    if (!parts.length) return;
+    const c = camera.position;
+    for (const p of parts) {
+        if (!p.geometry.boundingSphere) p.geometry.computeBoundingSphere();
+        _twinCenter.copy(p.geometry.boundingSphere.center).applyMatrix4(p.matrixWorld);
+        p.userData.camD2 = _twinCenter.distanceToSquared(c);
+    }
+    parts.sort((a, b) => b.userData.camD2 - a.userData.camD2);
+    const step = TWIN_ORDER_SPAN / parts.length;
+    parts.forEach((p, i) => {
+        const o = TWIN_ORDER_LO + step * (i + 0.5);
+        p.renderOrder = o;
+        const [lay, erase] = p.userData.depthTwins;
+        lay.renderOrder = o - step / 3;
+        erase.renderOrder = o + step / 3;
+    });
 }
 
 // Depth-only twin of a fading part (stencil 2): without `erase` it lays the part's depth before the part draws; with it,
@@ -3264,6 +3326,13 @@ function _wallPrism(geo, a, b, endA, endB, openA, openB, y0, h, uvc) {
  * prism, an opening's host pieces, its frame and glass) and every material on it takes opacity = its base x k.
  */
 export function updateWallCutaway(group, camera, dt = 0) {
+    if (group) {
+        const c = camera.position, o = group.userData.orderCam;
+        if (!o || Math.abs(o.x - c.x) + Math.abs(o.y - c.y) + Math.abs(o.z - c.z) >= 1e-3) {
+            group.userData.orderCam = { x: c.x, y: c.y, z: c.z };
+            _orderTwinnedParts(group, camera);
+        }
+    }
     const states = group?.userData.wallStates;
     if (!states?.length) return false;
     const fading = (group.userData.fading ??= new Set());
@@ -5155,7 +5224,9 @@ function _outlines(floors, scale) {
     }
     if (loops.length === 0) return null;
 
-    loops.sort((a, b) => b.area - a.area);
+    // A closed loop outranks an open one: an open run that wraps the exterior and turns inside as a partition encloses,
+    // by its chord, more than the real outline, and as main it left the other floors' corners outside (no roof shape).
+    loops.sort((a, b) => (b.closed - a.closed) || (b.area - a.area));
     const main = loops[0].loop;
     const reachesOut = l => l.some(p => !_inPoly(p.x, p.z, main) && _distToLoop(p, main) > tol);
     const out = [main];
