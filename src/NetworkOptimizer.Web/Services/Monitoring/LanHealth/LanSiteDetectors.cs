@@ -159,7 +159,7 @@ public static class LanSiteDetectors
                 // frames between ports (a switch, a bridge). A 5G Backup or other leaf device is an edge
                 // device: its GRE tunnel rides the LAN, or it is a WAN port on the gateway.
                 // Never flag an AP port: Infrastructure there makes the upstream switch flap whenever a
-                // mesh link behind the AP drops or changes, so Edge or Auto is the safer setting.
+                // mesh link behind the AP drops or changes, so Edge is the safer setting.
                 if (link.Link.IsFabric && link.Link.Downstream.DeviceType is DeviceType.Switch
                         or DeviceType.BuildingBridge or DeviceType.DeviceBridge
                     && edge)
@@ -168,7 +168,7 @@ public static class LanSiteDetectors
                 // Infrastructure forced on an access port: every client link-up waits 30 s or more.
                 if (!link.Link.IsFabric && string.Equals(conf?.StpEdgeState, "disabled", StringComparison.OrdinalIgnoreCase))
                     yield return Site(Detectors.StpConfig, "Infrastructure Mode on an Access Port", link.Link.Name,
-                        "STP is set to Infrastructure on a client port, so each link-up waits 30 seconds or more. Set it to Edge or Auto.", linkId: link.Link.Id, chips: "STP");
+                        "STP is set to Infrastructure on a client port, so each link-up waits 30 seconds or more. Set it to Edge.", linkId: link.Link.Id, chips: "STP");
                 // BPDU guard off on a client-facing port where a user can plug in a switch.
                 if (!link.Link.IsFabric && conf != null && conf.StpBpduGuardEnabled == false && edge)
                     yield return Site(Detectors.StpConfig, "BPDU Guard Off", link.Link.Name,
