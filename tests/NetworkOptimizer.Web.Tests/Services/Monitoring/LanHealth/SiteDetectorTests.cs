@@ -114,6 +114,35 @@ public class SiteDetectorTests
     }
 
     [Fact]
+    public void StpConfig_InfrastructureOnMeshParent_OnlyWhenFlapping()
+    {
+        var overrides = """[{"port_idx":1,"stp_edge_state":"disabled"}]""";
+        List<LinkFinding> Run(bool flapping, bool meshChild)
+        {
+            var ap = Link("ap", CoreMac, "Core", 1, DeviceType.AccessPoint, "AP A");
+            if (flapping) ap.Findings.Add(new LinkFinding { LinkId = "ap", Class = "Link Flapping" });
+            var links = new List<LinkHealth> { ap };
+            if (meshChild)
+            {
+                var mesh = Link("mesh", "ap-dn", "AP A", 0, DeviceType.AccessPoint, "AP B", kind: LinkKind.FabricMesh);
+                links.Add(mesh);
+            }
+            var s = new SiteEvidence
+            {
+                Devices = [Switch(CoreMac, "Core", priority: 4096, ports: [new() { PortIdx = 1, Up = true }], overridesJson: overrides)],
+                Links = links,
+            };
+            return LanSiteDetectors.StpConfig(s).ToList();
+        }
+
+        var f = Run(flapping: true, meshChild: true).Single();
+        f.Class.Should().Be("Infrastructure Mode on a Mesh Parent");
+        f.LinkId.Should().Be("ap");
+        Run(flapping: false, meshChild: true).Should().BeEmpty("Infrastructure on an AP port is fine while it holds");
+        Run(flapping: true, meshChild: false).Should().BeEmpty("no mesh APs behind it");
+    }
+
+    [Fact]
     public void StpConfig_DisabledWithRedundancy()
     {
         var sw = Switch(CoreMac, "Core", priority: 4096, version: "disabled");

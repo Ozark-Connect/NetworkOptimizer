@@ -165,6 +165,16 @@ public static class LanSiteDetectors
                     && edge)
                     yield return Site(Detectors.StpConfig, "Edge Port on a Fabric Link", link.Link.Name,
                         "STP is set to Edge, but a UniFi Network device is plugged in. Set it to Infrastructure.", FindingSeverity.Warning, link.Link.Id, chips: "STP");
+                // Infrastructure on an AP port is fine on its own. Flag it only where mesh APs hang off that AP and
+                // the port is already flapping: there a mesh change can make the switch port drop.
+                var infrastructure = !string.IsNullOrEmpty(conf?.StpEdgeState) ? !edge : port.StpEdgePort == false;
+                if (link.Link.IsFabric && link.Link.Downstream.DeviceType == DeviceType.AccessPoint && infrastructure
+                    && link.Findings.Any(f => f.Class == "Link Flapping")
+                    && s.Links.Any(m => m.Link.Kind is LinkKind.FabricMesh or LinkKind.FabricMeshMlo
+                        && m.Link.Upstream.DeviceMac == link.Link.Downstream.DeviceMac))
+                    yield return Site(Detectors.StpConfig, "Infrastructure Mode on a Mesh Parent", link.Link.Name,
+                        "STP is set to Infrastructure on this port, and it keeps dropping. With mesh APs behind this AP, a mesh change can make the port flap. Set it to Edge.",
+                        linkId: link.Link.Id, chips: "STP");
                 // Infrastructure forced on an access port: every client link-up waits 30 s or more.
                 if (!link.Link.IsFabric && string.Equals(conf?.StpEdgeState, "disabled", StringComparison.OrdinalIgnoreCase))
                     yield return Site(Detectors.StpConfig, "Infrastructure Mode on an Access Port", link.Link.Name,
