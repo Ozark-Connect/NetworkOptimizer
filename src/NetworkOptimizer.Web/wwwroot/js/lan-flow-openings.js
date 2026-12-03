@@ -17,6 +17,8 @@ const CASING = 0.07;           // casing width, both faces
 const CASING_PROUD = 0.015;
 const LEAF_GAP = 0.003;
 const LEAF_FLOOR = 0.01;       // gap under a hinged leaf
+/** How far a door's frame (jamb and leaf gap) stands outside its leaf at each side. */
+export const DOOR_FRAME_M = JAMB + LEAF_GAP;
 // A leaf shorter than SHORT_LEAF_M (a crawl space access door) keeps a standard leaf's panel size and drops rows,
 // never squashing them; a standard-height leaf draws exactly as before. LEAF_STD_M: a 6 ft 8 in door's leaf.
 const SHORT_LEAF_M = 1.7, LEAF_STD_M = 1.98;

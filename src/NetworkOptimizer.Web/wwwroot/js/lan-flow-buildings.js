@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=38';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, DOOR_FRAME_M, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=39';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -2053,6 +2053,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         if (s.segLenM >= 0.45) s.closet = closetBehind(s.wall.points[s.i], s.wall.points[s.i + 1], planSegs);
         s.doorStyle = _segStyle(s.wall, s.i) || (s.closet ? 'louvered' : shedStyle);
     }
+    _frameOutsideDoors(segs);
 
     // Wall points shared by two segments: there neither segment draws its end face (two coplanar end faces show as a
     // seam). Only prism-built segments count: guardrails and
@@ -2480,12 +2481,55 @@ function _appendKnob(geo, k, slot) {
     }
 }
 
+// A drawn door's width is its leaf, as door sizes are quoted: the jambs stand outside it. Each end of a framed door
+// moves out by DOOR_FRAME_M, and an in-line wall meeting it there gives up that much. An end at a corner or a junction
+// stays (the leaf is narrower there). drawnM keeps the drawn width, which picks the door's type.
+function _frameOutsideDoors(segs) {
+    const key = (p) => `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)}`;
+    const at = new Map();
+    for (const s of segs) for (const p of [s.a, s.b]) {
+        if (!at.has(key(p))) at.set(key(p), []);
+        at.get(key(p)).push(s);
+    }
+    for (const s of segs) {
+        if (s.kind !== 'door') continue;
+        const type = classifyOpening(s.mat, s.segLenM, 2, { doorStyle: s.doorStyle }).type;
+        if (type === 'garage' || type === 'deck-gate' || type === 'barn') continue;
+        const len = Math.hypot(s.b.x - s.a.x, s.b.z - s.a.z), k = len / s.segLenM;
+        const d = { x: (s.b.x - s.a.x) / len, z: (s.b.z - s.a.z) / len };
+        s.drawnM = s.segLenM;
+        for (const [end, sign] of [['a', -1], ['b', 1]]) {
+            const p = s[end], here = at.get(key(p));
+            if (!here) continue;   // already moved by a door beside it
+            const others = here.filter((o) => o !== s);
+            let nb = null, nbEnd = null;
+            if (others.length === 1) {
+                if (others[0].kind !== 'wall') continue;   // a door or window in line keeps its own width
+                const o = others[0], oEnd = key(o.a) === key(p) ? 'a' : 'b', q = oEnd === 'a' ? o.b : o.a;
+                const ol = Math.hypot(q.x - p.x, q.z - p.z);
+                // In line, running on away from the door, and long enough to give up the frame.
+                if (ol / k <= DOOR_FRAME_M + 0.05 || ((q.x - p.x) * d.x + (q.z - p.z) * d.z) / ol * sign < 0.98) continue;
+                nb = o; nbEnd = oEnd;
+            } else if (others.length > 1) continue;
+            const np = { x: p.x + d.x * sign * DOOR_FRAME_M * k, z: p.z + d.z * sign * DOOR_FRAME_M * k };
+            s[end] = np;
+            s.segLenM += DOOR_FRAME_M;
+            if (end === 'a') s.s0 -= DOOR_FRAME_M;
+            if (nb) {
+                nb[nbEnd] = np;
+                nb.segLenM -= DOOR_FRAME_M;
+                if (nbEnd === 'a') nb.s0 += DOOR_FRAME_M;
+            }
+        }
+    }
+}
+
 // A door or window: its frame, leaves or sashes, trim, hardware, and glass, as one mesh plus a glass mesh, both part
 // of the segment's wall (they fade with it).
 function _buildOpening(s, wall, scale, floorY, extSign, add) {
     const { a, b, segLenM, mat, band } = s;
     const H = _wallH, y0M = band[0] * H, y1M = band[1] * H;
-    const spec = classifyOpening(mat, segLenM, y1M - y0M, { exterior: extSign !== 0, closet: !!s.closet, doorStyle: s.doorStyle });
+    const spec = classifyOpening(mat, s.drawnM ?? segLenM, y1M - y0M, { exterior: extSign !== 0, closet: !!s.closet, doorStyle: s.doorStyle });
     // The closet's face in the opening's frame: plan left of travel is side a, the -z face.
     if (s.closet) spec.closetZ = -s.closet;
     // A barn door hangs outside on an exterior wall, in the room off a closet, else on the +z face.
