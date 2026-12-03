@@ -2632,7 +2632,7 @@
         {
             double aspectRatio = (imgWidth > 0 && imgHeight > 0) ? (double)imgWidth / imgHeight : 0;
             var fitted = await FitUnderlayToBuilding(imageId, aspectRatio, outline, wholeImageFallback: true);
-            _underlayFitMessage = fitted ? UnderlayFittedMessage : UnderlayWholeImageMessage;
+            _underlayFitMessage = fitted is { } placed ? FittedMessage(placed) : UnderlayWholeImageMessage;
         }
 
         await UpdateFloorOverlays();
@@ -2648,6 +2648,14 @@
     private const string UnderlayFittedMessage = "Fitted to the building outline";
     private const string UnderlayWholeImageMessage = "Couldn't match the plan's outline to the walls: fitted the whole image";
     private const string UnderlayUnchangedMessage = "Couldn't match the plan's outline to the walls: placement unchanged";
+
+    // A fit that stretched the plan says by how much: the drawn outline's proportions are off by that.
+    private static string FittedMessage(UnderlayPlacement placed)
+    {
+        var ratio = placed.Stretch > 0 ? Math.Max(placed.Stretch, 1 / placed.Stretch) : 1;
+        var pct = (int)Math.Round((ratio - 1) * 100);
+        return pct >= 3 ? $"Fitted to the building outline, stretched {pct}% to match" : UnderlayFittedMessage;
+    }
 
     // The last Fit to Building or upload result, shown beside the underlay controls until the selection changes.
     private string? _underlayFitMessage;
@@ -2683,23 +2691,23 @@
     /// Places an underlay on the building: the detected plan outline onto the drawn outline when that fit is
     /// trusted. Without one, a new upload takes the whole image onto the building's rectangle (the behavior before
     /// outline detection), and a placed underlay (<paramref name="wholeImageFallback"/> false) is left where it is:
-    /// a hand placement is never replaced by a worse fit. True when the outline fit was used.
+    /// a hand placement is never replaced by a worse fit. The outline fit's placement when it was used, else null.
     /// </summary>
-    private async Task<bool> FitUnderlayToBuilding(int imageId, double aspectRatio, UnderlayOutlineDetection? detection, bool wholeImageFallback)
+    private async Task<UnderlayPlacement?> FitUnderlayToBuilding(int imageId, double aspectRatio, UnderlayOutlineDetection? detection, bool wholeImageFallback)
     {
         UnderlayPlacement? fit = null;
         try
         {
             var result = UnderlayFit.Evaluate(detection, UnderlayFitTarget());
             fit = result.Placement;
-            Logger.LogInformation("Underlay outline fit for image {ImageId}: score {Score:0.000}, coverage {Coverage:0.00}, chance {Chance:0.00}, {Outcome}",
-                imageId, result.Score, result.Coverage, result.Chance, result.Reason);
+            Logger.LogInformation("Underlay outline fit for image {ImageId}: score {Score:0.000}, coverage {Coverage:0.00}, chance {Chance:0.00}, stretch {Stretch:0.000}, {Outcome}",
+                imageId, result.Score, result.Coverage, result.Chance, fit?.Stretch ?? 1, result.Reason);
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Underlay outline fit failed for image {ImageId}", imageId);
         }
-        if (fit == null && !wholeImageFallback) return false;
+        if (fit == null && !wholeImageFallback) return null;
 
         double swLat, swLng, neLat, neLng, rotationDeg;
         if (fit is { } f)
@@ -2723,7 +2731,7 @@
             img.NeLongitude = neLng;
             img.RotationDeg = rotationDeg;
         }
-        return fit != null;
+        return fit;
     }
 
     private async Task FitSelectedUnderlay()
@@ -2743,7 +2751,7 @@
         var wasPositioning = _mode == "image-position";
         if (wasPositioning) await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
         var fitted = await FitUnderlayToBuilding(imageId, 0, detection, wholeImageFallback: false);
-        _underlayFitMessage = fitted ? UnderlayFittedMessage : UnderlayUnchangedMessage;
+        _underlayFitMessage = fitted is { } placed ? FittedMessage(placed) : UnderlayUnchangedMessage;
         await UpdateFloorOverlays();
         _selectedImage = _floorImages.FirstOrDefault(i => i.Id == imageId);
         if (wasPositioning && _selectedImage != null)

@@ -104,6 +104,36 @@ public class UnderlayFitTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(30)]
+    public void A_roughly_drawn_outline_stretches_the_plan_onto_it(double deg)
+    {
+        // The plan's building is 3:2; the drawn outline is 12% too deep for it.
+        var target = Rect(30, 22.4, deg);
+        var p = UnderlayFit.Fit(Detection(1000, 800, Building), target);
+
+        p.Should().NotBeNull();
+        ShouldLandOn(p!.Value, 1000, 800, Building, target, 0.2);
+        p.Value.Stretch.Should().BeApproximately(20 / 22.4, 0.02);
+    }
+
+    [Fact]
+    public void An_outline_off_by_more_than_the_stretch_limit_is_not_fitted()
+    {
+        // 35% too deep: past MaxStretch, so no fit lands the plan on it.
+        UnderlayFit.Fit(Detection(1000, 800, Building), Rect(30, 27, 0)).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_plan_matching_the_outline_is_not_stretched()
+    {
+        var p = UnderlayFit.Fit(Detection(1000, 800, Building), Rect(30, 20, 0));
+
+        p.Should().NotBeNull();
+        p!.Value.Stretch.Should().BeApproximately(1, 0.01);
+    }
+
+    [Theory]
     [InlineData(30)]
     [InlineData(-55)]
     [InlineData(80)]

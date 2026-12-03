@@ -30,10 +30,12 @@ public sealed class UnderlayOutlinePoint
 }
 
 /// <summary>
-/// Overlay placement from a fit: axis-aligned bounds, the CSS rotation (degrees, clockwise on screen), and the
-/// fit's score (the share of the drawn outline that lands on the plan's walls).
+/// Overlay placement from a fit: axis-aligned bounds, the CSS rotation (degrees, clockwise on screen), the fit's
+/// score (the share of the drawn outline that lands on the plan's walls), and its stretch: the plan's width scale
+/// over its height scale, 1 when the plan keeps its own proportions.
 /// </summary>
-public readonly record struct UnderlayPlacement(double SwLat, double SwLng, double NeLat, double NeLng, double RotationDeg, double Score);
+public readonly record struct UnderlayPlacement(double SwLat, double SwLng, double NeLat, double NeLng, double RotationDeg, double Score,
+    double Stretch = 1);
 
 /// <summary>
 /// A fit's outcome: the placement when trusted, the best score found, why it was not trusted, and for the best
@@ -85,6 +87,14 @@ public static class UnderlayFit
     private const int MaxEvaluations = 16_000;
     private const double MaxTurn = 3 * Math.PI / 180;
     private static readonly double MaxScaleDrift = Math.Log(1.15);
+
+    /// <summary>
+    /// The most the plan may stretch on one of its axes against the other (1.2 = 20%), so a roughly drawn outline
+    /// still fits. Only for a plan drawn square to its image: stretching a tilted one would shear it.
+    /// </summary>
+    public const double MaxStretch = 1.2;
+    private static readonly double MaxLogR = Math.Log(MaxStretch) / 2;
+    private const double AxisAlignedDeg = 1.5;
 
     /// <summary>The trusted placement, or null. See <see cref="Evaluate"/>.</summary>
     public static UnderlayPlacement? Fit(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target) =>
@@ -152,6 +162,12 @@ public static class UnderlayFit
         var ink = InkMap.Build(detection, imgHull, w, h);
         if (ink == null) return Reject("no plan walls");
 
+        // A plan drawn square to its image may stretch along the image's axes; its rectangle's width runs along the
+        // image's x when the rectangle sits nearer 0 than 90 degrees.
+        var tilt = Math.Abs(Math.IEEERemainder(iAngle, Math.PI / 2)) * 180 / Math.PI;
+        var allowStretch = tilt < AxisAlignedDeg;
+        var widthAlongX = Math.Abs(Math.Cos(iAngle)) >= Math.Abs(Math.Sin(iAngle));
+
         var scorer = new Scorer(ink, w, h);
         var candidates = new List<(int K, Pose Pose)>();
         for (var k = 0; k < 4; k++)
@@ -159,11 +175,22 @@ public static class UnderlayFit
             var phi = tAngle + k * Math.PI / 2 - iAngle;   // y-up rotation applied to the image
             var eu = k % 2 == 0 ? tw : th;                 // target extent the image rectangle's width lands on
             var ev = k % 2 == 0 ? th : tw;
+            var poses = new List<(double LogS, double LogR)>();
             foreach (var s in new[] { eu / iw, ev / ih, Math.Sqrt(eu * ev / (iw * ih)) })
+                if (Finite(s) && s > 0) poses.Add((Math.Log(s), 0));
+            if (allowStretch)
             {
-                if (!Finite(s) || s <= 0) continue;
+                // Each rectangle side scaled onto its target side, within the stretch limit.
+                double su = eu / iw, sv = ev / ih;
+                var (sx, sy) = widthAlongX ? (su, sv) : (sv, su);
+                if (Finite(sx) && Finite(sy) && sx > 0 && sy > 0)
+                    poses.Add((Math.Log(sx * sy) / 2, Math.Clamp(Math.Log(sx / sy) / 2, -MaxLogR, MaxLogR)));
+            }
+            foreach (var (logS, logR) in poses)
+            {
+                var s = Math.Exp(logS);
                 foreach (var c in Anchors(iCenter, iw, ih, iAngle, tCenter, tw, th, tAngle, s, phi))
-                    candidates.Add((k, new Pose(c.X, c.Y, Math.Log(s), phi)));
+                    candidates.Add((k, new Pose(c.X, c.Y, logS, phi, logR)));
             }
         }
         if (candidates.Count == 0) return Reject("no candidate");
@@ -176,7 +203,7 @@ public static class UnderlayFit
             var top = group.OrderByDescending(c => scorer.Soft(searchSamples, c.Pose, capture)).Take(2);
             foreach (var (k, pose) in top)
             {
-                var p = Refine(scorer, searchSamples, pose, tMax, capture);
+                var p = Refine(scorer, searchSamples, pose, tMax, capture, allowStretch);
                 refined.Add((k, p, scorer.Hits(samples, p), scorer.Soft(samples, p, ToleranceM)));
             }
         }
@@ -207,24 +234,28 @@ public static class UnderlayFit
         if (best.Score < MinScore) return diag with { Reason = $"score {best.Score:0.00}" };
         if (chance > MaxChance) return diag with { Reason = $"plan walls too dense ({chance:0.00})" };
 
-        var scale = Math.Exp(best.Pose.LogS);
-        var widthM = scale * w;
-        var heightM = scale * h;
+        var widthM = best.Pose.Sx * w;
+        var heightM = best.Pose.Sy * h;
         if (Math.Max(widthM, heightM) > 50 * tMax || Math.Max(widthM, heightM) < 0.5 * tMax) return diag with { Reason = "implausible size" };
         var latHalf = heightM / 2 / MetersPerDegree;
         var lngHalf = widthM / 2 / (MetersPerDegree * cosLat);
         var cLat = refLat + best.Pose.Cy / MetersPerDegree;
         var cLng = refLng + best.Pose.Cx / (MetersPerDegree * cosLat);
         var placement = new UnderlayPlacement(cLat - latHalf, cLng - lngHalf, cLat + latHalf, cLng + lngHalf,
-            Math.Round(RotationDeg(best.Pose.Phi), 1), Math.Round(best.Score, 3));
+            Math.Round(RotationDeg(best.Pose.Phi), 1), Math.Round(best.Score, 3), Math.Round(best.Pose.Sx / best.Pose.Sy, 3));
         if (!Finite(placement.SwLat) || !Finite(placement.SwLng) || !Finite(placement.NeLat) || !Finite(placement.NeLng)
             || !Finite(placement.RotationDeg))
             return diag with { Reason = "bad placement" };
         return diag with { Placement = placement, Reason = "fitted" };
     }
 
-    // A placement: where the image center lands (meters), the log of meters per canvas pixel, and the y-up rotation.
-    private readonly record struct Pose(double Cx, double Cy, double LogS, double Phi);
+    // A placement: where the image center lands (meters), the log of meters per canvas pixel (the geometric mean of
+    // the two axes), the y-up rotation, and half the log of the x scale over the y scale (0 keeps the proportions).
+    private readonly record struct Pose(double Cx, double Cy, double LogS, double Phi, double LogR = 0)
+    {
+        public double Sx => Math.Exp(LogS + LogR);
+        public double Sy => Math.Exp(LogS - LogR);
+    }
 
     // Where the image center lands with the image rectangle's center on the target's, and with each image rectangle
     // corner on the matching target corner (so a plan with extra on one side still lines its house corner up).
@@ -248,7 +279,7 @@ public static class UnderlayFit
     }
 
     // Coordinate descent over translation, scale, and rotation, coarse to fine, within a few degrees and percent.
-    private static Pose Refine(Scorer scorer, Vec2[] samples, Pose start, double tMax, double capture)
+    private static Pose Refine(Scorer scorer, Vec2[] samples, Pose start, double tMax, double capture, bool allowStretch)
     {
         var best = start;
         var dt = Math.Max(0.05, 0.03 * tMax);
@@ -262,9 +293,10 @@ public static class UnderlayFit
             for (var iter = 0; iter < 25 && scorer.Evaluations < budget; iter++)
             {
                 var improved = false;
-                foreach (var next in Neighbors(best, dt, ds, dphi))
+                foreach (var next in Neighbors(best, dt, ds, dphi, allowStretch))
                 {
-                    if (Math.Abs(next.Phi - start.Phi) > MaxTurn || Math.Abs(next.LogS - start.LogS) > MaxScaleDrift) continue;
+                    if (Math.Abs(next.Phi - start.Phi) > MaxTurn || Math.Abs(next.LogS - start.LogS) > MaxScaleDrift
+                        || Math.Abs(next.LogR) > MaxLogR + 1e-9) continue;
                     var sc = scorer.Soft(samples, next, width);
                     if (sc > bestScore + 1e-9) { bestScore = sc; best = next; improved = true; }
                 }
@@ -276,7 +308,7 @@ public static class UnderlayFit
         return best;
     }
 
-    private static IEnumerable<Pose> Neighbors(Pose p, double dt, double ds, double dphi)
+    private static IEnumerable<Pose> Neighbors(Pose p, double dt, double ds, double dphi, bool allowStretch)
     {
         yield return p with { Cx = p.Cx + dt };
         yield return p with { Cx = p.Cx - dt };
@@ -286,6 +318,9 @@ public static class UnderlayFit
         yield return p with { LogS = p.LogS - ds };
         yield return p with { Phi = p.Phi + dphi };
         yield return p with { Phi = p.Phi - dphi };
+        if (!allowStretch) yield break;
+        yield return p with { LogR = p.LogR + ds / 2 };
+        yield return p with { LogR = p.LogR - ds / 2 };
     }
 
     // Points every SampleSpacingM along each segment, ends included; the spacing widens on a very large plan.
@@ -455,8 +490,8 @@ public static class UnderlayFit
         {
             var dx = p.X - pose.Cx;
             var dy = p.Y - pose.Cy;
-            var vx = (dx * cos + dy * sin) / scale;
-            var vy = (-dx * sin + dy * cos) / scale;
+            var vx = (dx * cos + dy * sin) / pose.Sx;
+            var vy = (-dx * sin + dy * cos) / pose.Sy;
             var gx = (int)Math.Floor((vx + _w / 2) / _ink.Cell);
             var gy = (int)Math.Floor((_h / 2 - vy) / _ink.Cell);
             if (gx < 0 || gy < 0 || gx >= _ink.Gw || gy >= _ink.Gh) return double.MaxValue;
@@ -506,8 +541,8 @@ public static class UnderlayFit
             for (var i = 0; i < cells.Length; i += stride)
             {
                 var k = cells[i];
-                var vx = ((k % _ink.Gw + 0.5) * _ink.Cell - _w / 2) * scale;
-                var vy = (_h / 2 - (k / _ink.Gw + 0.5) * _ink.Cell) * scale;
+                var vx = ((k % _ink.Gw + 0.5) * _ink.Cell - _w / 2) * pose.Sx;
+                var vy = (_h / 2 - (k / _ink.Gw + 0.5) * _ink.Cell) * pose.Sy;
                 var m = new Vec2(pose.Cx + vx * cos - vy * sin, pose.Cy + vx * sin + vy * cos);
                 total++;
                 if (PlanGeometry.Contains(ring, m) || NearRing(ring, m, tolM)) inside++;
