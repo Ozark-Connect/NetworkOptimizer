@@ -202,6 +202,12 @@ public static class PathTraceAnalyzer
             return new EpisodeVerdict { Summary = "No trace has completed yet." };
 
         var controlNames = controls.Select(c => c.Name).ToList();
+        // Each control with the networks its rounds crossed, so the set analysis can tell which ones came through the access ISP.
+        var controlAsns = controls
+            .Select(c => (c.Name, Asns: c.PathRounds.SelectMany(r => r.Hops)
+                .Where(h => h.Responded && h.Address != null)
+                .Select(h => asnOf(h.Address!)?.Asn).OfType<int>().ToHashSet()))
+            .ToList();
         // A target the traces missed places nothing, so it stays out of the set analysis and gets its own sentence.
         var caught = verdicts.Where(v => !v.Missed).ToList();
         var missed = string.Join(" ", verdicts.Where(v => v.Missed).Select(v => v.Label));
@@ -209,7 +215,7 @@ public static class PathTraceAnalyzer
         {
             0 => new EpisodeVerdict { Label = missed, Summary = missed },
             1 => FromSingle(caught[0], controlNames),
-            _ => FromSet(caught, controlNames, together)
+            _ => FromSet(caught, controlNames, together, controlAsns)
         };
         if (caught.Count > 0 && missed.Length > 0) verdict = verdict with { Summary = $"{verdict.Summary} {missed}" };
         return verdict with { Summary = verdict.Summary + ReturnSentences(verdicts), Targets = verdicts };
@@ -305,7 +311,8 @@ public static class PathTraceAnalyzer
     /// path past its last clean hop. Something they all share is the forward candidate; sharing nothing
     /// means the common factor is not on the forward path at all.
     /// </summary>
-    private static EpisodeVerdict FromSet(List<TargetVerdict> verdicts, IReadOnlyList<string> controlNames, string together)
+    private static EpisodeVerdict FromSet(List<TargetVerdict> verdicts, IReadOnlyList<string> controlNames, string together,
+        IReadOnlyList<(string Name, HashSet<int> Asns)> controlAsns)
     {
         var names = JoinNames(verdicts.Select(v => v.Name).ToList());
         var sideBySide = controlNames.Count == 0 ? ""
@@ -393,21 +400,34 @@ public static class PathTraceAnalyzer
         }
 
         // Nothing forward in common. The one segment every path shares is the access ISP, and on the way
-        // in, its return path: named when the first public hop says which network that is.
+        // in, its return path: named when the first public hop says which network that is, unless a clean
+        // control crossed it.
         var lastCleans = verdicts.Select(v => v.Hops.LastOrDefault(h => h.Has(HopTag.LastClean))).ToList();
         var sharedLastClean = lastCleans.All(h => h?.Address != null && string.Equals(h.Address, lastCleans[0]!.Address, StringComparison.OrdinalIgnoreCase))
             ? $"after {HopName(lastCleans[0]!)}, the last router that stayed clean"
             : "after their last clean routers";
-        var accessIsp = verdicts[0].Hops.FirstOrDefault(h => h.Asn is > 0 && !string.IsNullOrEmpty(h.AsnName))?.AsnName;
-        var corridorLabel = $"{names} {together} together, but their routes share nothing {sharedLastClean}. "
-            + $"The common factor is most likely the return path into {accessIsp ?? "your ISP"}, which a traceroute can't see.";
+        var accessHop = verdicts[0].Hops.FirstOrDefault(h => h.Asn is > 0 && !string.IsNullOrEmpty(h.AsnName));
+        var accessIsp = accessHop?.AsnName;
+        // A clean control whose route crossed the access ISP came home through it too, so that return path is not the common factor.
+        var cleanThroughIsp = accessHop?.Asn is int accessAsn
+            ? controlAsns.FirstOrDefault(c => c.Asns.Contains(accessAsn)).Name
+            : null;
+        var corridorLabel = cleanThroughIsp != null
+            ? $"{names} {together} together, but their routes share nothing {sharedLastClean}, and {cleanThroughIsp} stayed clean through {accessIsp}. "
+                + "Nothing the traces show is common to them: each one's problem is past its own last clean router."
+            : $"{names} {together} together, but their routes share nothing {sharedLastClean}. "
+                + $"The common factor is most likely the return path into {accessIsp ?? "your ISP"}, which a traceroute can't see.";
+        // The label already names that control; the side-by-side sentence names only the others.
+        var others = controlNames.Where(n => n != cleanThroughIsp).ToList();
+        var corridorSideBySide = cleanThroughIsp == null ? sideBySide
+            : others.Count == 0 ? "" : $" {JoinNames(others)} stayed clean meanwhile.";
         return new EpisodeVerdict
         {
             Scope = CongestionScope.Corridor,
             Disposition = CongestionDisposition.Unverifiable,
             Label = corridorLabel,
             ReturnFinding = ReturnPathFinding.NoSharedForwardHop,
-            Summary = corridorLabel + sideBySide,
+            Summary = corridorLabel + corridorSideBySide,
             Targets = verdicts
         };
     }
