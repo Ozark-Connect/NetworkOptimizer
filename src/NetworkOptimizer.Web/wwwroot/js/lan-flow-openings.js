@@ -1716,8 +1716,9 @@ function pull(out, x, y, vertical) {
  * at z from -depthM to 0, fronts proud of it. spec: { kind, style, counter }. Parts: carcass, front, counter, dark,
  * metal, glass. Fronts come in units of about 0.5 m. blocked: [[x0, x1], ...] stretches of the front another run stands
  * against (a blind corner): no fronts there, and the units lay out over each clear stretch of 0.25 m or more.
+ * ends: { start, end }, from cabinetEndsBlocked in this frame: an end against another run draws no end face or overhang.
  */
-export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44, blocked = []) {
+export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44, blocked = [], ends = {}) {
     const out = [], L = lengthM, D = depthM;
     const kind = CABINET_KINDS.includes(spec.kind) ? spec.kind : 'base';
     let style = CABINET_STYLES.includes(spec.style) ? spec.style : 'shaker';
@@ -1725,10 +1726,27 @@ export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44, blocked = 
     const [y0, y1] = cabinetBand(kind, ceilingM);
     const toe = kind !== 'upper';
     const body0 = toe ? y0 + TOE_H : y0;
+    const clear = cabinetClearSpans(L, blocked);
+    // Where another run stands against the front, the carcass, toe kick, and countertop draw no front face: it would
+    // stand inside that run. Split there, with no faces at the splits.
+    const cuts = cabinetBlockedCuts(L, blocked, clear);
+    const stops = [0, ...cuts.flat().filter((x) => x > 1e-4 && x < L - 1e-4), L]
+        .filter((x, i, a) => i === 0 || x - a[i - 1] > 1e-4);
+    const pieces = [];
+    for (let i = 0; i < stops.length - 1; i++) {
+        const a = stops[i], b = stops[i + 1], mid = (a + b) / 2;
+        const omit = [];
+        if (i > 0 || ends.start) omit.push('-x');
+        if (i < stops.length - 2 || ends.end) omit.push('+x');
+        if (cuts.some(([c0, c1]) => mid > c0 && mid < c1)) omit.push('+z');
+        pieces.push({ a, b, omit: omit.length ? omit : undefined, first: i === 0, last: i === stops.length - 2 });
+    }
     // The carcass, set back from the front at the toe kick.
-    out.push(box(0, L, body0, y1, -D, 0, 'carcass'));
-    if (toe) out.push(box(0, L, y0, body0, -D, -TOE_IN, 'dark'));
-    for (const [c0, c1] of cabinetClearSpans(L, blocked)) {
+    for (const p of pieces) {
+        out.push(box(p.a, p.b, body0, y1, -D, 0, 'carcass', { omit: p.omit }));
+        if (toe) out.push(box(p.a, p.b, y0, body0, -D, -TOE_IN, 'dark', { omit: p.omit }));
+    }
+    for (const [c0, c1] of clear) {
         const n = Math.max(1, Math.round((c1 - c0) / 0.5)), u = (c1 - c0) / n;
         for (let i = 0; i < n; i++) {
             const fx0 = c0 + i * u + FRONT_GAP, fx1 = c0 + (i + 1) * u - FRONT_GAP, cx = (fx0 + fx1) / 2;
@@ -1752,13 +1770,38 @@ export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44, blocked = 
             }
         }
     }
-    if (kind === 'base') out.push(box(-COUNTER_OVER, L + COUNTER_OVER, y1, y1 + COUNTER_T, -D, COUNTER_OVER, 'counter'));
+    if (kind === 'base') {
+        for (const p of pieces) {
+            out.push(box(p.first && !ends.start ? -COUNTER_OVER : p.a, p.last && !ends.end ? L + COUNTER_OVER : p.b, y1, y1 + COUNTER_T, -D, COUNTER_OVER, 'counter', { omit: p.omit }));
+        }
+    }
     return { boxes: out };
 }
+
+function _cabinetCuts(lengthM, blocked) {
+    return blocked.map(([a, b]) => [Math.max(0, Math.min(a, b)), Math.min(lengthM, Math.max(a, b))])
+        .filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
+}
+
+/**
+ * The stretches of a run's front another run stands against, clipped to the run and merged: where the run draws no
+ * front face. None when cabinetClearSpans fell back to fronts across the whole run (clear: its result).
+ */
+export function cabinetBlockedCuts(lengthM, blocked = [], clear = cabinetClearSpans(lengthM, blocked)) {
+    const cuts = _cabinetCuts(lengthM, blocked);
+    if (cuts.length && clear.length === 1 && clear[0][0] === 0 && clear[0][1] === lengthM) return [];
+    const out = [];
+    for (const c of cuts) {
+        const last = out[out.length - 1];
+        if (last && c[0] <= last[1]) last[1] = Math.max(last[1], c[1]);
+        else out.push([...c]);
+    }
+    return out;
+}
+
 /** The stretches of a run's front (0 to lengthM) clear of `blocked`, each 0.25 m or more: where its fronts go. */
 export function cabinetClearSpans(lengthM, blocked = []) {
-    const cuts = blocked.map(([a, b]) => [Math.max(0, Math.min(a, b)), Math.min(lengthM, Math.max(a, b))])
-        .filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
+    const cuts = _cabinetCuts(lengthM, blocked);
     const out = [];
     let at = 0;
     for (const [a, b] of cuts) {
@@ -1794,6 +1837,24 @@ export function cabinetBlockedSpans(pa, pb, center, kind, others) {
     }
     if (start != null) out.push([start, L]);
     return out;
+}
+
+/**
+ * Whether each end of a run (at pa, at pb) butts against another run of a shared height, as cabinetBlockedSpans
+ * matches them: a sample 5 cm past the end, a quarter and three quarters back from the front edge, falls inside it.
+ */
+export function cabinetEndsBlocked(pa, pb, center, kind, others) {
+    const L = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    if (L < 1e-6) return { start: false, end: false };
+    const d = { x: (pb.x - pa.x) / L, y: (pb.y - pa.y) / L };
+    let n = { x: -d.y, y: d.x };
+    if ((center.x - pa.x) * n.x + (center.y - pa.y) * n.y < 0) n = { x: -n.x, y: -n.y };
+    const depth = 2 * Math.abs((center.x - pa.x) * n.x + (center.y - pa.y) * n.y);
+    const meets = (k) => (kind === 'upper' ? k !== 'base' : k !== 'upper');
+    const rects = others.filter((o) => o.points?.length === 4 && meets(CABINET_KINDS.includes(o.kind) ? o.kind : 'base'));
+    const past = (p, s) => [0.25, 0.75].every((f) => rects.some((o) => _insideXY(
+        { x: p.x + d.x * s * 0.05 + n.x * depth * f, y: p.y + d.y * s * 0.05 + n.y * depth * f }, o.points)));
+    return { start: past(pa, -1), end: past(pb, 1) };
 }
 
 // -- openings to the floor below ---------------------------------------------------------------------------------------
