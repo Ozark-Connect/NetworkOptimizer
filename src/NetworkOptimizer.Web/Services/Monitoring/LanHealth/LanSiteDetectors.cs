@@ -156,13 +156,15 @@ public static class LanSiteDetectors
                     ? string.Equals(conf.StpEdgeState, "enabled", StringComparison.OrdinalIgnoreCase)
                     : port.StpEdgePort == true;
                 // Edge on a fabric port: a loop waiting to happen, but only toward a device that forwards
-                // frames between ports (a switch, an AP, a bridge). A 5G Backup or other leaf device is an
-                // edge device: its GRE tunnel rides the LAN, or it is a WAN port on the gateway.
-                if (link.Link.IsFabric && link.Link.Downstream.DeviceType is DeviceType.Switch or DeviceType.AccessPoint
+                // frames between ports (a switch, a bridge). A 5G Backup or other leaf device is an edge
+                // device: its GRE tunnel rides the LAN, or it is a WAN port on the gateway.
+                // Never flag an AP port: Infrastructure there makes the upstream switch flap whenever a
+                // mesh link behind the AP drops or changes, so Edge or Auto is the safer setting.
+                if (link.Link.IsFabric && link.Link.Downstream.DeviceType is DeviceType.Switch
                         or DeviceType.BuildingBridge or DeviceType.DeviceBridge
                     && edge)
                     yield return Site(Detectors.StpConfig, "Edge Port on a Fabric Link", link.Link.Name,
-                        "STP is set to Edge, but a UniFi device is plugged in. Set it to Infrastructure.", FindingSeverity.Warning, link.Link.Id, chips: "STP");
+                        "STP is set to Edge, but a UniFi Network device is plugged in. Set it to Infrastructure.", FindingSeverity.Warning, link.Link.Id, chips: "STP");
                 // Infrastructure forced on an access port: every client link-up waits 30 s or more.
                 if (!link.Link.IsFabric && string.Equals(conf?.StpEdgeState, "disabled", StringComparison.OrdinalIgnoreCase))
                     yield return Site(Detectors.StpConfig, "Infrastructure Mode on an Access Port", link.Link.Name,

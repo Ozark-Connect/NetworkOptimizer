@@ -91,8 +91,9 @@ public class SiteDetectorTests
             new() { PortIdx = 4, Up = true, StpEdgePort = true },                          // access, Edge, BPDU guard off
             new() { PortIdx = 5, Up = true, StpState = "blocking" },                       // blocked
             new() { PortIdx = 6, Up = true, StpPathCost = 50000 },                         // 10G with a high cost
+            new() { PortIdx = 7, Up = true },                                              // fabric to an AP, Edge: never flagged
         };
-        var overrides = """[{"port_idx":1,"stp_edge_state":"enabled"},{"port_idx":2,"stp_edge_state":"enabled"},{"port_idx":3,"stp_edge_state":"disabled"},{"port_idx":4,"stp_bpdu_guard_enabled":false}]""";
+        var overrides = """[{"port_idx":1,"stp_edge_state":"enabled"},{"port_idx":2,"stp_edge_state":"enabled"},{"port_idx":3,"stp_edge_state":"disabled"},{"port_idx":4,"stp_bpdu_guard_enabled":false},{"port_idx":7,"stp_edge_state":"enabled"}]""";
         var s = new SiteEvidence
         {
             Devices = [Switch(CoreMac, "Core", priority: 4096, ports: ports, overridesJson: overrides)],
@@ -101,6 +102,7 @@ public class SiteDetectorTests
                 Link("p1", CoreMac, "Core", 1, DeviceType.Switch), Link("p2", CoreMac, "Core", 2, DeviceType.CellularModem),
                 Link("p3", CoreMac, "Core", 3, DeviceType.Unknown, kind: LinkKind.Access), Link("p4", CoreMac, "Core", 4, DeviceType.Unknown, kind: LinkKind.Access),
                 Link("p5", CoreMac, "Core", 5, DeviceType.Switch), Link("p6", CoreMac, "Core", 6, DeviceType.Switch, speed: 10000),
+                Link("p7", CoreMac, "Core", 7, DeviceType.AccessPoint),
             ],
         };
         var f = LanSiteDetectors.StpConfig(s).ToList();
