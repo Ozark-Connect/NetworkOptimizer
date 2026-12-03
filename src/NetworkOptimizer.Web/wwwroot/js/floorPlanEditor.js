@@ -1281,6 +1281,7 @@ window.fpEditor = {
             grid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(140px, 1fr))';
             grid.style.gap = '12px';
             grid.style.overflowY = 'auto';
+            grid.style.overscrollBehaviorY = 'auto';
             grid.style.flex = '1';
             grid.style.padding = '4px';
             dialog.appendChild(grid);
