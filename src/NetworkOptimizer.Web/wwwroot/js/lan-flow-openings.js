@@ -1745,8 +1745,10 @@ export function layoutCabinet(spec, lengthM, depthM, ceilingM = 2.44, blocked = 
     }
     // The carcass, set back from the front at the toe kick.
     for (const p of pieces) {
-        out.push(box(p.a, p.b, body0, y1, -D, 0, 'carcass', { omit: p.omit }));
-        if (toe) out.push(box(p.a, p.b, y0, body0, -D, -TOE_IN, 'dark', { omit: p.omit }));
+        // A base run's countertop lies on the carcass top: no top face there either.
+        out.push(box(p.a, p.b, body0, y1, -D, 0, 'carcass', { omit: kind === 'base' ? [...(p.omit || []), '+y'] : p.omit }));
+        // No top face: it lies on the carcass's bottom and z-fought it.
+        if (toe) out.push(box(p.a, p.b, y0, body0, -D, -TOE_IN, 'dark', { omit: [...(p.omit || []), '+y'] }));
     }
     for (const [c0, c1] of clear) {
         const n = Math.max(1, Math.round((c1 - c0) / 0.5)), u = (c1 - c0) / n;
