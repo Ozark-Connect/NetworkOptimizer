@@ -55,6 +55,41 @@ public class UnderlayFitTests
 
     private static readonly (double, double)[] Building = { (200, 200), (800, 200), (800, 600), (200, 600) };
 
+    // The closed ring through the points, as segments.
+    private static ((double X, double Y) A, (double X, double Y) B)[] Ring(params (double X, double Y)[] pts) =>
+        pts.Select((p, i) => (p, pts[(i + 1) % pts.Length])).ToArray();
+
+    // The detection with wall ink drawn along the segments, encoded as underlay-outline.js encodes it.
+    private static UnderlayOutlineDetection WithInk(UnderlayOutlineDetection d, params ((double X, double Y) A, (double X, double Y) B)[] segs) =>
+        WithInkCells(d, (set, cell) =>
+        {
+            foreach (var (a, b) in segs)
+            {
+                var len = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+                var n = Math.Max(1, (int)Math.Ceiling(len * 2));
+                for (var i = 0; i <= n; i++) set(a.X + (b.X - a.X) * i / n, a.Y + (b.Y - a.Y) * i / n);
+            }
+        });
+
+    private static UnderlayOutlineDetection WithInkCells(UnderlayOutlineDetection d, Action<Action<double, double>, int> draw)
+    {
+        var cell = Math.Max(1, (int)Math.Ceiling(Math.Max(d.Width, d.Height) / 256));
+        var gw = (int)Math.Ceiling(d.Width / cell);
+        var gh = (int)Math.Ceiling(d.Height / cell);
+        var bytes = new byte[(gw * gh + 7) / 8];
+        draw((x, y) =>
+        {
+            var gx = (int)Math.Floor(Math.Min(x, d.Width - 1) / cell);
+            var gy = (int)Math.Floor(Math.Min(y, d.Height - 1) / cell);
+            if (gx < 0 || gy < 0) return;
+            var k = gy * gw + gx;
+            bytes[k >> 3] |= (byte)(1 << (k & 7));
+        }, cell);
+        d.Ink = Convert.ToBase64String(bytes);
+        d.InkCell = cell;
+        return d;
+    }
+
     [Fact]
     public void The_outline_inside_the_margins_lands_on_the_target_not_the_image_edges()
     {
@@ -114,7 +149,7 @@ public class UnderlayFitTests
         var hull = PlanGeometry.ConvexHull(lImage.Select(v => new Vec2(v.Item1, v.Item2)))
             .Select(v => (v.X, v.Y)).ToArray();
 
-        var p = UnderlayFit.Fit(Detection(800, 800, hull), target);
+        var p = UnderlayFit.Fit(WithInk(Detection(800, 800, hull), Ring(lImage)), target);
 
         p.Should().NotBeNull();
         p!.Value.RotationDeg.Should().BeApproximately(-90, 0.5);
@@ -124,8 +159,127 @@ public class UnderlayFitTests
     [Fact]
     public void A_shape_with_a_different_aspect_is_not_fitted()
     {
-        // A 3:2 outline in the image against a square building: something else was detected.
-        UnderlayFit.Fit(Detection(1000, 800, Building), Rect(25, 25, 0)).Should().BeNull();
+        // A 3:2 outline in the image against a square building: no placement puts the whole square on its walls.
+        var r = UnderlayFit.Evaluate(WithInk(Detection(1000, 800, Building), Ring(Building)), Rect(25, 25, 0));
+        r.Placement.Should().BeNull();
+        r.Score.Should().BeLessThan(UnderlayFit.MinScore);
+    }
+
+    [Fact]
+    public void A_plan_with_a_patio_fits_the_house_and_keeps_its_scale()
+    {
+        // A 400 px house with a 200 px patio on its right; the hull takes in both, the drawn outline is the house.
+        (double, double)[] house = { (200, 200), (600, 200), (600, 600), (200, 600) };
+        (double, double)[] patio = { (600, 300), (800, 300), (800, 500), (600, 500) };
+        (double, double)[] hull = { (200, 200), (600, 200), (800, 300), (800, 500), (600, 600), (200, 600) };
+        var target = Rect(20, 20, 0);
+        var r = UnderlayFit.Evaluate(WithInk(Detection(1000, 800, hull), Ring(house).Concat(Ring(patio)).ToArray()), target);
+
+        r.Placement.Should().NotBeNull(r.Reason);
+        r.Score.Should().BeGreaterThan(0.95);
+        ShouldLandOn(r.Placement!.Value, 1000, 800, house, target, 0.15);
+        ((r.Placement.Value.NeLng - r.Placement.Value.SwLng) * M * CosLat).Should().BeApproximately(50, 0.5, "20 m over 400 px");
+    }
+
+    [Fact]
+    public void A_patio_plan_on_a_rotated_target_fits_the_house()
+    {
+        (double, double)[] house = { (200, 200), (600, 200), (600, 500), (200, 500) };
+        (double, double)[] patio = { (100, 250), (200, 250), (200, 450), (100, 450) };
+        (double, double)[] hull = { (100, 250), (200, 200), (600, 200), (600, 500), (200, 500), (100, 450) };
+        var target = Rect(20, 15, 35);
+        var r = UnderlayFit.Evaluate(WithInk(Detection(800, 700, hull), Ring(house).Concat(Ring(patio)).ToArray()), target);
+
+        r.Placement.Should().NotBeNull(r.Reason);
+        ShouldLandOn(r.Placement!.Value, 800, 700, house, target, 0.2);
+    }
+
+    [Fact]
+    public void A_symmetric_outline_with_interior_ink_keeps_the_smallest_rotation()
+    {
+        // Only the outline is scored, so interior ink off center does not turn the plan.
+        var ink = Ring(Building).Append(((300.0, 200.0), (300.0, 600.0))).Append(((200.0, 300.0), (300.0, 300.0))).ToArray();
+        var p = UnderlayFit.Fit(WithInk(Detection(1000, 800, Building), ink), Rect(30, 20, 0));
+        p.Should().NotBeNull();
+        p!.Value.RotationDeg.Should().BeApproximately(0, 0.5);
+    }
+
+    [Fact]
+    public void Interior_walls_drawn_on_the_floor_change_nothing()
+    {
+        static string Wall(string material, params (double X, double Y)[] m) =>
+            "{\"material\":\"" + material + "\",\"points\":[" + string.Join(",", m.Select(p =>
+            {
+                var (lat, lng) = LatLng(new Vec2(p.X, p.Y));
+                return FormattableString.Invariant($"{{\"lat\":{lat},\"lng\":{lng}}}");
+            })) + "]}";
+        var outline = Wall("exterior_residential", (-15, -10), (15, -10), (15, 10), (-15, 10), (-15, -10));
+        var outlineOnly = "[" + outline + "]";
+        var withInterior = "[" + outline + "," + Wall("drywall", (-5, -10), (-5, 10)) + "," + Wall("drywall", (-15, 2), (-5, 2)) + "]";
+        var d = WithInk(Detection(1000, 800, Building), Ring(Building));
+
+        var a = UnderlayFit.Fit(d, FloorPlanWallMaterials.OutlineOrHull(outlineOnly));
+        var b = UnderlayFit.Fit(d, FloorPlanWallMaterials.OutlineOrHull(withInterior));
+
+        a.Should().NotBeNull();
+        b.Should().Be(a);
+    }
+
+    [Fact]
+    public void Random_ink_is_not_fitted()
+    {
+        var rng = new Random(7);
+        var d = WithInkCells(Detection(1000, 800, Building), (set, _) =>
+        {
+            for (var i = 0; i < 2500; i++) set(rng.NextDouble() * 1000, rng.NextDouble() * 800);
+        });
+        var r = UnderlayFit.Evaluate(d, Rect(30, 20, 0));
+        r.Placement.Should().BeNull();
+    }
+
+    [Fact]
+    public void Ink_that_covers_the_building_is_not_fitted()
+    {
+        // Hatching everywhere: every line scores, so a score means nothing.
+        var d = WithInkCells(Detection(1000, 800, Building), (set, cell) =>
+        {
+            for (var y = 0.0; y < 800; y += cell)
+                for (var x = 0.0; x < 1000; x += cell)
+                    if (((int)(x / cell) + (int)(y / cell)) % 2 == 0) set(x, y);
+        });
+        UnderlayFit.Evaluate(d, Rect(30, 20, 0)).Placement.Should().BeNull();
+    }
+
+    [Fact]
+    public void Malformed_ink_is_not_fitted()
+    {
+        var d = Detection(1000, 800, Building);
+        d.Ink = "not base64!";
+        d.InkCell = 4;
+        UnderlayFit.Fit(d, Rect(30, 20, 0)).Should().BeNull();
+        d.Ink = Convert.ToBase64String(new byte[10]);
+        UnderlayFit.Fit(d, Rect(30, 20, 0)).Should().BeNull("the bitmap is the wrong size");
+        d = WithInk(Detection(1000, 800, Building), Ring(Building));
+        d.InkCell = 0;
+        UnderlayFit.Fit(d, Rect(30, 20, 0)).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_fit_runs_well_inside_the_upload_budget()
+    {
+        (double, double)[] house = { (100, 100), (700, 100), (700, 600), (100, 600) };
+        (double, double)[] patio = { (700, 200), (1000, 200), (1000, 500), (700, 500) };
+        (double, double)[] hull = { (100, 100), (700, 100), (1000, 200), (1000, 500), (700, 600), (100, 600) };
+        var d = WithInk(Detection(1024, 700, hull), Ring(house).Concat(Ring(patio)).ToArray());
+        var target = Rect(24, 20, 20);
+        UnderlayFit.Evaluate(d, target);   // warm up the JIT
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = UnderlayFit.Evaluate(d, target);
+        sw.Stop();
+
+        r.Placement.Should().NotBeNull(r.Reason);
+        sw.ElapsedMilliseconds.Should().BeLessThan(250);
     }
 
     [Fact]

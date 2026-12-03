@@ -2658,10 +2658,10 @@
     /// </summary>
     private List<(double Lat, double Lng)>? UnderlayFitTarget()
     {
-        var own = FloorPlanWallMaterials.OutlinePoints(_selectedFloor?.WallsJson);
+        var own = FloorPlanWallMaterials.OutlineOrHull(_selectedFloor?.WallsJson);
         if (own is { Count: >= 3 }) return own;
         var jsonOpts = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-        var points = new List<(double Lat, double Lng)>();
+        var points = new List<NetworkOptimizer.Web.Services.InnerSpace.Vec2>();
         foreach (var floor in _floors)
         {
             if (string.IsNullOrEmpty(floor.WallsJson)) continue;
@@ -2670,11 +2670,13 @@
                 var walls = System.Text.Json.JsonSerializer.Deserialize<List<PropagationWall>>(floor.WallsJson, jsonOpts);
                 if (walls == null) continue;
                 foreach (var wall in walls)
-                    foreach (var pt in wall.Points) points.Add((pt.Lat, pt.Lng));
+                    foreach (var pt in wall.Points) points.Add(new(pt.Lng, pt.Lat));
             }
             catch (System.Text.Json.JsonException) { }
         }
-        return points.Count >= 3 ? points : null;
+        // The fit scores along this ring, so it must be ordered: the hull, taken in degrees like OutlineOrHull's.
+        var hull = NetworkOptimizer.Web.Services.InnerSpace.PlanGeometry.ConvexHull(points);
+        return hull.Count >= 3 ? hull.Select(v => (v.Y, v.X)).ToList() : null;
     }
 
     /// <summary>
@@ -2688,7 +2690,10 @@
         UnderlayPlacement? fit = null;
         try
         {
-            fit = UnderlayFit.Fit(detection, UnderlayFitTarget());
+            var result = UnderlayFit.Evaluate(detection, UnderlayFitTarget());
+            fit = result.Placement;
+            Logger.LogInformation("Underlay outline fit for image {ImageId}: score {Score:0.000}, coverage {Coverage:0.00}, chance {Chance:0.00}, {Outcome}",
+                imageId, result.Score, result.Coverage, result.Chance, result.Reason);
         }
         catch (Exception ex)
         {
