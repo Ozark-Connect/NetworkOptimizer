@@ -24,6 +24,7 @@ const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
 const FIXTURE_OPACITY = 0.7;                         // cabinets and guardrails: see-through like the walls, a little stronger
 const STAIR_OPACITY = 0.7;                           // stairs: as cabinets from the room side
+const STAIR_CUT_OPACITY = 0.3;                       // a stair behind a cut wall stays readable: at CUT_OPACITY a flight all but vanished
 const EXT_THROUGH_OPACITY = 0.2;                     // a deck seen from its house's side, through or from inside the house
 const EXT_CUT_OPACITY = 0.4;                         // a deck, its railings, and stairs cut away less: outdoors, nothing hides behind them but the house
 const CUT_FADE_S = 1.0;
@@ -2932,11 +2933,11 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, reg) {
     return state;
 }
 
-// A stair's cutaway: it fades to CUT_OPACITY while the camera is beyond any wall it runs against, as a cabinet does.
+// A stair's cutaway: it fades to STAIR_CUT_OPACITY while the camera is beyond any wall it runs against, as a cabinet does.
 // walls: [{ x, z, ox, oz }] in the scene, each a point on the wall and the direction out through it from the stair.
 function _stairCutaway(mesh, walls, reg) {
     if (!walls.length) return;
-    const kFront = CUT_OPACITY / STAIR_OPACITY;
+    const kFront = STAIR_CUT_OPACITY / STAIR_OPACITY;
     const state = {
         k: 1, meshes: [mesh],
         targetFor: (c) => (walls.some((w) => (c.x - w.x) * w.ox + (c.z - w.z) * w.oz > 0) ? kFront : 1),
