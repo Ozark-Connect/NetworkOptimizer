@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, DOOR_FRAME_M, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=39';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, DOOR_FRAME_M, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=40';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -1884,7 +1884,7 @@ class Geo {
     // An axis-aligned box in the caller's frame, six quads. UVs are the face's own coordinates over uvScale (so
     // texture grain lines up across boxes); uvRot swaps u and v (horizontal grain on a rail). zSlots: [slot of the
     // +z face, slot of the -z face] when those differ from the rest (a door slab's two faces, each its own color).
-    // omit: faces left out, by outward normal ('+x', '-x', '+z'): where the box meets another part flush.
+    // omit: faces left out, by outward normal ('+x', '-y', '+z', ...): where the box meets another part flush.
     box(x0, x1, y0, y1, z0, z1, slot, uvScale = 1, uvRot = false, zSlots = null, omit = null) {
         if (!(x1 > x0 && y1 > y0 && z1 > z0)) return;
         const face = (o, U, V, n) => {
