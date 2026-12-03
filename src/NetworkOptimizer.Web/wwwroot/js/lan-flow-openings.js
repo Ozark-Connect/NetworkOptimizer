@@ -1687,23 +1687,25 @@ function _pointSegDist(p, a, b) {
 
 // One front (a door or a drawer) in a style, on the face z = 0 standing proud to FRONT_T.
 function cabinetFrontPanel(out, style, x0, x1, y0, y1) {
+    // No back faces: each lies on the carcass's front or the layer behind it, and z-fought it seen from behind.
+    const BACK = { omit: ['-z'] };
     const z0 = 0, z1 = FRONT_T, w = x1 - x0, h = y1 - y0, r = Math.min(CAB_RAIL, w * 0.22, h * 0.22);
-    if (style === 'flat' || w < 0.12 || h < 0.12) { out.push(box(x0, x1, y0, y1, z0, z1, 'front')); return; }
+    if (style === 'flat' || w < 0.12 || h < 0.12) { out.push(box(x0, x1, y0, y1, z0, z1, 'front', BACK)); return; }
     if (style === 'glass') {
-        out.push(box(x0, x0 + r, y0, y1, z0, z1, 'front'));
-        out.push(box(x1 - r, x1, y0, y1, z0, z1, 'front'));
-        out.push(box(x0 + r, x1 - r, y1 - r, y1, z0, z1, 'front', { uvRot: true }));
-        out.push(box(x0 + r, x1 - r, y0, y0 + r, z0, z1, 'front', { uvRot: true }));
+        out.push(box(x0, x0 + r, y0, y1, z0, z1, 'front', BACK));
+        out.push(box(x1 - r, x1, y0, y1, z0, z1, 'front', BACK));
+        out.push(box(x0 + r, x1 - r, y1 - r, y1, z0, z1, 'front', { uvRot: true, ...BACK }));
+        out.push(box(x0 + r, x1 - r, y0, y0 + r, z0, z1, 'front', { uvRot: true, ...BACK }));
         out.push(box(x0 + r, x1 - r, y0 + r, y1 - r, z0 + 0.008, z0 + 0.012, 'glass'));
         return;
     }
     // Shaker: a recessed center panel in a square frame. Raised: the center stands proud instead.
-    out.push(box(x0, x1, y0, y1, z0, z1 - 0.008, 'front'));
-    out.push(box(x0, x0 + r, y0, y1, z1 - 0.008, z1, 'front'));
-    out.push(box(x1 - r, x1, y0, y1, z1 - 0.008, z1, 'front'));
-    out.push(box(x0 + r, x1 - r, y1 - r, y1, z1 - 0.008, z1, 'front', { uvRot: true }));
-    out.push(box(x0 + r, x1 - r, y0, y0 + r, z1 - 0.008, z1, 'front', { uvRot: true }));
-    if (style === 'raised') out.push(box(x0 + r + 0.02, x1 - r - 0.02, y0 + r + 0.02, y1 - r - 0.02, z1 - 0.008, z1 + 0.006, 'front'));
+    out.push(box(x0, x1, y0, y1, z0, z1 - 0.008, 'front', BACK));
+    out.push(box(x0, x0 + r, y0, y1, z1 - 0.008, z1, 'front', BACK));
+    out.push(box(x1 - r, x1, y0, y1, z1 - 0.008, z1, 'front', BACK));
+    out.push(box(x0 + r, x1 - r, y1 - r, y1, z1 - 0.008, z1, 'front', { uvRot: true, ...BACK }));
+    out.push(box(x0 + r, x1 - r, y0, y0 + r, z1 - 0.008, z1, 'front', { uvRot: true, ...BACK }));
+    if (style === 'raised') out.push(box(x0 + r + 0.02, x1 - r - 0.02, y0 + r + 0.02, y1 - r - 0.02, z1 - 0.008, z1 + 0.006, 'front', BACK));
 }
 
 function pull(out, x, y, vertical) {
