@@ -47,6 +47,7 @@ public sealed class HeatmapDataCache
         // Pre-parse walls from JSON (avoid re-deserializing on every request)
         var wallsByFloor = new Dictionary<int, List<PropagationWall>>();
         var grades = new Dictionary<NetworkOptimizer.Storage.Models.Building, GradePlane>();
+        var footprints = new Dictionary<NetworkOptimizer.Storage.Models.Building, Dictionary<int, List<LatLng>>>();
         foreach (var building in allBuildings)
         {
             // The lowest floor below 1 may be a crawl space whose wall bottoms give the grade's slope.
@@ -63,6 +64,12 @@ public sealed class HeatmapDataCache
                             new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new());
                     }
                     catch { /* ignore bad JSON */ }
+                }
+                // The floor's slab ends at its outline (before cabinets join the walls: a run is a closed loop too).
+                if (LargestClosedWall(floorWalls) is { } outlineWall)
+                {
+                    if (!footprints.TryGetValue(building, out var byFloor)) footprints[building] = byFloor = new();
+                    byFloor[f.FloorNumber] = outlineWall.Points!;
                 }
                 if (f == lowest)
                 {
@@ -95,6 +102,7 @@ public sealed class HeatmapDataCache
                 NeLng = floors.Max(f => f.NeLongitude),
                 FloorMaterials = floors.ToDictionary(f => f.FloorNumber, f => f.FloorMaterial),
                 Openings = SlabOpenings(floors),
+                Footprints = footprints.GetValueOrDefault(building) ?? new(),
                 ElevationM = building.ElevationM ?? 0,
                 Grade = grades.GetValueOrDefault(building),
             };
@@ -115,16 +123,7 @@ public sealed class HeatmapDataCache
     /// </summary>
     internal static (GradePlane Plane, PropagationWall Outline)? CrawlGrade(List<PropagationWall> walls, double? floorHeightM, int levelsBelow)
     {
-        PropagationWall? outline = null;
-        var best = 0.0;
-        foreach (var w in walls)
-        {
-            var p = w.Points;
-            if (p is not { Count: >= 4 } || p.Any(q => q == null)) continue;
-            if (NetworkOptimizer.WiFi.Services.PropagationService.HaversineDistance(p[0].Lat, p[0].Lng, p[^1].Lat, p[^1].Lng) > 0.05) continue;
-            var area = Math.Abs(ShoelaceDeg(p));
-            if (area > best) { best = area; outline = w; }
-        }
+        var outline = LargestClosedWall(walls);
         if (outline == null) return null;
 
         var wallH = WallHeights.WallHeightM(floorHeightM);
@@ -147,6 +146,22 @@ public sealed class HeatmapDataCache
         var lo = -levelsBelow * WallHeights.StandardStoreyHeightM;
         var plane = GradePlane.Fit(samples, lo, lo + wallH * 0.95);
         return plane == null ? null : (plane, outline);
+    }
+
+    /// <summary>A floor's outline: its closed wall (four or more points, ends within 5 cm) of the largest area, or null.</summary>
+    internal static PropagationWall? LargestClosedWall(List<PropagationWall> walls)
+    {
+        PropagationWall? outline = null;
+        var best = 0.0;
+        foreach (var w in walls)
+        {
+            var p = w.Points;
+            if (p is not { Count: >= 4 } || p.Any(q => q == null)) continue;
+            if (NetworkOptimizer.WiFi.Services.PropagationService.HaversineDistance(p[0].Lat, p[0].Lng, p[^1].Lat, p[^1].Lng) > 0.05) continue;
+            var area = Math.Abs(ShoelaceDeg(p));
+            if (area > best) { best = area; outline = w; }
+        }
+        return outline;
     }
 
     // Twice the signed area in square degrees: only compared between loops of one floor.

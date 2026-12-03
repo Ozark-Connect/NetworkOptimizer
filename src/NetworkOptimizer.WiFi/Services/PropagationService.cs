@@ -580,19 +580,27 @@ public class PropagationService
             if (f == 0 && !building.FloorMaterials.ContainsKey(0))
                 continue;
 
-            // The k-th slab up sits at k floor heights. Where the ray crosses it inside a stair's opening, it costs
-            // nothing. A crossing outside the ray (the two floor-0 tests can disagree) charges the slab as before.
+            // The k-th slab up sits at k floor heights. A floor the building does not have has no slab (an AP placed a
+            // floor above a one-storey building is mounted high on it). Where the ray crosses a slab outside the floor's
+            // outline (it left through a wall) or inside a stair's opening, it costs nothing. A crossing outside the ray
+            // (the two floor-0 tests can disagree) charges the slab as before.
             k++;
-            if (building.Openings.TryGetValue(f, out var openings) && openings.Count > 0 && Math.Abs(zRx - zAp) > 1e-9)
+            if (building.FloorMaterials.Count > 0 && !building.FloorMaterials.ContainsKey(f))
+                continue;
+            if (Math.Abs(zRx - zAp) > 1e-9)
             {
                 var t = (k * DefaultFloorHeightMeters - zAp) / (zRx - zAp);
                 if (t >= 0 && t <= 1)
                 {
                     var lat = ap.Latitude + t * (pointLat - ap.Latitude);
                     var lng = ap.Longitude + t * (pointLng - ap.Longitude);
+                    if (building.Footprints.TryGetValue(f, out var footprint) && footprint.Count >= 4
+                        && !StairFootprint.Contains(footprint, lat, lng))
+                        continue;
                     var throughOpening = false;
-                    foreach (var o in openings)
-                        if (StairFootprint.Contains(o, lat, lng)) { throughOpening = true; break; }
+                    if (building.Openings.TryGetValue(f, out var openings))
+                        foreach (var o in openings)
+                            if (StairFootprint.Contains(o, lat, lng)) { throughOpening = true; break; }
                     if (throughOpening) continue;
                 }
             }

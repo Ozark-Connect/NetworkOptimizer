@@ -301,6 +301,12 @@ public class BuildingFloorInfo
     /// </summary>
     public Dictionary<int, List<List<LatLng>>> Openings { get; set; } = new();
 
+    /// <summary>
+    /// Each floor's outline (its largest closed wall), keyed by floor number: the slab under that floor ends there, so
+    /// a ray crossing the slab's height outside it pays no slab loss. A floor with no closed outline is absent.
+    /// </summary>
+    public Dictionary<int, List<LatLng>> Footprints { get; set; } = new();
+
     /// <summary>The building's elevation above the site datum in meters (Building.ElevationM; 0 = none).</summary>
     public double ElevationM { get; set; }
 
