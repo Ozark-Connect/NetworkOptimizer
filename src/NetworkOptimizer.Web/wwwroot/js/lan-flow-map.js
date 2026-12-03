@@ -162,7 +162,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=174';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=175';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=12';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -172,7 +172,7 @@ import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
 import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=40';
-import { floorMainLoop } from './lan-flow-openings.js?v=38';
+import { floorMainLoop } from './lan-flow-openings.js?v=39';
 
 const COLORS = {
     background: 0x1c2128,
