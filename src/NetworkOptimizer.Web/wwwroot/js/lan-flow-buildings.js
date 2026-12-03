@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=37';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=38';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -1884,9 +1884,11 @@ class Geo {
     // An axis-aligned box in the caller's frame, six quads. UVs are the face's own coordinates over uvScale (so
     // texture grain lines up across boxes); uvRot swaps u and v (horizontal grain on a rail). zSlots: [slot of the
     // +z face, slot of the -z face] when those differ from the rest (a door slab's two faces, each its own color).
-    box(x0, x1, y0, y1, z0, z1, slot, uvScale = 1, uvRot = false, zSlots = null) {
+    // omit: faces left out, by outward normal ('+x', '-x', '+z'): where the box meets another part flush.
+    box(x0, x1, y0, y1, z0, z1, slot, uvScale = 1, uvRot = false, zSlots = null, omit = null) {
         if (!(x1 > x0 && y1 > y0 && z1 > z0)) return;
         const face = (o, U, V, n) => {
+            if (omit && omit.includes((n.x + n.y + n.z > 0 ? '+' : '-') + (n.x ? 'x' : n.y ? 'y' : 'z'))) return;
             const fslot = zSlots && n.z > 0 ? zSlots[0] : zSlots && n.z < 0 ? zSlots[1] : slot;
             const c = [o, { x: o.x + U.x, y: o.y + U.y, z: o.z + U.z }, { x: o.x + U.x + V.x, y: o.y + U.y + V.y, z: o.z + U.z + V.z }, { x: o.x + V.x, y: o.y + V.y, z: o.z + V.z }];
             const lu = Math.hypot(U.x, U.y, U.z), lv = Math.hypot(V.x, V.y, V.z);
@@ -2761,14 +2763,17 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
         if (flip) [A, B] = [B, A];
         // Another run standing against this one's front (a blind corner) hides its fronts there. Measured from pa;
         // the layout's x runs from A, which is pb when flipped.
-        const blocked = cabinetBlockedSpans(pa, pb, fit.center, cab.kind, cabs.filter((o) => o !== cab))
+        const others = cabs.filter((o) => o !== cab);
+        const blocked = cabinetBlockedSpans(pa, pb, fit.center, cab.kind, others)
             .map(([x0, x1]) => (flip ? [L - x1, L - x0] : [x0, x1]));
-        const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, floor.ceilingM > 0.5 ? floor.ceilingM : STANDARD_WALL_HEIGHT_M, blocked);
+        const e = cabinetEndsBlocked(pa, pb, fit.center, cab.kind, others);
+        const ends = flip ? { start: e.end, end: e.start } : e;
+        const lay = layoutCabinet({ kind: cab.kind, style: cab.style }, L, D, floor.ceilingM > 0.5 ? floor.ceilingM : STANDARD_WALL_HEIGHT_M, blocked, ends);
         const SLOT = { carcass: 0, front: 1, counter: 2, dark: 3, metal: 4 };
         const geo = new Geo(), glassGeo = new Geo();
         for (const bx of lay.boxes) {
             if (bx.part === 'glass') glassGeo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, 0);
-            else geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, SLOT[bx.part] ?? 0, 0.6, !!bx.uvRot);
+            else geo.box(bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1, SLOT[bx.part] ?? 0, 0.6, !!bx.uvRot, null, bx.omit || null);
         }
         const paint = new THREE.Color(cab.color && /^#[0-9a-f]{6}$/i.test(cab.color) ? cab.color : CABINET_PAINT);
         let counter;
