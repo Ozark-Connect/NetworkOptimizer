@@ -3294,10 +3294,7 @@ export class LanFlowMap {
                     const step = camDist * REPOSITION_NUDGE_RATE * this._deviceScale * dt * ramp * (this._keys.shift ? 0.25 : 1);
                     const lift = step * 0.5;
                     const cam = this.camera;
-                    const forward = new THREE.Vector3();
-                    cam.getWorldDirection(forward);
-                    forward.y = 0;
-                    forward.normalize();
+                    const forward = this._groundAhead(new THREE.Vector3()).normalize();
                     const right = new THREE.Vector3();
                     right.crossVectors(forward, cam.up).normalize();
 
@@ -3327,9 +3324,7 @@ export class LanFlowMap {
                     const panDist = (this._controlMode === 'map' ? this._mapPace() * (this._keys.shift ? MAP_SHIFT_BOOST : 1) : dist) * 0.3 * dt;
 
                     if (this._controlMode === 'map' && (this._keys['w'] || this._keys['s'])) {
-                        const ahead = new THREE.Vector3();
-                        cam.getWorldDirection(ahead);
-                        ahead.y = 0;
+                        const ahead = this._groundAhead(new THREE.Vector3());
                         if (ahead.lengthSq() > 1e-9) {
                             ahead.normalize().multiplyScalar(this._keys['w'] ? panDist : -panDist);
                             cam.position.add(ahead);
@@ -5080,11 +5075,21 @@ export class LanFlowMap {
         this._mapWalk(step);
     }
 
+    // The way the camera faces along the ground (unnormalized). Looking straight down the view direction has no
+    // ground component, so it falls back to screen-up: without it W, S, and the wheel stall in a top-down view.
+    _groundAhead(out) {
+        this.camera.getWorldDirection(out);
+        out.y = 0;
+        if (out.lengthSq() < 1e-4) {
+            out.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+            out.y = 0;
+        }
+        return out;
+    }
+
     // Moves the camera and its pivot by dist along the ground, the way it faces (negative: back), as W and S do.
     _mapWalk(dist) {
-        const ahead = new THREE.Vector3();
-        this.camera.getWorldDirection(ahead);
-        ahead.y = 0;
+        const ahead = this._groundAhead(new THREE.Vector3());
         if (!dist || ahead.lengthSq() < 1e-9) return;
         ahead.normalize().multiplyScalar(dist);
         this.camera.position.add(ahead);
