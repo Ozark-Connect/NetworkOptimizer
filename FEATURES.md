@@ -96,6 +96,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 - Every chart: drag to zoom, synced crosshair across the tab, Ctrl-click a series to isolate it
+- Hover a filter chip or a stats table row to fade every other line on the tab's charts
 - Statistics tables under charts with mean, min, max, and latest
 - Restart and alert markers on chart time axes
 - Saved history stays viewable while the UniFi Console is unreachable

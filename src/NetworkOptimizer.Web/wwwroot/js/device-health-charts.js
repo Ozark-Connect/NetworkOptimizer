@@ -2,9 +2,9 @@
 // filter badges, poll interval scaling) into a shared module so latency-charts,
 // device-health-charts, and future chart sets share one implementation.
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=12';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=13';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
-import { renderFilterReset, isFiltered } from './chart-filter.js?v=6';
+import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 import { createMarkLayer } from './chart-event-marks.js?v=14';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
@@ -215,6 +215,12 @@ async function fetchData() {
 function renderBadges(container) {
     const el = container.querySelector('.health-filter-badges');
     if (!el) return;
+    attachSeriesFocus(container, {
+        chips: el, chipKey: 'mac', stats: () => container.querySelector('.health-stats-table'),
+        ids: () => deviceMeta.map(m => m.mac),
+        seriesOf: id => { const m = deviceMeta.find(x => String(x.mac) === String(id)); return m ? [m.name] : []; },
+        isShown: id => visibility[id] !== false,
+    });
     if (deviceMeta.length <= 1) { el.innerHTML = ''; return; }
     el.innerHTML = deviceMeta.map(d => {
         const vis = visibility[d.mac] !== false;

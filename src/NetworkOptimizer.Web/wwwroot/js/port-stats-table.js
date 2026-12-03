@@ -2,8 +2,8 @@
 // at the current map scrubber position (or live), renders them via the shared
 // renderStatsTable(), and exposes selectDevice() so a map double-click can
 // isolate a single switch/gateway.
-import { renderStatsTable as renderTable } from './chart-stats.js?v=12';
-import { renderFilterReset } from './chart-filter.js?v=6';
+import { renderStatsTable as renderTable } from './chart-stats.js?v=13';
+import { renderFilterReset } from './chart-filter.js?v=7';
 
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s == null ? '' : String(s); return _esc.innerHTML; }

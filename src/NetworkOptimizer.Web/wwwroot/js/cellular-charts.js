@@ -2,9 +2,9 @@
 // Same control pattern as sfp-charts.js and device-health-charts.js.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=12';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=13';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
-import { renderFilterReset, isFiltered } from './chart-filter.js?v=6';
+import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
@@ -115,6 +115,12 @@ async function fetchData() {
 function renderBadges(container) {
     const el = container.querySelector('.cellular-filter-badges');
     if (!el) return;
+    attachSeriesFocus(container, {
+        chips: el, chipKey: 'modem', stats: () => container.querySelector('.cellular-stats-table'),
+        ids: () => modemMeta.map(m => m.id),
+        seriesOf: id => { const m = modemMeta.find(x => String(x.id) === String(id)); return m ? [m.label] : []; },
+        isShown: id => visibility[id] !== false,
+    });
     if (modemMeta.length <= 1) { el.innerHTML = ''; return; }
     el.innerHTML = modemMeta.map(m => {
         const vis = visibility[m.id] !== false;
