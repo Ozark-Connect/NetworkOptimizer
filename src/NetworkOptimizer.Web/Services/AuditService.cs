@@ -699,14 +699,13 @@ public partial class AuditService : IAuditScanService
         }
     }
 
-    /// <summary>How long an audit keeps its findings, report data, and PDF. Scheduled audits run on every install.</summary>
-    internal static readonly TimeSpan AuditReportRetention = TimeSpan.FromDays(90);
-
     private async Task TrimOldAuditsAsync()
     {
         try
         {
-            var keptIds = await _auditRepository.TrimOldAuditsAsync(DateTime.UtcNow - AuditReportRetention);
+            var days = AuditSettingsValidation.ReportRetentionDays(
+                await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.ReportRetentionDaysKey));
+            var keptIds = await _auditRepository.TrimOldAuditsAsync(DateTime.UtcNow.AddDays(-days));
             _pdfStorageService.CleanupOldPdfs(keptIds);
         }
         catch (Exception ex)

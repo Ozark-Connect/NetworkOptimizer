@@ -2822,6 +2822,17 @@
             </div>
 
             <div class="form-group" style="margin-top: 1.5rem;">
+                <label class="form-label">Data Retention</label>
+                <select class="form-control" @bind="auditReportRetentionDays" style="width: 160px;">
+                    @foreach (var days in AuditSettingsValidation.ReportRetentionDayOptions)
+                    {
+                        <option value="@days">@(days == 365 ? "1 year" : $"{days} days")</option>
+                    }
+                </select>
+                <small class="form-help">How long each audit keeps its findings and PDF report. The latest audit always keeps them. Default: @AuditSettingsValidation.DefaultReportRetentionDays days.</small>
+            </div>
+
+            <div class="form-group" style="margin-top: 1.5rem;">
                 <label class="checkbox-label">
                     <input type="checkbox" @bind="allowGuestPublicDns" />
                     <span>Allow Guest / Hotspot Public DNS</span>
@@ -5802,6 +5813,7 @@
     private readonly Dictionary<string, string> auditFieldErrors = new();
     private bool allowGuestPublicDns = false;
     private int unusedPortInactivityDays = 15;
+    private int auditReportRetentionDays = AuditSettingsValidation.DefaultReportRetentionDays;
     private int namedPortInactivityDays = 45;
     private int pdfTopSourcesRows = NetworkOptimizer.Reports.ThreatSummaryData.DefaultTopSourcesRows;
     private int pdfCategoryRows = NetworkOptimizer.Reports.ThreatSummaryData.DefaultCategoryRows;
@@ -8961,6 +8973,7 @@
             var namedPortDays = await SystemSettings.GetAsync(SiteContext.Slug, "audit:namedPortInactivityDays");
             var topSourcesRows = await SystemSettings.GetAsync(SiteContext.Slug, ThreatReportRows.TopSourcesSettingKey);
             var categoryRows = await SystemSettings.GetAsync(SiteContext.Slug, ThreatReportRows.CategoryRowsSettingKey);
+            var reportRetention = await SystemSettings.GetAsync(SiteContext.Slug, AuditSettingsValidation.ReportRetentionDaysKey);
 
             allowAppleStreamingOnMainNetwork = appleStreaming?.ToLower() == "true";
             allowAllStreamingOnMainNetwork = allStreaming?.ToLower() == "true";
@@ -8984,6 +8997,7 @@
                 ? topRows : NetworkOptimizer.Reports.ThreatSummaryData.DefaultTopSourcesRows;
             pdfCategoryRows = int.TryParse(categoryRows, out var catRows) && catRows > 0
                 ? catRows : NetworkOptimizer.Reports.ThreatSummaryData.DefaultCategoryRows;
+            auditReportRetentionDays = AuditSettingsValidation.ReportRetentionDays(reportRetention);
         }
         catch (Exception ex)
         {
@@ -9023,6 +9037,7 @@
                 ["audit:namedPortInactivityDays"] = namedPortInactivityDays.ToString(),
                 [ThreatReportRows.TopSourcesSettingKey] = pdfTopSourcesRows.ToString(),
                 [ThreatReportRows.CategoryRowsSettingKey] = pdfCategoryRows.ToString(),
+                [AuditSettingsValidation.ReportRetentionDaysKey] = auditReportRetentionDays.ToString(),
             };
 
             // Each error shows under its field; the line by the button says why nothing saved.

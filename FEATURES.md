@@ -674,7 +674,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - **Acknowledge** false positives; override a network's **Purpose**, including marking your Management Access network
 - **Network Reference**, **DNS Security** table, **Hardening Measures in Place**, **Switch & Port Details**, wireless clients by AP
 - **Download PDF** report
-  - Each audit keeps its findings and PDF for 90 days; the latest audit always keeps them
+  - Each audit keeps its findings and PDF for the **Data Retention** set in Settings (90 days by default); the latest audit always keeps them
 - Allow-lists in Settings: streaming devices, media players, TVs, printers, grace periods, trusted DNS redirects, **Allow Guest / Hotspot Public DNS**
 
 ## UPnP Inspector
