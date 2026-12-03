@@ -5,9 +5,9 @@
 // device-health-charts, and future chart sets share one implementation.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=12';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=13';
 import { valueSortedTooltip, tooltipHeld } from './chart-tooltip.js?v=22';
-import { renderFilterReset, renderInactiveToggle, isFiltered } from './chart-filter.js?v=6';
+import { renderFilterReset, renderInactiveToggle, isFiltered } from './chart-filter.js?v=7';
 import { downloadColor, uploadColor } from './chart-colors.js?v=2';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
@@ -1028,7 +1028,8 @@ export async function mount(elId, initialWanScope, initialCategory) {
         });
     });
 
-    // A chip or a stats row under the pointer marks its target's route on the Path Map.
+    // A chip or a stats row under the pointer marks its target's route on the Path Map. Mouse only:
+    // a tap raises the hover with no matching leave, so the other lines stayed faded after a press.
     if (!container._pathMapHover) {
         container._pathMapHover = true;
         let hovered = null;
@@ -1038,14 +1039,15 @@ export async function mount(elId, initialWanScope, initialCategory) {
             const row = target.closest?.('.latency-stats-table tr')?.querySelector('[data-stat-id]');
             return row ? [row.dataset.statId] : null;
         };
-        container.addEventListener('mouseover', e => {
+        container.addEventListener('pointerover', e => {
+            if (e.pointerType !== 'mouse') return;
             const ids = idsAt(e.target);
             const key = ids ? ids.join(',') : null;
             if (key === hovered) return;
             hovered = key;
             emitTargetHover(ids);
         });
-        container.addEventListener('mouseleave', () => { if (hovered) { hovered = null; emitTargetHover(null); } });
+        container.addEventListener('pointerleave', () => { if (hovered) { hovered = null; emitTargetHover(null); } });
     }
 
     // Preset range buttons: a preset is saved as the reader's own, so it ends a link (a shift or a drag does not).

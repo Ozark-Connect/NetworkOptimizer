@@ -156,17 +156,29 @@ public static class LanSiteDetectors
                     ? string.Equals(conf.StpEdgeState, "enabled", StringComparison.OrdinalIgnoreCase)
                     : port.StpEdgePort == true;
                 // Edge on a fabric port: a loop waiting to happen, but only toward a device that forwards
-                // frames between ports (a switch, an AP, a bridge). A 5G Backup or other leaf device is an
-                // edge device: its GRE tunnel rides the LAN, or it is a WAN port on the gateway.
-                if (link.Link.IsFabric && link.Link.Downstream.DeviceType is DeviceType.Switch or DeviceType.AccessPoint
+                // frames between ports (a switch, a bridge). A 5G Backup or other leaf device is an edge
+                // device: its GRE tunnel rides the LAN, or it is a WAN port on the gateway.
+                // Never flag an AP port: Infrastructure there makes the upstream switch flap whenever a
+                // mesh link behind the AP drops or changes, so Edge is the safer setting.
+                if (link.Link.IsFabric && link.Link.Downstream.DeviceType is DeviceType.Switch
                         or DeviceType.BuildingBridge or DeviceType.DeviceBridge
                     && edge)
                     yield return Site(Detectors.StpConfig, "Edge Port on a Fabric Link", link.Link.Name,
-                        "STP is set to Edge, but a UniFi device is plugged in. Set it to Infrastructure.", FindingSeverity.Warning, link.Link.Id, chips: "STP");
+                        "STP is set to Edge, but a UniFi Network device is plugged in. Set it to Infrastructure.", FindingSeverity.Warning, link.Link.Id, chips: "STP");
+                // Infrastructure on an AP port is fine on its own. Flag it only where mesh APs hang off that AP and
+                // the port is already flapping: there a mesh change can make the switch port drop.
+                var infrastructure = !string.IsNullOrEmpty(conf?.StpEdgeState) ? !edge : port.StpEdgePort == false;
+                if (link.Link.IsFabric && link.Link.Downstream.DeviceType == DeviceType.AccessPoint && infrastructure
+                    && link.Findings.Any(f => f.Class == "Link Flapping")
+                    && s.Links.Any(m => m.Link.Kind is LinkKind.FabricMesh or LinkKind.FabricMeshMlo
+                        && m.Link.Upstream.DeviceMac == link.Link.Downstream.DeviceMac))
+                    yield return Site(Detectors.StpConfig, "Infrastructure Mode on a Mesh Parent", link.Link.Name,
+                        "STP is set to Infrastructure on this port, and it keeps dropping. With mesh APs behind this AP, a mesh change can make the port flap. Set it to Edge.",
+                        linkId: link.Link.Id, chips: "STP");
                 // Infrastructure forced on an access port: every client link-up waits 30 s or more.
                 if (!link.Link.IsFabric && string.Equals(conf?.StpEdgeState, "disabled", StringComparison.OrdinalIgnoreCase))
                     yield return Site(Detectors.StpConfig, "Infrastructure Mode on an Access Port", link.Link.Name,
-                        "STP is set to Infrastructure on a client port, so each link-up waits 30 seconds or more. Set it to Edge or Auto.", linkId: link.Link.Id, chips: "STP");
+                        "STP is set to Infrastructure on a client port, so each link-up waits 30 seconds or more. Set it to Edge.", linkId: link.Link.Id, chips: "STP");
                 // BPDU guard off on a client-facing port where a user can plug in a switch.
                 if (!link.Link.IsFabric && conf != null && conf.StpBpduGuardEnabled == false && edge)
                     yield return Site(Detectors.StpConfig, "BPDU Guard Off", link.Link.Name,

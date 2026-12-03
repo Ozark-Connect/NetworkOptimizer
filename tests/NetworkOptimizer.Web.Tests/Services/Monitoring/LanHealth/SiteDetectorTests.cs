@@ -15,25 +15,38 @@ public class SiteDetectorTests
 
     private static UniFiDeviceResponse Switch(string mac, string name, int? priority = null, string? version = null, int? depth = 1,
         List<SwitchPort>? ports = null, string? overridesJson = null, string? uplinkType = "wire", string fw = "7.1.26", string model = "US24") => new()
-    {
-        Mac = mac, Name = name, Type = "usw", Model = model, Adopted = true, StpPriority = priority, StpVersion = version, UplinkDepth = depth,
-        Version = fw, PortTable = ports ?? [], Uplink = uplinkType == null ? null : new UplinkInfo { Type = uplinkType },
-        AdditionalData = overridesJson == null ? null : new Dictionary<string, JsonElement> { ["port_overrides"] = JsonDocument.Parse(overridesJson).RootElement.Clone() },
-    };
+        {
+            Mac = mac,
+            Name = name,
+            Type = "usw",
+            Model = model,
+            Adopted = true,
+            StpPriority = priority,
+            StpVersion = version,
+            UplinkDepth = depth,
+            Version = fw,
+            PortTable = ports ?? [],
+            Uplink = uplinkType == null ? null : new UplinkInfo { Type = uplinkType },
+            AdditionalData = overridesJson == null ? null : new Dictionary<string, JsonElement> { ["port_overrides"] = JsonDocument.Parse(overridesJson).RootElement.Clone() },
+        };
 
     private static UniFiDeviceResponse Gateway() => new() { Mac = GwMac, Name = "Gateway A", Type = "uxg", Model = "UXGA6AA", Adopted = true };
 
     private static LinkHealth Link(string id, string upMac, string upName, int port, DeviceType down, string downName = "Device", int speed = 1000,
         PortConfig? upPort = null, PortConfig? downPort = null, LinkKind kind = LinkKind.FabricWired, bool upJumbo = true, bool downJumbo = true) => new()
-    {
-        Link = new LinkRecord
         {
-            Id = id, Kind = kind, SpeedMbps = speed,
-            Upstream = new LinkEnd { DeviceMac = upMac, DeviceName = upName, DeviceType = upMac == GwMac ? DeviceType.Gateway : DeviceType.Switch, PortIdx = port, HasJumboSetting = upJumbo },
-            Downstream = new LinkEnd { DeviceMac = id + "-dn", DeviceName = downName, DeviceType = down, HasJumboSetting = downJumbo },
-            UpstreamPort = upPort ?? new PortConfig(), DownstreamPort = downPort, ClientsBehind = 4,
-        },
-    };
+            Link = new LinkRecord
+            {
+                Id = id,
+                Kind = kind,
+                SpeedMbps = speed,
+                Upstream = new LinkEnd { DeviceMac = upMac, DeviceName = upName, DeviceType = upMac == GwMac ? DeviceType.Gateway : DeviceType.Switch, PortIdx = port, HasJumboSetting = upJumbo },
+                Downstream = new LinkEnd { DeviceMac = id + "-dn", DeviceName = downName, DeviceType = down, HasJumboSetting = downJumbo },
+                UpstreamPort = upPort ?? new PortConfig(),
+                DownstreamPort = downPort,
+                ClientsBehind = 4,
+            },
+        };
 
     private static List<string> Classes(IEnumerable<LinkFinding> f) => f.Select(x => x.Class).ToList();
 
@@ -91,8 +104,9 @@ public class SiteDetectorTests
             new() { PortIdx = 4, Up = true, StpEdgePort = true },                          // access, Edge, BPDU guard off
             new() { PortIdx = 5, Up = true, StpState = "blocking" },                       // blocked
             new() { PortIdx = 6, Up = true, StpPathCost = 50000 },                         // 10G with a high cost
+            new() { PortIdx = 7, Up = true },                                              // fabric to an AP, Edge: never flagged
         };
-        var overrides = """[{"port_idx":1,"stp_edge_state":"enabled"},{"port_idx":2,"stp_edge_state":"enabled"},{"port_idx":3,"stp_edge_state":"disabled"},{"port_idx":4,"stp_bpdu_guard_enabled":false}]""";
+        var overrides = """[{"port_idx":1,"stp_edge_state":"enabled"},{"port_idx":2,"stp_edge_state":"enabled"},{"port_idx":3,"stp_edge_state":"disabled"},{"port_idx":4,"stp_bpdu_guard_enabled":false},{"port_idx":7,"stp_edge_state":"enabled"}]""";
         var s = new SiteEvidence
         {
             Devices = [Switch(CoreMac, "Core", priority: 4096, ports: ports, overridesJson: overrides)],
@@ -101,6 +115,7 @@ public class SiteDetectorTests
                 Link("p1", CoreMac, "Core", 1, DeviceType.Switch), Link("p2", CoreMac, "Core", 2, DeviceType.CellularModem),
                 Link("p3", CoreMac, "Core", 3, DeviceType.Unknown, kind: LinkKind.Access), Link("p4", CoreMac, "Core", 4, DeviceType.Unknown, kind: LinkKind.Access),
                 Link("p5", CoreMac, "Core", 5, DeviceType.Switch), Link("p6", CoreMac, "Core", 6, DeviceType.Switch, speed: 10000),
+                Link("p7", CoreMac, "Core", 7, DeviceType.AccessPoint),
             ],
         };
         var f = LanSiteDetectors.StpConfig(s).ToList();
@@ -109,6 +124,33 @@ public class SiteDetectorTests
             ("Edge Port on a Fabric Link", "p1"), ("Infrastructure Mode on an Access Port", "p3"), ("BPDU Guard Off", "p4"),
             ("Blocked Port", "p5"), ("STP Path Cost", "p6"),
         });
+    }
+
+    [Fact]
+    public void StpConfig_InfrastructureOnMeshParent_OnlyWhenFlapping()
+    {
+        var overrides = """[{"port_idx":1,"stp_edge_state":"disabled"}]""";
+        List<LinkFinding> Run(bool flapping, bool meshChild, DeviceType child = DeviceType.AccessPoint)
+        {
+            var ap = Link("ap", CoreMac, "Core", 1, DeviceType.AccessPoint, "AP A");
+            if (flapping) ap.Findings.Add(new LinkFinding { LinkId = "ap", Class = "Link Flapping" });
+            var links = new List<LinkHealth> { ap };
+            if (meshChild)
+                links.Add(Link("mesh", "ap-dn", "AP A", 0, child, "Child", kind: LinkKind.FabricMesh));
+            var s = new SiteEvidence
+            {
+                Devices = [Switch(CoreMac, "Core", priority: 4096, ports: [new() { PortIdx = 1, Up = true }], overridesJson: overrides)],
+                Links = links,
+            };
+            return LanSiteDetectors.StpConfig(s).ToList();
+        }
+
+        var f = Run(flapping: true, meshChild: true).Single();
+        f.Class.Should().Be("Infrastructure Mode on a Mesh Parent");
+        f.LinkId.Should().Be("ap");
+        Run(flapping: true, meshChild: true, child: DeviceType.DeviceBridge).Should().ContainSingle("a Device Bridge on a wireless uplink is a mesh child too");
+        Run(flapping: false, meshChild: true).Should().BeEmpty("Infrastructure on an AP port is fine while it holds");
+        Run(flapping: true, meshChild: false).Should().BeEmpty("no mesh APs behind it");
     }
 
     [Fact]
@@ -191,7 +233,9 @@ public class SiteDetectorTests
         var ev = new LinkEvidence { Link = trunk.Link, Hours = hours };
         SiteEvidence S(double cpu) => new()
         {
-            Devices = [Gateway()], Links = [trunk], Evidence = new Dictionary<string, LinkEvidence> { [trunk.Link.Id] = ev },
+            Devices = [Gateway()],
+            Links = [trunk],
+            Evidence = new Dictionary<string, LinkEvidence> { [trunk.Link.Id] = ev },
             DeviceHealth = new Dictionary<string, (double?, double?, double?)> { [GwMac] = (cpu, null, null) },
         };
         LanSiteDetectors.HairpinLoad(S(85)).Single().Body.Should().StartWith("For 3 hours the gateway trunk ran nearly equal both ways with the gateway CPU at 85%:");

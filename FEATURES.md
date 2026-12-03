@@ -96,6 +96,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 - Every chart: drag to zoom, synced crosshair across the tab, Ctrl-click a series to isolate it
+- Hover a filter chip or a stats table row to fade every other line on the tab's charts
 - Statistics tables under charts with mean, min, max, and latest
 - Restart and alert markers on chart time axes
 - Saved history stays viewable while the UniFi Console is unreachable
@@ -675,6 +676,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - **Acknowledge** false positives; override a network's **Purpose**, including marking your Management Access network
 - **Network Reference**, **DNS Security** table, **Hardening Measures in Place**, **Switch & Port Details**, wireless clients by AP
 - **Download PDF** report
+  - Each audit keeps its findings and PDF for the **Data Retention** set in Settings (90 days by default); the latest audit always keeps them
 - Allow-lists in Settings: streaming devices, media players, TVs, printers, grace periods, trusted DNS redirects, **Allow Guest / Hotspot Public DNS**
 
 ## UPnP Inspector
