@@ -3871,6 +3871,15 @@ window.fpEditor = {
 
     setToolboxState: function (json) {
         this._toolboxState = JSON.parse(json);
+        // The page's mode is the truth: drawing left on under a non-drawing mode kept the crosshair and edge pan
+        // while clicks drew nothing (a floor deleted mid-draw). End it, and any edge pan nothing is using.
+        var mode = this._toolboxState.mode;
+        if (this._isDrawing && mode !== 'walls' && mode !== 'stairs' && mode !== 'cabinets') {
+            // Underlays were made unclickable for drawing; Position keeps them so itself.
+            if (mode !== 'image-position') this._overlaysWanted = true;
+            this.exitDrawMode();
+        }
+        if (!this._isDrawing && !this._activeMoveHandlers && !this._moveMarker && this._edgePanHandler) this._stopEdgePan();
         this._updateWallToolbox();
     },
 

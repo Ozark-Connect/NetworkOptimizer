@@ -3717,7 +3717,13 @@
     [JSInvokable]
     public async Task OnMapClickForWall(double lat, double lng, string? startOn = null)
     {
-        if (_mode is not ("walls" or "stairs" or "cabinets")) return;
+        if (_mode is not ("walls" or "stairs" or "cabinets"))
+        {
+            // The map is still drawing under a non-drawing mode: end that, rather than a click that draws nothing.
+            await JS.InvokeVoidAsync("fpEditor.exitDrawMode");
+            await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", _mode != "image-position");
+            return;
+        }
         // A new line starting on a wall takes its material from that wall unless one was picked in this building.
         if (_mode == "walls" && !_isDrawingShape && startOn != null && _materialPickedInBuilding != _selectedBuilding?.Id)
             _wallMaterial = FloorPlanWallMaterials.LineStartMaterial(startOn,
