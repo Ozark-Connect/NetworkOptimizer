@@ -194,6 +194,60 @@ public class AuditRepository : IAuditRepository
     }
 
     /// <summary>
+    /// Drops the stored findings and report data of audits older than <paramref name="olderThan"/>.
+    /// The rows stay, because the usage tally counts them; the newest audit always stays whole.
+    /// </summary>
+    /// <param name="olderThan">Trim audits before this date.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>IDs of the audits that still hold their report data.</returns>
+    public async Task<List<int>> TrimOldAuditsAsync(DateTime olderThan, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var newestId = await _context.AuditResults
+                .OrderByDescending(a => a.AuditDate)
+                .Select(a => (int?)a.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var trimmed = 0;
+            while (true)
+            {
+                // Batched: the first trim on a long-running install loads every old report.
+                var batch = await _context.AuditResults
+                    .Where(a => a.AuditDate < olderThan && a.Id != newestId
+                        && (a.FindingsJson != null || a.ReportDataJson != null))
+                    .Take(50)
+                    .ToListAsync(cancellationToken);
+                if (batch.Count == 0)
+                    break;
+
+                foreach (var audit in batch)
+                {
+                    audit.FindingsJson = null;
+                    audit.ReportDataJson = null;
+                }
+                await _context.SaveChangesAsync(cancellationToken);
+                foreach (var audit in batch)
+                    _context.Entry(audit).State = EntityState.Detached;
+                trimmed += batch.Count;
+            }
+
+            if (trimmed > 0)
+                _logger.LogInformation("Trimmed report data from {Count} audits older than {Cutoff:o}", trimmed, olderThan);
+
+            return await _context.AuditResults
+                .Where(a => a.AuditDate >= olderThan || a.Id == newestId)
+                .Select(a => a.Id)
+                .ToListAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to trim old audits");
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Clears all audit results from the database.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>

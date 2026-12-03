@@ -699,6 +699,22 @@ public partial class AuditService : IAuditScanService
         }
     }
 
+    /// <summary>How long an audit keeps its findings, report data, and PDF. Scheduled audits run on every install.</summary>
+    internal static readonly TimeSpan AuditReportRetention = TimeSpan.FromDays(90);
+
+    private async Task TrimOldAuditsAsync()
+    {
+        try
+        {
+            var keptIds = await _auditRepository.TrimOldAuditsAsync(DateTime.UtcNow - AuditReportRetention);
+            _pdfStorageService.CleanupOldPdfs(keptIds);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to trim old audit reports");
+        }
+    }
+
     /// <param name="alertedKeys">Findings a Change Control alert already reported; left out of these alerts.</param>
     /// <param name="incidentKey">The change's incident, which these alerts join. What they add beyond the change alert is
     /// delivered (<see cref="AlertEvent.AlwaysDeliver"/>); the completed event is recorded there without a delivery of its own.</param>
@@ -1876,6 +1892,9 @@ public partial class AuditService : IAuditScanService
 
             // Publish alert events for audit results
             await PublishAuditAlertsAsync(webResult, options.IsScheduled, options.AlertedFindingKeys, options.IncidentKey);
+
+            // After the alerts: they compare against the previous audit's findings.
+            await TrimOldAuditsAsync();
 
             return webResult;
         }
