@@ -49,6 +49,49 @@ public class PropagationOpeningTests
 
     private static double Full(string material) => MaterialAttenuation.GetAttenuation(material, "5");
 
+    // A 6 m square building, its west edge at the AP (east 0 to 6, north -3 to 3), with the given floors.
+    private static BuildingFloorInfo Box(params int[] floors)
+    {
+        var outline = new List<LatLng>
+        {
+            new() { Lat = LatAt(-3), Lng = LngAt(0) }, new() { Lat = LatAt(-3), Lng = LngAt(6) }, new() { Lat = LatAt(3), Lng = LngAt(6) },
+            new() { Lat = LatAt(3), Lng = LngAt(0) }, new() { Lat = LatAt(-3), Lng = LngAt(0) },
+        };
+        return new BuildingFloorInfo
+        {
+            SwLat = LatAt(-6), SwLng = LngAt(-1), NeLat = LatAt(6), NeLng = LngAt(8),
+            FloorMaterials = floors.ToDictionary(f => f, _ => "floor_wood"),
+            Footprints = floors.ToDictionary(f => f, _ => outline),
+        };
+    }
+
+    private double SlabLoss(BuildingFloorInfo b, double pointEast, int apFloor = 2)
+    {
+        var ap = Ap();
+        ap.Floor = apFloor;
+        ap.Longitude = LngAt(0.2);
+        var noSlab = new BuildingFloorInfo { SwLat = 0, SwLng = 0, NeLat = 0, NeLng = 0 };
+        var lone = _svc.ComputeSignalAtPoint(ap, Lat0, LngAt(pointEast), 1, "5", 5500, new(), new() { noSlab });
+        var inBox = _svc.ComputeSignalAtPoint(ap, Lat0, LngAt(pointEast), 1, "5", 5500, new(), new() { b });
+        return lone - inBox;
+    }
+
+    [Fact]
+    public void AnApOnAFloorTheBuildingLacks_PaysNoSlab()
+    {
+        // A one-storey building: an AP placed on floor 2 is mounted high on it, with no slab under it.
+        SlabLoss(Box(1), 4).Should().BeApproximately(0, 1e-3);
+    }
+
+    [Fact]
+    public void ARayCrossingTheSlabOutsideTheOutline_PaysNoSlab()
+    {
+        // Floor 2 exists. Under the AP inside, the ray crosses the slab inside the outline; to a point west of the
+        // building it crosses the slab's height outside it (it left through the wall).
+        SlabLoss(Box(1, 2), 4).Should().BeApproximately(Full("floor_wood"), 1e-3);
+        SlabLoss(Box(1, 2), -10).Should().BeApproximately(0, 1e-3);
+    }
+
     [Fact]
     public void AboveADoor_TheRayMeetsTheWallBesideIt()
     {
