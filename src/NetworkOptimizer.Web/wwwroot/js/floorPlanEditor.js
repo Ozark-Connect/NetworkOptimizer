@@ -1234,7 +1234,8 @@ window.fpEditor = {
             grid.style.display = 'grid';
             grid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(140px, 1fr))';
             grid.style.gap = '12px';
-            grid.style.overflowY = 'auto';
+            // Never auto: thumbnails land after the dialog opens, and the auto scroll box went stale (no scrollbar, no wheel).
+            grid.style.overflowY = 'scroll';
             grid.style.flex = '1';
             grid.style.padding = '4px';
             dialog.appendChild(grid);
