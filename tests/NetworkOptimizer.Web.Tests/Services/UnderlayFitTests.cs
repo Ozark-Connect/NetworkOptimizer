@@ -32,13 +32,13 @@ public class UnderlayFitTests
     };
 
     // Where an image pixel lands on the map under a placement, as the overlay renders it: the bounds' center is the
-    // image center, the bounds give meters per pixel, and the CSS rotation is clockwise on screen.
+    // image center, the bounds give meters per pixel, the mirror flips x first, and the CSS rotation is clockwise.
     private static Vec2 Land(UnderlayPlacement p, double w, double h, double x, double y)
     {
         var center = Meters(((p.SwLat + p.NeLat) / 2, (p.SwLng + p.NeLng) / 2));
         var sx = (p.NeLng - p.SwLng) * M * CosLat / w;
         var sy = (p.NeLat - p.SwLat) * M / h;
-        var q = new Vec2((x - w / 2) * sx, -(y - h / 2) * sy);
+        var q = new Vec2((p.Mirrored ? -1 : 1) * (x - w / 2) * sx, -(y - h / 2) * sy);
         return center + q.Rotate(-p.RotationDeg * Math.PI / 180);
     }
 
@@ -151,6 +151,7 @@ public class UnderlayFitTests
     {
         var p = UnderlayFit.Fit(Detection(1000, 800, Building), Rect(30, 20, 0));
         p!.Value.RotationDeg.Should().Be(0, "a half turn covers the same rectangle but puts the plan upside down");
+        p.Value.Mirrored.Should().BeFalse("the mirror covers the same rectangle, so the plan as uploaded wins the tie");
     }
 
     [Fact]
@@ -183,6 +184,27 @@ public class UnderlayFitTests
 
         p.Should().NotBeNull();
         p!.Value.RotationDeg.Should().BeApproximately(-90, 0.5);
+        p.Value.Mirrored.Should().BeFalse();
+        ShouldLandOn(p.Value, 800, 800, lImage, target, 0.2);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(90)]
+    [InlineData(-35)]
+    public void A_plan_drawn_reversed_fits_mirrored(double deg)
+    {
+        // L in the image (y down) with the notch at the top right; the building is its mirror, notch at the top left.
+        (double, double)[] lImage = { (100, 100), (400, 100), (400, 300), (700, 300), (700, 700), (100, 700) };
+        var lMeters = lImage.Select(v => (-(v.Item1 - 400) * 0.05, -(v.Item2 - 400) * 0.05)).ToArray();
+        var target = Target(deg, lMeters);
+        var hull = PlanGeometry.ConvexHull(lImage.Select(v => new Vec2(v.Item1, v.Item2)))
+            .Select(v => (v.X, v.Y)).ToArray();
+
+        var p = UnderlayFit.Fit(WithInk(Detection(800, 800, hull), Ring(lImage)), target);
+
+        p.Should().NotBeNull();
+        p!.Value.Mirrored.Should().BeTrue("no rotation of the L matches its mirror");
         ShouldLandOn(p.Value, 800, 800, lImage, target, 0.2);
     }
 

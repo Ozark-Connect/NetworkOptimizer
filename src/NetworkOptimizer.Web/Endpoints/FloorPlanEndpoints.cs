@@ -200,6 +200,7 @@ public static class FloorPlanEndpoints
                 i.Opacity,
                 i.RotationDeg,
                 i.CropJson,
+                i.Mirrored,
                 i.SortOrder,
                 HasFile = !string.IsNullOrEmpty(i.ImagePath)
             }));
@@ -235,6 +236,7 @@ public static class FloorPlanEndpoints
                 image.Opacity,
                 image.RotationDeg,
                 image.CropJson,
+                image.Mirrored,
                 image.SortOrder,
                 HasFile = true
             });
@@ -265,7 +267,7 @@ public static class FloorPlanEndpoints
         admin.MapPut("/api/floor-plan/images/{imageId:int}", async (int imageId, FloorImageUpdateRequest req, IFloorPlanAdminService floorAdmin, FloorPlanService svc) =>
         {
             var image = await floorAdmin.UpdateFloorImageAsync(imageId, req.SwLatitude, req.SwLongitude,
-                req.NeLatitude, req.NeLongitude, req.Opacity, req.RotationDeg, req.CropJson, req.Label);
+                req.NeLatitude, req.NeLongitude, req.Opacity, req.RotationDeg, req.CropJson, req.Label, req.Mirrored);
             if (image == null) return Results.NotFound();
             return Results.Ok(new
             {
@@ -279,6 +281,7 @@ public static class FloorPlanEndpoints
                 image.Opacity,
                 image.RotationDeg,
                 image.CropJson,
+                image.Mirrored,
                 image.SortOrder
             });
         });

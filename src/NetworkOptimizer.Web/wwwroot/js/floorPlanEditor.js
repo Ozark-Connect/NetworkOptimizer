@@ -877,16 +877,19 @@ window.fpEditor = {
         return 'nwse-resize';
     },
 
-    // Apply rotation + crop transforms to an overlay element
+    // Apply mirror, rotation, and crop to an overlay element. The mirror flips the image in its own frame, before
+    // the rotation. The crop names sides as shown, and clip-path cuts the unmirrored element: left and right swap.
     _applyOverlayTransforms: function (overlay) {
         var el = overlay.getElement ? overlay.getElement() : overlay._image;
         if (!el) return;
-        if (overlay._rotationDeg) {
-            el.style.transform += ' translate(50%, 50%) rotate(' + overlay._rotationDeg + 'deg) translate(-50%, -50%)';
+        if (overlay._rotationDeg || overlay._mirrored) {
+            el.style.transform += ' translate(50%, 50%) rotate(' + (overlay._rotationDeg || 0) + 'deg)' +
+                (overlay._mirrored ? ' scaleX(-1)' : '') + ' translate(-50%, -50%)';
         }
         if (overlay._crop) {
-            el.style.clipPath = 'inset(' + (overlay._crop.top || 0) + '% ' + (overlay._crop.right || 0) + '% ' +
-                (overlay._crop.bottom || 0) + '% ' + (overlay._crop.left || 0) + '%)';
+            var c = overlay._crop, l = c.left || 0, r = c.right || 0;
+            if (overlay._mirrored) { var t = l; l = r; r = t; }
+            el.style.clipPath = 'inset(' + (c.top || 0) + '% ' + r + '% ' + (c.bottom || 0) + '% ' + l + '%)';
         } else {
             el.style.clipPath = '';
         }
@@ -917,6 +920,7 @@ window.fpEditor = {
 
             // Store rotation/crop state on the overlay instance
             overlay._rotationDeg = img.rotationDeg || 0;
+            overlay._mirrored = !!img.mirrored;
             overlay._crop = null;
             if (img.cropJson) {
                 try { overlay._crop = typeof img.cropJson === 'string' ? JSON.parse(img.cropJson) : img.cropJson; }
@@ -964,6 +968,16 @@ window.fpEditor = {
         entry.overlay._reset();
         // Update position mode handles if active for this image
         if (this._positionUpdateFn) this._positionUpdateFn(deg);
+    },
+
+    // Mirror state and the crop together: a flip swaps the crop's sides, and one redraw shows both.
+    setImageMirror: function (imageId, mirrored, top, right, bottom, left) {
+        var entry = this._overlays.find(function (o) { return o.id === imageId; });
+        if (!entry) return;
+        entry.overlay._mirrored = !!mirrored;
+        entry.overlay._crop = { top: top, right: right, bottom: bottom, left: left };
+        entry.overlay._reset();
+        if (this._positionUpdateFn) this._positionUpdateFn();
     },
 
     setImageCrop: function (imageId, top, right, bottom, left) {
@@ -6190,8 +6204,9 @@ window.fpEditor = {
         function outlineEdges(g) {
             var d = imageId ? self._outlineCache[imageId] : null;
             if (!d || !d.rect || !d.width || !d.height) return null;
+            var flip = targetOverlay && targetOverlay._mirrored ? -1 : 1;
             var pts = d.rect.map(function (p) {
-                var fx = p.x / d.width - 0.5, fy = p.y / d.height - 0.5;
+                var fx = flip * (p.x / d.width - 0.5), fy = p.y / d.height - 0.5;
                 return L.point(g.center.x + g.u.x * fx * g.W + g.v.x * fy * g.H, g.center.y + g.u.y * fx * g.W + g.v.y * fy * g.H);
             });
             var edges = [];

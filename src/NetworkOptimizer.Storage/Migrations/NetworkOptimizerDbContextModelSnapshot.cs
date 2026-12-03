@@ -2459,6 +2459,9 @@ namespace NetworkOptimizer.Storage.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("Mirrored")
+                        .HasColumnType("INTEGER");
+
                     b.Property<double>("NeLatitude")
                         .HasColumnType("REAL");
 

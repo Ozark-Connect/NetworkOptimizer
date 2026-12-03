@@ -31,11 +31,12 @@ public sealed class UnderlayOutlinePoint
 
 /// <summary>
 /// Overlay placement from a fit: axis-aligned bounds, the CSS rotation (degrees, clockwise on screen), the fit's
-/// score (the share of the drawn outline that lands on the plan's walls), and its stretch: the plan's width scale
-/// over its height scale, 1 when the plan keeps its own proportions.
+/// score (the share of the drawn outline that lands on the plan's walls), its stretch (the plan's width scale over
+/// its height scale, 1 when the plan keeps its own proportions), and whether the image is mirrored left to right
+/// before the rotation.
 /// </summary>
 public readonly record struct UnderlayPlacement(double SwLat, double SwLng, double NeLat, double NeLng, double RotationDeg, double Score,
-    double Stretch = 1);
+    double Stretch = 1, bool Mirrored = false);
 
 /// <summary>
 /// A fit's outcome: the placement when trusted, the best score found, why it was not trusted, and for the best
@@ -57,7 +58,10 @@ public static class UnderlayFit
     /// <summary>The least share of the drawn outline that must land on the plan's walls for a fit to be used.</summary>
     public const double MinScore = 0.88;
 
-    /// <summary>Orientations scoring within this of the best are a tie, which the smallest rotation wins.</summary>
+    /// <summary>
+    /// Orientations scoring within this of the best are a tie, which the image as uploaded wins over its mirror, then
+    /// the smallest rotation.
+    /// </summary>
     public const double OrientationTie = 0.03;
 
     /// <summary>
@@ -84,7 +88,7 @@ public static class UnderlayFit
     // Each refinement gets its own budget, so the orientations refined last are never starved by the first ones;
     // the total cap is only a backstop on time.
     private const int EvaluationsPerRefine = 1500;
-    private const int MaxEvaluations = 16_000;
+    private const int MaxEvaluations = 32_000;
     private const double MaxTurn = 3 * Math.PI / 180;
     private static readonly double MaxScaleDrift = Math.Log(1.15);
 
@@ -155,42 +159,49 @@ public static class UnderlayFit
         // Image hull around the image center, y flipped to point up like the meters.
         var imgHull = PlanGeometry.ConvexHull(detection.Hull.Select(p => new Vec2(p.X - w / 2, -(p.Y - h / 2))));
         if (imgHull.Count < 3 || PlanGeometry.Area(imgHull) < 1) return Reject("outline too small");
-        var iRect = MinAreaRect(imgHull);
-        if (iRect == null) return Reject("outline too small");
-        var (iCenter, iw, ih, iAngle) = iRect.Value;
+        if (MinAreaRect(imgHull) == null) return Reject("outline too small");
 
         var ink = InkMap.Build(detection, imgHull, w, h);
         if (ink == null) return Reject("no plan walls");
 
-        // A plan drawn square to its image may stretch along the image's axes; its rectangle's width runs along the
-        // image's x when the rectangle sits nearer 0 than 90 degrees.
-        var tilt = Math.Abs(Math.IEEERemainder(iAngle, Math.PI / 2)) * 180 / Math.PI;
-        var allowStretch = tilt < AxisAlignedDeg;
-        var widthAlongX = Math.Abs(Math.Cos(iAngle)) >= Math.Abs(Math.Sin(iAngle));
-
         var scorer = new Scorer(ink, w, h);
         var candidates = new List<(int K, Pose Pose)>();
-        for (var k = 0; k < 4; k++)
+        // Orientations 0-3 rotate the image as uploaded; 4-7 rotate its mirror (a plan printed or drawn reversed).
+        foreach (var mirrored in new[] { false, true })
         {
-            var phi = tAngle + k * Math.PI / 2 - iAngle;   // y-up rotation applied to the image
-            var eu = k % 2 == 0 ? tw : th;                 // target extent the image rectangle's width lands on
-            var ev = k % 2 == 0 ? th : tw;
-            var poses = new List<(double LogS, double LogR)>();
-            foreach (var s in new[] { eu / iw, ev / ih, Math.Sqrt(eu * ev / (iw * ih)) })
-                if (Finite(s) && s > 0) poses.Add((Math.Log(s), 0));
-            if (allowStretch)
+            var shown = mirrored ? PlanGeometry.ConvexHull(imgHull.Select(p => new Vec2(-p.X, p.Y))) : imgHull;
+            var iRect = MinAreaRect(shown);
+            if (iRect == null) continue;
+            var (iCenter, iw, ih, iAngle) = iRect.Value;
+
+            // A plan drawn square to its image may stretch along the image's axes; its rectangle's width runs along the
+            // image's x when the rectangle sits nearer 0 than 90 degrees.
+            var tilt = Math.Abs(Math.IEEERemainder(iAngle, Math.PI / 2)) * 180 / Math.PI;
+            var allowStretch = tilt < AxisAlignedDeg;
+            var widthAlongX = Math.Abs(Math.Cos(iAngle)) >= Math.Abs(Math.Sin(iAngle));
+
+            for (var k = 0; k < 4; k++)
             {
-                // Each rectangle side scaled onto its target side, within the stretch limit.
-                double su = eu / iw, sv = ev / ih;
-                var (sx, sy) = widthAlongX ? (su, sv) : (sv, su);
-                if (Finite(sx) && Finite(sy) && sx > 0 && sy > 0)
-                    poses.Add((Math.Log(sx * sy) / 2, Math.Clamp(Math.Log(sx / sy) / 2, -MaxLogR, MaxLogR)));
-            }
-            foreach (var (logS, logR) in poses)
-            {
-                var s = Math.Exp(logS);
-                foreach (var c in Anchors(iCenter, iw, ih, iAngle, tCenter, tw, th, tAngle, s, phi))
-                    candidates.Add((k, new Pose(c.X, c.Y, logS, phi, logR)));
+                var phi = tAngle + k * Math.PI / 2 - iAngle;   // y-up rotation applied to the image
+                var eu = k % 2 == 0 ? tw : th;                 // target extent the image rectangle's width lands on
+                var ev = k % 2 == 0 ? th : tw;
+                var poses = new List<(double LogS, double LogR)>();
+                foreach (var s in new[] { eu / iw, ev / ih, Math.Sqrt(eu * ev / (iw * ih)) })
+                    if (Finite(s) && s > 0) poses.Add((Math.Log(s), 0));
+                if (allowStretch)
+                {
+                    // Each rectangle side scaled onto its target side, within the stretch limit.
+                    double su = eu / iw, sv = ev / ih;
+                    var (sx, sy) = widthAlongX ? (su, sv) : (sv, su);
+                    if (Finite(sx) && Finite(sy) && sx > 0 && sy > 0)
+                        poses.Add((Math.Log(sx * sy) / 2, Math.Clamp(Math.Log(sx / sy) / 2, -MaxLogR, MaxLogR)));
+                }
+                foreach (var (logS, logR) in poses)
+                {
+                    var s = Math.Exp(logS);
+                    foreach (var c in Anchors(iCenter, iw, ih, iAngle, tCenter, tw, th, tAngle, s, phi))
+                        candidates.Add((k + (mirrored ? 4 : 0), new Pose(c.X, c.Y, logS, phi, logR, mirrored, allowStretch)));
+                }
             }
         }
         if (candidates.Count == 0) return Reject("no candidate");
@@ -203,7 +214,7 @@ public static class UnderlayFit
             var top = group.OrderByDescending(c => scorer.Soft(searchSamples, c.Pose, capture)).Take(2);
             foreach (var (k, pose) in top)
             {
-                var p = Refine(scorer, searchSamples, pose, tMax, capture, allowStretch);
+                var p = Refine(scorer, searchSamples, pose, tMax, capture, pose.AllowStretch);
                 refined.Add((k, p, scorer.Hits(samples, p), scorer.Soft(samples, p, ToleranceM)));
             }
         }
@@ -221,13 +232,19 @@ public static class UnderlayFit
             var top = perOrientation[0];
             return Reject($"outline covers {top.Coverage:0.00} of the plan", top.Score) with { Coverage = top.Coverage };
         }
-        var best = covering[0];
-        // Ties (a symmetric outline) go to the smallest rotation. A symmetric tie holds the same share of the plan;
-        // one holding much less is a smaller fit onto part of the plan, never a tie.
+        // Ties (a symmetric outline) go to the image as uploaded, then to the smallest rotation: a mirror is chosen
+        // only when it fits clearly better. A symmetric tie holds the same share of the plan; one holding much less is
+        // a smaller fit onto part of the plan, never a tie.
+        var top0 = covering[0];
+        var best = top0;
         foreach (var r in covering.Skip(1))
-            if (best.Score - r.Score <= OrientationTie && Math.Abs(r.Coverage - best.Coverage) <= CoverageTie
-                && Math.Abs(RotationDeg(r.Pose.Phi)) < Math.Abs(RotationDeg(best.Pose.Phi)))
-                best = r;
+        {
+            if (top0.Score - r.Score > OrientationTie || Math.Abs(r.Coverage - top0.Coverage) > CoverageTie) continue;
+            var preferred = r.Pose.Mirrored != best.Pose.Mirrored
+                ? !r.Pose.Mirrored
+                : Math.Abs(RotationDeg(r.Pose.Phi)) < Math.Abs(RotationDeg(best.Pose.Phi));
+            if (preferred) best = r;
+        }
 
         var chance = scorer.Chance(best.Pose, tCenter, tw, th, tAngle);
         var diag = new UnderlayFitResult(null, best.Score, "", chance, best.Coverage);
@@ -242,7 +259,8 @@ public static class UnderlayFit
         var cLat = refLat + best.Pose.Cy / MetersPerDegree;
         var cLng = refLng + best.Pose.Cx / (MetersPerDegree * cosLat);
         var placement = new UnderlayPlacement(cLat - latHalf, cLng - lngHalf, cLat + latHalf, cLng + lngHalf,
-            Math.Round(RotationDeg(best.Pose.Phi), 1), Math.Round(best.Score, 3), Math.Round(best.Pose.Sx / best.Pose.Sy, 3));
+            Math.Round(RotationDeg(best.Pose.Phi), 1), Math.Round(best.Score, 3), Math.Round(best.Pose.Sx / best.Pose.Sy, 3),
+            best.Pose.Mirrored);
         if (!Finite(placement.SwLat) || !Finite(placement.SwLng) || !Finite(placement.NeLat) || !Finite(placement.NeLng)
             || !Finite(placement.RotationDeg))
             return diag with { Reason = "bad placement" };
@@ -250,8 +268,10 @@ public static class UnderlayFit
     }
 
     // A placement: where the image center lands (meters), the log of meters per canvas pixel (the geometric mean of
-    // the two axes), the y-up rotation, and half the log of the x scale over the y scale (0 keeps the proportions).
-    private readonly record struct Pose(double Cx, double Cy, double LogS, double Phi, double LogR = 0)
+    // the two axes), the y-up rotation, half the log of the x scale over the y scale (0 keeps the proportions), and
+    // whether the image is mirrored (x negated) before the scale and rotation. AllowStretch rides along for Refine.
+    private readonly record struct Pose(double Cx, double Cy, double LogS, double Phi, double LogR = 0, bool Mirrored = false,
+        bool AllowStretch = false)
     {
         public double Sx => Math.Exp(LogS + LogR);
         public double Sy => Math.Exp(LogS - LogR);
@@ -492,6 +512,7 @@ public static class UnderlayFit
             var dy = p.Y - pose.Cy;
             var vx = (dx * cos + dy * sin) / pose.Sx;
             var vy = (-dx * sin + dy * cos) / pose.Sy;
+            if (pose.Mirrored) vx = -vx;
             var gx = (int)Math.Floor((vx + _w / 2) / _ink.Cell);
             var gy = (int)Math.Floor((_h / 2 - vy) / _ink.Cell);
             if (gx < 0 || gy < 0 || gx >= _ink.Gw || gy >= _ink.Gh) return double.MaxValue;
@@ -541,7 +562,7 @@ public static class UnderlayFit
             for (var i = 0; i < cells.Length; i += stride)
             {
                 var k = cells[i];
-                var vx = ((k % _ink.Gw + 0.5) * _ink.Cell - _w / 2) * pose.Sx;
+                var vx = ((k % _ink.Gw + 0.5) * _ink.Cell - _w / 2) * pose.Sx * (pose.Mirrored ? -1 : 1);
                 var vy = (_h / 2 - (k / _ink.Gw + 0.5) * _ink.Cell) * pose.Sy;
                 var m = new Vec2(pose.Cx + vx * cos - vy * sin, pose.Cy + vx * sin + vy * cos);
                 total++;

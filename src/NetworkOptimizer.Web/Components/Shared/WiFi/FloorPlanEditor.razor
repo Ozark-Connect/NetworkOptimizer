@@ -382,6 +382,7 @@
                 </div>
                 <div class="fp-bar-group">
                     <button class="fp-btn @(_showCropControls ? "fp-btn-active" : "")" @onclick="() => _showCropControls = !_showCropControls">Crop</button>
+                    <button class="fp-btn @(_selectedImage?.Mirrored == true ? "fp-btn-active" : "")" @onclick="ToggleUnderlayMirror">Mirror</button>
                     @if (BuildingHasWalls())
                     {
                         <button class="fp-btn" data-tour="underlay-fit" @onclick="FitSelectedUnderlay">Fit to Building</button>
@@ -2486,6 +2487,7 @@
             Opacity = i.Opacity,
             RotationDeg = i.RotationDeg,
             CropJson = i.CropJson,
+            Mirrored = i.Mirrored,
             SortOrder = i.SortOrder
         }).ToList();
         _selectedImageId = null;
@@ -2512,7 +2514,8 @@
             neLongitude = img.NeLongitude,
             opacity = img.Opacity,
             rotationDeg = img.RotationDeg,
-            cropJson = img.CropJson
+            cropJson = img.CropJson,
+            mirrored = img.Mirrored
         }).ToArray();
         await JS.InvokeVoidAsync("fpEditor.updateFloorOverlays", (object)overlayData);
         if (_selectedImageId.HasValue)
@@ -2654,7 +2657,13 @@
     {
         var ratio = placed.Stretch > 0 ? Math.Max(placed.Stretch, 1 / placed.Stretch) : 1;
         var pct = (int)Math.Round((ratio - 1) * 100);
-        return pct >= 3 ? $"Fitted to the building outline, stretched {pct}% to match" : UnderlayFittedMessage;
+        return (pct >= 3, placed.Mirrored) switch
+        {
+            (true, true) => $"Fitted to the building outline, mirrored and stretched {pct}% to match",
+            (true, false) => $"Fitted to the building outline, stretched {pct}% to match",
+            (false, true) => "Fitted to the building outline, mirrored",
+            _ => UnderlayFittedMessage
+        };
     }
 
     // The last Fit to Building or upload result, shown beside the underlay controls until the selection changes.
@@ -2720,9 +2729,13 @@
             (swLat, swLng, neLat, neLng, rotationDeg) = (outline.swLat, outline.swLng, outline.neLat, outline.neLng, outline.rotationDeg);
         }
 
-        await FloorPlanAdmin.UpdateFloorImageAsync(imageId,
-            swLat: swLat, swLng: swLng, neLat: neLat, neLng: neLng, rotationDeg: rotationDeg);
+        // The fit's mirroring is against the image as uploaded; a crop follows the image's content across a flip.
         var img = _floorImages.FirstOrDefault(i => i.Id == imageId);
+        bool? mirrored = fit?.Mirrored;
+        var cropJson = img != null && mirrored.HasValue && mirrored.Value != img.Mirrored ? SwapCropSides(img.CropJson) : null;
+        await FloorPlanAdmin.UpdateFloorImageAsync(imageId,
+            swLat: swLat, swLng: swLng, neLat: neLat, neLng: neLng, rotationDeg: rotationDeg,
+            cropJson: cropJson, mirrored: mirrored);
         if (img != null)
         {
             img.SwLatitude = swLat;
@@ -2730,6 +2743,14 @@
             img.NeLatitude = neLat;
             img.NeLongitude = neLng;
             img.RotationDeg = rotationDeg;
+            if (mirrored.HasValue) img.Mirrored = mirrored.Value;
+            if (cropJson != null)
+            {
+                img.CropJson = cropJson;
+                var showCrop = _showCropControls;
+                if (img == _selectedImage) LoadCropFromSelectedImage();
+                _showCropControls = showCrop;
+            }
         }
         return fit;
     }
@@ -3037,6 +3058,42 @@
         _selectedImage.CropJson = json;
         var imageId = _selectedImage.Id;
         DebounceSaveSlider(() => FloorPlanAdmin.UpdateFloorImageAsync(imageId, cropJson: json));
+    }
+
+    // Mirrors the selected underlay left to right. The crop's left and right swap with it, so the same part of the
+    // plan stays cropped.
+    private async Task ToggleUnderlayMirror()
+    {
+        if (_selectedImage == null) return;
+        var img = _selectedImage;
+        img.Mirrored = !img.Mirrored;
+        var cropJson = SwapCropSides(img.CropJson);
+        if (cropJson != null) img.CropJson = cropJson;
+        var showCrop = _showCropControls;
+        LoadCropFromSelectedImage();
+        _showCropControls = showCrop;
+        _underlayFitMessage = null;
+        await JS.InvokeVoidAsync("fpEditor.setImageMirror", img.Id, img.Mirrored, _cropTop, _cropRight, _cropBottom, _cropLeft);
+        await FloorPlanAdmin.UpdateFloorImageAsync(img.Id, cropJson: cropJson, mirrored: img.Mirrored);
+    }
+
+    // The crop with its left and right swapped, or null when there is no crop to swap.
+    private static string? SwapCropSides(string? cropJson)
+    {
+        if (string.IsNullOrEmpty(cropJson)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(cropJson);
+            var root = doc.RootElement;
+            int Side(string name) => root.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
+            var (left, right) = (Side("left"), Side("right"));
+            if (left == right) return null;
+            return System.Text.Json.JsonSerializer.Serialize(new { top = Side("top"), right = left, bottom = Side("bottom"), left = right });
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     private async Task ToggleImagePositionMode()
@@ -5126,6 +5183,7 @@
         public double Opacity { get; set; } = 0.7;
         public double RotationDeg { get; set; }
         public string? CropJson { get; set; }
+        public bool Mirrored { get; set; }
         public int SortOrder { get; set; }
     }
 

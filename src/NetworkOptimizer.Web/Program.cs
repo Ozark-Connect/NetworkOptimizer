@@ -1880,7 +1880,7 @@ record FloorUpdateRequest(double? SwLatitude = null, double? SwLongitude = null,
     string? FloorMaterial = null, string? StairsJson = null, string? CabinetsJson = null);
 record FloorImageUpdateRequest(double? SwLatitude = null, double? SwLongitude = null, double? NeLatitude = null,
     double? NeLongitude = null, double? Opacity = null, double? RotationDeg = null, string? CropJson = null,
-    string? Label = null);
+    string? Label = null, bool? Mirrored = null);
 
 // Adapter to bridge ISecretDecryptor (Alerts project) to ICredentialProtectionService (Storage project)
 class SecretDecryptorAdapter(NetworkOptimizer.Storage.Services.ICredentialProtectionService inner) : NetworkOptimizer.Alerts.Delivery.ISecretDecryptor
