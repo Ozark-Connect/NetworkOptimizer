@@ -107,14 +107,21 @@ public class PropagationWall
 
     /// <summary>
     /// Per-segment height bands, parallel to <see cref="Materials"/>: a window's sill and head, a
-    /// door's top, a wall's height (WallHeights). Null (list or entry) = the kind's default. RF reads a
-    /// band on a wall or guardrail (a ray attenuates only inside it); doors and windows keep full loss.
+    /// door's top, a wall's height (WallHeights). Null (list or entry) = the kind's default. RF reads every
+    /// band: a ray attenuates only inside it, and past a door's or window's band it meets the wall beside it.
     /// </summary>
     public List<WallSpanValue?>? Spans { get; set; }
 
     /// <summary>The floor's ceiling height in meters when stored (FloorPlan.HeightM); set by the loader, never stored here.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public double? FloorHeightM { get; set; }
+
+    /// <summary>
+    /// Set by the loader on a crawl space's outline (the wall a <see cref="GradePlane"/> was fitted from): below each
+    /// segment's bottom edge is earth, which a ray crossing there pays for. Never stored.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool BelowGrade { get; set; }
 
     /// <summary>
     /// Per-segment wall colors, parallel to <see cref="Materials"/>. Drawn by the 3D map only; RF ignores them.
@@ -296,6 +303,72 @@ public class BuildingFloorInfo
 
     /// <summary>The building's elevation above the site datum in meters (Building.ElevationM; 0 = none).</summary>
     public double ElevationM { get; set; }
+
+    /// <summary>
+    /// The ground's slope round the building, fitted from a crawl space's wall bottoms (GradePlane.Fit); null when it
+    /// has none (the ground is level with floor 1).
+    /// </summary>
+    public GradePlane? Grade { get; set; }
+}
+
+/// <summary>
+/// The grade round a building as a plane: its height relative to floor 1's level in meters (negative is below) at a
+/// point, from a crawl space's outline wall bottoms. The 3D map fits the same plane (lan-flow-buildings.js
+/// _crawlSpace). KEEP IN SYNC: its rules for which outline and segments count.
+/// </summary>
+public class GradePlane
+{
+    public double CenterLat { get; set; }
+    public double CenterLng { get; set; }
+    /// <summary>Height at the center, meters relative to floor 1's level.</summary>
+    public double C0 { get; set; }
+    /// <summary>Slope per meter east and per meter north.</summary>
+    public double PerEast { get; set; }
+    public double PerNorth { get; set; }
+    /// <summary>The fitted heights stay within the crawl space's floor and just under its ceiling.</summary>
+    public double Lo { get; set; }
+    public double Hi { get; set; }
+
+    /// <summary>The grade at a point, meters relative to floor 1's level, clamped to [Lo, Hi].</summary>
+    public double At(double lat, double lng)
+    {
+        var (e, n) = Offset(lat, lng);
+        return Math.Clamp(C0 + PerEast * e + PerNorth * n, Lo, Hi);
+    }
+
+    private (double East, double North) Offset(double lat, double lng) =>
+        ((lng - CenterLng) * 111_320 * Math.Cos(CenterLat * Math.PI / 180), (lat - CenterLat) * 110_540);
+
+    /// <summary>
+    /// Fits the plane by weighted least squares through samples (lat, lng, height, weight). Null with fewer than three.
+    /// </summary>
+    public static GradePlane? Fit(IReadOnlyList<(double Lat, double Lng, double Height, double Weight)> samples, double lo, double hi)
+    {
+        if (samples.Count < 3) return null;
+        var w = samples.Sum(s => s.Weight);
+        if (w <= 0) return null;
+        var plane = new GradePlane
+        {
+            CenterLat = samples.Sum(s => s.Weight * s.Lat) / w,
+            CenterLng = samples.Sum(s => s.Weight * s.Lng) / w,
+            Lo = lo,
+            Hi = hi,
+        };
+        var my = samples.Sum(s => s.Weight * s.Height) / w;
+        double sxx = 0, sxz = 0, szz = 0, sxy = 0, szy = 0;
+        foreach (var s in samples)
+        {
+            var (dx, dz) = plane.Offset(s.Lat, s.Lng);
+            var dy = s.Height - my;
+            sxx += s.Weight * dx * dx; sxz += s.Weight * dx * dz; szz += s.Weight * dz * dz;
+            sxy += s.Weight * dx * dy; szy += s.Weight * dz * dy;
+        }
+        var det = sxx * szz - sxz * sxz;
+        plane.C0 = my;
+        plane.PerEast = Math.Abs(det) > 1e-9 ? (sxy * szz - szy * sxz) / det : 0;
+        plane.PerNorth = Math.Abs(det) > 1e-9 ? (szy * sxx - sxy * sxz) / det : 0;
+        return plane;
+    }
 }
 
 /// <summary>

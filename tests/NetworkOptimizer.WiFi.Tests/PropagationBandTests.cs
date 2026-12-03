@@ -9,7 +9,8 @@ namespace NetworkOptimizer.WiFi.Tests;
 
 /// <summary>
 /// RF by ray height (3D map realism plan, section 9): a wall or guardrail with a height band attenuates only where the
-/// straight ray from the AP to the point crosses it inside that band; full walls, doors, and windows are unchanged.
+/// straight ray from the AP to the point crosses it inside that band; full walls, and doors and windows with nothing
+/// beside them, keep full loss (PropagationOpeningTests covers an opening in a wall).
 /// </summary>
 public class PropagationBandTests
 {
