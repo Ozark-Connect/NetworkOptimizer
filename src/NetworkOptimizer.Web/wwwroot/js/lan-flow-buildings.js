@@ -4,7 +4,7 @@
 // Procedural textures for brick, siding, wood, and concrete.
 
 import * as THREE from 'three';
-import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, DOOR_FRAME_M, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=40';
+import { classifyOpening, layoutOpening, layoutStorefront, layoutGuardrail, layoutStairs, absorbOverlayOpenings, closetBehind, DOOR_STYLES, layoutCabinet, cabinetFront, cabinetBlockedSpans, cabinetEndsBlocked, DOOR_FRAME_M, extensionRuns, floorMainLoop, stairAutoMaterial, STAIR_MATERIALS, guardrailPostXs, joinRailGaps, floorOpenings } from './lan-flow-openings.js?v=41';
 
 // Floor to floor when a floor sends no wall height. KEEP IN SYNC: WallHeights.StandardStoreyHeightM (C#).
 const STOREY_M = 2.74;
@@ -24,6 +24,7 @@ const WALL_OPACITY = 0.6;
 const CUT_OPACITY = 0.15;
 const FIXTURE_OPACITY = 0.7;                         // cabinets and guardrails: see-through like the walls, a little stronger
 const STAIR_OPACITY = 0.7;                           // stairs: as cabinets from the room side
+const ISLAND_CUT_OPACITY = 0.35;                     // an island seen through a cut wall: fades, less than an edge run
 const STAIR_RAIL_CUT_OPACITY = 0.3;                  // stairs and guardrails cut away less than walls: at CUT_OPACITY they all but vanished
 const EXT_THROUGH_OPACITY = 0.2;                     // a deck seen from its house's side, through or from inside the house
 const EXT_CUT_OPACITY = 0.4;                         // a deck, its railings, and stairs cut away less: outdoors, nothing hides behind them but the house
@@ -2226,7 +2227,8 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         let ox = -dz / segLen, oz = dx / segLen;
         if (extSign) { ox *= extSign; oz *= extSign; }
         else if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
-        const state = { x: mx, z: mz, ox, oz, front: false, k: 1, kFront: CUT_OPACITY / WALL_OPACITY, shade: _wallShadowDepth(WALL_OPACITY), meshes: [] };
+        const state = { x: mx, z: mz, ox, oz, front: false, k: 1, kFront: CUT_OPACITY / WALL_OPACITY, shade: _wallShadowDepth(WALL_OPACITY), meshes: [],
+            seg: { a, b, floorY } };   // an island looks through it (_islandCutaway)
         reg.wallStates.push(state);
         const add = (mesh, cast = true) => _addWallMesh(mesh, state, parent, reg, cast);
         const opening = kind === 'door' || kind === 'window';
@@ -2842,7 +2844,7 @@ function _buildCabinets(floor, scale, floorY, parent, reg) {
         _seeThroughFixture(mesh);
         parent.add(mesh);
         reg.solids.push(mesh);
-        const cut = _cabinetCutaway(pts, f, segs, scale, mesh, reg);
+        const cut = _cabinetCutaway(pts, f, segs, scale, mesh, reg, floorY);
         if (!glassGeo.empty) {
             const gg = glassGeo.build(); gg.applyMatrix4(M);
             // Its own copy of the glass when the run fades: the shared glass would stay behind, floating.
@@ -2951,9 +2953,9 @@ function _seeThroughFixture(mesh, opacity = FIXTURE_OPACITY) {
 
 // Dollhouse treatment for a cabinet run against a wall: it fades to CUT_OPACITY with the cutaway while the camera is
 // beyond the wall it stands against (that wall has faded then), and returns to FIXTURE_OPACITY from the room side.
-function _cabinetCutaway(pts, f, segs, scale, mesh, reg) {
+function _cabinetCutaway(pts, f, segs, scale, mesh, reg, floorY) {
     // The edge that stands against a wall: its back when that touches one, else whichever edge touches (a peninsula's
-    // end on the wall). A run touching no wall (an island) stays solid.
+    // end on the wall). A run touching no wall (an island) fades through a cut wall instead (_islandCutaway).
     const edgeMid = (e) => ({ x: (pts[e].x + pts[(e + 1) % 4].x) / 2, y: (pts[e].y + pts[(e + 1) % 4].y) / 2 });
     const gapOf = (p) => {
         let gap = Infinity;
@@ -2970,7 +2972,7 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, reg) {
         let best = 0.3;
         for (let e = 0; e < 4; e++) { const g = gapOf(edgeMid(e)); if (g <= best) { best = g; wallEdge = e; } }
     }
-    if (wallEdge < 0) return null;
+    if (wallEdge < 0) return _islandCutaway(pts, scale, mesh, reg, floorY);
     // That edge's middle and the direction out through it, in the scene: the run fades while the camera is beyond it.
     const c = { x: pts.reduce((s, p) => s + p.x, 0) / 4, y: pts.reduce((s, p) => s + p.y, 0) / 4 };
     const em = toScene(edgeMid(wallEdge), scale), cs = toScene(c, scale);
@@ -2978,6 +2980,28 @@ function _cabinetCutaway(pts, f, segs, scale, mesh, reg) {
     const back = new THREE.Vector3(em.x - cs.x, 0, em.z - cs.z);
     const len = Math.hypot(back.x, back.z) || 1;
     const state = { x: mid.x, z: mid.z, ox: back.x / len, oz: back.z / len, front: false, k: 1, kFront: CUT_OPACITY / FIXTURE_OPACITY, meshes: [mesh] };
+    reg.wallStates.push(state);
+    return state;
+}
+
+// An island fades to ISLAND_CUT_OPACITY while the camera looks at it through a wall of its floor that is cut away (the
+// sight line from the camera to its center crosses a wall whose outer face looks at the camera), as an edge run fades
+// with its wall; from inside its room nothing crosses and it stays at FIXTURE_OPACITY.
+function _islandCutaway(pts, scale, mesh, reg, floorY) {
+    const c = toScene({ x: pts.reduce((s, p) => s + p.x, 0) / 4, y: pts.reduce((s, p) => s + p.y, 0) / 4 }, scale);
+    const kFront = ISLAND_CUT_OPACITY / FIXTURE_OPACITY;
+    const cross = (p, q, a, b) => {
+        const o = (u, v, w) => Math.sign((v.x - u.x) * (w.z - u.z) - (v.z - u.z) * (w.x - u.x));
+        return o(p, q, a) !== o(p, q, b) && o(a, b, p) !== o(a, b, q);
+    };
+    let walls = null;
+    const state = {
+        k: 1, meshes: [mesh],
+        targetFor: (cam) => {
+            walls ??= reg.wallStates.filter((w) => w.seg && Math.abs(w.seg.floorY - floorY) < scale);
+            return walls.some((w) => (cam.x - w.x) * w.ox + (cam.z - w.z) * w.oz > 0 && cross(cam, c, w.seg.a, w.seg.b)) ? kFront : 1;
+        },
+    };
     reg.wallStates.push(state);
     return state;
 }
