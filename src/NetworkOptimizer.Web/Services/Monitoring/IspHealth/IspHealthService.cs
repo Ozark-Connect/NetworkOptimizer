@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
@@ -1682,7 +1681,10 @@ public class IspHealthService
     /// <summary>
     /// The episodes that point at the ISP's upstream: analyzed, degraded destinations across at
     /// least <paramref name="minAsns"/> networks, and not the access-layer verdict (Packet Loss
-    /// and Uptime already grade the access layer).
+    /// and Uptime already grade the access layer). Two networks degrading together is the ISP's to
+    /// answer for: its return path or the transit it buys (usually ingress capacity), which a forward
+    /// trace cannot see. Never exempt one because a clean control crossed the ISP: that control can
+    /// come home over a different ingress.
     /// </summary>
     internal static List<PathCongestionEpisode> ScorablePathCongestion(IEnumerable<PathEpisode> episodes,
         IReadOnlyDictionary<int, int?> asnByTargetId, IReadOnlySet<int> destinationAsns,
@@ -2764,9 +2766,18 @@ public class IspHealthService
                 .OrderByDescending(r => r.TestTime)
                 .Select(r => new
                 {
-                    r.TestTime, r.DownloadBitsPerSecond, r.UploadBitsPerSecond, r.PingMs, r.DownloadLatencyMs, r.UploadLatencyMs,
-                    r.IdleLossPercent, r.IdleLossProbes, r.DownloadLossPercent, r.DownloadLossProbes,
-                    r.UploadLossPercent, r.UploadLossProbes,
+                    r.TestTime,
+                    r.DownloadBitsPerSecond,
+                    r.UploadBitsPerSecond,
+                    r.PingMs,
+                    r.DownloadLatencyMs,
+                    r.UploadLatencyMs,
+                    r.IdleLossPercent,
+                    r.IdleLossProbes,
+                    r.DownloadLossPercent,
+                    r.DownloadLossProbes,
+                    r.UploadLossPercent,
+                    r.UploadLossProbes,
                 })
                 .ToListAsync(ct);
             return results
