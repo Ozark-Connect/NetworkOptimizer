@@ -173,7 +173,7 @@ import * as lanHealth from './lan-health-map.js?v=1';
 import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
 import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=40';
 import { floorMainLoop } from './lan-flow-openings.js?v=41';
-import { HeatmapOverlay } from './lan-flow-heatmap.js?v=2';
+import { HeatmapOverlay, rampColor } from './lan-flow-heatmap.js?v=3';
 
 const COLORS = {
     background: 0x1c2128,
@@ -471,6 +471,9 @@ const CABLE_LANE_STEP = 0.65;
 const CABLE_BEND_RADIUS = 0.15;
 const CABLE_BEND_SAMPLES = 12;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
+// A Wi-Fi client's glow under the Wi-Fi heatmap: its emissive times this, and its halo at this opacity.
+const HEAT_GLOW = 3;
+const HEAT_HALO_OPACITY = 0.14;
 const MODE_ROW = `<div class="lan-flow-map-help-row lan-flow-map-mode-row"><span>Mode</span><span class="lan-flow-map-chips">
     <span class="lan-flow-map-chip" data-control-mode="map" role="button" tabindex="0">Map</span>
     <span class="lan-flow-map-chip" data-control-mode="orbit" role="button" tabindex="0">Orbit</span>
@@ -1438,6 +1441,7 @@ export class LanFlowMap {
             this._currentClientStats = update.clientStats || {};
             this._applyOnlineState();
             this._applyClientAssoc3D();
+            this._applyClientGlow();
             this._applyLiveRates(update.linkRates || {});
         } catch (err) {
             // Keep ticking; transient network errors are fine.
@@ -1854,6 +1858,7 @@ export class LanFlowMap {
         const box = entry.bounds.clone().applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(holder.quaternion));
         group.userData.core = core;
         group.userData.baseEmissive = ICON_BODY_EMISSIVE;
+        if (this._overlays?.heatmap) queueMicrotask(() => this._applyClientGlow());   // a new body glows as the old one did
         group.userData.iconBody = true;
         group.userData.bodyHolder = holder;
         group.userData.topHalf = box.max.y * size;
@@ -5368,7 +5373,36 @@ export class LanFlowMap {
             legend.querySelector('.lan-flow-map-legend-heat').hidden = true;
             legend.querySelector('.lan-flow-map-legend-flow').hidden = false;
         }
+        this._applyClientGlow();
         this._shadowDirty = true;
+    }
+
+    // While the Wi-Fi heatmap is on, a Wi-Fi client glows in its own band's heatmap color at the signal its AP hears
+    // (live, or at the scrubbed instant in playback); the bloom pass turns the raised emissive into the glow. Off, each
+    // goes back to its own look. The arrival focus owns a client while it breathes.
+    _applyClientGlow() {
+        const on = !!this._overlays.heatmap, stops = this._snapshot?.signalStops;
+        for (const group of this._nodeMeshes.values()) {
+            const { core, halo, node, baseEmissive } = group.userData ?? {};
+            if (!core?.material?.emissive || node?.kind !== NODE_KIND.WifiClient) continue;
+            if (this._focusGlowing?.core === core) continue;
+            const cs = this._currentClientStats?.[node.id];
+            const sig = cs?.signalDbm ?? node.signalDbm, band = String(cs?.band ?? node.band ?? '');
+            const key = band.startsWith('2') ? '2.4' : band.startsWith('6') ? '6' : band.startsWith('5') ? '5' : null;
+            const color = on && sig && key ? rampColor(stops?.[key], sig) : null;
+            const m = core.material, hm = halo?.material;
+            if (color) {
+                core.userData.heatSaved ??= { emissive: m.emissive.getHex(), intensity: m.emissiveIntensity };
+                if (hm) halo.userData.heatSaved ??= { color: hm.color.getHex(), opacity: hm.opacity };
+                m.emissive.copy(color);
+                m.emissiveIntensity = (baseEmissive ?? 0.45) * HEAT_GLOW;
+                if (hm) { hm.color.copy(color); hm.opacity = HEAT_HALO_OPACITY; }
+            } else {
+                const s = core.userData.heatSaved, h = halo?.userData.heatSaved;
+                if (s) { m.emissive.setHex(s.emissive); m.emissiveIntensity = s.intensity; delete core.userData.heatSaved; }
+                if (h) { hm.color.setHex(h.color); hm.opacity = h.opacity; delete halo.userData.heatSaved; }
+            }
+        }
     }
 
     // The ramp the heatmap colors on, strongest at the right, with the 2D legend's dBm marks.
@@ -5808,6 +5842,7 @@ export class LanFlowMap {
             this._currentClientStats = update.clientStats || {};
             this._applyOnlineState();
             this._applyClientAssoc3D();
+            this._applyClientGlow();
             this._applyLiveRates(update.linkRates || {});
         } catch (err) {
             // Keep ticking; transient errors are fine.
