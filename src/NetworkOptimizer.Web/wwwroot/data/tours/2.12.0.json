@@ -37,6 +37,17 @@
       "placement": "top"
     },
     {
+      "id": "3d-map-heatmap",
+      "level": "minor",
+      "url": "/monitoring?tab=live",
+      "selector": "[data-tour=\"lan-flow-map-heatmap\"]",
+      "title": "Wi-Fi Heatmap in 3D",
+      "listLabel": "See your Wi-Fi coverage on every wall, floor, and ceiling",
+      "body": "Turn on **Wi-Fi heatmap** in **Overlays** to paint the **Signal Map**'s coverage across your 3D buildings and the ground around them, in the same colors.\n\nPick **2.4 GHz**, **5 GHz**, or **6 GHz** below it. Walls show how the signal changes from floor to ceiling.",
+      "placement": "left",
+      "optional": true
+    },
+    {
       "id": "client-path-ping",
       "level": "minor",
       "badge": "improved",

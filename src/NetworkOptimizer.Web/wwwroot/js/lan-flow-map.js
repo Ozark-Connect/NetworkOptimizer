@@ -162,7 +162,7 @@ class MapAOPass extends GTAOPass {
         });
     }
 }
-import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=177';
+import { buildBuildings, updateWallCutaway } from './lan-flow-buildings.js?v=178';
 import { DEPTH, deviceIconUrl, estimateRealSizeM, isOutdoorApModel, isPanelModel, isRackModel, isRoundBody, isSlimModel, isStandMountModel, getBody, loadBody, makeBodyMesh, poseQuaternion } from './lan-flow-device-mesh.js?v=12';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
@@ -173,6 +173,7 @@ import * as lanHealth from './lan-health-map.js?v=1';
 import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
 import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=40';
 import { floorMainLoop } from './lan-flow-openings.js?v=41';
+import { HeatmapOverlay } from './lan-flow-heatmap.js?v=1';
 
 const COLORS = {
     background: 0x1c2128,
@@ -550,6 +551,7 @@ export class LanFlowMap {
             clouds: true,
             speedTests: false,
             buildings: true,
+            heatmap: false,
         };
         try {
             const saved = JSON.parse(localStorage.getItem(this._storagePrefix + 'Overlays'));
@@ -557,6 +559,11 @@ export class LanFlowMap {
         } catch {
             this._overlays = { ...defaultOverlays };
         }
+        // The Wi-Fi heatmap on walls, floors, and ground (lan-flow-heatmap.js), on the band saved with it.
+        let heatBand = '5';
+        try { heatBand = localStorage.getItem(this._storagePrefix + 'HeatmapBand') || '5'; } catch {}
+        this._heatmap = new HeatmapOverlay({ onStops: (stops) => this._renderHeatLegend(stops) });
+        this._heatmap.band = ['2.4', '5', '6'].includes(heatBand) ? heatBand : '5';
         this._filter = {
             text: '',
             bands: { '2.4': true, '5': true, '6': true },
@@ -1207,6 +1214,7 @@ export class LanFlowMap {
     }
 
     dispose() {
+        this._heatmap?.dispose();
         if (this._healthUnsub) { this._healthUnsub(); this._healthUnsub = null; }
         // Leaving the page saves the view (pagehide); unmounting does too, before the listeners go.
         this._saveCameraOnLeave?.();
@@ -1372,6 +1380,7 @@ export class LanFlowMap {
         this.buildingGroup = buildBuildings(snap, { tier: this._tier, maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy() });
         this.buildingGroup.visible = this._overlays.buildings;
         this.scene.add(this.buildingGroup);
+        this._heatmap?.attach(this.buildingGroup, snap);
         this._fitSun();
         this._setAoRadius();
         this._shadowDirty = true;
@@ -4612,20 +4621,40 @@ export class LanFlowMap {
             ['wiredClients', 'Wired clients'],
             ['clouds', 'WAN globes'],
             ['buildings', 'Buildings'],
+            ['heatmap', 'Wi-Fi heatmap'],
             // TODO: Speed test path overlay needs rework - see research/monitoring/3d-map-overlays-TODO.md
         ];
         for (const [key, label] of overlayDefs) {
             const row = document.createElement('div');
             row.className = `lan-flow-map-toggle ${this._overlays[key] ? 'is-on' : ''}`;
             row.innerHTML = `<span>${label}</span><span class="lan-flow-map-toggle-pill"></span>`;
+            if (key === 'heatmap') row.dataset.tour = 'lan-flow-map-heatmap';
             row.addEventListener('click', () => {
                 this._overlays[key] = !this._overlays[key];
                 row.classList.toggle('is-on', this._overlays[key]);
                 this._applyOverlayVisibility();
                 if (key === 'speedTests') this._renderSpeedTestOverlay();
+                if (key === 'heatmap') this._applyHeatmap();
                 try { localStorage.setItem(this._storagePrefix + 'Overlays', JSON.stringify(this._overlays)); } catch {}
             });
             controlsBody.appendChild(row);
+            if (key === 'heatmap') {
+                // The heatmap's band: one at a time, shown while it is on.
+                const bands = document.createElement('div');
+                bands.className = 'lan-flow-map-chips lan-flow-map-heat-bands';
+                bands.innerHTML = ['2.4', '5', '6'].map((b) => `<span class="lan-flow-map-chip" data-heat-band="${b}" role="button" tabindex="0">${b} GHz</span>`).join('');
+                for (const chip of bands.querySelectorAll('[data-heat-band]')) {
+                    const pick = () => {
+                        this._heatmap.setBand(chip.dataset.heatBand);
+                        try { localStorage.setItem(this._storagePrefix + 'HeatmapBand', chip.dataset.heatBand); } catch {}
+                        this._applyHeatmap();
+                    };
+                    chip.addEventListener('click', (e) => { e.stopPropagation(); pick(); });
+                    chip.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); pick(); } });
+                }
+                controlsBody.appendChild(bands);
+                this._panels.heatBands = bands;
+            }
         }
         // The detail tier: on = high (relief, ambient occlusion, full textures), off = low. Saved per browser.
         const detailRow = document.createElement('div');
@@ -4688,10 +4717,10 @@ export class LanFlowMap {
 
         // Legend (bottom-right)
         const legend = this._makePanel('lan-flow-map-legend');
-        legend.innerHTML = `
+        legend.innerHTML = `<span class="lan-flow-map-legend-flow">
             <span class="lan-flow-map-legend-dot down"></span> Download
             <span class="lan-flow-map-legend-dot up"></span> Upload
-        `;
+        </span><span class="lan-flow-map-legend-heat" hidden></span>`;
         this._panels.legend = legend;
 
         // Height in Map mode: two stacked buttons above the legend, each held like its key (a phone has no Q/E; on a
@@ -5318,7 +5347,39 @@ export class LanFlowMap {
     _applyOverlayVisibility() {
         if (this.cloudGroup) this.cloudGroup.visible = this._overlays.clouds;
         if (this.buildingGroup) this.buildingGroup.visible = this._overlays.buildings;
+        this._applyHeatmap();
         this._applyFilter();
+    }
+
+    // The Wi-Fi heatmap's toggle, band chips, and legend follow its overlay switch and band.
+    _applyHeatmap() {
+        const on = !!this._overlays.heatmap;
+        this._heatmap?.setEnabled(on);
+        const bands = this._panels?.heatBands;
+        if (bands) {
+            bands.hidden = !on;
+            for (const c of bands.querySelectorAll('[data-heat-band]')) c.classList.toggle('is-on', c.dataset.heatBand === this._heatmap.band);
+        }
+        const legend = this._panels?.legend;
+        if (legend && !on) {
+            legend.querySelector('.lan-flow-map-legend-heat').hidden = true;
+            legend.querySelector('.lan-flow-map-legend-flow').hidden = false;
+        }
+        this._shadowDirty = true;
+    }
+
+    // The ramp the heatmap colors on, strongest at the right, with the 2D legend's dBm marks.
+    _renderHeatLegend(stops) {
+        const legend = this._panels?.legend;
+        if (!legend || !stops?.length) return;
+        const heat = legend.querySelector('.lan-flow-map-legend-heat');
+        const lo = stops[stops.length - 1].dbm, hi = stops[0].dbm;
+        const at = (d) => ((d - lo) / Math.max(1, hi - lo)) * 100;
+        const grad = [...stops].reverse().map((s) => `${s.hex} ${at(s.dbm).toFixed(1)}%`).join(', ');
+        heat.innerHTML = `<span class="lan-flow-map-heat-bar" style="background: linear-gradient(to right, ${grad})"></span>`
+            + `<span class="lan-flow-map-heat-scale"><span>${lo} dBm</span><span>${hi} dBm</span></span>`;
+        heat.hidden = false;
+        legend.querySelector('.lan-flow-map-legend-flow').hidden = true;
     }
 
     // ------------------------------------------------------------------------

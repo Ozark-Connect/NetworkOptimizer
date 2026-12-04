@@ -20330,17 +20330,48 @@ tr.stats-row-filtered {
     background: rgba(51, 133, 214, 0.15);
 }
 /* WiFi band pills use the canonical band palette (matches WiFi Optimizer). */
-.lan-flow-map-chip[data-band="2.4"].is-on {
+.lan-flow-map-chip[data-band="2.4"].is-on,
+.lan-flow-map-chip[data-heat-band="2.4"].is-on {
     border-color: var(--band-24-color);
     background: color-mix(in srgb, var(--band-24-color) 18%, transparent);
 }
-.lan-flow-map-chip[data-band="5"].is-on {
+.lan-flow-map-chip[data-band="5"].is-on,
+.lan-flow-map-chip[data-heat-band="5"].is-on {
     border-color: var(--band-5-color);
     background: color-mix(in srgb, var(--band-5-color) 18%, transparent);
 }
-.lan-flow-map-chip[data-band="6"].is-on {
+.lan-flow-map-chip[data-band="6"].is-on,
+.lan-flow-map-chip[data-heat-band="6"].is-on {
     border-color: var(--band-6-color);
     background: color-mix(in srgb, var(--band-6-color) 18%, transparent);
+}
+/* The legend's two faces: Download / Upload, or the Wi-Fi heatmap's signal ramp while that overlay is on. */
+.lan-flow-map-legend-flow {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+.lan-flow-map-legend-flow[hidden],
+.lan-flow-map-legend-heat[hidden],
+.lan-flow-map-heat-bands[hidden] {
+    display: none;
+}
+.lan-flow-map-legend-heat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 160px;
+}
+.lan-flow-map-heat-bar {
+    display: block;
+    height: 8px;
+    border-radius: 4px;
+}
+.lan-flow-map-heat-scale {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    font-size: 0.7rem;
 }
 .lan-flow-map-legend-dot {
     width: 10px;

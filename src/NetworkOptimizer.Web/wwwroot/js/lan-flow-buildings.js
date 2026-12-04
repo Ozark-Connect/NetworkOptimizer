@@ -417,6 +417,7 @@ export function buildBuildings(snap, opts = {}) {
             _wallH = floor.wallHeightM > 0.5 ? floor.wallHeightM : STOREY_M;
             const wallHScene = _wallH * scale;
             const floorY = floor.z * scale;
+            const heatFirst = bGroup.children.length;
             const sFloor = structural.floors[fi];
 
             const kind = _floorSurfaceKind(floor, surface);
@@ -479,6 +480,8 @@ export function buildBuildings(snap, opts = {}) {
                 const below = _ceilingUnderFloor(builtStructural, floor, scale, floorY, wallHScene, !!crawlWall, upperHoles);
                 if (below) bGroup.add(below);
             }
+            // The Wi-Fi heatmap colors what this floor's pass built by this floor's signal (lan-flow-heatmap.js).
+            for (const o of bGroup.children.slice(heatFirst)) o.userData.heatFloor = { num: floor.floorNumber, y0: floorY };
         });
 
         if (roofPlan) {
@@ -490,7 +493,10 @@ export function buildBuildings(snap, opts = {}) {
 
         group.add(bGroup);
     });
+    const groundFirst = group.children.length;
     _buildGroundShadow(structurals, scale, group, grades, groundAtXZ);
+    for (const o of group.children.slice(groundFirst)) o.userData.heatFloor = { ground: true };
+    group.userData.scale = scale;
 
     return group;
 }

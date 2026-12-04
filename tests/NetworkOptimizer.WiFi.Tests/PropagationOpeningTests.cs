@@ -167,6 +167,18 @@ public class PropagationOpeningTests
     }
 
     [Fact]
+    public void Heatmap_AtAHigherReceiver_IsStrongerNearACeilingAp()
+    {
+        // A grid round a ceiling AP: a receiver 2.2 m up is nearer it than one at the default 1.0 m.
+        var walls = new Dictionary<int, List<PropagationWall>>();
+        var low = _svc.ComputeHeatmap(LatAt(-2), LngAt(-2), LatAt(2), LngAt(2), "5", new() { Ap() }, walls, 1, 1.0);
+        var high = _svc.ComputeHeatmap(LatAt(-2), LngAt(-2), LatAt(2), LngAt(2), "5", new() { Ap() }, walls, 1, 1.0, null, 2.2);
+        high.Data.Max().Should().BeGreaterThan(low.Data.Max());
+        _svc.ComputeHeatmap(LatAt(-2), LngAt(-2), LatAt(2), LngAt(2), "5", new() { Ap() }, walls, 1, 1.0, null, 1.0).Data
+            .Should().Equal(low.Data);
+    }
+
+    [Fact]
     public void OnTheSameFloor_TheRayRunsFromTheApsRealHeight()
     {
         // A client right under a ceiling AP is 1.34 m below it, not beside it: the 3D distance is not ~0.

@@ -61,7 +61,8 @@ public class PropagationService
         Dictionary<int, List<PropagationWall>> wallsByFloor,
         int activeFloor,
         double gridResolutionMeters = 1.0,
-        List<BuildingFloorInfo>? buildings = null)
+        List<BuildingFloorInfo>? buildings = null,
+        double receiverHeightM = ReceiverHeightMeters)
     {
         var freqMhz = MaterialAttenuation.GetCenterFrequencyMhz(band);
 
@@ -124,7 +125,7 @@ public class PropagationService
                 {
                     var signal = ComputeSignalAtPoint(
                         ap, pointLat, pointLng, activeFloor, band, freqMhz, segmentsByFloor, buildings,
-                        ClientReceiveDeficitDb);
+                        ClientReceiveDeficitDb, receiverHeightM);
 
                     if (signal > bestSignal)
                         bestSignal = signal;

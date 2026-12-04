@@ -396,7 +396,10 @@ public static class FloorPlanEndpoints
 
             var result = propagationSvc.ComputeHeatmap(
                 request.SwLat.Value, request.SwLng.Value, request.NeLat.Value, request.NeLng.Value,
-                request.Band, placedAps, cached.WallsByFloor, activeFloor, request.GridResolutionMeters, cached.BuildingFloorInfos);
+                request.Band, placedAps, cached.WallsByFloor, activeFloor, request.GridResolutionMeters, cached.BuildingFloorInfos,
+                Math.Clamp(request.ReceiverHeightM ?? 1.0, 0.0, 10.0));
+            result.Stops = NetworkOptimizer.WiFi.Helpers.SignalClassification.GetSignalGradient(request.Band)
+                .Select(s => new NetworkOptimizer.WiFi.Models.HeatmapStop { Dbm = s.Dbm, Hex = s.Hex }).ToList();
 
             // Apply calibration adjustment from real-world signal measurements if provided.
             // Filter to measurements matching the active heatmap band.
