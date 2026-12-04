@@ -841,6 +841,22 @@ public sealed class LanHealthEngine
             report.Links.First(l => l.Link.Id == note.LinkId).Findings.Add(note);
             report.Findings.Add(note);
         }
+        try
+        {
+            var changes = await db.ConfigChanges.AsNoTracking().Where(c => c.OccurredAt >= from && c.OccurredAt < to).ToListAsync(ct);
+            if (changes.Count > 0)
+            {
+                var ids = changes.Select(c => c.Id).ToList();
+                var objects = await db.ConfigChangeObjects.AsNoTracking().Where(o => ids.Contains(o.ChangeId)).ToListAsync(ct);
+                var macById = topology.Devices.Where(d => !string.IsNullOrEmpty(d.Id)).GroupBy(d => d.Id)
+                    .ToDictionary(g => g.Key, g => LanLinkBuilder.Mac(g.First().Mac));
+                foreach (var l in report.Links) l.Changes = LinkChanges(l.Link, changes, objects, macById);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN Health: config changes unavailable for {Site}", _slug);
+        }
         foreach (var l in report.Links)
             l.ProbeTargetId = topology.TargetDevices.FirstOrDefault(kv => topology.EnabledTargets.Contains(kv.Key)
                 && string.Equals(kv.Value, l.Link.Downstream.DeviceMac, StringComparison.OrdinalIgnoreCase)).Key;
@@ -853,6 +869,24 @@ public sealed class LanHealthEngine
         report.Ready = history.Count > 0 || live.Count > 0;
         if (topology.Links.Count > 0) lock (_reports) _reports[key] = (DateTime.UtcNow, report);
         return report;
+    }
+
+    /// <summary>
+    /// The changes that touch a link, oldest first: a device change with a field on either end's port, or a change to
+    /// the port profile on its upstream port. A device change elsewhere on the same switch is not this link's.
+    /// </summary>
+    internal static List<LinkChange> LinkChanges(LinkRecord link, IReadOnlyList<ConfigChange> changes,
+        IReadOnlyList<ConfigChangeObject> objects, IReadOnlyDictionary<string, string> macById)
+    {
+        bool OnPort(ConfigChangeObject o, string mac, int? port) => port is int p
+            && macById.TryGetValue(o.ObjectId, out var m) && string.Equals(m, mac, StringComparison.OrdinalIgnoreCase)
+            && o.FieldsJson.Contains($"port_overrides[port_idx={p}]", StringComparison.Ordinal);
+        var touching = objects.Where(o => o.Collection == "device"
+                ? OnPort(o, link.Upstream.DeviceMac, link.Upstream.PortIdx) || OnPort(o, link.Downstream.DeviceMac, link.Downstream.PortIdx)
+                : o.Collection == "portconf" && !string.IsNullOrEmpty(link.UpstreamPort.PortProfileId) && o.ObjectId == link.UpstreamPort.PortProfileId)
+            .Select(o => o.ChangeId).ToHashSet();
+        return changes.Where(c => touching.Contains(c.Id)).OrderBy(c => c.OccurredAt)
+            .Select(c => new LinkChange(DateTime.SpecifyKind(c.OccurredAt, DateTimeKind.Utc), ChangeDetail.Format(c.ActorName, c.Summary))).ToList();
     }
 
     /// <summary>The hours a report computes live: the current one, and the last closed one until the tick stores it.</summary>

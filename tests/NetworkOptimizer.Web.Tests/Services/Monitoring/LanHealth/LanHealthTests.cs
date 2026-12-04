@@ -799,6 +799,47 @@ public class LanHealthTests
     }
 
     [Fact]
+    public void LinkChanges_TakesItsPortAndProfile_EvenWithNoDropToExplain()
+    {
+        var link = new LinkRecord
+        {
+            Id = "sw|3-ap", Kind = LinkKind.FabricWired,
+            Upstream = new LinkEnd { DeviceMac = SwitchMac, DeviceName = "Switch A", DeviceType = DeviceType.Switch, PortIdx = 3 },
+            Downstream = new LinkEnd { DeviceMac = ApMac, DeviceName = "AP 1", DeviceType = DeviceType.AccessPoint, PortIdx = 1 },
+            UpstreamPort = new PortConfig { PortProfileId = "profile-ap" },
+        };
+        var t = new DateTime(2026, 1, 10, 0, 0, 0, DateTimeKind.Utc);
+        var changes = new List<NetworkOptimizer.Storage.Models.ConfigChange>
+        {
+            new() { Id = 1, OccurredAt = t, ActorName = "Admin", Summary = "Device Switch A: Port 3 Port Profile" },
+            new() { Id = 2, OccurredAt = t.AddHours(1), ActorName = "Admin", Summary = "Device Switch A: Port 13 PoE" },
+            new() { Id = 3, OccurredAt = t.AddHours(12), ActorName = "Admin", Summary = "Port Profile AP: Port Mode" },
+            new() { Id = 4, OccurredAt = t.AddHours(13), ActorName = "Admin", Summary = "Port Profile Other: Port Mode" },
+        };
+        var objects = new List<NetworkOptimizer.Storage.Models.ConfigChangeObject>
+        {
+            new() { ChangeId = 1, Collection = "device", ObjectId = "dev-sw", FieldsJson = "[{\"Path\":\"port_overrides[port_idx=3].portconf_id\"}]" },
+            // Port 13 on the same switch is another link's.
+            new() { ChangeId = 2, Collection = "device", ObjectId = "dev-sw", FieldsJson = "[{\"Path\":\"port_overrides[port_idx=13].poe_mode\"}]" },
+            new() { ChangeId = 3, Collection = "portconf", ObjectId = "profile-ap", FieldsJson = "[{\"Path\":\"stp_edge_state\"}]" },
+            new() { ChangeId = 4, Collection = "portconf", ObjectId = "profile-other", FieldsJson = "[{\"Path\":\"stp_edge_state\"}]" },
+        };
+        var macById = new Dictionary<string, string> { ["dev-sw"] = SwitchMac };
+
+        var found = LanHealthEngine.LinkChanges(link, changes, objects, macById);
+
+        found.Select(c => c.At).Should().Equal(t, t.AddHours(12));
+        found[1].Detail.Should().Be(ChangeDetail.Format("Admin", "Port Profile AP: Port Mode"));
+
+        // The link page lists the profile change after the drops even though it explained none.
+        var health = new LinkHealth { Link = link, Changes = found };
+        health.Incidents.Add(new LinkIncident { Start = t.AddSeconds(4), End = t.AddSeconds(10), Kind = IncidentKind.Drop,
+            Explained = ExplainReason.PortProfileChanged, ExplainedDetail = found[0].Detail });
+        health.Incidents.Add(new LinkIncident { Start = t.AddHours(5), End = t.AddHours(5).AddSeconds(5), Kind = IncidentKind.Drop });
+        health.AllChanges().Should().Equal(found);
+    }
+
+    [Fact]
     public void HourImpairment_ConditionReadsThePointsBeforeTheQuietDecay()
     {
         // A 20-point flap 18 hours quiet: its points already carry the 0.75 decay, and the condition applies it once.

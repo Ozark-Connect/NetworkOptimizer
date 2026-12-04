@@ -429,6 +429,9 @@ public enum ExclusionLevel
 /// <summary>Per source, for one link: how many incidents it caught of those it should have.</summary>
 public sealed record SourceCoverage(LinkSource Source, int Caught, int Total, bool Observing, DateTime? Since);
 
+/// <summary>A Change Control change on a link: when, and its packed <see cref="ChangeDetail"/>.</summary>
+public sealed record LinkChange(DateTime At, string Detail);
+
 /// <summary>One link's evaluation over a window.</summary>
 public sealed class LinkHealth
 {
@@ -441,6 +444,22 @@ public sealed class LinkHealth
     public UpgradeSuspect? UpgradeSuspect { get; set; }
     /// <summary>The fabric probe target for the link's downstream device, for the jump to Network Performance.</summary>
     public string? ProbeTargetId { get; set; }
+    /// <summary>
+    /// Change Control changes to this link's ports or its port profile in the window, oldest first, whether or not a
+    /// drop came with them: a fix that caused no relink still shows on the link page.
+    /// </summary>
+    public List<LinkChange> Changes { get; set; } = [];
+
+    /// <summary>
+    /// <see cref="Changes"/> plus any change that explained a drop here without touching this port (a device-wide
+    /// setting), oldest first. An explained drop dates its change by the drop, so one within minutes of a listed change
+    /// with the same detail is that change.
+    /// </summary>
+    public List<LinkChange> AllChanges() => Changes
+        .Concat(Incidents.Where(i => i.Explained == ExplainReason.PortProfileChanged && !string.IsNullOrEmpty(i.ExplainedDetail)
+                && !Changes.Any(c => c.Detail == i.ExplainedDetail && Math.Abs((i.Start - c.At).TotalMinutes) <= 10))
+            .Select(i => new LinkChange(i.Start, i.ExplainedDetail!)))
+        .GroupBy(c => (c.At, c.Detail)).Select(g => g.First()).OrderBy(c => c.At).ToList();
     public int Drops => (int)Incidents.Where(i => !i.IsExplained && i.Kind is IncidentKind.Drop or IncidentKind.Relink).Sum(i => i.Count);
     public int DropsExplained => (int)Incidents.Where(i => i.IsExplained && i.Kind is IncidentKind.Drop or IncidentKind.Relink).Sum(i => i.Count);
     public double ErrorsUpstreamRx { get; set; }
