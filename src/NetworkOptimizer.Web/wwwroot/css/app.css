@@ -20881,6 +20881,10 @@ tr.stats-row-filtered {
 .lan-flow-map-tooltip-row .v {
     color: var(--text-primary);
 }
+.lan-flow-map-tooltip-hint {
+    margin-top: 0.25rem;
+    color: var(--text-secondary);
+}
 .lan-flow-map-panel-body {
     overflow: hidden;
     max-height: 190px;
