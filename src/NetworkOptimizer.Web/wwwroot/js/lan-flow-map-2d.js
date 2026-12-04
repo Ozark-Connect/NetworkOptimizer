@@ -1527,6 +1527,7 @@ class LanFlowMap2D {
         else if(d.kind===NK.AP&&d.mac)hint=`${gesture} for Clients`;
         else if((d.kind===NK.Switch||d.kind===NK.Gateway)&&d.mac&&(window.__portStatsTable||this._liveOnly))hint=`${gesture} for Port Statistics`;
         else if((d.kind===NK.WifiClient||d.kind===NK.WiredClient)&&(d.mac||d.ip))hint=`${gesture} for client details`;
+        else if(d.kind===NK.VirtualHub&&d.ip)hint=`${gesture} for client details`;
 
         // An overlay tip (Firmware Rollout) leads: it is why the node is marked at all.
         const ovTip=this._nodeOverlays?.[d.id]?.tip;

@@ -3146,7 +3146,10 @@ export class LanFlowMap {
                 continue;
             }
             el.classList.remove('is-badge-only');
-            if (el.dataset.capTip && el.getAttribute('data-tooltip') !== el.dataset.capTip) el.setAttribute('data-tooltip', el.dataset.capTip);
+            // A pill over a link LAN Health has a page for opens it on a double-click (the mouse only: a finger goes to the map).
+            const tip = [el.dataset.capTip, this._linkHealth?.get(linkId)?.href ? 'Double-click for LAN Health' : null].filter(Boolean).join('\n');
+            if (!tip) el.removeAttribute('data-tooltip');
+            else if (el.getAttribute('data-tooltip') !== tip) el.setAttribute('data-tooltip', tip);
             el.innerHTML = `<span class="down">↓ ${formatBps(down)}</span><span class="up">↑ ${formatBps(up)}</span>`;
             if (entry.healthEl) el.appendChild(entry.healthEl);
             el._wStale = true;
@@ -5868,12 +5871,10 @@ export class LanFlowMap {
             } else if (Number.isFinite(link.capacityBps) && link.capacityBps > 0) {
                 capTip = `${capLabel}: ${formatCapacity(link.capacityBps)}`;
             }
-            if (capTip) {
-                el.dataset.capTip = capTip;
-                el.setAttribute('data-tooltip', capTip);
-                el.setAttribute('data-tooltip-hover-only', '');
-                el.setAttribute('data-tooltip-delay', '500');
-            }
+            // The text itself is set by _refreshLinkLabels, which adds the double-click line once LAN Health loads.
+            if (capTip) el.dataset.capTip = capTip;
+            el.setAttribute('data-tooltip-hover-only', '');
+            el.setAttribute('data-tooltip-delay', '500');
             // Pills accept pointer events for the tooltip, which would swallow
             // the scroll wheel - forward it to the canvas so zoom keeps working.
             el.addEventListener('wheel', (e) => {
@@ -6674,12 +6675,25 @@ export class LanFlowMap {
                 rows.push(['Upload', formatBps(egressBps)]);
             }
         }
+        const hint = this._openHint(node);
         const html = `<div class="lan-flow-map-tooltip-title">${escapeHtml(node.name || node.mac || '')}</div>` +
-            rows.map(([k, v]) => `<div class="lan-flow-map-tooltip-row"><span>${k}</span><span class="v">${escapeHtml(String(v))}</span></div>`).join('');
+            rows.map(([k, v]) => `<div class="lan-flow-map-tooltip-row"><span>${k}</span><span class="v">${escapeHtml(String(v))}</span></div>`).join('') +
+            (hint ? `<div class="lan-flow-map-tooltip-hint">${hint}</div>` : '');
         this._tooltipEl.innerHTML = html;
         _placeInStage(this._tooltipEl, this.stage, this._pointerScreen.x, this._pointerScreen.y, 14);
         this._tooltipEl.classList.add('is-visible');
         this._hoverTarget = node;
+    }
+
+    // What a double-click on this node opens, worded as the 2D map words it (mirrors _onDoubleClick).
+    _openHint(node) {
+        const gesture = this._touch ? 'Double-tap' : 'Double-click';
+        if (node.cellularModemId != null && node.kind !== NODE_KIND.Gateway) return `${gesture} for Stats`;
+        if (node.kind === NODE_KIND.AccessPoint && node.mac) return `${gesture} for Clients`;
+        if ((node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway) && node.mac) return `${gesture} for Port Statistics`;
+        if ((node.kind === NODE_KIND.WifiClient || node.kind === NODE_KIND.WiredClient) && (node.mac || node.ip)) return `${gesture} for client details`;
+        if (node.kind === NODE_KIND.VirtualHub && node.ip) return `${gesture} for client details`;
+        return '';
     }
 
     _clearHover() {
