@@ -108,6 +108,9 @@ public static class LanHealthDetectors
         return null;
     }
 
+    /// <summary>Hours without an incident after which a Link Flapping or Link Errors finding has cleared and reads as Info.</summary>
+    internal const double ClearedHours = 24;
+
     // ---- 1 Link drops (and the drop-and-retrain signature) ----
     internal static LinkFinding? LinkDrops(LinkEvidence ev, IReadOnlyList<LinkIncident> incidents, FindingText text)
     {
@@ -137,10 +140,18 @@ public static class LanHealthDetectors
             parts.Add($"Started {text.Time(onset)}, with none in the {(days == 1 ? "day" : $"{days} days")} before.");
         if (ErrorAsymmetry(ev) is { } asym)
             parts.Add($"Errors only on the {asym.End} side.");
-        // A change made to fix it that the drops outlived.
+        var lastDrop = drops.Max(i => i.End);
+        var quietHours = (ev.To - lastDrop).TotalHours;
+        var quiet = LanHealthScorer.QuietFactor(quietHours);
+        // A change made to fix it that the drops outlived, and whether they have since stopped.
         var lastChange = incidents.Where(i => i.Explained == ExplainReason.PortProfileChanged).OrderByDescending(i => i.Start).FirstOrDefault();
-        if (lastChange != null && drops.Any(d => d.Start > lastChange.Start))
-            parts.Add($"Still dropping after the {text.Time(lastChange.Start)} change.");
+        var outlived = lastChange != null && drops.Any(d => d.Start > lastChange.Start);
+        if (outlived && quiet < 1)
+            parts.Add($"Dropped after the {text.Time(lastChange!.Start)} change, but none since {text.Time(lastDrop)}.");
+        else if (outlived)
+            parts.Add($"Still dropping after the {text.Time(lastChange!.Start)} change.");
+        else if (quiet < 1)
+            parts.Add($"None since {text.Time(lastDrop)}.");
         // Debounce delays a link-down report, so a switch that missed drops other sources saw is explained by it.
         var debounce = ev.Link.UpstreamPort.LinkDebounce;
         if (debounce is "Auto" or "Manual" && drops.Any(d => d.MissedBy.Contains(LinkSource.SwitchLinkDownCount)))
@@ -166,15 +177,14 @@ public static class LanHealthDetectors
             pts *= ScoreCurve.Interpolate((ev.To - since).TotalDays, (2, 1.0), (7, 1.25), (14, 1.5));
         // An end client restarting is the client's trouble, not the link's: a small cost and no alert.
         if (restartSpeed != null) pts = Math.Min(RestartPointsCap, pts);
-        var lastDrop = drops.Max(i => i.End);
         var full = Math.Min(90, pts);
-        var quiet = LanHealthScorer.QuietFactor((ev.To - lastDrop).TotalHours);
-        if (quiet < 1) parts.Add($"None since {text.Time(lastDrop)}.");
         return new LinkFinding
         {
             Detector = Detectors.LinkDrops,
             LinkId = ev.Link.Id,
-            Severity = ev.Link.IsFabric && !leafMesh ? (perDay >= 10 ? FindingSeverity.Critical : FindingSeverity.Warning) : FindingSeverity.Info,
+            // Past a day without a drop the fault has cleared: Info, whatever it was while dropping.
+            Severity = ev.Link.IsFabric && !leafMesh && quietHours <= ClearedHours
+                ? (perDay >= 10 ? FindingSeverity.Critical : FindingSeverity.Warning) : FindingSeverity.Info,
             Class = "Link Flapping",
             Title = Title("Link Flapping", ev.Link),
             Body = string.Join(" ", parts),
@@ -336,7 +346,7 @@ public static class LanHealthDetectors
         {
             Detector = asym != null ? Detectors.ErrorAsymmetry : Detectors.StableLinkErrors,
             LinkId = ev.Link.Id,
-            Severity = ev.Link.IsFabric ? FindingSeverity.Warning : FindingSeverity.Info,
+            Severity = ev.Link.IsFabric && (last is not DateTime at || (ev.To - at).TotalHours <= ClearedHours) ? FindingSeverity.Warning : FindingSeverity.Info,
             Class = "Link Errors",
             Title = Title("Link Errors", ev.Link),
             Body = body,

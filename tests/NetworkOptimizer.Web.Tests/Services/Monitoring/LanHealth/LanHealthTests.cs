@@ -787,6 +787,8 @@ public class LanHealthTests
         flap.Points.Should().BeApproximately(flap.FullPoints!.Value * factor, 1e-9);
         if (factor < 1) flap.Body.Should().Contain("None since");
         else flap.Body.Should().NotContain("None since");
+        // Past a day clear, the finding reads as Info.
+        flap.Severity.Should().Be(quietHours > LanHealthDetectors.ClearedHours ? FindingSeverity.Info : FindingSeverity.Warning);
 
         var errorEv = new LinkEvidence
         {
@@ -796,6 +798,25 @@ public class LanHealthTests
         var burst = new LinkIncident { Start = last.AddMinutes(-5), End = last, Kind = IncidentKind.ErrorBurst, Count = 200 };
         var errors = LanHealthDetectors.StableLinkErrors(errorEv, [burst], FindingText.Utc)!;
         errors.Points.Should().BeApproximately(errors.FullPoints!.Value * factor, 1e-9);
+        errors.Severity.Should().Be(quietHours > LanHealthDetectors.ClearedHours ? FindingSeverity.Info : FindingSeverity.Warning);
+    }
+
+    [Fact]
+    public void LinkDrops_ThatOutlivedAChangeThenStopped_SaysBoth()
+    {
+        var link = ApLink();
+        var now = new DateTime(2026, 1, 22, 0, 0, 0, DateTimeKind.Utc);
+        List<LinkIncident> Drops(DateTime last) => Enumerable.Range(0, 8).Select(i => new LinkIncident
+            { Start = last.AddMinutes(-i * 5).AddSeconds(-5), End = last.AddMinutes(-i * 5), Kind = IncidentKind.Drop }).ToList();
+        var change = new LinkIncident { Start = now.AddHours(-40), End = now.AddHours(-40), Kind = IncidentKind.Relink, Explained = ExplainReason.PortProfileChanged };
+        var ev = new LinkEvidence { Link = link, From = now.AddHours(-48), To = now };
+
+        var cleared = LanHealthDetectors.LinkDrops(ev, [.. Drops(now.AddHours(-20)), change], FindingText.Utc)!.Body;
+        cleared.Should().Contain($"Dropped after the {FindingText.Utc.Time(change.Start)} change, but none since {FindingText.Utc.Time(now.AddHours(-20))}.");
+        cleared.Should().NotContain("Still dropping").And.NotContain(" None since");
+
+        var ongoing = LanHealthDetectors.LinkDrops(ev, [.. Drops(now.AddHours(-2)), change], FindingText.Utc)!.Body;
+        ongoing.Should().Contain("Still dropping after the").And.NotContain("none since");
     }
 
     [Fact]
@@ -1116,7 +1137,7 @@ public class LanHealthTests
     public void LinkDrops_AWiredFabricLinkStillFlapsAtThree()
     {
         var now = new DateTime(2026, 1, 22, 0, 0, 0, DateTimeKind.Utc);
-        var drops = Enumerable.Range(0, 3).Select(i => new LinkIncident { Start = now.AddHours(-30 + i), End = now.AddHours(-30 + i).AddSeconds(3), Kind = IncidentKind.Drop }).ToList();
+        var drops = Enumerable.Range(0, 3).Select(i => new LinkIncident { Start = now.AddHours(-6 + i), End = now.AddHours(-6 + i).AddSeconds(3), Kind = IncidentKind.Drop }).ToList();
         var f = LanHealthDetectors.LinkDrops(new LinkEvidence { Link = ApLink(), From = now.AddHours(-48), To = now }, drops, FindingText.Utc)!;
         f.Severity.Should().Be(FindingSeverity.Warning);
         f.Quiet.Should().BeFalse();
