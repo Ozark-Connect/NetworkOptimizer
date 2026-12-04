@@ -116,7 +116,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Live WAN throughput chart
 - **3D LAN Flow Map** - live 3D topology with animated download and upload flows for all LAN traffic
   - Overlays: Wi-Fi clients, wired clients, WAN globes, buildings and floor plans from the Signal Map
-  - **Wi-Fi heatmap** in **Overlays**: the Signal Map's modeled signal painted on every wall, floor, ceiling, and the ground, for 2.4, 5, or 6 GHz in the Signal Map's colors; walls show the signal changing with height, and the legend shows the scale
+  - **Wi-Fi heatmap** in **Overlays**: the Signal Map's modeled signal painted across the 3D buildings and the ground, for 2.4, 5, or 6 GHz in the Signal Map's colors; walls show the signal changing with height, and the legend shows the scale
   - UniFi devices and clients drawn as 3D bodies built from their icons; a placed access point sits as it is mounted (ceiling, wall, or desktop) and faces the way its orientation arrow points on the Signal Map
   - Clients sized and shaped by what they are (phone, laptop, TV, desktop, appliance), relative to each other rather than to scale; a TV, a sound bar, or a big appliance (washer, dryer, range, fridge) sits parallel to the nearest wall
   - Buildings with wings get a gable roof per wing, joined in valleys, and floors that follow the drawn outline
@@ -371,7 +371,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Traceroute hops show their location (flag, city, country): the city a transit router's hostname names, checked against its round trip, else GeoLite2 City
   - Route Map: the traced path drawn on a map, city to city, with each point marked by what placed it (hostname, nearby hop, learned, or GeoLite2), and a dotted leg where hops in between did not answer
   - Set location: an Admin can set the city of any public hop from a trace table (Network Tools or ISP Health), install-wide, and the hops around it place against it
-  - Learned locations: a transit or peering router one trace placed by its hostname or a nearby hop keeps that city on later traces that only have GeoLite2 for it, install-wide (an address two sites place in different cities stays with each site); never anycast or the destination's own network
+  - Learned locations: a transit or peering router one trace placed by its hostname or a nearby hop keeps that city on later traces that only have GeoLite2 for it, install-wide (an address two sites place in different cities stays with each site); used only where it fits that trace's round trips, with the tooltip saying why when it does not; never anycast, the destination's own network, or a city borrowed from the nearest hop GeoLite2 places, which stands in for where the trace started
   - DNS lookups use the vantage's own resolver, which shows DNS segregation per network
   - **Other Sites** targets: each of your other sites' latest WAN address, for inter-site traces
 - **Inspect a Gateway Interface** - **Addresses and DHCP Lease**, **SFP Module**, and **Neighbors** (Gateway SSH)
