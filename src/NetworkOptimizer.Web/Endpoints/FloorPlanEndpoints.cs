@@ -393,6 +393,8 @@ public static class FloorPlanEndpoints
                 var disabled = new HashSet<string>(request.DisabledMacs, StringComparer.OrdinalIgnoreCase);
                 placedAps.RemoveAll(ap => disabled.Contains(ap.Mac));
             }
+            if (!string.IsNullOrEmpty(request.ApMac))
+                placedAps.RemoveAll(ap => !string.Equals(ap.Mac, request.ApMac, StringComparison.OrdinalIgnoreCase));
 
             var result = propagationSvc.ComputeHeatmap(
                 request.SwLat.Value, request.SwLng.Value, request.NeLat.Value, request.NeLng.Value,

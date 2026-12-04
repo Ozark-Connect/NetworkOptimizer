@@ -40,6 +40,12 @@ public class HeatmapRequest
     /// several heights per floor to color walls by height.
     /// </summary>
     public double? ReceiverHeightM { get; set; }
+
+    /// <summary>
+    /// Compute from this access point alone (null: every placed AP). The 3D map places a Wi-Fi client where its
+    /// own AP's predicted signal matches the signal it reports.
+    /// </summary>
+    public string? ApMac { get; set; }
 }
 
 /// <summary>One stop of the signal ramp the heatmap colors on: a dBm value and its color.</summary>

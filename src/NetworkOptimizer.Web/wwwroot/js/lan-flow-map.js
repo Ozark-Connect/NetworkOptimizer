@@ -471,6 +471,13 @@ const CABLE_LANE_STEP = 0.65;
 const CABLE_BEND_RADIUS = 0.15;
 const CABLE_BEND_SAMPLES = 12;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
+// Signal-fit placement (_signalFit): an AP's grid covers RADIUS_M round it at CELL_M; a spot's search walks out from
+// MIN_M in STEP_M; a miss of MISS_DB between predicted and reported signal halves a spot's score.
+const SIGNAL_FIT_RADIUS_M = 30;
+const SIGNAL_FIT_CELL_M = 0.5;
+const SIGNAL_FIT_MIN_M = 0.6;
+const SIGNAL_FIT_STEP_M = 0.25;
+const SIGNAL_FIT_MISS_DB = 3;
 // A Wi-Fi client's glow under the Wi-Fi heatmap: its width as a multiple of the body's bounding radius, never under
 // MIN_M; drawn at ORDER, its body just after it: over walls, pipes, and flow dots, under client labels (2).
 const HEAT_GLOW_SPAN = 3.2;
@@ -1372,6 +1379,7 @@ export class LanFlowMap {
             this._applyLiveRates(snap.liveRates || {});
             this._refreshCloudRttLabels();
             this._updateSignalMapHint();
+            this._loadSignalGrids(snap);
         } catch (err) {
             this.onError(err);
         }
@@ -1674,7 +1682,8 @@ export class LanFlowMap {
             const pp = positions.get(parentId);
             if (!pp) continue;
 
-            const room = this._placeInRoom(node.id, pp, p, CLIENT_MAX_PARENT_DIST, placedNear);
+            const fit = this._signalFit(node, snap.nodes.find((n) => n.id === parentId));
+            const room = this._placeInRoom(node.id, pp, p, CLIENT_MAX_PARENT_DIST, placedNear, fit);
             if (room) {
                 p.x = room.x; p.y = room.y; p.z = room.z;
                 placedNear.push(p);
@@ -3017,11 +3026,16 @@ export class LanFlowMap {
         const group = this._nodeMeshes.get(clientId);
         const apPos = this._positions.get(apId);
         if (!pos || !group || !apPos) return;
+        let fit, spot;
         if (explicitPos) {
             pos.x = explicitPos.x; pos.y = explicitPos.y; pos.z = explicitPos.z;
         } else if (pos.pinned) {
             // A device someone placed stays where they put it. Roaming changes which AP it talks
             // to, not where it physically is, so only the link is re-pointed below.
+        } else if ((fit = this._signalFit(group.userData?.node, this._nodeById(apId)))
+            && (spot = this._placeInRoom(clientId, apPos, null, 12, [...this._positions.values()].filter((p) => p !== pos), fit))) {
+            // A grid for the new AP: the client goes where its signal to that AP puts it.
+            pos.x = spot.x; pos.y = spot.y; pos.z = spot.z;
         } else {
             // Same scatter as a freshly-attached client (_addNodeIncremental): random
             // angle, 6-12 units out, slight y jitter - but seeded off the client id so
@@ -4173,7 +4187,9 @@ export class LanFlowMap {
 
     // A spot for a client inside its parent's room: an angle of its own, a radius bounded by how
     // far the room actually goes, and a nudge off anything already placed there.
-    _placeInRoom(nodeId, parentPos, current, preferred, taken) {
+    // With a signal fit (_signalFit), the distance along each direction is where the AP's predicted signal falls to the
+    // client's, and a spot is scored by how well it matches as well as by how empty it is.
+    _placeInRoom(nodeId, parentPos, current, preferred, taken, fit = null) {
         const scale = this._anchorScale ?? 1;
         // The floor this AP sits above: its base elevation is what client heights are measured
         // from, since an AP is usually on the ceiling and hanging clients under it would leave
@@ -4252,25 +4268,30 @@ export class LanFlowMap {
         const outline = floor?.outline;
         const wallMargin = 0.3 * scale;
         const overflow2 = (0.5 * scale) ** 2;
+        const reach = fit ? (angle) => this._signalReach(fit, parentPos, angle, scale) : null;
         if (outline && this._insideOutline(outline, parentPos.x, parentPos.z, 0)) {
-            const inside = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin);
-            if (inside.best && inside.score >= overflow2) return inside.best;
+            const inside = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit, reach);
+            if (inside.best && inside.clear >= overflow2) return inside.best;
         }
-        const anywhere = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0);
+        const anywhere = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach);
         return anywhere.best ?? { x: parentPos.x, y: parentPos.y - 1, z: parentPos.z, pinned: false };
     }
 
     // One pass of the spot search behind _placeInRoom: rings widening from baseDist, the emptiest
     // candidate scored by distance to anything already placed. With an outline, a candidate past
     // it is pulled back toward the AP until it is inside, and skipped if it cannot be.
-    _searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin) {
+    // With a fit, reach(angle) gives the radius instead of the rings, each ring loosening it a little more, and the
+    // score is the clearance discounted by the miss in dB.
+    _searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit = null, reach = null) {
         let best = null;
-        let bestScore = -1;
+        let bestScore = -1, bestClear = -1;
         for (let ring = 0; ring < 6; ring++) {
             const ringRadius = baseDist * (1 + ring * 0.12);
             for (let attempt = 0; attempt < 12; attempt++) {
-                const angle = baseAngle + (attempt === 0 && ring === 0 ? 0 : (rnd() - 0.5) * Math.PI);
-                let r = ringRadius * (0.9 + rnd() * 0.2);
+                // A fit looks all the way round: the half-circle facing baseAngle can hit the walls short of the
+                // client's distance in every direction.
+                const angle = baseAngle + (attempt === 0 && ring === 0 ? 0 : (rnd() - 0.5) * Math.PI * (fit ? 2 : 1));
+                let r = reach ? reach(angle) * (1 + (rnd() - 0.5) * 0.08 * (ring + 1)) : ringRadius * (0.9 + rnd() * 0.2);
                 if (outline) {
                     let tries = 0;
                     while (tries < 8 && !this._insideOutline(outline,
@@ -4302,14 +4323,30 @@ export class LanFlowMap {
                     const d2 = dx * dx + dz * dz + dy * dy;
                     if (d2 < nearest) nearest = d2;
                 }
-                if (nearest > bestScore) { bestScore = nearest; best = cand; }
-                // Roomy enough that looking further would only be churn.
-                if (nearest > roomy2) return { best: cand, score: nearest };
+                const miss = fit ? Math.abs((fit.at(cand.x, cand.z) ?? fit.target - SIGNAL_FIT_MISS_DB * 3) - fit.target) : 0;
+                const score = fit ? Math.min(nearest, roomy2) / (1 + (miss / SIGNAL_FIT_MISS_DB) ** 2) : nearest;
+                if (score > bestScore) { bestScore = score; bestClear = nearest; best = cand; }
+                // Roomy enough (and, with a fit, close enough) that looking further would only be churn.
+                if (nearest > roomy2 && miss < SIGNAL_FIT_MISS_DB / 2) return { best: cand, score, clear: nearest };
             }
             // A ring with a genuinely clear spot ends the search; otherwise widen.
             if (bestScore > clear2) break;
         }
-        return { best, score: bestScore };
+        return { best, score: bestScore, clear: bestClear };
+    }
+
+    // How far from the AP, along an angle in scene units, its predicted signal first falls to the client's: right by
+    // it for a client stronger than anywhere predicted, the weakest point in reach for one weaker than everywhere.
+    _signalReach(fit, from, angle, scale) {
+        const c = Math.cos(angle), s = Math.sin(angle), step = SIGNAL_FIT_STEP_M * scale;
+        let weakR = SIGNAL_FIT_MIN_M * scale, weak = Infinity;
+        for (let r = SIGNAL_FIT_MIN_M * scale; r <= SIGNAL_FIT_RADIUS_M * scale; r += step) {
+            const dbm = fit.at(from.x + c * r, from.z + s * r);
+            if (dbm == null) break;
+            if (dbm <= fit.target) return r;
+            if (dbm < weak) { weak = dbm; weakR = r; }
+        }
+        return weakR;
     }
 
     // Incremental client add: create mesh near parent, create link pipe + particles.
@@ -4344,7 +4381,8 @@ export class LanFlowMap {
             // Same room placement the layout pass uses, so a client that pops back in mid-playback
             // lands where it would have on a fresh load rather than on a ring of its own.
             const taken = [...this._positions.values()];
-            pos = this._placeInRoom(node.id, parentPos, null, 12, taken) || {
+            const fit = node.kind === NODE_KIND.WifiClient ? this._signalFit(node, this._nodeById(parentId)) : null;
+            pos = this._placeInRoom(node.id, parentPos, null, 12, taken, fit) || {
                 x: parentPos.x + Math.cos(Math.random() * Math.PI * 2) * 8,
                 y: parentPos.y - 1.5 + Math.random(),
                 z: parentPos.z + Math.sin(Math.random() * Math.PI * 2) * 8,
@@ -5406,9 +5444,7 @@ export class LanFlowMap {
         for (const group of this._nodeMeshes.values()) {
             const { core, node } = group.userData ?? {};
             if (!core || node?.kind !== NODE_KIND.WifiClient) continue;
-            const cs = this._currentClientStats?.[node.id];
-            const sig = cs?.signalDbm ?? node.signalDbm, band = String(cs?.band ?? node.band ?? '');
-            const key = band.startsWith('2') ? '2.4' : band.startsWith('6') ? '6' : band.startsWith('5') ? '5' : null;
+            const { sig, band: key } = this._clientSignal(node);
             const color = on && sig && key ? rampColor(stops?.[key], sig) : null;
             let glow = core.userData.heatGlow;
             if (!color) {
@@ -5426,6 +5462,132 @@ export class LanFlowMap {
             }
             glow.material.color.copy(color);
         }
+    }
+
+    // A Wi-Fi client's signal as its AP hears it and the band it is on ('2.4', '5', '6'): live, or at the scrubbed
+    // instant in playback.
+    _clientSignal(node) {
+        const cs = this._currentClientStats?.[node.id];
+        const sig = cs?.signalDbm ?? node.signalDbm, band = String(cs?.band ?? node.band ?? '');
+        return { sig: Number.isFinite(sig) ? sig : null, band: band.startsWith('2') ? '2.4' : band.startsWith('6') ? '6' : band.startsWith('5') ? '5' : null };
+    }
+
+    // ------------------------------------------------------------------------
+    // Signal-fit placement: an unplaced Wi-Fi client goes where its own AP's predicted signal, on its band, matches
+    // the signal the AP hears from it. The prediction is the Wi-Fi heatmap's model (walls, floors, AP height and
+    // pattern), already read as what a client reports. Signal gives a distance, never a direction: the room search
+    // keeps choosing the direction.
+    // ------------------------------------------------------------------------
+
+    // The floor number whose base elevation (metres) is nearest z, as the heatmap endpoint numbers floors.
+    _floorNumAt(z) {
+        let best = 1, gap = Infinity;
+        for (const b of this._buildings || []) for (const f of b.floors || []) {
+            const d = Math.abs((f.z ?? 0) - (z ?? 0));
+            if (d < gap) { gap = d; best = f.floorNumber; }
+        }
+        return best;
+    }
+
+    _signalKey(ap, band) {
+        return `${ap.mac.toLowerCase()}|${band}|${this._floorNumAt(ap.placement?.z)}`;
+    }
+
+    // The fit for one client on one AP: the target signal and the prediction at a scene point. Null without a
+    // signal, a band, a placed AP, or that AP's grid.
+    _signalFit(node, ap) {
+        const { sig, band } = this._clientSignal(node);
+        if (sig == null || !band || !ap?.mac || ap.placement?.source !== PLACEMENT_SOURCE.Anchor) return null;
+        const grid = this._signalGrids?.get(this._signalKey(ap, band));
+        if (!grid?.data) return null;
+        const scale = this._anchorScale ?? 1;
+        return { target: sig, at: (x, z) => grid.at(-x / scale, z / scale) };
+    }
+
+    // The node an id names, from the meshes (historic clients included) or the snapshot.
+    _nodeById(id) {
+        return this._nodeMeshes.get(id)?.userData?.node ?? (this._snapshot?.nodes || []).find((n) => n.id === id) ?? null;
+    }
+
+    // Fetches the grid each unplaced Wi-Fi client's AP and band needs, then moves those clients onto it. A grid is
+    // fetched once per site frame; a layout after that places on it at once.
+    async _loadSignalGrids(snap) {
+        const b = snap?.bounds;
+        if (!this._anchored || !b || !Number.isFinite(b.centerLat) || !Number.isFinite(b.lngScale)) return;
+        const frame = JSON.stringify([b.centerLat, b.centerLng, b.lngScale, (this._buildings || []).map((x) => (x.floors || []).map((f) => [f.floorNumber, f.z]))]);
+        if (frame !== this._signalFrame) { this._signalFrame = frame; this._signalGrids = new Map(); }
+        const byId = new Map(snap.nodes.map((n) => [n.id, n]));
+        const want = new Map();
+        for (const n of snap.nodes) {
+            if (n.kind !== NODE_KIND.WifiClient || n.placement?.source === PLACEMENT_SOURCE.Anchor) continue;
+            const ap = byId.get(n.parentId), { band } = this._clientSignal(n);
+            if (!band || ap?.kind !== NODE_KIND.AccessPoint || !ap.mac || ap.placement?.source !== PLACEMENT_SOURCE.Anchor) continue;
+            const key = this._signalKey(ap, band);
+            if (!this._signalGrids.has(key)) want.set(key, { ap, band });
+        }
+        if (!want.size) return;
+        for (const key of want.keys()) this._signalGrids.set(key, { pending: true });
+        const grids = this._signalGrids;
+        await Promise.all([...want].map(async ([key, { ap, band }]) => {
+            try {
+                grids.set(key, await this._fetchSignalGrid(b, ap, band));
+            } catch (err) {
+                // Kept as failed, not refetched on every layout; a new site frame tries again.
+                grids.set(key, { failed: true });
+                console.warn('[LanFlowMap] signal placement grid failed', ap.mac, band, err);
+            }
+        }));
+        if (grids === this._signalGrids && !this._destroyed) this._refitClients();
+    }
+
+    // One AP's predicted signal on its floor, SIGNAL_FIT_RADIUS_M round it, sampled bilinearly in plan metres.
+    async _fetchSignalGrid(b, ap, band) {
+        const R = 6371000, d = Math.PI / 180, r = SIGNAL_FIT_RADIUS_M, p = ap.placement;
+        const lat = (y) => b.centerLat + y / R / d, lng = (x) => b.centerLng + x / (b.lngScale * R) / d;
+        const res = await fetch(this._heatmap?.endpoint ?? '/api/floor-plan/heatmap', {
+            method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                activeFloor: this._floorNumAt(p.z), band, gridResolutionMeters: SIGNAL_FIT_CELL_M, excludePlannedAps: true, apMac: ap.mac,
+                swLat: lat(p.y - r), swLng: lng(p.x - r), neLat: lat(p.y + r), neLng: lng(p.x + r),
+            }),
+        });
+        if (!res.ok) throw new Error(`heatmap ${res.status}`);
+        const g = await res.json();
+        const w = g.width, h = g.height, data = g.data;
+        if (!w || !h || !data?.length) return { failed: true };
+        const x0 = (g.swLng - b.centerLng) * d * b.lngScale * R, y0 = (g.swLat - b.centerLat) * d * R;
+        const cw = ((g.neLng - b.centerLng) * d * b.lngScale * R - x0) / w, ch = ((g.neLat - b.centerLat) * d * R - y0) / h;
+        const at = (x, y) => {
+            const u = (x - x0) / cw - 0.5, v = (y - y0) / ch - 0.5;
+            if (u < 0 || v < 0 || u > w - 1 || v > h - 1) return null;
+            const i = Math.min(w - 2, Math.floor(u)), j = Math.min(h - 2, Math.floor(v)), fu = u - i, fv = v - j;
+            const q = (ii, jj) => data[jj * w + ii];
+            return (q(i, j) * (1 - fu) + q(i + 1, j) * fu) * (1 - fv) + (q(i, j + 1) * (1 - fu) + q(i + 1, j + 1) * fu) * fv;
+        };
+        return { data, at };
+    }
+
+    // Grids that arrived after the layout: each unplaced Wi-Fi client moves to its signal spot, its link with it.
+    // A client re-pointed by a roam keeps the roam's spot.
+    _refitClients() {
+        const taken = [...this._positions.values()].filter((p) => p.pinned);
+        const moved = new Set();
+        for (const [id, group] of this._nodeMeshes) {
+            const node = group.userData?.node, pos = this._positions.get(id);
+            if (node?.kind !== NODE_KIND.WifiClient || !pos || pos.pinned || this._roamBasePos?.has(id) || this._isHiddenNode(node)) continue;
+            const apPos = this._positions.get(node.parentId), fit = apPos && this._signalFit(node, this._nodeById(node.parentId));
+            const spot = fit && this._placeInRoom(id, apPos, pos, 12, taken, fit);
+            if (spot) {
+                pos.x = spot.x; pos.y = spot.y; pos.z = spot.z;
+                group.position.set(pos.x, pos.y, pos.z);
+                moved.add(id);
+            }
+            taken.push(pos);
+        }
+        if (!moved.size) return;
+        for (const [linkId, [a, b]] of [...this._nodesByLink]) if (moved.has(a) || moved.has(b)) this._rebuildLinkPipe(linkId, a, b);
+        this._fitSun();
+        this._shadowDirty = true;
     }
 
     // A client body's heatmap glow: a camera-facing disc centered on the body that draws over everything (no depth
