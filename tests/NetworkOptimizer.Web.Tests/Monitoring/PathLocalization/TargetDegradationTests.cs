@@ -361,4 +361,30 @@ public class TargetDegradationTests
         t.SustainedSince(opened).Should().BeTrue();
         new TargetDegradation("x", Options).SustainedSince(opened).Should().BeNull();
     }
+
+    [Fact]
+    public void ElevatedWindowsSplitByACleanOne_DoNotAddUpToARun()
+    {
+        var t = WithBaseline(out var opened, rtt: 2.7);
+        var now = Feed(t, opened, TimeSpan.FromMinutes(10), 2.7, lostPerBurst: 1);
+        now = Feed(t, now, TimeSpan.FromMinutes(5), 2.7);
+        now = Feed(t, now, TimeSpan.FromMinutes(10), 2.7, lostPerBurst: 1);
+        Feed(t, now, TimeSpan.FromMinutes(10), 2.7);
+
+        t.SustainedSince(opened).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ASpanShorterThanARun_NeedsEveryWindowElevated()
+    {
+        // Two windows closed since the open: both must be over baseline.
+        var both = WithBaseline(out var opened, rtt: 2.7);
+        Feed(both, opened, TimeSpan.FromMinutes(10).Add(TimeSpan.FromSeconds(15)), 2.7, lostPerBurst: 1);
+        both.SustainedSince(opened).Should().BeTrue();
+
+        var one = WithBaseline(out opened, rtt: 2.7);
+        var now = Feed(one, opened, TimeSpan.FromMinutes(5), 2.7, lostPerBurst: 1);
+        Feed(one, now, TimeSpan.FromMinutes(5).Add(TimeSpan.FromSeconds(15)), 2.7);
+        one.SustainedSince(opened).Should().BeFalse();
+    }
 }

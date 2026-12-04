@@ -1215,7 +1215,7 @@ public sealed class PathEpisodeWatcher
             {
                 if (monitoredByAddress.TryGetValue(ip, out var id) && _trackers.TryGetValue(id, out var t))
                 {
-                    monitored = t.SustainedSince(openedAt);
+                    monitored = MonitoredAnchor(t, openedAt);
                     if (monitored != null) KeepSeries(ip, t);
                 }
             }
@@ -1236,6 +1236,13 @@ public sealed class PathEpisodeWatcher
         return new Analysis(verdict, anchors, pinged, new HashSet<string>(monitoredByAddress.Keys, StringComparer.OrdinalIgnoreCase), monitoredLoss,
             monitoredRtt, accessHops);
     }
+
+    /// <summary>
+    /// A monitored hop's verdict from its own series since the episode opened. Never any single window
+    /// (<see cref="TargetDegradation.ElevatedSince"/>): over hours one stray lost probe marks every hop elevated,
+    /// and an elevated access hop overrides the whole verdict.
+    /// </summary>
+    internal static bool? MonitoredAnchor(TargetDegradation t, DateTime openedAt) => t.SustainedSince(openedAt);
 
     /// <summary>
     /// A pinged hop's verdict: elevated on echo loss or a min-RTT rise over its baseline, clean

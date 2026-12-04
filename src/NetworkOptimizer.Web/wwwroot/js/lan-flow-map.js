@@ -471,9 +471,29 @@ const CABLE_LANE_STEP = 0.65;
 const CABLE_BEND_RADIUS = 0.15;
 const CABLE_BEND_SAMPLES = 12;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
-// A Wi-Fi client's glow under the Wi-Fi heatmap: its emissive times this, and its halo at this opacity.
-const HEAT_GLOW = 3;
-const HEAT_HALO_OPACITY = 0.14;
+// A Wi-Fi client's glow under the Wi-Fi heatmap: a disc's width as a multiple of the body's bounding radius; a body
+// thinner than THIN of its largest half extent glows flat behind it, MARGIN of that extent past each edge.
+const HEAT_GLOW_SPAN = 3.6;
+const HEAT_GLOW_THIN = 0.35;
+const HEAT_GLOW_MARGIN = 0.6;
+let _heatGlowTex = null;
+const _glowC = new THREE.Vector3(), _glowD = new THREE.Vector3();
+// The glow's soft disc, shared: full under the body, fading out to its rim.
+function _heatGlowTexture() {
+    if (_heatGlowTex) return _heatGlowTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, 'rgba(255,255,255,0.9)');
+    r.addColorStop(0.35, 'rgba(255,255,255,0.7)');
+    r.addColorStop(0.7, 'rgba(255,255,255,0.18)');
+    r.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = r;
+    g.fillRect(0, 0, 128, 128);
+    _heatGlowTex = new THREE.CanvasTexture(c);
+    _heatGlowTex.colorSpace = THREE.SRGBColorSpace;
+    return _heatGlowTex;
+}
 const MODE_ROW = `<div class="lan-flow-map-help-row lan-flow-map-mode-row"><span>Mode</span><span class="lan-flow-map-chips">
     <span class="lan-flow-map-chip" data-control-mode="map" role="button" tabindex="0">Map</span>
     <span class="lan-flow-map-chip" data-control-mode="orbit" role="button" tabindex="0">Orbit</span>
@@ -1832,6 +1852,8 @@ export class LanFlowMap {
         group.remove(oldHolder ?? old);
         if (!oldHolder) old.geometry.dispose();
         old.material.dispose();
+        old.userData.heatGlow?.material.dispose();
+        if (old.userData.heatGlow?.isMesh) old.userData.heatGlow.geometry.dispose();
         delete group.userData.zoomMin;
 
         // The holder carries size and pose. The zoom pass rescales the core itself every frame.
@@ -5378,31 +5400,73 @@ export class LanFlowMap {
     }
 
     // While the Wi-Fi heatmap is on, a Wi-Fi client glows in its own band's heatmap color at the signal its AP hears
-    // (live, or at the scrubbed instant in playback); the bloom pass turns the raised emissive into the glow. Off, each
-    // goes back to its own look. The arrival focus owns a client while it breathes.
+    // (live, or at the scrubbed instant in playback). The glow is a soft disc centered in the body, a child of it so it
+    // follows the zoom scaling: the body draws over its middle, so it shows behind and around the device. Never the
+    // halo or the body's emissive: the halo is a pick target, not sized to the body, and drew as an orb in front of it.
     _applyClientGlow() {
         const on = !!this._overlays.heatmap, stops = this._snapshot?.signalStops;
         for (const group of this._nodeMeshes.values()) {
-            const { core, halo, node, baseEmissive } = group.userData ?? {};
-            if (!core?.material?.emissive || node?.kind !== NODE_KIND.WifiClient) continue;
-            if (this._focusGlowing?.core === core) continue;
+            const { core, node } = group.userData ?? {};
+            if (!core || node?.kind !== NODE_KIND.WifiClient) continue;
             const cs = this._currentClientStats?.[node.id];
             const sig = cs?.signalDbm ?? node.signalDbm, band = String(cs?.band ?? node.band ?? '');
             const key = band.startsWith('2') ? '2.4' : band.startsWith('6') ? '6' : band.startsWith('5') ? '5' : null;
             const color = on && sig && key ? rampColor(stops?.[key], sig) : null;
-            const m = core.material, hm = halo?.material;
-            if (color) {
-                core.userData.heatSaved ??= { emissive: m.emissive.getHex(), intensity: m.emissiveIntensity };
-                if (hm) halo.userData.heatSaved ??= { color: hm.color.getHex(), opacity: hm.opacity };
-                m.emissive.copy(color);
-                m.emissiveIntensity = (baseEmissive ?? 0.45) * HEAT_GLOW;
-                if (hm) { hm.color.copy(color); hm.opacity = HEAT_HALO_OPACITY; }
-            } else {
-                const s = core.userData.heatSaved, h = halo?.userData.heatSaved;
-                if (s) { m.emissive.setHex(s.emissive); m.emissiveIntensity = s.intensity; delete core.userData.heatSaved; }
-                if (h) { hm.color.setHex(h.color); hm.opacity = h.opacity; delete halo.userData.heatSaved; }
+            let glow = core.userData.heatGlow;
+            if (!color) {
+                if (glow) { core.remove(glow); glow.material.dispose(); if (glow.isMesh) glow.geometry.dispose(); delete core.userData.heatGlow; }
+                continue;
             }
+            if (!glow) {
+                glow = this._makeHeatGlow(core);
+                core.add(glow);
+                core.userData.heatGlow = glow;
+            }
+            glow.material.color.copy(color);
         }
+    }
+
+    // A client body's heatmap glow, behind it from wherever the camera is. A thin body (a TV, a phone, a tablet) gets a
+    // flat glow parallel to it just inside its back face, lighting what it hangs on or lies on: a camera-facing disc cut
+    // into the wall behind a wall-flat TV. Any other body gets a camera-facing disc just past its far side: at its center
+    // the disc's plane cut the body, and its back half took the glow.
+    _makeHeatGlow(core) {
+        const geo = core.geometry;
+        if (!geo.boundingSphere) geo.computeBoundingSphere();
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        const center = geo.boundingBox.getCenter(new THREE.Vector3());
+        const half = geo.boundingBox.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+        const h = [half.x, half.y, half.z], big = Math.max(...h), axis = h.indexOf(Math.min(...h));
+        const opts = { map: _heatGlowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
+        let glow;
+        if (h[axis] < HEAT_GLOW_THIN * big) {
+            glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ ...opts, side: THREE.DoubleSide }));
+            // The plane's normal (+z) along the thin axis; its own x and y span the body's other two, plus the margin.
+            const [u, v] = axis === 0 ? [2, 1] : axis === 1 ? [0, 2] : [0, 1];
+            if (axis === 0) glow.rotation.y = Math.PI / 2;
+            else if (axis === 1) glow.rotation.x = -Math.PI / 2;
+            const m = HEAT_GLOW_MARGIN * big;
+            glow.scale.set(2 * h[u] + 2 * m, 2 * h[v] + 2 * m, 1);
+            glow.onBeforeRender = (_r, _s, camera) => {
+                const cam = core.worldToLocal(_glowC.copy(camera.position));
+                const s = cam.getComponent(axis) >= center.getComponent(axis) ? -1 : 1;
+                glow.position.copy(center).setComponent(axis, center.getComponent(axis) + s * h[axis] * 0.9);
+                glow.updateMatrixWorld();
+            };
+        } else {
+            glow = new THREE.Sprite(new THREE.SpriteMaterial(opts));
+            glow.scale.setScalar(geo.boundingSphere.radius * HEAT_GLOW_SPAN);
+            glow.onBeforeRender = (_r, _s, camera) => {
+                const d = _glowD.copy(center).sub(core.worldToLocal(_glowC.copy(camera.position))).normalize();
+                const reach = Math.abs(d.x) * half.x + Math.abs(d.y) * half.y + Math.abs(d.z) * half.z;
+                glow.position.copy(center).addScaledVector(d, reach * 1.05);
+                glow.updateMatrixWorld();
+            };
+        }
+        glow.raycast = () => {};
+        glow.renderOrder = -0.5;
+        glow.userData.isHalo = true;   // casts no shadow, and stays out of the AO pass
+        return glow;
     }
 
     // The ramp the heatmap colors on, strongest at the right, with the 2D legend's dBm marks.
