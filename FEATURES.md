@@ -116,7 +116,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Live WAN throughput chart
 - **3D LAN Flow Map** - live 3D topology with animated download and upload flows for all LAN traffic
   - Overlays: Wi-Fi clients, wired clients, WAN globes, buildings and floor plans from the Signal Map
-  - **Wi-Fi heatmap** in **Overlays**: the Signal Map's modeled signal painted across the 3D buildings and the ground, for 2.4, 5, or 6 GHz in the Signal Map's colors; walls show the signal changing with height, and the legend shows the scale
+  - **Wi-Fi heatmap** in **Overlays**: the Signal Map's modeled signal painted across the 3D buildings and the ground, for 2.4, 5, or 6 GHz in the Signal Map's colors; walls show the signal changing with height, each Wi-Fi client glows in its own band's color at the signal its access point hears, and the legend shows the scale
   - UniFi devices and clients drawn as 3D bodies built from their icons; a placed access point sits as it is mounted (ceiling, wall, or desktop) and faces the way its orientation arrow points on the Signal Map
   - Clients sized and shaped by what they are (phone, laptop, TV, desktop, appliance), relative to each other rather than to scale; a TV, a sound bar, or a big appliance (washer, dryer, range, fridge) sits parallel to the nearest wall
   - Buildings with wings get a gable roof per wing, joined in valleys, and floors that follow the drawn outline

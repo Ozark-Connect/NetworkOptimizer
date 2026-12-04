@@ -72,6 +72,18 @@ const FRAG = /* glsl */`
 
 const toRgb = (hex) => new THREE.Color(hex).convertSRGBToLinear();
 
+/** A dBm's color on stops (strongest first, { dbm, hex }), blended between neighbors as the shader blends them. */
+export function rampColor(stops, dbm) {
+    if (!stops?.length) return null;
+    const c = (s) => new THREE.Color(s.hex);
+    if (dbm >= stops[0].dbm) return c(stops[0]);
+    for (let i = 0; i + 1 < stops.length; i++) {
+        const hi = stops[i], lo = stops[i + 1];
+        if (dbm >= lo.dbm) return c(lo).lerp(c(hi), (dbm - lo.dbm) / (hi.dbm - lo.dbm));
+    }
+    return c(stops[stops.length - 1]);
+}
+
 /**
  * The heatmap overlay for one buildings group. setBand / setEnabled drive it; attach(group) after each buildings
  * rebuild. Fetches lazily, per band, and keeps each band's grids until the floors change.

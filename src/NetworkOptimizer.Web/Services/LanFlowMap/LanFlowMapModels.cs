@@ -34,6 +34,14 @@ public class LanFlowMapSnapshot
     public List<LanBuilding> Buildings { get; set; } = new();
     public Dictionary<string, string> MaterialColors { get; set; } = new();
 
+    /// <summary>
+    /// Band ("2.4", "5", "6") -> its signal ramp (SignalClassification.GetSignalGradient), strongest first. The Wi-Fi
+    /// heatmap colors each Wi-Fi client by its own band's ramp at its signal.
+    /// </summary>
+    public Dictionary<string, List<WiFi.Models.HeatmapStop>> SignalStops { get; set; } = new[] { "2.4", "5", "6" }
+        .ToDictionary(b => b, b => WiFi.Helpers.SignalClassification.GetSignalGradient(b)
+            .Select(s => new WiFi.Models.HeatmapStop { Dbm = s.Dbm, Hex = s.Hex }).ToList());
+
     /// <summary>Interface name of the primary WAN (e.g. "wan"). The JS layer
     /// uses this to route speed test results that don't carry a WanNetworkGroup.</summary>
     public string? PrimaryWanInterface { get; set; }
