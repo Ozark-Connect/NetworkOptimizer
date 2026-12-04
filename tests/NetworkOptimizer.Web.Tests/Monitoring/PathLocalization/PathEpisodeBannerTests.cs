@@ -170,10 +170,6 @@ public class PathEpisodeBannerTests
         PathEpisodePresentation.WithoutNames("A and B all cross Lumen (`AS3356`) after their last clean router, and every one shows the problem inside it.")
             .Should().Be("They all cross Lumen (`AS3356`) after their last clean router, and every one shows the problem inside it.");
         PathEpisodePresentation.WithoutNames("The problem starts inside Lumen.").Should().Be("The problem starts inside Lumen.");
-        PathEpisodePresentation.WithoutNames("A and B slowed down together, but their routes share nothing after their last clean routers, "
-                + "and C stayed clean through Example. Nothing the traces show is common to them: each one's problem is past its own last clean router.")
-            .Should().Be("Their routes share nothing after their last clean routers, and C stayed clean through Example. "
-                + "Nothing the traces show is common to them: each one's problem is past its own last clean router.");
     }
 
     [Fact]

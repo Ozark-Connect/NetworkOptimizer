@@ -454,11 +454,6 @@ public static class PathEpisodePresentation
         @"^.+ (?:lost packets and slowed down|lost packets|slowed down|degraded) together, but their routes share nothing (?<where>.+?)\. The common factor is (?<rest>.+)$",
         RegexOptions.Compiled | RegexOptions.Singleline);
 
-    // The corridor verdict when a clean control crossed the access ISP: no common factor is named.
-    private static readonly Regex UnsharedVerdict = new(
-        @"^.+ (?:lost packets and slowed down|lost packets|slowed down|degraded) together, but their routes share nothing (?<rest>.+)$",
-        RegexOptions.Compiled | RegexOptions.Singleline);
-
     private static readonly Regex SharedVerdict = new(@"^.+? all (?<verb>go through|cross|sit inside) ", RegexOptions.Compiled);
 
     /// <summary>
@@ -471,9 +466,6 @@ public static class PathEpisodePresentation
         var corridor = CorridorVerdict.Match(label);
         if (corridor.Success)
             return $"Their routes share nothing {corridor.Groups["where"].Value}, so the common factor is {corridor.Groups["rest"].Value}";
-        var unshared = UnsharedVerdict.Match(label);
-        if (unshared.Success)
-            return $"Their routes share nothing {unshared.Groups["rest"].Value}";
         var shared = SharedVerdict.Match(label);
         return shared.Success ? $"They all {shared.Groups["verb"].Value} {label[shared.Length..]}" : label;
     }

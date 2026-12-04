@@ -347,9 +347,11 @@ public class PathTraceAnalyzerTests
         v.BottleneckHopIp.Should().Be(AkamaiAtl);
     }
 
-    /// <summary>AWS us-east via Cox and ORD via Lumen: nothing in common past the access ISP, every forward hop clean.</summary>
-    private static (TargetTraces Aws, TargetTraces Ord) UnsharedPair()
+    [Fact]
+    public void ConcurrentTargets_SharingNoForwardHop_PointAtTheReturnPath()
     {
+        // The motivating result: AWS us-east via Cox, ORD via Lumen, nothing in common past the
+        // access ISP, every forward hop clean.
         Asns["198.18.1.1"] = new AsnLookup(22773, "Cox");
         Asns["198.18.1.2"] = new AsnLookup(16509, "Amazon");
         Asns["198.18.1.9"] = new AsnLookup(16509, "Amazon");
@@ -373,67 +375,15 @@ public class PathTraceAnalyzerTests
             }
         };
         var aws = new TargetTraces("aws-us-east-1", "AWS us-east-1", "198.18.1.9", new[] { awsRound, awsRound }, awsRound with { });
-        return (aws, ord);
-    }
+        var den = new TargetTraces("speedtest-den", "Speedtest DEN", "203.0.113.90",
+            new[] { Round(new(Gw, 0.5), new(Bng, 2), new("203.0.113.90", 26)) }, null);
 
-    private static TargetTraces CleanControl(string name, string ip, params H[] hops) =>
-        new(name.ToLowerInvariant().Replace(' ', '-'), name, ip, new[] { Round(hops) }, null);
-
-    [Fact]
-    public void ConcurrentTargets_SharingNoForwardHop_WithNoControl_PointAtTheReturnPath()
-    {
-        var (aws, ord) = UnsharedPair();
-
-        var v = PathTraceAnalyzer.Analyze(new[] { aws, ord }, Array.Empty<TargetTraces>(), AsnOf, Anchors, Options);
+        var v = PathTraceAnalyzer.Analyze(new[] { aws, ord }, new[] { den }, AsnOf, Anchors, Options);
 
         v.Scope.Should().Be(CongestionScope.Corridor);
         v.Disposition.Should().Be(CongestionDisposition.Unverifiable);
         v.ReturnFinding.Should().Be(ReturnPathFinding.NoSharedForwardHop);
         v.Label.Should().StartWith("AWS us-east-1 and Speedtest ORD degraded together, but their routes share nothing after").And.EndWith("The common factor is most likely the return path into Access ISP, which a traceroute can't see.");
-    }
-
-    [Fact]
-    public void ConcurrentTargets_SharingNoForwardHop_WithACleanControlThroughTheAccessIsp_NameNoCommonFactor()
-    {
-        // The control came home through the access ISP and stayed clean, so that return path is not what they share.
-        var (aws, ord) = UnsharedPair();
-        var den = CleanControl("Speedtest DEN", "203.0.113.90", new(Gw, 0.5), new(Bng, 2), new("203.0.113.90", 26));
-
-        var v = PathTraceAnalyzer.Analyze(new[] { aws, ord }, new[] { den }, AsnOf, Anchors, Options);
-
-        v.Scope.Should().Be(CongestionScope.Corridor);
-        v.Disposition.Should().Be(CongestionDisposition.Unverifiable);
-        v.ReturnFinding.Should().Be(ReturnPathFinding.NoSharedForwardHop);
-        v.BottleneckHopIp.Should().BeNull();
-        v.Label.Should().Be("AWS us-east-1 and Speedtest ORD degraded together, but their routes share nothing after their last clean routers, "
-            + "and Speedtest DEN stayed clean through Access ISP. Nothing the traces show is common to them: each one's problem is past its own last clean router.");
-        v.Summary.Should().NotContain("return path into").And.NotContain("stayed clean meanwhile");
-        v.Targets.Select(t => t.AccessLayer).Should().AllBeEquivalentTo(false);
-    }
-
-    [Fact]
-    public void ConcurrentTargets_CleanControlThroughTheAccessIsp_OtherControlsStillListed()
-    {
-        var (aws, ord) = UnsharedPair();
-        var den = CleanControl("Speedtest DEN", "203.0.113.90", new(Gw, 0.5), new(Bng, 2), new("203.0.113.90", 26));
-        var dal = CleanControl("Speedtest DAL", "203.0.113.91", new(Gw, 0.5), new(Bng, 2), new("203.0.113.91", 12));
-
-        var v = PathTraceAnalyzer.Analyze(new[] { aws, ord }, new[] { den, dal }, AsnOf, Anchors, Options);
-
-        v.Label.Should().Contain("and Speedtest DEN stayed clean through Access ISP.");
-        v.Summary.Should().EndWith(" Speedtest DAL stayed clean meanwhile.");
-    }
-
-    [Fact]
-    public void ConcurrentTargets_ControlNotSeenCrossingTheAccessIsp_KeepTheReturnPathVerdict()
-    {
-        // A control whose trace never answered inside the access ISP says nothing about its return path.
-        var (aws, ord) = UnsharedPair();
-        var den = CleanControl("Speedtest DEN", "203.0.113.90", new(Gw, 0.5), new(null, 0), new("203.0.113.90", 26));
-
-        var v = PathTraceAnalyzer.Analyze(new[] { aws, ord }, new[] { den }, AsnOf, Anchors, Options);
-
-        v.Label.Should().EndWith("The common factor is most likely the return path into Access ISP, which a traceroute can't see.");
         v.Summary.Should().Contain("Speedtest DEN stayed clean meanwhile.");
     }
 
