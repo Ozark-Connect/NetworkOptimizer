@@ -4281,10 +4281,12 @@ export class LanFlowMap {
     // candidate scored by distance to anything already placed. With an outline, a candidate past
     // it is pulled back toward the AP until it is inside, and skipped if it cannot be.
     // With a fit, reach(angle) gives the radius instead of the rings, each ring loosening it a little more, and the
-    // score is the clearance discounted by the miss in dB.
+    // score is the clearance discounted by the miss in dB. A spot within MISS_DB in the AP's own room (no wall between
+    // them) beats every other: a client crosses a wall only when nothing in the room matches its signal.
     _searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit = null, reach = null) {
         let best = null;
-        let bestScore = -1, bestClear = -1;
+        let bestScore = -1, bestClear = -1, bestTier = -1;
+        const segs = floor?.segs || [];
         for (let ring = 0; ring < 6; ring++) {
             const ringRadius = baseDist * (1 + ring * 0.12);
             for (let attempt = 0; attempt < 12; attempt++) {
@@ -4325,12 +4327,18 @@ export class LanFlowMap {
                 }
                 const miss = fit ? Math.abs((fit.at(cand.x, cand.z) ?? fit.target - SIGNAL_FIT_MISS_DB * 3) - fit.target) : 0;
                 const score = fit ? Math.min(nearest, roomy2) / (1 + (miss / SIGNAL_FIT_MISS_DB) ** 2) : nearest;
-                if (score > bestScore) { bestScore = score; bestClear = nearest; best = cand; }
-                // Roomy enough (and, with a fit, close enough) that looking further would only be churn.
-                if (nearest > roomy2 && miss < SIGNAL_FIT_MISS_DB / 2) return { best: cand, score, clear: nearest };
+                let tier = 0;
+                if (fit && miss <= SIGNAL_FIT_MISS_DB) {
+                    const dx = cand.x - parentPos.x, dz = cand.z - parentPos.z, d = Math.hypot(dx, dz);
+                    const wall = d > 1e-6 ? this._rayToWall(segs, parentPos.x, parentPos.z, dx / d, dz / d) : null;
+                    tier = wall === null || wall >= d ? 1 : 0;
+                }
+                if (tier > bestTier || (tier === bestTier && score > bestScore)) { bestTier = tier; bestScore = score; bestClear = nearest; best = cand; }
+                // Roomy enough (and, with a fit, a match in the AP's room) that looking further would only be churn.
+                if (nearest > roomy2 && (!fit || (tier === 1 && miss < SIGNAL_FIT_MISS_DB / 2))) return { best: cand, score, clear: nearest };
             }
-            // A ring with a genuinely clear spot ends the search; otherwise widen.
-            if (bestScore > clear2) break;
+            // A ring with a genuinely clear spot (with a fit, one in the AP's room) ends the search; otherwise widen.
+            if (bestScore > clear2 && (!fit || bestTier === 1)) break;
         }
         return { best, score: bestScore, clear: bestClear };
     }
