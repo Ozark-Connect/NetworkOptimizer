@@ -34,6 +34,19 @@ public class HeatmapRequest
 
     /// <summary>Optional real-world signal measurements for IDW adjustment of the simulated heatmap</summary>
     public List<SignalMeasurement>? SignalMeasurements { get; set; }
+
+    /// <summary>
+    /// The receiver's height above the active floor in meters (null: 1.0, a client in hand). The 3D map asks for
+    /// several heights per floor to color walls by height.
+    /// </summary>
+    public double? ReceiverHeightM { get; set; }
+}
+
+/// <summary>One stop of the signal ramp the heatmap colors on: a dBm value and its color.</summary>
+public class HeatmapStop
+{
+    public int Dbm { get; set; }
+    public string Hex { get; set; } = "";
 }
 
 /// <summary>
@@ -61,6 +74,9 @@ public class HeatmapResponse
 
     /// <summary>Flat array of signal strength values in dBm (row-major, SW corner is [0,0])</summary>
     public float[] Data { get; set; } = Array.Empty<float>();
+
+    /// <summary>The band's signal ramp, strongest first (SignalClassification.GetSignalGradient), for clients to color by.</summary>
+    public List<HeatmapStop>? Stops { get; set; }
 }
 
 /// <summary>
