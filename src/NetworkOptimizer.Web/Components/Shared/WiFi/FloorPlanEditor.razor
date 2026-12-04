@@ -2707,10 +2707,13 @@
         UnderlayPlacement? fit = null;
         try
         {
-            var result = UnderlayFit.Evaluate(detection, UnderlayFitTarget());
+            // Garage doors only when the target is the floor's own outline: a hull of wall points has no sides of its own.
+            var walls = _selectedFloor?.WallsJson;
+            var garageDoors = FloorPlanWallMaterials.OutlinePoints(walls) is { Count: >= 3 } ? FloorPlanWallMaterials.OutlineGarageDoors(walls) : null;
+            var result = UnderlayFit.Evaluate(detection, UnderlayFitTarget(), garageDoors);
             fit = result.Placement;
-            Logger.LogInformation("Underlay outline fit for image {ImageId}: score {Score:0.000}, coverage {Coverage:0.00}, chance {Chance:0.00}, stretch {Stretch:0.000}, {Outcome}",
-                imageId, result.Score, result.Coverage, result.Chance, fit?.Stretch ?? 1, result.Reason);
+            Logger.LogInformation("Underlay outline fit for image {ImageId}: score {Score:0.000}, coverage {Coverage:0.00}, chance {Chance:0.00}, stretch {Stretch:0.000}, mirrored {Mirrored}, {Outcome}",
+                imageId, result.Score, result.Coverage, result.Chance, fit?.Stretch ?? 1, fit?.Mirrored ?? false, result.Reason);
         }
         catch (Exception ex)
         {

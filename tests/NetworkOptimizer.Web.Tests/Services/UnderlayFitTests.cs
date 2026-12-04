@@ -208,6 +208,34 @@ public class UnderlayFitTests
         ShouldLandOn(p.Value, 800, 800, lImage, target, 0.2);
     }
 
+    // The plan's building with a 400 px gap in its bottom wall, as a plan draws a garage door.
+    private static UnderlayOutlineDetection GaragePlan() =>
+        WithInk(Detection(1000, 800, Building),
+            ((200, 200), (800, 200)), ((800, 200), (800, 600)), ((800, 600), (700, 600)),
+            ((300, 600), (200, 600)), ((200, 600), (200, 200)));
+
+    [Fact]
+    public void A_garage_door_on_the_drawn_outline_is_not_scored()
+    {
+        // Rect's first side is the south one, which lands on the plan's bottom wall.
+        var target = Rect(30, 20, 0);
+        var flagged = UnderlayFit.Evaluate(GaragePlan(), target, new[] { true, false, false, false });
+        var unflagged = UnderlayFit.Evaluate(GaragePlan(), target);
+
+        flagged.Placement.Should().NotBeNull();
+        flagged.Placement!.Value.RotationDeg.Should().Be(0);
+        ShouldLandOn(flagged.Placement.Value, 1000, 800, Building, target, 0.2);
+        flagged.Score.Should().BeGreaterThan(unflagged.Score);
+    }
+
+    [Fact]
+    public void Garage_door_flags_that_do_not_match_the_outline_are_ignored()
+    {
+        var target = Rect(30, 20, 0);
+        UnderlayFit.Evaluate(GaragePlan(), target, new[] { true }).Score
+            .Should().Be(UnderlayFit.Evaluate(GaragePlan(), target).Score);
+    }
+
     [Fact]
     public void A_shape_with_a_different_aspect_is_not_fitted()
     {

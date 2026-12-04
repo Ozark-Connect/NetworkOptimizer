@@ -18,6 +18,23 @@ public class FloorPlanWallMaterialsTests
 
     private static string Floor(params string[] walls) => "[" + string.Join(",", walls) + "]";
 
+    [Fact]
+    public void Outline_garage_doors_flag_only_the_wide_door_sides()
+    {
+        // About 11 m sides: a 1.1 m front door in the west side, an 11 m metal door across the north side.
+        var floor = "[{\"points\":[{\"lat\":0,\"lng\":0},{\"lat\":0.00005,\"lng\":0},{\"lat\":0.00006,\"lng\":0}," +
+            "{\"lat\":0.0001,\"lng\":0},{\"lat\":0.0001,\"lng\":0.0001},{\"lat\":0,\"lng\":0.0001},{\"lat\":0,\"lng\":0}]," +
+            "\"material\":\"exterior_residential\",\"materials\":[\"exterior_residential\",\"door_wood\",\"exterior_residential\"," +
+            "\"door_metal\",\"exterior_residential\",\"exterior_residential\"]}]";
+
+        FloorPlanWallMaterials.OutlinePoints(floor).Should().HaveCount(6);
+        FloorPlanWallMaterials.OutlineGarageDoors(floor).Should().Equal(false, false, false, true, false, false);
+    }
+
+    [Fact]
+    public void A_floor_without_an_outline_has_no_garage_door_flags() =>
+        FloorPlanWallMaterials.OutlineGarageDoors(Floor(Open("exterior_residential"))).Should().BeNull();
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

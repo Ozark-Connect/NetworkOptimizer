@@ -101,19 +101,24 @@ public static class UnderlayFit
     private const double AxisAlignedDeg = 1.5;
 
     /// <summary>The trusted placement, or null. See <see cref="Evaluate"/>.</summary>
-    public static UnderlayPlacement? Fit(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target) =>
-        Evaluate(detection, target).Placement;
+    public static UnderlayPlacement? Fit(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target,
+        IReadOnlyList<bool>? garageDoors = null) =>
+        Evaluate(detection, target, garageDoors).Placement;
 
     /// <summary>
     /// Fits the detected plan onto <paramref name="target"/>: the floor's drawn outline as an ordered ring (or the
-    /// hull of the wall points when no outline is closed), which is also what is scored. The placement is null when
-    /// an input is missing or malformed or the best score is below <see cref="MinScore"/>. Never throws.
+    /// hull of the wall points when no outline is closed), which is also what is scored. <paramref name="garageDoors"/>
+    /// flags the ring's sides that are garage doors (side i runs from point i to the next): a plan draws one as a gap,
+    /// so those sides are not scored. A narrower door stays scored: skipping it frees a whole side of a small
+    /// outline, and a wrong plan then slides through it. The placement is null when an input is missing or malformed
+    /// or the best score is below <see cref="MinScore"/>. Never throws.
     /// </summary>
-    public static UnderlayFitResult Evaluate(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target)
+    public static UnderlayFitResult Evaluate(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target,
+        IReadOnlyList<bool>? garageDoors = null)
     {
         try
         {
-            return EvaluateCore(detection, target);
+            return EvaluateCore(detection, target, garageDoors);
         }
         catch (Exception ex)
         {
@@ -123,7 +128,8 @@ public static class UnderlayFit
 
     private static UnderlayFitResult Reject(string reason, double score = 0) => new(null, score, reason);
 
-    private static UnderlayFitResult EvaluateCore(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target)
+    private static UnderlayFitResult EvaluateCore(UnderlayOutlineDetection? detection, IReadOnlyList<(double Lat, double Lng)>? target,
+        IReadOnlyList<bool>? garageDoors)
     {
         if (detection?.Hull == null) return Reject("no outline");
         if (target == null || target.Count < 3) return Reject("no drawn outline");
@@ -151,7 +157,9 @@ public static class UnderlayFit
         var (tCenter, tw, th, tAngle) = tRect.Value;
         var tMax = Math.Max(tw, th);
 
-        var samples = Sample(ring.Select((p, i) => (p, ring[(i + 1) % ring.Count])).ToList());
+        // Flags that do not match the ring (a stale or partial list) are ignored rather than trusted.
+        var skip = garageDoors != null && garageDoors.Count == ring.Count ? garageDoors : null;
+        var samples = Sample(ring.Select((p, i) => (p, ring[(i + 1) % ring.Count])).Where((_, i) => skip == null || !skip[i]).ToList());
         if (samples.Length < 8) return Reject("drawn outline too short");
         var stride = Math.Max(1, samples.Length / SearchSamples);
         var searchSamples = samples.Where((_, i) => i % stride == 0).ToArray();

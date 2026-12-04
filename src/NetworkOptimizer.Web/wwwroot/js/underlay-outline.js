@@ -154,6 +154,21 @@
         return near >= 0.6 * s.n;
     }
 
+    // A scanner edge, page shadow, or binding line: a network touching the image edge whose ink mostly lies in the
+    // band along it. A building cropped tight to the edge touches it too, but most of its ink is inside.
+    function hugsImageEdge(s, w, h, mask, labels, band) {
+        if (s.minX >= band && s.minY >= band && s.maxX < w - band && s.maxY < h - band) return false;
+        var near = 0;
+        for (var y = s.minY; y <= s.maxY; y++) {
+            for (var x = s.minX; x <= s.maxX; x++) {
+                var i = y * w + x;
+                if (!mask[i] || labels[i] !== s.id) continue;
+                if (x < band || y < band || x >= w - band || y >= h - band) near++;
+            }
+        }
+        return near >= 0.6 * s.n;
+    }
+
     // The chosen network's wall pixels as a bitmap of cell x cell squares, at most INK_GRID cells a side, row-major,
     // base64. A bitmap, not a point list: the whole network fits the server call's 32 KB message limit unsampled.
     function inkBitmap(mask, labels, pick, w, h) {
@@ -182,23 +197,25 @@
         try {
             var deadline = (startedAt || now()) + BUDGET_MS;
             if (!data || w < MIN_SIDE || h < MIN_SIDE || data.length < w * h * 4) { result.reason = 'too small'; return result; }
-            var n = w * h, lum = new Uint8Array(n), hist = new Uint32Array(256), i;
+            var n = w * h, lum = new Uint8Array(n), hist = new Uint32Array(256), counted = 0, i;
+            // The threshold comes from inside the edge band: a scan's near-black edge lines pull it below faint walls.
+            var edgeBand = Math.max(3, Math.round(0.02 * Math.max(w, h)));
             for (i = 0; i < n; i++) {
                 var a = data[i * 4 + 3] / 255;
                 // Transparent pixels read as white paper.
                 var l = (0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]) * a + 255 * (1 - a);
                 lum[i] = l < 0 ? 0 : l > 255 ? 255 : l;
-                hist[lum[i]]++;
+                var ix = i % w, iy = (i - ix) / w;
+                if (ix >= edgeBand && iy >= edgeBand && ix < w - edgeBand && iy < h - edgeBand) { hist[lum[i]]++; counted++; }
             }
-            var t = otsu(hist, n);
+            var t = counted > 0 ? otsu(hist, counted) : null;
             if (t === null) { result.reason = 'no contrast'; return result; }
 
-            // The paper is what the border shows: a dark border means a dark-mode plan, so walls are the light side.
-            var border = [];
-            for (i = 0; i < w; i++) { border.push(lum[i]); border.push(lum[(h - 1) * w + i]); }
-            for (i = 0; i < h; i++) { border.push(lum[i * w]); border.push(lum[i * w + w - 1]); }
-            border.sort(function (x, y) { return x - y; });
-            var darkPaper = border[border.length >> 1] <= t;
+            // The paper is most of the sheet: a mostly dark interior is a dark-mode plan, so walls are the light side.
+            // Never the image border's median: a scan's dark edge lines pull it to the threshold and flip the answer.
+            var dark = 0;
+            for (i = 0; i <= t; i++) dark += hist[i];
+            var darkPaper = dark > counted / 2;
 
             var mask = new Uint8Array(n), walls = 0;
             for (i = 0; i < n; i++) {
@@ -218,6 +235,7 @@
             var counts = new Uint32Array(cc.stats.length);
             for (i = 0; i < n; i++) if (mask[i]) counts[cc.labels[i]]++;
             var ranked = cc.stats.slice(1).map(function (s) { s.n = counts[s.id]; return s; })
+                .filter(function (s) { return s.n > 0 && !hugsImageEdge(s, w, h, mask, cc.labels, edgeBand); })
                 .sort(function (a2, b2) { return b2.n - a2.n; });
             if (ranked.length === 0) { result.reason = 'no walls'; return result; }
             var pick = ranked[0];

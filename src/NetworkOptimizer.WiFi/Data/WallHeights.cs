@@ -77,7 +77,11 @@ public static class WallHeights
     }
 
     private static double DoorHead(string? material, double segmentLengthM) =>
-        segmentLengthM >= GarageDoorMinWidthM && IsWideDoorMaterial(material) ? GarageDoorHeadM : DoorHeadM;
+        IsGarageDoor(material, segmentLengthM) ? GarageDoorHeadM : DoorHeadM;
+
+    /// <summary>A metal or wood door at least <see cref="GarageDoorMinWidthM"/> wide.</summary>
+    public static bool IsGarageDoor(string? material, double segmentLengthM) =>
+        segmentLengthM >= GarageDoorMinWidthM && IsWideDoorMaterial(material);
 
     private static bool IsWideDoorMaterial(string? material) =>
         string.Equals(material, "door_metal", StringComparison.OrdinalIgnoreCase)

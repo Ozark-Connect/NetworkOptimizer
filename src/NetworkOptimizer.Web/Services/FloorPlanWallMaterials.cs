@@ -83,6 +83,17 @@ public static class FloorPlanWallMaterials
             .FirstOrDefault();
 
     /// <summary>
+    /// For each side of <see cref="OutlinePoints"/> (point i to point i + 1, the last back to the first), whether it
+    /// is a garage door (<see cref="WiFi.Data.WallHeights.IsGarageDoor"/>). Null when the floor has no outline.
+    /// </summary>
+    public static List<bool>? OutlineGarageDoors(string? wallsJson) =>
+        Loops(Parse(wallsJson)).OrderByDescending(Area)
+            .Select(w => SegmentMaterials(w)
+                .Select((m, i) => WiFi.Data.WallHeights.IsGarageDoor(m, DistanceM(w.Points[i], w.Points[i + 1])))
+                .ToList())
+            .FirstOrDefault();
+
+    /// <summary>
     /// A floor's shape to fit an import onto: its outline, or when editing has opened it (deleting
     /// one outline wall splits the loop), the convex hull of all its wall points. Null with fewer
     /// than three points.
@@ -189,11 +200,13 @@ public static class FloorPlanWallMaterials
     }
 
     // Plan distance between two lat/lng points, in meters (flat over a building's size).
-    private static bool Near(Point a, Point b, double withinM = OutlineJoinM)
+    private static bool Near(Point a, Point b, double withinM = OutlineJoinM) => DistanceM(a, b) <= withinM;
+
+    private static double DistanceM(Point a, Point b)
     {
         var dy = (a.Lat - b.Lat) * 110540;
         var dx = (a.Lng - b.Lng) * 111320 * Math.Cos(a.Lat * Math.PI / 180);
-        return Math.Sqrt(dx * dx + dy * dy) <= withinM;
+        return Math.Sqrt(dx * dx + dy * dy);
     }
 
     private static bool IsClosed(Wall w) =>
