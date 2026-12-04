@@ -877,16 +877,19 @@ window.fpEditor = {
         return 'nwse-resize';
     },
 
-    // Apply rotation + crop transforms to an overlay element
+    // Apply mirror, rotation, and crop to an overlay element. The mirror flips the image in its own frame, before
+    // the rotation. The crop names sides as shown, and clip-path cuts the unmirrored element: left and right swap.
     _applyOverlayTransforms: function (overlay) {
         var el = overlay.getElement ? overlay.getElement() : overlay._image;
         if (!el) return;
-        if (overlay._rotationDeg) {
-            el.style.transform += ' translate(50%, 50%) rotate(' + overlay._rotationDeg + 'deg) translate(-50%, -50%)';
+        if (overlay._rotationDeg || overlay._mirrored) {
+            el.style.transform += ' translate(50%, 50%) rotate(' + (overlay._rotationDeg || 0) + 'deg)' +
+                (overlay._mirrored ? ' scaleX(-1)' : '') + ' translate(-50%, -50%)';
         }
         if (overlay._crop) {
-            el.style.clipPath = 'inset(' + (overlay._crop.top || 0) + '% ' + (overlay._crop.right || 0) + '% ' +
-                (overlay._crop.bottom || 0) + '% ' + (overlay._crop.left || 0) + '%)';
+            var c = overlay._crop, l = c.left || 0, r = c.right || 0;
+            if (overlay._mirrored) { var t = l; l = r; r = t; }
+            el.style.clipPath = 'inset(' + (c.top || 0) + '% ' + r + '% ' + (c.bottom || 0) + '% ' + l + '%)';
         } else {
             el.style.clipPath = '';
         }
@@ -917,6 +920,7 @@ window.fpEditor = {
 
             // Store rotation/crop state on the overlay instance
             overlay._rotationDeg = img.rotationDeg || 0;
+            overlay._mirrored = !!img.mirrored;
             overlay._crop = null;
             if (img.cropJson) {
                 try { overlay._crop = typeof img.cropJson === 'string' ? JSON.parse(img.cropJson) : img.cropJson; }
@@ -964,6 +968,16 @@ window.fpEditor = {
         entry.overlay._reset();
         // Update position mode handles if active for this image
         if (this._positionUpdateFn) this._positionUpdateFn(deg);
+    },
+
+    // Mirror state and the crop together: a flip swaps the crop's sides, and one redraw shows both.
+    setImageMirror: function (imageId, mirrored, top, right, bottom, left) {
+        var entry = this._overlays.find(function (o) { return o.id === imageId; });
+        if (!entry) return;
+        entry.overlay._mirrored = !!mirrored;
+        entry.overlay._crop = { top: top, right: right, bottom: bottom, left: left };
+        entry.overlay._reset();
+        if (this._positionUpdateFn) this._positionUpdateFn();
     },
 
     setImageCrop: function (imageId, top, right, bottom, left) {
@@ -1105,8 +1119,15 @@ window.fpEditor = {
                 });
                 if (!resp.ok) throw new Error('Upload failed: ' + resp.status);
                 var result = await resp.json();
+                // The plan's own outline, for the fit. Its failure never fails the upload: no outline, whole-image fit.
+                var outline = null;
+                try {
+                    var detection = await self._detectOutline(blob);
+                    if (detection) self._outlineCache[result.id] = detection;
+                    outline = self._outlineForServer(detection);
+                } catch (e) { console.warn('Underlay outline detection failed:', e); }
                 if (self._dotNetRef) {
-                    self._dotNetRef.invokeMethodAsync('OnUnderlayUploadedFromJs', result.id, imgW, imgH);
+                    self._dotNetRef.invokeMethodAsync('OnUnderlayUploadedFromJs', result.id, imgW, imgH, outline);
                 }
             } catch (err) {
                 console.error('Underlay upload error:', err);
@@ -1115,6 +1136,45 @@ window.fpEditor = {
         });
 
         input.click();
+    },
+
+    // ── Underlay outline (underlay-outline.js) ───────────────────────
+
+    // Detected outlines by underlay id: { width, height, hull, rect } in analysis pixels, hull null when none was found.
+    _outlineCache: {},
+
+    _detectOutline: async function (source) {
+        if (!window.underlayOutline) return null;
+        try { return await window.underlayOutline.detect(source); }
+        catch (e) { console.warn('Underlay outline detection failed:', e); return null; }
+    },
+
+    // What C# reads (UnderlayOutlineDetection): the canvas size, and the hull and wall ink only when the outline was trusted.
+    _outlineForServer: function (d) {
+        if (!d || !d.width || !d.height) return null;
+        return {
+            width: d.width, height: d.height,
+            hull: d.hull ? d.hull.map(function (p) { return { x: p.x, y: p.y }; }) : null,
+            ink: d.hull && d.ink ? d.ink : null, inkCell: d.inkCell || 0
+        };
+    },
+
+    // The outline of a placed underlay, from the cache or its image. Called by Fit to Building; never throws.
+    detectUnderlayOutline: async function (imageId) {
+        try {
+            var d = this._outlineCache[imageId];
+            if (!d) {
+                var ov = this._getOverlay(imageId);
+                var url = ov && ov._url;
+                if (!url) return null;
+                d = await this._detectOutline(url);
+                if (d) this._outlineCache[imageId] = d;
+            }
+            return this._outlineForServer(d);
+        } catch (e) {
+            console.warn('Underlay outline detection failed:', e);
+            return null;
+        }
     },
 
     _convertToImage: async function (file) {
@@ -6004,7 +6064,8 @@ window.fpEditor = {
     // corners scale proportionally (Shift stretches freely), edges stretch one axis, Alt scales about the center.
     // The math runs in container pixels in the image's own frame, the same frame the CSS rotation uses.
 
-    enterPositionMode: function (swLat, swLng, neLat, neLng, imageId) {
+    // snapOutline: the drawn outline ([[lat, lng], ...]) the image's detected outline snaps to while dragging.
+    enterPositionMode: function (swLat, swLng, neLat, neLng, imageId, snapOutline) {
         var m = this._map;
         if (!m) return;
         var self = this;
@@ -6062,7 +6123,7 @@ window.fpEditor = {
             var k = crop();
             var offX = (k.l - k.r) / 2 * W, offY = (k.t - k.b) / 2 * H;
             return {
-                W: W, H: H, u: u, v: v, crop: k,
+                W: W, H: H, u: u, v: v, crop: k, center: c,
                 visCenter: L.point(c.x + u.x * offX + v.x * offY, c.y + u.y * offX + v.y * offY),
                 w: W * Math.max(0.01, 1 - k.l - k.r), h: H * Math.max(0.01, 1 - k.t - k.b)
             };
@@ -6115,6 +6176,164 @@ window.fpEditor = {
             placeHandles();
         }
         placeHandles();
+
+        // ── Snap: the image's detected outline onto the drawn outline (Ctrl/Cmd held turns it off) ──
+        // Any failure here turns snapping off for the drag; the handles and the move work as without it.
+        var SNAP_PX = 8, SNAP_SIN = Math.sin(3 * Math.PI / 180);
+        var snapTarget = Array.isArray(snapOutline) && snapOutline.length >= 3 ? snapOutline : null;
+        var snapGuides = [];
+        if (snapTarget && imageId && !self._outlineCache[imageId] && targetOverlay && targetOverlay._url) {
+            self._detectOutline(targetOverlay._url).then(function (d) { if (d) self._outlineCache[imageId] = d; });
+        }
+
+        function clearSnapGuides() {
+            snapGuides.forEach(function (l) { m.removeLayer(l); });
+            snapGuides = [];
+        }
+
+        function showSnapGuides(segs) {
+            clearSnapGuides();
+            segs.forEach(function (s) {
+                snapGuides.push(L.polyline([m.containerPointToLatLng(s.a), m.containerPointToLatLng(s.b)],
+                    { color: '#22c55e', weight: 2, dashArray: '4,4', opacity: 0.8, interactive: false }).addTo(m));
+            });
+        }
+
+        // The detected outline's four edges in container pixels for geometry g, each tagged with its image axis:
+        // 'u' for an edge whose normal runs along the image's x (a left or right side), 'v' for top or bottom.
+        function outlineEdges(g) {
+            var d = imageId ? self._outlineCache[imageId] : null;
+            if (!d || !d.rect || !d.width || !d.height) return null;
+            var flip = targetOverlay && targetOverlay._mirrored ? -1 : 1;
+            var pts = d.rect.map(function (p) {
+                var fx = flip * (p.x / d.width - 0.5), fy = p.y / d.height - 0.5;
+                return L.point(g.center.x + g.u.x * fx * g.W + g.v.x * fy * g.H, g.center.y + g.u.y * fx * g.W + g.v.y * fy * g.H);
+            });
+            var edges = [];
+            for (var i = 0; i < 4; i++) {
+                var a = pts[i], b = pts[(i + 1) % 4];
+                var dx = b.x - a.x, dy = b.y - a.y, len = Math.sqrt(dx * dx + dy * dy);
+                if (len < 1) return null;
+                // Along u means the normal is along v.
+                var alongU = Math.abs(dx * g.u.x + dy * g.u.y) >= Math.abs(dx * g.v.x + dy * g.v.y);
+                edges.push({ a: a, b: b, dir: L.point(dx / len, dy / len), axis: alongU ? 'v' : 'u',
+                    mid: L.point((a.x + b.x) / 2, (a.y + b.y) / 2) });
+            }
+            return edges;
+        }
+
+        function targetSegments() {
+            var px = snapTarget.map(function (p) { return toPx(L.latLng(p[0], p[1])); });
+            var segs = [];
+            for (var i = 0; i < px.length; i++) {
+                var a = px[i], b = px[(i + 1) % px.length];
+                var dx = b.x - a.x, dy = b.y - a.y, len = Math.sqrt(dx * dx + dy * dy);
+                if (len >= 1) segs.push({ a: a, b: b, dir: L.point(dx / len, dy / len), len: len });
+            }
+            return segs;
+        }
+
+        // For each source edge, the nearest parallel target segment within reach: the signed distance to move the
+        // edge along the image axis named by its tag. Returns { u, v } (each { c, seg } or null) or null.
+        function snapOffsets(edges, accept) {
+            if (!snapTarget || !edges) return null;
+            var segs = targetSegments(), g = { u: null, v: null };
+            edges.forEach(function (e) {
+                if (accept && !accept(e)) return;
+                segs.forEach(function (s) {
+                    if (Math.abs(e.dir.x * s.dir.y - e.dir.y * s.dir.x) > SNAP_SIN) return;
+                    var nx = -s.dir.y, ny = s.dir.x;
+                    var dist = (e.mid.x - s.a.x) * nx + (e.mid.y - s.a.y) * ny;
+                    if (Math.abs(dist) > SNAP_PX) return;
+                    // The two must overlap along the wall, so a far wall on the same line does not pull.
+                    var t0 = (e.a.x - s.a.x) * s.dir.x + (e.a.y - s.a.y) * s.dir.y;
+                    var t1 = (e.b.x - s.a.x) * s.dir.x + (e.b.y - s.a.y) * s.dir.y;
+                    if (Math.max(t0, t1) < 0 || Math.min(t0, t1) > s.len) return;
+                    var best = g[e.axis];
+                    if (!best || Math.abs(dist) < Math.abs(best.dist)) {
+                        g[e.axis] = { dist: dist, n: L.point(nx, ny), seg: s, edge: e };
+                    }
+                });
+            });
+            return g;
+        }
+
+        // A move snapped: the bounds shifted so the nearest outline edges sit on the drawn walls.
+        function snapMove(mods) {
+            clearSnapGuides();
+            if (!snapTarget || (mods && mods.ctrl)) return;
+            try {
+                var g0 = geometry();
+                var off = snapOffsets(outlineEdges(g0));
+                if (!off || (!off.u && !off.v)) return;
+                var dx = 0, dy = 0, shown = [];
+                ['u', 'v'].forEach(function (k) {
+                    var o = off[k];
+                    if (!o) return;
+                    dx -= o.n.x * o.dist;
+                    dy -= o.n.y * o.dist;
+                    shown.push(o.seg);
+                });
+                var sw = toPx(curBounds.getSouthWest()), ne = toPx(curBounds.getNorthEast());
+                applyBounds(L.latLngBounds(
+                    m.containerPointToLatLng(L.point(sw.x + dx, sw.y + dy)),
+                    m.containerPointToLatLng(L.point(ne.x + dx, ne.y + dy))));
+                showSnapGuides(shown);
+            } catch (e) {
+                clearSnapGuides();
+            }
+        }
+
+        // A resize snapped: the moving side's outline edge lands on a drawn wall by scaling about the same origin.
+        // Returns the new visible size, or null to keep the unsnapped one.
+        function snapResize(ds, origin, w, hh, mods, finish) {
+            clearSnapGuides();
+            if (!snapTarget || (mods && mods.ctrl)) return null;
+            try {
+                var h = ds.handle;
+                finish(w, hh);
+                var g1 = geometry();
+                var edges = outlineEdges(g1);
+                if (!edges) return null;
+                // Only the outline's side toward the handle snaps. Measured from the center, not the pinned anchor:
+                // the far side's wall also lies off the anchor inside the image, and snapping it undid the drag.
+                var off = snapOffsets(edges, function (e) {
+                    var du = (e.mid.x - g1.visCenter.x) * g1.u.x + (e.mid.y - g1.visCenter.y) * g1.u.y;
+                    var dv = (e.mid.x - g1.visCenter.x) * g1.v.x + (e.mid.y - g1.visCenter.y) * g1.v.y;
+                    if (e.axis === 'u') return h.sx !== 0 && du * h.sx > 0;
+                    return h.sy !== 0 && dv * h.sy > 0;
+                });
+                if (!off || (!off.u && !off.v)) return null;
+                // Scale factor that puts the edge on the wall: its distance from the origin grows by the offset.
+                function factor(o, axisVec, sign) {
+                    if (!o) return null;
+                    var dist0 = ((o.edge.mid.x - origin.x) * axisVec.x + (o.edge.mid.y - origin.y) * axisVec.y) * sign;
+                    var shift = -o.dist * (o.n.x * axisVec.x + o.n.y * axisVec.y) * sign;
+                    var f = (dist0 + shift) / dist0;
+                    return dist0 > 1 && f > 0.2 && f < 5 ? f : null;
+                }
+                var fu = factor(off.u, g1.u, h.sx), fv = factor(off.v, g1.v, h.sy);
+                var corner = h.sx !== 0 && h.sy !== 0, shown = [];
+                if (corner && !(mods && mods.shift)) {
+                    // Proportional: the closer of the two snaps sets the one scale.
+                    var f = null;
+                    if (fu !== null && (fv === null || Math.abs(fu - 1) <= Math.abs(fv - 1))) { f = fu; shown.push(off.u.seg); }
+                    else if (fv !== null) { f = fv; shown.push(off.v.seg); }
+                    if (f === null) return null;
+                    showSnapGuides(shown);
+                    return { w: w * f, h: hh * f };
+                }
+                var nw = w, nh = hh;
+                if (fu !== null) { nw = w * fu; shown.push(off.u.seg); }
+                if (fv !== null) { nh = hh * fv; shown.push(off.v.seg); }
+                if (!shown.length) return null;
+                showSnapGuides(shown);
+                return { w: nw, h: nh };
+            } catch (e) {
+                clearSnapGuides();
+                return null;
+            }
+        }
         // A zoom changes the pixel geometry: re-place the handles, and re-base a resize in progress on the new scale.
         self._positionZoomHandler = function () {
             var ds = self._positionDragState;
@@ -6181,42 +6400,51 @@ window.fpEditor = {
             } else {
                 hh = Math.max(MIN_PX, th);
             }
-            var center;
-            if (fromCenter) {
-                center = g.visCenter;
-            } else {
-                // The anchor stays put; the new center sits half the new size from it, toward the handle.
-                // An edge handle's anchor is the opposite edge's midpoint, so the other axis stays centered.
-                var ax = h.sx * w / 2, ay = h.sy * hh / 2;
-                center = L.point(ds.anchor.x + g.u.x * ax + g.v.x * ay, ds.anchor.y + g.u.y * ax + g.v.y * ay);
+            function finish(fw, fh) {
+                var center;
+                if (fromCenter) {
+                    center = g.visCenter;
+                } else {
+                    // The anchor stays put; the new center sits half the new size from it, toward the handle.
+                    // An edge handle's anchor is the opposite edge's midpoint, so the other axis stays centered.
+                    var ax = h.sx * fw / 2, ay = h.sy * fh / 2;
+                    center = L.point(ds.anchor.x + g.u.x * ax + g.v.x * ay, ds.anchor.y + g.u.y * ax + g.v.y * ay);
+                }
+                applyBounds(boundsFromVisible(g, center, fw, fh));
             }
-            applyBounds(boundsFromVisible(g, center, w, hh));
+            var snapped = snapResize(ds, origin, w, hh, mods, finish);
+            if (snapped && snapped.w >= MIN_PX && snapped.h >= MIN_PX) finish(snapped.w, snapped.h);
+            else finish(w, hh);
         }
 
-        function moveTo(ds, px) {
+        function moveTo(ds, px, mods) {
             var curLL = m.containerPointToLatLng(px);
             var dLat = curLL.lat - ds.startLL.lat, dLng = curLL.lng - ds.startLL.lng;
             var bSw = ds.startBounds.getSouthWest(), bNe = ds.startBounds.getNorthEast();
             applyBounds(L.latLngBounds(
                 L.latLng(bSw.lat + dLat, bSw.lng + dLng),
                 L.latLng(bNe.lat + dLat, bNe.lng + dLng)));
+            snapMove(mods);
         }
 
         function moveDrag(px, mods) {
             var ds = self._positionDragState;
             if (!ds) return;
             ds.lastPx = px;
+            ds.lastMods = mods;
             if (ds.handle) resizeTo(ds, px, mods);
-            else moveTo(ds, px);
+            else moveTo(ds, px, mods);
         }
 
         function endDrag() {
             if (!self._positionDragState) return;
             self._positionDragState = null;
+            clearSnapGuides();
             self._positionDragEndedAt = Date.now();
             m.dragging.enable();
             save();
         }
+        self._positionClearSnap = clearSnapGuides;
 
         function containerPx(clientX, clientY) {
             var rect = m.getContainer().getBoundingClientRect();
@@ -6232,15 +6460,19 @@ window.fpEditor = {
                 e.preventDefault();
                 e.stopImmediatePropagation();
                 self._positionDragState = null;
+                clearSnapGuides();
                 self._positionDragEndedAt = Date.now();
                 m.dragging.enable();
                 applyBounds(ds.startBounds);
                 return;
             }
-            if (!ds.handle || !ds.lastPx) return;
-            if (e.key !== 'Shift' && e.key !== 'Alt') return;
+            if (!ds.lastPx) return;
+            if (e.key !== 'Shift' && e.key !== 'Alt' && e.key !== 'Control' && e.key !== 'Meta') return;
             if (e.key === 'Alt') e.preventDefault();
-            resizeTo(ds, ds.lastPx, { shift: e.shiftKey, alt: e.altKey });
+            var mods = { shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey };
+            ds.lastMods = mods;
+            if (ds.handle) resizeTo(ds, ds.lastPx, mods);
+            else moveTo(ds, ds.lastPx, mods);
         };
         document.addEventListener('keydown', self._positionKeyHandler, true);
         document.addEventListener('keyup', self._positionKeyHandler, true);
@@ -6269,7 +6501,7 @@ window.fpEditor = {
             startDrag(containerPx(e.clientX, e.clientY), null);
         };
         self._positionMouseMove = function (e) {
-            moveDrag(containerPx(e.clientX, e.clientY), { shift: e.shiftKey, alt: e.altKey });
+            moveDrag(containerPx(e.clientX, e.clientY), { shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey });
         };
         self._positionMouseUp = function () { endDrag(); };
         self._positionTouchStart = function (e) {
@@ -6310,6 +6542,7 @@ window.fpEditor = {
     exitPositionMode: function () {
         var m = this._map;
         if (!m) return;
+        if (this._positionClearSnap) { this._positionClearSnap(); this._positionClearSnap = null; }
         if (this._corners) {
             this._corners.forEach(function (c) { m.removeLayer(c); });
             this._corners = null;

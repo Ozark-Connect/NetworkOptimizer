@@ -72,7 +72,7 @@ public interface IFloorPlanAdminService
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
     Task<FloorPlanImage?> UpdateFloorImageAsync(int imageId, double? swLat = null, double? swLng = null,
         double? neLat = null, double? neLng = null, double? opacity = null, double? rotationDeg = null,
-        string? cropJson = null, string? label = null);
+        string? cropJson = null, string? label = null, bool? mirrored = null);
 
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "floor_plan")]
@@ -453,7 +453,7 @@ public class FloorPlanService : IFloorPlanAdminService
 
     public async Task<FloorPlanImage?> UpdateFloorImageAsync(int imageId, double? swLat = null, double? swLng = null,
         double? neLat = null, double? neLng = null, double? opacity = null, double? rotationDeg = null,
-        string? cropJson = null, string? label = null)
+        string? cropJson = null, string? label = null, bool? mirrored = null)
     {
         using var db = CreateSiteDb();
         var image = await db.FloorPlanImages.FindAsync(imageId);
@@ -467,6 +467,7 @@ public class FloorPlanService : IFloorPlanAdminService
         if (rotationDeg.HasValue) image.RotationDeg = rotationDeg.Value;
         if (cropJson != null) image.CropJson = cropJson;
         if (label != null) image.Label = label;
+        if (mirrored.HasValue) image.Mirrored = mirrored.Value;
         image.UpdatedAt = DateTime.UtcNow;
 
         await db.SaveChangesAsync();

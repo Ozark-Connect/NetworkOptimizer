@@ -27,6 +27,7 @@
 @inject AntennaPatternLoader PatternLoader
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject ILogger<FloorPlanEditor> Logger
 @implements IAsyncDisposable
 @inject IDisplayTimeZone DisplayTime
 
@@ -381,8 +382,19 @@
                 </div>
                 <div class="fp-bar-group">
                     <button class="fp-btn @(_showCropControls ? "fp-btn-active" : "")" @onclick="() => _showCropControls = !_showCropControls">Crop</button>
+                    <button class="fp-btn @(_selectedImage?.Mirrored == true ? "fp-btn-active" : "")" @onclick="ToggleUnderlayMirror">Mirror</button>
+                    @if (BuildingHasWalls())
+                    {
+                        <button class="fp-btn" data-tour="underlay-fit" @onclick="FitSelectedUnderlay">Fit to Building</button>
+                    }
                     <button class="fp-btn fp-btn-danger" @onclick="() => _showDeleteUnderlay = true">Delete Underlay</button>
                 </div>
+                @if (_underlayFitMessage != null)
+                {
+                    <div class="fp-bar-group">
+                        <span class="fp-fit-result">@_underlayFitMessage</span>
+                    </div>
+                }
                 <div class="fp-separator"></div>
             }
             <div class="fp-bar-group">
@@ -1366,6 +1378,11 @@
     }
 
     /* Floor plan corner handles */
+    .fp-fit-result {
+        color: var(--text-secondary);
+        font-size: 0.8rem;
+    }
+
     /* A 24px hit area around a smaller visible handle; position mode sets the rotated resize cursor. */
     .fp-corner-handle {
         background: transparent;
@@ -2470,6 +2487,7 @@
             Opacity = i.Opacity,
             RotationDeg = i.RotationDeg,
             CropJson = i.CropJson,
+            Mirrored = i.Mirrored,
             SortOrder = i.SortOrder
         }).ToList();
         _selectedImageId = null;
@@ -2496,7 +2514,8 @@
             neLongitude = img.NeLongitude,
             opacity = img.Opacity,
             rotationDeg = img.RotationDeg,
-            cropJson = img.CropJson
+            cropJson = img.CropJson,
+            mirrored = img.Mirrored
         }).ToArray();
         await JS.InvokeVoidAsync("fpEditor.updateFloorOverlays", (object)overlayData);
         if (_selectedImageId.HasValue)
@@ -2518,6 +2537,7 @@
         _selectedImageId = null;
         _selectedImage = null;
         _showCropControls = false;
+        _underlayFitMessage = null;
         if (_mode == "image-position") _mode = "view";
         await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
         await JS.InvokeVoidAsync("fpEditor.deselectOverlay");
@@ -2529,6 +2549,7 @@
         _selectedImageId = imageId;
         _selectedImage = _floorImages.FirstOrDefault(i => i.Id == imageId);
         LoadCropFromSelectedImage();
+        _underlayFitMessage = null;
         if (_mode == "image-position") _mode = "view";
         await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
         await JS.InvokeVoidAsync("fpEditor.selectOverlay", imageId);
@@ -2546,6 +2567,7 @@
         _selectedImageId = imageId;
         _selectedImage = _floorImages.FirstOrDefault(i => i.Id == imageId);
         LoadCropFromSelectedImage();
+        _underlayFitMessage = null;
         if (_mode == "image-position") _mode = "view";
         await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
         await JS.InvokeVoidAsync("fpEditor.selectOverlay", imageId);
@@ -2603,28 +2625,17 @@
     }
 
     [JSInvokable]
-    public async Task OnUnderlayUploadedFromJs(int imageId, int imgWidth = 0, int imgHeight = 0)
+    public async Task OnUnderlayUploadedFromJs(int imageId, int imgWidth = 0, int imgHeight = 0, UnderlayOutlineDetection? outline = null)
     {
         await LoadFloorImages();
+        _underlayFitMessage = null;
 
-        // Auto-fit to building outline, using image aspect ratio to resolve rotation ambiguity
+        // Auto-fit to the building outline: the plan's own outline when one was found, else the whole image
         if (BuildingHasWalls())
         {
             double aspectRatio = (imgWidth > 0 && imgHeight > 0) ? (double)imgWidth / imgHeight : 0;
-            var outline = ComputeBuildingOutline(aspectRatio);
-            await FloorPlanAdmin.UpdateFloorImageAsync(imageId,
-                swLat: outline.swLat, swLng: outline.swLng,
-                neLat: outline.neLat, neLng: outline.neLng,
-                rotationDeg: outline.rotationDeg);
-            var img = _floorImages.FirstOrDefault(i => i.Id == imageId);
-            if (img != null)
-            {
-                img.SwLatitude = outline.swLat;
-                img.SwLongitude = outline.swLng;
-                img.NeLatitude = outline.neLat;
-                img.NeLongitude = outline.neLng;
-                img.RotationDeg = outline.rotationDeg;
-            }
+            var fitted = await FitUnderlayToBuilding(imageId, aspectRatio, outline, wholeImageFallback: true);
+            _underlayFitMessage = fitted is { } placed ? FittedMessage(placed) : UnderlayWholeImageMessage;
         }
 
         await UpdateFloorOverlays();
@@ -2635,6 +2646,165 @@
             await JS.InvokeVoidAsync("fpEditor.selectOverlay", imageId);
 
         StateHasChanged();
+    }
+
+    private const string UnderlayFittedMessage = "Fitted to the building outline";
+    private const string UnderlayWholeImageMessage = "Couldn't match the plan's outline to the walls: fitted the whole image";
+    private const string UnderlayUnchangedMessage = "Couldn't match the plan's outline to the walls: placement unchanged";
+
+    // A fit that stretched the plan says by how much: the drawn outline's proportions are off by that.
+    private static string FittedMessage(UnderlayPlacement placed)
+    {
+        var ratio = placed.Stretch > 0 ? Math.Max(placed.Stretch, 1 / placed.Stretch) : 1;
+        var pct = (int)Math.Round((ratio - 1) * 100);
+        return (pct >= 3, placed.Mirrored) switch
+        {
+            (true, true) => $"Fitted to the building outline, mirrored and stretched {pct}% to match",
+            (true, false) => $"Fitted to the building outline, stretched {pct}% to match",
+            (false, true) => "Fitted to the building outline, mirrored",
+            _ => UnderlayFittedMessage
+        };
+    }
+
+    // The last Fit to Building or upload result, shown beside the underlay controls until the selection changes.
+    private string? _underlayFitMessage;
+
+    /// <summary>
+    /// The drawn outline an underlay fits onto: the selected floor's own outline when it has one (an upper floor can
+    /// be smaller than the ground floor), else every wall point in the building. Null with fewer than three points.
+    /// </summary>
+    private List<(double Lat, double Lng)>? UnderlayFitTarget()
+    {
+        var own = FloorPlanWallMaterials.OutlineOrHull(_selectedFloor?.WallsJson);
+        if (own is { Count: >= 3 }) return own;
+        var jsonOpts = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var points = new List<NetworkOptimizer.Web.Services.InnerSpace.Vec2>();
+        foreach (var floor in _floors)
+        {
+            if (string.IsNullOrEmpty(floor.WallsJson)) continue;
+            try
+            {
+                var walls = System.Text.Json.JsonSerializer.Deserialize<List<PropagationWall>>(floor.WallsJson, jsonOpts);
+                if (walls == null) continue;
+                foreach (var wall in walls)
+                    foreach (var pt in wall.Points) points.Add(new(pt.Lng, pt.Lat));
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
+        // The fit scores along this ring, so it must be ordered: the hull, taken in degrees like OutlineOrHull's.
+        var hull = NetworkOptimizer.Web.Services.InnerSpace.PlanGeometry.ConvexHull(points);
+        return hull.Count >= 3 ? hull.Select(v => (v.Y, v.X)).ToList() : null;
+    }
+
+    /// <summary>
+    /// Places an underlay on the building: the detected plan outline onto the drawn outline when that fit is
+    /// trusted. Without one, a new upload takes the whole image onto the building's rectangle (the behavior before
+    /// outline detection), and a placed underlay (<paramref name="wholeImageFallback"/> false) is left where it is:
+    /// a hand placement is never replaced by a worse fit. The outline fit's placement when it was used, else null.
+    /// </summary>
+    private async Task<UnderlayPlacement?> FitUnderlayToBuilding(int imageId, double aspectRatio, UnderlayOutlineDetection? detection, bool wholeImageFallback)
+    {
+        UnderlayPlacement? fit = null;
+        try
+        {
+            // Garage doors only when the target is the floor's own outline: a hull of wall points has no sides of its own.
+            var walls = _selectedFloor?.WallsJson;
+            var garageDoors = FloorPlanWallMaterials.OutlinePoints(walls) is { Count: >= 3 } ? FloorPlanWallMaterials.OutlineGarageDoors(walls) : null;
+            var result = UnderlayFit.Evaluate(detection, UnderlayFitTarget(), garageDoors);
+            fit = result.Placement;
+            Logger.LogInformation("Underlay outline fit for image {ImageId}: score {Score:0.000}, coverage {Coverage:0.00}, chance {Chance:0.00}, stretch {Stretch:0.000}, mirrored {Mirrored}, {Outcome}",
+                imageId, result.Score, result.Coverage, result.Chance, fit?.Stretch ?? 1, fit?.Mirrored ?? false, result.Reason);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Underlay outline fit failed for image {ImageId}", imageId);
+        }
+        if (fit == null && !wholeImageFallback) return null;
+
+        double swLat, swLng, neLat, neLng, rotationDeg;
+        if (fit is { } f)
+        {
+            (swLat, swLng, neLat, neLng, rotationDeg) = (f.SwLat, f.SwLng, f.NeLat, f.NeLng, f.RotationDeg);
+        }
+        else
+        {
+            var outline = ComputeBuildingOutline(aspectRatio);
+            (swLat, swLng, neLat, neLng, rotationDeg) = (outline.swLat, outline.swLng, outline.neLat, outline.neLng, outline.rotationDeg);
+        }
+
+        // The fit's mirroring is against the image as uploaded; a crop follows the image's content across a flip.
+        var img = _floorImages.FirstOrDefault(i => i.Id == imageId);
+        bool? mirrored = fit?.Mirrored;
+        var cropJson = img != null && mirrored.HasValue && mirrored.Value != img.Mirrored ? SwapCropSides(img.CropJson) : null;
+        await FlushPendingSliderSave();
+        await FloorPlanAdmin.UpdateFloorImageAsync(imageId,
+            swLat: swLat, swLng: swLng, neLat: neLat, neLng: neLng, rotationDeg: rotationDeg,
+            cropJson: cropJson, mirrored: mirrored);
+        if (img != null)
+        {
+            img.SwLatitude = swLat;
+            img.SwLongitude = swLng;
+            img.NeLatitude = neLat;
+            img.NeLongitude = neLng;
+            img.RotationDeg = rotationDeg;
+            if (mirrored.HasValue) img.Mirrored = mirrored.Value;
+            if (cropJson != null)
+            {
+                img.CropJson = cropJson;
+                var showCrop = _showCropControls;
+                if (img == _selectedImage) LoadCropFromSelectedImage();
+                _showCropControls = showCrop;
+            }
+        }
+        return fit;
+    }
+
+    private async Task FitSelectedUnderlay()
+    {
+        if (_selectedImage == null || !BuildingHasWalls()) return;
+        var imageId = _selectedImage.Id;
+        UnderlayOutlineDetection? detection = null;
+        try
+        {
+            detection = await JS.InvokeAsync<UnderlayOutlineDetection?>("fpEditor.detectUnderlayOutline", imageId);
+        }
+        catch (Exception ex)
+        {
+            // Any failure, a lost circuit included, means no outline: the placement stays as it is.
+            Logger.LogWarning(ex, "Underlay outline detection failed for image {ImageId}", imageId);
+        }
+        var wasPositioning = _mode == "image-position";
+        if (wasPositioning) await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
+        var fitted = await FitUnderlayToBuilding(imageId, 0, detection, wholeImageFallback: false);
+        _underlayFitMessage = fitted is { } placed ? FittedMessage(placed) : UnderlayUnchangedMessage;
+        await UpdateFloorOverlays();
+        _selectedImage = _floorImages.FirstOrDefault(i => i.Id == imageId);
+        if (wasPositioning && _selectedImage != null)
+        {
+            await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
+            await EnterImagePositionMode(_selectedImage);
+        }
+    }
+
+    // Position mode for an underlay, with the drawn outline it snaps to: the floor's outline, else the hull of the walls.
+    private async Task EnterImagePositionMode(FloorImageDto img)
+    {
+        double[][]? target = null;
+        try
+        {
+            var own = FloorPlanWallMaterials.OutlinePoints(_selectedFloor?.WallsJson);
+            var pts = own is { Count: >= 3 } ? own
+                : NetworkOptimizer.Web.Services.InnerSpace.PlanGeometry
+                    .ConvexHull((UnderlayFitTarget() ?? new()).Select(p => new NetworkOptimizer.Web.Services.InnerSpace.Vec2(p.Lng, p.Lat)))
+                    .Select(v => (Lat: v.Y, Lng: v.X)).ToList();
+            if (pts.Count >= 3) target = pts.Select(p => new[] { p.Lat, p.Lng }).ToArray();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "No snap outline for underlay {ImageId}", img.Id);
+        }
+        await JS.InvokeVoidAsync("fpEditor.enterPositionMode",
+            img.SwLatitude, img.SwLongitude, img.NeLatitude, img.NeLongitude, img.Id, target);
     }
 
     /// <summary>
@@ -2835,6 +3005,17 @@
         return (centerLat - latHalf, centerLng - lngHalf, centerLat + latHalf, centerLng + lngHalf, chosenRot);
     }
 
+    // Runs a slider save still waiting on its timer now. A save that rewrites the same fields (a mirror swapping the
+    // crop) flushes first: the late save carried the values from before it and wrote them back over it.
+    private async Task FlushPendingSliderSave()
+    {
+        var action = _pendingSliderSave;
+        _pendingSliderSave = null;
+        _sliderSaveTimer?.Dispose();
+        _sliderSaveTimer = null;
+        if (action != null) await action();
+    }
+
     private void DebounceSaveSlider(Func<Task> saveAction)
     {
         _pendingSliderSave = saveAction;
@@ -2894,6 +3075,43 @@
         DebounceSaveSlider(() => FloorPlanAdmin.UpdateFloorImageAsync(imageId, cropJson: json));
     }
 
+    // Mirrors the selected underlay left to right. The crop's left and right swap with it, so the same part of the
+    // plan stays cropped.
+    private async Task ToggleUnderlayMirror()
+    {
+        if (_selectedImage == null) return;
+        var img = _selectedImage;
+        img.Mirrored = !img.Mirrored;
+        var cropJson = SwapCropSides(img.CropJson);
+        if (cropJson != null) img.CropJson = cropJson;
+        var showCrop = _showCropControls;
+        LoadCropFromSelectedImage();
+        _showCropControls = showCrop;
+        _underlayFitMessage = null;
+        await JS.InvokeVoidAsync("fpEditor.setImageMirror", img.Id, img.Mirrored, _cropTop, _cropRight, _cropBottom, _cropLeft);
+        await FlushPendingSliderSave();
+        await FloorPlanAdmin.UpdateFloorImageAsync(img.Id, cropJson: cropJson, mirrored: img.Mirrored);
+    }
+
+    // The crop with its left and right swapped, or null when there is no crop to swap.
+    private static string? SwapCropSides(string? cropJson)
+    {
+        if (string.IsNullOrEmpty(cropJson)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(cropJson);
+            var root = doc.RootElement;
+            int Side(string name) => root.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
+            var (left, right) = (Side("left"), Side("right"));
+            if (left == right) return null;
+            return System.Text.Json.JsonSerializer.Serialize(new { top = Side("top"), right = left, bottom = Side("bottom"), left = right });
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
     private async Task ToggleImagePositionMode()
     {
         if (_selectedImage == null) return;
@@ -2903,9 +3121,7 @@
         if (_mode == "image-position")
         {
             await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
-            await JS.InvokeVoidAsync("fpEditor.enterPositionMode",
-                _selectedImage.SwLatitude, _selectedImage.SwLongitude,
-                _selectedImage.NeLatitude, _selectedImage.NeLongitude, _selectedImage.Id);
+            await EnterImagePositionMode(_selectedImage);
         }
         else
         {
@@ -4983,6 +5199,7 @@
         public double Opacity { get; set; } = 0.7;
         public double RotationDeg { get; set; }
         public string? CropJson { get; set; }
+        public bool Mirrored { get; set; }
         public int SortOrder { get; set; }
     }
 
