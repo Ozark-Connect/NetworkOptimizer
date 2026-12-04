@@ -403,7 +403,8 @@ public static class LanHealthReportBuilder
         IReadOnlyDictionary<string, List<LinkSpeedTest>>? speedTests = null,
         IReadOnlyDictionary<string, SfpReading>? sfp = null,
         IReadOnlyDictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>? speedHistory = null,
-        IReadOnlyDictionary<string, (SfpEnd Up, SfpEnd Down)>? sfpEnds = null)
+        IReadOnlyDictionary<string, (SfpEnd Up, SfpEnd Down)>? sfpEnds = null,
+        IReadOnlyDictionary<string, List<LinkChange>>? changes = null)
     {
         var report = new LanHealthReport { From = from, To = to, Ready = rows.Count > 0 };
         var evidence = new Dictionary<string, LinkEvidence>();
@@ -417,6 +418,7 @@ public static class LanHealthReportBuilder
             var ev = EvidenceFromRows(link, linkRows, linkBase, from, to, CleanDaysBefore(linkRows, linkBase), parent,
                 parent == null ? null : rows.GetValueOrDefault(parent.Id) ?? [], parent == null ? null : baseline.GetValueOrDefault(parent.Id) ?? [],
                 sfp?.GetValueOrDefault(link.Id), speedHistory?.GetValueOrDefault(link.Id));
+            ev.Changes = changes?.GetValueOrDefault(link.Id) ?? [];
             ev.TroubleSince = TroubleSince(linkRows, linkBase);
             ev.ChronicSince = ChronicSince(linkRows, linkBase);
             // A test that ran during an incident on the link is kept on the link but out of the norm comparison.
@@ -432,6 +434,7 @@ public static class LanHealthReportBuilder
                 Link = link,
                 Incidents = incidents,
                 Findings = findings,
+                Changes = ev.Changes,
                 Coverage = CoverageFromRows(linkRows),
                 ErrorsUpstreamRx = ev.Upstream.RxErrors ?? 0,
                 ErrorsDownstreamRx = ev.Downstream.RxErrors ?? 0,

@@ -822,7 +822,8 @@ public sealed class LanHealthEngine
         var report = LanHealthReportBuilder.Build(topology.Links, rows, baseline, topology.Exclusions, topology.ScoreFabricOnly,
             (links, evidence) => SiteEvidenceFor(topology, links, evidence, text, hours, forwarding, informFailures, stpBaseline, MacMoves.Since(from)), text, from, to, attributed,
             // Optics reads the modules now: the live report only, since a stored past hour has no reading of its own.
-            await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct));
+            await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct),
+            await LinkChangesAsync(db, topology, from, to, ct));
         AddTestSuggestions(report, topology, tests);
         await SuggestLinkTestsAsync(report, topology, db, ct);
         try
@@ -841,22 +842,6 @@ public sealed class LanHealthEngine
             report.Links.First(l => l.Link.Id == note.LinkId).Findings.Add(note);
             report.Findings.Add(note);
         }
-        try
-        {
-            var changes = await db.ConfigChanges.AsNoTracking().Where(c => c.OccurredAt >= from && c.OccurredAt < to).ToListAsync(ct);
-            if (changes.Count > 0)
-            {
-                var ids = changes.Select(c => c.Id).ToList();
-                var objects = await db.ConfigChangeObjects.AsNoTracking().Where(o => ids.Contains(o.ChangeId)).ToListAsync(ct);
-                var macById = topology.Devices.Where(d => !string.IsNullOrEmpty(d.Id)).GroupBy(d => d.Id)
-                    .ToDictionary(g => g.Key, g => LanLinkBuilder.Mac(g.First().Mac));
-                foreach (var l in report.Links) l.Changes = LinkChanges(l.Link, changes, objects, macById);
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogDebug(ex, "LAN Health: config changes unavailable for {Site}", _slug);
-        }
         foreach (var l in report.Links)
             l.ProbeTargetId = topology.TargetDevices.FirstOrDefault(kv => topology.EnabledTargets.Contains(kv.Key)
                 && string.Equals(kv.Value, l.Link.Downstream.DeviceMac, StringComparison.OrdinalIgnoreCase)).Key;
@@ -869,6 +854,27 @@ public sealed class LanHealthEngine
         report.Ready = history.Count > 0 || live.Count > 0;
         if (topology.Links.Count > 0) lock (_reports) _reports[key] = (DateTime.UtcNow, report);
         return report;
+    }
+
+    /// <summary>Each link's Change Control changes in [from, to), for the live report; empty when they cannot be read.</summary>
+    private async Task<Dictionary<string, List<LinkChange>>> LinkChangesAsync(NetworkOptimizerDbContext db, Topology topology,
+        DateTime from, DateTime to, CancellationToken ct)
+    {
+        try
+        {
+            var changes = await db.ConfigChanges.AsNoTracking().Where(c => c.OccurredAt >= from && c.OccurredAt < to).ToListAsync(ct);
+            if (changes.Count == 0) return [];
+            var ids = changes.Select(c => c.Id).ToList();
+            var objects = await db.ConfigChangeObjects.AsNoTracking().Where(o => ids.Contains(o.ChangeId)).ToListAsync(ct);
+            var macById = topology.Devices.Where(d => !string.IsNullOrEmpty(d.Id)).GroupBy(d => d.Id)
+                .ToDictionary(g => g.Key, g => LanLinkBuilder.Mac(g.First().Mac));
+            return topology.Links.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => LinkChanges(g.First(), changes, objects, macById));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN Health: config changes unavailable for {Site}", _slug);
+            return [];
+        }
     }
 
     /// <summary>

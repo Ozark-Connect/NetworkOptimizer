@@ -820,6 +820,25 @@ public class LanHealthTests
     }
 
     [Fact]
+    public void LinkDrops_ReadsChangeControlChanges_AndNamesOneAfterTheLastDrop()
+    {
+        var link = ApLink();
+        var now = new DateTime(2026, 1, 22, 0, 0, 0, DateTimeKind.Utc);
+        var last = now.AddHours(-26);
+        var drops = Enumerable.Range(0, 8).Select(i => new LinkIncident
+            { Start = last.AddMinutes(-i * 5).AddSeconds(-5), End = last.AddMinutes(-i * 5), Kind = IncidentKind.Drop }).ToList();
+        // The change the drops outlived explained no drop of its own; the later one came after they stopped.
+        var before = new LinkChange(now.AddHours(-40), ChangeDetail.Format("Admin", "Device Switch A: Port 3 Port Profile"));
+        var after = new LinkChange(now.AddHours(-23), ChangeDetail.Format("Admin", "Port Profile AP: Port Mode"));
+        var ev = new LinkEvidence { Link = link, From = now.AddHours(-48), To = now, Changes = [before, after] };
+
+        var body = LanHealthDetectors.LinkDrops(ev, drops, FindingText.Utc)!.Body;
+
+        body.Should().Contain($"Dropped after the {FindingText.Utc.Time(before.At)} change, but none since {FindingText.Utc.Time(last)}.");
+        body.Should().EndWith($"Port Profile AP changed at {FindingText.Utc.Time(after.At)}.");
+    }
+
+    [Fact]
     public void LinkChanges_TakesItsPortAndProfile_EvenWithNoDropToExplain()
     {
         var link = new LinkRecord

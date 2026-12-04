@@ -103,6 +103,8 @@ public sealed class LinkEvidence
     public double? SfpRxPowerBestDbm { get; init; }
     public double? SfpTemperatureC { get; init; }
     public List<LinkSpeedTest> SpeedTests { get; init; } = [];
+    /// <summary>Change Control changes to the link's ports or port profile in the window, oldest first (live report only).</summary>
+    public List<LinkChange> Changes { get; set; } = [];
     /// <summary>Clean days of history before the current run of trouble began, when known.</summary>
     public int? HistoryDays { get; init; }
     /// <summary>

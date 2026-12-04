@@ -143,15 +143,20 @@ public static class LanHealthDetectors
         var lastDrop = drops.Max(i => i.End);
         var quietHours = (ev.To - lastDrop).TotalHours;
         var quiet = LanHealthScorer.QuietFactor(quietHours);
-        // A change made to fix it that the drops outlived, and whether they have since stopped.
-        var lastChange = incidents.Where(i => i.Explained == ExplainReason.PortProfileChanged).OrderByDescending(i => i.Start).FirstOrDefault();
-        var outlived = lastChange != null && drops.Any(d => d.Start > lastChange.Start);
-        if (outlived && quiet < 1)
-            parts.Add($"Dropped after the {text.Time(lastChange!.Start)} change, but none since {text.Time(lastDrop)}.");
-        else if (outlived)
-            parts.Add($"Still dropping after the {text.Time(lastChange!.Start)} change.");
+        // A change made to fix it that the drops outlived, whether they have since stopped, and a change made after
+        // the last drop. Change Control's list when the report has it, else the changes that explained a drop.
+        var changes = ev.Changes.Count > 0 ? ev.Changes
+            : incidents.Where(i => i.Explained == ExplainReason.PortProfileChanged).Select(i => new LinkChange(i.Start, i.ExplainedDetail ?? "")).OrderBy(c => c.At).ToList();
+        var outlivedChange = changes.LastOrDefault(c => c.At < lastDrop && drops.Any(d => d.Start > c.At));
+        var changeAfter = changes.LastOrDefault(c => c.At > lastDrop);
+        if (outlivedChange != null && (quiet < 1 || changeAfter != null))
+            parts.Add($"Dropped after the {text.Time(outlivedChange.At)} change, but none since {text.Time(lastDrop)}.");
+        else if (outlivedChange != null)
+            parts.Add($"Still dropping after the {text.Time(outlivedChange.At)} change.");
         else if (quiet < 1)
             parts.Add($"None since {text.Time(lastDrop)}.");
+        if (changeAfter != null)
+            parts.Add($"{ChangeDetail.Parts(changeAfter.Detail).What} changed at {text.Time(changeAfter.At)}.");
         // Debounce delays a link-down report, so a switch that missed drops other sources saw is explained by it.
         var debounce = ev.Link.UpstreamPort.LinkDebounce;
         if (debounce is "Auto" or "Manual" && drops.Any(d => d.MissedBy.Contains(LinkSource.SwitchLinkDownCount)))
