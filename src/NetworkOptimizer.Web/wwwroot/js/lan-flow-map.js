@@ -477,19 +477,16 @@ const HEAT_GLOW_SPAN = 3.2;
 const HEAT_GLOW_MIN_M = 0.9;
 const HEAT_GLOW_ORDER = 1.5;
 let _heatGlowTex = null;
-// The glow's disc, shared: solid round the body, then a soft dark rim.
+// The glow's disc, shared: solid round the body, fading out to its rim.
 function _heatGlowTexture() {
     if (_heatGlowTex) return _heatGlowTex;
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
     r.addColorStop(0, 'rgba(255,255,255,1)');
-    r.addColorStop(0.45, 'rgba(255,255,255,0.95)');
-    r.addColorStop(0.66, 'rgba(255,255,255,0.7)');
-    // A dark rim: a glow on a floor painted its own color still has an edge.
-    r.addColorStop(0.74, 'rgba(8,10,14,0.55)');
-    r.addColorStop(0.86, 'rgba(8,10,14,0.2)');
-    r.addColorStop(1, 'rgba(8,10,14,0)');
+    r.addColorStop(0.4, 'rgba(255,255,255,0.95)');
+    r.addColorStop(0.62, 'rgba(255,255,255,0.55)');
+    r.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = r;
     g.fillRect(0, 0, 128, 128);
     _heatGlowTex = new THREE.CanvasTexture(c);
