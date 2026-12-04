@@ -166,6 +166,10 @@ public static class LanHealthDetectors
             pts *= ScoreCurve.Interpolate((ev.To - since).TotalDays, (2, 1.0), (7, 1.25), (14, 1.5));
         // An end client restarting is the client's trouble, not the link's: a small cost and no alert.
         if (restartSpeed != null) pts = Math.Min(RestartPointsCap, pts);
+        var lastDrop = drops.Max(i => i.End);
+        var full = Math.Min(90, pts);
+        var quiet = LanHealthScorer.QuietFactor((ev.To - lastDrop).TotalHours);
+        if (quiet < 1) parts.Add($"None since {text.Time(lastDrop)}.");
         return new LinkFinding
         {
             Detector = Detectors.LinkDrops,
@@ -175,9 +179,10 @@ public static class LanHealthDetectors
             Title = Title("Link Flapping", ev.Link),
             Body = string.Join(" ", parts),
             Chips = chips,
-            Points = Math.Min(90, pts),
+            Points = full * quiet,
+            FullPoints = full,
             Onset = onset,
-            LastIncidentAt = drops.Max(i => i.End),
+            LastIncidentAt = lastDrop,
             Status = LinkStatus.Flapping,
             NextSteps = steps,
             EeeTest = ev.Link.UpstreamPort.Eee == true || ev.Link.DownstreamPort?.Eee == true,
@@ -324,6 +329,9 @@ public static class LanHealthDetectors
             + (perMillion is < CableErrorsPerMillion
                 ? $". At this rate the cable is an unlikely cause: a firmware, switching, or attached-device fault on {asym?.End ?? "either device"} is more likely."
                 : ". Check the cable, terminations, and keystones.");
+        var full = ScoreCurve.Interpolate(perDay, (ErrorsPerDayFloor, 0), (50, 20), (500, 45), (5000, 70));
+        DateTime? last = bursts.Count > 0 ? bursts.Max(i => i.End) : null;
+        var quiet = last is DateTime l ? LanHealthScorer.QuietFactor((ev.To - l).TotalHours) : 1;
         return new LinkFinding
         {
             Detector = asym != null ? Detectors.ErrorAsymmetry : Detectors.StableLinkErrors,
@@ -333,9 +341,10 @@ public static class LanHealthDetectors
             Title = Title("Link Errors", ev.Link),
             Body = body,
             Chips = ["CRC errors", ImpactChip(ev.Link)],
-            Points = ScoreCurve.Interpolate(perDay, (ErrorsPerDayFloor, 0), (50, 20), (500, 45), (5000, 70)),
+            Points = full * quiet,
+            FullPoints = full,
             Onset = bursts.Count > 0 ? RunOnset(ev, bursts) : null,
-            LastIncidentAt = bursts.Count > 0 ? bursts.Max(i => i.End) : null,
+            LastIncidentAt = last,
             Status = LinkStatus.Errors,
         };
     }

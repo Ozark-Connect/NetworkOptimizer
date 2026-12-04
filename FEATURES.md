@@ -234,6 +234,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 - Finds the LAN faults UniFi Network does not report, from sources it does not read: the AP's own kernel log and the Gateway's switch chip. An AP uplink that drops for three seconds a few times a day shows as up in UniFi Network; LAN Health counts every drop, says when the run started, and which end it's on
 - **LAN Health Score** for the site, weighted by the clients behind each link; **Score History** hourly
+  - A link that stops dropping or erroring recovers within a day: its finding keeps full weight for 12 hours after the last incident, falls to a tenth at 24, and its alert recovers once nothing is left
 - Scores every fabric link (wired uplinks and mesh backhauls) and every wired access port
 - One incident per event, merged across every source that saw it, with **What Each Source Saw**
 - Sources: UniFi port tables, SNMP, fabric probes, the AP Agent's kernel link log ([AP Telemetry](#ap-telemetry)), the gateway's switch chip ([On-Site Agent](#on-site-agent))

@@ -61,6 +61,28 @@ public class LanHealthAlertTests
     }
 
     [Fact]
+    public async Task Flapping_RecoversOnceItsFindingDecaysToNothing()
+    {
+        var bus = new CapturingBus();
+        var e = Evaluator(bus);
+        await e.EvaluateAsync(Report(Link("l1", classes: "Link Flapping")), None, T0);
+        await e.EvaluateAsync(Report(Link("l1", classes: "Link Flapping")), None, T0.AddMinutes(6));
+        bus.Published.Should().ContainSingle(a => a.EventType == LanHealthAlertEvaluator.Flapping);
+
+        // The finding stays in the window, but 36 hours without a drop left it no points.
+        LanHealthReport Decayed()
+        {
+            var l = Link("l1");
+            l.Findings.Add(new LinkFinding { LinkId = "l1", Class = "Link Flapping", Title = "Link Flapping: l1", Body = "body", Points = 0, FullPoints = 20 });
+            return Report(l);
+        }
+        await e.EvaluateAsync(Decayed(), None, T0.AddMinutes(10));
+        await e.EvaluateAsync(Decayed(), None, T0.AddMinutes(16));
+        bus.Published.Should().HaveCount(2);
+        bus.Published[1].EventType.Should().Be(LanHealthAlertEvaluator.Stable);
+    }
+
+    [Fact]
     public async Task FlappingResolvedByHand_StillFlapping_IsNotRaisedAgainAfterRestart()
     {
         var bus = new CapturingBus();

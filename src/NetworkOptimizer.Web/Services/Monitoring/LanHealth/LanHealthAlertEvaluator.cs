@@ -88,7 +88,9 @@ public sealed class LanHealthAlertEvaluator
             foreach (var (type, classes) in Classes)
             {
                 // Link Speed Degraded alerts on a fabric speed or duplex fault only, not an access client's slower link.
+                // A finding decayed to nothing by hours without an incident has recovered.
                 var finding = link.Findings.FirstOrDefault(f => classes.Contains(f.Class) && !f.Quiet
+                    && !(f.FullPoints > 0 && f.Points <= 0)
                     && (type != SpeedDegraded || f.Detector is Detectors.SpeedDownshift or Detectors.DuplexMismatch));
                 // One alert for a loop, not one per port: the per-port storms fold into it, and the loop's own
                 // port raises the loop, not its storm.

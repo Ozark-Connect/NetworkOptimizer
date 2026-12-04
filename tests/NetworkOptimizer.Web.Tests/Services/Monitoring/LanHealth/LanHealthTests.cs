@@ -767,6 +767,50 @@ public class LanHealthTests
         withChange.Add(new LinkIncident { Start = now.AddHours(-30), End = now.AddHours(-30), Kind = IncidentKind.Relink, Explained = ExplainReason.PortProfileChanged });
         LanHealthDetectors.LinkDrops(Ev(null), withChange, FindingText.Utc)!.Body.Should().Contain("Still dropping after the");
     }
+
+    [Theory]
+    [InlineData(2, 1.0)]
+    [InlineData(12, 1.0)]
+    [InlineData(18, 0.75)]
+    [InlineData(24, 0.1)]
+    [InlineData(36, 0)]
+    public void IncidentFindings_DecayOnceTheLinkHasBeenQuietFor12Hours(double quietHours, double factor)
+    {
+        var link = ApLink();
+        var now = new DateTime(2026, 1, 22, 0, 0, 0, DateTimeKind.Utc);
+        var last = now.AddHours(-quietHours);
+        var drops = Enumerable.Range(0, 8).Select(i => new LinkIncident { Start = last.AddMinutes(-i * 5).AddSeconds(-5), End = last.AddMinutes(-i * 5), Kind = IncidentKind.Drop }).ToList();
+        var ev = new LinkEvidence { Link = link, From = now.AddHours(-48), To = now };
+
+        var flap = LanHealthDetectors.LinkDrops(ev, drops, FindingText.Utc)!;
+        flap.FullPoints.Should().BeGreaterThan(0);
+        flap.Points.Should().BeApproximately(flap.FullPoints!.Value * factor, 1e-9);
+        if (factor < 1) flap.Body.Should().Contain("None since");
+        else flap.Body.Should().NotContain("None since");
+
+        var errorEv = new LinkEvidence
+        {
+            Link = link, From = now.AddHours(-48), To = now,
+            Upstream = new EndCounters { RxErrors = 200, RxPackets = 9_000_000 }, Downstream = new EndCounters { RxErrors = 0, RxPackets = 9_000_000 },
+        };
+        var burst = new LinkIncident { Start = last.AddMinutes(-5), End = last, Kind = IncidentKind.ErrorBurst, Count = 200 };
+        var errors = LanHealthDetectors.StableLinkErrors(errorEv, [burst], FindingText.Utc)!;
+        errors.Points.Should().BeApproximately(errors.FullPoints!.Value * factor, 1e-9);
+    }
+
+    [Fact]
+    public void HourImpairment_ConditionReadsThePointsBeforeTheQuietDecay()
+    {
+        // A 20-point flap 18 hours quiet: its points already carry the 0.75 decay, and the condition applies it once.
+        var link = ApLink();
+        var at = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var open = new List<LinkFinding>
+        {
+            new() { Detector = Detectors.LinkDrops, LinkId = link.Id, Severity = FindingSeverity.Warning, Points = 15, FullPoints = 20, LastIncidentAt = at.AddHours(-18) },
+        };
+        LanHealthReportBuilder.HourImpairment([], QuarterSite(), [], false, open, at).Impairment.Should().BeApproximately(0.25 * 0.15 * 0.75, 1e-9);
+    }
+
     [Fact]
     public void Bottleneck_ComparesUsableCapacityWithTheSpeedTestOverheads()
     {
@@ -864,9 +908,10 @@ public class LanHealthTests
 
     [Theory]
     [InlineData(1, 1.0)]
-    [InlineData(6, 1.0)]
-    [InlineData(27, 0.625)]
-    [InlineData(48, 0.25)]
+    [InlineData(12, 1.0)]
+    [InlineData(18, 0.75)]
+    [InlineData(24, 0.1)]
+    [InlineData(36, 0)]
     public void HourImpairment_FlappingConditionDecaysSinceTheLastDrop(double hoursSince, double factor)
     {
         var link = ApLink();

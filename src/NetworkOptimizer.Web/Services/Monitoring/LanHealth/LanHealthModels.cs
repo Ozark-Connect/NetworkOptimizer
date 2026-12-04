@@ -383,6 +383,11 @@ public sealed class LinkFinding
     public List<string> Chips { get; init; } = [];
     /// <summary>Points off the link score; 0 for load, config and capacity findings.</summary>
     public double Points { get; set; }
+    /// <summary>
+    /// Points before the decay since the latest incident, when <see cref="Points"/> carries one: Site Health's
+    /// condition cost reads these and applies the decay itself.
+    /// </summary>
+    public double? FullPoints { get; init; }
     /// <summary>What this finding takes off the LAN Health Score: the score's rise if it were gone.</summary>
     public double ScoreImpact { get; set; }
     public DateTime? Onset { get; init; }

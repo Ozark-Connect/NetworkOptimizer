@@ -32,6 +32,13 @@ public static class LanHealthScorer
     internal static double UsageWeight(double[]? profile, DateTime utc, TimeZoneInfo zone) =>
         IspHealth.UsageWeighting.Weight(profile, [TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone).Hour], UsageWeightFloor);
 
+    /// <summary>
+    /// The weight left on an incident finding by the hours since its latest incident: full for 12 hours, then a steep
+    /// fall to a tenth at 24 and none at 36, so a fault that stopped recovers within a day instead of the whole window.
+    /// </summary>
+    public static double QuietFactor(double hoursSinceLast) =>
+        IspHealth.ScoreCurve.Interpolate(hoursSinceLast, (12, 1.0), (18, 0.75), (21, 0.45), (24, 0.1), (36, 0));
+
     /// <summary>The link's score from its findings.</summary>
     public static double LinkScore(IEnumerable<LinkFinding> findings)
     {
