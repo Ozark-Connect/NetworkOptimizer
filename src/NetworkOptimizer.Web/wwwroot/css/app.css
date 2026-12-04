@@ -20891,9 +20891,11 @@ tr.stats-row-filtered {
     opacity: 1;
     transition: max-height 0.2s ease-out, opacity 0.2s ease, width 0.2s ease;
 }
-/* Overlays holds the Mode row too on a phone, plus up to four toggles and Hidden Devices: room for all. */
+/* Overlays holds the Mode row too on a phone, every toggle, the heatmap bands, and Hidden Devices. Never a fixed
+   pixel cap: each new row pushed the last one out of view. A short screen scrolls the body instead. */
 .lan-flow-map-controls .lan-flow-map-panel-body:not(.is-collapsed) {
-    max-height: 320px;
+    max-height: 60vh;
+    overflow-y: auto;
 }
 /* While the panel box animates its own size (lan-flow-map.js _togglePanelBody), the body must not run its
    transitions too, or the sizes it measures are a transition's first frame. */
