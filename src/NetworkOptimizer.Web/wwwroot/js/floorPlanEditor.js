@@ -6314,7 +6314,7 @@ window.fpEditor = {
                 }
                 var fu = factor(off.u, g1.u, h.sx), fv = factor(off.v, g1.v, h.sy);
                 var corner = h.sx !== 0 && h.sy !== 0, shown = [];
-                if (corner && !mods.shift) {
+                if (corner && !(mods && mods.shift)) {
                     // Proportional: the closer of the two snaps sets the one scale.
                     var f = null;
                     if (fu !== null && (fv === null || Math.abs(fu - 1) <= Math.abs(fv - 1))) { f = fu; shown.push(off.u.seg); }

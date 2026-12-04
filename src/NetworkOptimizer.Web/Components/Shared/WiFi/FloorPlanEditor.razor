@@ -2736,6 +2736,7 @@
         var img = _floorImages.FirstOrDefault(i => i.Id == imageId);
         bool? mirrored = fit?.Mirrored;
         var cropJson = img != null && mirrored.HasValue && mirrored.Value != img.Mirrored ? SwapCropSides(img.CropJson) : null;
+        await FlushPendingSliderSave();
         await FloorPlanAdmin.UpdateFloorImageAsync(imageId,
             swLat: swLat, swLng: swLng, neLat: neLat, neLng: neLng, rotationDeg: rotationDeg,
             cropJson: cropJson, mirrored: mirrored);
@@ -3004,6 +3005,17 @@
         return (centerLat - latHalf, centerLng - lngHalf, centerLat + latHalf, centerLng + lngHalf, chosenRot);
     }
 
+    // Runs a slider save still waiting on its timer now. A save that rewrites the same fields (a mirror swapping the
+    // crop) flushes first: the late save carried the values from before it and wrote them back over it.
+    private async Task FlushPendingSliderSave()
+    {
+        var action = _pendingSliderSave;
+        _pendingSliderSave = null;
+        _sliderSaveTimer?.Dispose();
+        _sliderSaveTimer = null;
+        if (action != null) await action();
+    }
+
     private void DebounceSaveSlider(Func<Task> saveAction)
     {
         _pendingSliderSave = saveAction;
@@ -3077,6 +3089,7 @@
         _showCropControls = showCrop;
         _underlayFitMessage = null;
         await JS.InvokeVoidAsync("fpEditor.setImageMirror", img.Id, img.Mirrored, _cropTop, _cropRight, _cropBottom, _cropLeft);
+        await FlushPendingSliderSave();
         await FloorPlanAdmin.UpdateFloorImageAsync(img.Id, cropJson: cropJson, mirrored: img.Mirrored);
     }
 
