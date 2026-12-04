@@ -1433,6 +1433,7 @@ function _buildFloorPlane(floor, scale, floorY, parent, kind = 'planks', grain =
     if (!polished) _applyRelief(mat, kind === 'concrete' ? 'concrete_floor' : kind === 'osb' ? 'osb_floor' : deck ? 'deck' : 'planks', surface.heightSrc || surface.tex.image);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
+    mesh.userData.heatPaint = true;   // the Wi-Fi heatmap paints floors (lan-flow-heatmap.js)
     parent.add(mesh);
 }
 
@@ -1827,6 +1828,7 @@ function _buildGroundShadow(buildings, scale, group, grades = [], terrainAt = nu
     // See-through (TJ), so basements and underground cable runs show beneath it; drawn first among the see-through.
     plane.renderOrder = -1;
     plane.receiveShadow = true;
+    plane.userData.heatPaint = true;
     group.add(plane);
 }// -- walls --------------------------------------------------------------------
 
@@ -2357,6 +2359,9 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             // Over a door only the header is here, already at the crawl warp's height (_fullHeight): warped again it lifted
             // off the door.
             if (kind === 'door') mesh.userData.noWarp = true;
+            // The heatmap paints the wall's faces and section, never a low wall's trim cap (slot 6): trim, doors, and
+            // windows keep their own look, so a viewer keeps their bearings.
+            mesh.userData.heatPaint = [0, 1, 2, 3, 4, 5];
             add(mesh);
         }
 
@@ -4342,6 +4347,7 @@ function _roofUnderside(pos, uv, roofTris, scale) {
         transparent: true, opacity: ROOF_OPACITY, depthWrite: false, side: THREE.FrontSide });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
+    mesh.userData.heatPaint = true;
     return mesh;
 }
 

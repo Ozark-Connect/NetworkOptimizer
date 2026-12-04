@@ -223,12 +223,13 @@ export class HeatmapOverlay {
     }
 
     _hook(group, data) {
-        // A mesh inside a tagged group (a stair, a cabinet run) takes its group's floor.
+        // Only surfaces buildBuildings marks (userData.heatPaint: walls, floors, ceilings, the ground) take paint; doors,
+        // windows, trim, cabinets, and stairs keep their look as landmarks. A mesh takes its nearest tagged parent's floor.
         const targets = [];
         const walk = (o, tag) => {
             tag = o.userData.heatFloor || tag;
             if (o.userData.heatOverlay) return;
-            if (tag && o.isMesh && !o.isInstancedMesh && !o.userData.depthTwin) targets.push([o, tag]);
+            if (tag && o.isMesh && o.userData.heatPaint && !o.isInstancedMesh && !o.userData.depthTwin) targets.push([o, tag]);
             for (const c of o.children) walk(c, tag);
         };
         walk(group, null);
@@ -238,7 +239,10 @@ export class HeatmapOverlay {
             if (!grid) continue;
             // Each overlay its own material: its opacity follows its own surface's cutaway fade.
             const mat = this._material(`${num}:${this._overlays.length}`, grid, tag.ground ? 0 : tag.y0, tag.ground ? GROUND_LAYER : -1, data.stops);
-            const ov = new THREE.Mesh(mesh.geometry, mat);
+            // A slot list paints only those material groups (a wall's faces, never its trim cap); a missing slot draws nothing.
+            const slots = mesh.userData.heatPaint;
+            const ovMat = Array.isArray(slots) ? slots.reduce((m, i) => { m[i] = mat; return m; }, []) : mat;
+            const ov = new THREE.Mesh(mesh.geometry, ovMat);
             ov.userData.heatOverlay = true;
             ov.userData.depthTwin = true;   // never in the AO pass or the shadow fit
             ov.raycast = () => {};
