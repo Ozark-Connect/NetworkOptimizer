@@ -395,6 +395,8 @@ public static class FloorPlanEndpoints
             }
             if (!string.IsNullOrEmpty(request.ApMac))
                 placedAps.RemoveAll(ap => !string.Equals(ap.Mac, request.ApMac, StringComparison.OrdinalIgnoreCase));
+            if (request.Uplink)
+                foreach (var ap in placedAps) ap.TxPowerDbm = NetworkOptimizer.WiFi.Services.PropagationService.ClientTransmitPowerDbm(bandFilter);
 
             var result = propagationSvc.ComputeHeatmap(
                 request.SwLat.Value, request.SwLng.Value, request.NeLat.Value, request.NeLng.Value,

@@ -46,6 +46,13 @@ public class HeatmapRequest
     /// own AP's predicted signal matches the signal it reports.
     /// </summary>
     public string? ApMac { get; set; }
+
+    /// <summary>
+    /// Predict what the AP hears from a client (the signal UniFi reports per client) instead of what the client hears:
+    /// the path and patterns are the same both ways, so only the transmit power changes, to
+    /// <see cref="Services.PropagationService.ClientTransmitPowerDbm"/>.
+    /// </summary>
+    public bool Uplink { get; set; }
 }
 
 /// <summary>One stop of the signal ramp the heatmap colors on: a dBm value and its color.</summary>

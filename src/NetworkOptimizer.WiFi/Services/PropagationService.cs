@@ -43,6 +43,12 @@ public class PropagationService
     /// </summary>
     public const double ClientReceiveDeficitDb = 7.0;
 
+    /// <summary>
+    /// A typical phone or laptop's transmit power on a band, for predicting what an AP hears from it: lower than an
+    /// AP's, and lowest on 6 GHz, where a client's indoor power limit sits 6 dB under the AP's.
+    /// </summary>
+    public static int ClientTransmitPowerDbm(string band) => band switch { "2.4" => 17, "6" => 13, _ => 15 };
+
     private bool _loggedPatternInfo;
 
     public PropagationService(AntennaPatternLoader antennaLoader, ILogger<PropagationService> logger)

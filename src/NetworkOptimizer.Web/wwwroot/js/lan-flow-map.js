@@ -4269,6 +4269,8 @@ export class LanFlowMap {
         const wallMargin = 0.3 * scale;
         const overflow2 = (0.5 * scale) ** 2;
         const reach = fit ? (angle) => this._signalReach(fit, parentPos, angle, scale) : null;
+        // A fit keeps clear of other devices but not of its own AP: a strong client belongs right by it.
+        if (fit) taken = taken.filter((t) => t !== parentPos);
         if (outline && this._insideOutline(outline, parentPos.x, parentPos.z, 0)) {
             const inside = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit, reach);
             if (inside.best && inside.clear >= overflow2) return inside.best;
@@ -5482,9 +5484,9 @@ export class LanFlowMap {
 
     // ------------------------------------------------------------------------
     // Signal-fit placement: an unplaced Wi-Fi client goes where its own AP's predicted signal, on its band, matches
-    // the signal the AP hears from it. The prediction is the Wi-Fi heatmap's model (walls, floors, AP height and
-    // pattern), already read as what a client reports. Signal gives a distance, never a direction: the room search
-    // keeps choosing the direction.
+    // the signal the AP hears from it. The prediction is the Wi-Fi heatmap's model (walls, floors, AP height, pattern,
+    // and orientation) run the other way, client to AP, as UniFi measures it. Signal gives a distance along each
+    // direction, never which direction: the room search picks among the matching spots.
     // ------------------------------------------------------------------------
 
     // The floor number whose base elevation (metres) is nearest z, as the heatmap endpoint numbers floors.
@@ -5555,7 +5557,7 @@ export class LanFlowMap {
         const res = await fetch(this._heatmap?.endpoint ?? '/api/floor-plan/heatmap', {
             method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                activeFloor: this._floorNumAt(p.z), band, gridResolutionMeters: SIGNAL_FIT_CELL_M, excludePlannedAps: true, apMac: ap.mac,
+                activeFloor: this._floorNumAt(p.z), band, gridResolutionMeters: SIGNAL_FIT_CELL_M, excludePlannedAps: true, apMac: ap.mac, uplink: true,
                 swLat: lat(p.y - r), swLng: lng(p.x - r), neLat: lat(p.y + r), neLng: lng(p.x + r),
             }),
         });
