@@ -178,7 +178,8 @@
     </div>
 
     <!-- Map -->
-    <div class="fp-map-container" style="position: relative;">
+    @* The map is on the tab for everyone, so the underlay tour step anchors here: its controls show only while editing. *@
+    <div class="fp-map-container" style="position: relative;" data-tour="signal-map">
         <div id="@_mapId" class="fp-map" style="height: @(_isFullscreen ? "100%" : MapHeight);"></div>
         <SectionOutlet SectionName="@ImportPlaceSection" />
 
@@ -385,7 +386,7 @@
                     <button class="fp-btn @(_selectedImage?.Mirrored == true ? "fp-btn-active" : "")" @onclick="ToggleUnderlayMirror">Mirror</button>
                     @if (BuildingHasWalls())
                     {
-                        <button class="fp-btn" data-tour="underlay-fit" @onclick="FitSelectedUnderlay">Fit to Building</button>
+                        <button class="fp-btn" @onclick="FitSelectedUnderlay">Fit to Building</button>
                     }
                     <button class="fp-btn fp-btn-danger" @onclick="() => _showDeleteUnderlay = true">Delete Underlay</button>
                 </div>

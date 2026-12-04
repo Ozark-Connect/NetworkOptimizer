@@ -77,7 +77,7 @@
       "level": "minor",
       "badge": "improved",
       "url": "/wifi-optimizer?tab=floorplan",
-      "selector": "[data-tour=\"underlay-fit\"]",
+      "selector": "[data-tour=\"signal-map\"]",
       "title": "Floor Plans Fit Your Walls",
       "listLabel": "Uploaded floor plans line up with the walls you drew",
       "body": "An uploaded floor plan now lands with its own outline on the walls you drew, not its margins, title block, or legend. **Fit to Building** does it again for a plan already placed.\n\nIn **Position**, the plan's outline snaps to your walls as you drag. Hold **Ctrl** (**Cmd** on a Mac) to place it freely.",
