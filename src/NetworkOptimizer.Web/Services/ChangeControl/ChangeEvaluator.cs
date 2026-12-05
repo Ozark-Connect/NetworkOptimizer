@@ -297,11 +297,12 @@ public sealed class ChangeEvaluator : IChangeEvaluator
             {
                 _logger.LogDebug(ex, "Change Control impact diff: live firewall groups unavailable");
             }
+            var afterInputs = ImpactAnalyzer.BuildInputs(after, liveDevices, liveGroups, ImpactAnalyzer.SubnetMoves(before, after));
             var result = await audit.RunConfigComparisonAsync(
                 ImpactAnalyzer.BuildInputs(before, liveDevices, liveGroups),
-                ImpactAnalyzer.BuildInputs(after, liveDevices, liveGroups, ImpactAnalyzer.SubnetMoves(before, after)),
+                afterInputs,
                 after.NetworkAppVersion);
-            return result == null ? null : ImpactAnalyzer.Compare(result.Value.Before, result.Value.After);
+            return result == null ? null : ImpactAnalyzer.Compare(result.Value.Before, result.Value.After, afterInputs.NetworkConfigs);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
