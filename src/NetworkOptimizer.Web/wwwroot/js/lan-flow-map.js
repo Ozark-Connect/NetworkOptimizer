@@ -503,7 +503,7 @@ const SIGNAL_FIT_STEP_M = 0.25;
 const SIGNAL_FIT_MISS_DB = 3;
 // A placed-by-signal client moves once its signal, smoothed with a TAU_MS time constant, is DB from the signal it was
 // placed at; it glides there over GLIDE_MS.
-const SIGNAL_DRIFT_DB = 3;
+const SIGNAL_DRIFT_DB = 5;
 const SIGNAL_DRIFT_TAU_MS = 8000;
 const SIGNAL_GLIDE_MS = 1500;
 // A Wi-Fi client's glow under the Wi-Fi heatmap: its width as a multiple of the body's bounding radius, never under
