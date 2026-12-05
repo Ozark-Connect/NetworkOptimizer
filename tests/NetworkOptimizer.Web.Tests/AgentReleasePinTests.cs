@@ -62,11 +62,19 @@ public class AgentReleasePinTests
     [InlineData("2.12.0", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
     [InlineData("2.12.0+abc1234", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
     [InlineData("2.12.1", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
-    // Before that stable, and on every non-stable build, the prerelease stands.
+    [InlineData("2.13.0", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    // Any build of a later X.Y.Z proves the stable published: later previews and height builds.
+    [InlineData("2.12.1-preview1", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    [InlineData("2.13.0-preview2+abc1234", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    [InlineData("2.12.1-alpha.0.3+abc1234", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    // A later stable whose own preview changed the agent: its preview's stable.
+    [InlineData("2.13.0", "2.13.0-preview3", "2.13.0", "2.13.0-preview3")]
+    // Before that stable publishes, the prerelease stands.
     [InlineData("2.11.7", "2.12.0-preview17", "2.12.0-preview17", null)]
     [InlineData("2.12.0-preview17", "2.12.0-preview17", "2.12.0-preview17", null)]
+    [InlineData("2.12.0-preview18", "2.12.0-preview17", "2.12.0-preview17", null)]
     [InlineData("2.12.0-preview17.4+abc1234", "2.12.0-preview17", "2.12.0-preview17", null)]
-    [InlineData("2.12.1-alpha.0.3+abc1234", "2.12.0-preview17", "2.12.0-preview17", null)]
+    [InlineData("2.13.0-preview1", "2.13.0-preview1", "2.13.0-preview1", null)]
     [InlineData("0.0.0-alpha.0.12", "2.12.0-preview17", "2.12.0-preview17", null)]
     [InlineData(null, "2.12.0-preview17", "2.12.0-preview17", null)]
     // A stable Latest needs nothing.
@@ -89,6 +97,14 @@ public class AgentReleasePinTests
     [InlineData("2.12.0", "2.11.7", "2.12.0", "v2.12.0", true, null)]
     // release/2.12 source build before GA: as today, the preview.
     [InlineData("2.12.0-preview17.4+abc1234", "2.11.7", "2.12.0-preview17", "v2.12.0-preview17", true, "v2.12.0-preview17")]
+    // A patch preview after GA, no agent change: names v2.12.0, installs its own release.
+    [InlineData("2.12.1-preview1", "2.11.7", "2.12.0", "v2.12.0", true, "v2.12.1-preview1")]
+    [InlineData("2.12.1-preview1", "2.12.0-preview17", "2.12.0", "v2.12.0", false, "v2.12.1-preview1")]
+    // A later stable, no agent change: names v2.12.0, installs GitHub's latest.
+    [InlineData("2.12.1", "2.12.0", "2.12.0", "v2.12.0", false, null)]
+    [InlineData("2.12.1", "2.11.7", "2.12.0", "v2.12.0", true, null)]
+    // release/2.12 height build after GA: names v2.12.0, installs GitHub's latest.
+    [InlineData("2.12.1-alpha.0.3+abc1234", "2.11.7", "2.12.0", "v2.12.0", true, null)]
     // The preview17 server: as today.
     [InlineData("2.12.0-preview17", "2.12.0-preview16", "2.12.0-preview17", "v2.12.0-preview17", true, "v2.12.0-preview17")]
     [InlineData("2.12.0-preview17", "2.12.0-preview17", "2.12.0-preview17", "v2.12.0-preview17", false, "v2.12.0-preview17")]

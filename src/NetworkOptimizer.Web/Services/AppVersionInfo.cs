@@ -91,19 +91,23 @@ public static class AppVersionInfo
     }
 
     /// <summary>
-    /// <see cref="LatestAgent"/> and <see cref="LatestAgentSameAs"/> for a server build. Only a stable
-    /// build ("2.12.0", build metadata allowed) whose X.Y.Z has reached the prerelease's maps it to
-    /// its stable: that stable is published, because this build is it or comes after it. Previews,
-    /// source builds, and height builds keep the prerelease, and with it the agent they pin.
+    /// <see cref="LatestAgent"/> and <see cref="LatestAgentSameAs"/> for a server build. A prerelease
+    /// Latest maps to its stable once that stable is published, which this build proves when it is
+    /// that stable ("2.12.0") or any build of a later X.Y.Z ("2.12.1-preview1", "2.13.0"). Builds of
+    /// the prerelease's own X.Y.Z before its stable, and 0.0.0 builds, keep it.
     /// </summary>
     internal static (string Latest, string? SameAs) ResolveLatestAgent(string? informational, string latestAgentVersion)
     {
-        var match = Regex.Match(informational ?? "", @"^(\d+\.\d+\.\d+)(\+.*)?$");
-        if (!match.Success || match.Groups[1].Value.StartsWith("0.0.0") || PrereleaseTagOf(latestAgentVersion) is null)
+        if (PrereleaseTagOf(latestAgentVersion) is null || informational is null || informational.StartsWith("0.0.0"))
             return (latestAgentVersion, null);
 
         var stable = NetworkOptimizer.Core.Helpers.VersionUtilities.CoreVersion(latestAgentVersion);
-        return Version.TryParse(stable, out var latestCore) && Version.TryParse(match.Groups[1].Value, out var server) && latestCore <= server
+        if (!Version.TryParse(stable, out var latestCore)
+            || !Version.TryParse(NetworkOptimizer.Core.Helpers.VersionUtilities.CoreVersion(informational), out var serverCore))
+            return (latestAgentVersion, null);
+
+        var isStable = Regex.IsMatch(informational, @"^\d+\.\d+\.\d+(\+.*)?$");
+        return serverCore > latestCore || (serverCore == latestCore && isStable)
             ? (stable!, latestAgentVersion)
             : (latestAgentVersion, null);
     }
