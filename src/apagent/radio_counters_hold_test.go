@@ -167,3 +167,32 @@ func TestToolCountersReplacedByNextPass(t *testing.T) {
 		}
 	}
 }
+
+// A radio turned off on some firmware is administratively down: athstats exits 0 with no output at
+// all, and apstats prints its error and still exits 0. Neither may read as counters.
+func TestRadioCounterProbeSkipsAdministrativelyDownRadio(t *testing.T) {
+	answer := loadCapture(t, "athstats-wifi2.txt")
+	apstatsDown := loadCapture(t, "apstats-radio-down.txt")
+	run := func(name string, args ...string) (string, error) {
+		radio := args[len(args)-1]
+		switch {
+		case radio != "wifi0" && name == "athstats":
+			return answer, nil
+		case name == "athstats":
+			return "", nil
+		default:
+			return apstatsDown, nil
+		}
+	}
+
+	r := probeRadioCounters([]string{"wifi0", "wifi1", "wifi2"}, time.Now(), run)
+
+	if !r.Available || !strings.HasPrefix(r.Detail, "athstats -i wifi1:") {
+		t.Fatalf("probe = %v %q, want available from wifi1", r.Available, r.Detail)
+	}
+	for _, out := range []string{"", apstatsDown} {
+		if found := parseRadioCounters(out); len(found) > 0 {
+			t.Errorf("parseRadioCounters(%q) = %v, want none", out, found)
+		}
+	}
+}
