@@ -5355,9 +5355,35 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 roofFall = gable ? (p) => { const sg = uOf(p) < mid ? -1 : 1; return { x: sg * dx / L, z: sg * dz / L }; }
                     : () => ({ x: nx, z: nz });
                 const yPost = (p) => (gable ? eaveG : y(p));
+                // Posts, headers, and railing stand on a line half a post in from a slab's edge (mitred at corners), their
+                // outer faces flush with it. A deck's boards already reach half a deck post past the run's line.
+                const lineAt = (() => {
+                    if (deck) return (i) => pts[i];
+                    const keep = [], map = pts.map((q, i) => {
+                        if (i === 0 || Math.hypot(q.x - pts[i - 1].x, q.z - pts[i - 1].z) > 0.01 * scale) keep.push(q);
+                        return keep.length - 1;
+                    });
+                    const off = _offsetRun(keep, x.footprint.map((q) => toScene(q, scale)), -POST_W_M / 2 * scale, x.shape === 'loop');
+                    return (i) => off[map[i]];
+                })();
+                // Headers butt at a corner: the earlier one runs on to the outer corner, the later starts at its inner face.
+                const hw = POST_W_M / 2 * scale, ends = new Map();
+                segs.forEach((s, k) => {
+                    const t = segs[k + 1] ?? (x.shape === 'loop' ? segs[0] : null);
+                    if (!t || t === s || (t.i !== s.i + 1 && t !== segs[0])) return;
+                    const u = s.dir, v = t.dir, sin = u.x * v.z - u.z * v.x;
+                    if (Math.abs(sin) < 0.2) return;
+                    // The outer corner: each header's outer face line, on the side away from the turn.
+                    const sg = Math.sign(sin), oA = { x: u.z * sg, z: -u.x * sg }, oB = { x: v.z * sg, z: -v.x * sg };
+                    const dot = Math.max(0.3, (1 + u.x * v.x + u.z * v.z) / 2) ** 0.5;
+                    const bis = { x: (oA.x + oB.x), z: (oA.z + oB.z) }, bl = Math.hypot(bis.x, bis.z) || 1;
+                    const O = { x: bis.x / bl * hw / dot, z: bis.z / bl * hw / dot };
+                    ends.set(s, { ...ends.get(s), b: O.x * u.x + O.z * u.z });
+                    ends.set(t, { ...ends.get(t), a: hw / Math.abs(sin) });
+                });
                 const bars = [], seen = new Set();
                 for (const s of segs) {
-                    const { a, b, len, dir } = s;
+                    const { len, dir } = s, a = lineAt(s.i), b = lineAt(s.i + 1);
                     // A side running out from the wall is a drive-in opening: its header spans it on the corner posts
                     // alone. The front, along the wall, takes a post at most ANNEX_BAY_M apart (a car bay each).
                     const side = Math.abs(dir.x * dx / L + dir.z * dz / L) < 0.5;
@@ -5374,7 +5400,8 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                     // Every other header 4 mm larger each way: two meeting over a corner post share its top, and at one size their
                     // top and bottom faces lay in the same planes there and flickered. The post's top hides inside it.
                     const grow = segs.indexOf(s) % 2 ? Z_FIGHT_M * 2 : 0;
-                    bars.push({ a: new THREE.Vector3(a.x, yPost(a) - headerH / 2, a.z), b: new THREE.Vector3(b.x, yPost(b) - headerH / 2, b.z),
+                    const e = ends.get(s) || {}, ha = { x: a.x + dir.x * (e.a ?? 0), z: a.z + dir.z * (e.a ?? 0) }, hb = { x: b.x + dir.x * (e.b ?? 0), z: b.z + dir.z * (e.b ?? 0) };
+                    bars.push({ a: new THREE.Vector3(ha.x, yPost(ha) - headerH / 2, ha.z), b: new THREE.Vector3(hb.x, yPost(hb) - headerH / 2, hb.z),
                         n: up, size: { w: POST_W_M + grow, d: HEADER_H_M + grow } });
                     // A guardrail segment's railing stands between the roof posts, a panel per bay.
                     const mat = _segMat(w, s.i);
