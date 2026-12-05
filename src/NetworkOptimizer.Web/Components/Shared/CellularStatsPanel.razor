@@ -733,6 +733,7 @@
     private List<NetworkOptimizer.Storage.Models.ModemConfiguration> configuredModems = new();
     private int currentModemIndex = 0;
     private System.Threading.Timer? _refreshTimer;
+    private bool _disposed;
 
     /// <summary>
     /// The modem ID of the currently displayed modem, for deep-linking to charts.
@@ -749,6 +750,9 @@
     {
         await LoadStats();
         await OnDataLoaded.InvokeAsync();
+
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
 
         // Auto-refresh timer: picks up cached stats from background polling, and reloads the
         // configs so a Disable/Enable toggle in Settings reaches the card without a page refresh.
@@ -1159,6 +1163,7 @@
 
     public void Dispose()
     {
+        _disposed = true;
         _refreshTimer?.Dispose();
     }
 }

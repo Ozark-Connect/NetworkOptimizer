@@ -17,10 +17,13 @@
 @code {
     private LanHealthTileScore? _tile;
     private System.Threading.Timer? _timer;
+    private bool _disposed;
 
     protected override async Task OnInitializedAsync()
     {
         await LoadAsync();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
         // Live while watched; the report behind it is cached a minute across viewers.
         _timer = new System.Threading.Timer(async _ =>
         {
@@ -39,5 +42,9 @@
 
     private string GradeClass => LanHealthPanel.ScoreClass(_tile?.Score);
 
-    public void Dispose() => _timer?.Dispose();
+    public void Dispose()
+    {
+        _disposed = true;
+        _timer?.Dispose();
+    }
 }

@@ -160,10 +160,13 @@
     private bool _busy;
     private string? _message;
     private System.Threading.Timer? _timer;
+    private bool _disposed;
 
     protected override async Task OnInitializedAsync()
     {
         await Load();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
         _timer = new System.Threading.Timer(async _ =>
         {
             try
@@ -264,5 +267,9 @@
         return $"{verb} {i.Actions.Count} source(s) or port(s)";
     }
 
-    public void Dispose() => _timer?.Dispose();
+    public void Dispose()
+    {
+        _disposed = true;
+        _timer?.Dispose();
+    }
 }

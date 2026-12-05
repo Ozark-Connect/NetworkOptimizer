@@ -316,7 +316,7 @@ public class AgentProbeResultSink
             {
                 _logger.LogInformation(
                     "Agent tunnel up for site {Slug}; reconnecting its console via the tunnel", connection.SiteSlug);
-                await siteConnection.ReconnectAsync();
+                await siteConnection.ReconnectForAgentTunnelAsync();
                 reconnected = true;
             }
 

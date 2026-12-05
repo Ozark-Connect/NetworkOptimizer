@@ -1082,7 +1082,10 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
     /// <param name="settings">The saved connection settings.</param>
     /// <param name="onlyIfDisconnected">Skip when connected once the gate is held: a background try
     /// queued behind a Save or another reconnect must not replace the client that one just built.</param>
-    private async Task<bool> ConnectWithSettingsAsync(UniFiConnectionSettings settings, bool onlyIfDisconnected = false)
+    /// <param name="skipIfConnected">Skip only when connected once the gate is held. Unlike
+    /// <paramref name="onlyIfDisconnected"/>, it still connects a console that is awaiting its agent.</param>
+    private async Task<bool> ConnectWithSettingsAsync(UniFiConnectionSettings settings, bool onlyIfDisconnected = false,
+        bool skipIfConnected = false)
     {
         if (!settings.HasCredentials || _hasNoConsole) return false;
 
@@ -1099,6 +1102,8 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
         {
             if (onlyIfDisconnected && (IsConnected || _disconnectedByUser || IsAwaitingAgent))
                 return IsConnected;
+            if (skipIfConnected && IsConnected)
+                return true;
 
             // Read again under the gate. A caller that fetched settings before queueing behind a
             // Save's connect would otherwise reconnect with the credentials that Save just replaced.
@@ -1567,7 +1572,17 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
     /// <summary>
     /// Attempt to reconnect using saved configuration
     /// </summary>
-    public async Task<bool> ReconnectAsync()
+    public Task<bool> ReconnectAsync() => ReconnectCoreAsync(skipIfConnected: false);
+
+    /// <summary>
+    /// Reconnects once an agent tunnel opens, unless a connect that finished while this one waited
+    /// for the gate already brought the console up. A site's agents open their tunnels within a
+    /// second of each other, and a second reconnect would replace the client the first just built,
+    /// canceling its in-flight requests.
+    /// </summary>
+    public Task<bool> ReconnectForAgentTunnelAsync() => ReconnectCoreAsync(skipIfConnected: true);
+
+    private async Task<bool> ReconnectCoreAsync(bool skipIfConnected)
     {
         if (_hasNoConsole) return false;
 
@@ -1581,7 +1596,7 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
             return false;
         }
 
-        return await ConnectWithSettingsAsync(settings);
+        return await ConnectWithSettingsAsync(settings, skipIfConnected: skipIfConnected);
     }
 
     /// <summary>
