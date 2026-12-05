@@ -256,7 +256,9 @@ public static class LanHealthEvidenceBuilder
             up.Rows.RemoveAll(r => r.PortId.StartsWith("swchip:", StringComparison.Ordinal));
             events.RemoveAll(e => e.Source == LinkSource.GatewaySwitchChip);
         }
-        if (chipHere) observers.Add(new(LinkSource.GatewaySwitchChip, hour, true, true));
+        // The chip may follow a port's link without its MAC counters (the agent then stores no chip error fields).
+        var chipCounts = chipHere && up.Has(InfluxFieldNames.ChipRxCrcErrors);
+        if (chipHere) observers.Add(new(LinkSource.GatewaySwitchChip, hour, true, chipCounts));
 
         // Probe loss bursts: an AP's loss belongs to the deepest link above it that all lossy APs share.
         var probed = ProbeTargetsFor(link, x, subtreeApsByDevice);
@@ -311,11 +313,12 @@ public static class LanHealthEvidenceBuilder
                 events.Add(new LinkEvent(from, to, LinkEventType.Relink, LinkSource.SnmpOperStatus, LinkSide.Upstream));
         }
 
-        // Errors: the best counter per end. A gateway LAN port reads 0 regardless; the far end is the evidence.
-        var upErrorsBlind = link.Upstream.IsGateway && !chipHere;
-        var (upRx, upSrc) = BestRx(up, link.Upstream, chipHere);
+        // Errors: the best counter per end. A gateway LAN port's 0 is no evidence without the chip's CRC count (the
+        // far end is), but a count it does report is kept.
+        var upErrorsBlind = link.Upstream.IsGateway && !chipCounts;
+        var (upRx, upSrc) = BestRx(up, link.Upstream, chipCounts);
         var (downRx, downSrc) = BestRx(down, link.Downstream, false);
-        if (upRx is > 0 && !upErrorsBlind)
+        if (upRx is > 0)
             events.Add(new LinkEvent(from, to, LinkEventType.ErrorBurst, upSrc, LinkSide.Upstream, Count: upRx.Value));
         if (downRx is > 0)
             events.Add(new LinkEvent(from, to, LinkEventType.ErrorBurst, downSrc, LinkSide.Downstream, Count: downRx.Value));
@@ -325,7 +328,7 @@ public static class LanHealthEvidenceBuilder
         // A gateway LAN port's SNMP and port-table discards count the kernel queue on the 10G conduit,
         // not the port: only the switch chip's own count is the port's.
         var upTxDiscards = link.Upstream.IsGateway
-            ? (chipHere ? up.Rise(InfluxFieldNames.ChipOutDiscards) : null)
+            ? (chipCounts ? up.Rise(InfluxFieldNames.ChipOutDiscards) : null)
             : up.Rise("discards_out", InfluxFieldNames.PortTxDropped);
         var downTxDiscards = down.Rise("discards_out", InfluxFieldNames.PortTxDropped);
         if ((upTxDiscards ?? 0) + (downTxDiscards ?? 0) > 0)
@@ -398,7 +401,7 @@ public static class LanHealthEvidenceBuilder
             SpeedChanges = incidents.Count(i => i.Kind == IncidentKind.SpeedChange),
             DownSeconds = incidents.Where(i => !i.IsExplained && i.Kind is IncidentKind.Drop or IncidentKind.Relink)
                 .Sum(i => (i.DownSeconds ?? 5) * i.Count),
-            UpRxErrors = upErrorsBlind ? null : upRx,
+            UpRxErrors = upErrorsBlind && upRx is not > 0 ? null : upRx,
             DownRxErrors = downRx,
             UpTxErrors = up.Rise("errors_out", InfluxFieldNames.PortTxErrors, InfluxFieldNames.ChipTxCrcErrors),
             DownTxErrors = down.Rise("errors_out", InfluxFieldNames.PortTxErrors),
@@ -463,11 +466,27 @@ public static class LanHealthEvidenceBuilder
 
     private static (double? Rx, LinkSource Source) BestRx(EndSeries s, LinkEnd end, bool chip)
     {
-        if (chip && s.Rise(InfluxFieldNames.ChipRxCrcErrors) is double c) return (c, LinkSource.GatewaySwitchChip);
+        if (end.IsGateway) return GatewayRx(s, chip);
         if (end.IsAccessPoint && s.Rise(InfluxFieldNames.UplinkRxCrcErrors) is double crc) return (crc, LinkSource.ApCrcCounter);
         if (s.Rise("errors_in") is double snmp) return (snmp, LinkSource.SnmpCounters);
         if (s.Rise(InfluxFieldNames.PortRxErrors) is double pt) return (pt, LinkSource.PortTableCounters);
         return (null, LinkSource.SnmpCounters);
+    }
+
+    /// <summary>
+    /// A gateway port's receive errors: the switch chip's CRC count, or UniFi's port-table count when that is
+    /// higher. UniFi counts a gateway port's receive drops as receive errors, so its drops come off first:
+    /// a line-rate test raised both by the same amount with no CRC behind them. Never SNMP <c>errors_in</c>,
+    /// which counts the same drops and dips to 0 when the gateway's SNMP agent restarts.
+    /// </summary>
+    private static (double? Rx, LinkSource Source) GatewayRx(EndSeries s, bool chip)
+    {
+        var crc = chip ? s.Rise(InfluxFieldNames.ChipRxCrcErrors) : null;
+        double? unifi = s.Rise(InfluxFieldNames.PortRxErrors) is double e
+            ? Math.Max(0, e - (s.Rise(InfluxFieldNames.PortRxDropped) ?? 0))
+            : null;
+        if (unifi is double u && u > (crc ?? 0)) return (u, LinkSource.PortTableCounters);
+        return crc is double c ? (c, LinkSource.GatewaySwitchChip) : (unifi, LinkSource.PortTableCounters);
     }
 
     private static double? PerSecond(double? countPerHour) => countPerHour is double c ? c / 3600 : null;

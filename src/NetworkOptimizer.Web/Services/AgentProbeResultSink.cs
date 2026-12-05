@@ -39,6 +39,7 @@ public class AgentProbeResultSink
     // Counter delta cache for agent-relayed interface samples. Key =
     // "slug/deviceMac/ifName" - same rate computation as the local fast tier.
     private readonly ConcurrentDictionary<string, InterfaceRateCalculator.State> _counterCache = new();
+    private readonly ConcurrentDictionary<string, ErrorCounterGuard> _errorGuards = new();
     private readonly FanSpeedGuard _fanGuard = new();
 
     // Device display names per site (slug -> normalized MAC -> name), captured from
@@ -1588,6 +1589,8 @@ public class AgentProbeResultSink
             var calc = InterfaceRateCalculator.Compute(
                 prevState, sample.InOctets, sample.OutOctets, timestamp, sample.HcCounters, sample.SpeedBps);
             _counterCache[key] = calc.NewState;
+            var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
+            if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed) guard.Reset();
 
             switch (calc.Outcome)
             {
@@ -1698,6 +1701,7 @@ public class AgentProbeResultSink
             if (calc.IsUntrusted)
                 continue;
 
+            var counters = guard.Check(sample.ErrorsIn, sample.ErrorsOut, sample.DiscardsIn, sample.DiscardsOut, timestamp);
             await influx.WriteInterfaceCountersAsync(
                 deviceMac: sample.DeviceMac,
                 ifName: sample.IfName,
@@ -1709,10 +1713,10 @@ public class AgentProbeResultSink
                 rateOutBps: calc.RateOutBps,
                 speedBps: sample.SpeedBps > 0 ? sample.SpeedBps : null,
                 operStatus: sample.OperStatus,
-                errorsIn: sample.ErrorsIn,
-                errorsOut: sample.ErrorsOut,
-                discardsIn: sample.DiscardsIn,
-                discardsOut: sample.DiscardsOut,
+                errorsIn: counters.ErrorsIn,
+                errorsOut: counters.ErrorsOut,
+                discardsIn: counters.DiscardsIn,
+                discardsOut: counters.DiscardsOut,
                 hcCounters: sample.HcCounters,
                 ucastPktsIn: sample.UcastPktsIn > 0 ? sample.UcastPktsIn : null,
                 ucastPktsOut: sample.UcastPktsOut > 0 ? sample.UcastPktsOut : null,

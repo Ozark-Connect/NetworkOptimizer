@@ -487,7 +487,32 @@ public class LanHealthTests
         LanHealthDetectors.UnusualUtilization(Ev(new LinkHourSample(t, 2.4e9, 1e8, 3e8, 5e7, null, null, null, null, null)), FindingText.Utc).Should().BeNull();
         // Sustained: the hour's mean is over half the link and far above its normal.
         LanHealthDetectors.UnusualUtilization(Ev(new LinkHourSample(t, 2.4e9, 1e8, 1.6e9, 5e7, null, null, null, null, null)), FindingText.Utc).Should().NotBeNull();
+        // Saturated, with 2 s poll jitter reading 1.4x the link in one sample: still sustained load.
+        LanHealthDetectors.UnusualUtilization(Ev(new LinkHourSample(t, 3.5e9, 1e8, 2.3e9, 5e7, null, null, null, null, null)), FindingText.Utc).Should().NotBeNull();
     }
+
+    private static LinkHourSample RateHour(double maxBps, double meanBps) =>
+        new(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), maxBps, 1e6, meanBps, 1e6, null, null, null, null, null);
+
+    [Theory]
+    [InlineData(3.5e9, 2.25e9, 0.9)]   // line rate with a 1.4x jitter sample: the mean, not 0
+    [InlineData(2.9e9, 6e7, 0.024)]    // one relink spike in a quiet hour: the mean stays quiet
+    [InlineData(2.4e9, 3e8, 0.12)]     // a busy peak, a quiet mean
+    [InlineData(2.6e9, 2.6e9, 1.0)]    // a mean up to 5% over the link is capped at 100%
+    [InlineData(3.6e9, 3.6e9, 0.0)]    // a mean well over the link was carried at another speed
+    public void Utilization_IsTheMean_NeverZeroedByThePeak(double maxBps, double meanBps, double expected) =>
+        LanHealthDetectors.Utilization(ApLink(), RateHour(maxBps, meanBps)).Should().BeApproximately(expected, 0.001);
+
+    [Fact]
+    public void Utilization_TheBusierDirection_Counts()
+    {
+        var h = new LinkHourSample(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), 1e6, 3e9, 1e6, 2e9, null, null, null, null, null);
+        LanHealthDetectors.Utilization(ApLink(), h).Should().BeApproximately(0.8, 0.001);
+    }
+
+    [Fact]
+    public void Utilization_WithNoLinkSpeed_IsZero() =>
+        LanHealthDetectors.Utilization(new LinkRecord { Id = "x", Upstream = ApLink().Upstream, Downstream = ApLink().Downstream }, RateHour(2e9, 1e9)).Should().Be(0);
 
     [Fact]
     public void Discards_ReportedOnlyAboveTheCalibratedNormalAndTheLinksBaseline()

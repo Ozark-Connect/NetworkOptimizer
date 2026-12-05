@@ -75,6 +75,7 @@ public class MonitoringCollectionAgent : BackgroundService
 
     // Counter delta cache for server-side rate computation. Key = "deviceMac/ifName".
     private readonly ConcurrentDictionary<string, InterfaceRateCalculator.State> _counterCache = new();
+    private readonly ConcurrentDictionary<string, ErrorCounterGuard> _errorGuards = new();
     private readonly FanSpeedGuard _fanGuard = new();
     private bool _fabricSeeded;
     // Per-target last-probed time, for per-target poll intervals on a shared loop.
@@ -2237,6 +2238,8 @@ public class MonitoringCollectionAgent : BackgroundService
         var calc = InterfaceRateCalculator.Compute(
             prevState, iface.InOctets, iface.OutOctets, now, hcCounters, speedBps);
         _counterCache[key] = calc.NewState;
+        var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
+        if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed) guard.Reset();
 
         double? rateInBps = calc.RateInBps;
         double? rateOutBps = calc.RateOutBps;
@@ -2276,6 +2279,7 @@ public class MonitoringCollectionAgent : BackgroundService
         if (calc.IsUntrusted)
             return (rateInBps, rateOutBps);
 
+        var counters = guard.Check(iface.InErrors, iface.OutErrors, iface.InDiscards, iface.OutDiscards, now);
         _ = _influx.WriteInterfaceCountersAsync(
             deviceMac: mac,
             ifName: ifName,
@@ -2287,10 +2291,10 @@ public class MonitoringCollectionAgent : BackgroundService
             rateOutBps: rateOutBps,
             speedBps: speedBps > 0 ? speedBps : null,
             operStatus: iface.OperStatus,
-            errorsIn: iface.InErrors,
-            errorsOut: iface.OutErrors,
-            discardsIn: iface.InDiscards,
-            discardsOut: iface.OutDiscards,
+            errorsIn: counters.ErrorsIn,
+            errorsOut: counters.ErrorsOut,
+            discardsIn: counters.DiscardsIn,
+            discardsOut: counters.DiscardsOut,
             hcCounters: hcCounters,
             ucastPktsIn: iface.InUcastPkts > 0 ? iface.InUcastPkts : null,
             ucastPktsOut: iface.OutUcastPkts > 0 ? iface.OutUcastPkts : null,

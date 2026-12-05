@@ -465,16 +465,18 @@ public static class LanHealthDetectors
 
     /// <summary>
     /// The hour's mean utilization, the busier direction, as a share of the resolved link speed. The
-    /// mean, not the peak: one sample is not sustained load. An hour whose rate exceeds the link's
-    /// speed is a counter anomaly (a relink or reset; gateway SNMP rates ride the 10G conduit, so the
-    /// collector's own speed check lets them through) and counts as 0.
+    /// mean, not the peak: one sample is not sustained load. An hour whose mean exceeds the link's
+    /// speed was carried at another speed (a renegotiation, a stale speed reading) and counts as 0.
+    /// Never zero an hour on its peak: a 2 s poll at line rate reads 1.1-1.4x, so a saturated hour
+    /// read as idle; a relink spike (gateway SNMP rates pass the 10G conduit's ceiling) barely moves the mean.
     /// </summary>
     internal static double Utilization(LinkRecord link, LinkHourSample h)
     {
         if (link.SpeedMbps is not int mbps || mbps <= 0) return 0;
         var capacity = mbps * 1e6;
-        if (Math.Max(h.MaxInBps ?? 0, h.MaxOutBps ?? 0) > capacity * 1.05) return 0;
-        return Math.Max(h.MeanInBps ?? 0, h.MeanOutBps ?? 0) / capacity;
+        var mean = Math.Max(h.MeanInBps ?? 0, h.MeanOutBps ?? 0);
+        if (mean > capacity * 1.05) return 0;
+        return Math.Min(1, mean / capacity);
     }
 
     // ---- 9 L2 instability: storms (loops are the site detector) ----

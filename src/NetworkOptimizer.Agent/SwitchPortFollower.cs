@@ -22,6 +22,9 @@ public sealed class SwitchPortFollower
     private static readonly TimeSpan LinkEvery = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan CountersEvery = TimeSpan.FromSeconds(60);
 
+    /// <summary>A MAC MIB key every port with MAC counters answers; its absence marks the short PHY block.</summary>
+    internal const string MacMibKey = "rx_etherStatsCRCAlignErrors";
+
     private readonly Action<AgentMessage> _enqueue;
     private readonly Func<string, TimeSpan, string?> _run;
     private readonly Dictionary<int, (bool Up, int Speed, bool Full)> _last = new();
@@ -132,10 +135,24 @@ public sealed class SwitchPortFollower
             var mib = SwitchChipOutput.ParseMib(_run($"dev switch0 port {port} get mib", TimeSpan.FromSeconds(5)));
             if (mib.Count == 0) continue;
             var link = _last.TryGetValue(port, out var l) ? l : default;
+            // Chip port 0 on the UXG-Fiber and UCG-Fiber answers with a short PHY block instead of the
+            // MAC MIB: its error counters are missing, and a 0 sent for them would read as a clean port.
+            if (!mib.ContainsKey(MacMibKey))
+            {
+                batch.Counters.Add(new SwitchPortCounters
+                {
+                    IfName = ifName,
+                    NoMacMib = true,
+                    Up = link.Up,
+                    SpeedMbps = link.Speed,
+                    TimestampUnixMs = new DateTimeOffset(now).ToUnixTimeMilliseconds(),
+                });
+                continue;
+            }
             batch.Counters.Add(new SwitchPortCounters
             {
                 IfName = ifName,
-                RxCrcErrors = mib.GetValueOrDefault("rx_etherStatsCRCAlignErrors"),
+                RxCrcErrors = mib[MacMibKey],
                 TxCrcErrors = mib.GetValueOrDefault("tx_etherStatsCRCAlignErrors"),
                 InDiscards = mib.GetValueOrDefault("dot1dTpPortInDiscards"),
                 OutDiscards = mib.GetValueOrDefault("ifOutDiscards"),

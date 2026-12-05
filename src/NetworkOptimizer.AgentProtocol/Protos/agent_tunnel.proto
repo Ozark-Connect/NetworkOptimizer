@@ -887,4 +887,7 @@ message SwitchPortCounters {
   bool up = 10;
   int32 speed_mbps = 11;
   int64 timestamp_unix_ms = 12;
+  // The chip answered this port without its MAC counters, so fields 2-9 are absent, not 0.
+  // Older agents leave it false and send 0 for them.
+  bool no_mac_mib = 13;
 }

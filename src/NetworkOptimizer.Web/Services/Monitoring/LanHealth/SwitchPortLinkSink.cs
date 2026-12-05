@@ -67,15 +67,19 @@ public sealed class SwitchPortLinkSink
     /// </summary>
     internal static List<KeyValuePair<string, object>> CounterFields(SwitchPortCounters c)
     {
-        var fields = new List<KeyValuePair<string, object>>
-        {
-            new(InfluxFieldNames.ChipRxCrcErrors, c.RxCrcErrors),
-            new(InfluxFieldNames.ChipTxCrcErrors, c.TxCrcErrors),
-            new(InfluxFieldNames.ChipLateCollisions, c.LateCollisions),
-            new(InfluxFieldNames.ChipOutDiscards, c.OutDiscards),
-            new(InfluxFieldNames.ChipRxPauseFrames, c.RxPauseFrames),
-            new(InfluxFieldNames.ChipLinkUp, c.Up),
-        };
+        // A port the chip answers without MAC counters keeps only its link fields: its error fields are
+        // absent, so LAN Health reads the end as having no chip error source rather than 0 errors.
+        var fields = c.NoMacMib
+            ? new List<KeyValuePair<string, object>> { new(InfluxFieldNames.ChipLinkUp, c.Up) }
+            : new List<KeyValuePair<string, object>>
+            {
+                new(InfluxFieldNames.ChipRxCrcErrors, c.RxCrcErrors),
+                new(InfluxFieldNames.ChipTxCrcErrors, c.TxCrcErrors),
+                new(InfluxFieldNames.ChipLateCollisions, c.LateCollisions),
+                new(InfluxFieldNames.ChipOutDiscards, c.OutDiscards),
+                new(InfluxFieldNames.ChipRxPauseFrames, c.RxPauseFrames),
+                new(InfluxFieldNames.ChipLinkUp, c.Up),
+            };
         if (c.SpeedMbps > 0) fields.Add(new(InfluxFieldNames.ChipLinkSpeedMbps, (long)c.SpeedMbps));
         return fields;
     }

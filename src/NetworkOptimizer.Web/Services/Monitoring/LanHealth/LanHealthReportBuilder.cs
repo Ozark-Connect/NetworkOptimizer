@@ -202,6 +202,8 @@ public static class LanHealthReportBuilder
             .ToList() is { Count: > 0 } ws ? ws[ws.Count / 2] : null;
         double? Sum(Func<LanHealthLinkHour, double?> f) => rows.Any(r => f(r) != null) ? rows.Sum(r => f(r) ?? 0) : null;
         var upBlind = rows.Count > 0 && rows.All(r => r.UpErrorsBlind);
+        // A blind end's 0 proves nothing, but a count it reported is still errors.
+        var upRx = Sum(r => r.UpRxErrors);
         var speeds = rows.Where(r => r.SpeedMinMbps is > 0)
             .SelectMany(r => new[] { new SpeedReading(r.HourStart, r.SpeedMinMbps!.Value, null, LinkSource.PortTableState),
                 new SpeedReading(r.HourStart.AddMinutes(59), r.SpeedMaxMbps ?? r.SpeedMinMbps!.Value, null, LinkSource.PortTableState) })
@@ -214,7 +216,7 @@ public static class LanHealthReportBuilder
             To = to,
             Upstream = new EndCounters
             {
-                RxErrors = upBlind ? null : Sum(r => r.UpRxErrors),
+                RxErrors = upBlind && upRx is not > 0 ? null : upRx,
                 TxErrors = Sum(r => r.UpTxErrors),
                 TxDiscards = Sum(r => r.UpTxDiscards),
                 RxPackets = Sum(r => r.UpRxPackets),
