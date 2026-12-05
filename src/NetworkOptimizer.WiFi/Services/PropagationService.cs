@@ -44,10 +44,11 @@ public class PropagationService
     public const double ClientReceiveDeficitDb = 7.0;
 
     /// <summary>
-    /// A typical phone or laptop's transmit power on a band, for predicting what an AP hears from it: lower than an
-    /// AP's, and lowest on 6 GHz, where a client's indoor power limit sits 6 dB under the AP's.
+    /// A typical phone or laptop's effective transmit power on a band, for predicting what an AP hears from it: lower
+    /// than an AP's, and lowest on 6 GHz, where a client's indoor power limit sits under the AP's. 5 and 6 GHz are fitted
+    /// to phones lying flat in open air at measured distances from a ceiling AP; 2.4 GHz is the nominal figure.
     /// </summary>
-    public static int ClientTransmitPowerDbm(string band) => band switch { "2.4" => 17, "6" => 13, _ => 15 };
+    public static int ClientTransmitPowerDbm(string band) => band switch { "2.4" => 17, "6" => 4, _ => 13 };
 
     private bool _loggedPatternInfo;
 
