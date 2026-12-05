@@ -1707,7 +1707,7 @@ export class LanFlowMap {
             const pp = positions.get(parentId);
             if (!pp) continue;
 
-            const fit = this._signalFit(node, snap.nodes.find((n) => n.id === parentId));
+            const fit = this._signalFit(node, snap.nodes.find((n) => n.id === parentId), pp);
             const room = this._placeInRoom(node.id, pp, p, CLIENT_MAX_PARENT_DIST, placedNear, fit);
             if (room) {
                 p.x = room.x; p.y = room.y; p.z = room.z;
@@ -5584,9 +5584,13 @@ export class LanFlowMap {
 
     // The fit for one client on one AP: the target signal and the prediction at a scene point. Null without a
     // signal, a band, a placed AP, or that AP's grid.
-    _signalFit(node, ap) {
+    // apPos: the AP's scene position, when the layout has not stored positions yet.
+    _signalFit(node, ap, apPos = null) {
         const { sig, band } = this._clientSignal(node);
         if (sig == null || !band || !ap?.mac || ap.placement?.source !== PLACEMENT_SOURCE.Anchor) return null;
+        // Only with walls drawn on the AP's level: in open air a prediction alone puts a client anywhere on a ring.
+        const apAt = apPos ?? this._positions?.get(ap.id);
+        if (!apAt || !this._apFloor(apAt)?.segs?.length) return null;
         const key = this._signalKey(ap, band), grid = this._signalGrids?.get(key);
         if (!grid) this._requestSignalGrid(ap, band, key);
         if (!grid?.data) return null;
