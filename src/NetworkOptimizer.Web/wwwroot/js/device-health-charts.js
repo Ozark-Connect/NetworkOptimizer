@@ -2,16 +2,17 @@
 // filter badges, poll interval scaling) into a shared module so latency-charts,
 // device-health-charts, and future chart sets share one implementation.
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=10';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=13';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
-import { renderFilterReset, isFiltered } from './chart-filter.js?v=6';
+import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 import { createMarkLayer } from './chart-event-marks.js?v=14';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
 import { downloadColor, uploadColor } from './chart-colors.js?v=2';
-import { formatBps, formatBpsAxis } from './chart-format.js?v=2';
+import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
+import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
 const WINDOW_TAB = 'device-health';
@@ -214,6 +215,12 @@ async function fetchData() {
 function renderBadges(container) {
     const el = container.querySelector('.health-filter-badges');
     if (!el) return;
+    attachSeriesFocus(container, {
+        chips: el, chipKey: 'mac', stats: () => container.querySelector('.health-stats-table'),
+        ids: () => deviceMeta.map(m => m.mac),
+        seriesOf: id => { const m = deviceMeta.find(x => String(x.mac) === String(id)); return m ? [m.name] : []; },
+        isShown: id => visibility[id] !== false,
+    });
     if (deviceMeta.length <= 1) { el.innerHTML = ''; return; }
     el.innerHTML = deviceMeta.map(d => {
         const vis = visibility[d.mac] !== false;
@@ -246,7 +253,7 @@ function renderBadges(container) {
     }
 
     // Last: the chip rebuild above wipes the row, so the reset is re-added after it.
-    renderFilterReset(el, isFiltered(visibility), () => { visibility = {}; updateVisibility(); renderBadges(container); });
+    renderFilterReset(el, isFiltered(visibility), () => { visibility = {}; updateVisibility(); renderBadges(container); renderStatsTable(container, false); });
 }
 
 // Draws exactly the devices that should be on screen, in one update per chart.
@@ -352,7 +359,17 @@ function onMarkResize() {
 
 const fmtCustom = v => v != null ? (Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)) : '-';
 
-async function loadAndUpdate() {
+// The loading overlay counts every load; the load itself is untouched (see chart-reveal.js).
+const reveal = createReveal();
+function loadAndUpdate() { return reveal.track(loadAndUpdateCore()); }
+
+/** The page's deep-link framing is done: the overlay drops once the newest load settles. */
+export function armReveal() { reveal.arm(); }
+
+/** Overlay back up for framing the page runs after the first reveal; armReveal() ends it. */
+export function holdReveal() { reveal.hold(); }
+
+async function loadAndUpdateCore() {
     const data = await fetchData();
     if (!data?.devices) return;
     deviceMeta = data.devices.map(d => ({
@@ -708,6 +725,7 @@ export async function mount(elId, dotNetRef) {
     if (!container) return;
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
+    reveal.attach(container);
 
     if (restoredHours !== null) markActiveRange(container, restoredHours);
 
@@ -877,6 +895,7 @@ export function soloDevice(mac) {
 }
 
 export function unmount() {
+    reveal.detach();
     pageRef = null;
     stopPoll();
     window.removeEventListener('resize', onMarkResize);

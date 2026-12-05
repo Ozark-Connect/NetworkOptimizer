@@ -24,6 +24,7 @@
 @implements IDisposable
 @rendermode InteractiveServer
 @inject IDisplayTimeZone DisplayTime
+@inject NetworkOptimizer.Web.Services.DeviceRestart.IDeviceRestartService DeviceRestarts
 
 <PageTitle>Dashboard - Network Optimizer</PageTitle>
 <NavigationLock OnBeforeInternalNavigation="OnBeforeInternalNavigation" ConfirmExternalNavigation="_editMode" />
@@ -245,6 +246,34 @@
     private int _threatCount24h;
     private List<ThreatTrendPoint> _threatTrend = [];
     private List<Services.DeviceInfo> devices = new();
+
+    /// <summary>The Device Status card's search text and type tab (null is All).</summary>
+    private string _deviceSearch = "";
+    private NetworkOptimizer.Core.Enums.DeviceType? _deviceTypeFilter;
+
+    /// <summary>The type tab in force (null is All).</summary>
+    private NetworkOptimizer.Core.Enums.DeviceType? EffectiveTypeFilter =>
+        DeviceStatusFilter.EffectiveType(devices, _deviceTypeFilter);
+
+    /// <summary>The Device Status card's Needs Attention toggle.</summary>
+    private bool _attentionOnly;
+
+    private bool NeedsAttention(Services.DeviceInfo d) =>
+        DeviceStatusFilter.NeedsAttention(d,
+            RestartBadgeFor(d)?.Status == NetworkOptimizer.Storage.Models.DeviceRestartStatus.Failed);
+
+    private int AttentionCount => devices.Count(NeedsAttention);
+
+    /// <summary>The devices the card's search, type tab, and Needs Attention leave.</summary>
+    private List<Services.DeviceInfo> VisibleDevices =>
+        DeviceStatusFilter.Visible(devices, _deviceTypeFilter, _deviceSearch, _attentionOnly, NeedsAttention);
+
+    private void OnDeviceSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _deviceSearch = "";
+    }
+
     private List<Iperf3Result> _recentSpeedTests = new();
     /// <summary>The site's tailnet, which names a Tailscale device that has no device name of its own.</summary>
     private TailnetSnapshot _tailnet = TailnetSnapshot.Empty;
@@ -412,7 +441,7 @@
                 <div class="stat-value">
                     @if (_loading) { <span class="spinner-sm"></span> } else { @deviceCount }
                 </div>
-                <div class="stat-label">Total Devices</div>
+                <div class="stat-label">UniFi Devices</div>
             </div>
         </a>
     };
@@ -734,13 +763,13 @@
                             @foreach (var test in _recentSpeedTests)
                             {
                                 <a class="speed-test-row speed-test-row-link" href="@SpeedTestLinks.LanResult(test.Id)" @onclick:stopPropagation>
-                                    @if ((!string.IsNullOrEmpty(test.DeviceName) ? test.DeviceName : _tailnet.NameFor(test.DeviceHost)) is { } deviceName)
+                                    @if (SpeedTestClientSource.DisplayName(test, _tailnet) is { } deviceName)
                                     {
-                                        <span class="speed-test-device"><ResultClientIcon Host="@test.DeviceHost" Mac="@test.ClientMac" Tailnet="_tailnet" Icons="_clientIcons" />@deviceName</span>
+                                        <span class="speed-test-device"><ResultClientIcon Host="@test.DeviceHost" Mac="@test.ClientMac" Result="test" Tailnet="_tailnet" Icons="_clientIcons" />@deviceName</span>
                                     }
                                     else if (!string.IsNullOrEmpty(test.DeviceHost))
                                     {
-                                        <span class="speed-test-device"><ResultClientIcon Host="@test.DeviceHost" Mac="@test.ClientMac" Tailnet="_tailnet" Icons="_clientIcons" /><code>@test.DeviceHost</code></span>
+                                        <span class="speed-test-device"><ResultClientIcon Host="@test.DeviceHost" Mac="@test.ClientMac" Result="test" Tailnet="_tailnet" Icons="_clientIcons" /><code>@test.DeviceHost</code></span>
                                     }
                                     else
                                     {
@@ -818,9 +847,56 @@
 
     private RenderFragment RenderDeviceStatus => __builder =>
     {
+        var shown = VisibleDevices;
+        var attentionCount = _loading ? 0 : AttentionCount;
         <div class="card" id="device-status">
-            <div class="card-header">
-                <h2 class="card-title">Device Status</h2>
+            <div class="card-header device-status-header">
+                <div class="device-status-title">
+                    <h2 class="card-title">Device Status</h2>
+                    @* Only while something needs a look: a healthy network shows no button. *@
+                    @if (attentionCount > 0)
+                    {
+                        <div class="time-range-selector device-attention-toggle">
+                            <button type="button" class="time-btn @(_attentionOnly ? "active" : "")" aria-pressed="@(_attentionOnly ? "true" : "false")"
+                                    @onclick="() => _attentionOnly = !_attentionOnly">Needs Attention<span class="device-attention-count">@attentionCount</span></button>
+                            @if (_attentionOnly)
+                            {
+                                <NetworkOptimizer.Web.Components.Shared.Monitoring.WanFilterResetButton Label="Clear the filter" OnReset="() => _attentionOnly = false" />
+                            }
+                        </div>
+                    }
+                </div>
+                @* One device has nothing to search or narrow to. *@
+                @if (!_loading && DeviceStatusFilter.ShowsSearch(devices))
+                {
+                    var types = DeviceStatusFilter.PresentTypes(devices);
+                    <div class="device-status-filters">
+                        <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_deviceSearch) ? "" : "is-active")">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                            <input class="form-control" placeholder="Filter by name, type, IP, model, or firmware" aria-label="Filter devices"
+                                   @bind="_deviceSearch" @bind:event="oninput" @onkeydown="OnDeviceSearchKey" />
+                            <span class="lt-search-hint" aria-hidden="true">Name, type, IP, model, or firmware</span>
+                            @if (!string.IsNullOrWhiteSpace(_deviceSearch))
+                            {
+                                <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick='() => _deviceSearch = ""'>×</button>
+                            }
+                        </div>
+                        @* One type has nothing to narrow to. Hidden on mobile, where the search alone
+                           fits the header and a type word ("AP", "switch") does the same job. *@
+                        @if (types.Count > 1)
+                        {
+                            <div class="time-range-selector device-type-tabs hide-mobile">
+                                @foreach (var (type, count) in types)
+                                {
+                                    <button class="time-btn @(EffectiveTypeFilter == type ? "active" : "")"
+                                            @onclick="() => _deviceTypeFilter = type">@NetworkOptimizer.Core.Enums.DeviceTypeExtensions.ToDisplayName(type)<span class="wan-pill-token">@count</span></button>
+                                }
+                                <button class="time-btn @(EffectiveTypeFilter == null ? "active" : "")"
+                                        @onclick="() => _deviceTypeFilter = null">All</button>
+                            </div>
+                        }
+                    </div>
+                }
             </div>
             <div class="card-body">
                 @if (_loading)
@@ -836,12 +912,21 @@
                         <p>No devices found. Connect to your UniFi Console to see devices.</p>
                     </div>
                 }
+                else if (shown.Count == 0)
+                {
+                    <div class="empty-state">
+                        <p>No devices match.</p>
+                    </div>
+                }
                 else
                 {
                     <div class="device-grid">
-                        @foreach (var device in devices)
+                        @for (var i = 0; i < shown.Count; i++)
                         {
-                            <DeviceCard Device="@device" FallbackImageUrl="@_clientIcons.DeviceCatalogUrlFor(device.Mac)" />
+                            var device = shown[i];
+                            <DeviceCard Device="@device" FallbackImageUrl="@_clientIcons.DeviceCatalogUrlFor(device.Mac)"
+                                        ShowRestart="@(!string.IsNullOrEmpty(device.Mac))" Restart="@RestartBadgeFor(device)"
+                                        TourAnchor="@(i == 0)" OnRestartChanged="LoadRestartBadgesAsync" />
                         }
                     </div>
                 }
@@ -1311,6 +1396,7 @@
             warningIssues = data.WarningIssues;
             lastAuditTime = data.LastAuditTime;
             devices = data.Devices;
+            await LoadRestartBadgesAsync();
         }
         finally
         {
@@ -1321,6 +1407,27 @@
             await LoadWiFiHealth(showLoading);
         }
     }
+
+    private IReadOnlyDictionary<string, NetworkOptimizer.Web.Services.DeviceRestart.DeviceRestartBadge> _restartBadges =
+        new Dictionary<string, NetworkOptimizer.Web.Services.DeviceRestart.DeviceRestartBadge>();
+
+    /// <summary>Each device's open or recently failed restart, for the badge on its card.</summary>
+    private async Task LoadRestartBadgesAsync()
+    {
+        try
+        {
+            _restartBadges = await DeviceRestarts.GetBadgesAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The badges are a hint; the cards render without them.
+            _restartBadges = new Dictionary<string, NetworkOptimizer.Web.Services.DeviceRestart.DeviceRestartBadge>();
+        }
+    }
+
+    private NetworkOptimizer.Web.Services.DeviceRestart.DeviceRestartBadge? RestartBadgeFor(DeviceInfo device) =>
+        string.IsNullOrEmpty(device.Mac) ? null
+            : _restartBadges.GetValueOrDefault(NetworkOptimizer.Web.Services.Firmware.MacNormalizer.Normalize(device.Mac));
 
     private async Task LoadWiFiHealth(bool showLoading)
     {

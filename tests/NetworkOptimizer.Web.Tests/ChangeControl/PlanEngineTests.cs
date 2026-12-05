@@ -241,6 +241,23 @@ public class PlanEngineTests
     }
 
     [Fact]
+    public async Task Reader_ResolvesDynamicNetworkLists_InMemoryOnly()
+    {
+        const string url = "https://example.com/lists/doh.txt";
+        var console = new FakeConsole(State(("networkconf", Lan),
+            ("firewallgroup", $$"""{"_id":"g1","name":"DoH","group_type":"address-group","source":"dynamic","url":"{{url}}"}"""),
+            ("firewallgroup", """{"_id":"g2","name":"Static","group_type":"address-group","source":"static","group_members":["192.0.2.5"]}""")));
+        console.DynamicLists[url] = ["192.0.2.1", "192.0.2.2"];
+
+        var live = await new ConfigSnapshotReader(NullLogger.Instance).ReadAsync(console);
+
+        live.DynamicListMembers.Should().ContainSingle().Which.Value.Should().Equal("192.0.2.1", "192.0.2.2");
+        live.Get("firewallgroup").Single(g => ConfigState.IdOf(g) == "g1").ContainsKey("group_members").Should().BeFalse();
+        ZonePaths.FirewallGroups(live)["g1"].GroupMembers.Should().Equal("192.0.2.1", "192.0.2.2");
+        PlanBuilder.Build(live.Clone(), live, new PlanOptions()).Operations.Should().BeEmpty("resolved members are no config change");
+    }
+
+    [Fact]
     public async Task Executor_RoundTrip_LeavesNoDifference()
     {
         var live = State(("networkconf", Lan), ("portconf", """{"_id":"p9","name":"Old"}"""));

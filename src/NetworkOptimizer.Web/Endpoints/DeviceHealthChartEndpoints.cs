@@ -239,6 +239,7 @@ public static class DeviceHealthChartEndpoints
     /// <param name="to">Window end.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <param name="excludeAlertTypes">Alert types the caller marks itself, left out here (SFP Stats' own SFP alerts).</param>
+    /// <param name="excludeLinkAlerts">Leaves out alerts that carry a <c>link_id</c>, for a caller that marks them per port.</param>
     internal static async Task<List<object>> BuildAnnotationsAsync(
         MonitoringInfluxClient influx,
         NetworkOptimizerDbContext db,
@@ -246,7 +247,8 @@ public static class DeviceHealthChartEndpoints
         DateTime from,
         DateTime to,
         CancellationToken ct,
-        IReadOnlySet<string>? excludeAlertTypes = null)
+        IReadOnlySet<string>? excludeAlertTypes = null,
+        bool excludeLinkAlerts = false)
     {
         // Carried alongside the payload so the two sources can be merged into one time-ordered
         // list; the payload itself stays an anonymous object to keep the JSON property names
@@ -317,13 +319,14 @@ public static class DeviceHealthChartEndpoints
         var alerts = await db.AlertHistory.AsNoTracking()
             .Where(a => a.DeviceId != null && macCandidates.Contains(a.DeviceId)
                 && a.TriggeredAt >= from && a.TriggeredAt <= to)
-            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.DeviceId, a.TriggeredAt })
+            .Select(a => new { a.EventType, a.Severity, a.Title, a.Message, a.DeviceId, a.TriggeredAt, a.ContextJson })
             .ToListAsync(ct);
 
         foreach (var alert in alerts)
         {
             if (AlertTypesCoveredElsewhere.Contains(alert.EventType)) continue;
             if (excludeAlertTypes?.Contains(alert.EventType) == true) continue;
+            if (excludeLinkAlerts && SfpChartEndpoints.LinkId(alert.ContextJson) != null) continue;
             if (!macsByNormalized.TryGetValue(NormalizeMac(alert.DeviceId!), out var series)) continue;
 
             // TriggeredAt is written as UtcNow but comes back from SQLite as Unspecified, and "o"

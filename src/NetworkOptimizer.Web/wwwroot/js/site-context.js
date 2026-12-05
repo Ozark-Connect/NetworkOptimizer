@@ -333,7 +333,8 @@ window.noLandOnRow = function (id) {
     if (!el) return;
     noYieldRestore();
     el.scrollIntoView({ behavior: 'instant', block: 'center' });
-    window.noHoldScroll(id, 3000);
+    // Yields to a click too: a click there (Test again) can scroll the page, and the hold would pull it back.
+    window.noHoldScroll(id, 3000, true);
     noHighlight(id, false, 'nav-highlight-row');
 };
 
@@ -381,7 +382,7 @@ window.noScrollToEnd = function (id, endSelector) {
 // A call for an element already held extends that hold instead of starting another: two loops
 // would each correct the same shift. Call it BEFORE the change, since it measures at the call.
 var noActiveHolds = {};
-window.noHoldScroll = function (id, windowMs) {
+window.noHoldScroll = function (id, windowMs, yieldToClick) {
     var active = noActiveHolds[id];
     if (active) {
         active.until = Math.max(active.until, performance.now() + (windowMs || 1500));
@@ -403,20 +404,24 @@ window.noHoldScroll = function (id, windowMs) {
     var hold = { until: performance.now() + (windowMs || 1500) };
     noActiveHolds[id] = hold;
     var released = false;
-    function release() { released = true; }
+    // Dropped from the active set at once, so a call right after a release starts a fresh hold
+    // rather than extending a dead one.
+    function release() {
+        released = true;
+        if (noActiveHolds[id] === hold) delete noActiveHolds[id];
+    }
     // The user's own scroll wins outright - they have just moved the fixed point themselves. Only
-    // input events, never 'scroll', which our own compensation raises.
-    window.addEventListener('wheel', release, { passive: true });
-    window.addEventListener('touchmove', release, { passive: true });
-    window.addEventListener('keydown', release);
+    // input events, never 'scroll', which our own compensation raises. Never pointerdown by default:
+    // a control's own hold (Latency Targets) starts on the click after it.
+    var events = ['wheel', 'touchmove', 'keydown'];
+    if (yieldToClick) events.push('pointerdown');
+    events.forEach(function (e) { window.addEventListener(e, release, { capture: true, passive: true }); });
     function tick(now) {
         // Gone from the page (the reader navigated away): a detached element measures at 0, so holding
         // it would scroll whatever page came next.
         if (released || now >= hold.until || !el.isConnected) {
-            delete noActiveHolds[id];
-            window.removeEventListener('wheel', release);
-            window.removeEventListener('touchmove', release);
-            window.removeEventListener('keydown', release);
+            if (noActiveHolds[id] === hold) delete noActiveHolds[id];
+            events.forEach(function (e) { window.removeEventListener(e, release, true); });
             return;
         }
         var delta = el.getBoundingClientRect().top - startTop;

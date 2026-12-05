@@ -172,9 +172,9 @@ public class TourPredicateResolverTests : IDisposable
     public async Task EveryPredicateHoldsExactlyWhereItsDataSays()
     {
         await SeedSitesAsync(multiSite: true);
-        await SeedSiteDbAsync(Main, ispHealth: true, sqm: true, realtekStandalone: true, apTelemetry: "False");
+        await SeedSiteDbAsync(Main, ispHealth: true, sqm: true, realtekStandalone: true, apTelemetry: "False", sfps: [true]);
         await SeedSiteDbAsync(SiteA, monitoringOnWithTarget: true, starlink: true, realtekAttached: true, apTelemetry: "True");
-        await SeedSiteDbAsync(SiteB, monitoringOffWithTarget: true, cellular: true, cableModem: true);
+        await SeedSiteDbAsync(SiteB, monitoringOffWithTarget: true, cellular: true, cableModem: true, sfps: [true, false]);
         await SeedAgentAsync(SiteA);
         var resolver = Resolver(new SubsetAccess(null));
         resolver.GatewaySshSites.Add(SiteA);
@@ -199,6 +199,7 @@ public class TourPredicateResolverTests : IDisposable
             [R.MultiWan] = [Main],
             [R.SmartQueues] = [Main],
             [R.ApTelemetry] = [SiteA], // Main's setting is present but off; SiteB has none
+            [R.SfpUnmonitored] = [SiteB], // Main's only module is monitored; SiteA has none
         }.ToDictionary(kv => kv.Key, kv => kv.Value.ToHashSet(StringComparer.OrdinalIgnoreCase)));
         ctx.Satisfies([R.Starlink], Main, out var slug).Should().BeTrue();
         slug.Should().Be(SiteA, "the active site does not qualify, so the first qualifying visible site is used");
@@ -300,9 +301,12 @@ public class TourPredicateResolverTests : IDisposable
     private async Task SeedSiteDbAsync(string slug, bool ispHealth = false, bool monitoringOnWithTarget = false,
         bool monitoringOffWithTarget = false, bool sqm = false, bool starlink = false, bool cellular = false,
         bool cableModem = false, bool realtekStandalone = false, bool realtekAttached = false,
-        string? apTelemetry = null)
+        string? apTelemetry = null, bool[]? sfps = null)
     {
         await using var db = _siteDbFactory.CreateForSite(slug, slug == Main);
+        // One module per entry, true when it is marked Monitored.
+        foreach (var (monitored, i) in (sfps ?? []).Select((m, i) => (m, i)))
+            db.MonitoredSfps.Add(new MonitoredSfp { DeviceMac = "aa:bb:cc:dd:ee:ff", PortName = (i + 1).ToString(), IsMonitoredOnt = monitored });
         if (apTelemetry != null)
             db.SystemSettings.Add(new SystemSetting { Key = NetworkOptimizer.Web.Services.ApAgent.ApAgentDeploymentService.SiteEnabledSettingKey, Value = apTelemetry });
         if (realtekStandalone || realtekAttached)

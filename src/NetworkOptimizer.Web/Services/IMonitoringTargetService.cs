@@ -59,6 +59,14 @@ public interface IMonitoringTargetService
     [AuditAction(AuditActions.MonitoringSetupChanged, TargetType = "monitoring_target")]
     Task<bool> SetEnabledAsync(int id, bool enabled, CancellationToken ct = default);
 
+    /// <summary>
+    /// Pauses or resumes a path-end host on every WAN: the row and the same host's rows on the other
+    /// WANs (see PathEndTwins). False when the row no longer exists.
+    /// </summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.MonitoringSetupChanged, TargetType = "monitoring_target")]
+    Task<bool> SetEnabledOnAllWansAsync(int id, bool enabled, CancellationToken ct = default);
+
     /// <summary>Changes how often a target is probed. False when it no longer exists.</summary>
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.MonitoringSetupChanged, TargetType = "monitoring_target")]

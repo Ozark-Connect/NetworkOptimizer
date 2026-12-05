@@ -341,6 +341,13 @@ public class MacOuiDetector
     }
 
     /// <summary>
+    /// The vendor a MAC's prefix maps to in the curated table ("Sonos", "Ring", ...), or null when the
+    /// table has no entry for it. The IEEE database is not consulted.
+    /// </summary>
+    public static string? CuratedVendor(string? mac) =>
+        !string.IsNullOrEmpty(mac) && OuiMappings.TryGetValue(NormalizeOui(mac), out var m) ? m.Vendor : null;
+
+    /// <summary>
     /// Normalize MAC address to OUI format (first 3 octets, uppercase, colon-separated)
     /// </summary>
     private static string NormalizeOui(string mac)

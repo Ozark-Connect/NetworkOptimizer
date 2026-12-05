@@ -51,6 +51,11 @@ public static class SystemSettingKeys
     // lost license coverage, anchoring the uncovered-site grace countdown.
     public const string LicensingUncoveredSince = "licensing.uncovered_since";
 
+    // Personal-use declaration ("true" when the admin declares personal, non-commercial use)
+    // and the JSON list of site ids on its free-tier slots. The slots count only while declared.
+    public const string LicensingPersonalUse = "licensing.personal_use";
+    public const string LicensingFreeTierSites = "licensing.free_tier_sites";
+
     // Per-site Client Speed Test target override (agent sites only): an IP/host or a
     // full URL the browser should hit for the LAN speed test, used when the agent's
     // auto-detected LAN IP isn't its client-facing address (e.g. behind a reverse
@@ -110,7 +115,8 @@ public static class SystemSettingKeys
     public const string UpstreamDiscoveryResultsReadyDismissed = "ui.upstream_discovery_results_ready_dismissed";
 
     // Per-WAN consecutive-miss counters for upstream re-discovery removed-detection. The full
-    // key is this prefix + WanInterface; the value is a JSON map of ASN identity -> miss count.
+    // key is this prefix + WanInterface; the value is a JSON map of ASN identity -> {"c":count,"t":utc}
+    // (a legacy bare-int count reads as gate-eligible).
     public const string UpstreamAbsentAsnCountsPrefix = "upstream.absent_asn_counts.";
 
     // An early re-discovery a Path Map path shift asked for. The full key is this prefix + the WAN's
@@ -138,9 +144,24 @@ public static class SystemSettingKeys
     // this prefix + WanInterface; the value is a JSON map of address -> {"c":count,"t":utc}, or null.
     public const string UpstreamUnansweredRunsPrefix = "upstream.unanswered_runs.";
 
-    // Per-WAN targets the unanswered counter paused ("paused"), or that an admin resumed after it
-    // did ("kept"). The full key is this prefix + WanInterface; the value is a JSON map of address -> mark.
+    // Legacy (written by v2.11.x): per-WAN targets the unanswered counter paused ("paused"), or that an
+    // admin resumed after it did ("kept"), as a JSON map of address -> mark. Now kept on the target row
+    // (MonitoringTarget.PauseOrigin); the counter folds any value left here into the rows and clears it.
     public const string UpstreamUnansweredPausedPrefix = "upstream.unanswered_paused.";
+
+    // Per-WAN count of automatic runs each transit target was judged off the path in while its ASN
+    // stayed on it. The full key is this prefix + WanInterface; the value is a JSON map of
+    // address -> {"c":count,"t":utc}, or null.
+    public const string UpstreamDriftRunsPrefix = "upstream.drift_runs.";
+
+    // Per-WAN count of automatic runs each saved access hop was judged customer premises in. The
+    // full key is this prefix + WanInterface; the value is a JSON map of address -> {"c":count,"t":utc}.
+    public const string UpstreamCustomerPremisesRunsPrefix = "upstream.cpe_runs.";
+
+    // Per-WAN RTT each transit target last measured while on the path, the drift counter's reference
+    // when no same-router hop is on the trace. The full key is this prefix + WanInterface; the value
+    // is a JSON map of address -> ms, or null.
+    public const string UpstreamOnPathRttPrefix = "upstream.onpath_rtt.";
 
     // Map / Satellite settings
     public const string MapboxApiKey = "map.mapbox_token";

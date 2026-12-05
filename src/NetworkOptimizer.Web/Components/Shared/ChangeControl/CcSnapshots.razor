@@ -262,13 +262,13 @@ else if (_compare != null)
                     }
                     else
                     {
-                        <pre class="gateway-diag-raw" style="margin:0;max-height:520px;overflow:auto">@foreach (var (kind, text) in _yamlDiff){<span class="@(kind == '-' ? "danger-text" : kind == '+' ? "success-text" : "muted-text")">@($"{kind} {text}\n")</span>}</pre>
+                        <pre class="gateway-diag-raw" style="margin:0;max-height:520px;overflow:auto">@for (var i = 0; i < _yamlDiff.Count; i++){var (kind, text) = _yamlDiff[i];<span id="@(i == _yamlTarget ? "cc-yaml-target" : null)" class="@(kind == '-' ? "danger-text" : kind == '+' ? "success-text" : "muted-text")">@($"{kind} {text}\n")</span>}</pre>
                     }
                 </div>
             }
             else
             {
-                <CcObjectTable Objects="_compare.Objects" PastTense="true" ShowWhenWho="true" />
+                <CcObjectTable Objects="_compare.Objects" PastTense="true" ShowWhenWho="true" OnViewYaml="ViewYamlAtAsync" />
             }
             @if (_compare.Objects.Count > 0)
             {
@@ -311,6 +311,8 @@ else if (_compare != null)
     private bool _compareLoading;
     private string _compareView = "changes";
     private List<(char, string)>? _yamlDiff;
+    // The YAML line View YAML scrolls to; -1 for none.
+    private int _yamlTarget = -1;
     private bool _busy;
     private string? _error;
 
@@ -405,6 +407,7 @@ else if (_compare != null)
         _compareLoading = true;
         _compare = null;
         _yamlDiff = null;
+        _yamlTarget = -1;
         _compareView = "changes";
         _error = null;
         StateHasChanged();
@@ -442,6 +445,20 @@ else if (_compare != null)
             _compareView = "changes";
             Fail(ex, CompareCard);
         }
+    }
+
+    /// <summary>The YAML view, scrolled to a created or removed object's first line.</summary>
+    private async Task ViewYamlAtAsync(ChangeObjectView o)
+    {
+        await ShowYamlAsync();
+        if (_yamlDiff == null) return;
+        var kind = o.Action == ConfigChangeAction.Created ? '+' : '-';
+        // The name line, which follows an id: line when the name is not unique.
+        _yamlTarget = _yamlDiff.FindIndex(d => d.Item1 == kind && d.Item2.TrimStart(' ', '-') is var t
+            && (t.EndsWith($": {o.Name}", StringComparison.Ordinal) || t.EndsWith($": \"{o.Name}\"", StringComparison.Ordinal)));
+        StateHasChanged();
+        if (_yamlTarget >= 0)
+            await JS.InvokeVoidAsync("eval", "setTimeout(() => document.getElementById('cc-yaml-target')?.scrollIntoView({behavior:'smooth', block:'center'}), 50)");
     }
 
     private async Task TakeSnapshotAsync() => await RunAsync(async () =>

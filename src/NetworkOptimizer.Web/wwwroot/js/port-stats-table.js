@@ -2,8 +2,8 @@
 // at the current map scrubber position (or live), renders them via the shared
 // renderStatsTable(), and exposes selectDevice() so a map double-click can
 // isolate a single switch/gateway.
-import { renderStatsTable as renderTable } from './chart-stats.js?v=10';
-import { renderFilterReset } from './chart-filter.js?v=6';
+import { renderStatsTable as renderTable } from './chart-stats.js?v=13';
+import { renderFilterReset } from './chart-filter.js?v=7';
 
 const _esc = document.createElement('span');
 function escapeHtml(s) { _esc.textContent = s == null ? '' : String(s); return _esc.innerHTML; }
@@ -168,18 +168,32 @@ function portCell(p) {
     const name = p.friendlyName || p.ifName || (p.portId ? `Port ${p.portId}` : '');
     // Tooltip only when the shown label isn't already the raw interface name.
     const tip = (p.ifName && p.ifName !== name) ? ` data-tooltip="${escapeHtml(p.ifName)}"` : '';
-    return `<span class="port-cell">${portIcon(p)}<span class="port-label"${tip}>${escapeHtml(name)}</span></span>`;
+    const inner = `${portIcon(p)}<span class="port-label"${tip}>${escapeHtml(name)}</span>`;
+    if (!p.lanHealthHref) return `<span class="port-cell">${inner}</span>`;
+    // A port LAN Health has a link on opens that link's page from anywhere on the icon and name.
+    const icon = window.noLinkOutIcon ? window.noLinkOutIcon('port-lan-health-icon') : '';
+    return `<a class="port-cell port-lan-health" href="${escapeHtml(p.lanHealthHref)}" data-tooltip="View this port on LAN Health" data-tooltip-hover-only>${inner}${icon}</a>`;
 }
 
-// The single wired client on this port, linked to its Client Performance dashboard.
+// The single wired client on this port, linked to its Client Performance dashboard. By MAC where known: a past
+// client's last address may be another device's now.
 function clientCell(p) {
-    const label = p.connectedName || p.connectedMac || p.connectedIp;
+    // A port several clients share (a hypervisor's VMs, an unmanaged switch) shows how many, and opens the one
+    // LAN Health names for the port, as its link page does.
+    const label = p.connectedCount > 1 ? `${p.connectedCount} Clients`
+        : p.connectedName || p.connectedMac || p.connectedIp;
     if (!label) return '';
-    if (p.connectedIp) {
-        return `<a class="port-client-link" href="/client-dashboard?ip=${encodeURIComponent(p.connectedIp)}" data-tooltip="Open the Client Performance dashboard" data-tooltip-hover-only>${escapeHtml(label)}</a>`;
+    const href = window.noClientPerformanceUrl?.(p.connectedMac, p.connectedIp);
+    if (href) {
+        return `<a class="port-client-link" href="${escapeHtml(href)}" data-tooltip="Open the Client Performance dashboard" data-tooltip-hover-only>${escapeHtml(label)}</a>`;
     }
     return escapeHtml(label);
 }
+
+// A PoE port's draw now, as UniFi Network shows it; '-' on a port that cannot source PoE.
+const fmtWatts = v => v == null ? '-' : `${Number(v).toFixed(1)} W`;
+
+const POE_COLUMN = { header: 'PoE', format: fmtWatts };
 
 const COLUMNS = [
     { header: 'Port', format: v => v.html, sortable: false },
@@ -238,7 +252,16 @@ function renderTabs() {
 // hide them. Named or up ones (e.g. gre1 = a WAN, ifbeth0 = SQM) still show.
 const NOISE_IF = /^(gre|ifb|ip6gre)\d+$/i;
 
-function buildRows() {
+// The PoE column shows only where a device in the tab can source PoE.
+function tabHasPoe() {
+    return tabDevices().some(d => (d.ports || []).some(p => p.poeWatts != null));
+}
+
+function tableColumns(poe) {
+    return poe ? [COLUMNS[0], COLUMNS[1], POE_COLUMN, ...COLUMNS.slice(2)] : COLUMNS;
+}
+
+function buildRows(poe) {
     const rows = [];
     for (const d of tabDevices()) {
         const vis = visibility[d.mac] !== false;
@@ -255,6 +278,7 @@ function buildRows() {
                 values: [
                     { html: portCell(p) },
                     { html: clientCell(p) },
+                    ...(poe ? [p.poeWatts] : []),
                     p.rateInBps, p.rateOutBps,
                     p.bytesIn, p.bytesOut,
                     p.ucastPktsIn, p.ucastPktsOut,
@@ -328,7 +352,8 @@ function renderBadges() {
 
 function renderTableNow(showAll) {
     if (!tableEl) return;
-    const rows = buildRows();
+    const poe = tabHasPoe();
+    const rows = buildRows(poe);
     // When a single device is in view, the Device column is redundant - drop it on
     // mobile (the CSS does the hiding; all other columns stay). The flag goes on the
     // container, not the table element, so the table's class stays exactly
@@ -337,7 +362,7 @@ function renderTableNow(showAll) {
     if (container) container.classList.toggle('port-stats-1dev', visibleDevices <= 1);
     if (rows.length === 0) { tableEl.innerHTML = ''; syncTopScrollbar(); return; }
     renderTable(tableEl, container, {
-        nameHeader: 'Device', title: '', rows, columns: COLUMNS, showAllRows: showAll,
+        nameHeader: 'Device', title: '', rows, columns: tableColumns(poe), showAllRows: showAll,
         // Clicking a device name in the table filters that device, mirroring the pills.
         filter: {
             meta: () => deviceMeta,
@@ -429,7 +454,7 @@ async function loadAndRender() {
     rebuildMeta(tabDevices());
     if (pendingSelect) {
         const match = deviceMeta.find(d => d.mac.toLowerCase() === pendingSelect.toLowerCase());
-        if (match) { deviceMeta.forEach(d => visibility[d.mac] = d.mac === match.mac); savePrefs(); }
+        if (match) deviceMeta.forEach(d => visibility[d.mac] = d.mac === match.mac);
         pendingSelect = null;
     }
     updateCardVisibility();
@@ -439,7 +464,22 @@ async function loadAndRender() {
     }
     renderTabs();
     renderBadges();
-    renderTableNow();
+    renderTableWhenFree();
+}
+
+// A tick waits while the pointer rests on a tooltip in the table: the re-render replaces that element and closes
+// its tooltip. It renders when the pointer leaves. Not on touch, where :hover sticks after a tap.
+let heldRender = false;
+function renderTableWhenFree() {
+    const hovered = !IS_TOUCH && tableEl ? tableEl.querySelector('[data-tooltip]:hover') : null;
+    if (!hovered) { heldRender = false; renderTableNow(); return; }
+    if (heldRender) return;
+    heldRender = true;
+    hovered.addEventListener('mouseleave', () => {
+        if (!heldRender) return;
+        heldRender = false;
+        renderTableNow();
+    }, { once: true });
 }
 
 function startPoll() {
@@ -476,6 +516,8 @@ const api = {
         paused = false;
         if (!currentAt) { loadAndRender(); startPoll(); }
     },
+    // A jump to one device (map double-click, Dashboard or LAN Health hand-off) is for this visit, as Device
+    // Stats' is: the user's saved filter and tab stay saved and return next time. A chip they change saves.
     selectDevice(mac) {
         if (!mac) return;
         // Map double-click only fires for switches/gateways, so land on that tab.
@@ -491,7 +533,6 @@ const api = {
             pendingSelect = mac;
             loadAndRender();
         }
-        savePrefs();
         if (typeof opts.onDeviceSelected === 'function') opts.onDeviceSelected(mac);
     },
     updateDeviceMeta(meta) {

@@ -145,6 +145,32 @@ public class FlexibleLongConverter : JsonConverter<long>
 }
 
 /// <summary>
+/// <see cref="FlexibleLongConverter"/> for a counter the console may omit: null when absent or
+/// unreadable, so "not reported" stays apart from a real 0.
+/// </summary>
+public class FlexibleNullableLongConverter : JsonConverter<long?>
+{
+    public override long? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        return reader.TokenType switch
+        {
+            JsonTokenType.Number when reader.TryGetInt64(out var l) => l,
+            JsonTokenType.Number => (long)reader.GetDouble(),
+            JsonTokenType.String when long.TryParse(reader.GetString(), out var value) => value,
+            _ => null,
+        };
+    }
+
+    public override void Write(Utf8JsonWriter writer, long? value, JsonSerializerOptions options)
+    {
+        if (value.HasValue)
+            writer.WriteNumberValue(value.Value);
+        else
+            writer.WriteNullValue();
+    }
+}
+
+/// <summary>
 /// Tolerant nullable-double parser for UniFi API fields that may arrive as a number, a
 /// stringified number, or an empty string. Mirrors FlexibleIntConverter but for floating
 /// point. SFP DDM values (rxpower, current, temperature, voltage) are the primary case;
@@ -213,6 +239,73 @@ public class FlexibleStringListConverter : JsonConverter<List<string>?>
         writer.WriteStartArray();
         foreach (var s in value) writer.WriteStringValue(s);
         writer.WriteEndArray();
+    }
+}
+
+/// <summary>
+/// Tolerant list of IDs that may be strings or numbers (Port Automation vendor IDs are numbers): each string or
+/// number reads as its text, other entries are skipped, and anything but an array reads as null.
+/// </summary>
+public sealed class FlexibleScalarStringListConverter : JsonConverter<List<string>?>
+{
+    public override List<string>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            FlexibleJson.SkipValue(ref reader);
+            return null;
+        }
+        var list = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType == JsonTokenType.String) list.Add(reader.GetString()!);
+            else if (reader.TokenType == JsonTokenType.Number) list.Add(System.Text.Encoding.UTF8.GetString(reader.ValueSpan));
+            else FlexibleJson.SkipValue(ref reader);
+        }
+        return list;
+    }
+
+    public override void Write(Utf8JsonWriter writer, List<string>? value, JsonSerializerOptions options)
+    {
+        if (value == null)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+        writer.WriteStartArray();
+        foreach (var s in value) writer.WriteStringValue(s);
+        writer.WriteEndArray();
+    }
+}
+
+/// <summary>
+/// Tolerant nested object: an object reads as <typeparamref name="T"/>, anything else (or an object that fails)
+/// as null, instead of failing the object it sits in.
+/// </summary>
+public sealed class FlexibleObjectConverter<T> : JsonConverter<T?> where T : class
+{
+    public override T? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            FlexibleJson.SkipValue(ref reader);
+            return null;
+        }
+        using var doc = JsonDocument.ParseValue(ref reader);
+        try
+        {
+            return doc.RootElement.Deserialize<T>(options);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, T? value, JsonSerializerOptions options)
+    {
+        if (value == null) writer.WriteNullValue();
+        else JsonSerializer.Serialize(writer, value, options);
     }
 }
 
@@ -299,5 +392,51 @@ public class FlexibleDateTimeOffsetConverter : JsonConverter<DateTimeOffset?>
             writer.WriteStringValue(value.Value);
         else
             writer.WriteNullValue();
+    }
+}
+
+/// <summary>
+/// Tolerant list of objects: an array reads item by item, an item that fails is skipped, a lone
+/// object reads as a one-item list (some firmware sends one entry without the array), and any other
+/// token reads as null instead of failing the whole object it sits in.
+/// </summary>
+public sealed class FlexibleObjectListConverter<T> : JsonConverter<List<T>?>
+{
+    public override List<T>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            using var one = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return one.RootElement.Deserialize<T>(options) is { } single ? [single] : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            FlexibleJson.SkipValue(ref reader);
+            return null;
+        }
+        using var doc = JsonDocument.ParseValue(ref reader);
+        var list = new List<T>();
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            try
+            {
+                if (item.Deserialize<T>(options) is { } value) list.Add(value);
+            }
+            catch (JsonException) { }
+        }
+        return list;
+    }
+
+    public override void Write(Utf8JsonWriter writer, List<T>? value, JsonSerializerOptions options)
+    {
+        if (value == null) writer.WriteNullValue();
+        else JsonSerializer.Serialize(writer, value, options);
     }
 }

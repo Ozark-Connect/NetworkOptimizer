@@ -63,6 +63,8 @@
 @inject ILogger<Monitoring> Logger
 @inject NetworkOptimizer.Web.Services.UiHintService UiHints
 @inject IDisplayTimeZone DisplayTime
+@inject AgentOnGatewayDetector OnGatewayDetector
+@inject NetworkOptimizer.Web.Services.Monitoring.LanHealth.ILanHealthService LanHealthService
 
 <NavigationLock OnBeforeInternalNavigation="OnBeforeInternalNavigation"
                 ConfirmExternalNavigation="_upstreamDiscoveryPendingSave" />
@@ -85,18 +87,23 @@
 {
     <!-- Tab bar -->
     <div class="wifi-view-tabs-wrapper">
-        <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-left" onclick="this.parentElement.querySelector('.wifi-view-tabs').scrollBy({left: -200, behavior: 'smooth'})"><AppIcon Name="chevron-left" /></button>
+        <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-left" onclick="scrollTabStrip(this, -1)"><AppIcon Name="chevron-left" /></button>
         <div class="wifi-view-tabs">
             <button class="wifi-view-tab @(_activeTab == "live" ? "active" : "")"
                     @onclick="@(() => SetActiveTab("live"))"
                     disabled="@(!_monitoringReady)"
                     data-tooltip="@(ConnectionService.IsConnected ? null : "Live values need a console; the timeline still plays back")">
-                Live View
+                <span class="tab-label-long">Live View</span><span class="tab-label-short">Live</span>
             </button>
             <button class="wifi-view-tab @(_activeTab == "isp-health" ? "active" : "")"
                     @onclick="@(() => SetActiveTab("isp-health"))"
                     disabled="@(!_monitoringReady)">
                 ISP Health
+            </button>
+            <button class="wifi-view-tab @(_activeTab == "lan-health" ? "active" : "")"
+                    @onclick="@(() => SetActiveTab("lan-health"))"
+                    disabled="@(!_monitoringReady)" data-tour="lan-health-tab">
+                LAN Health
             </button>
             <button class="wifi-view-tab @(_activeTab == "performance" ? "active" : "")"
                     @onclick="@(() => SetActiveTab("performance"))"
@@ -158,11 +165,15 @@
                 Setup
             </button>
         </div>
-        <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-right" onclick="this.parentElement.querySelector('.wifi-view-tabs').scrollBy({left: 200, behavior: 'smooth'})"><AppIcon Name="chevron-right" /></button>
+        <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-right" onclick="scrollTabStrip(this, 1)"><AppIcon Name="chevron-right" /></button>
     </div>
 
     @* ──────────────── Tab: Live View ──────────────── *@
-    @if (_activeTab == "live" && _monitoringReady)
+    @if (!_tabResolved)
+{
+    <div class="loading-container" style="padding: 3rem;"><div class="spinner"></div></div>
+}
+@if (_activeTab == "live" && _monitoringReady)
     {
         @* Too-long community shows even when the gateway is still polling - gateways
            often tolerate a long Community String while the switches silently drop. *@
@@ -315,12 +326,12 @@
                 <div class="stat-label">WAN <span class="desktop-label">Upload@(WanRateCount())</span><span class="mobile-label">&#8593;@WanRateCountShort()</span></div>
             </div>
             @{ var ispHealth = CurrentIspHealth(); }
-            <div class="monitoring-stat-card clickable-stat-card isp-health-tile @ispHealth.TileCssClass" data-tooltip="@ispHealth.TileTooltip" data-tooltip-hover-only @onclick="@(() => NavigateFromIspHealthTile(ispHealth.Status))">
-                <div class="stat-value isp-tile-score">@ispHealth.TileText</div>
+            <div class="monitoring-stat-card clickable-stat-card health-tile @ispHealth.TileCssClass" data-tooltip="@ispHealth.TileTooltip" data-tooltip-hover-only @onclick="@(() => NavigateFromIspHealthTile(ispHealth.Status))">
+                <div class="stat-value health-tile-score">@ispHealth.TileText</div>
                 <div class="stat-label">@IspHealthTileLabel()</div>
                 @if (ispHealth.Status == IspHealthStatus.Ready && ispHealth.Score.HasValue)
                 {
-                    <div class="isp-tile-bar"><div class="isp-tile-bar-fill" style="width: @(ispHealth.Score)%"></div></div>
+                    <div class="health-tile-bar"><div class="health-tile-bar-fill" style="width: @(ispHealth.Score)%"></div></div>
                 }
             </div>
             @{ var ispTarget = ScopedTargetStats(MonitoringTargetType.AccessIsp); var ispIds = ScopedTargetIds(MonitoringTargetType.AccessIsp); }
@@ -467,6 +478,12 @@
         <IspHealthPanel OnReviewTarget="ReviewIspHopInLatencyTargets" />
     }
 
+    @* ──────────────── Tab: LAN Health ──────────────── *@
+    @if (_activeTab == "lan-health" && _monitoringReady)
+    {
+        <LanHealthPanel LinkId="@LinkParam" SiteName="@_siteName" />
+    }
+
     @* ──────────────── Tab: Network Performance ──────────────── *@
     @if (_activeTab == "performance" && _monitoringReady && CollectionAgent.SiteCanProbe)
     {
@@ -503,6 +520,10 @@
                         @if (_investigatingLoss && _lossNavLoadedOnly) { <span class="spinner-sm"></span> }
                         else { <span>Loaded Loss Events</span> }
                     </button>
+                    <button class="btn btn-secondary investigate-btn" @onclick="InvestigateLanLinks"
+                            data-tooltip="Open the link with the most recent drop, error burst, or loss burst in LAN Health">
+                        <span>LAN Link Events</span>
+                    </button>
                 }
                 </div>
                 @if (!_lossNavActive && !string.IsNullOrEmpty(_lossInvestigateResult))
@@ -516,7 +537,8 @@
         </div>
 
         <!-- Latency time-series charts -->
-        <div class="card chart-card-sticky-header" id="latency-charts-container" style="margin-top: 1.5rem;">
+        <div class="card chart-card-sticky-header" id="latency-charts-container" data-charts-loading style="margin-top: 1.5rem;">
+            <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header @(ScopeBarVisible ? "chart-header-stacked" : "")">
                 @if (LinkContextVisible)
                 {
@@ -739,7 +761,8 @@
     @* ──────────────── Tab: Device Stats ──────────────── *@
     @if (_activeTab == "devices" && _monitoringReady)
     {
-        <div class="card" id="device-health-charts-container">
+        <div class="card" id="device-health-charts-container" data-charts-loading>
+            <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">Device Health</h2>
                 <div class="chart-header-controls">
@@ -877,13 +900,14 @@
                 }
             </div>
         }
-        <SfpModulesCard AllSfps="_allSfps" Targets="_targets" DeviceIpByMac="_deviceIpByMac" OnSfpChanged="OnSfpChanged"
+        <SfpModulesCard AllSfps="_allSfps" Targets="_targets" DeviceIpByMac="_deviceIpByMac" OnSfpChanged="OnSfpChanged" PortLinks="_sfpPortLinks"
                         ForceExpand="@(string.Equals(ExpandParam, "optical", StringComparison.OrdinalIgnoreCase))" />
 
         @if (_monitoredSfps.Count > 0)
         {
         <!-- SFP DDM time-series: RX/TX power + temperature -->
-        <div class="card" style="margin-top: 1.5rem;" id="sfp-charts-container">
+        <div class="card" style="margin-top: 1.5rem;" id="sfp-charts-container" data-charts-loading>
+            <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">SFP Diagnostics</h2>
                 <div class="chart-header-controls">
@@ -1187,7 +1211,8 @@
         {
             <div class="alert alert-warning" style="margin-bottom: 1rem;"><strong>@name:</strong> @issue</div>
         }
-        <div class="card" id="cm-charts-container">
+        <div class="card" id="cm-charts-container" data-charts-loading>
+            <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">Cable Modem Signal History</h2>
                 <div class="chart-header-controls">
@@ -1323,7 +1348,8 @@
         }
         else
         {
-        <div class="card" id="ont-charts-container">
+        <div class="card" id="ont-charts-container" data-charts-loading>
+            <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">ONT Signal History</h2>
                 <div class="chart-header-controls">
@@ -1542,7 +1568,8 @@
         }
         else
         {
-        <div class="card" id="cellular-charts-container">
+        <div class="card" id="cellular-charts-container" data-charts-loading>
+            <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">Cellular Signal History</h2>
                 <div class="chart-header-controls">
@@ -1650,7 +1677,8 @@
         }
         else
         {
-        <div class="card" id="starlink-charts-container">
+        <div class="card" id="starlink-charts-container" data-charts-loading>
+            <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">Starlink Terminal History</h2>
                 <div class="chart-header-controls">
@@ -2134,6 +2162,10 @@
     [SupplyParameterFromQuery(Name = "via")]
     public string? ViaParam { get; set; }
 
+    /// <summary>The LAN Health link to open (?tab=lan-health&amp;link=...).</summary>
+    [SupplyParameterFromQuery(Name = "link")]
+    public string? LinkParam { get; set; }
+
     [SupplyParameterFromQuery(Name = "category")]
     public string? CategoryParam { get; set; }
 
@@ -2154,6 +2186,15 @@
 
     [SupplyParameterFromQuery(Name = "expand")]
     public string? ExpandParam { get; set; }
+
+    /// <summary>map=3d (from the Signal Map): Live View scrolls the 3D LAN Flow Map into view once it mounts.</summary>
+    [SupplyParameterFromQuery(Name = "map")]
+    public string? MapParam { get; set; }
+    private bool _scrolledToMap3d;
+
+    /// <summary>"new" with <c>device</c> on Setup: opens that device's Health Check editor (the Dashboard restart sheet's link).</summary>
+    [SupplyParameterFromQuery(Name = "hc")]
+    public string? HealthCheckParam { get; set; }
 
     [SupplyParameterFromQuery(Name = "mifip")]
     public string? MiTargetParam { get; set; }
@@ -2210,6 +2251,9 @@
             && _targets.Any(NetworkOptimizer.Web.Services.Monitoring.LocalTargetResolver.IsLocal));
     private bool _wanCountChecked;
     private List<MonitoredSfp> _monitoredSfps = new();
+    /// <summary>The LAN Health link each port is on, loaded when SFP Stats first opens.</summary>
+    private Dictionary<string, string> _sfpPortLinks = new();
+    private bool _sfpPortLinksLoaded;
     private List<MonitoredSfp> _allSfps = new();
     private Dictionary<string, string> _deviceIpByMac = new();
     private string? _gatewayMac;
@@ -2383,8 +2427,21 @@
         // reverts to it, so a linkable investigation never counts as a user-set expand.
         _investigateCollapsed = false;
         _investigateDeepLinkOpened = true;
-        await EscapeLanScopeForInvestigationAsync();
-        await NavigateToLossEvent(null, null, loadedOnly: kind == "loaded-loss");
+        // View only: the overlay stays up through the link's redraw, so the charts don't shuffle into place.
+        await RevealLatencyChartsAsync(hold: true);
+        try
+        {
+            await EscapeLanScopeForInvestigationAsync();
+            await NavigateToLossEvent(null, null, loadedOnly: kind == "loaded-loss");
+        }
+        finally { await RevealLatencyChartsAsync(hold: false); }
+    }
+
+    /// <summary>Holds or arms the Network Performance loading overlay (latency-charts.js). Never touches a load.</summary>
+    private async Task RevealLatencyChartsAsync(bool hold)
+    {
+        try { await JS.InvokeVoidAsync("eval", hold ? "window.__latencyCharts?.holdReveal?.();" : "window.__latencyCharts?.armReveal?.();"); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException) { Logger.LogDebug(ex, "Could not update the charts' loading overlay"); }
     }
 
     /// <summary>
@@ -2791,7 +2848,7 @@
                 CategoryParam, ChartScopeKind, HasTargetsInWanScope(MonitoringTargetType.Fabric));
             var enc = System.Text.Encodings.Web.JavaScriptEncoder.Default;
             var solo = string.IsNullOrEmpty(TargetParam) ? "" : $"window.__latencyCharts?.soloAfterLoad('{enc.Encode(TargetParam)}');";
-            try { await JS.InvokeVoidAsync("eval", $"window.__latencyCharts?.setCategory('{enc.Encode(category)}');{solo}"); }
+            try { await JS.InvokeVoidAsync("eval", $"window.__latencyCharts?.holdReveal?.(); window.__latencyCharts?.setCategory('{enc.Encode(category)}');{solo} window.__latencyCharts?.armReveal?.();"); }
             catch (Exception ex) when (ex is JSException or JSDisconnectedException) { Logger.LogDebug(ex, "Could not set the link's category"); }
         }
     }
@@ -2944,6 +3001,9 @@
     /// Loads this site's agent so the Collection status can report it. Best-effort: a registry that
     /// will not answer leaves the agent line off rather than taking the Setup tab down with it.
     /// </summary>
+    // The site's display name, for LAN Health's site line; never the slug.
+    private string _siteName = "";
+
     private async Task LoadSiteAgentAsync()
     {
         try
@@ -2951,6 +3011,7 @@
             var site = (await SiteManagement.GetSitesAsync())
                 .FirstOrDefault(x => string.Equals(x.Slug, SiteCtx.Slug, StringComparison.OrdinalIgnoreCase));
             if (site == null) return;
+            _siteName = site.Name;
             _siteAgent = (await AgentEnrollment.GetAgentsForSiteAsync(site.Id))
                 .Where(a => a.Enabled)
                 .OrderByDescending(a => a.LastSeenAt)
@@ -2996,6 +3057,7 @@
     private IReadOnlyList<SnmpDeviceStatus> _snmpDeviceStatuses = Array.Empty<SnmpDeviceStatus>();
     private SnmpDeviceStatusCard? _snmpDeviceCard;
     private bool _pendingExpandSnmpCard;
+    private string? _pendingHealthCheckFor;
     private MonitoringInterfacesCard? _miCard;
     private bool _pendingExpandMiCard;
 
@@ -3215,7 +3277,7 @@
 
     private static readonly HashSet<string> ValidTabs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "live", "isp-health", "performance", "devices", "sfp", "cm", "ont", "cellular", "starlink", "setup"
+        "live", "isp-health", "lan-health", "performance", "devices", "sfp", "cm", "ont", "cellular", "starlink", "setup"
     };
 
     /// <summary>
@@ -3357,6 +3419,8 @@
             {
                 _pendingExpandSnmpCard = true;
                 _thresholdExpandApplied = true;
+                if (string.Equals(HealthCheckParam, "new", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(DeviceParam))
+                    _pendingHealthCheckFor = DeviceParam;
             }
             else if (_activeTab == "sfp" && ExpandParam == "sfp-thresholds")
             {
@@ -3480,8 +3544,34 @@
         }
     }
 
+    private bool _gatewayAgentOnly;
+
+    /// <summary>Opens the link with the most recent unexplained LAN incident; says so when there is none.</summary>
+    private async Task InvestigateLanLinks()
+    {
+        try
+        {
+            var report = await LanHealthService.GetReportAsync(48, DisplayTime.Zone, DisplayTime.Format);
+            var latest = report.Links
+                .SelectMany(l => l.Incidents.Where(i => !i.IsExplained && i.Kind != NetworkOptimizer.Web.Services.Monitoring.LanHealth.IncidentKind.DiscardBurst)
+                    .Select(i => (l.Link.Id, i.Start)))
+                .OrderByDescending(x => x.Start).FirstOrDefault();
+            if (latest.Id != null)
+                NavigationManager.NavigateTo(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(latest.Id));
+            else
+                _lossInvestigateResult = "No LAN link events in the last 48 hours.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "LAN link investigation failed");
+            _lossInvestigateResult = "LAN Health has no data yet.";
+        }
+    }
+
     protected override async Task OnInitializedAsync()
     {
+        try { _gatewayAgentOnly = await OnGatewayDetector.GatewayProbedOnlyFromItselfAsync(SiteCtx.Slug); }
+        catch (Exception) { _gatewayAgentOnly = false; }
         // finally, not a catch: a throw still propagates, but the tab stops being withheld and
         // the "setup" default above becomes visible, which is the right landing for a broken site.
         try { await InitializeAsync(); }
@@ -3834,6 +3924,10 @@
 
     private bool UsesOntTemperature(MonitoredSfp module) =>
         _temperatureSourceEdits.TryGetValue(module.Id, out var pick) ? pick : module.UseOntTemperature;
+
+    /// <summary>Each module's LAN Health link page, keyed as the SFP charts key a module, as a JS object literal.</summary>
+    private string SfpPortLinksJson() => System.Text.Json.JsonSerializer.Serialize(
+        _sfpPortLinks.ToDictionary(kv => kv.Key, kv => NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(kv.Value)));
 
     private void SetTemperatureSource(int moduleId, bool useOnt)
     {
@@ -4389,6 +4483,7 @@
         "live" => "From Live View",
         "np" => "From Network Performance",
         "isp-health" => "From ISP Health",
+        "lan-health" => "From LAN Health",
         "dashboard" => "From the Dashboard",
         _ => "From a link",
     };
@@ -4750,19 +4845,12 @@
                 && string.Equals(c.WanInterface, key, StringComparison.OrdinalIgnoreCase));
             var isPrimary = key == null
                 || string.Equals(key, _primaryWanKey, StringComparison.OrdinalIgnoreCase);
-            if (!isPrimary && wan == null)
-            {
-                _activeTab = "performance";
-                _forceExpandWanContexts = true;
-                _scrollToWanContextsPending = true;
-                StateHasChanged();
-                return;
-            }
-            _activeTab = "performance";
-            _discoveryWanKey = isPrimary ? null : key;
-            _forceExpandUpstream = true;
-            _scrollToDiscoveryPending = true;
-            StateHasChanged();
+            // The URL first, as every other deep link: the page follows it (OnParametersSet). Switching the tab in
+            // place left no history entry (Back skipped Live View), and switching before the URL let the page scroll
+            // to Discovery before Live View's scroll was saved (Back came back at the wrong place).
+            NavigationManager.NavigateTo(!isPrimary && wan == null
+                ? "/monitoring?tab=performance&contexts=1"
+                : "/monitoring?tab=performance&discover=1" + (isPrimary ? "" : "&wan=" + Uri.EscapeDataString(key!)));
         });
     }
 
@@ -4771,10 +4859,7 @@
     {
         InvokeAsync(() =>
         {
-            _activeTab = "performance";
-            _forceExpandUpstream = true;
-            _scrollToDiscoveryPending = true;
-            StateHasChanged();
+            NavigationManager.NavigateTo("/monitoring?tab=performance&discover=1");
         });
     }
 
@@ -5650,16 +5735,20 @@
         var gwLatency = GetGatewayLatency();
         <div class="monitoring-stat-cards" style="margin-top: 0.5rem;">
             @{ var gwTargetId = GetGatewayFabricTargetId(); }
-            <div class="monitoring-stat-card clickable-stat-card signal-spark-host" @onclick="@(() => NavigationManager.NavigateTo(gwFabricUrl))">
-                <StatTileSparkline Spark="LiveViewSpark.GatewayRtt" Request="@LiveSparkRequest()" Current="gwLatency.rtt" Live="@(_mapHistoricAt == null || _historicSnapshot != null)" />
-                <div class="stat-value">@FormatRtt(gwLatency.rtt)</div>
-                <div class="stat-label">Gateway RTT</div>
-            </div>
-            <div class="monitoring-stat-card clickable-stat-card signal-spark-host" @onclick="@(() => NavigationManager.NavigateTo(gwFabricUrl))">
-                <StatTileSparkline Spark="LiveViewSpark.GatewayLoss" Request="@LiveSparkRequest()" Current="@(gwTargetId != null ? gwLatency.loss : null)" Live="@(_mapHistoricAt == null || _historicSnapshot != null)" />
-                <div class="stat-value @(gwLatency.loss > 0 ? "stat-danger" : "")">@FormatLoss(gwLatency.loss)</div>
-                <div class="stat-label">Gateway Loss</div>
-            </div>
+            @* With the gateway's own agent as the only probe, every gateway probe runs on the gateway: RTT and loss say nothing. *@
+            @if (!_gatewayAgentOnly)
+            {
+                <div class="monitoring-stat-card clickable-stat-card signal-spark-host" @onclick="@(() => NavigationManager.NavigateTo(gwFabricUrl))">
+                    <StatTileSparkline Spark="LiveViewSpark.GatewayRtt" Request="@LiveSparkRequest()" Current="gwLatency.rtt" Live="@(_mapHistoricAt == null || _historicSnapshot != null)" />
+                    <div class="stat-value">@FormatRtt(gwLatency.rtt)</div>
+                    <div class="stat-label">Gateway RTT</div>
+                </div>
+                <div class="monitoring-stat-card clickable-stat-card signal-spark-host" @onclick="@(() => NavigationManager.NavigateTo(gwFabricUrl))">
+                    <StatTileSparkline Spark="LiveViewSpark.GatewayLoss" Request="@LiveSparkRequest()" Current="@(gwTargetId != null ? gwLatency.loss : null)" Live="@(_mapHistoricAt == null || _historicSnapshot != null)" />
+                    <div class="stat-value @(gwLatency.loss > 0 ? "stat-danger" : "")">@FormatLoss(gwLatency.loss)</div>
+                    <div class="stat-label">Gateway Loss</div>
+                </div>
+            }
             <div class="monitoring-stat-card clickable-stat-card signal-spark-host" @onclick="@(() => NavigationManager.NavigateTo(gwDeviceUrl))">
                 <StatTileSparkline Spark="LiveViewSpark.GatewayCpu" Request="@LiveSparkRequest()" Current="gwStats?.CpuPercent" Live="@(_mapHistoricAt == null || _historicSnapshot != null)" />
                 <div class="stat-value">@FormatPercent(gwStats?.CpuPercent)</div>
@@ -5686,6 +5775,7 @@
                     <div class="stat-label">Fabric Egress</div>
                 </div>
             </div>
+            <LanHealthTile />
         </div>
     };
 
@@ -6212,6 +6302,13 @@
             await ScrollToSnmpDevicesAsync();
         }
 
+        // The device list loads after the card does, so the editor opens on the first pass that finds the device.
+        if (_pendingHealthCheckFor != null && _activeTab == "setup" && _snmpDeviceCard != null
+            && await _snmpDeviceCard.OpenHealthCheckAsync(_pendingHealthCheckFor))
+        {
+            _pendingHealthCheckFor = null;
+        }
+
         // Auto-expand the Monitoring Interfaces card when deep-linked from a monitor
         // form's "set up a monitoring interface" link (mifip query param).
         if (_pendingExpandMiCard && _activeTab == "setup" && _miCard != null)
@@ -6292,6 +6389,11 @@
                     "}");
                 await JS.InvokeVoidAsync("__mountLanFlowMap", "lan-flow-map-canvas", _mapDotNetRef,
                     SiteCtx.ScopeStorageKey("lanFlowMap"), initialAtMs, FocusClientMac);
+                if (MapParam == "3d" && !_scrolledToMap3d)
+                {
+                    _scrolledToMap3d = true;
+                    await JS.InvokeVoidAsync("eval", "document.querySelector('[data-tour=\"lan-flow-map-3d\"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' });");
+                }
             }
             catch (Exception ex) { _mapMounted = false; Logger.LogDebug(ex, "3D map mount failed; will retry on next render"); }
         }
@@ -6469,7 +6571,7 @@
                 await JS.InvokeVoidAsync("eval",
                     $"(async () => {{ const m = await import('{chartsUrl}'); window.__latencyCharts = m; await m.mount('latency-charts-container', {WanScopeJson()}, '{DefaultChartCategory()}'); "
                     + "if (window.__netoptPendingWanScope !== undefined) { m.setWanScope(window.__netoptPendingWanScope); window.__netoptPendingWanScope = undefined; } "
-                    + $"{postMount} }})();");
+                    + $"{postMount}{(_pendingInvestigateParam == null ? " m.armReveal();" : "")} }})();");
                 _latencyChartsReady = true;
                 // The link's WAN is applied above, so a deep-linked investigation held back at the
                 // top of this method can run now. Done here rather than left to the next render:
@@ -6601,6 +6703,7 @@
                     _soloDeviceMac = null;
                     await m.InvokeVoidAsync("soloDevice", mac);
                 }
+                await m.InvokeVoidAsync("armReveal");
             }
             catch (Exception ex) { _healthChartsMounted = false; Logger.LogDebug(ex, "Device health charts mount failed; will retry on next render"); }
         }
@@ -6609,6 +6712,22 @@
             _healthChartsMounted = false;
             try { await JS.InvokeVoidAsync("eval", "window.__healthCharts?.unmount();"); }
             catch { }
+        }
+
+        // SFP Stats' links to LAN Health: read once, when the tab first opens.
+        if (_activeTab == "sfp" && _monitoringReady && !_sfpPortLinksLoaded)
+        {
+            _sfpPortLinksLoaded = true;
+            try
+            {
+                _sfpPortLinks = await LanHealthService.GetPortLinksAsync();
+                if (_sfpPortLinks.Count > 0)
+                {
+                    StateHasChanged();
+                    if (_sfpChartsMounted) await JS.InvokeVoidAsync("eval", $"window.__sfpCharts?.setPortLinks({SfpPortLinksJson()});");
+                }
+            }
+            catch (Exception ex) { Logger.LogDebug(ex, "SFP Stats: LAN Health links unavailable"); }
         }
 
         // SFP charts - SFP tab only
@@ -6631,7 +6750,7 @@
                 }
                 catch { }
                 await JS.InvokeVoidAsync("eval",
-                    $"(async () => {{ {await PonViewSeedJsAsync()} const m = await import('{sfpUrl}'); window.__sfpCharts = m; await m.mount('sfp-charts-container'); {HardwareFrameJs()}{soloJs} }})();");
+                    $"(async () => {{ {await PonViewSeedJsAsync()} const m = await import('{sfpUrl}'); window.__sfpCharts = m; m.setPortLinks({SfpPortLinksJson()}); await m.mount('sfp-charts-container'); {HardwareFrameJs()}{soloJs} m.armReveal(); }})();");
             }
             catch (Exception ex) { _sfpChartsMounted = false; Logger.LogDebug(ex, "SFP charts mount failed; will retry on next render"); }
         }
@@ -6687,7 +6806,7 @@
                 }
                 catch { }
                 await JS.InvokeVoidAsync("eval",
-                    $"(async () => {{ const m = await import('{cellularUrl}'); window.__cellularCharts = m; await m.mount('cellular-charts-container'); {HardwareFrameJs()}{soloJs} }})();");
+                    $"(async () => {{ const m = await import('{cellularUrl}'); window.__cellularCharts = m; await m.mount('cellular-charts-container'); {HardwareFrameJs()}{soloJs} m.armReveal(); }})();");
                 _soloCellularModemId = null;
             }
             catch (Exception ex) { _cellularChartsMounted = false; Logger.LogDebug(ex, "Cellular charts mount failed; will retry on next render"); }
@@ -6719,7 +6838,7 @@
                 }
                 catch { }
                 await JS.InvokeVoidAsync("eval",
-                    $"(async () => {{ const m = await import('{starlinkUrl}'); window.__starlinkCharts = m; await m.mount('starlink-charts-container'); {HardwareFrameJs()}{soloJs} }})();");
+                    $"(async () => {{ const m = await import('{starlinkUrl}'); window.__starlinkCharts = m; await m.mount('starlink-charts-container'); {HardwareFrameJs()}{soloJs} m.armReveal(); }})();");
                 _soloStarlinkId = null;
             }
             catch (Exception ex) { _starlinkChartsMounted = false; Logger.LogDebug(ex, "Starlink charts mount failed; will retry on next render"); }
@@ -6751,7 +6870,7 @@
                 }
                 catch { }
                 await JS.InvokeVoidAsync("eval",
-                    $"(async () => {{ const m = await import('{cmUrl}'); window.__cmCharts = m; await m.mount('cm-charts-container'); {HardwareFrameJs()}{soloJs} }})();");
+                    $"(async () => {{ const m = await import('{cmUrl}'); window.__cmCharts = m; await m.mount('cm-charts-container'); {HardwareFrameJs()}{soloJs} m.armReveal(); }})();");
                 _soloCmId = null;
             }
             catch (Exception ex) { _cmChartsMounted = false; Logger.LogDebug(ex, "CM charts mount failed; will retry on next render"); }
@@ -6783,7 +6902,7 @@
                 }
                 catch { }
                 await JS.InvokeVoidAsync("eval",
-                    $"(async () => {{ {await PonViewSeedJsAsync()} const m = await import('{ontUrl}'); window.__ontCharts = m; await m.mount('ont-charts-container'); {HardwareFrameJs()}{soloJs} }})();");
+                    $"(async () => {{ {await PonViewSeedJsAsync()} const m = await import('{ontUrl}'); window.__ontCharts = m; await m.mount('ont-charts-container'); {HardwareFrameJs()}{soloJs} m.armReveal(); }})();");
                 _soloOntId = null;
             }
             catch (Exception ex) { _ontChartsMounted = false; Logger.LogDebug(ex, "ONT charts mount failed; will retry on next render"); }

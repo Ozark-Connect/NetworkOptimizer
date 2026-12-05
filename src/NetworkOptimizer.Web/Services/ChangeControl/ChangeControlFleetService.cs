@@ -189,7 +189,7 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
             (await r.GetLatestSnapshotAsync(c), await r.GetChangesAsync(now.AddDays(-7), now, 2000, c), await r.GetDetectionStateAsync(c),
              await r.GetLastChangeAsync(c), await r.GetHealthHoursAsync(now.AddHours(-24), now, c), await r.GetSnapshotsAsync(null, null, 200, c),
              (await r.GetDismissalsAsync(c)).Select(d => d.ItemKey).ToHashSet(StringComparer.Ordinal)), ct);
-        var health = SiteHealth.SiteHealthSeriesBuilder.Build(_registry.WithProvisionalHealth(site.Slug, hours), now.AddHours(-24), now);
+        var health = SiteHealth.SiteHealthSeriesBuilder.Build(_registry.WithProvisionalHealth(site.Slug, hours), now.AddHours(-24), now, nowUtc: now);
         var config = changes.Where(x => x.Kind == ConfigChangeKind.Config && x.ActorKind != ConfigChangeActorKind.NetworkOptimizer).ToList();
         var counted = changes.Where(x => x.ActorKind != ConfigChangeActorKind.NetworkOptimizer || x.PlanId != null).ToList();
         int? drift = null;
@@ -492,7 +492,7 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
                  await r.GetHealthHoursAsync(SiteHealth.SiteHealthJob.FloorHour(fromUtc - span), toUtc, c)), cancellationToken);
             hours = _registry.WithProvisionalHealth(site.Slug, hours);
             var health = SiteHealth.SiteHealthSeriesBuilder.Build(hours, SiteHealth.SiteHealthJob.FloorHour(fromUtc), toUtc,
-                hours.Where(h => h.HourStart < fromUtc && h.HourStart >= fromUtc - span).ToList());
+                hours.Where(h => h.HourStart < fromUtc && h.HourStart >= fromUtc - span).ToList(), DateTime.UtcNow);
             var bands = gaps.Where(g => g.EndedAt is not { } end || end - g.StartedAt >= ShortGap).Select(g => new TimelineBand(g.StartedAt, g.EndedAt ?? DateTime.UtcNow, "gap", g.Reason))
                 .Concat(incidents.Select(s => new TimelineBand(s.Incident.FirstTriggeredAt, s.End, "incident", s.Incident.Title))).ToList();
             var markers = changes.Where(c => c.SiteSlug == site.Slug).ToList();
@@ -598,7 +598,7 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
                     : connection.IsViaAgent ? "Agent online" : "Console up",
                 UnreachableSince = connection.IsConnected ? null : gaps.Where(g => g.EndedAt == null).Select(g => (DateTime?)g.StartedAt).FirstOrDefault(),
                 Health = SiteHealth.SiteHealthSeriesBuilder.Build(hours, SiteHealth.SiteHealthJob.FloorHour(now.AddHours(-24)), now,
-                    hours.Where(h => h.HourStart < SiteHealth.SiteHealthJob.FloorHour(now.AddHours(-24))).ToList()),
+                    hours.Where(h => h.HourStart < SiteHealth.SiteHealthJob.FloorHour(now.AddHours(-24))).ToList(), now),
                 Incidents24h = incidents.Count,
                 Changes24h = counted.Count,
                 // Counted as Needs Attention shows them: fixed or dismissed regressions drop out.

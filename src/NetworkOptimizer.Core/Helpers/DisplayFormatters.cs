@@ -12,6 +12,12 @@ public static class DisplayFormatters
             ? (mbps / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " Gbps"
             : mbps.ToString(System.Globalization.CultureInfo.InvariantCulture) + " Mbps";
 
+    /// <summary>A link rate for tight spots (chips, labels): "2.5G", "100M".</summary>
+    public static string FormatLinkSpeedShort(int mbps) =>
+        mbps >= 1000
+            ? (mbps / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "G"
+            : mbps.ToString(System.Globalization.CultureInfo.InvariantCulture) + "M";
+
     #region Device Name Formatting
 
     // Known network device type keywords for prefix/suffix stripping
@@ -618,6 +624,21 @@ public static class DisplayFormatters
     /// </summary>
     public static string NormalizeWanDisplay(string value)
         => string.Equals(value, "WAN", StringComparison.OrdinalIgnoreCase) ? "WAN1" : value;
+
+    /// <summary>
+    /// Sort key for a WAN network group: "WAN" is 1, "WAN2" is 2, "WAN10" is 10.
+    /// Anything else sorts last (int.MaxValue). Use it so WAN10 does not sort before WAN2.
+    /// </summary>
+    public static int WanOrder(string? wanGroup)
+    {
+        if (string.IsNullOrEmpty(wanGroup)
+            || !wanGroup.StartsWith("WAN", StringComparison.OrdinalIgnoreCase))
+            return int.MaxValue;
+        if (wanGroup.Length == 3)
+            return 1;
+        return int.TryParse(wanGroup.AsSpan(3), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : int.MaxValue;
+    }
 
     /// <summary>
     /// Returns true if the WAN name is generic (e.g., "WAN", "WAN2", "Internet", "Internet 1")

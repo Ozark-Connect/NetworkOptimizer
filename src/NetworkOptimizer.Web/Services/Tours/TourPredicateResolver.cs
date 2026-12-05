@@ -91,6 +91,12 @@ public class TourPredicateResolver
     /// </summary>
     public const string ApTelemetry = "ap-telemetry";
 
+    /// <summary>
+    /// The site has an SFP module not marked Monitored. SFP Alerts come only from monitored modules, so a
+    /// step telling the reader to press Monitor applies only where one is not.
+    /// </summary>
+    public const string SfpUnmonitored = "sfp-unmonitored";
+
     private readonly SiteManagementService _siteManagement;
     private readonly GatewaySshRegistry _gatewaySshRegistry;
     private readonly SiteConnectionRegistry _siteConnections;
@@ -128,6 +134,7 @@ public class TourPredicateResolver
         (CableModem, HasCableModemAsync),
         (RealtekOnt, HasStandaloneRealtekOntAsync),
         (ApTelemetry, HasApTelemetryAsync),
+        (SfpUnmonitored, HasUnmonitoredSfpAsync),
     };
 
     public class PredicateContext
@@ -383,6 +390,10 @@ public class TourPredicateResolver
     /// <summary>Whether the site has an enabled Realtek ONT stick config not yet attached to an SFP module.</summary>
     private static Task<bool> HasStandaloneRealtekOntAsync(NetworkOptimizerDbContext db) =>
         db.OntConfigurations.AsNoTracking().AnyAsync(c => c.Enabled && c.Provider == "realtek-ont" && c.AttachedSfpId == null);
+
+    /// <summary>Whether the site has an SFP module not marked Monitored on the Optical (SFP / ONT) card.</summary>
+    private static Task<bool> HasUnmonitoredSfpAsync(NetworkOptimizerDbContext db) =>
+        db.MonitoredSfps.AsNoTracking().AnyAsync(s => !s.IsMonitoredOnt);
 
     /// <summary>Whether the site has AP Telemetry turned on: the same setting the AP Agent deployment reads.</summary>
     private static async Task<bool> HasApTelemetryAsync(NetworkOptimizerDbContext db)

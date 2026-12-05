@@ -14,9 +14,11 @@ public sealed class InnerSpaceMaterials
     public static readonly WallSpan DoorSpan = new(0, 2.0);
     public static readonly WallSpan WindowSpan = new(0.75, 2.0);
 
-    // Materials a wall can map to by nearest loss: not doors, windows, floors or the legacy alias.
+    // Materials a wall can map to by nearest loss: not doors, windows, floors or the legacy alias. Never a guardrail or
+    // a shed wall: a custom material near their low loss is an ordinary light wall, and only its name can say otherwise.
     private static readonly string[] WallCandidates = MaterialAttenuation.Materials.Keys
-        .Where(k => !k.StartsWith("door_") && !k.StartsWith("window_") && !k.StartsWith("floor_") && k != "exterior")
+        .Where(k => !k.StartsWith("door_") && !k.StartsWith("window_") && !k.StartsWith("floor_") && k != "exterior"
+            && !k.StartsWith("guardrail_") && k != "exterior_shed" && k != "open_posts")
         .ToArray();
 
     private readonly Dictionary<string, InnerSpaceWallType> _typesById;
@@ -48,9 +50,9 @@ public sealed class InnerSpaceMaterials
 
         if (_overrides.TryGetValue(variant, out var over))
         {
-            var byName = ByName(over.Name);
+            var byName = RailingByName(over.Name) ?? ByName(over.Name);
             if (byName != null)
-                return new Resolved(byName, SpanOf(over) ?? DefaultSpan(byName), false);
+                return new Resolved(byName, SpanFor(over, byName), false);
             // An override whose name maps to nothing keeps the built-in, as TJ decided.
         }
 
@@ -63,12 +65,32 @@ public sealed class InnerSpaceMaterials
 
     private static Resolved FromType(InnerSpaceWallType type)
     {
-        var key = ByName(type.Name) ?? Nearest(type.Attenuation);
-        return new Resolved(key, SpanOf(type) ?? DefaultSpan(key), false);
+        var key = RailingByName(type.Name) ?? ByName(type.Name) ?? Nearest(type.Attenuation);
+        return new Resolved(key, SpanFor(type, key), false);
     }
 
     private static WallSpan? SpanOf(InnerSpaceWallType t) =>
         t.BottomHeight == null && t.TopHeight == null ? null : new WallSpan(t.BottomHeight, t.TopHeight);
+
+    // A band on a wall material is its solid part. With "Fill Above & Below" InnerSpace fills the rest with the
+    // adjacent wall, which our wall kind cannot express: full height is the nearer result, for RF and for the 3D map.
+    private static WallSpan? SpanFor(InnerSpaceWallType t, string key) =>
+        !IsOpening(key) && t.AutoFillEnabled == true ? null : SpanOf(t) ?? DefaultSpan(key);
+
+    /// <summary>
+    /// A guardrail material for a custom material whose name says it is a railing (InnerSpace has no railing type),
+    /// by its finish: glass, metal, else wood. Null for any other name. Only a custom material's name is matched,
+    /// where "rail" inside a longer word is an acceptable miss.
+    /// </summary>
+    public static string? RailingByName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var n = Normalize(name);
+        if (!new[] { "rail", "guard", "balustr", "banister", "baluster" }.Any(n.Contains)) return null;
+        if (n.Contains("glass")) return "guardrail_glass";
+        if (new[] { "metal", "steel", "iron", "alum", "cable" }.Any(n.Contains)) return "guardrail_metal";
+        return "guardrail_wood";
+    }
 
     /// <summary>InnerSpace's default height band for a material: doors and windows have one, walls do not.</summary>
     public static WallSpan? DefaultSpan(string key) =>

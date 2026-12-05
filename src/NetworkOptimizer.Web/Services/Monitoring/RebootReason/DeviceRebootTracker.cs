@@ -86,7 +86,16 @@ public class DeviceRebootTracker
     /// </summary>
     internal static readonly TimeSpan CommandedRestartWindow = TimeSpan.FromMinutes(2);
 
+    /// <summary>How long after a boot a UniFi Network restart event may still replace its Unknown reason.</summary>
+    internal static readonly TimeSpan EventReplacesUnknownWindow = TimeSpan.FromMinutes(30);
+
     private record CommandedRestartEvent(string EventKey, string? AdminName, DateTime ReceivedAt);
+
+    // Restarts Network Optimizer itself is about to cause, by device.
+    private readonly ConcurrentDictionary<string, PlannedRestart> _plannedRestarts = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A boot this long before the command still counts: uptime is read in whole seconds and clocks differ.</summary>
+    private static readonly TimeSpan PlannedBootSlack = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Caps concurrent probes for this site. Uptime samples arrive for every device in one pass, so
@@ -428,10 +437,17 @@ public class DeviceRebootTracker
 
         if (!_records.TryGetValue(mac, out var record)) return;
 
-        // Role 1: fallback when probe has not resolved yet.
-        if (record.Reason == null)
+        // Role 1: fallback when probe has not resolved yet. A restart Network Optimizer sent through
+        // the console arrives here too, credited to its API user, so its own record wins. An Unknown
+        // from a probe that found nothing counts as unresolved, but only for a recent boot: an old
+        // boot's Unknown must not take the reason of a restart that has yet to show in its uptime.
+        if (record.Reason == null
+            || (!record.Reason.IsConclusive && (now - record.BootedAt).Duration() <= EventReplacesUnknownWindow))
         {
-            await StoreAsync(mac, record.BootedAt, parsedEvent, DeviceType.Unknown);
+            var fallback = TakePlannedRestart(mac, record.BootedAt) is { } planned
+                ? ApplyPlannedRestart(parsedEvent, planned) ?? parsedEvent
+                : parsedEvent;
+            await StoreAsync(mac, record.BootedAt, fallback, DeviceType.Unknown);
             return;
         }
 
@@ -448,6 +464,47 @@ public class DeviceRebootTracker
                 record.Reason.Category, overridden.Category, mac);
             await StoreAsync(mac, record.BootedAt, overridden, DeviceType.Unknown);
         }
+    }
+
+    /// <summary>
+    /// Records that Network Optimizer is about to restart or power-cycle the device (or cut the power
+    /// to it, as a switch restart does to the APs it powers). A boot inside the window takes this
+    /// as its reason, so the one reboot record says who did it and how, instead of a second mark.
+    /// </summary>
+    /// <param name="deviceMac">The device that will boot.</param>
+    /// <param name="restart">What is coming, and the reason text it gets.</param>
+    public void ExpectPlannedRestart(string deviceMac, PlannedRestart restart)
+    {
+        if (string.IsNullOrWhiteSpace(deviceMac)) return;
+        _plannedRestarts[Normalize(deviceMac)] = restart;
+    }
+
+    /// <summary>The planned restart that explains a boot at <paramref name="bootedAt"/>, taken once.</summary>
+    private PlannedRestart? TakePlannedRestart(string mac, DateTime bootedAt)
+    {
+        if (!_plannedRestarts.TryGetValue(mac, out var planned)) return null;
+        if (bootedAt < planned.At - PlannedBootSlack || bootedAt > planned.Until) return null;
+        _plannedRestarts.TryRemove(mac, out _);
+        return planned;
+    }
+
+    /// <summary>
+    /// The probe's reason, given the planned restart that explains the boot. A firmware upgrade that
+    /// landed on the same boot keeps its own reason; a cut-power child only takes it over an
+    /// unexpected-looking result, since a child that booted cleanly booted for its own reason.
+    /// </summary>
+    internal static DeviceRebootReason? ApplyPlannedRestart(DeviceRebootReason? probed, PlannedRestart planned)
+    {
+        if (probed?.Category == RebootCategory.FirmwareUpgrade) return null;
+        if (planned.LostPowerOnly && probed is { IsUnexpected: false }) return null;
+
+        var source = probed?.Source ?? RebootReasonSource.UniFiEvent;
+        if (planned.Category == RebootCategory.PowerCycle)
+            return new DeviceRebootReason(RebootCategory.PowerCycle, "Power cycled", planned.Detail, source);
+        return probed is { IsUnexpected: true }
+            ? new DeviceRebootReason(RebootCategory.CommandedReboot, "Restarted",
+                $"{planned.Detail} (shutdown was not clean: {probed.Summary.ToLowerInvariant()})", source)
+            : new DeviceRebootReason(RebootCategory.CommandedReboot, "Restarted", planned.Detail, source);
     }
 
     /// <summary>
@@ -493,6 +550,14 @@ public class DeviceRebootTracker
         string? currentFirmware,
         string? model = null)
     {
+        // No SSH to ask, so the uptime reset is the only evidence there will be. These models (Flex, Ultra,
+        // LR, power devices) have no SNMP either, whose service restart is what fakes a reset elsewhere.
+        if (!UniFi.UniFiProductDatabase.HasSsh(model, null))
+        {
+            await RecordUnprobedBootAsync(mac, deviceName, deviceType, host, bootedAt);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(host))
         {
             _logger.LogDebug(
@@ -500,9 +565,6 @@ public class DeviceRebootTracker
                 deviceName ?? "unknown", mac);
             return;
         }
-
-        if (!UniFi.UniFiProductDatabase.HasSsh(model, null))
-            return;
 
         // One probe per device at a time, and a cool-off after a miss. Devices whose SSH is not
         // set up land here on every health sample, so the skip is logged at Debug once per hour
@@ -572,12 +634,22 @@ public class DeviceRebootTracker
                 ? null
                 : RebootReasonParser.WithFirmwareVersions(probed, previousFirmware, currentFirmware);
 
-            if (reason == null)
+            if (reason == null && result.DeviceUptimeSeconds == null)
             {
                 _logger.LogDebug(
                     "No reboot reason established for {Device} ({Mac}); will retry in {Retry} and fall back to the UniFi Network event if one arrives",
                     deviceName ?? "unknown", mac, ProbeRetryDelay);
                 return;
+            }
+
+            // The device answered and its own uptime confirms the boot, but it kept no evidence of why.
+            // Record the boot as Unknown so LAN Health and the chart still see it; the probe keeps retrying.
+            if (reason == null)
+            {
+                _logger.LogDebug(
+                    "No reboot reason on {Device} ({Mac}), but its uptime confirms the boot at {BootedAt:u}; it stands as Unknown, retrying in {Retry}",
+                    deviceName ?? "unknown", mac, bootedAt, ProbeRetryDelay);
+                reason = DeviceRebootReason.Unknown(RebootReasonSource.DeviceState);
             }
 
             // A device that crashed during a commanded restart (the driver went wrong during
@@ -592,6 +664,13 @@ public class DeviceRebootTracker
                 reason = overridden;
             }
 
+            // Network Optimizer's own restart: the same record, with who asked and how.
+            if (TakePlannedRestart(mac, bootedAt) is { } planned && ApplyPlannedRestart(reason, planned) is { } ours)
+            {
+                _logger.LogInformation("Reboot of {Device} ({Mac}) was Network Optimizer's: {Detail}", deviceName ?? "unknown", mac, ours.Detail);
+                reason = ours;
+            }
+
             // The boot may have rolled over while the probe ran; only store against the boot we probed.
             if (!_records.TryGetValue(mac, out var current) || !WithinTolerance(current.BootedAt, bootedAt))
             {
@@ -600,6 +679,11 @@ public class DeviceRebootTracker
                     deviceName ?? "unknown", mac);
                 return;
             }
+
+            // An hourly re-probe that still finds nothing never replaces what is on file: the UniFi
+            // Network event's Unknown says more, and rewriting the same Unknown only costs a write.
+            if (!reason.IsConclusive && current.Reason != null)
+                return;
 
             await StoreAsync(mac, bootedAt, reason, deviceType, deviceName, host);
 
@@ -614,6 +698,34 @@ public class DeviceRebootTracker
         finally
         {
             if (gateHeld) _probeGate.Release();
+            _inFlight.TryRemove(mac, out _);
+        }
+    }
+
+    /// <summary>
+    /// Records a boot on a device with no SSH as Unknown, or as Network Optimizer's own restart when one
+    /// was planned. Once per boot: a boot that already has a reason is left as it is.
+    /// </summary>
+    private async Task RecordUnprobedBootAsync(string mac, string? deviceName, DeviceType deviceType, string? host, DateTime bootedAt)
+    {
+        // The same per-device claim as a probe, so two samples arriving together write one record.
+        if (!_inFlight.TryAdd(mac, 0)) return;
+        try
+        {
+            if (!_records.TryGetValue(mac, out var current) || !WithinTolerance(current.BootedAt, bootedAt) || current.Reason != null)
+                return;
+
+            var reason = DeviceRebootReason.Unknown(RebootReasonSource.DeviceState);
+            if (TakePlannedRestart(mac, bootedAt) is { } planned && ApplyPlannedRestart(reason, planned) is { } ours)
+                reason = ours;
+
+            await StoreAsync(mac, bootedAt, reason, deviceType, deviceName, host);
+            _logger.LogInformation(
+                "Reboot of {Device} ({Mac}) at {BootedAt:u} recorded from its uptime alone ({Category}): the model has no SSH to ask why",
+                deviceName ?? "unknown", mac, bootedAt, reason.Category);
+        }
+        finally
+        {
             _inFlight.TryRemove(mac, out _);
         }
     }

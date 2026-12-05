@@ -1,12 +1,14 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using NetworkOptimizer.Audit.Services.Detectors;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services.Monitoring;
+using NetworkOptimizer.WiFi.Data;
 using NetworkOptimizer.WiFi.Models;
 
 namespace NetworkOptimizer.Web.Services.LanFlowMap;
@@ -125,8 +127,11 @@ public class LanFlowMapService
         var apMacs = new HashSet<string>(
             markers.Select(m => m.Mac.ToLowerInvariant()),
             StringComparer.OrdinalIgnoreCase);
+        // WAN globe rows (WanGlobeKey) are kept out of the anchors: a globe sits far outside the buildings and
+        // must never move the center or the scale.
+        var globeLocations = allLocations.Where(l => IsWanGlobeKey(l.ApMac)).ToList();
         var deviceLocations = allLocations
-            .Where(l => !apMacs.Contains(l.ApMac.ToLowerInvariant()))
+            .Where(l => !apMacs.Contains(l.ApMac.ToLowerInvariant()) && !IsWanGlobeKey(l.ApMac))
             .ToList();
         // Precise heights come straight off the ApLocations rows; the marker DTO
         // doesn't carry HeightM, so ProjectAnchors looks it up by MAC for APs.
@@ -146,6 +151,21 @@ public class LanFlowMapService
             markers.Where(m => m.Latitude.HasValue && m.Longitude.HasValue)
                    .Select(m => NormalizeMac(m.Mac)));
         snapshot.AnchorsByMac = anchors;
+        if (anchors.Count > 0)
+        {
+            foreach (var g in globeLocations)
+            {
+                var (gx, gy) = ProjectLatLng(g.Latitude, g.Longitude, centerLat, centerLng, lngScale);
+                snapshot.GlobeAnchors[g.ApMac] = new LanPlacement
+                {
+                    X = gx,
+                    Y = gy,
+                    Z = (g.Floor ?? 1) * FloorHeightMetres,
+                    Source = LanPlacementSource.Anchor,
+                    HeightM = g.HeightM,
+                };
+            }
+        }
         var droppedAnchors = PruneAnchorOutliers(anchors, apAnchorMacs);
         if (droppedAnchors.Count > 0)
         {
@@ -1319,7 +1339,32 @@ public class LanFlowMapService
     // ---------------------------------------------------------------------------------
 
     private const double EarthRadiusMetres = 6_371_000.0;
-    private const double FloorHeightMetres = 2.9;
+    // Floor spacing: one standard storey. KEEP IN SYNC: STOREY_M in lan-flow-map.js and lan-flow-buildings.js.
+    private const double FloorHeightMetres = WallHeights.StandardStoreyHeightM;
+
+    /// <summary>
+    /// The placements-table key of a WAN globe: the WAN's UniFi network key and the ISP's ASN (the one its
+    /// logo shows), as `wan2@7922`, or `wan2@` while the ASN is unknown. A MAC never holds an @.
+    /// </summary>
+    public static string WanGlobeKey(string wanInterface, int? asn) =>
+        $"{wanInterface.Trim().ToLowerInvariant()}@{asn}";
+
+    private static bool IsWanGlobeKey(string? key) => key?.Contains('@') == true;
+
+    /// <summary>Reads a <see cref="WanGlobeKey"/> back: a WAN before the @, and an ASN or nothing after it.</summary>
+    public static bool TryParseWanGlobeKey(string? key, out string wan, out int? asn)
+    {
+        wan = "";
+        asn = null;
+        var at = key?.IndexOf('@') ?? -1;
+        if (at <= 0) return false;
+        wan = key![..at].Trim();
+        var rest = key[(at + 1)..];
+        if (rest.Length == 0) return wan.Length > 0;
+        if (!int.TryParse(rest, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)) return false;
+        asn = n;
+        return wan.Length > 0;
+    }
 
     private static (double x, double y) ProjectLatLng(
         double lat, double lng, double centerLat, double centerLng, double lngScale)
@@ -1484,27 +1529,26 @@ public class LanFlowMapService
                 {
                     Id = building.Id,
                     Name = building.Name,
+                    RoofShape = RoofShapes.Shapes.Contains(building.RoofShape ?? "") ? building.RoofShape : null,
+                    RoofCovering = RoofShapes.Coverings.Contains(building.RoofCovering ?? "") ? building.RoofCovering : null,
+                    Gutters = RoofShapes.Gutters.Contains(building.Gutters ?? "") ? building.Gutters : null,
+                    ElevationM = building.ElevationM ?? 0,
                 };
 
                 foreach (var floor in building.Floors)
                 {
-                    if (string.IsNullOrWhiteSpace(floor.WallsJson) || floor.WallsJson == "[]")
-                        continue;
-
-                    List<PropagationWall>? walls;
-                    try
-                    {
-                        walls = JsonSerializer.Deserialize<List<PropagationWall>>(floor.WallsJson, jsonOptions);
-                    }
-                    catch
-                    {
-                        continue;
-                    }
-                    if (walls == null || walls.Count == 0) continue;
+                    // A floor with stairs or cabinets and no walls still draws them.
+                    var walls = Parse<PropagationWall>(floor.WallsJson, jsonOptions);
+                    var stairs = Parse<PropagationStair>(floor.StairsJson, jsonOptions);
+                    var cabinets = Parse<PropagationCabinet>(floor.CabinetsJson, jsonOptions);
+                    if (walls.Count == 0 && stairs.Count == 0 && cabinets.Count == 0) continue;
 
                     var (swX, swY) = ProjectLatLng(floor.SwLatitude, floor.SwLongitude, centerLat, centerLng, lngScale);
                     var (neX, neY) = ProjectLatLng(floor.NeLatitude, floor.NeLongitude, centerLat, centerLng, lngScale);
 
+                    // Floors stack one standard storey apart, so a floor with one above fills to it; the top floor's walls
+                    // stand its own ceiling plus the plate under the roof.
+                    var hasFloorAbove = building.Floors.Any(f => f.FloorNumber > floor.FloorNumber);
                     var lanFloor = new LanBuildingFloor
                     {
                         FloorNumber = floor.FloorNumber,
@@ -1513,23 +1557,26 @@ public class LanFlowMapService
                         SwY = swY,
                         NeX = neX,
                         NeY = neY,
-                        Z = floor.FloorNumber * FloorHeightMetres,
+                        Z = floor.FloorNumber * FloorHeightMetres + (building.ElevationM ?? 0),
+                        CeilingM = WallHeights.CeilingM(floor.HeightM),
+                        WallHeightM = hasFloorAbove ? WallHeights.StandardStoreyHeightM : WallHeights.WallHeightM(floor.HeightM),
                     };
 
                     foreach (var wall in walls)
                     {
                         if (wall.Points.Count < 2) continue;
-                        var lanWall = new LanWall
-                        {
-                            Material = wall.Material,
-                            Materials = wall.Materials?.Select(m => (string?)m).ToList(),
-                        };
-                        foreach (var pt in wall.Points)
-                        {
-                            var (px, py) = ProjectLatLng(pt.Lat, pt.Lng, centerLat, centerLng, lngScale);
-                            lanWall.Points.Add(new LanWallPoint { X = px, Y = py });
-                        }
-                        lanFloor.Walls.Add(lanWall);
+                        lanFloor.Walls.Add(ToLanWall(wall, floor.HeightM,
+                            (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale), lanFloor.WallHeightM));
+                    }
+                    foreach (var stair in stairs)
+                    {
+                        if (stair.Points.Count < 2) continue;
+                        lanFloor.Stairs.Add(ToLanStair(stair, (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale)));
+                    }
+                    foreach (var cab in cabinets)
+                    {
+                        var lanCab = ToLanCabinet(cab, (lat, lng) => ProjectLatLng(lat, lng, centerLat, centerLng, lngScale));
+                        if (lanCab != null) lanFloor.Cabinets.Add(lanCab);
                     }
 
                     lanBuilding.Floors.Add(lanFloor);
@@ -1544,6 +1591,129 @@ public class LanFlowMapService
             _logger.LogDebug(ex, "Failed to load buildings for 3D map");
         }
         return result;
+    }
+
+    private static readonly Regex HexColor = new("^#[0-9a-f]{6}$", RegexOptions.Compiled);
+
+    // A floor's stored JSON array, or empty when it is missing or does not parse.
+    private static List<T> Parse<T>(string? json, JsonSerializerOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json == "[]") return new();
+        try { return JsonSerializer.Deserialize<List<T>>(json, options) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
+    /// <summary>The value trimmed and lower-cased when <paramref name="set"/> holds it; else null (Auto).</summary>
+    private static string? Known(string? value, IReadOnlySet<string> set)
+    {
+        var v = value?.Trim().ToLowerInvariant();
+        return v != null && set.Contains(v) ? v : null;
+    }
+
+    /// <summary>One stored stair as the 3D map draws it: points projected, width clamped, enums normalized.</summary>
+    internal static LanStair ToLanStair(PropagationStair stair, Func<double, double, (double X, double Y)> project)
+    {
+        var lan = new LanStair
+        {
+            WidthM = Math.Clamp(stair.WidthM > 0 ? stair.WidthM : 0.91, 0.6, 3.0),
+            FloorEnd = stair.FloorEnd == 1 ? 1 : 0,
+            To = string.Equals(stair.To, "down", StringComparison.OrdinalIgnoreCase) ? "down" : "up",
+            Shape = string.Equals(stair.Shape, "switchback", StringComparison.OrdinalIgnoreCase) && stair.Points.Count == 2 ? "switchback" : "straight",
+            Turn = string.Equals(stair.Turn, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right",
+            Rails = stair.Rails != false,
+            Material = Known(stair.Material, StairMaterials.All),
+        };
+        foreach (var pt in stair.Points)
+        {
+            var (x, y) = project(pt.Lat, pt.Lng);
+            lan.Points.Add(new LanWallPoint { X = x, Y = y });
+        }
+        return lan;
+    }
+
+    /// <summary>
+    /// One stored cabinet as the 3D map draws it, or null when it is not a rectangle (four corners). Unknown kinds
+    /// read as base; unknown styles, countertops, colors, and fronts as Auto.
+    /// </summary>
+    internal static LanCabinet? ToLanCabinet(PropagationCabinet cab, Func<double, double, (double X, double Y)> project)
+    {
+        if (cab.Points.Count != 4) return null;
+        var color = cab.Color?.Trim().ToLowerInvariant();
+        var lan = new LanCabinet
+        {
+            Kind = Known(cab.Kind, CabinetKinds.All) ?? "base",
+            Style = Known(cab.Style, CabinetKinds.Styles),
+            Counter = Known(cab.Counter, CabinetKinds.Countertops),
+            Color = color != null && HexColor.IsMatch(color) ? color : null,
+            Front = cab.Front is >= 0 and <= 3 ? cab.Front : null,
+        };
+        foreach (var pt in cab.Points)
+        {
+            var (x, y) = project(pt.Lat, pt.Lng);
+            lan.Points.Add(new LanWallPoint { X = x, Y = y });
+        }
+        return lan;
+    }
+
+    /// <summary>
+    /// One stored wall as the 3D map draws it: points projected by <paramref name="project"/>, and per segment its
+    /// band (resolved by <see cref="WallHeights"/>) and its two side colors.
+    /// </summary>
+    internal static LanWall ToLanWall(PropagationWall wall, double? floorHeightM, Func<double, double, (double X, double Y)> project,
+        double? wallHeightM = null)
+    {
+        // Whether the wall is an attached run is the 3D map's call (extensionRuns): these pass through for any wall.
+        var offset = wall.OffsetM is { } o && double.IsFinite(o) && o != 0
+            ? Math.Clamp(o, -ExtensionKinds.OffsetMaxM, ExtensionKinds.OffsetMaxM) : (double?)null;
+        var lanWall = new LanWall
+        {
+            Material = wall.Material,
+            Materials = wall.Materials?.Select(m => (string?)m).ToList(),
+            Roof = Known(wall.Roof, ExtensionKinds.Roofs),
+            Surface = Known(wall.Surface, ExtensionKinds.Surfaces),
+            OffsetM = offset,
+            OpenBelow = wall.OpenBelow is "a" or "b" or "none" ? wall.OpenBelow : null,
+        };
+        foreach (var pt in wall.Points)
+        {
+            var (px, py) = project(pt.Lat, pt.Lng);
+            lanWall.Points.Add(new LanWallPoint { X = px, Y = py });
+        }
+
+        // A side's color, or "unfinished" (open framing over bare sheathing) in its place.
+        string? Color(string? hex)
+        {
+            var v = hex?.Trim().ToLowerInvariant();
+            return v != null && (HexColor.IsMatch(v) || v == WallColorValue.Unfinished) ? v : null;
+        }
+
+        var anyColor = false;
+        var colors = new List<string?[]>();
+        var anyStyle = false;
+        var styles = new List<string?>();
+        for (var i = 0; i < wall.Points.Count - 1; i++)
+        {
+            var mat = wall.Materials != null && i < wall.Materials.Count && !string.IsNullOrEmpty(wall.Materials[i])
+                ? wall.Materials[i] : wall.Material;
+            var span = wall.Spans != null && i < wall.Spans.Count ? wall.Spans[i] : null;
+            var lengthM = GeoDistance.Meters(wall.Points[i].Lat, wall.Points[i].Lng, wall.Points[i + 1].Lat, wall.Points[i + 1].Lng);
+            var (b, t) = WallHeights.Resolve(mat, span, floorHeightM, lengthM, wallHeightM);
+            lanWall.Bands.Add(new[] { b, t });
+
+            var c = wall.Colors != null && i < wall.Colors.Count ? wall.Colors[i] : null;
+            var pair = new[] { Color(c?.A), Color(c?.B) };
+            anyColor |= pair[0] != null || pair[1] != null;
+            colors.Add(pair);
+
+            // A style only on a wood door, and only a known one: anything else draws as Auto.
+            var st = wall.Styles != null && i < wall.Styles.Count ? wall.Styles[i]?.Trim().ToLowerInvariant() : null;
+            st = mat == "door_wood" && st != null && DoorStyles.All.Contains(st) ? st : null;
+            anyStyle |= st != null;
+            styles.Add(st);
+        }
+        if (anyColor) lanWall.Colors = colors;
+        if (anyStyle) lanWall.Styles = styles;
+        return lanWall;
     }
 
     private static void CompactBuildingFloors(
@@ -1573,8 +1743,9 @@ public class LanFlowMapService
 
             foreach (var floor in building.Floors)
             {
+                // The building's elevation rides on the compacted level, as it does on the plain one.
                 if (zMap.TryGetValue(floor.FloorNumber, out var newZ))
-                    floor.Z = newZ;
+                    floor.Z = newZ + building.ElevationM;
             }
 
             // Adjust devices whose position falls inside this building's footprint
@@ -2392,14 +2563,36 @@ public class LanFlowMapService
             // Reparent each member: leaf link now goes hub -> client, with
             // no PortKey or capacity (it's a synthetic split of the shared
             // physical port, no measurable per-MAC rate).
+            var radio = IsMeshVendorPort(members.Select(m => m.Node.Mac));
             foreach (var (node, leafLink) in members)
             {
                 leafLink.FromNodeId = hubId;
                 leafLink.PortKey = null;
                 leafLink.CapacityBps = null;
+                leafLink.Radio = radio;
                 node.ParentId = hubId;
             }
         }
+    }
+
+    /// <summary>Vendors whose devices behind one port mesh among themselves: one on the cable, the rest over the air.</summary>
+    private static readonly HashSet<string> MeshVendors = new(StringComparer.OrdinalIgnoreCase) { "Sonos" };
+
+    /// <summary>
+    /// Whether a shared port's members are all one mesh vendor's devices (by MAC prefix), so their
+    /// leaves are radio links. A port mixing in any other device stays wired.
+    /// </summary>
+    internal static bool IsMeshVendorPort(IEnumerable<string?> memberMacs)
+    {
+        string? vendor = null;
+        foreach (var mac in memberMacs)
+        {
+            var v = MacOuiDetector.CuratedVendor(mac);
+            if (v == null || !MeshVendors.Contains(v)) return false;
+            if (vendor != null && !string.Equals(vendor, v, StringComparison.OrdinalIgnoreCase)) return false;
+            vendor = v;
+        }
+        return vendor != null;
     }
 
     /// <summary>
@@ -2461,9 +2654,11 @@ public class LanFlowMapService
     /// <summary>
     /// Which cellular modem carries a WAN, and whether the gateway reports the WAN as cellular.
     /// A modem is named only on proof: the WAN's network config names it as its LAN tunnel device
-    /// (Tunnel), or the modem's uplink lands on the gateway port this WAN is on, the port carries a
-    /// WAN network, and the gateway's wanN object sits on that port (direct). Any one of those alone
-    /// could be coincidence; a guess drawn as fact would show a wrong topology no one reports.
+    /// (Tunnel); or the modem's own record names this gateway and WAN group, which the console writes
+    /// for a modem on a gateway WAN port (direct); or, failing that, the modem's uplink lands on the
+    /// gateway port this WAN is on, the port carries a WAN network, and the gateway's wanN object sits
+    /// on that port. Any one of those three alone could be coincidence; a guess drawn as fact would
+    /// show a wrong topology no one reports.
     /// </summary>
     internal static (string? ViaMac, bool Tunnel, string? CellularKind) ResolveWanCarrier(
         string wanInterface, string gatewayMac, string? lanTunnelWanDevice,
@@ -2477,6 +2672,15 @@ public class LanFlowMapService
         if (!string.IsNullOrEmpty(lanTunnelWanDevice))
             return (NormalizeMac(lanTunnelWanDevice), true, kind);
 
+        // A modem on a gateway WAN port: the console writes the gateway and the WAN group on the modem's record.
+        var recorded = rawByMac.Values.FirstOrDefault(d =>
+            d.DeviceType == DeviceType.CellularModem
+            && string.Equals(d.WanNetworkgroup?.Trim(), wanInterface, StringComparison.OrdinalIgnoreCase)
+            && NormalizeMac(d.UciConnectTo) is var host
+            && (host == gwMac || (rawByMac.TryGetValue(host, out var named) && named.DeviceType == DeviceType.Gateway)));
+        if (recorded != null) return (NormalizeMac(recorded.Mac), false, kind);
+
+        // Fallback when the record carries neither field: the modem's uplink and the gateway's port agree.
         if (gw != null && gwWan?.PortIdx is int wanPort
             && gw.PortTable?.Any(p => p.PortIdx == wanPort
                 && p.NetworkName?.StartsWith("wan", StringComparison.OrdinalIgnoreCase) == true) == true)
@@ -2493,16 +2697,24 @@ public class LanFlowMapService
     /// <summary>
     /// The access ISP's ASN and name for a WAN globe: the first enabled access hop with an ASN, else the
     /// gateway's own geo-IP lookup (the ASN UniFi Network draws its logo from), else a paused
-    /// access hop. The gateway fallback covers a WAN with no trace or no WAN vantage.
+    /// access hop. The gateway fallback covers a WAN with no trace or no WAN vantage. On a CGNAT or private WAN
+    /// address the traced ASN is a vote over hops, which can land on the transit past an unannounced first mile;
+    /// there the gateway's lookup of the public egress address wins when the two disagree.
     /// </summary>
     internal static (int? Asn, string? Name) ResolveIspIdentity(
-        Monitoring.AccessIspCloud access, NetworkOptimizer.UniFi.Models.UniFiDeviceResponse? gateway, string wanInterface)
+        Monitoring.AccessIspCloud access, NetworkOptimizer.UniFi.Models.UniFiDeviceResponse? gateway, string wanInterface,
+        bool wanIpIsPublic = true)
     {
-        if (access.AsnNumber is > 0)
-            return (access.AsnNumber, access.AsnName);
-
         NetworkOptimizer.UniFi.Models.WanGeoInfo? geo = null;
         gateway?.GeoInfo?.TryGetValue(GatewayWanHelper.WanNetworkGroupFromKey(wanInterface), out geo);
+
+        if (access.AsnNumber is > 0)
+        {
+            if (!wanIpIsPublic && geo?.Asn is > 0 && geo.Asn != access.AsnNumber)
+                return (geo.Asn, geo.AnyName ?? access.AsnName);
+            return (access.AsnNumber, access.AsnName);
+        }
+
         var name = access.AsnName ?? geo?.AnyName ?? access.PausedAsnName;
         if (geo?.Asn is > 0)
             return (geo.Asn, name);
@@ -2561,7 +2773,9 @@ public class LanFlowMapService
                 && upstream.Transits.Count == 0;
 
             rawByMac.TryGetValue(NormalizeMac(wan.GatewayMac!), out var gatewayRaw);
-            var (ispAsn, ispName) = ResolveIspIdentity(upstream.Access, gatewayRaw, wan.WanInterface);
+            // An unknown address keeps the traced ASN, as before.
+            var wanIpIsPublic = string.IsNullOrEmpty(wan.IpAddress) || NetworkUtilities.IsPublicIpAddress(wan.IpAddress);
+            var (ispAsn, ispName) = ResolveIspIdentity(upstream.Access, gatewayRaw, wan.WanInterface, wanIpIsPublic);
             var accessCloud = new LanCloud
             {
                 Id = $"cloud-access-{wan.WanInterface}",
@@ -2574,6 +2788,10 @@ public class LanFlowMapService
                 AccessTechnology = upstream.Access.AccessTechnology,
                 L2NeighborOui = upstream.Access.L2NeighborOui,
                 IsCgnat = upstream.Access.IsCgnat,
+                PlacementKey = WanGlobeKey(wan.WanInterface, ispAsn),
+                // The ISP's own spot first, then one saved before its ASN was known.
+                Placement = snapshot.GlobeAnchors.GetValueOrDefault(WanGlobeKey(wan.WanInterface, ispAsn))
+                    ?? snapshot.GlobeAnchors.GetValueOrDefault(WanGlobeKey(wan.WanInterface, null)),
                 // TODO: secondary WAN discovery - currently only the primary WAN
                 // runs upstream tracing, so secondary WANs always have 0 hops.
                 // Suppress the "discovery pending" state for them until multi-WAN

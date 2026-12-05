@@ -416,6 +416,18 @@ InnerSpace models that the Signal Map does not yet. Each is its own change after
   - Import: derive tilt from the two quaternions; under 2 degrees imports as null.
   - Test: null tilt gives a bit-identical heatmap to today.
 
+### Signal Map: retire the toolbar buttons the map toolbox replaced
+The map toolbox (#1420, v2.11.6) duplicates the toolbar's Draw Layout, Undo Wall, Place/Edit APs, and
+Add/Edit Planned APs buttons. The toolbar keeps them until users learn the toolbox. When they go:
+- Remove them from `FloorPlanEditor.razor` (marked with TODO comments). Keep the wall material select:
+  the toolbox has no material picker yet, so give it a home first.
+- Ship a tour step in that release's tour JSON, spotlighting `data-tour="signal-map-toolbox"`, that
+  tells users the buttons moved there.
+- Show that step only to someone who has drawn a floor plan. No `requires` predicate covers that
+  today (`gateway-ssh`, `multi-site`, `has-agent`), so add one to `TourPredicateResolver`, such as
+  `has-floor-plan` (a floor with walls or placed APs).
+- Update `FEATURES.md` if it names the toolbar buttons.
+
 ## LAN Speed Test
 
 ### Path Analysis Enhancements
@@ -740,21 +752,6 @@ Three possible closers, cheapest first, none investigated beyond reading the cod
   no-signal. The landmine is binding, not availability: the tracer is source-bound via
   `_binding?.Source`, a plain fetch egresses via the OS routing table, so multi-WAN would stamp
   WAN2's targets with WAN1's ASN. Needs a source-bound `HttpClient`.
-
-### Upstream discovery: off-path transit hops with a similar RTT (only if seen)
-
-A ping to a transit hop's own address can route differently from the trace that found it, so its
-latency and loss describe some other path (typical of IX peering-LAN addresses reached through a
-different carrier). The reachability gate now excludes a transit hop whose direct-ping minimum RTT
-sits well above its trace RTT (`IsOffPath`, shown as "Different route").
-
-That catches only a divergent path that is slower. One with a similar RTT (two carriers into the
-same metro) still passes, and its ancestor set claims a routing relationship the ping never
-exercises. No case of it has been observed.
-
-- [ ] **Trace to the candidate and compare ancestry**, only for candidates the RTT check leaves
-  borderline. Needs tolerance for star segments (the hop itself may not answer at the end of its own
-  trace) and ECMP churn, and costs one traceroute per candidate on metered WANs.
 
 ### Monitored device versions: fill in SoftwareVersion / HostVersion for the rest
 

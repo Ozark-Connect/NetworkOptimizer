@@ -21,16 +21,12 @@
 @inject PullToRefreshState PtrState
 @inject IDisplayTimeZone DisplayTime
 @inject IClientIcons ClientIcons
+@inject ITailscaleDirectory Tailscale
 
 <PageTitle>Client WAN Speed Test - Network Optimizer</PageTitle>
 
-<a href="/wan-speedtest" class="back-link" title="Back to WAN Speed Test">
-    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M19 12H5M12 19l-7-7 7-7"/>
-    </svg>
-</a>
-
 <div class="page-header">
+    <PageBackButton />
     <h1>Client WAN Speed Test</h1>
     <p class="page-description">Test internet speed from any device using an external speed test server</p>
 </div>
@@ -309,16 +305,19 @@
                                     <tr id="result-@result.Id"
                                         class="history-row-clickable @(isExpanded ? "history-row-expanded" : "")"
                                         @onclick="@(() => ToggleExpand(result.Id))">
-                                        <td>@result.TestTime.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DayTime, DisplayFormat.Culture)</td>
+                                        <td class="col-time">@result.TestTime.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DayTime, DisplayFormat.Culture)</td>
                                         <td>
                                             @{
                                                 var isDeviceFiltered = string.Equals(_deviceFilter, result.DeviceHost, StringComparison.OrdinalIgnoreCase);
                                             }
-                                            <ResultClientIcon Host="@result.DeviceHost" Mac="@result.ClientMac" Icons="_clientIcons" />
-                                            @if (!string.IsNullOrEmpty(result.DeviceName))
+                                            <ResultClientIcon Host="@result.DeviceHost" Mac="@result.ClientMac" Result="result" Tailnet="_tailnet" Icons="_clientIcons" />
+                                            @{
+                                                var deviceName = SpeedTestClientSource.DisplayName(result, _tailnet);
+                                            }
+                                            @if (deviceName is { } name)
                                             {
-                                                <span>@result.DeviceName</span>
-                                                <button class="device-filter-btn @(isDeviceFiltered ? "active" : "")" @onclick="() => ToggleDeviceFilter(result.DeviceHost, result.DeviceName ?? result.DeviceHost)" @onclick:stopPropagation data-tooltip="@(isDeviceFiltered ? "Clear device filter" : "Filter to this device")" data-tooltip-hover-only>
+                                                <span>@name</span>
+                                                <button class="device-filter-btn @(isDeviceFiltered ? "active" : "")" @onclick="() => ToggleDeviceFilter(result.DeviceHost, name)" @onclick:stopPropagation data-tooltip="@(isDeviceFiltered ? "Clear device filter" : "Filter to this device")" data-tooltip-hover-only>
                                                     <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
                                                 </button>
                                                 <br />
@@ -457,24 +456,6 @@
 </div>
 
 <style>
-    .back-link {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 36px;
-        height: 36px;
-        border-radius: var(--border-radius);
-        color: var(--text-secondary);
-        background: var(--bg-tertiary);
-        transition: all 0.15s ease;
-        margin-bottom: 0.75rem;
-    }
-
-    .back-link:hover {
-        color: var(--text-primary);
-        background: var(--bg-hover);
-    }
-
     .client-speedtest-container {
         display: flex;
         flex-direction: column;
@@ -705,6 +686,13 @@
     private bool _loading;
     private List<Iperf3Result> _results = new();
     private (int Count, int MaxId) _resultsSignature;
+    private SpeedTestResultsStamp? _lastStamp; // what the last load saw, for the poll
+
+    /// <summary>The newest results the page shows: the history card, table, and charts all draw from these.</summary>
+    private const int ResultLimit = 200;
+
+    /// <summary>How long after a test its row can still change (the service's path-analysis retry window).</summary>
+    private static readonly TimeSpan ResultSettleWindow = TimeSpan.FromMinutes(30);
     private int _expandedId;
     private int _page = 1;
     private const int PageSize = 20;
@@ -816,9 +804,14 @@
     /// <summary>The site's client icons, for the results table. Empty until loaded.</summary>
     private ClientIconMap _clientIcons = ClientIconMap.Empty;
 
+    /// <summary>The site's tailnet, which names a Tailscale result's device.</summary>
+    private TailnetSnapshot _tailnet = TailnetSnapshot.Empty;
+
     protected override async Task OnInitializedAsync()
     {
         _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _clientIcons = map; StateHasChanged(); }));
+        try { _tailnet = await Tailscale.GetPeersAsync(); }
+        catch (Exception) { /* No tailnet configured: remote rows show their IP. */ }
         _canConfigure = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteAdmin)).Succeeded;
 
@@ -843,7 +836,7 @@
             {
                 await InvokeAsync(async () =>
                 {
-                    if (await LoadResults())
+                    if (await HasNewResultsAsync() && await LoadResults())
                         await RenderActiveChart();
                     else
                         StateHasChanged();
@@ -865,12 +858,32 @@
         return server?.Name ?? serverId;
     }
 
+    /// <summary>
+    /// Whether the poll should reload: a result was added or deleted, or the newest one is young enough
+    /// that its path analysis may still be filling in.
+    /// </summary>
+    private async Task<bool> HasNewResultsAsync()
+    {
+        try
+        {
+            var stamp = await ClientSpeedTestService.GetWanResultsStampAsync();
+            return stamp != _lastStamp || stamp.NewestTestTime > DateTime.UtcNow - ResultSettleWindow;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     private async Task<bool> LoadResults()
     {
         _loading = true;
         try
         {
-            _results = await ClientSpeedTestService.GetWanResultsAsync(200);
+            // The stamp first: a result landing mid-load makes the next poll reload again.
+            var stamp = await ClientSpeedTestService.GetWanResultsStampAsync();
+            _results = await ClientSpeedTestService.GetWanHistoryResultsAsync(ResultLimit);
+            _lastStamp = stamp;
             var signature = (_results.Count, _results.Count == 0 ? 0 : _results.Max(r => r.Id));
             var changed = signature != _resultsSignature;
             _resultsSignature = signature;

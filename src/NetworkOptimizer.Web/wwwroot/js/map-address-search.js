@@ -45,6 +45,9 @@
     }
 
     window.MapAddressSearch = {
+        // The clear (X) glyph, shared with the LAN maps' client filter box.
+        clearIconSvg: clearIconSvg,
+
         /**
          * Adds a collapsible address-search control to a Leaflet map.
          * @param {L.Map} map - the Leaflet map instance

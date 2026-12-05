@@ -2460,12 +2460,15 @@ public class ChannelRecommendationService
 
             // Compute signal in both directions, use worst case
             var freqMhz = Data.MaterialAttenuation.GetCenterFrequencyMhz(bandStr);
+            // Each end is an AP: the ray ends at its height, not a client's.
             var signal1to2 = _propagationService.ComputeSignalAtPoint(
                 p1, p2.Latitude, p2.Longitude, p2.Floor,
-                bandStr, freqMhz, segmentsByFloor, propContext.Buildings);
+                bandStr, freqMhz, segmentsByFloor, propContext.Buildings,
+                receiverHeightM: PropagationService.ResolveApHeight(p2));
             var signal2to1 = _propagationService.ComputeSignalAtPoint(
                 p2, p1.Latitude, p1.Longitude, p1.Floor,
-                bandStr, freqMhz, segmentsByFloor, propContext.Buildings);
+                bandStr, freqMhz, segmentsByFloor, propContext.Buildings,
+                receiverHeightM: PropagationService.ResolveApHeight(p1));
 
             var worstSignal = (int)Math.Max(signal1to2, signal2to1);
 
@@ -2502,6 +2505,7 @@ public class ChannelRecommendationService
             AntennaGainDbi = radio.AntennaGain ?? source.AntennaGainDbi,
             OrientationDeg = source.OrientationDeg,
             MountType = source.MountType,
+            HeightM = source.HeightM,
             AntennaMode = source.AntennaMode
         };
     }

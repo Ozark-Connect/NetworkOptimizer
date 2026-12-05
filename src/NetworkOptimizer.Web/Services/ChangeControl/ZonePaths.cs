@@ -6,6 +6,7 @@ using NetworkOptimizer.Audit.Dns;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Core;
 using NetworkOptimizer.UniFi.Models;
+using DynamicFirewallGroups = NetworkOptimizer.UniFi.DynamicFirewallGroups;
 
 namespace NetworkOptimizer.Web.Services.ChangeControl;
 
@@ -136,12 +137,28 @@ public static class ZonePaths
 
     private const int FirstCustomIndex = 10000;
 
-    /// <summary>The state's firewall groups by ID, typed as the Audit reads them. A console can list one twice; the first stands.</summary>
+    /// <summary>
+    /// The state's firewall groups by ID, typed as the Audit reads them, each dynamic Network List with the members the
+    /// live read resolved for it (<see cref="ConfigState.DynamicListMembers"/>). A console can list one twice; the first stands.
+    /// </summary>
     public static Dictionary<string, UniFiFirewallGroup> FirewallGroups(ConfigState state)
     {
         var groups = new Dictionary<string, UniFiFirewallGroup>();
-        foreach (var group in ImpactAnalyzer.Typed<UniFiFirewallGroup>(state, "firewallgroup") ?? [])
+        foreach (var group in WithDynamicMembers(state, ImpactAnalyzer.Typed<UniFiFirewallGroup>(state, "firewallgroup") ?? []))
             if (group.Id.Length > 0) groups.TryAdd(group.Id, group);
+        return groups;
+    }
+
+    /// <summary>
+    /// Fills each dynamic Network List in <paramref name="groups"/> from <see cref="ConfigState.DynamicListMembers"/>, by
+    /// type and URL: a list whose URL a plan changes gets none, since its new addresses are unknown.
+    /// </summary>
+    public static List<UniFiFirewallGroup> WithDynamicMembers(ConfigState state, List<UniFiFirewallGroup> groups)
+    {
+        if (state.DynamicListMembers.Count == 0) return groups;
+        foreach (var group in groups.Where(DynamicFirewallGroups.NeedsMembers))
+            if (state.DynamicListMembers.TryGetValue(ConfigState.DynamicListKey(group.GroupType, group.Url!), out var members))
+                group.GroupMembers = [.. members];
         return groups;
     }
 

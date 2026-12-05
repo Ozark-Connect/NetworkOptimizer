@@ -78,4 +78,20 @@ public class FlexibleConverterStreamingTests
         h!.When.Should().BeNull();
         h.After.Should().Be("ok");
     }
+
+    [Fact]
+    public async Task DeviceList_StpCountAsLoneObject_ReadsAsOneEntry_AndKeepsEveryDevice()
+    {
+        // Some switch firmware sends stp_state_change_count as one object, not an array of them.
+        var devices = string.Join(",", Enumerable.Range(0, 40).Select(i =>
+            $$$"""{"mac":"aa:bb:cc:dd:ee:{{{i:x2}}}","name":"Switch {{{i}}}","port_table":[{"port_idx":1,"stp_state_change_count":{"change_count":{{{i}}},"mst":0}}]}"""));
+        var json = $$$"""{"meta":{"rc":"ok"},"data":[{{{devices}}}]}""";
+
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var response = await JsonSerializer.DeserializeAsync<UniFiApiResponse<UniFiDeviceResponse>>(stream, Options);
+
+        response!.Data.Should().HaveCount(40);
+        response.Data[7].PortTable![0].StpStateChangeCount.Should().ContainSingle()
+            .Which.ChangeCount.Should().Be(7);
+    }
 }

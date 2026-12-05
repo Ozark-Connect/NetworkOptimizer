@@ -8,7 +8,8 @@ public static class MountTypeHelper
     private static readonly HashSet<string> WallModels = new(StringComparer.OrdinalIgnoreCase)
     {
         "UAP-BeaconHD", "UDW", "UDB-Pro", "UDB-Pro-Sector", "UMA-D", "U6-Extender",
-        "E7-Audience", "E7-Audience-EU", "E7-Campus", "E7-Campus-EU"
+        "E7-Audience", "E7-Audience-EU", "E7-Campus", "E7-Campus-EU", "U7-Industrial",
+        "UK-Ultra", "UWB-XG", "UAP-AC-M", "UAP-AC-M-PRO", "UAP-FlexHD"
     };
 
     private static readonly HashSet<string> DesktopModels = new(StringComparer.OrdinalIgnoreCase)
@@ -24,10 +25,7 @@ public static class MountTypeHelper
         if (string.IsNullOrEmpty(model))
             return "ceiling";
 
-        // Strip color suffix (e.g., "-B" for black) before checking
-        var m = model.EndsWith("-B", StringComparison.OrdinalIgnoreCase)
-            ? model[..^2]
-            : model;
+        var m = ApModelNames.StripColorSuffix(model);
 
         if (WallModels.Contains(m))
             return "wall";

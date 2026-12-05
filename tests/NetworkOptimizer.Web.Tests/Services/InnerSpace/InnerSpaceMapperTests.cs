@@ -168,6 +168,25 @@ public class InnerSpaceMapperTests
     }
 
     [Fact]
+    public void ScannedCabinets_ComeWithTheFloor_MovedWithItsWalls()
+    {
+        var b = new ProjectBuilder().Plan("p1", "Kitchen", scanned: true).Rect("p1", 0, 0, 4, 3);
+        b.Scans["p1"] = new ScanInfo(new List<ScannedOpening>(), Story: null, new List<ScannedCabinet>
+        {
+            new(new List<Vec2> { new(0, 2.4), new(2, 2.4), new(2, 3), new(0, 3) }, "base"),
+        });
+
+        var floor = b.Build().Single().Floors.Single();
+        var cab = floor.Cabinets.Single();
+        cab.Kind.Should().Be("base");
+        // The template recenters on its outline: the cabinet keeps its place against the top wall.
+        var (wallMin, wallMax) = PlanGeometry.Bounds(floor.Walls.Single(w => w.IsClosed).Points);
+        var (min, max) = PlanGeometry.Bounds(cab.Corners);
+        (max.Y - wallMax.Y).Should().BeApproximately(0, 1e-6);
+        (min.X - wallMin.X).Should().BeApproximately(0, 1e-6);
+    }
+
+    [Fact]
     public void Scale_AuthorsLineWinsOverThePlaceholder()
     {
         var b = new ProjectBuilder().Plan("p1", "Office").Rect("p1", 0, 0, 4, 3);

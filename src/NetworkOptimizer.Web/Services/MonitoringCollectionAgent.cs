@@ -55,6 +55,7 @@ public class MonitoringCollectionAgent : BackgroundService
     private readonly Monitoring.DeviceStateAlertEvaluator _deviceStateAlertEvaluator;
     private readonly Monitoring.WanLinkSpeedAlertEvaluator _wanLinkSpeedAlertEvaluator;
     private readonly Monitoring.GatewayLinkSpeedSnapshots _linkSpeedSnapshots = new();
+    private readonly Monitoring.LanHealth.LanPortSnapshotRecorder _lanPortSnapshots = new();
     private readonly ICredentialProtectionService _credentialProtection;
     private readonly LocalProbeExecutor _localProbe;
     private readonly NetworkOptimizer.Web.Services.Monitoring.MonitoringAlertEvaluator _alertEvaluator;
@@ -1128,25 +1129,29 @@ public class MonitoringCollectionAgent : BackgroundService
                     ? port.PortIdx.ToString()
                     : (port.Name ?? string.Empty);
                 if (string.IsNullOrEmpty(sfpPortName)) continue;
-                var sfpCategory = existingSfps.TryGetValue((sfpMac, sfpPortName), out var sfpRow)
-                    ? sfpRow.Category : SfpCategory.Standard;
-                // The module's chosen sensor; DDM whenever the attached ONT reported none this cycle.
-                var alertTempC = sfpRow?.UseOntTemperature == true
-                    && ponSupplemental.TryGetValue((sfpMac, sfpPortName), out var sfpPon)
-                    && sfpPon.TemperatureC.HasValue
-                        ? sfpPon.TemperatureC
-                        : port.SfpTemperature;
-                try
+                // DDM alerts follow the module's Monitored setting on the SFP Modules card; a new
+                // standard module starts unmonitored, so it alerts only once the user opts it in.
+                if (existingSfps.TryGetValue((sfpMac, sfpPortName), out var sfpRow) && sfpRow.IsMonitoredOnt)
                 {
-                    await _sfpAlertEvaluator.EvaluateAsync(
-                        sfpMac, sfpPortName, device.Name, sfpCategory,
-                        port.SfpRxPower, port.SfpTxPower, alertTempC, sfpThresholds, ct);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "SFP alert evaluation failed for {Mac} port {Port}", sfpMac, sfpPortName);
+                    // The module's chosen sensor; DDM whenever the attached ONT reported none this cycle.
+                    var alertTempC = sfpRow.UseOntTemperature
+                        && ponSupplemental.TryGetValue((sfpMac, sfpPortName), out var sfpPon)
+                        && sfpPon.TemperatureC.HasValue
+                            ? sfpPon.TemperatureC
+                            : port.SfpTemperature;
+                    try
+                    {
+                        await _sfpAlertEvaluator.EvaluateAsync(
+                            sfpMac, sfpPortName, device.Name, sfpRow.Category,
+                            port.SfpRxPower, port.SfpTxPower, alertTempC, sfpThresholds, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "SFP alert evaluation failed for {Mac} port {Port}", sfpMac, sfpPortName);
+                    }
                 }
 
+                // The ONT config's own alert, so it runs whatever the module's Monitored setting.
                 // The module's own DDM RX, never the ONT's fallback: the question is whether the
                 // optics still read light while the ONT's page has stopped answering.
                 foreach (var poll in attachedPolls.Where(p => p.DeviceMac == sfpMac && p.PortName == sfpPortName))
@@ -1365,17 +1370,24 @@ public class MonitoringCollectionAgent : BackgroundService
             list.Add(c);
         }
         var portClients = new Dictionary<(string DeviceMac, int Port), MonitoringLiveStats.PortClient>();
+        IReadOnlyDictionary<string, string> displayNames = new Dictionary<string, string>();
+        if (wiredByPort.Count > 0)
+        {
+            try { displayNames = await ClientDisplayNameCache.GetAsync(_connectionService.Client, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogDebug(ex, "WiFi tier: client display names unavailable"); }
+        }
         foreach (var (key, list) in wiredByPort)
         {
             if (list.Count != 1) continue;
             var pc = list[0];
-            var pcName = !string.IsNullOrWhiteSpace(pc.Name) ? pc.Name
-                : !string.IsNullOrWhiteSpace(pc.Hostname) ? pc.Hostname : pc.Mac;
+            // Empty when nothing names it: Port Statistics then takes LAN Health's name, the history name, then its MAC.
+            var pcName = ClientNames.For(pc, displayNames.GetValueOrDefault(pc.Mac.ToLowerInvariant())) ?? string.Empty;
             // BestIp falls back ip -> last_ip -> fixed_ip, so fixed/reservation devices
             // (no live DHCP lease) still resolve, matching the UniFi client table.
             portClients[key] = new MonitoringLiveStats.PortClient(pc.Mac, pc.BestIp ?? string.Empty, pcName);
         }
-        _liveStats.RecordPortClients(portClients);
+        _liveStats.RecordPortClients(portClients,
+            wiredByPort.Where(kv => kv.Value.Count > 1).ToDictionary(kv => kv.Key, kv => kv.Value.Count));
 
         long tickOffset = 0; // nanosecond offset per client to avoid InfluxDB dedup
         foreach (var c in clients)
@@ -2286,7 +2298,8 @@ public class MonitoringCollectionAgent : BackgroundService
             mcastPktsOut: iface.OutMulticastPkts > 0 ? iface.OutMulticastPkts : null,
             bcastPktsIn: iface.InBroadcastPkts > 0 ? iface.InBroadcastPkts : null,
             bcastPktsOut: iface.OutBroadcastPkts > 0 ? iface.OutBroadcastPkts : null,
-            timestamp: now);
+            timestamp: now,
+            lastChange: iface.LastChange > 0 ? iface.LastChange : null);
 
         // Live port-state resilience for gateways: when UniFi's last poll says the port is
         // down or disabled, mark the live port down - UNLESS the SNMP frame counters moved
@@ -2565,6 +2578,15 @@ public class MonitoringCollectionAgent : BackgroundService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "Gateway link speed pass failed for site {Slug}", _siteSlug);
+        }
+
+        try
+        {
+            _lanPortSnapshots.Record(all, _influx, now);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN port snapshot pass failed for site {Slug}", _siteSlug);
         }
     }
 

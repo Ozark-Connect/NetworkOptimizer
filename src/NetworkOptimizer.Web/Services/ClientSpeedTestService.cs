@@ -317,9 +317,7 @@ public class ClientSpeedTestService : IClientSpeedTestService
         var id = result.Id;
 
         await using var db = await CreateSiteDbAsync();
-        var rows = await db.Iperf3Results.AsNoTracking()
-            .Where(r => r.Success && r.Direction == direction && r.Id != id
-                && (r.DeviceHost == ip || (lowerMac != null && r.ClientMac != null && r.ClientMac.ToLower() == lowerMac)))
+        var rows = await HighScoreHistory(db.Iperf3Results.AsNoTracking(), direction, id, ip, lowerMac)
             .Select(r => new { r.DeviceHost, r.ClientMac, r.DownloadBitsPerSecond, r.UploadBitsPerSecond })
             .ToListAsync();
 
@@ -329,6 +327,21 @@ public class ClientSpeedTestService : IClientSpeedTestService
         var current = SpeedTestHighScore.ClientDownloadBps(direction, result.DownloadBitsPerSecond, result.UploadBitsPerSecond);
         return SpeedTestHighScore.IsNewHighScore(current, ip, clientMac, history);
     }
+
+    /// <summary>
+    /// A client's earlier successful results in one direction: by address, or by MAC. A MAC-only match never takes a
+    /// remote client's row, whose stored path ends at a VPN hop: older ones carry the gateway's MAC
+    /// (<see cref="BackfillableClientMac"/>).
+    /// </summary>
+    internal static IQueryable<Iperf3Result> HighScoreHistory(
+        IQueryable<Iperf3Result> results, SpeedTestDirection direction, int excludeId, string ip, string? lowerMac) =>
+        results.Where(r => r.Success && r.Direction == direction && r.Id != excludeId
+            && (r.DeviceHost == ip
+                || (lowerMac != null && r.ClientMac != null && r.ClientMac.ToLower() == lowerMac
+                    && (r.PathAnalysisJson == null
+                        || (!r.PathAnalysisJson.Contains("\"Type\":\"Tailscale\"")
+                            && !r.PathAnalysisJson.Contains("\"Type\":\"Teleport\"")
+                            && !r.PathAnalysisJson.Contains("\"Type\":\"Vpn\""))))));
 
     /// <summary>
     /// The MAC holding <paramref name="clientIp"/> right now: the console's client list for IPv4, the
@@ -520,9 +533,21 @@ public class ClientSpeedTestService : IClientSpeedTestService
         }
 
         var results = await query.ToListAsync();
+        await RetryRecentPathAnalysisAsync(db, results, "results");
+        return results;
+    }
 
-        // Retry path analysis for recent results (last 30 min) without a valid path
-        var retryWindow = DateTime.UtcNow.AddMinutes(-30);
+    /// <summary>How far back a result missing a valid path gets its path analysis retried.</summary>
+    private static readonly TimeSpan PathRetryWindow = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Retries path analysis for results inside <see cref="PathRetryWindow"/> without a valid path, and saves
+    /// what it finds. Each result is retried once (<see cref="PathAnalysisRetryGate"/>). An untracked result
+    /// is attached first, so the save writes only the columns the retry changed.
+    /// </summary>
+    private async Task RetryRecentPathAnalysisAsync(NetworkOptimizerDbContext db, List<Iperf3Result> results, string kind)
+    {
+        var retryWindow = DateTime.UtcNow - PathRetryWindow;
         var needsRetry = results.Where(r =>
             r.TestTime > retryWindow &&
             (r.PathAnalysis == null ||
@@ -531,18 +556,89 @@ public class ClientSpeedTestService : IClientSpeedTestService
             .Where(r => PathAnalysisRetryGate.TryClaim(nameof(ClientSpeedTestService), r.Id))
             .ToList();
 
-        if (needsRetry.Count > 0)
-        {
-            _logger.LogInformation("Retrying path analysis for {Count} results without valid paths", needsRetry.Count);
-            foreach (var result in needsRetry)
-            {
-                await AnalyzePathAsync(result);
-                BackfillFromPathAnalysis(result);
-                await SettleWifiRatesAsync(result);
-            }
-            await db.SaveChangesAsync();
-        }
+        if (needsRetry.Count == 0) return;
 
+        _logger.LogInformation("Retrying path analysis for {Count} {Kind} without valid paths", needsRetry.Count, kind);
+        foreach (var result in needsRetry)
+        {
+            if (db.Entry(result).State == EntityState.Detached)
+                db.Attach(result);
+            await AnalyzePathAsync(result);
+            BackfillFromPathAnalysis(result);
+            await SettleWifiRatesAsync(result);
+        }
+        await db.SaveChangesAsync();
+    }
+
+    private static IQueryable<Iperf3Result> ClientScope(NetworkOptimizerDbContext db) =>
+        db.Iperf3Results.Where(r => Storage.Helpers.Iperf3ResultQueries.ClientDirections.Contains(r.Direction));
+
+    private static IQueryable<Iperf3Result> ClientWanScope(NetworkOptimizerDbContext db) =>
+        db.Iperf3Results.Where(r => r.Direction == SpeedTestDirection.OpenSpeedTestWan);
+
+    /// <inheritdoc />
+    public async Task<SpeedTestHistoryPage> GetHistoryPageAsync(SpeedTestHistoryFilter filter, int page, int pageSize)
+    {
+        await using var db = await CreateSiteDbAsync();
+        // Retry first, so the page reads the paths it writes.
+        var retryCutoff = DateTime.UtcNow - PathRetryWindow;
+        var recent = await Storage.Helpers.Iperf3ResultQueries.WithoutRawJson(
+            ClientScope(db).AsNoTracking().Where(r => r.TestTime > retryCutoff), db).ToListAsync();
+        await RetryRecentPathAnalysisAsync(db, recent, "results");
+        return await Storage.Helpers.Iperf3ResultQueries.PageAsync(ClientScope(db), db, filter, page, pageSize);
+    }
+
+    /// <inheritdoc />
+    public async Task<int?> GetHistoryIndexAsync(SpeedTestHistoryFilter filter, int resultId)
+    {
+        await using var db = await CreateSiteDbAsync();
+        return await Storage.Helpers.Iperf3ResultQueries.IndexOfAsync(ClientScope(db), db, filter, resultId);
+    }
+
+    /// <inheritdoc />
+    public async Task<List<Iperf3Result>> GetMapResultsAsync(int hours)
+    {
+        await using var db = await CreateSiteDbAsync();
+        var query = ClientScope(db).AsNoTracking();
+        if (hours > 0)
+        {
+            var cutoff = DateTime.UtcNow.AddHours(-hours);
+            query = query.Where(r => r.TestTime >= cutoff);
+        }
+        return await Storage.Helpers.Iperf3ResultQueries.WithoutRawJson(
+            Storage.Helpers.Iperf3ResultQueries.NewestFirst(query), db).ToListAsync();
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> HasLocatedResultsAsync()
+    {
+        await using var db = await CreateSiteDbAsync();
+        return await ClientScope(db).AnyAsync(r => r.Latitude != null && r.Longitude != null);
+    }
+
+    /// <inheritdoc />
+    public async Task<SpeedTestResultsStamp> GetResultsStampAsync()
+    {
+        await using var db = await CreateSiteDbAsync();
+        return await Storage.Helpers.Iperf3ResultQueries.StampAsync(ClientScope(db));
+    }
+
+    /// <inheritdoc />
+    public async Task<SpeedTestResultsStamp> GetWanResultsStampAsync()
+    {
+        await using var db = await CreateSiteDbAsync();
+        return await Storage.Helpers.Iperf3ResultQueries.StampAsync(ClientWanScope(db));
+    }
+
+    /// <inheritdoc />
+    public async Task<List<Iperf3Result>> GetWanHistoryResultsAsync(int count)
+    {
+        await using var db = await CreateSiteDbAsync();
+        IQueryable<Iperf3Result> query = Storage.Helpers.Iperf3ResultQueries.NewestFirst(ClientWanScope(db).AsNoTracking());
+        if (count > 0)
+            query = query.Take(count);
+        var results = await Storage.Helpers.Iperf3ResultQueries.WithoutRawJson(query, db).ToListAsync();
+        await RetryRecentPathAnalysisAsync(db, results, "WAN results");
         return results;
     }
 
@@ -567,29 +663,7 @@ public class ClientSpeedTestService : IClientSpeedTestService
             query = query.Take(count);
 
         var results = await query.ToListAsync();
-
-        // Retry path analysis for results without valid paths
-        var retryWindow = DateTime.UtcNow.AddMinutes(-30);
-        var needsRetry = results.Where(r =>
-            r.TestTime > retryWindow &&
-            (r.PathAnalysis == null ||
-             r.PathAnalysis.Path == null ||
-             !r.PathAnalysis.Path.IsValid))
-            .Where(r => PathAnalysisRetryGate.TryClaim(nameof(ClientSpeedTestService), r.Id))
-            .ToList();
-
-        if (needsRetry.Count > 0)
-        {
-            _logger.LogInformation("Retrying path analysis for {Count} WAN results without valid paths", needsRetry.Count);
-            foreach (var result in needsRetry)
-            {
-                await AnalyzePathAsync(result);
-                BackfillFromPathAnalysis(result);
-                await SettleWifiRatesAsync(result);
-            }
-            await db.SaveChangesAsync();
-        }
-
+        await RetryRecentPathAnalysisAsync(db, results, "WAN results");
         return results;
     }
 
@@ -1084,8 +1158,8 @@ public class ClientSpeedTestService : IClientSpeedTestService
             return;
 
         // Backfill ClientMac from path destination
-        if (string.IsNullOrEmpty(result.ClientMac) && !string.IsNullOrEmpty(path.DestinationMac))
-            result.ClientMac = path.DestinationMac;
+        if (string.IsNullOrEmpty(result.ClientMac) && BackfillableClientMac(path) is { } destinationMac)
+            result.ClientMac = destinationMac;
 
         // A UniFi device running the test is never in the client list, so its name comes from the path
         if (string.IsNullOrEmpty(result.DeviceName) && TargetDeviceName(path) is { } targetDeviceName)
@@ -1125,10 +1199,29 @@ public class ClientSpeedTestService : IClientSpeedTestService
 
     /// <summary>
     /// The name of the UniFi device at the start of the path (an AP, switch, or gateway that ran the
-    /// test itself), or null when the path starts at a client or names nothing.
+    /// test itself), or null when the path starts at a client or names nothing. Null for external
+    /// paths: their order-0 hop is the gateway standing in for a remote client, not the test device.
     /// </summary>
+    /// <summary>
+    /// The path's destination MAC when it is the client's own. A remote client (Tailscale, Teleport, a remote-user VPN,
+    /// or any address outside the site) is traced to the gateway, whose MAC stands in as the destination: stored as the
+    /// client's, it merged every remote client's history with the gateway's.
+    /// </summary>
+    internal static string? BackfillableClientMac(NetworkPath? path) =>
+        path == null || string.IsNullOrEmpty(path.DestinationMac) || IsRemoteClientPath(path) ? null : path.DestinationMac;
+
+    /// <summary>Whether the path's destination is a remote client the gateway stands in for.</summary>
+    internal static bool IsRemoteClientPath(NetworkPath path) =>
+        path.Hops?.Any(h => h.Type is HopType.Tailscale or HopType.Teleport or HopType.Vpn) == true
+        || (path.IsExternalPath && !string.IsNullOrEmpty(path.DestinationMac)
+            && path.Hops?.Any(h => h.Type == HopType.Gateway
+                && string.Equals(h.DeviceMac, path.DestinationMac, StringComparison.OrdinalIgnoreCase)) == true);
+
     internal static string? TargetDeviceName(NetworkPath path)
     {
+        if (path.IsExternalPath)
+            return null;
+
         var first = path.Hops?.FirstOrDefault(h => h.Order == 0);
         return first is { Type: HopType.AccessPoint or HopType.Switch or HopType.Gateway }
             && !string.IsNullOrEmpty(first.DeviceName)

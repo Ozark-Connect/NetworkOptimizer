@@ -22,14 +22,21 @@ public class ClientIconSourceTests
     {
         var icon = ClientIconSource.Resolve(new UniFiClientResponse { AiIcon = AiIcon(25, 129, 257), DevIdOverride = 5528, DevId = 4841 });
 
-        icon.Should().Be(new ClientIconRef("ai-" + IconId + "_rev_ABCDEF0123456789", AiBase + "_129x129.png", SiteOwned: true));
+        icon.Should().Be(new ClientIconRef("ai-" + IconId + "_rev_ABCDEF0123456789", AiBase + "_257x257.png", SiteOwned: true));
     }
 
     [Fact]
-    public void CustomIcon_WithoutThe129Size_TakesTheNextLarger()
+    public void CustomIcon_WithoutThe257Size_TakesTheNextLarger()
     {
-        ClientIconSource.Resolve(new UniFiClientResponse { AiIcon = AiIcon(25, 101, 257) })!.SourceUrl
-            .Should().Be(AiBase + "_257x257.png");
+        ClientIconSource.Resolve(new UniFiClientResponse { AiIcon = AiIcon(25, 129, 512) })!.SourceUrl
+            .Should().Be(AiBase + "_512x512.png");
+    }
+
+    [Fact]
+    public void CustomIcon_WithNothingLarger_TakesTheLargest()
+    {
+        ClientIconSource.Resolve(new UniFiClientResponse { AiIcon = AiIcon(25, 101, 129) })!.SourceUrl
+            .Should().Be(AiBase + "_129x129.png");
     }
 
     [Fact]
@@ -50,7 +57,7 @@ public class ClientIconSourceTests
         var icon = ClientIconSource.Resolve(new UniFiClientResponse { IconFilename = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE" });
 
         icon.Should().Be(new ClientIconRef("ud-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-            "https://static.ui.com/fingerprint/ui/icons/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee_129x129.png", SiteOwned: false));
+            "https://static.ui.com/fingerprint/ui/icons/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee_257x257.png", SiteOwned: false));
     }
 
     [Fact]
@@ -87,9 +94,21 @@ public class ClientIconSourceTests
     }
 
     [Fact]
-    public void Fingerprint_FetchesEngineZeroAt129()
+    public void Fingerprint_FetchesEngineZeroAt257()
     {
-        ClientIconSource.CatalogUrl("fp-38").Should().Be("https://static.ui.com/fingerprint/0/38_129x129.png");
+        ClientIconSource.CatalogUrl("fp-38").Should().Be("https://static.ui.com/fingerprint/0/38_257x257.png");
+    }
+
+    [Theory]
+    [InlineData("https://static.ui.com/fingerprint/0/38_257x257.png", "https://static.ui.com/fingerprint/0/38_129x129.png")]
+    [InlineData("https://static.ui.com/fingerprint/ui/icons/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee_257x257.png",
+        "https://static.ui.com/fingerprint/ui/icons/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee_129x129.png")]
+    [InlineData("https://static.ui.com/fingerprint/0/38_129x129.png", null)]
+    [InlineData("https://static.ui.com/asn/7018_101x101.png", null)]
+    [InlineData("https://image.icon-gen.svc.ui.com/image/v2/abc_rev_A_257x257.png", null)]
+    public void CatalogIcon_FallsBackTo129(string url, string? expected)
+    {
+        ClientIconSource.FallbackUrl(url).Should().Be(expected);
     }
 
     [Theory]
@@ -267,7 +286,7 @@ public class ClientIconSourceTests
     {
         var map = new ClientIconMap("site-a", new Dictionary<string, string> { ["aa:bb:cc:dd:ee:ff"] = "fp-38" });
 
-        map.UrlFor("AA-BB-CC-DD-EE-FF").Should().Be("/api/client-icons/fp-38?site=site-a");
+        map.UrlFor("AA-BB-CC-DD-EE-FF").Should().Be("/api/client-icons/fp-38?site=site-a&s=257");
         map.UrlFor("00:11:22:33:44:55").Should().BeNull();
         map.UrlFor(null).Should().BeNull();
     }

@@ -595,6 +595,58 @@ public class HopLocationsTests
     };
 
     [Fact]
+    public void Resolve_ASlowReplyNamesTheGapThatDecidedAndTheDelay()
+    {
+        // Its own reply came back 28 ms late; bounded by the hop after it, it sits 0.3 ms from the Dallas router.
+        var found = HopLocations.Resolve(
+        [
+            ("198.51.100.1", null, 1.0),
+            ("203.0.113.6", "ae1.3511.edge2.Dallas1.net.lumen.tech", 15.7),
+            ("198.51.100.9", null, 44.0),
+            ("198.51.100.10", null, 16.0),
+        ], a => a == "198.51.100.9" ? new GeoInfo { CountryCode = "US" } : new GeoInfo());
+
+        found["198.51.100.9"].City.Should().Be("Dallas");
+        found["198.51.100.9"].Tooltip.Should().StartWith("0.3 ms from ae1, a Dallas router (slow reply: 28.0 ms)");
+    }
+
+    [Fact]
+    public void Resolve_AHopPlacedFromTheTracesDestinationNamesItAHost()
+    {
+        var found = HopLocations.Resolve(
+        [
+            ("198.51.100.1", null, 1.0),
+            ("198.51.100.9", null, 15.5),
+            ("203.0.113.6", "edge1.dfw1.cdn.example.net", 15.7),
+        ], a => a == "198.51.100.9" ? new GeoInfo { CountryCode = "US" } : new GeoInfo(), destination: "203.0.113.6");
+
+        found["198.51.100.9"].Tooltip.Should().StartWith("0.2 ms from edge1, a Dallas host");
+    }
+
+    [Theory]
+    [InlineData("Atlanta", "an")]
+    [InlineData("Omaha", "an")]
+    [InlineData("Dallas", "a")]
+    [InlineData("Utica", "a")]
+    public void ArticleFor_PicksAnBeforeAVowel(string city, string article) =>
+        HopLocations.ArticleFor(city).Should().Be(article);
+
+    [Fact]
+    public void Resolve_AnAnycastHostsHostnameNeverPlacesIt()
+    {
+        // Akamai's anycast loopback names one site (maa = Chennai); at 60 ms from a site with no other
+        // placed hop, nothing else could rule India out.
+        var found = HopLocations.Resolve(
+        [
+            ("100.64.0.1", null, 5.0),
+            ("23.0.0.1", "lo1.bharent-maa3.netarch.akamai.com", 60.2),
+        ], _ => new GeoInfo());
+
+        found.GetValueOrDefault("23.0.0.1")?.City.Should().NotBe("Chennai");
+        found.GetValueOrDefault("23.0.0.1")?.Source.Should().NotBe(HopLocationSource.Hostname);
+    }
+
+    [Fact]
     public void Resolve_AnycastAtTheEnd_DoesNotRuleOutTheHostnameCityBeforeIt()
     {
         var found = HopLocations.Resolve(
@@ -832,6 +884,90 @@ public class HopLocationsTests
         ], Geo, learned: Learned("198.51.100.31", "Los Angeles", 34.05, -118.24));
 
         found.GetValueOrDefault("198.51.100.31")?.Source.Should().NotBe(HopLocationSource.Learned);
+    }
+
+    [Fact]
+    public void Resolve_ALearnedCityTheRoundTripsRuleOut_SaysWhyInTheTooltip()
+    {
+        // 5 ms past a Kansas City router: too far to borrow its city, and Los Angeles is 2,200 km off.
+        var found = HopLocations.Resolve(
+        [
+            ("198.51.100.1", null, 1.0),
+            ("203.0.113.5", KansasCityRouter, 10.0),
+            ("198.51.100.21", null, 15.0),
+        ], Geo, learned: Learned("198.51.100.21", "Los Angeles", 34.05, -118.24));
+
+        found["198.51.100.21"].Text.Should().Be("United States");
+        found["198.51.100.21"].Tooltip.Should().EndWith(
+            "An earlier trace placed it in Los Angeles: too far from Kansas City for this trace's round trips.");
+    }
+
+    [Fact]
+    public void Learnable_AHopPlacedByTheTracesGeoLite2Start_IsNotLearned()
+    {
+        // A cellular WAN's first public hop, 41 ms out, which GeoLite2 places at the carrier's registration: the hop
+        // beside it borrows that city for this trace only. The hop beside a hostname-placed router is still learned.
+        (string?, string?, double?)[] hops =
+        [
+            ("100.64.0.1", null, 0.4),
+            ("198.51.100.20", null, 41.0),
+            ("198.51.100.21", null, 42.0),
+            ("203.0.113.5", KansasCityRouter, 60.0),
+            ("203.0.113.6", null, 61.0),
+            ("192.0.2.9", null, 62.0),
+        ];
+        var found = HopLocations.Resolve(hops, Geo, destination: "192.0.2.9");
+
+        found["198.51.100.21"].Source.Should().Be(HopLocationSource.Neighbor);
+        found["198.51.100.21"].City.Should().Be("San Diego");
+        found["203.0.113.6"].Source.Should().Be(HopLocationSource.Neighbor);
+        HopLocations.Learnable(hops, found, Geo, DateTime.UtcNow).Select(h => h.Address)
+            .Should().BeEquivalentTo(["203.0.113.5", "203.0.113.6"]);
+    }
+
+    [Fact]
+    public void Resolve_TwoLearnedCitiesTheRoundTripsCannotBothFit_KeepOnlyTheEarlierHops()
+    {
+        // A cellular WAN: private hops, then two transit hops a few ms apart that only earlier traces placed, both
+        // bounded by the anycast destination. Dallas and a Los Angeles suburb 1,900 km away cannot both be right.
+        var learned = new Dictionary<string, LearnedHop>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["198.51.100.21"] = new("198.51.100.21", "Dallas", "US", 32.78, -96.80, HopLocationSource.Neighbor, "0.0 ms from 192.0.2.91", DateTime.UtcNow),
+            ["192.0.2.90"] = new("192.0.2.90", "Quail Valley", "US", 33.70, -117.25, HopLocationSource.Neighbor, "28.8 ms from 192.0.2.92", DateTime.UtcNow),
+        };
+        var found = HopLocations.Resolve(
+        [
+            ("100.64.0.1", null, 0.4),
+            ("172.16.0.1", null, 45.1),
+            ("198.51.100.21", null, 59.3),
+            ("192.0.2.90", null, 54.7),
+            ("8.8.8.8", "dns.google", 42.5),
+        ], Geo, learned: learned, destination: "8.8.8.8");
+
+        found["198.51.100.21"].Text.Should().Be("Dallas, United States");
+        found.GetValueOrDefault("192.0.2.90")?.Source.Should().NotBe(HopLocationSource.Learned);
+    }
+
+    [Fact]
+    public void Resolve_ALearnedCityOnASlowReplyingHop_RulesOutNoLaterLearnedCity()
+    {
+        // Los Angeles answers its own pings at 186 ms, bounded to 50 ms by the hop after it: its true round trip can be
+        // as low as the 18 ms before it, which leaves Dallas in reach.
+        var learned = new Dictionary<string, LearnedHop>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["198.51.100.21"] = new("198.51.100.21", "Los Angeles", "US", 34.05, -118.24, HopLocationSource.Hostname, "From the router's hostname (lsanca07)", DateTime.UtcNow),
+            ["192.0.2.90"] = new("192.0.2.90", "Dallas", "US", 32.78, -96.80, HopLocationSource.Hostname, "From the router's hostname (dllstx14)", DateTime.UtcNow),
+        };
+        var found = HopLocations.Resolve(
+        [
+            ("100.64.0.1", null, 1.9),
+            ("192.0.2.89", null, 18.2),
+            ("198.51.100.21", null, 186.6),
+            ("192.0.2.90", null, 50.6),
+        ], Geo, learned: learned);
+
+        found["198.51.100.21"].Text.Should().Be("Los Angeles, United States");
+        found["192.0.2.90"].Text.Should().Be("Dallas, United States");
     }
 
     [Fact]

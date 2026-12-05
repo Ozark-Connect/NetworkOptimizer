@@ -13,6 +13,7 @@ src/cfspeedtest/cfspeedtest*
 .vscode/
 *.user
 *.suo
+.idea/
 
 # .NET
 *.dll

@@ -26,12 +26,43 @@ public class ClientBodyClassTests
     }
 
     [Fact]
-    public void UndetectedClient_IsTheSmallestBody()
+    public void UndetectedClient_IsTheSmallestBody_ButAThermostat()
     {
         Assert.Same(ClientBodyClass.Small, ClientBodyClass.For(ClientDeviceCategory.Unknown));
-        foreach (var category in Enum.GetValues<ClientDeviceCategory>())
+        // A thermostat's size is known, so it alone draws smaller.
+        foreach (var category in Enum.GetValues<ClientDeviceCategory>().Where(c => c != ClientDeviceCategory.SmartThermostat))
             Assert.True(ClientBodyClass.For(category).SizeM >= ClientBodyClass.Small.SizeM);
     }
+
+    [Fact]
+    public void AThermostat_IsSmall_AndHugsTheWall()
+    {
+        var body = ClientBodyClass.For(ClientDeviceCategory.SmartThermostat, devTypeId: 63);
+
+        Assert.Equal(0.12, body.SizeM);
+        Assert.Equal(ClientBodyDepth.Thin, body.Depth);
+        Assert.True(body.WallFlat);
+    }
+
+    [Theory]
+    [InlineData(null, "Nest Thermostat E")]
+    [InlineData("Hallway Thermostat", null)]
+    public void AThermostatFiledAsAGenericSmartDevice_IsStillAThermostat(string? name, string? productName)
+    {
+        // UniFi types a Nest Thermostat as a Smart Device (51), which the audit files as IoT.
+        var body = ClientBodyClass.For(ClientDeviceCategory.IoTGeneric, devTypeId: 51, name: name, productName: productName);
+
+        Assert.Equal(0.12, body.SizeM);
+        Assert.True(body.WallFlat);
+    }
+
+    [Theory]
+    [InlineData(70)]
+    [InlineData(253)]
+    [InlineData(277)]
+    [InlineData(279)]
+    public void AHeaterFiledAsAThermostat_KeepsTheUndetectedSize(int devTypeId) =>
+        Assert.Same(ClientBodyClass.Small, ClientBodyClass.For(ClientDeviceCategory.SmartThermostat, devTypeId));
 
     [Fact]
     public void ATelevision_IsAboutTwiceADesktop_AndHugsTheWall()
@@ -42,6 +73,34 @@ public class ClientBodyClassTests
         Assert.True(tv.WallFlat);
         Assert.False(desktop.WallFlat);
         Assert.InRange(tv.SizeM / desktop.SizeM, 2.0, 2.5);
+    }
+
+    [Theory]
+    [InlineData("Roku Streaming Stick Plus")]
+    [InlineData("Chromecast with Google TV")]
+    [InlineData("Fire TV Stick 4K")]
+    [InlineData("Apple TV 4K")]
+    [InlineData("NVIDIA Shield TV")]
+    public void ASmartTvType_ThatIsAStreamingPlayer_IsASmallBox(string productName)
+    {
+        var body = ClientBodyClass.For(ClientDeviceCategory.SmartTV, 31, "Living Room", productName);
+
+        Assert.Equal(0.3, body.SizeM);
+        Assert.Equal(ClientBodyDepth.Mid, body.Depth);
+        Assert.False(body.WallFlat);
+    }
+
+    [Theory]
+    [InlineData("Roku TV")]
+    [InlineData("Toshiba Fire TV Edition")]
+    [InlineData("Samsung Smart TV")]
+    [InlineData(null)]
+    public void ATelevisionProduct_StaysATelevision(string? productName)
+    {
+        var body = ClientBodyClass.For(ClientDeviceCategory.SmartTV, 31, "Living Room", productName);
+
+        Assert.Equal(1.1, body.SizeM);
+        Assert.True(body.WallFlat);
     }
 
     [Theory]
@@ -67,6 +126,7 @@ public class ClientBodyClassTests
 
         Assert.Equal(0.85, body.SizeM);
         Assert.Equal(ClientBodyDepth.Deep, body.Depth);
+        Assert.True(body.WallFlat); // stands against a wall, its back to it, like a TV
     }
 
     [Theory]

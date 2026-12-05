@@ -7,7 +7,7 @@ namespace NetworkOptimizer.Web.Tests.IspHealth;
 /// <summary>
 /// Unit tests for the pure Access Layer Physical Link scorer: optical (PON/AE) margin-to-floor
 /// grading, the bounded born-lossy bracket, the display-only split-ratio inference, DOCSIS RF/FEC
-/// (3.0 vs 3.1) scoring, and cellular passthrough.
+/// (3.0 vs 3.1) scoring, and the cellular signal quality curve.
 /// </summary>
 public class PhysicalLinkScorerTests
 {
@@ -354,8 +354,31 @@ public class PhysicalLinkScorerTests
 
     // ---- Cellular ----
 
+    [Theory]
+    [InlineData(100, 100)]
+    [InlineData(95, 100)]
+    [InlineData(90, 98)]
+    [InlineData(84, 96)]   // between anchors: linear (96.2)
+    [InlineData(80, 95)]
+    [InlineData(60, 88)]
+    [InlineData(40, 75)]
+    [InlineData(25, 55)]
+    [InlineData(10, 20)]
+    [InlineData(0, 0)]
+    public void Cellular_signal_quality_maps_through_the_curve(int quality, int expected)
+    {
+        var result = PhysicalLinkScorer.Score(new PhysicalLinkInput
+        {
+            Medium = PhysicalMedium.Cellular,
+            SourceName = "U5G",
+            SignalQuality = quality,
+            NetworkMode = "5G SA"
+        }, null, Weight);
+        result.Factor.Score.Should().Be(expected);
+    }
+
     [Fact]
-    public void Cellular_passes_signal_quality_through()
+    public void Cellular_excellent_signal_scores_high_with_no_issue()
     {
         var result = PhysicalLinkScorer.Score(new PhysicalLinkInput
         {
@@ -364,8 +387,36 @@ public class PhysicalLinkScorerTests
             SignalQuality = 80,
             NetworkMode = "5G SA"
         }, null, Weight);
-        result.Factor.Score.Should().Be(80);
+        result.Factor.Score.Should().Be(95);
+        result.Factor.ValueText.Should().Contain("Signal 80/100");
         result.Issues.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Cellular_sustained_dip_pulls_the_score_halfway_down()
+    {
+        // Median 80 scores 95; a 10th percentile of 25 scores 55; the cap averages them to 75.
+        var result = PhysicalLinkScorer.Score(new PhysicalLinkInput
+        {
+            Medium = PhysicalMedium.Cellular,
+            SourceName = "U5G",
+            SignalQuality = 80,
+            SignalQualityWorst = 25
+        }, null, Weight);
+        result.Factor.Score.Should().Be(75);
+    }
+
+    [Fact]
+    public void Cellular_steady_signal_is_not_capped()
+    {
+        var result = PhysicalLinkScorer.Score(new PhysicalLinkInput
+        {
+            Medium = PhysicalMedium.Cellular,
+            SourceName = "U5G",
+            SignalQuality = 80,
+            SignalQualityWorst = 80
+        }, null, Weight);
+        result.Factor.Score.Should().Be(95);
     }
 
     [Fact]

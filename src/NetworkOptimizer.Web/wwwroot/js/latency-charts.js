@@ -5,15 +5,16 @@
 // device-health-charts, and future chart sets share one implementation.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=10';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=13';
 import { valueSortedTooltip, tooltipHeld } from './chart-tooltip.js?v=22';
-import { renderFilterReset, renderInactiveToggle, isFiltered } from './chart-filter.js?v=6';
+import { renderFilterReset, renderInactiveToggle, isFiltered } from './chart-filter.js?v=7';
 import { downloadColor, uploadColor } from './chart-colors.js?v=2';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
-import { formatBps, formatBpsAxis } from './chart-format.js?v=2';
+import { formatBps, formatBpsAxis, formatMs } from './chart-format.js?v=3';
+import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
 const WINDOW_TAB = 'latency';
@@ -246,8 +247,17 @@ function baseChartOpts(type, yTitle, yFormatter, extraOpts, group = SYNC_GROUP) 
 
 
 function buildRttOpts() {
+    // The axis keeps one decimal; the tooltip names the unit and keeps two below 1 ms.
     return baseChartOpts('line', 'ms',
-        v => v != null ? v.toFixed(1) : '');
+        v => v != null ? v.toFixed(1) : '',
+        {
+            tooltip: {
+                theme: 'dark',
+                shared: true,
+                x: { formatter: noTime.chartTooltipFormatter() },
+                custom: ctx => valueSortedTooltip(ctx, { format: formatMs }),
+            },
+        });
 }
 
 function buildLossOpts() {
@@ -625,7 +635,17 @@ function notifyLanFlakyHints(data) {
     } catch { }
 }
 
-async function loadAndUpdate() {
+// The loading overlay counts every load; the load itself is untouched (see chart-reveal.js).
+const reveal = createReveal();
+function loadAndUpdate() { return reveal.track(loadAndUpdateCore()); }
+
+/** The page's deep-link framing is done: the overlay drops once the newest load settles. */
+export function armReveal() { reveal.arm(); }
+
+/** Overlay back up for framing the page runs after the first reveal; armReveal() ends it. */
+export function holdReveal() { reveal.hold(); }
+
+async function loadAndUpdateCore() {
     // The category this load fetches: a load still in flight for the one before must not settle a pending solo.
     const loadCategory = currentCategory;
     const data = await fetchData();
@@ -953,6 +973,7 @@ export async function mount(elId, initialWanScope, initialCategory) {
     if (!container) return;
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
+    reveal.attach(container);
 
     // The range buttons are page markup and outlive an unmount: a link's custom window left the custom
     // range button lit, with its clear, on the next mount. Both are set from this mount's state.
@@ -1007,7 +1028,8 @@ export async function mount(elId, initialWanScope, initialCategory) {
         });
     });
 
-    // A chip or a stats row under the pointer marks its target's route on the Path Map.
+    // A chip or a stats row under the pointer marks its target's route on the Path Map. Mouse only:
+    // a tap raises the hover with no matching leave, so the other lines stayed faded after a press.
     if (!container._pathMapHover) {
         container._pathMapHover = true;
         let hovered = null;
@@ -1017,14 +1039,15 @@ export async function mount(elId, initialWanScope, initialCategory) {
             const row = target.closest?.('.latency-stats-table tr')?.querySelector('[data-stat-id]');
             return row ? [row.dataset.statId] : null;
         };
-        container.addEventListener('mouseover', e => {
+        container.addEventListener('pointerover', e => {
+            if (e.pointerType !== 'mouse') return;
             const ids = idsAt(e.target);
             const key = ids ? ids.join(',') : null;
             if (key === hovered) return;
             hovered = key;
             emitTargetHover(ids);
         });
-        container.addEventListener('mouseleave', () => { if (hovered) { hovered = null; emitTargetHover(null); } });
+        container.addEventListener('pointerleave', () => { if (hovered) { hovered = null; emitTargetHover(null); } });
     }
 
     // Preset range buttons: a preset is saved as the reader's own, so it ends a link (a shift or a drag does not).
@@ -1296,6 +1319,7 @@ export function soloTarget(targetId) {
 }
 
 export function unmount() {
+    reveal.detach();
     stopPoll();
     if (outsideClickHandler) { document.removeEventListener('click', outsideClickHandler); outsideClickHandler = null; }
     if (visibilityObserver) { visibilityObserver.disconnect(); visibilityObserver = null; }

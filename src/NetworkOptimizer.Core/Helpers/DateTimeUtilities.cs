@@ -42,6 +42,50 @@ public static class DateTimeUtilities
             : UtcOffsetLabel(offset);
     }
 
+    /// <summary>
+    /// Reads a gateway's default <c>date</c> output ("Tue Dec  1 05:55:15 CST 2026") as UTC.
+    /// The gateway clock runs on the console's zone, so the wall time is read in
+    /// <paramref name="siteZone"/>, but only when its abbreviation there matches; "UTC"/"GMT" read as UTC.
+    /// Anything else returns false, so a caller shows the raw text rather than a wrong hour.
+    /// </summary>
+    public static bool TryParseGatewayDate(string? text, TimeZoneInfo? siteZone, out DateTime utc)
+    {
+        utc = default;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var m = System.Text.RegularExpressions.Regex.Match(text.Trim(),
+            @"^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{1,2}:\d{2}:\d{2})\s+(\S+)\s+(\d{4})$");
+        if (!m.Success
+            || !DateTime.TryParseExact($"{m.Groups[1].Value} {m.Groups[2].Value} {m.Groups[5].Value} {m.Groups[3].Value}",
+                "MMM d yyyy H:mm:ss", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var wall))
+            return false;
+
+        var abbreviation = m.Groups[4].Value;
+        if (abbreviation is "UTC" or "GMT")
+        {
+            utc = DateTime.SpecifyKind(wall, DateTimeKind.Utc);
+            return true;
+        }
+        if (siteZone == null || siteZone.IsInvalidTime(wall)) return false;
+
+        // The fall-back hour happens twice; the abbreviation says which one. A zone with no settled
+        // abbreviation (its label is "UTC+01:00") cannot be checked, so outside that hour it is trusted.
+        var ambiguous = siteZone.IsAmbiguousTime(wall);
+        var offsets = ambiguous ? siteZone.GetAmbiguousTimeOffsets(wall) : [siteZone.GetUtcOffset(wall)];
+        foreach (var offset in offsets)
+        {
+            var candidate = DateTime.SpecifyKind(wall - offset, DateTimeKind.Utc);
+            var label = ZoneAbbreviation(siteZone, candidate);
+            if (string.Equals(label, abbreviation, StringComparison.Ordinal)
+                || (!ambiguous && label.StartsWith("UTC", StringComparison.Ordinal) && label.Length > 3))
+            {
+                utc = candidate;
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>"UTC-05:00" for the offset <paramref name="zone"/> has in force at <paramref name="instant"/>.</summary>
     public static string UtcOffsetLabel(TimeZoneInfo zone, DateTime instant) =>
         UtcOffsetLabel(zone.GetUtcOffset(new DateTimeOffset(AsUtc(instant))));

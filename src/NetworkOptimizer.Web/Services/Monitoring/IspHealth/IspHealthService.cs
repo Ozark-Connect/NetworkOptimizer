@@ -1,9 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
+using NetworkOptimizer.Web.Services.Monitoring.PathMap;
 
 namespace NetworkOptimizer.Web.Services.Monitoring.IspHealth;
 
@@ -595,6 +595,9 @@ public class IspHealthService
         // Upstream Discovery's traces. ISP Health uses these to confirm one hop routes
         // through another before its jitter absolves the other. No live traceroute here.
         Dictionary<string, List<string>> ancestorIpsByTargetId;
+        // TargetId -> the ASNs its confirmed route crosses (every stored row's, in order). IX Peering
+        // reads it: ancestry names only the monitored hops, so it misses a transit ASN's other routers.
+        Dictionary<string, List<int>> pathAsnsByTargetId;
         // TargetId -> persisted hop distance (lowest TTL seen across traces). The canonical
         // nearest-first ordering for the outage shape; absent for targets never traced
         // (the trace map landed post-launch), where the caller falls back to RTT.
@@ -702,6 +705,16 @@ public class IspHealthService
                     g => g.Key,
                     g => g.SelectMany(d => (d.AncestorHopIps ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries))
                         .Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+            // Each row's confirmed route, read once for the two maps below.
+            var stableRouteByRow = discoveries.ToDictionary(d => d.Id, d => StoredRoutes.ReadState(d.RouteJson)?.Stable);
+            FillTransitAncestryFromRoutes(ancestorIpsByTargetId, targets, stableRouteByRow.Values.Where(r => r != null).Select(r => r!));
+            pathAsnsByTargetId = discoveries
+                .Where(d => targetIdById.ContainsKey(d.MonitoringTargetId!.Value))
+                .GroupBy(d => targetIdById[d.MonitoringTargetId!.Value])
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.SelectMany(d => RouteSignature.Asns(stableRouteByRow[d.Id]?.Signature))
+                        .Distinct().ToList());
             // Ancestor data exists when any row carries the (non-null) column - distinguishes
             // "no discovery yet / pre-ancestor data" from "on-path but no upstream ancestors".
             hopOrderKnown = discoveries.Any(d => d.AncestorHopIps != null);
@@ -1052,6 +1065,7 @@ public class IspHealthService
                 // Hops proven upstream of this destination, so its clean end-to-end jitter
                 // can absolve an ICMP-deprioritized ISP hop it provably routes through.
                 AncestorIps = ancestorIpsByTargetId.TryGetValue(t.TargetId, out var destAnc) ? destAnc : new List<string>(),
+                PathAsns = pathAsnsByTargetId.TryGetValue(t.TargetId, out var destAsns) ? destAsns : new List<int>(),
                 // Internet/CDN endpoint (by TargetType): path-shift correlation prefers an
                 // on-path ISP/transit hop over these as the event label.
                 IsDestination = true
@@ -1667,7 +1681,10 @@ public class IspHealthService
     /// <summary>
     /// The episodes that point at the ISP's upstream: analyzed, degraded destinations across at
     /// least <paramref name="minAsns"/> networks, and not the access-layer verdict (Packet Loss
-    /// and Uptime already grade the access layer).
+    /// and Uptime already grade the access layer). Two networks degrading together is the ISP's to
+    /// answer for: its return path or the transit it buys (usually ingress capacity), which a forward
+    /// trace cannot see. Never exempt one because a clean control crossed the ISP: that control can
+    /// come home over a different ingress.
     /// </summary>
     internal static List<PathCongestionEpisode> ScorablePathCongestion(IEnumerable<PathEpisode> episodes,
         IReadOnlyDictionary<int, int?> asnByTargetId, IReadOnlySet<int> destinationAsns,
@@ -2749,9 +2766,18 @@ public class IspHealthService
                 .OrderByDescending(r => r.TestTime)
                 .Select(r => new
                 {
-                    r.TestTime, r.DownloadBitsPerSecond, r.UploadBitsPerSecond, r.PingMs, r.DownloadLatencyMs, r.UploadLatencyMs,
-                    r.IdleLossPercent, r.IdleLossProbes, r.DownloadLossPercent, r.DownloadLossProbes,
-                    r.UploadLossPercent, r.UploadLossProbes,
+                    r.TestTime,
+                    r.DownloadBitsPerSecond,
+                    r.UploadBitsPerSecond,
+                    r.PingMs,
+                    r.DownloadLatencyMs,
+                    r.UploadLatencyMs,
+                    r.IdleLossPercent,
+                    r.IdleLossProbes,
+                    r.DownloadLossPercent,
+                    r.DownloadLossProbes,
+                    r.UploadLossPercent,
+                    r.UploadLossProbes,
                 })
                 .ToListAsync(ct);
             return results
@@ -3080,6 +3106,40 @@ public class IspHealthService
             }
         }
         return (grading, allClusters, chartClusters);
+    }
+
+    /// <summary>
+    /// Gives a Transit target with no stored ancestry the monitored hops before it on the confirmed
+    /// routes that cross it. Discovery records ancestry only for a hop that answered in one of its own
+    /// sweep traces, and a router that stayed silent there still answers the hourly route traces. A
+    /// target that has ancestry keeps it.
+    /// </summary>
+    /// <param name="routes">The scored WAN's confirmed routes (<see cref="StoredRouteState.Stable"/>).</param>
+    internal static void FillTransitAncestryFromRoutes(Dictionary<string, List<string>> ancestorIpsByTargetId,
+        IReadOnlyList<MonitoringTarget> targets, IEnumerable<StoredRoute> routes)
+    {
+        var bare = targets.Where(t => t.TargetType == MonitoringTargetType.Transit && !string.IsNullOrEmpty(t.Address)
+            && (!ancestorIpsByTargetId.TryGetValue(t.TargetId, out var have) || have.Count == 0)).ToList();
+        if (bare.Count == 0) return;
+
+        // Ancestry names monitored hops only, as discovery's does.
+        var monitored = targets
+            .Where(t => t.TargetType is MonitoringTargetType.AccessIsp or MonitoringTargetType.Transit && !string.IsNullOrEmpty(t.Address))
+            .Select(t => t.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var paths = routes
+            .Select(r => r.Hops.Where(h => h.Address != null).OrderBy(h => h.Ttl).Select(h => h.Address!).ToList())
+            .ToList();
+        foreach (var target in bare)
+        {
+            var before = new List<string>();
+            foreach (var path in paths)
+            {
+                var at = path.FindIndex(a => string.Equals(a, target.Address, StringComparison.OrdinalIgnoreCase));
+                if (at > 0) before.AddRange(path.Take(at).Where(monitored.Contains));
+            }
+            if (before.Count > 0)
+                ancestorIpsByTargetId[target.TargetId] = before.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
     }
 
     /// <summary>

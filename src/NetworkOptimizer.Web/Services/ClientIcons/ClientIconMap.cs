@@ -74,9 +74,12 @@ public sealed class ClientIconMap
     public string? UrlFor(string? mac) =>
         mac != null && _keyByMac.TryGetValue(NormalizeMac(mac), out var key) ? Url(_slug, key) : null;
 
-    /// <summary>The served URL of an icon key. The site parameter picks the site whose custom icons it may be.</summary>
+    /// <summary>
+    /// The served URL of an icon key. The site parameter picks the site whose custom icons it may be; the size
+    /// parameter changes the URL with the fetched size, since browsers keep an icon as immutable.
+    /// </summary>
     public static string Url(string slug, string key) =>
-        $"/api/client-icons/{key}?{SiteContextService.SiteQueryParam}={Uri.EscapeDataString(slug)}";
+        $"/api/client-icons/{key}?{SiteContextService.SiteQueryParam}={Uri.EscapeDataString(slug)}&s={ClientIconSource.Size}";
 
     /// <summary>Lowercase with colons, as the console reports a MAC.</summary>
     public static string NormalizeMac(string mac) => mac.Trim().Replace('-', ':').ToLowerInvariant();

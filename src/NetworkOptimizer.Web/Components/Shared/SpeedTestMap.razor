@@ -342,8 +342,17 @@ else
         }
     }
 
+    /// <summary>
+    /// Whether the host's whole history, not just <see cref="Results"/>, has a located result. A host that
+    /// passes only a time window sets it, so the card (and the slider that widens the window) stays when
+    /// the window has none.
+    /// </summary>
+    [Parameter]
+    public bool HasLocatedHistory { get; set; }
+
     // Check raw results for any location data (not filtered) - determines if map card shows at all
-    private bool HasAnyLocationData => Results.Any(r => r.Latitude.HasValue && r.Longitude.HasValue);
+    private bool HasAnyLocationData => HasLocatedHistory
+        || Results.Any(r => r.Latitude.HasValue && r.Longitude.HasValue);
 
     // Whether there are any AP markers (placed or unplaced) passed to this component
     private bool HasAnyApMarkers => ApMarkers.Any();
@@ -551,6 +560,10 @@ else
         // Load networks for VPN detection
         _networks = await ConnectionService.GetNetworksAsync();
         _tailnet = await Tailscale.GetPeersAsync();
+
+        // The map can draw before these loads finish; redraw so popups and badges use them
+        if (mapInitialized)
+            await UpdateMarkers(fitBounds: false);
     }
 
     /// <summary>The site's tailnet, which names a Tailscale result that has no device name of its own.</summary>
@@ -743,8 +756,8 @@ else
                     if (window._speedTestMaps['{mapId}']) return;
 
                     const map = L.map('{mapId}', {{ maxZoom: 22 }}).setView([39.8, -98.6], 4);
-                    // The wheel zooms after the pointer rests on the map or a click (wheel-gate.js).
-                    if (window.WheelGate) window.WheelGate.leaflet(map);
+                    // The wheel zooms, and one finger pans, after a rest or a tap on the map (wheel-gate.js).
+                    if (window.WheelGate) window.WheelGate.leaflet(map, {{ touch: true }});
                     const isDemoMode = {IsDemoMode.ToString().ToLower()};
                     // Demo mode: use Voyager no-labels (better rendering than light_nolabels)
                     // CartoDB tiles only go to zoom 18, OSM goes to 19
@@ -931,6 +944,23 @@ else
                     if (window.MapAddressSearch) {{
                         window._speedTestMaps['{mapId}'].addrSearch = window.MapAddressSearch.add(map, {{ position: 'topright' }});
                     }}
+
+                    // Signal Map, under the search: where the floor plans and AP spots on this map are edited.
+                    const SignalLink = L.Control.extend({{
+                        options: {{ position: 'topright' }},
+                        onAdd: function () {{
+                            const col = L.DomUtil.create('div', 'fp-view-controls');
+                            const a = L.DomUtil.create('a', 'lfm2d-btn', col);
+                            a.href = '/wifi-optimizer?tab=floorplan';
+                            a.setAttribute('data-tooltip', 'Open Signal Map to Edit Floorplan');
+                            a.setAttribute('data-tooltip-hover-only', '');
+                            a.setAttribute('aria-label', 'Open Signal Map to Edit Floorplan');
+                            a.innerHTML = '<svg xmlns=""http://www.w3.org/2000/svg"" width=""16"" height=""16"" viewBox=""0 0 24 24"" fill=""none"" stroke=""currentColor"" stroke-width=""2"" stroke-linecap=""round"" stroke-linejoin=""round""><path d=""M12 2H3.5A1.5 1.5 0 0 0 2 3.5v17A1.5 1.5 0 0 0 3.5 22h17a1.5 1.5 0 0 0 1.5-1.5V12""/><circle cx=""6"" cy=""18"" r=""1.4"" fill=""currentColor"" stroke=""none""/><path d=""M6 13a5 5 0 0 1 5 5""/><path d=""M6 8.5a9.5 9.5 0 0 1 9.5 9.5""/><path d=""M15.6 6.1 19.2 2.5a1.7 1.7 0 0 1 2.4 2.4L18 8.5l-3.6 1.1Z""/></svg>';
+                            L.DomEvent.disableClickPropagation(col);
+                            return col;
+                        }}
+                    }});
+                    new SignalLink().addTo(map);
                 }})();
             ");
 
@@ -1587,7 +1617,8 @@ else
 
     /// <summary>Source label for a result: Tailscale, VPN, Teleport, WAN, or null for the LAN.</summary>
     private string? DetectVpnType(Iperf3Result result) =>
-        SpeedTestClientSource.Detect(result.DeviceHost, _networks, result.ClientMac, _tailnet.IsPeer);
+        SpeedTestClientSource.Detect(result.DeviceHost, _networks, result.ClientMac, _tailnet.IsPeer,
+            result.PathAnalysis?.Path?.Hops?.Select(h => h.Type).ToList());
 
     /// <summary>Channel and its width, or nothing when the channel is unknown.</summary>
     private static string FormatChannelForTooltip(int? channel, int? widthMhz)
@@ -1616,7 +1647,7 @@ else
 
     private string BuildPopup(Iperf3Result result, bool isExternal)
     {
-        var deviceName = result.DeviceName ?? _tailnet.NameFor(result.DeviceHost) ?? result.DeviceHost;
+        var deviceName = SpeedTestClientSource.DisplayName(result, _tailnet) ?? result.DeviceHost;
         var time = result.TestTime.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DayTime, DisplayFormat.Culture);
 
         // Determine badge based on VPN detection
@@ -1717,8 +1748,8 @@ else
         }
         if (ShowDashboardLinks && !string.IsNullOrEmpty(result.DeviceHost))
         {
-            var ip = System.Net.WebUtility.HtmlEncode(result.DeviceHost);
-            html += $"<a href='/client-dashboard?ip={ip}&amp;tab=speed&amp;range=30d' class='map-popup-link'>Client Performance \u2192</a>";
+            var href = System.Net.WebUtility.HtmlEncode(ClientPerformanceLink.Href(result.ClientMac, result.DeviceHost, "tab=speed&range=30d"));
+            html += $"<a href='{href}' class='map-popup-link'>Client Performance \u2192</a>";
         }
         html += "</span>";
         html += "</div>";

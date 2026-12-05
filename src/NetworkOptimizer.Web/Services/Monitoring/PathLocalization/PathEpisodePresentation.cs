@@ -293,18 +293,19 @@ public static class PathEpisodePresentation
         return symptom.Contains("slower") ? "Still slow" : symptom.StartsWith("losing") ? "Still losing packets" : "Still degraded";
     }
 
-    /// <summary>"losing packets (peak 27%)", "running 42 ms slower", or both, from the worst degraded target.</summary>
+    /// <summary>"losing packets (peak 27%)", "running up to 42 ms slower", or both, from the worst degraded target.</summary>
     internal static string Symptom(PathEpisodeView e)
     {
         var worst = e.Degraded.OrderByDescending(t => t.PeakLossPct ?? 0).ThenByDescending(t => (t.PeakRttMs ?? 0) - (t.BaselineRttMs ?? 0)).FirstOrDefault();
         var parts = new List<string>();
         if (worst?.PeakLossPct is double loss && loss >= 0.5) parts.Add($"losing packets (peak {Percent(loss)})");
         // A few ms either way is ordinary window-to-window noise, not a symptom worth naming.
-        if (worst?.BaselineRttMs is double b && worst.PeakRttMs is double p && p - b >= 5) parts.Add($"running {p - b:0} ms slower");
+        // "Up to": the figure is the worst target's peak, and the sentence names every degraded target.
+        if (worst?.BaselineRttMs is double b && worst.PeakRttMs is double p && p - b >= 5) parts.Add($"running up to {p - b:0} ms slower");
         return parts.Count == 0 ? "degraded" : string.Join(" and ", parts);
     }
 
-    /// <summary>"lost packets for 18 min (peak 46%)", "ran 42 ms slower for 18 min", or both, from the worst degraded target.</summary>
+    /// <summary>"lost packets for 18 min (peak 46%)", "ran up to 42 ms slower for 18 min", or both, from the worst degraded target.</summary>
     internal static string PastSymptom(PathEpisodeView e, string duration)
     {
         var worst = e.Degraded.OrderByDescending(t => t.PeakLossPct ?? 0).ThenByDescending(t => (t.PeakRttMs ?? 0) - (t.BaselineRttMs ?? 0)).FirstOrDefault();
@@ -312,9 +313,9 @@ public static class PathEpisodePresentation
         var slower = worst?.BaselineRttMs is double b && worst.PeakRttMs is double p && p - b >= 5 ? p - b : (double?)null;
         return (lost, slower) switch
         {
-            (double l, double s) => $"lost packets and ran {s:0} ms slower for {duration} (peak {Percent(l)} loss)",
+            (double l, double s) => $"lost packets and ran up to {s:0} ms slower for {duration} (peak {Percent(l)} loss)",
             (double l, null) => $"lost packets for {duration} (peak {Percent(l)})",
-            (null, double s) => $"ran {s:0} ms slower for {duration}",
+            (null, double s) => $"ran up to {s:0} ms slower for {duration}",
             _ => $"degraded for {duration}"
         };
     }

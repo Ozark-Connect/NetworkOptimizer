@@ -7,6 +7,7 @@
 @inject NetworkOptimizer.Web.Services.IMonitoringTargetService TargetService
 @inject Microsoft.JSInterop.IJSRuntime JS
 @inject NetworkOptimizer.Web.Services.Monitoring.MonitoringPathView PathView
+@inject IDisplayTimeZone DisplayTime
 
 <div class="card">
     <div class="card-header card-header-collapsible" @onclick="ToggleCollapse">
@@ -186,7 +187,7 @@
                                 }
                                 else if (!t.Enabled)
                                 {
-                                    <span class="text-muted">paused</span>
+                                    <span class="text-muted" data-tooltip="@PausedTooltip(t)">paused</span>
                                 }
                                 else if (latest != null)
                                 {
@@ -216,7 +217,8 @@
                                 else
                                 { <span class="text-muted">never</span> }
                             </td>
-                            <td class="lt-action-cell lt-action-cell-first">
+                            @{ var askingAllWans = _allWansConfirmId == t.Id; }
+                            <td class="lt-action-cell lt-action-cell-first" colspan="@(askingAllWans ? 2 : 1)">
                                 @if (t.IsHidden)
                                 {
                                     <SiteAdminOnly>
@@ -231,14 +233,28 @@
                                 {
                                     @* A retired target's address answers to nothing, so there is no probing to resume. *@
                                     <SiteOperatorOnly>
-                                        <button class="btn btn-sm btn-secondary"
-                                            @onclick="() => SetTargetEnabledAsync(t.Id, !t.Enabled)"
-                                            data-tooltip="@(t.Enabled ? "Pause probing" : "Resume probing")">
-                                        @(t.Enabled ? "Pause" : "Resume")
-                                    </button>
+                                        @if (askingAllWans)
+                                        {
+                                            <span class="confirm-inline">
+                                                <span class="confirm-text">@(t.Enabled ? "Pause on" : "Resume on")</span>
+                                                <button class="btn btn-primary btn-sm" @onclick="() => ApplyPauseAsync(t, allWans: true)">All WANs</button>
+                                                <button class="btn btn-secondary btn-sm" @onclick="() => ApplyPauseAsync(t, allWans: false)">This WAN only</button>
+                                                <button class="btn btn-secondary btn-sm" @onclick="() => _allWansConfirmId = null">Cancel</button>
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <button class="btn btn-sm btn-secondary"
+                                                @onclick="() => PauseOrResumeAsync(t)"
+                                                data-tooltip="@(t.Enabled ? "Pause probing" : "Resume probing")">
+                                            @(t.Enabled ? "Pause" : "Resume")
+                                        </button>
+                                        }
                                     </SiteOperatorOnly>
                                 }
                             </td>
+                            @if (!askingAllWans)
+                            {
                             <td class="lt-action-cell lt-action-cell-last">
                                 @if (!t.IsHidden)
                                 {
@@ -251,6 +267,7 @@
                                     </SiteAdminOnly>
                                 }
                             </td>
+                            }
                         </tr>
                     }
                 </tbody>
@@ -495,6 +512,18 @@
     }
 
     @@media (max-width: 768px) {
+        /* Label over the buttons, centered: on one line the label scrolls out of view with the table. */
+        .lt-action-cell .confirm-inline {
+            flex-wrap: wrap;
+            justify-content: center;
+            row-gap: 0.35rem;
+        }
+
+        .lt-action-cell .confirm-inline .confirm-text {
+            flex-basis: 100%;
+            text-align: center;
+        }
+
         .lt-intro {
             flex-direction: column;
             gap: 0.5rem;
@@ -708,6 +737,11 @@
 
     private const string HiddenTooltip =
         "Removed from the list. Its measurements are kept so charts can still name them.";
+
+    /// <summary>The paused status's tooltip: who paused it, why, and when, or none when no record exists.</summary>
+    private string? PausedTooltip(MonitoringTarget t) =>
+        NetworkOptimizer.Web.Services.Monitoring.TargetPauseRecord.Describe(t,
+            at => TimeFormatHelper.FormatLocalDateTime(at, DisplayTime.Zone, DisplayTime.Format));
 
     /// <summary>
     /// Why a target was retired, and what it still offers: the measurements stay readable, which
@@ -1010,6 +1044,28 @@
     private async Task SetTargetEnabledAsync(int targetId, bool enabled)
     {
         await MutateAsync(() => TargetService.SetEnabledAsync(targetId, enabled));
+    }
+
+    // Pause or Resume on a path-end host asks whether it applies to every WAN, but only when another
+    // WAN's row for the host would change; otherwise it acts at once, as for any other target.
+    private int? _allWansConfirmId;
+
+    private async Task PauseOrResumeAsync(MonitoringTarget t)
+    {
+        if (NetworkOptimizer.Web.Services.Monitoring.PathEndTwins.Of(t, Targets).Any(o => o.Enabled == t.Enabled))
+        {
+            _allWansConfirmId = t.Id;
+            return;
+        }
+        await SetTargetEnabledAsync(t.Id, !t.Enabled);
+    }
+
+    private async Task ApplyPauseAsync(MonitoringTarget t, bool allWans)
+    {
+        _allWansConfirmId = null;
+        await MutateAsync(() => allWans
+            ? TargetService.SetEnabledOnAllWansAsync(t.Id, !t.Enabled)
+            : TargetService.SetEnabledAsync(t.Id, !t.Enabled));
     }
 
     // Inline rename, as the Sites table does it. The service carries the role and the audit

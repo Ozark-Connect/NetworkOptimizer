@@ -196,3 +196,78 @@ export function renderInactiveToggle(container, hasInactive, isOn, onToggle) {
 export function isFiltered(visibility) {
     return Object.values(visibility ?? {}).some(v => v === false);
 }
+
+// ApexCharts writes each series name into a `seriesName` attribute with these characters
+// replaced by "x" (Utils.escapeString), so a name is matched in the same form.
+const apexName = name => String(name).replace(/[` ~!@#$%^&*()|+\=?;:'",.<>{}[\]\\/]/g, 'x');
+let focusScopes = 0;
+
+/**
+ * Hovering a chip or a stats row fades every other entry's lines on the tab's charts and marks
+ * the entry's stats row. Mouse only: a tap raises the hover with no matching leave, so on touch the
+ * other lines stayed faded after the chip was pressed.
+ *
+ * The fade is a generated style rule rather than classes on the series elements, so it survives
+ * the redraw every poll and chip click performs. Lines no entry owns (a threshold, WAN Throughput)
+ * never fade. Call once per tab container; later calls are ignored.
+ *
+ * `chips`: the chip row element, or a function returning it. `chipKey`: its buttons' data attribute (`data-${chipKey}`).
+ * `stats`: returns the stats table element. `ids`: every entry's key. `seriesOf(id)`: the series
+ * names that entry draws. `isShown(id)`: false while the entry is filtered off (it then fades nothing).
+ */
+export function attachSeriesFocus(scope, { chips, chipKey, stats, ids, seriesOf, isShown }) {
+    if (!scope || scope._seriesFocus) return;
+    scope._seriesFocus = true;
+    const tag = `sf${++focusScopes}`;
+    scope.dataset.seriesFocus = tag;
+    const style = document.createElement('style');
+    document.head.appendChild(style);
+    trackFocusStyle(scope, style);
+    const sel = `[data-series-focus="${tag}"]`;
+    let current = null;
+
+    const keyAt = (target) => {
+        if (!(target instanceof Element)) return null;
+        const row = typeof chips === 'function' ? chips() : chips;
+        const chip = row?.contains(target) ? target.closest(`button[data-${chipKey}]`) : null;
+        if (chip) return chip.getAttribute(`data-${chipKey}`);
+        const table = stats?.();
+        if (!table?.contains(target)) return null;
+        return target.closest('tr')?.querySelector('[data-stat-id]')?.dataset.statId ?? null;
+    };
+
+    const apply = (key) => {
+        if (key === current) return;
+        current = key;
+        if (key == null || !isShown(key)) { style.textContent = ''; return; }
+        const keep = new Set(seriesOf(key).map(apexName));
+        const fade = new Set();
+        for (const id of ids()) {
+            if (String(id) === key) continue;
+            for (const n of seriesOf(id)) { const a = apexName(n); if (!keep.has(a)) fade.add(a); }
+        }
+        const fadeRule = fade.size
+            ? [...fade].map(n => `${sel} .apexcharts-series[seriesName="${CSS.escape(n)}"]`).join(',') + '{opacity:.15}'
+            : '';
+        style.textContent = fadeRule
+            + `${sel} tr:has(> td[data-stat-id="${CSS.escape(key)}"]) td`
+            + '{background:color-mix(in srgb, var(--primary-color) 18%, transparent)}';
+    };
+
+    scope.addEventListener('pointerover', e => { if (e.pointerType === 'mouse') apply(keyAt(e.target)); });
+    scope.addEventListener('pointerleave', () => apply(null));
+    // A click can hide the entry under the pointer: redo it so the fade follows what is drawn.
+    // Only while a mouse hover is active, so a tap never starts one.
+    scope.addEventListener('click', e => {
+        if (current == null) return;
+        current = undefined;
+        apply(keyAt(e.target));
+    });
+}
+
+// Rules of tab containers that have left the page, dropped at the next attach.
+const focusStyles = new Map();
+function trackFocusStyle(scope, style) {
+    for (const [s, el] of focusStyles) if (!s.isConnected) { el.remove(); focusStyles.delete(s); }
+    focusStyles.set(scope, style);
+}

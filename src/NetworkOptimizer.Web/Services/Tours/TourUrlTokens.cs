@@ -26,7 +26,13 @@ public static class TourUrlTokens
     /// <summary>An online client's address, wired or wireless, picked the same way as <see cref="WifiClientIp"/>.</summary>
     public const string ClientIp = "client-ip";
 
-    private static readonly string[] Names = [WifiClientIp, ClientIp];
+    /// <summary>
+    /// An online wired client's address, for a step that pings it: a server or NAS first, then a desktop, since
+    /// they stay on and answer; within each, the most LAN speed test results, then the longest connected.
+    /// </summary>
+    public const string WiredClientIp = "wired-client-ip";
+
+    private static readonly string[] Names = [WifiClientIp, ClientIp, WiredClientIp];
 
     /// <summary>One placeholder as it appears in a url.</summary>
     /// <param name="Placeholder">The literal text to substitute, braces included.</param>
@@ -109,6 +115,30 @@ public sealed class TourUrlTokenResolver
         return candidates[0].Ip;
     }
 
+    /// <summary>A client in the running for <see cref="TourUrlTokens.WiredClientIp"/>.</summary>
+    /// <param name="Ip">The address the step would land on.</param>
+    /// <param name="Category">What device detection calls it.</param>
+    /// <param name="LanTests">LAN speed test results recorded against the client's MAC.</param>
+    /// <param name="UptimeSeconds">How long UniFi Network has had it connected.</param>
+    public readonly record struct WiredClientCandidate(string Ip, ClientDeviceCategory Category, int LanTests, long UptimeSeconds);
+
+    /// <summary>
+    /// The wired client a ping step should open on: one that stays on and answers ping (a server or NAS, then a
+    /// desktop) over a camera or a TV in standby; then speed test history; then the longest connected.
+    /// </summary>
+    public static string? PickWiredClient(IReadOnlyList<WiredClientCandidate> candidates) =>
+        candidates
+            .OrderBy(c => c.Category switch
+            {
+                ClientDeviceCategory.Server or ClientDeviceCategory.NAS => 0,
+                ClientDeviceCategory.Desktop => 1,
+                _ => 2,
+            })
+            .ThenByDescending(c => c.LanTests)
+            .ThenByDescending(c => c.UptimeSeconds)
+            .Select(c => c.Ip)
+            .FirstOrDefault();
+
     /// <summary>
     /// Values for every token the given urls use, resolved once per pass. A token maps to null when
     /// the site has nothing to point it at.
@@ -127,6 +157,7 @@ public sealed class TourUrlTokenResolver
             {
                 TourUrlTokens.WifiClientIp => await ClientIpAsync(siteSlug, wirelessOnly: true),
                 TourUrlTokens.ClientIp => await ClientIpAsync(siteSlug, wirelessOnly: false),
+                TourUrlTokens.WiredClientIp => await WiredClientIpAsync(siteSlug),
                 _ => null,
             };
         }
@@ -197,6 +228,40 @@ public sealed class TourUrlTokenResolver
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Tour could not resolve a client for site {Site}", siteSlug);
+            return null;
+        }
+    }
+
+    private async Task<string?> WiredClientIpAsync(string siteSlug)
+    {
+        try
+        {
+            var connection = _connections.GetFor(siteSlug);
+            if (!connection.IsConnected || connection.Client == null)
+                return null;
+
+            var clients = (await connection.Client.GetClientsAsync() ?? new List<UniFiClientResponse>())
+                .Where(c => c.IsWired && !string.IsNullOrEmpty(c.BestIp))
+                .ToList();
+            if (clients.Count == 0)
+                return null;
+
+            var tests = await LanTestCountsAsync(siteSlug);
+            var detection = new DeviceTypeDetectionService(
+                _loggerFactory.CreateLogger<DeviceTypeDetectionService>(),
+                await _fingerprints.GetDatabaseAsync(connection),
+                _oui,
+                _loggerFactory);
+
+            return PickWiredClient(clients.Select(c => new WiredClientCandidate(
+                c.BestIp!,
+                detection.DetectDeviceType(c).Category,
+                tests.GetValueOrDefault(c.Mac.ToLowerInvariant()),
+                c.Uptime)).ToList());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Tour could not resolve a wired client for site {Site}", siteSlug);
             return null;
         }
     }

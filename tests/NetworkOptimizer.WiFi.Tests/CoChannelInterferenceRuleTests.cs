@@ -364,6 +364,16 @@ public class CoChannelInterferenceRuleTests
         quiet.Severity.Should().Be(HealthIssueSeverity.Info);
         quiet.ScoreImpact.Should().Be(-1);
         quiet.Description.Should().EndWith("Both radios are lightly used right now (3% to 7% of airtime busy), so this overlap costs little today.");
+        quiet.Recommendation.Should().StartWith("No change needed while these radios stay this quiet.",
+            "an overlap that costs little is not a reason to move a channel now");
+
+        // Three quiet radios are not "Both".
+        var three = _rule.EvaluateAll(CreateContext(new List<AccessPointSnapshot>
+        {
+            Measured("aa:bb:cc:dd:ee:01", "AP-1", 36, 3), Measured("aa:bb:cc:dd:ee:02", "AP-2", 36, 7),
+            Measured("aa:bb:cc:dd:ee:03", "AP-3", 36, 5)
+        })).Single();
+        three.Description.Should().Contain("All 3 radios are lightly used right now");
 
         // One busy: the warning, naming the airtime.
         var busy = _rule.EvaluateAll(CreateContext(new List<AccessPointSnapshot>
@@ -371,7 +381,7 @@ public class CoChannelInterferenceRuleTests
             Measured("aa:bb:cc:dd:ee:01", "AP-1", 36, 44), Measured("aa:bb:cc:dd:ee:02", "AP-2", 36, 51)
         })).Single();
         busy.Severity.Should().Be(HealthIssueSeverity.Warning);
-        busy.Description.Should().EndWith("The shared spectrum is busy: AP-1 at 44%, AP-2 at 51%. They are taking turns on the same air.");
+        busy.Description.Should().EndWith("The shared channel is busy: AP-1 at 44%, AP-2 at 51%. These APs have to take turns using it.");
 
         // One radio unmeasured: today's issue, ungraded.
         var mixed = _rule.EvaluateAll(CreateContext(new List<AccessPointSnapshot>
@@ -462,5 +472,56 @@ public class CoChannelInterferenceRuleTests
         };
 
         _rule.EvaluateAll(CreateContext(aps)).Should().BeEmpty();
+    }
+
+    /// <summary>A mesh pair on channel 128 and a third AP on channel 100, all at 160 MHz: one block.</summary>
+    private static List<AccessPointSnapshot> MeshPairWithAnOutsiderOnItsBlock() =>
+    [
+        CreateAp("aa:bb:cc:dd:ee:01", "AP-Parent", RadioBand.Band5GHz, 128, width: 160),
+        CreateAp("aa:bb:cc:dd:ee:02", "AP-Child", RadioBand.Band5GHz, 128, width: 160,
+            meshParentMac: "aa:bb:cc:dd:ee:01"),
+        CreateAp("aa:bb:cc:dd:ee:03", "AP-Outsider", RadioBand.Band5GHz, 100, width: 160)
+    ];
+
+    private static ApPropagationContext PairTogetherOutsiderAt(double outsiderLatitude) => new()
+    {
+        ApsByMac = new Dictionary<string, PropagationAp>
+        {
+            ["aa:bb:cc:dd:ee:01"] = new()
+            {
+                Mac = "aa:bb:cc:dd:ee:01", Model = "U6-Pro", Latitude = 36.0000, Longitude = -94.0000,
+                Floor = 1, TxPowerDbm = 20, AntennaGainDbi = 3, MountType = "ceiling"
+            },
+            ["aa:bb:cc:dd:ee:02"] = new()
+            {
+                Mac = "aa:bb:cc:dd:ee:02", Model = "U6-Pro", Latitude = 36.0001, Longitude = -94.0000,
+                Floor = 1, TxPowerDbm = 20, AntennaGainDbi = 3, MountType = "ceiling"
+            },
+            ["aa:bb:cc:dd:ee:03"] = new()
+            {
+                Mac = "aa:bb:cc:dd:ee:03", Model = "U6-Pro", Latitude = outsiderLatitude, Longitude = -94.0000,
+                Floor = 1, TxPowerDbm = 20, AntennaGainDbi = 3, MountType = "ceiling"
+            }
+        },
+        WallsByFloor = new Dictionary<int, List<PropagationWall>>(),
+        Buildings = null
+    };
+
+    [Fact]
+    public void AMeshPairWhoseOnlyOutsiderIsTooFarToInterfere_NoIssue()
+    {
+        // The outsider keeps the group past the mesh check, then the distance check removes it.
+        var ctx = CreateContext(MeshPairWithAnOutsiderOnItsBlock(), PairTogetherOutsiderAt(36.0030));
+
+        _rule.EvaluateAll(ctx).Should().BeEmpty("only the mesh pair is left, and it must share a channel");
+    }
+
+    [Fact]
+    public void AMeshPairWithAnOutsiderInRange_ReportsTheWholeGroup()
+    {
+        var ctx = CreateContext(MeshPairWithAnOutsiderOnItsBlock(), PairTogetherOutsiderAt(36.0002));
+
+        var issue = _rule.EvaluateAll(ctx).Should().ContainSingle().Subject;
+        issue.Description.Should().Contain("AP-Parent").And.Contain("AP-Child").And.Contain("AP-Outsider");
     }
 }

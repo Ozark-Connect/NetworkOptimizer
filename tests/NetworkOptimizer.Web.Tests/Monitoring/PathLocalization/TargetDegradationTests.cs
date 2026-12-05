@@ -336,4 +336,55 @@ public class TargetDegradationTests
         t.Record(now.AddHours(-1), 500, 5, 0, () => false).Should().BeNull();
         t.LastSampleAt.Should().BeBefore(now);
     }
+
+    [Fact]
+    public void OneLossyWindowInALongEpisode_IsNotASustainedElevation()
+    {
+        // An access hop over six clean hours with one window that lost a probe per burst: a trace anchor
+        // must not read that as the access network carrying the problem.
+        var t = WithBaseline(out var opened, rtt: 2.7);
+        var now = Feed(t, opened, TimeSpan.FromHours(3), 2.7);
+        now = Feed(t, now, TimeSpan.FromMinutes(5), 2.7, lostPerBurst: 1);
+        Feed(t, now, TimeSpan.FromHours(3), 2.7);
+
+        t.ElevatedSince(opened).Should().BeTrue();
+        t.SustainedSince(opened).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ARunOfElevatedWindows_IsSustained_AndNothingJudgedIsNull()
+    {
+        var t = WithBaseline(out var opened, rtt: 2.7);
+        var now = Feed(t, opened, TimeSpan.FromHours(1), 2.7);
+        Feed(t, now, TimeSpan.FromMinutes(20), 2.7, lostPerBurst: 1);
+
+        t.SustainedSince(opened).Should().BeTrue();
+        new TargetDegradation("x", Options).SustainedSince(opened).Should().BeNull();
+    }
+
+    [Fact]
+    public void ElevatedWindowsSplitByACleanOne_DoNotAddUpToARun()
+    {
+        var t = WithBaseline(out var opened, rtt: 2.7);
+        var now = Feed(t, opened, TimeSpan.FromMinutes(10), 2.7, lostPerBurst: 1);
+        now = Feed(t, now, TimeSpan.FromMinutes(5), 2.7);
+        now = Feed(t, now, TimeSpan.FromMinutes(10), 2.7, lostPerBurst: 1);
+        Feed(t, now, TimeSpan.FromMinutes(10), 2.7);
+
+        t.SustainedSince(opened).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ASpanShorterThanARun_NeedsEveryWindowElevated()
+    {
+        // Two windows closed since the open: both must be over baseline.
+        var both = WithBaseline(out var opened, rtt: 2.7);
+        Feed(both, opened, TimeSpan.FromMinutes(10).Add(TimeSpan.FromSeconds(15)), 2.7, lostPerBurst: 1);
+        both.SustainedSince(opened).Should().BeTrue();
+
+        var one = WithBaseline(out opened, rtt: 2.7);
+        var now = Feed(one, opened, TimeSpan.FromMinutes(5), 2.7, lostPerBurst: 1);
+        Feed(one, now, TimeSpan.FromMinutes(5).Add(TimeSpan.FromSeconds(15)), 2.7);
+        one.SustainedSince(opened).Should().BeFalse();
+    }
 }

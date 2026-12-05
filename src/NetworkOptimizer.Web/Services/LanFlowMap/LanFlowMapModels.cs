@@ -34,6 +34,14 @@ public class LanFlowMapSnapshot
     public List<LanBuilding> Buildings { get; set; } = new();
     public Dictionary<string, string> MaterialColors { get; set; } = new();
 
+    /// <summary>
+    /// Band ("2.4", "5", "6") -> its signal ramp (SignalClassification.GetSignalGradient), strongest first. The Wi-Fi
+    /// heatmap colors each Wi-Fi client by its own band's ramp at its signal.
+    /// </summary>
+    public Dictionary<string, List<WiFi.Models.HeatmapStop>> SignalStops { get; set; } = new[] { "2.4", "5", "6" }
+        .ToDictionary(b => b, b => WiFi.Helpers.SignalClassification.GetSignalGradient(b)
+            .Select(s => new WiFi.Models.HeatmapStop { Dbm = s.Dbm, Hex = s.Hex }).ToList());
+
     /// <summary>Interface name of the primary WAN (e.g. "wan"). The JS layer
     /// uses this to route speed test results that don't carry a WanNetworkGroup.</summary>
     public string? PrimaryWanInterface { get; set; }
@@ -51,6 +59,11 @@ public class LanFlowMapSnapshot
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public Dictionary<string, LanPlacement> AnchorsByMac { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Saved WAN globe positions by <see cref="LanFlowMapService.WanGlobeKey"/>, projected like <see cref="AnchorsByMac"/>.
+    /// Server-side only: each access cloud takes its own as <see cref="LanCloud.Placement"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string, LanPlacement> GlobeAnchors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Interface name map per (device MAC, port number). Server-side only: a wired client rebuilt
@@ -103,6 +116,9 @@ public class LanNode
 
     public LanPlacement? Placement { get; set; }
 
+    /// <summary>Access cloud only: the key its position saves and resets under (<see cref="LanFlowMapService.WanGlobeKey"/>).</summary>
+    public string? PlacementKey { get; set; }
+
     /// <summary>AP mount type ("ceiling", "wall", "desktop") for vertical positioning within a floor.</summary>
     public string? MountType { get; set; }
 
@@ -118,7 +134,7 @@ public class LanNode
     /// <summary>A client's depth class on the 3D map (<see cref="ClientIcons.ClientBodyDepth"/>). Null as <see cref="BodySizeM"/>.</summary>
     public int? BodyDepth { get; set; }
 
-    /// <summary>Whether a client is a big flat panel (a TV) the 3D map turns parallel to the nearest wall.</summary>
+    /// <summary>Whether a client stands or hangs against a wall (a TV, a sound bar, a big appliance): the 3D map turns it parallel to the nearest one.</summary>
     public bool WallFlat { get; set; }
 
     /// <summary>Whether the device responded to our last poll (for dimming offline nodes).</summary>
@@ -281,6 +297,13 @@ public class LanLink
     /// so the link is drawn dashed. False for a modem on a gateway WAN port.</summary>
     public bool ViaTunnel { get; set; }
 
+    /// <summary>
+    /// A wired-client link that is really over the air: a member of a shared port whose devices mesh among
+    /// themselves (Sonos: one speaker on the cable, the rest on SonosNet). The port and its hub stay wired;
+    /// the maps draw this leaf as a Wi-Fi link.
+    /// </summary>
+    public bool Radio { get; set; }
+
     /// <summary>Wireless band ("2.4"/"5"/"6") for wifi-client and mesh links.</summary>
     public string? Band { get; set; }
 
@@ -360,6 +383,13 @@ public class LanCloud
     /// <summary>Discovery pending state - the access cloud frame is real but
     /// upstream Hops haven't been resolved yet (tracer wizard not run / in progress).</summary>
     public bool IsDiscoveryPending { get; set; }
+
+    /// <summary>Access cloud only: where the user placed this globe (Reposition), or null for the automatic
+    /// placement. Keyed by WAN and ISP, so a new ISP on the WAN starts from the automatic spot again.</summary>
+    public LanPlacement? Placement { get; set; }
+
+    /// <summary>Access cloud only: the key its position saves and resets under (<see cref="LanFlowMapService.WanGlobeKey"/>).</summary>
+    public string? PlacementKey { get; set; }
 
     /// <summary>ISP expected download speed in Mbps (from UniFi WAN provider capabilities).</summary>
     public int? IspDownloadMbps { get; set; }
@@ -617,6 +647,13 @@ public class LanBuilding
 {
     public int Id { get; set; }
     public string Name { get; set; } = "";
+    /// <summary>Roof shape (RoofShapes) and covering; null = Auto (lan-flow-buildings.js decides).</summary>
+    public string? RoofShape { get; set; }
+    public string? RoofCovering { get; set; }
+    /// <summary>Gutters and downspouts (RoofShapes.Gutters): on or off; null = Auto (on a residential exterior).</summary>
+    public string? Gutters { get; set; }
+    /// <summary>Meters above the site datum (Building.ElevationM); every floor's Z already includes it.</summary>
+    public double ElevationM { get; set; }
     public List<LanBuildingFloor> Floors { get; set; } = new();
 }
 
@@ -629,7 +666,28 @@ public class LanBuildingFloor
     public double NeX { get; set; }
     public double NeY { get; set; }
     public double Z { get; set; }
+    /// <summary>Floor to ceiling in meters: the stored height, else the standard (WallHeights.CeilingM).</summary>
+    public double CeilingM { get; set; } = NetworkOptimizer.WiFi.Data.WallHeights.StandardWallHeightM;
+    /// <summary>How tall the floor's walls stand in meters; wall bands are fractions of it (WallHeights.Resolve).</summary>
+    public double WallHeightM { get; set; } = NetworkOptimizer.WiFi.Data.WallHeights.StandardStoreyHeightM;
     public List<LanWall> Walls { get; set; } = new();
+    public List<LanStair> Stairs { get; set; } = new();
+    public List<LanCabinet> Cabinets { get; set; } = new();
+}
+
+/// <summary>A stair on a floor, its points projected like wall points (PropagationStair).</summary>
+public class LanStair
+{
+    public List<LanWallPoint> Points { get; set; } = new();
+    public double WidthM { get; set; } = 0.91;
+    public int FloorEnd { get; set; }
+    public string To { get; set; } = "up";
+    public string Shape { get; set; } = "straight";
+    public string Turn { get; set; } = "right";
+    /// <summary>False for a stair with no handrails (one enclosed by walls).</summary>
+    public bool Rails { get; set; } = true;
+    /// <summary>The stair's material (StairMaterials); null = Auto (lan-flow-openings.js stairAutoMaterial).</summary>
+    public string? Material { get; set; }
 }
 
 public class LanWall
@@ -637,6 +695,39 @@ public class LanWall
     public List<LanWallPoint> Points { get; set; } = new();
     public string Material { get; set; } = "drywall";
     public List<string?>? Materials { get; set; }
+
+    /// <summary>Bands[i] = [bottom, top] of segment i as fractions of the wall height, resolved by WallHeights.</summary>
+    public List<double[]> Bands { get; set; } = new();
+
+    /// <summary>Colors[i] = [a, b] of segment i (#rrggbb or null per side). Null when no segment has a color.</summary>
+    public List<string?[]>? Colors { get; set; }
+
+    /// <summary>Styles[i] = the wood door style of segment i (DoorStyles), null = Auto. Null when no segment has one.</summary>
+    public List<string?>? Styles { get; set; }
+
+    /// <summary>An attached run's roof (ExtensionKinds.Roofs); null = Auto (lan-flow-openings.js extensionRuns decides).</summary>
+    public string? Roof { get; set; }
+
+    /// <summary>An attached run's floor surface (ExtensionKinds.Surfaces); null = Auto (lan-flow-openings.js extensionRuns decides).</summary>
+    public string? Surface { get; set; }
+
+    /// <summary>An attached run's height above its floor in meters; null = at the floor's level.</summary>
+    public double? OffsetM { get; set; }
+
+    /// <summary>A railing's side open to the floor below ("a", "b", "none"); null = found from the floor (floorOpenings).</summary>
+    public string? OpenBelow { get; set; }
+}
+
+/// <summary>A cabinet run for the 3D map: the rectangle in scene meters and what to build there.</summary>
+public class LanCabinet
+{
+    public List<LanWallPoint> Points { get; set; } = new();
+    public string Kind { get; set; } = "base";
+    public string? Style { get; set; }
+    public string? Color { get; set; }
+    public string? Counter { get; set; }
+    /// <summary>The front edge index; null = Auto (lan-flow-openings.js cabinetFront).</summary>
+    public int? Front { get; set; }
 }
 
 public class LanWallPoint

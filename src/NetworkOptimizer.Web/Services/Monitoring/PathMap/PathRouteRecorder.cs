@@ -17,14 +17,16 @@ public sealed class PathRouteRecorder
     private readonly PathEpisodeRegistry _episodes;
     private readonly SiteDbContextFactory _siteDb;
     private readonly RoutePlacer _placer;
+    private readonly SiteConnectionRegistry _connections;
     private readonly ILogger<PathRouteRecorder> _logger;
 
     public PathRouteRecorder(PathEpisodeRegistry episodes, SiteDbContextFactory siteDb, RoutePlacer placer,
-        ILogger<PathRouteRecorder> logger)
+        SiteConnectionRegistry connections, ILogger<PathRouteRecorder> logger)
     {
         _episodes = episodes;
         _siteDb = siteDb;
         _placer = placer;
+        _connections = connections;
         _logger = logger;
     }
 
@@ -43,8 +45,12 @@ public sealed class PathRouteRecorder
         var vantage = watcher.VantageFor(target, context);
         var executor = watcher.ExecutorFor(vantage);
         var witness = target.TargetType is MonitoringTargetType.InternetService or MonitoringTargetType.Custom;
+        // Only an unbound trace can leave by another WAN: a bound one fails with its WAN.
+        Func<CancellationToken, Task<string?>>? distrust = witness && vantage.SourceInterface == null
+            ? token => DefaultPathDistrustAsync(slug, token)
+            : null;
         var result = await watcher.InTraceSlotAsync(
-            () => TargetAncestry.TraceAsync(executor, db, slug, target.Id, target.Address, vantage, _placer, witness, _logger, ct), ct);
+            () => TargetAncestry.TraceAsync(executor, db, slug, target.Id, target.Address, vantage, _placer, witness, _logger, ct, distrust), ct);
 
         if (result.Route != null) await _placer.LearnAsync(slug, result.Route, ct);
 
@@ -58,5 +64,24 @@ public sealed class PathRouteRecorder
             }
         }
         return result;
+    }
+
+    /// <summary>Why the site's default route is not its primary WAN's path right now, from the console; null when it is.</summary>
+    private async Task<string?> DefaultPathDistrustAsync(string slug, CancellationToken ct)
+    {
+        var connection = _connections.GetFor(slug);
+        if (!connection.IsConnected || connection.Client == null) return DefaultPathTrust.Distrust(false, [], []);
+        try
+        {
+            var devices = await connection.Client.GetDevicesAsync(ct);
+            var networks = await connection.GetNetworksAsync(ct);
+            return DefaultPathTrust.Distrust(true, devices, networks);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // A console that is restarting still counts as connected, and answers with an error.
+            _logger.LogDebug(ex, "The console did not answer the default path check for site {Slug}", slug);
+            return DefaultPathTrust.Distrust(false, [], []);
+        }
     }
 }

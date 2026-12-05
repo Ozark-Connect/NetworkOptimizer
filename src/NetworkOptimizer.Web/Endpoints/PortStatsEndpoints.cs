@@ -29,6 +29,10 @@ public static class PortStatsEndpoints
         @"^(Port-Channel\d+|Logical-int \d+|User Defined Port \d+|stack-port|tunnel\d+|OpenVPN|\d+)$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    // How far back a historic scrub looks for a port's last client: wired port presence's lookback, so a WoL NIC
+    // listed only when its host last woke still names its port. last() is pushed down, so the span costs little.
+    private static readonly TimeSpan HistoricLastClientLookback = NetworkOptimizer.Web.Services.WiredPortPresence.WiredPortPresenceRule.Lookback;
+
     public static void Map(WebApplication app)
     {
         // Gate 2 (design doc 06): the whole group carries authorization metadata, which is what
@@ -41,6 +45,10 @@ public static class PortStatsEndpoints
             MonitoringLiveStats liveStats,
             SiteDbContextFactory siteDbFactory,
             SiteContextService siteContext,
+            UniFiConnectionService connectionService,
+            NetworkOptimizer.Web.Services.Monitoring.LanHealth.ILanHealthService lanHealth,
+            NetworkOptimizer.Web.Services.LanFlowMap.LanFlowMapCache mapCache,
+            NetworkOptimizer.Web.Services.WiredPortPresence.IWiredPortPresenceService portPresence,
             string? macs,
             DateTime? at,
             CancellationToken ct) =>
@@ -60,11 +68,28 @@ public static class PortStatsEndpoints
             // points at the same instant; live keeps the in-memory map. Pre-2.0 history
             // has no port tag and simply yields no client labels.
             Dictionary<(string Mac, int Port), MonitoringInfluxClient.WiredPortClientPoint>? histClients = null;
+            IReadOnlyDictionary<(string DeviceMac, int Port), int> histShared = new Dictionary<(string, int), int>();
             if (at.HasValue)
             {
-                histClients = (await influx.QueryWiredPortClientsAsync(filterMacs, at.Value.ToUniversalTime(), ct))
-                    .ToDictionary(p => (Norm(p.DeviceMac), p.Port));
+                var window = await influx.QueryWiredPortClientsWindowAsync(filterMacs, at.Value.ToUniversalTime(), ct);
+                histClients = window.Clients.ToDictionary(p => (Norm(p.DeviceMac), p.Port));
+                histShared = window.SharedPorts;
             }
+
+            // Live: a client the console dropped while its port stayed up, as the LAN map draws it on that port.
+            var presentByPort = new Dictionary<(string Mac, int Port), NetworkOptimizer.Web.Services.WiredPortPresence.WiredPortPresence>();
+            if (!at.HasValue)
+            {
+                try
+                {
+                    foreach (var p in await portPresence.ListAsync())
+                        presentByPort.TryAdd((Norm(p.SwitchMac), p.Port), p);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { /* The column shows listed clients only. */ }
+            }
+            // The LAN map's client history names, for a client LAN Health has no link for (a past occupant on a
+            // historic scrub). Read off the cached snapshot: never a rebuild.
+            var recentNames = mapCache.Current?.RecentClientNames;
 
             await using var db = siteDbFactory.CreateForSite(siteContext.Slug, siteContext.IsDefault);
 
@@ -89,6 +114,41 @@ public static class PortStatsEndpoints
                 if (!string.IsNullOrWhiteSpace(m.FriendlyName))
                     friendlyByMacIf[k] = m.FriendlyName!;
             }
+
+            var poeByPort = at.HasValue
+                ? await HistoricPoeAsync(influx, at.Value, mapByKey, ct)
+                : await LivePoeAsync(connectionService, ct);
+
+            // Each port's LAN Health link (today's), so a row opens its link page. Empty when LAN Health has none yet.
+            var lanByPort = new Dictionary<(string Mac, int Port), NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth>();
+            try
+            {
+                var report = await lanHealth.GetReportAsync(48, TimeZoneInfo.Utc, NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback, ct);
+                lanByPort = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinkMatch.ByPort(report.Links);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { /* The table renders without the links. */ }
+
+            // Historic: a port with no client at the instant (asleep, unlisted) shows the last one recorded on it
+            // before then, as the live table shows the port's last client. A port shared at the instant stays empty.
+            if (histClients != null && at.HasValue)
+            {
+                var empty = points
+                    .Select(p => (Mac: Norm(p.DeviceMac), Port: mapByKey.GetValueOrDefault((Norm(p.DeviceMac), p.IfName))?.PortNumber))
+                    .Where(p => p.Port is int n && !histClients.ContainsKey((p.Mac, n)) && !histShared.ContainsKey((p.Mac, n))
+                        && !IsFabricPort(lanByPort, p.Mac, n))
+                    .Select(p => (p.Mac, p.Port!.Value)).Distinct().ToList();
+                try
+                {
+                    foreach (var last in await influx.QueryLastWiredPortClientsAsync(empty, at.Value.ToUniversalTime(), HistoricLastClientLookback, ct))
+                        histClients.TryAdd((Norm(last.DeviceMac), last.Port), last);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { /* The column shows the instant's clients only. */ }
+            }
+
+            NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkRecord? LanClient(string deviceMac, int port) =>
+                LanHealthPortClient(lanByPort, deviceMac, port);
+            (string? Mac, string? Ip, string? Name) Fill(string deviceMac, int port, string? clientMac, string? ip, string? name) =>
+                FillClient(LanClient(deviceMac, port), recentNames, clientMac, ip, name);
 
             string? ResolveFriendly(string mac, string ifName)
             {
@@ -136,16 +196,39 @@ public static class PortStatsEndpoints
                                 // Client Dashboard). Keyed on the port's OWN number so a
                                 // VLAN sub-interface doesn't borrow the parent's client.
                                 string? clientMac = null, clientIp = null, clientName = null;
-                                if (nm?.PortNumber is int pnum)
+                                // A port several clients share names none of them: the table shows how many.
+                                int? clientCount = null;
+                                // A switch-to-switch (fabric) port carries no client, whatever was once recorded on it.
+                                if (nm?.PortNumber is int pnum && !IsFabricPort(lanByPort, mac, pnum))
                                 {
                                     if (histClients != null)
                                     {
                                         if (histClients.TryGetValue((mac, pnum), out var hc))
-                                            (clientMac, clientIp, clientName) = (hc.ClientMac, hc.ClientIp, hc.ClientName);
+                                            (clientMac, clientIp, clientName) = Fill(mac, pnum, hc.ClientMac, hc.ClientIp, hc.ClientName);
+                                        else if (histShared.TryGetValue((mac, pnum), out var hn))
+                                            clientCount = hn;
                                     }
                                     else if (liveStats.GetPortClient(mac, pnum) is { } lc)
                                     {
-                                        (clientMac, clientIp, clientName) = (lc.Mac, lc.Ip, lc.Name);
+                                        (clientMac, clientIp, clientName) = Fill(mac, pnum, lc.Mac, lc.Ip, lc.Name);
+                                    }
+                                    else if (liveStats.GetSharedPortCount(mac, pnum) is int ln)
+                                    {
+                                        clientCount = ln;
+                                    }
+                                    // The count opens the client LAN Health's link names for the port, as its link page does.
+                                    if (clientCount != null && lanByPort.TryGetValue((mac, pnum), out var sharedLink)
+                                        && sharedLink.Link.Kind == NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkKind.Access
+                                        && !string.IsNullOrEmpty(sharedLink.Link.ClientMac))
+                                        (clientMac, clientIp) = (sharedLink.Link.ClientMac, sharedLink.Link.ClientIp);
+                                    else if (presentByPort.TryGetValue((mac, pnum), out var present))
+                                    {
+                                        (clientMac, clientIp, clientName) = Fill(mac, pnum, present.ClientMac, present.Ip, present.Name);
+                                    }
+                                    else if (LanClient(mac, pnum) is { } lan)
+                                    {
+                                        // Asleep or unplugged: the port's last client, as LAN Health's link names it.
+                                        (clientMac, clientIp, clientName) = Fill(mac, pnum, lan.ClientMac, null, null);
                                     }
                                 }
                                 return new
@@ -156,6 +239,12 @@ public static class PortStatsEndpoints
                                     connectedMac = clientMac,
                                     connectedIp = clientIp,
                                     connectedName = clientName,
+                                    connectedCount = clientCount,
+                                    // The port's own number, as the client: a VLAN sub-interface draws no power.
+                                    // The port's own number: a VLAN sub-interface is not a link.
+                                    lanHealthHref = nm?.PortNumber is int lp && lanByPort.TryGetValue((mac, lp), out var lh)
+                                        ? NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(lh.Link.Id) : null,
+                                    poeWatts = nm?.PortNumber is int pp && poeByPort.TryGetValue((mac, pp), out var watts) ? watts : (double?)null,
                                     // Agent-resolved WAN/carrier label wins (e.g. gre1 ->
                                     // "WAN3 - AT&T Wireless"); otherwise the port_table /
                                     // sub-interface friendly name.
@@ -192,6 +281,87 @@ public static class PortStatsEndpoints
 
             return Results.Ok(new { at = at?.ToUniversalTime().ToString("o"), devices });
         });
+    }
+
+    /// <summary>
+    /// Each PoE port's draw now, keyed (device MAC, port number), from the console's port table: the number
+    /// UniFi Network shows, for every switch and gateway whether SNMP reads it or not. Empty when the console
+    /// is not answering. A port with PoE turned off (<c>poe_mode</c> "off") is left out, so it reads as no PoE.
+    /// </summary>
+    private static async Task<Dictionary<(string Mac, int Port), double>> LivePoeAsync(UniFiConnectionService connection, CancellationToken ct)
+    {
+        var poe = new Dictionary<(string, int), double>();
+        if (connection.Client is not { } client) return poe;
+        try
+        {
+            foreach (var device in await client.GetDevicesAsync(ct))
+                foreach (var port in device.PortTable ?? [])
+                    if (port.PortPoe && port.PortIdx > 0
+                        && !string.Equals(port.PoeMode, "off", StringComparison.OrdinalIgnoreCase)
+                        && double.TryParse(port.PoePower, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w))
+                        poe[(Norm(device.Mac ?? ""), port.PortIdx)] = w;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The column is a detail: the table renders without it.
+        }
+        return poe;
+    }
+
+    /// <summary>
+    /// Each PoE port's recorded draw nearest the scrub instant, keyed as <see cref="LivePoeAsync"/>. A switch's console
+    /// series is <c>pt:N</c>; a gateway's is its interface name, numbered through the name map.
+    /// </summary>
+    private static async Task<Dictionary<(string Mac, int Port), double>> HistoricPoeAsync(
+        MonitoringInfluxClient influx, DateTime at, Dictionary<(string mac, string ifName), InterfaceNameMap> mapByKey, CancellationToken ct)
+    {
+        var poe = new Dictionary<(string, int), double>();
+        foreach (var p in await influx.QueryPortPoeAtAsync(at, ct))
+        {
+            var mac = Norm(p.DeviceMac);
+            int? port = p.PortId.StartsWith("pt:", StringComparison.Ordinal) && int.TryParse(p.PortId.AsSpan(3), out var n) ? n
+                : mapByKey.TryGetValue((mac, p.PortId), out var nm) ? nm.PortNumber : null;
+            if (port is int idx) poe[(mac, idx)] = p.Watts;
+        }
+        return poe;
+    }
+
+    /// <summary>
+    /// The port's client as LAN Health resolves it (named through ClientNames, then client history; its ip online
+    /// or its last one), so Port Statistics and LAN Health agree. Null for a fabric link, a port with no client, or
+    /// a shared port (a hypervisor's VMs), which names no one client.
+    /// </summary>
+    internal static NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkRecord? LanHealthPortClient(
+        IReadOnlyDictionary<(string Mac, int Port), NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth> lanByPort,
+        string deviceMac, int port) =>
+        lanByPort.TryGetValue((deviceMac, port), out var lh)
+            && lh.Link.Kind == NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkKind.Access && lh.Link.Upstream.DeviceMac == deviceMac
+            && !string.IsNullOrEmpty(lh.Link.ClientMac) && lh.Link.OccupantMacs.Count <= 1 ? lh.Link : null;
+
+    /// <summary>True when LAN Health has a fabric link (device to device: uplink, mesh) on the port.</summary>
+    internal static bool IsFabricPort(
+        IReadOnlyDictionary<(string Mac, int Port), NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth> lanByPort,
+        string deviceMac, int port) =>
+        lanByPort.TryGetValue((deviceMac, port), out var lh) && lh.Link.IsFabric;
+
+    /// <summary>
+    /// A client's name and ip for the Client column: its own, then LAN Health's for the same client on the port,
+    /// then the client history name. LAN Health's answer applies only when it names this client, never a past one.
+    /// </summary>
+    internal static (string? Mac, string? Ip, string? Name) FillClient(
+        NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkRecord? lan,
+        IReadOnlyDictionary<string, string>? historyNames,
+        string? clientMac, string? ip, string? name)
+    {
+        var key = Norm(clientMac ?? "");
+        if (lan?.ClientMac is { } lanMac && Norm(lanMac) == key)
+        {
+            // LAN Health names an unnamed client by its MAC: that is no name at all here.
+            if (string.IsNullOrWhiteSpace(name) && lan.Downstream.DeviceName != key) name = lan.Downstream.DeviceName;
+            if (string.IsNullOrWhiteSpace(ip)) ip = lan.ClientIp;
+        }
+        if (string.IsNullOrWhiteSpace(name) && historyNames?.GetValueOrDefault(key) is { } known) name = known;
+        return (clientMac, string.IsNullOrWhiteSpace(ip) ? null : ip, string.IsNullOrWhiteSpace(name) ? null : name);
     }
 
     private static string Norm(string mac) =>
