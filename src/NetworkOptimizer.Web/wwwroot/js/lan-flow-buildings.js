@@ -6334,7 +6334,8 @@ function _leanToVerts(loop, edge, eaveY, maxRiseScene, scale) {
 // A flat roof: a slab just over the eave, with a fascia round it.
 function _flatVerts(loop, eaveY, scale) {
     const t = 0.15 * scale;
-    const roofLoop = _overhangLoop(loop, 0.2 * scale);
+    // Square to each wall: pushed out from the centroid, a wall running toward it barely moved and the slab fell short of its face.
+    const roofLoop = _offsetRun(loop, loop, 0.2 * scale, true);
     const top = _planeRoof(roofLoop, roofLoop, () => eaveY + t, eaveY);
     return top;
 }
