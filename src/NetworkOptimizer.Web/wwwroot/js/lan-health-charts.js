@@ -72,7 +72,7 @@ export function renderTimeline(elId, buckets, changesMs) {
             ...(hasErrors ? [{ name: 'Errors', type: 'scatter', data: errors }] : [])],
         colors: ['#ef5858', '#9ca3af', '#a78bfa'],
         stroke: { width: 0 },
-        markers: { size: [0, 0, 5], strokeWidth: 0, hover: { sizeOffset: 2 } },
+        markers: { size: [0, 0, 5], strokeWidth: [0, 0, 1.5], strokeColors: ['#ededef', '#ededef', '#ededef'], hover: { sizeOffset: 2 } },
         plotOptions: { bar: { columnWidth: '80%' } },
         grid: { borderColor: '#374151', strokeDashArray: 3 },
         xaxis: { type: 'datetime', labels: axisLabels(), axisBorder: { show: false }, axisTicks: { show: false } },
