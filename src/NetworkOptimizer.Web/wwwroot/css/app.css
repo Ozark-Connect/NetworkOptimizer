@@ -21361,6 +21361,7 @@ tr.stats-row-filtered {
 .lan-health a.lan-health-end-link:hover .lan-health-end-name, .lan-health .lan-health-device-link:hover { color: var(--primary-hover); }
 /* A dBm reading and its bars, spaced and aligned as Client Stats' client detail sets them (.info-item). */
 .lan-health .lan-health-signal { display: inline-flex; align-items: baseline; gap: 0.5rem; }
+.lan-health .lan-health-dbm { font-weight: 600; }
 .lan-health .lan-health-device-link { display: inline-flex; align-items: center; gap: 0.3rem; color: inherit; text-decoration: none; }
 .lan-health .lan-health-device-link > svg { flex: none; color: var(--text-muted); }
 .lan-health .lan-health-device-link:hover > svg { color: inherit; }

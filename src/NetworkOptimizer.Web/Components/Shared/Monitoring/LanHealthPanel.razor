@@ -771,6 +771,8 @@ else
             mlo && bands.Where(b => signal(b) != null && b.Band != RadioBand.Band2_4GHz).ToList() is { Count: > 0 } graded
                 ? NetworkOptimizer.WiFi.Helpers.SignalClassification.GetAverageSignal(graded.Select(b => (signal(b)!.Value, (string?)(b.Band == RadioBand.Band6GHz ? "6" : "5"))).ToList())
                 : null;
+        // In its band's signal color, as Client Stats shows a Client's signal.
+        RenderFragment Dbm(int dbm, RadioBand band) => @<span class="lan-health-dbm @NetworkOptimizer.WiFi.Helpers.SignalClassification.GetSignalClass(dbm, band)" style="color: @NetworkOptimizer.WiFi.Helpers.SignalClassification.GetSignalColor(dbm, band)">@dbm dBm</span>;
         RenderFragment WindowRow(string label, RenderFragment value) => @<tr>
             <td>@label</td>
             @for (var i = 1; i < lastCol; i++) { <td></td> }
@@ -802,7 +804,7 @@ else
                                         @foreach (var b in bands)
                                         {
                                             var s = end.Signal(b);
-                                            <td><span class="lan-health-signal">@(s is int dbm ? $"{dbm} dBm" : "-")<SignalBarsInline Dbm="s" Band="b.Band" /></span></td>
+                                            <td><span class="lan-health-signal">@if (s is int dbm) { @Dbm(dbm, b.Band) } else { <text>-</text> }<SignalBarsInline Dbm="s" Band="b.Band" /></span></td>
                                         }
                                         @if (mlo)
                                         {
@@ -841,7 +843,7 @@ else
                             @if (l.MeshWorstSignalDbm is int worst && l.MeshWorstSignalRadio is { } wr)
                             {
                                 var wb = LanHealthDetectors.SignalBand(wr);
-                                @WindowRow($"Weakest signal ({RangeLabel})", @<text><span class="lan-health-signal">@worst dBm<SignalBarsInline Dbm="worst" Band="wb" /><span class="lan-health-sub">on @wb.ToDisplayString(), at @(l.MeshWorstSignalAtParent ? link.Upstream.DeviceName : link.Downstream.DeviceName)</span></span></text>)
+                                @WindowRow($"Weakest signal ({RangeLabel})", @<text><span class="lan-health-signal">@Dbm(worst, wb)<SignalBarsInline Dbm="worst" Band="wb" /><span class="lan-health-sub">on @wb.ToDisplayString(), at @(l.MeshWorstSignalAtParent ? link.Upstream.DeviceName : link.Downstream.DeviceName)</span></span></text>)
                             }
                         </tbody>
                     </table>
