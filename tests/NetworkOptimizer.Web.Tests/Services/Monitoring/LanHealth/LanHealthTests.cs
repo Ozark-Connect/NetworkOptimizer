@@ -771,6 +771,12 @@ public class LanHealthTests
         var step = Enumerable.Repeat(-34, 24).Append(-39).Concat(Enumerable.Repeat(-43, 6)).ToArray();
         SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 24).Should().BeFalse();
         SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceUpgrading, null), 24).Should().BeFalse();
+        // The step shows as a 0-point note instead.
+        var hours = MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "FirmwareUpgrade");
+        var note = LanHealthDetectors.Mesh(LanHealthReportBuilder.EvidenceFromRows(link, hours.Skip(24).ToList(), hours.Take(24).ToList(),
+            hours[24].HourStart, hours[^1].HourStart.AddHours(1), null)).Should().ContainSingle(f => f.Class == "Mesh Signal Reading Changed").Subject;
+        note.Points.Should().Be(0);
+        note.Body.Should().Be("Backhaul signal reads -43 dBm, 9 dB below the -34 dBm it read before the firmware upgrade. Firmware can change how mesh signal is measured, so this does not count as a drop.");
         // Any other reboot keeps the comparison, and so does a wave (it also covers devices below an upstream upgrade).
         SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "PowerCycle"), 24).Should().BeTrue();
         SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.FirmwareRolloutWave, "1.2.3"), 24).Should().BeTrue();

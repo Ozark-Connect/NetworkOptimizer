@@ -809,7 +809,7 @@ else
                                             <td>
                                                 @if (Average(end.Signal) is { } a)
                                                 {
-                                                    <span class="lan-health-signal"><SignalBarsInline Average="a" /><span class="lan-health-sub">average</span></span>
+                                                    <span class="lan-health-signal"><SignalBarsInline Average="a" /><span class="lan-health-sub">mean</span></span>
                                                 }
                                                 else { <text>-</text> }
                                             </td>
@@ -1020,7 +1020,7 @@ else
                                             {
                                                 @TimeFormatHelper.FormatLocalDateTime(i.At, DisplayTime.Zone, DisplayTime.Format)
                                             }</td>
-                                        <td>@EventLabel(i)@(i.Explained is ExplainReason er ? $" ({ShortReason(er)})" : "")</td>
+                                        <td>@EventLabel(i)@(i.Explained is ExplainReason er ? $" ({ShortReason(er, i.ExplainedDetail)})" : "")</td>
                                         <td>@string.Join(" · ", i.SeenBy.Select(s => SourceName(s, link)))</td>
                                         <td class="hide-mobile">@Note(i)</td>
                                     </tr>
@@ -1216,12 +1216,15 @@ else
         NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.FabricTargetWindow(l.ProbeTargetId, new DateTimeOffset(DateTime.SpecifyKind(center, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
             (long)span.TotalMilliseconds, "lan-health");
 
+    private const string FirmwareUpgrade = nameof(NetworkOptimizer.Web.Services.Monitoring.RebootReason.RebootCategory.FirmwareUpgrade);
+
     /// <summary>Why a greyed row is explained, short enough for the Event cell (the Note column hides on phones).</summary>
-    private static string ShortReason(ExplainReason r) => r switch
+    private static string ShortReason(ExplainReason r, string? detail) => r switch
     {
         ExplainReason.PortProfileChanged => "config change",
         ExplainReason.ManualLinkReset => "link reset",
         ExplainReason.DeviceUpgrading => "upgrade",
+        ExplainReason.DeviceRebooted when detail == FirmwareUpgrade => "firmware upgrade",
         ExplainReason.DeviceRebooted => "reboot",
         ExplainReason.FirmwareRolloutWave => "Firmware Rollout",
         ExplainReason.DeviceAsleep => "asleep",
@@ -1237,6 +1240,7 @@ else
         ExplainReason.PortProfileChanged => ChangeDetail.Describe(detail),
         ExplainReason.ManualLinkReset => "Manual link reset",
         ExplainReason.DeviceUpgrading => "Device upgrading",
+        ExplainReason.DeviceRebooted when detail == FirmwareUpgrade => "Firmware upgrade",
         ExplainReason.DeviceRebooted => "Device rebooted",
         ExplainReason.FirmwareRolloutWave => "Firmware Rollout wave",
         ExplainReason.DeviceAsleep => "Device asleep",

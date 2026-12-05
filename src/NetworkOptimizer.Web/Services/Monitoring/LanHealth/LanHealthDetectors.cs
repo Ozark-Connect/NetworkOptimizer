@@ -553,6 +553,17 @@ public static class LanHealthDetectors
         var nowBasis = Median(ev.Mesh.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         if (baseSignal is double b && nowBasis is double n && b - n >= MeshSignalDropDb)
             yield return MeshFinding(ev, "Mesh Signal Drop", $"Backhaul signal is {n:0} dBm, {b - n:0} dB weaker than its normal {b:0} dBm.", 15);
+        // The step across the upgrade shows as a note, so the reading change is explained rather than hidden.
+        if (ev.MeshSignalSince is DateTime since)
+        {
+            var all = ev.MeshBaseline.Concat(ev.Mesh).ToList();
+            // The upgrade hour itself mixes both readings.
+            var pre = Median(all.Where(m => m.At < since.AddHours(-1)).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
+            var post = Median(all.Where(m => m.At >= since).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
+            if (pre is double p && post is double q && p - q >= MeshSignalDropDb)
+                yield return MeshFinding(ev, "Mesh Signal Reading Changed",
+                    $"Backhaul signal reads {q:0} dBm, {p - q:0} dB below the {p:0} dBm it read before the firmware upgrade. Firmware can change how mesh signal is measured, so this does not count as a drop.", 0);
+        }
 
         var baseRate = Median(ev.MeshBaseline.Select(m => m.TxRateKbps).OfType<long>().Select(v => (double)v));
         var nowRate = Median(ev.Mesh.Select(m => m.TxRateKbps).OfType<long>().Select(v => (double)v));
