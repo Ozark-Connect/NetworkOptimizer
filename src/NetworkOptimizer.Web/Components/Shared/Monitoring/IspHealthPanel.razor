@@ -705,7 +705,9 @@ else
                                         </div>
                                         <span class="isp-factor-value">@r.PathCongestion.Count @(r.PathCongestion.Count == 1 ? "episode" : "episodes")</span>
                                     </div>
-                                    <div class="isp-factor-bar-track isp-factor-bar-track-empty"></div>
+                                    <div class="isp-factor-bar-track">
+                                        <div class="isp-factor-bar isp-bar-poor isp-factor-bar-deduction" style="width: @Math.Min(100, r.PathCongestionTransitPoints)%"></div>
+                                    </div>
                                     <span class="isp-factor-score isp-score-poor">-@r.PathCongestionTransitPoints</span>
                                 </div>
                                 <div class="isp-factor-description">Congestion into 2 or more networks while your connection was otherwise clean.</div>

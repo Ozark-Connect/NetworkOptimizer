@@ -21994,15 +21994,16 @@ a.isp-health-hero-speed:hover {
     overflow: hidden;
 }
 
-/* A deduction (Transit Health's Path Congestion) below the graded rows: no bar, a divider above. */
+/* A deduction (Transit Health's Path Congestion) below the graded rows, a divider above. Its red bar
+   grows from the right end of the 0-100 track: the points it takes off the top. */
 .isp-factor-row.isp-factor-deduction {
     margin-top: 0.9rem;
     padding-top: 0.75rem;
     border-top: 1px solid var(--border-color);
 }
 
-.isp-factor-bar-track.isp-factor-bar-track-empty {
-    background: transparent;
+.isp-factor-bar.isp-factor-bar-deduction {
+    margin-left: auto;
 }
 
 .isp-factor-bar {
@@ -22229,10 +22230,6 @@ a.isp-health-hero-speed:hover {
     border-radius: 0;
     -webkit-mask: var(--meter-face);
     mask: var(--meter-face);
-}
-
-.isp-factor-bar-track.isp-factor-bar-track-empty {
-    background: transparent;
 }
 
 .isp-event-timeline {
