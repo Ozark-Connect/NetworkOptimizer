@@ -68,6 +68,11 @@ public sealed class LinkEvidence
     public int? UsualSpeedMbps { get; init; }
     public List<MeshReading> Mesh { get; init; } = [];
     public List<MeshReading> MeshBaseline { get; init; } = [];
+    /// <summary>
+    /// The first whole hour after the latest firmware upgrade on the link. Firmware can change how the mesh signal is
+    /// measured (8.9.3 moved MLO from 20 MHz frames to wideband data, about 9 dB lower), so signal compares only after it.
+    /// </summary>
+    public DateTime? MeshSignalSince { get; init; }
     /// <summary>PoE draw readings on the upstream port.</summary>
     public List<(DateTime At, double Watts)> PoeDraw { get; init; } = [];
     /// <summary>Probe loss over the window to devices below the link (APs only; switches are poor targets).</summary>

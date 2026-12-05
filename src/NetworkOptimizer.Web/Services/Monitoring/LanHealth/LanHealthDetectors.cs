@@ -545,10 +545,13 @@ public static class LanHealthDetectors
     internal static IEnumerable<LinkFinding> Mesh(LinkEvidence ev, IReadOnlyList<LinkIncident>? incidents = null)
     {
         if (!ev.Link.IsMesh) yield break;
-        var baseSignal = Median(ev.MeshBaseline.Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         var nowSignal = Median(ev.Mesh.Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         foreach (var f in MeshQuality(ev, nowSignal)) yield return f;
-        if (baseSignal is double b && nowSignal is double n && b - n >= MeshSignalDropDb)
+        // Never compare signal across a firmware upgrade: the new image can measure it on another basis.
+        bool SameBasis(MeshReading m) => ev.MeshSignalSince is not DateTime s || m.At >= s;
+        var baseSignal = Median(ev.MeshBaseline.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
+        var nowBasis = Median(ev.Mesh.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
+        if (baseSignal is double b && nowBasis is double n && b - n >= MeshSignalDropDb)
             yield return MeshFinding(ev, "Mesh Signal Drop", $"Backhaul signal is {n:0} dBm, {b - n:0} dB weaker than its normal {b:0} dBm.", 15);
 
         var baseRate = Median(ev.MeshBaseline.Select(m => m.TxRateKbps).OfType<long>().Select(v => (double)v));

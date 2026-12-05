@@ -732,6 +732,57 @@ public class LanHealthTests
         LanHealthDetectors.AccessDegraded(degraded).Should().NotBeNull();
     }
 
+    private static List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> MeshHours(LinkRecord link, DateTime start, int[] signals, int upgradeAt, ExplainReason reason, string? detail)
+    {
+        return signals.Select((dbm, i) =>
+        {
+            var h = start.AddHours(i);
+            var incidents = i == upgradeAt
+                ? new List<LinkIncident> { new() { Start = h.AddMinutes(33), End = h.AddMinutes(37), Kind = IncidentKind.Drop, Count = 1, Explained = reason, ExplainedDetail = detail } }
+                : [];
+            return new NetworkOptimizer.Storage.Models.LanHealthLinkHour
+            {
+                LinkId = link.Id, Kind = (int)link.Kind, HourStart = h, MeshSignalDbm = dbm, MeshTxRateKbps = 6_300_000, MloMembers = 2,
+                IncidentsJson = LanHealthIncidentJson.Serialize(incidents),
+            };
+        }).ToList();
+    }
+
+    private static LinkRecord MloMesh() => new()
+    {
+        Id = "mesh-1", Kind = LinkKind.FabricMeshMlo,
+        Upstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:10", DeviceName = "AP Parent", DeviceType = DeviceType.AccessPoint },
+        Downstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:20", DeviceName = "AP Child", DeviceType = DeviceType.AccessPoint },
+    };
+
+    private static bool SignalDrop(LinkRecord link, List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> hours, int windowFrom)
+    {
+        var ev = LanHealthReportBuilder.EvidenceFromRows(link, hours.Skip(windowFrom).ToList(), hours.Take(windowFrom).ToList(),
+            hours[windowFrom].HourStart, hours[^1].HourStart.AddHours(1), null);
+        return LanHealthDetectors.Mesh(ev).Any(f => f.Class == "Mesh Signal Drop");
+    }
+
+    [Fact]
+    public void MeshSignalDrop_NeverComparesAcrossAFirmwareUpgrade()
+    {
+        var link = MloMesh();
+        var t0 = new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc);
+        // A 20 MHz basis at -34 dBm, the upgrade hour, then the wideband basis at -43 dBm.
+        var step = Enumerable.Repeat(-34, 24).Append(-39).Concat(Enumerable.Repeat(-43, 6)).ToArray();
+        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 24).Should().BeFalse();
+        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.FirmwareRolloutWave, "1.2.3"), 24).Should().BeFalse();
+        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceUpgrading, null), 24).Should().BeFalse();
+        // Any other reboot keeps the comparison.
+        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "PowerCycle"), 24).Should().BeTrue();
+        SignalDrop(link, MeshHours(link, t0, step, -1, ExplainReason.DeviceRebooted, null), 24).Should().BeTrue();
+
+        // Once the upgrade is in the baseline, the post-upgrade hours are the normal: a later real drop still flags.
+        var later = Enumerable.Repeat(-34, 10).Append(-39).Concat(Enumerable.Repeat(-43, 12)).Concat(Enumerable.Repeat(-53, 3)).ToArray();
+        SignalDrop(link, MeshHours(link, t0, later, 10, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 23).Should().BeTrue();
+        var steady = Enumerable.Repeat(-34, 10).Append(-39).Concat(Enumerable.Repeat(-43, 15)).ToArray();
+        SignalDrop(link, MeshHours(link, t0, steady, 10, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 23).Should().BeFalse();
+    }
+
     [Fact]
     public void KeepStoredIdentity_ARecomputedAccessHourKeepsItsStoredClient()
     {
