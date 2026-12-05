@@ -372,34 +372,34 @@ public class GradePlane
     public double Hi { get; set; }
 
     /// <summary>
-    /// A partial crawl space's grade instead of a plane: each outline segment's height (a hanging wall's bottom, a
-    /// full-height wall's 0) and length; the grade eases between them by inverse square distance, weighted by length.
-    /// KEEP IN SYNC: lan-flow-buildings.js _hangingGrade.
+    /// A partial crawl space's outline segments (ends, length, and whether it is a full-height wall): near a full-height
+    /// wall far from the hanging walls and walk-out doors, the grade rises to floor 1's level, fading out 2 to 6 m from the
+    /// outline. Null leaves the plane alone. KEEP IN SYNC: lan-flow-buildings.js _hangingGrade.
     /// </summary>
-    public List<(double LatA, double LngA, double LatB, double LngB, double Height, double LenM)>? Segments { get; set; }
+    public List<(double LatA, double LngA, double LatB, double LngB, double LenM, bool Full)>? Lift { get; set; }
 
-    private const double SegmentSoftM = 0.5;
+    private const double LiftSoftM = 0.5, LiftNearM = 2, LiftFarM = 6;
 
-    /// <summary>The grade at a point, meters relative to floor 1's level, clamped to [Lo, Hi].</summary>
+    /// <summary>The grade at a point, meters relative to floor 1's level: the plane clamped to [Lo, Hi], then lifted.</summary>
     public double At(double lat, double lng)
     {
         var (e, n) = Offset(lat, lng);
-        if (Segments is { Count: > 0 })
+        var y = Math.Clamp(C0 + PerEast * e + PerNorth * n, Lo, Hi);
+        if (Lift is not { Count: > 0 } || y >= 0) return y;
+        double wf = 0, we = 0, d = double.MaxValue;
+        foreach (var s in Lift)
         {
-            double ws = 0, hs = 0;
-            foreach (var s in Segments)
-            {
-                var (ae, an) = Offset(s.LatA, s.LngA);
-                var (be, bn) = Offset(s.LatB, s.LngB);
-                double dx = be - ae, dy = bn - an, l2 = dx * dx + dy * dy;
-                var u = l2 > 0 ? Math.Clamp(((e - ae) * dx + (n - an) * dy) / l2, 0, 1) : 0;
-                double ex = e - ae - u * dx, ey = n - an - u * dy;
-                var w = s.LenM / (ex * ex + ey * ey + SegmentSoftM * SegmentSoftM);
-                ws += w; hs += w * s.Height;
-            }
-            return Math.Clamp(hs / ws, Lo, Hi);
+            var (ae, an) = Offset(s.LatA, s.LngA);
+            var (be, bn) = Offset(s.LatB, s.LngB);
+            double dx = be - ae, dy = bn - an, l2 = dx * dx + dy * dy;
+            var u = l2 > 0 ? Math.Clamp(((e - ae) * dx + (n - an) * dy) / l2, 0, 1) : 0;
+            var dq = Math.Sqrt(Math.Pow(e - ae - u * dx, 2) + Math.Pow(n - an - u * dy, 2));
+            var w = s.LenM / (dq * dq + LiftSoftM * LiftSoftM);
+            if (s.Full) wf += w; else we += w;
+            d = Math.Min(d, dq);
         }
-        return Math.Clamp(C0 + PerEast * e + PerNorth * n, Lo, Hi);
+        var t = Math.Clamp((LiftFarM - d) / (LiftFarM - LiftNearM), 0, 1);
+        return y + (0 - y) * (wf / (wf + we)) * t * t * (3 - 2 * t);
     }
 
     private (double East, double North) Offset(double lat, double lng) =>

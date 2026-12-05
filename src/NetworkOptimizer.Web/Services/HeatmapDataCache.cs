@@ -119,9 +119,8 @@ public sealed class HeatmapDataCache
     /// A crawl space's grade: its outline (the largest closed wall) when every segment's bottom edge is raised (its
     /// walls reach the ceiling from a raised bottom, its doors have a sill; windows do not count), as the plane through
     /// those bottoms relative to floor 1's level. levelsBelow: how many floors from this one up to floor 1 (compacted:
-    /// no floor 0 means floor -1 sits directly under 1). A partial crawl space (some segments raised, the rest on the
-    /// floor) gives a per-segment grade (GradePlane.Segments: raised bottoms, full-height walls at floor 1's level), with
-    /// Whole false. Null otherwise.
+    /// no floor 0 means floor -1 sits directly under 1). A partial crawl space (three or more raised segments, the rest
+    /// on the floor) gives the plane through its raised bottoms, with Whole false. Null otherwise.
     /// KEEP IN SYNC: lan-flow-buildings.js _crawlSpace and _hangingGrade.
     /// </summary>
     internal static (GradePlane Plane, PropagationWall Outline, bool Whole)? CrawlGrade(List<PropagationWall> walls, double? floorHeightM, int levelsBelow)
@@ -131,7 +130,7 @@ public sealed class HeatmapDataCache
 
         var wallH = WallHeights.WallHeightM(floorHeightM);
         var samples = new List<(double, double, double, double)>();
-        var segments = new List<(double, double, double, double, double, double)>();
+        var lift = new List<(double, double, double, double, double, bool Full)>();
         var whole = true;
         var pts = outline.Points;
         for (var i = 0; i < pts.Count - 1; i++)
@@ -145,25 +144,15 @@ public sealed class HeatmapDataCache
             if (kind == WallKind.Window) continue;
             var raised = kind == WallKind.Door ? bottom > 0.02
                 : kind == WallKind.Wall && bottom > 0.02 && top >= 0.98;
-            var height = bottom * wallH - levelsBelow * WallHeights.StandardStoreyHeightM;
-            if (!raised)
-            {
-                whole = false;
-                // A full-height wall: the basement is buried there, the ground at floor 1's level. A door says nothing.
-                if (kind == WallKind.Wall) segments.Add((pts[i].Lat, pts[i].Lng, pts[i + 1].Lat, pts[i + 1].Lng, 0, lenM));
-                continue;
-            }
-            samples.Add(((pts[i].Lat + pts[i + 1].Lat) / 2, (pts[i].Lng + pts[i + 1].Lng) / 2, height, lenM));
-            segments.Add((pts[i].Lat, pts[i].Lng, pts[i + 1].Lat, pts[i + 1].Lng, height, lenM));
+            // A full-height wall is where the ground may bury the basement; a hanging wall or a walk-out door is evidence.
+            lift.Add((pts[i].Lat, pts[i].Lng, pts[i + 1].Lat, pts[i + 1].Lng, lenM, !raised && kind == WallKind.Wall));
+            if (!raised) { whole = false; continue; }
+            samples.Add(((pts[i].Lat + pts[i + 1].Lat) / 2, (pts[i].Lng + pts[i + 1].Lng) / 2, bottom * wallH - levelsBelow * WallHeights.StandardStoreyHeightM, lenM));
         }
         var lo = -levelsBelow * WallHeights.StandardStoreyHeightM;
-        if (!whole)
-        {
-            if (samples.Count == 0) return null;
-            return (new GradePlane { CenterLat = pts[0].Lat, CenterLng = pts[0].Lng, Lo = lo, Hi = 0, Segments = segments }, outline, false);
-        }
         var plane = GradePlane.Fit(samples, lo, lo + wallH * 0.95);
-        return plane == null ? null : (plane, outline, true);
+        if (plane != null && !whole && lift.Any(s => s.Full)) plane.Lift = lift;
+        return plane == null ? null : (plane, outline, whole);
     }
 
     /// <summary>A floor's outline: its closed wall (four or more points, ends within 5 cm) of the largest area, or null.</summary>

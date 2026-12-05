@@ -226,38 +226,41 @@ function _crawlSpace(floor, scale, floorY, wallH) {
     return { outline, y: _fitGrade(s, floorY, wallH) };
 }
 
-// A partial crawl space's grade (scene y at x, z): each outline segment says where the ground meets it, a hanging one at
-// its bottom edge and a full-height wall at grade (groundY, floor 1's level: the basement there is buried). A door or
-// window says nothing. The ground eases between them by inverse square distance, weighted by length, so it meets each
-// wall's height along that wall. Never a plane: walls clustered in one corner would tilt it across the whole basement.
-// Null without a hanging segment. KEEP IN SYNC: GradePlane (Segments).
-const GRADE_SOFT_M = 0.5;
-function _hangingGrade(floor, scale, floorY, wallH, groundY) {
+// A partial crawl space's grade: the plane through its hanging outline segments' bottoms, as _crawlSpace fits a whole
+// one's, so the slope carries on past the building. Near a full-height outline wall far from that evidence (a hanging
+// wall or a walk-out door), the ground rises to grade (groundY, floor 1's level): a plane tilted by walls in one corner
+// would otherwise bare the far side of the basement. The rise fades GRADE_LIFT_NEAR_M to GRADE_LIFT_FAR_M out.
+// Null under three hanging segments. KEEP IN SYNC: HeatmapDataCache.CrawlGrade and GradePlane.At.
+const GRADE_SOFT_M = 0.5, GRADE_LIFT_NEAR_M = 2, GRADE_LIFT_FAR_M = 6;
+function _hangingGrade(floor, scale, floorY, wallH, groundY, walkouts = []) {
     const outline = floor && floor.floorNumber < 1 ? _closedLoopWall(floor) : null;
     if (!outline) return null;
-    const pts = outline.points, segs = [];
-    let hanging = false;
+    const pts = outline.points, s = [], segs = [];
     for (let i = 0; i < pts.length - 1; i++) {
         const lenM = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
         if (lenM < 0.01) continue;
         const h = _hangs(outline, i, lenM), kind = _kindOf(_segMat(outline, i));
-        if (h === null || (!h && kind !== 'wall')) continue;
-        const y = h ? _bottomSample(outline, i, lenM, scale, floorY, wallH).y : groundY;
-        segs.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale), y, w: lenM });
-        hanging ||= h;
+        if (h === true) s.push(_bottomSample(outline, i, lenM, scale, floorY, wallH));
+        // Evidence: a hanging wall, or a walk-out door (no sill). A full-height wall is the one the ground may bury.
+        if (h === true || (h === false && kind === 'door')) segs.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale), w: lenM, full: false });
+        else if (h === false && kind === 'wall') segs.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale), w: lenM, full: true });
     }
-    if (!hanging) return null;
-    const soft = (GRADE_SOFT_M * scale) ** 2;
+    if (s.length < 3) return null;
+    const plane = _fitGrade(s, floorY, wallH);
+    if (!segs.some((q) => q.full)) return plane;
+    const soft = (GRADE_SOFT_M * scale) ** 2, near = GRADE_LIFT_NEAR_M * scale, far = GRADE_LIFT_FAR_M * scale;
     return (x, z) => {
-        let ws = 0, ys = 0;
-        for (const s of segs) {
-            const d = _distToLoop({ x, z }, [s.a, s.b]), w = s.w / (d * d + soft);
-            ws += w; ys += w * s.y;
+        const y = plane(x, z);
+        let wf = 0, we = 0, d = Infinity;
+        for (const q of segs) {
+            const dq = _distToLoop({ x, z }, [q.a, q.b]), w = q.w / (dq * dq + soft);
+            if (q.full) wf += w; else we += w;
+            d = Math.min(d, dq);
         }
-        return ys / ws;
+        const t = Math.min(1, Math.max(0, (far - d) / (far - near))), fade = t * t * (3 - 2 * t);
+        return y < groundY ? y + (groundY - y) * (wf / (wf + we)) * fade : y;
     };
 }
-
 // Whether an outline segment hangs from the ceiling, by the crawl space test above: a plain wall whose band starts above
 // the floor and reaches the ceiling, or a raised door. Null for a window: it says nothing.
 function _hangs(wall, i, lenM) {
@@ -555,8 +558,8 @@ export function buildBuildings(snap, opts = {}) {
             else {
                 // A partial crawl space's dirt: the terrain inside it is its floor.
                 for (const p of _partialCrawls(structurals[bi].floors[fi], scale, fy, wh)) crawls.push({ loop: p.loop, at: p.y });
-                slope = _hangingGrade(structurals[bi].floors[fi], scale, fy, wh, gf.z * scale);
                 const w = _walkouts(structurals[bi].floors[fi], scale, fy);
+                slope = _hangingGrade(structurals[bi].floors[fi], scale, fy, wh, gf.z * scale, w);
                 if (w.length) { walkouts.push(...w); under ??= w[0].outline; }
             }
         });
