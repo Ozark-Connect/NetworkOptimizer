@@ -4042,7 +4042,7 @@
                                                                             }
                                                                             @if (AgentVersionOutdated(agent))
                                                                             {
-                                                                                <span class="status-warning" data-tooltip="A newer agent release (v@(AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgentVersion))) is available. Update agents whenever a release calls for it.">
+                                                                                <span class="status-warning" data-tooltip="A newer agent release (v@(AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgent))) is available. Update agents whenever a release calls for it.">
                                                                                     Agent needs update
                                                                                 </span>
                                                                                 <button class="btn btn-sm btn-secondary"
@@ -4052,7 +4052,7 @@
                                                                             }
                                                                             else if (AgentUpdateAvailable(agent))
                                                                             {
-                                                                                <span class="text-muted" data-tooltip="Agent v@(AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgentVersion)) is available. Updating is optional unless you want what it adds.">
+                                                                                <span class="text-muted" data-tooltip="Agent v@(AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgent)) is available. Updating is optional unless you want what it adds.">
                                                                                     Update available
                                                                                 </span>
                                                                                 <button class="btn btn-sm btn-secondary"
@@ -5362,7 +5362,7 @@
         NetworkOptimizer.Core.Helpers.VersionUtilities.IsOlderThan(agent.LastVersion, AppVersionInfo.RequiredAgentVersion);
 
     private static bool AgentUpdateAvailable(SiteAgent agent) =>
-        NetworkOptimizer.Core.Helpers.VersionUtilities.IsOlderThan(agent.LastVersion, AppVersionInfo.LatestAgentVersion);
+        AppVersionInfo.IsBehindLatestAgent(agent.LastVersion);
 
     // Which agent row is showing its upgrade one-liner. The install script
     // preserves an enrolled agent.json, so the upgrade command is the install
