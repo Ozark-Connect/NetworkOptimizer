@@ -1694,6 +1694,7 @@ export class LanFlowMap {
             const room = this._placeInRoom(node.id, pp, p, CLIENT_MAX_PARENT_DIST, placedNear, fit);
             if (room) {
                 p.x = room.x; p.y = room.y; p.z = room.z;
+                if (fit) this._markFit(node.id, node, snap.nodes.find((n) => n.id === parentId));
                 placedNear.push(p);
                 continue;
             }
@@ -3044,7 +3045,7 @@ export class LanFlowMap {
             && (spot = this._placeInRoom(clientId, apPos, null, 12, [...this._positions.values()].filter((p) => p !== pos), fit))) {
             // A grid for the new AP: the client goes where its signal to that AP puts it.
             pos.x = spot.x; pos.y = spot.y; pos.z = spot.z;
-            this._signalDrift?.delete(clientId);
+            this._markFit(clientId, group.userData.node, this._nodeById(apId));
             this._signalGlides?.delete(clientId);
         } else {
             // Same scatter as a freshly-attached client (_addNodeIncremental): random
@@ -4415,6 +4416,7 @@ export class LanFlowMap {
                 z: parentPos.z + Math.sin(Math.random() * Math.PI * 2) * 8,
                 pinned: false,
             };
+            if (fit) this._markFit(node.id, node, this._nodeById(parentId));
         }
         this._positions.set(node.id, pos);
 
@@ -5528,7 +5530,8 @@ export class LanFlowMap {
     _signalFit(node, ap) {
         const { sig, band } = this._clientSignal(node);
         if (sig == null || !band || !ap?.mac || ap.placement?.source !== PLACEMENT_SOURCE.Anchor) return null;
-        const grid = this._signalGrids?.get(this._signalKey(ap, band));
+        const key = this._signalKey(ap, band), grid = this._signalGrids?.get(key);
+        if (!grid) this._requestSignalGrid(ap, band, key);
         if (!grid?.data) return null;
         const scale = this._anchorScale ?? 1;
         return { target: sig, at: (x, z) => grid.at(-x / scale, z / scale) };
@@ -5611,7 +5614,7 @@ export class LanFlowMap {
                 pos.x = spot.x; pos.y = spot.y; pos.z = spot.z;
                 group.position.set(pos.x, pos.y, pos.z);
                 moved.add(id);
-                this._signalDrift?.delete(id);
+                this._markFit(id, node, this._nodeById(node.parentId));
             }
             taken.push(pos);
         }
@@ -5621,34 +5624,76 @@ export class LanFlowMap {
         this._shadowDirty = true;
     }
 
-    // Live and playback ticks: a client whose smoothed signal has moved SIGNAL_DRIFT_DB from the signal it was placed at
-    // glides to the distance its signal now puts it, in the same direction from its AP. Never one being hovered: it
-    // waits until the tooltip closes.
+    // Live and playback ticks. A client on an AP and band it has no fit for yet (a roam, a band change, or a grid
+    // that just arrived) glides to a full signal fit there. After that, once its smoothed signal moves SIGNAL_DRIFT_DB
+    // from the signal it was placed at, it glides to the distance its signal now puts it, in the same direction from
+    // its AP. Never one being hovered: it waits until the tooltip closes. The AP is the one it is on now: the snapshot
+    // parent, or the AP a live or historic roam re-pointed it to.
     _applySignalDrift() {
-        if (!this._signalGrids?.size) return;
-        const now = performance.now();
+        if (!this._signalGrids) return;
+        const now = performance.now(), clock = this._signalClock();
         this._signalDrift ??= new Map();
+        const parentOf = new Map((this._snapshot?.nodes || []).map((n) => [n.id, n.parentId]));
+        const taken = [...this._positions.values()];
         for (const [id, group] of this._nodeMeshes) {
             const node = group.userData?.node, pos = this._positions.get(id);
-            if (node?.kind !== NODE_KIND.WifiClient || !pos || pos.pinned || this._roamBasePos?.has(id) || this._isHiddenNode(node)) continue;
-            const { sig } = this._clientSignal(node);
-            if (sig == null) continue;
-            const s = this._signalDrift.get(id);
-            if (!s) { this._signalDrift.set(id, { ema: sig, placedAt: sig, at: now }); continue; }
-            s.ema += (sig - s.ema) * (1 - Math.exp(-(now - s.at) / SIGNAL_DRIFT_TAU_MS));
-            s.at = now;
-            if (Math.abs(s.ema - s.placedAt) < SIGNAL_DRIFT_DB || this._hoverTarget?.id === id || this._signalGlides?.has(id) || this._repositionMode) continue;
-            const apPos = this._positions.get(node.parentId), fit = apPos && this._signalFit(node, this._nodeById(node.parentId));
+            if (node?.kind !== NODE_KIND.WifiClient || !pos || pos.pinned || this._isHiddenNode(node)) continue;
+            const { sig, band } = this._clientSignal(node);
+            const apId = this._appliedAssoc3D?.get(id) || parentOf.get(id) || node.parentId;
+            const ap = this._nodeById(apId), apPos = this._positions.get(apId);
+            if (sig == null || !band || !apPos) continue;
+            const fit = this._signalFit(node, ap);   // asks for the grid when it is missing
             if (!fit) continue;
+            const key = this._signalKey(ap, band), s = this._signalDrift.get(id);
+            const busy = this._hoverTarget?.id === id || this._signalGlides?.has(id) || this._repositionMode;
+            if (!s || s.key !== key) {
+                if (busy) continue;
+                const to = this._placeInRoom(id, apPos, pos, 12, taken.filter((t) => t !== pos), fit);
+                this._signalDrift.set(id, { ema: sig, placedAt: sig, at: clock, key });
+                if (to) this._startGlide(id, pos, to, now);
+                continue;
+            }
+            s.ema += (sig - s.ema) * (1 - Math.exp(-Math.abs(clock - s.at) / SIGNAL_DRIFT_TAU_MS));
+            s.at = clock;
+            if (Math.abs(s.ema - s.placedAt) < SIGNAL_DRIFT_DB || busy) continue;
             fit.target = s.ema;
             const to = this._driftSpot(fit, apPos, pos);
             s.placedAt = s.ema;
-            if (!to) continue;
-            (this._signalGlides ??= new Map()).set(id, { from: { x: pos.x, y: pos.y, z: pos.z }, to, start: now });
-            this._wake?.();
+            if (to) this._startGlide(id, pos, to, now);
         }
     }
 
+    _startGlide(id, pos, to, now) {
+        (this._signalGlides ??= new Map()).set(id, { from: { x: pos.x, y: pos.y, z: pos.z }, to, start: now });
+        this._wake?.();
+    }
+
+    // Records that a client was just placed by its signal on this AP and band, so drift starts from here.
+    _markFit(id, node, ap) {
+        const { sig, band } = this._clientSignal(node);
+        if (sig == null || !band || !ap?.mac) return;
+        (this._signalDrift ??= new Map()).set(id, { ema: sig, placedAt: sig, at: this._signalClock(), key: this._signalKey(ap, band) });
+    }
+
+    // The time the signal smoothing runs on: the instant shown, so a scrub in playback is a jump in time and lands at
+    // once, while playing at 1x smooths as live does.
+    _signalClock() {
+        return this._historicAt ? this._historicAt.getTime() : Date.now();
+    }
+
+    // Fetches one AP and band's grid on first need (a client roamed or changed band onto it), then lets drift place
+    // the clients waiting on it.
+    _requestSignalGrid(ap, band, key) {
+        const grids = this._signalGrids, b = this._snapshot?.bounds;
+        if (!grids || !b || grids.has(key)) return;
+        grids.set(key, { pending: true });
+        this._fetchSignalGrid(b, ap, band)
+            .then((g) => grids.set(key, g), (err) => {
+                grids.set(key, { failed: true });
+                console.warn('[LanFlowMap] signal placement grid failed', ap.mac, band, err);
+            })
+            .then(() => { if (grids === this._signalGrids && !this._destroyed) this._applySignalDrift(); });
+    }
     // Where a drifting client goes: along its current direction from the AP, at the distance its signal now matches,
     // pulled back inside the building when the AP is in one. Null when the move is too small to see.
     _driftSpot(fit, apPos, pos) {
