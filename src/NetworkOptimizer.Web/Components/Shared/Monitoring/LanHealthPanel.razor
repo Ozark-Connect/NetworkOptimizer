@@ -242,8 +242,10 @@ else
             var from = DateTime.SpecifyKind(_report.From, DateTimeKind.Utc);
             var to = DateTime.SpecifyKind(_report.To, DateTimeKind.Utc);
             var events = l.Incidents.Where(i => i.Kind is IncidentKind.Drop or IncidentKind.Relink or IncidentKind.Outage or IncidentKind.LossBurst).ToList();
-            // An error burst's count is errors, not events: it gets its own series and axis, never the drop columns.
-            var errors = l.Incidents.Where(i => i.Kind == IncidentKind.ErrorBurst).ToList();
+            // Errors get their own series and axis, never the drop columns: an error burst's count is errors, not
+            // events. Errors in the same hour as a drop are attached to it (AttachedErrors), so both kinds count.
+            static double ErrorsOf(LinkIncident i) => (i.Kind == IncidentKind.ErrorBurst ? i.Count : 0) + i.AttachedErrors;
+            var errors = l.Incidents.Where(i => ErrorsOf(i) > 0).ToList();
             var buckets = new List<object>();
             for (var t = from; t < to; t += bucket)
             {
@@ -253,7 +255,7 @@ else
                     t = new DateTimeOffset(t).ToUnixTimeMilliseconds(),
                     drops = (int)inBucket.Where(i => !i.IsExplained).Sum(i => i.Count),
                     explained = (int)inBucket.Where(i => i.IsExplained).Sum(i => i.Count),
-                    errors = (long)errors.Where(i => i.Start >= t && i.Start < t + bucket).Sum(i => i.Count),
+                    errors = (long)errors.Where(i => i.Start >= t && i.Start < t + bucket).Sum(ErrorsOf),
                 });
             }
             var changes = l.AllChanges().Select(c => new DateTimeOffset(DateTime.SpecifyKind(c.At, DateTimeKind.Utc)).ToUnixTimeMilliseconds()).Distinct().ToList();
