@@ -226,7 +226,7 @@ function isRadioLink(link, radioClouds) {
     return link.kind === LINK_KIND.Wan && !!radioClouds && (radioClouds.has(link.toNodeId) || radioClouds.has(link.fromNodeId));
 }
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
-function pipeRestOpacity(link, radioClouds) { return link.kind === LINK_KIND.WifiClient ? 0.176 : isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
+function pipeRestOpacity(link, radioClouds) { return link.kind === LINK_KIND.WifiClient ? 0.194 : isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
 
 // A Wi-Fi link's assumed rate when none is known: 144 Mbps, a 2x2 802.11n radio at 20 MHz.
 const WIFI_ASSUMED_BPS = 144_000_000;
@@ -481,6 +481,8 @@ const SIGNAL_ENVELOPE_FRAC = 0.1;
 const SIGNAL_OTHER_AP_DB = 10;
 const SIGNAL_DEVICE_CLEAR_M = 0.8;
 const SIGNAL_LOBE_DB = 10;
+const SIGNAL_NEAR_AP_M = 3;
+const SIGNAL_NEAR_AP_DB = 10;
 const SIGNAL_CLIENT_CLEAR_M = 0.4;
 // How much weaker than the weakest spot in its AP's building a reading must be before the client is drawn outside. The
 // grid's interpolation ramps across an exterior wall's drop, so a spot just outside the wall reads as almost any signal:
@@ -5589,6 +5591,10 @@ export class LanFlowMap {
         if (!grid) this._requestSignalGrid(ap, band, key);
         if (!grid?.data) return null;
         const scale = this._anchorScale ?? 1, p = ap.placement;
+        // The other placed APs on this floor, for the near-AP floor under other() below.
+        const floor = this._floorNumAt(p.z), others = (this._snapshot?.nodes || [])
+            .filter((n) => n.kind === NODE_KIND.AccessPoint && n.mac !== ap.mac && n.placement?.source === PLACEMENT_SOURCE.Anchor && this._floorNumAt(n.placement.z) === floor)
+            .map((n) => n.placement);
         // A wall-mounted AP's Facing is the way its face points, as the heatmap reads it (a stand model on a desk too).
         const facing = Number.isFinite(ap.orientationDeg)
             && (ap.mountType === 'wall' || (ap.mountType === 'desktop' && isStandMountModel(ap.model))) ? ap.orientationDeg : null;
@@ -5599,7 +5605,19 @@ export class LanFlowMap {
         return { target: sig, at: (x, z) => {
             const px = -x / scale, py = z / scale, v = this._signalEnvelope(grid, p.x, p.y, px, py);
             if (v == null) return v;
-            const o = grid.other?.(px, py);
+            let o = grid.other?.(px, py);
+            // Close to another AP, a client hears it off the back too, however deep the pattern's back lobe: within
+            // SIGNAL_NEAR_AP_M it hears that AP at least SIGNAL_NEAR_AP_DB under the AP's best direction at that distance.
+            if (o != null) for (const q of others) {
+                const rq = Math.hypot(px - q.x, py - q.y);
+                if (rq > SIGNAL_NEAR_AP_M) continue;
+                let ring = -Infinity;
+                for (let i = 0; i < 24; i++) {
+                    const a = (i / 24) * Math.PI * 2, w = grid.other(q.x + Math.sin(a) * Math.max(rq, 0.5), q.y + Math.cos(a) * Math.max(rq, 0.5));
+                    if (w != null && w > ring) ring = w;
+                }
+                if (ring > -Infinity) o = Math.max(o, ring - SIGNAL_NEAR_AP_DB);
+            }
             let behind = false;
             const r = Math.hypot(px - p.x, py - p.y);
             if (facing != null && r > 0.5) {
@@ -5607,7 +5625,8 @@ export class LanFlowMap {
                 behind = Math.abs(((bearing - facing) % 360 + 540) % 360 - 180) > 90;
                 // Off its lobe as well: a directional pattern's sides match a weak reading close in as its lobe does far
                 // out. Off means SIGNAL_LOBE_DB under the strongest direction at this distance, read from the grid itself.
-                if (!behind && r > 1) {
+                // Close in too: a narrow pattern's side matches a strong reading half a meter from the AP.
+                if (!behind) {
                     let ring = -Infinity;
                     for (let i = 0; i < 24; i++) {
                         const a = (i / 24) * Math.PI * 2, q = grid.at(p.x + Math.sin(a) * r, p.y + Math.cos(a) * r);
