@@ -226,7 +226,7 @@ function isRadioLink(link, radioClouds) {
     return link.kind === LINK_KIND.Wan && !!radioClouds && (radioClouds.has(link.toNodeId) || radioClouds.has(link.fromNodeId));
 }
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
-function pipeRestOpacity(link, radioClouds) { return isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
+function pipeRestOpacity(link, radioClouds) { return link.kind === LINK_KIND.WifiClient ? 0.176 : isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
 
 // A Wi-Fi link's assumed rate when none is known: 144 Mbps, a 2x2 802.11n radio at 20 MHz.
 const WIFI_ASSUMED_BPS = 144_000_000;
@@ -480,11 +480,14 @@ const SIGNAL_ENVELOPE_DEG = 10;
 const SIGNAL_ENVELOPE_FRAC = 0.1;
 const SIGNAL_OTHER_AP_DB = 10;
 const SIGNAL_DEVICE_CLEAR_M = 0.8;
+const SIGNAL_LOBE_DB = 10;
 const SIGNAL_CLIENT_CLEAR_M = 0.4;
 // How much weaker than the weakest spot in its AP's building a reading must be before the client is drawn outside. The
 // grid's interpolation ramps across an exterior wall's drop, so a spot just outside the wall reads as almost any signal:
 // a strict match let a -57 dBm phone in a small building land in the yard.
 const SIGNAL_INSIDE_SLACK_DB = 10;
+// How far outside an exterior wall the grid's interpolation ramp reaches: a match beyond it is real.
+const SIGNAL_RAMP_M = 1.0;
 const SIGNAL_OTHER_AP_PENALTY_DB = 20;
 const SIGNAL_FIT_MIN_M = 0.6;
 const SIGNAL_FIT_STEP_M = 0.25;
@@ -4198,6 +4201,17 @@ export class LanFlowMap {
         return inside && nearest >= margin;
     }
 
+    // Distance from a point to the nearest edge of an outline, inside or out.
+    _outlineDistance(outline, x, z) {
+        let nearest = Infinity;
+        for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+            const a = outline[i], b = outline[j], dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
+            const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2)) : 0;
+            nearest = Math.min(nearest, Math.hypot(x - a.x - t * dx, z - a.z - t * dz));
+        }
+        return nearest;
+    }
+
     // Distance from a point to the first wall along a direction, or null if it reaches nothing.
     _rayToWall(segs, ox, oz, dx, dz) {
         let best = null;
@@ -4306,12 +4320,16 @@ export class LanFlowMap {
         if (fit) taken = taken.filter((t) => t !== parentPos);
         if (outline && this._insideOutline(outline, parentPos.x, parentPos.z, 0)) {
             const inside = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit, reach);
-            // With a fit, inside wins unless the reading is well past anything the building predicts: only then is the
-            // client outside it.
-            if (inside.best && inside.clear >= overflow2 && (!fit || inside.miss <= SIGNAL_INSIDE_SLACK_DB)) return inside.best;
+            // With a fit, a match inside wins. Otherwise a real match outside does: one clear of the exterior wall, since
+            // just outside it the grid's interpolation ramps through almost any signal. Failing both, inside still wins
+            // unless the reading is well past anything the building predicts.
+            if (inside.best && inside.clear >= overflow2 && (!fit || inside.miss <= SIGNAL_FIT_MISS_DB)) return inside.best;
             if (fit && inside.best) {
                 const out = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach);
-                return out.best && out.miss < inside.miss - SIGNAL_FIT_MISS_DB ? out.best : inside.best;
+                const better = out.best && out.miss < inside.miss - SIGNAL_FIT_MISS_DB;
+                if (better && out.miss <= SIGNAL_FIT_MISS_DB && this._outlineDistance(outline, out.best.x, out.best.z) > SIGNAL_RAMP_M * scale) return out.best;
+                if (inside.clear >= overflow2 && inside.miss <= SIGNAL_INSIDE_SLACK_DB) return inside.best;
+                return better ? out.best : inside.best;
             }
         }
         const anywhere = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach);
@@ -5583,9 +5601,22 @@ export class LanFlowMap {
             if (v == null) return v;
             const o = grid.other?.(px, py);
             let behind = false;
-            if (facing != null && Math.hypot(px - p.x, py - p.y) > 0.5) {
+            const r = Math.hypot(px - p.x, py - p.y);
+            if (facing != null && r > 0.5) {
                 const bearing = Math.atan2(px - p.x, py - p.y) * 180 / Math.PI;
                 behind = Math.abs(((bearing - facing) % 360 + 540) % 360 - 180) > 90;
+                // Off its lobe as well: a directional pattern's sides match a weak reading close in as its lobe does far
+                // out. Off means SIGNAL_LOBE_DB under the strongest direction at this distance, read from the grid itself.
+                if (!behind && r > 1) {
+                    let ring = -Infinity;
+                    for (let i = 0; i < 24; i++) {
+                        const a = (i / 24) * Math.PI * 2, q = grid.at(p.x + Math.sin(a) * r, p.y + Math.cos(a) * r);
+                        if (q != null && q > ring) ring = q;
+                    }
+                    // The raw value, never the envelope: just past the lobe's edge the envelope still reaches into it.
+                    const raw = grid.at(px, py);
+                    behind = ring > -Infinity && raw != null && raw < ring - SIGNAL_LOBE_DB;
+                }
             }
             // Never v plus the penalty: a spot already that much weaker (a back lobe) then read as a match.
             return (o != null && o >= sig + SIGNAL_OTHER_AP_DB) || behind ? Math.max(v, sig) + SIGNAL_OTHER_AP_PENALTY_DB : v;
@@ -5793,7 +5824,10 @@ export class LanFlowMap {
             let ri = r;
             for (let i = 0; i < 12 && !this._insideOutline(outline, apPos.x + c * ri, apPos.z + s * ri, 0.3 * scale); i++) ri *= 0.85;
             const miss = (q) => Math.abs((fit.at(apPos.x + c * q, apPos.z + s * q) ?? fit.target - 99) - fit.target);
-            if (miss(ri) <= SIGNAL_INSIDE_SLACK_DB) r = ri;
+            // A real match outside, clear of the exterior wall's interpolation ramp, stays outside.
+            const realOut = r !== ri && miss(r) <= SIGNAL_FIT_MISS_DB && this._outlineDistance(outline, apPos.x + c * r, apPos.z + s * r) > SIGNAL_RAMP_M * scale;
+            if (realOut) { /* keep r */ }
+            else if (miss(ri) <= SIGNAL_INSIDE_SLACK_DB) r = ri;
             // Out of the building along this line, and the spot inside on it misses: another direction inside may match,
             // which only the full search finds (it fills the AP's building first). Kept outside, a -57 dBm phone in a
             // small building was drawn out in the yard.
