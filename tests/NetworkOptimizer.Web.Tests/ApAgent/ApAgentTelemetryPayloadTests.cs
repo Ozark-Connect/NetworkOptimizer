@@ -193,4 +193,16 @@ public class ApAgentTelemetryPayloadTests
 
         payload.Radios[0].CenterMhz.Should().BeNull();
     }
+
+    [Fact]
+    public void Counters_at_reads_the_agents_nanosecond_timestamp_and_is_absent_from_older_agents()
+    {
+        var dated = JsonSerializer.Deserialize<ApAgentRadiosPayload>(
+            RadiosJson.Replace("\"delta_seconds\": 30.5", "\"delta_seconds\": 30.5, \"counters_at\": \"2026-08-24T11:59:41.123456789Z\""), Options)!;
+        var undated = JsonSerializer.Deserialize<ApAgentRadiosPayload>(RadiosJson, Options)!;
+
+        dated.Radios[0].CountersAt!.Value.UtcDateTime
+            .Should().BeCloseTo(new DateTime(2026, 8, 24, 11, 59, 41, 123, DateTimeKind.Utc), TimeSpan.FromMilliseconds(1));
+        undated.Radios[0].CountersAt.Should().BeNull();
+    }
 }

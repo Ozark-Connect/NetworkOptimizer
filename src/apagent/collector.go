@@ -132,6 +132,9 @@ type Collector struct {
 	mcaCost       time.Duration
 	centersReadAt time.Time
 
+	// silentRadios tracks radios the counter tools answered nothing for. Only runSlow touches it.
+	silentRadios map[string]silentRadio
+
 	fast  tierState
 	slow  tierState
 	bytes tierState
@@ -366,10 +369,56 @@ func (c *Collector) runSlow(ctx context.Context) {
 	// samples an interval apart rather than two samples a second apart. This runs even when the
 	// tools give nothing, because mca-dump's own cu_* counters still want their deltas computed.
 	counters, sources := map[string]map[string]int64{}, map[string][]string{}
-	if radios := c.currentRadios(); len(radios) > 0 {
+	if radios := c.askableRadios(now); len(radios) > 0 {
 		counters, sources = collectRadioCounters(ctx, radios)
+		c.noteSilentRadios(radios, counters, now)
 	}
 	c.table.SetRadioCounters(counters, sources, now)
+}
+
+// A radio turned off in the console stays in the radio list and answers nothing on every pass. After
+// silentRadioPasses empty answers in a row it is skipped for silentRadioRetry, which is how soon it
+// reports once turned back on. One empty answer is a busy radio, not an off one, so it backs nothing off.
+const (
+	silentRadioPasses = 2
+	silentRadioRetry  = 5 * time.Minute
+)
+
+type silentRadio struct {
+	misses int
+	until  time.Time
+}
+
+// askableRadios is the radio list less those still inside their silent-radio retry.
+func (c *Collector) askableRadios(now time.Time) []string {
+	radios := c.currentRadios()
+	out := make([]string, 0, len(radios))
+	for _, r := range radios {
+		if s, ok := c.silentRadios[r]; ok && now.Before(s.until) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// noteSilentRadios counts each asked radio's empty answers and clears the count when it answers.
+func (c *Collector) noteSilentRadios(asked []string, counters map[string]map[string]int64, now time.Time) {
+	if c.silentRadios == nil {
+		c.silentRadios = map[string]silentRadio{}
+	}
+	for _, r := range asked {
+		if len(counters[r]) > 0 {
+			delete(c.silentRadios, r)
+			continue
+		}
+		s := c.silentRadios[r]
+		s.misses++
+		if s.misses >= silentRadioPasses {
+			s.until = now.Add(silentRadioRetry)
+		}
+		c.silentRadios[r] = s
+	}
 }
 
 func (c *Collector) publishTiers() {

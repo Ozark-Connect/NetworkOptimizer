@@ -699,4 +699,12 @@ public sealed class ApAgentRadio
     /// <summary>Seconds the deltas span.</summary>
     [JsonPropertyName("delta_seconds")]
     public double DeltaSeconds { get; set; }
+
+    /// <summary>
+    /// When the agent read the counters. Absent from older agents. The agent serves one reading
+    /// across several polls, so this is what tells a new reading from a repeat.
+    /// </summary>
+    [JsonPropertyName("counters_at")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleDateTimeOffsetConverter))]
+    public DateTimeOffset? CountersAt { get; set; }
 }
