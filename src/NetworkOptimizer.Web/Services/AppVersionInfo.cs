@@ -38,15 +38,15 @@ public static class AppVersionInfo
     public const string LatestAgentVersion = "2.12.0-preview17";
 
     /// <summary>
-    /// The agent the UI tells people to update to. <see cref="LatestAgentVersion"/>, except on a
-    /// stable server that has reached the stable a prerelease Latest became: there it is that
-    /// stable ("2.12.0" for "2.12.0-preview17"), so a GA server never names or links the preview.
+    /// The agent the UI tells people to update to. <see cref="LatestAgentVersion"/>, except once the
+    /// stable a prerelease Latest became has published (see <see cref="ResolveLatestAgent"/>): then
+    /// that stable ("2.12.0" for "2.12.0-preview17"), so no later server names or links the preview.
     /// </summary>
     public static string LatestAgent { get; }
 
     /// <summary>
     /// The prerelease that shipped the same agent as <see cref="LatestAgent"/>, or null. Agents on
-    /// it count as current, so a GA server does not offer them its byte-identical stable agent.
+    /// it count as current, so they are not offered the byte-identical stable agent.
     /// </summary>
     public static string? LatestAgentSameAs { get; }
 
