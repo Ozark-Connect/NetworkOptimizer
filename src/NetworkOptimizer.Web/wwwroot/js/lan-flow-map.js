@@ -479,6 +479,8 @@ const SIGNAL_FIT_CELL_M = 0.6;
 const SIGNAL_ENVELOPE_DEG = 10;
 const SIGNAL_ENVELOPE_FRAC = 0.1;
 const SIGNAL_OTHER_AP_DB = 10;
+const SIGNAL_DEVICE_CLEAR_M = 0.8;
+const SIGNAL_CLIENT_CLEAR_M = 0.4;
 // How much weaker than the weakest spot in its AP's building a reading must be before the client is drawn outside. The
 // grid's interpolation ramps across an exterior wall's drop, so a spot just outside the wall reads as almost any signal:
 // a strict match let a -57 dBm phone in a small building land in the yard.
@@ -4326,6 +4328,11 @@ export class LanFlowMap {
         let best = null;
         let bestScore = -1, bestClear = -1, bestTier = -1, bestMiss = Infinity;
         const segs = floor?.segs || [];
+        // A fit's match may not sit on a network device (SIGNAL_DEVICE_CLEAR_M) or overlap another client
+        // (SIGNAL_CLIENT_CLEAR_M). One clearance for both pushed a strong client out of the crowd by its AP, well away from it.
+        const devClear2 = (SIGNAL_DEVICE_CLEAR_M * scale) ** 2, cliClear2 = (SIGNAL_CLIENT_CLEAR_M * scale) ** 2;
+        const devices = fit ? [...this._nodeMeshes].filter(([, g]) => { const k = g.userData?.node?.kind; return k !== NODE_KIND.WifiClient && k !== NODE_KIND.WiredClient; })
+            .map(([id]) => this._positions.get(id)).filter((q) => q && q !== parentPos) : [];
         for (let ring = 0; ring < 6; ring++) {
             const ringRadius = baseDist * (1 + ring * 0.12);
             for (let attempt = 0; attempt < 12; attempt++) {
@@ -4367,8 +4374,10 @@ export class LanFlowMap {
                 const miss = fit ? Math.abs((fit.at(cand.x, cand.z) ?? fit.target - SIGNAL_FIT_MISS_DB * 3) - fit.target) : 0;
                 const score = fit ? Math.min(nearest, roomy2) / (1 + (miss / SIGNAL_FIT_MISS_DB) ** 2) : nearest;
                 let tier = 0;
-                // A match on top of something already placed (a switch, another client) is no match: it never outranks a clear spot.
-                if (fit && miss <= SIGNAL_FIT_MISS_DB && nearest >= clear2) {
+                // A match on top of a network device or another client is no match: it never outranks a clear spot.
+                const crowded = fit && (devices.some((q) => (q.x - cand.x) ** 2 + (q.z - cand.z) ** 2 < devClear2)
+                    || taken.some((q) => (q.x - cand.x) ** 2 + (q.z - cand.z) ** 2 < cliClear2));
+                if (fit && miss <= SIGNAL_FIT_MISS_DB && !crowded) {
                     const dx = cand.x - parentPos.x, dz = cand.z - parentPos.z, d = Math.hypot(dx, dz);
                     const wall = d > 1e-6 ? this._rayToWall(segs, parentPos.x, parentPos.z, dx / d, dz / d) : null;
                     tier = wall === null || wall >= d ? 1 : 0;
@@ -5726,7 +5735,8 @@ export class LanFlowMap {
                 if (busy) continue;
                 const to = this._placeInRoom(id, apPos, pos, 12, taken.filter((t) => t !== pos), fit);
                 this._signalDrift.set(id, { ema: sig, placedAt: sig, at: clock, key });
-                if (to) this._startGlide(id, pos, to, now);
+                // Where it is going is taken from now on: the next client this tick must not pick the same spot.
+                if (to) { this._startGlide(id, pos, to, now); taken.push(to); }
                 continue;
             }
             s.ema += (sig - s.ema) * (1 - Math.exp(-Math.abs(clock - s.at) / SIGNAL_DRIFT_TAU_MS));
@@ -5736,7 +5746,7 @@ export class LanFlowMap {
             let to = this._driftSpot(fit, apPos, pos);
             if (to?.refit) to = this._placeInRoom(id, apPos, pos, 12, taken.filter((t) => t !== pos), fit);
             s.placedAt = s.ema;
-            if (to) this._startGlide(id, pos, to, now);
+            if (to) { this._startGlide(id, pos, to, now); taken.push(to); }
         }
     }
 
@@ -5793,12 +5803,12 @@ export class LanFlowMap {
         // Its direction no longer fits (behind the AP's face, another AP's zone): place it afresh instead.
         const at = fit.at(to.x, to.z);
         if (at == null || Math.abs(at - fit.target) > SIGNAL_FIT_MISS_DB) return { refit: true };
-        // Or it lands on a device: place it afresh, clear of them.
-        const clear = 0.8 * scale;
+        // Or it lands on a device or another client: place it afresh, clear of them.
         for (const [id, g] of this._nodeMeshes) {
-            if (g.userData?.node?.kind === NODE_KIND.WifiClient) continue;
             const q = this._positions.get(id);
-            if (q && Math.hypot(q.x - to.x, q.z - to.z) < clear) return { refit: true };
+            if (!q || q === pos) continue;
+            const clear = (g.userData?.node?.kind === NODE_KIND.WifiClient ? SIGNAL_CLIENT_CLEAR_M : SIGNAL_DEVICE_CLEAR_M) * scale;
+            if (Math.hypot(q.x - to.x, q.z - to.z) < clear) return { refit: true };
         }
         return Math.hypot(to.x - pos.x, to.z - pos.z) < 0.2 * scale ? null : to;
     }
