@@ -374,11 +374,11 @@ public class GradePlane
     /// <summary>
     /// A partial crawl space's outline segments (ends, length, and whether it is a full-height wall): near a full-height
     /// wall far from the hanging walls and walk-out doors, the grade rises to floor 1's level, fading out 2 to 6 m from the
-    /// outline. Null leaves the plane alone. KEEP IN SYNC: lan-flow-buildings.js _hangingGrade.
+    /// outline; and from 6 to 18 m off those hanging walls and doors the grade rises to it everywhere. Null leaves the plane alone. KEEP IN SYNC: lan-flow-buildings.js _hangingGrade.
     /// </summary>
     public List<(double LatA, double LngA, double LatB, double LngB, double LenM, bool Full)>? Lift { get; set; }
 
-    private const double LiftSoftM = 0.5, LiftNearM = 2, LiftFarM = 6;
+    private const double LiftSoftM = 0.5, LiftNearM = 2, LiftFarM = 6, EvidenceNearM = 6, EvidenceFarM = 18;
 
     /// <summary>The grade at a point, meters relative to floor 1's level: the plane clamped to [Lo, Hi], then lifted.</summary>
     public double At(double lat, double lng)
@@ -386,7 +386,7 @@ public class GradePlane
         var (e, n) = Offset(lat, lng);
         var y = Math.Clamp(C0 + PerEast * e + PerNorth * n, Lo, Hi);
         if (Lift is not { Count: > 0 } || y >= 0) return y;
-        double wf = 0, we = 0, d = double.MaxValue;
+        double wf = 0, we = 0, d = double.MaxValue, de = double.MaxValue;
         foreach (var s in Lift)
         {
             var (ae, an) = Offset(s.LatA, s.LngA);
@@ -395,11 +395,14 @@ public class GradePlane
             var u = l2 > 0 ? Math.Clamp(((e - ae) * dx + (n - an) * dy) / l2, 0, 1) : 0;
             var dq = Math.Sqrt(Math.Pow(e - ae - u * dx, 2) + Math.Pow(n - an - u * dy, 2));
             var w = s.LenM / (dq * dq + LiftSoftM * LiftSoftM);
-            if (s.Full) wf += w; else we += w;
+            if (s.Full) wf += w; else { we += w; de = Math.Min(de, dq); }
             d = Math.Min(d, dq);
         }
         var t = Math.Clamp((LiftFarM - d) / (LiftFarM - LiftNearM), 0, 1);
-        return y + (0 - y) * (wf / (wf + we)) * t * t * (3 - 2 * t);
+        y += (0 - y) * (wf / (wf + we)) * t * t * (3 - 2 * t);
+        // Far from every sign of a slope (no hanging wall or walk-out door within reach), the ground is at grade.
+        var f = Math.Clamp((de - EvidenceNearM) / (EvidenceFarM - EvidenceNearM), 0, 1);
+        return y + (0 - y) * f * f * (3 - 2 * f);
     }
 
     private (double East, double North) Offset(double lat, double lng) =>

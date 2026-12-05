@@ -229,9 +229,10 @@ function _crawlSpace(floor, scale, floorY, wallH) {
 // A partial crawl space's grade: the plane through its hanging outline segments' bottoms, as _crawlSpace fits a whole
 // one's, so the slope carries on past the building. Near a full-height outline wall far from that evidence (a hanging
 // wall or a walk-out door), the ground rises to grade (groundY, floor 1's level): a plane tilted by walls in one corner
-// would otherwise bare the far side of the basement. The rise fades GRADE_LIFT_NEAR_M to GRADE_LIFT_FAR_M out.
+// would otherwise bare the far side of the basement. The rise fades GRADE_LIFT_NEAR_M to GRADE_LIFT_FAR_M out. And from
+// GRADE_EVIDENCE_NEAR_M to GRADE_EVIDENCE_FAR_M off every hanging wall and walk-out door, the ground rises to grade.
 // Null under three hanging segments. KEEP IN SYNC: HeatmapDataCache.CrawlGrade and GradePlane.At.
-const GRADE_SOFT_M = 0.5, GRADE_LIFT_NEAR_M = 2, GRADE_LIFT_FAR_M = 6;
+const GRADE_SOFT_M = 0.5, GRADE_LIFT_NEAR_M = 2, GRADE_LIFT_FAR_M = 6, GRADE_EVIDENCE_NEAR_M = 6, GRADE_EVIDENCE_FAR_M = 18;
 function _hangingGrade(floor, scale, floorY, wallH, groundY, walkouts = []) {
     const outline = floor && floor.floorNumber < 1 ? _closedLoopWall(floor) : null;
     if (!outline) return null;
@@ -249,16 +250,21 @@ function _hangingGrade(floor, scale, floorY, wallH, groundY, walkouts = []) {
     const plane = _fitGrade(s, floorY, wallH);
     if (!segs.some((q) => q.full)) return plane;
     const soft = (GRADE_SOFT_M * scale) ** 2, near = GRADE_LIFT_NEAR_M * scale, far = GRADE_LIFT_FAR_M * scale;
+    const eNear = GRADE_EVIDENCE_NEAR_M * scale, eFar = GRADE_EVIDENCE_FAR_M * scale;
     return (x, z) => {
         const y = plane(x, z);
-        let wf = 0, we = 0, d = Infinity;
+        let wf = 0, we = 0, d = Infinity, de = Infinity;
         for (const q of segs) {
             const dq = _distToLoop({ x, z }, [q.a, q.b]), w = q.w / (dq * dq + soft);
-            if (q.full) wf += w; else we += w;
+            if (q.full) wf += w; else { we += w; de = Math.min(de, dq); }
             d = Math.min(d, dq);
         }
         const t = Math.min(1, Math.max(0, (far - d) / (far - near))), fade = t * t * (3 - 2 * t);
-        return y < groundY ? y + (groundY - y) * (wf / (wf + we)) * fade : y;
+        if (y >= groundY) return y;
+        const lifted = y + (groundY - y) * (wf / (wf + we)) * fade;
+        // Far from every sign of a slope (no hanging wall or walk-out door within reach), the ground is at grade.
+        const f = Math.min(1, Math.max(0, (de - eNear) / (eFar - eNear)));
+        return lifted + (groundY - lifted) * f * f * (3 - 2 * f);
     };
 }
 // Whether an outline segment hangs from the ceiling, by the crawl space test above: a plain wall whose band starts above

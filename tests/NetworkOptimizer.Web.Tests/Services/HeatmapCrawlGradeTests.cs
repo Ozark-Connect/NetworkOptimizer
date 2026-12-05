@@ -48,13 +48,14 @@ public class HeatmapCrawlGradeTests
     }
 
     [Fact]
-    public void AFullHeightWall_FarFromTheHangingOnes_IsBuried_AndTheSlopeCarriesOnFarOut()
+    public void AFullHeightWall_IsBuried_TheSlopeCarriesOnNearTheHangingOnes_AndFarFromThemIsGrade()
     {
         // South stands full height; east, north, west hang. At the south wall's middle the ground is at floor 1's level;
-        // 20 m out it is the plane again.
+        // 6 m off the west wall it is still the plane; 20 m south, over 18 m from every hanging wall, it is grade.
         var r = HeatmapDataCache.CrawlGrade(new() { Square(0, 0.5, 0.3, 0.1) }, null, 1)!.Value;
         r.Plane.At(P(5, -0.05).Lat, P(5, -0.05).Lng).Should().BeGreaterThan(-0.15);
-        r.Plane.At(P(5, -20).Lat, P(5, -20).Lng).Should().BeLessThan(-1.0);
+        r.Plane.At(P(-6, 5).Lat, P(-6, 5).Lng).Should().BeLessThan(-2.0);
+        r.Plane.At(P(5, -20).Lat, P(5, -20).Lng).Should().BeApproximately(0, 1e-6);
     }
 
     [Fact]
