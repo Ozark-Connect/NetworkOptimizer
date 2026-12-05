@@ -19874,6 +19874,14 @@ tr.stats-row-filtered {
 .lan-flow-map-toggle.is-on .lan-flow-map-toggle-pill::after {
     transform: translateX(12px);
 }
+/* An overlay with nothing to show yet (the Wi-Fi heatmap without a floor plan and placed APs): its tooltip says why. */
+.lan-flow-map-toggle.is-disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+.lan-flow-map-toggle.is-disabled:hover {
+    background: none;
+}
 
 /* Hide Device: the Overlays row that counts hidden clients, and the list it opens. */
 .lan-flow-map-hidden-row {

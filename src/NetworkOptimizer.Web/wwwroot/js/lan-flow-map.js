@@ -1448,6 +1448,7 @@ export class LanFlowMap {
         this.buildingGroup.visible = this._overlays.buildings;
         this.scene.add(this.buildingGroup);
         this._heatmap?.attach(this.buildingGroup, snap);
+        this._setHeatmapAvailable(snap);
         this._fitSun();
         this._setAoRadius();
         this._shadowDirty = true;
@@ -1927,7 +1928,7 @@ export class LanFlowMap {
         const box = entry.bounds.clone().applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(holder.quaternion));
         group.userData.core = core;
         group.userData.baseEmissive = ICON_BODY_EMISSIVE;
-        if (this._overlays?.heatmap) queueMicrotask(() => this._applyClientGlow());   // a new body glows as the old one did
+        if (this._heatmapOn()) queueMicrotask(() => this._applyClientGlow());   // a new body glows as the old one did
         group.userData.iconBody = true;
         group.userData.bodyHolder = holder;
         group.userData.topHalf = box.max.y * size;
@@ -2526,7 +2527,7 @@ export class LanFlowMap {
         if (route && route.points.length > 2) {
             return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside);
         }
-        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds, !!this._overlays?.heatmap);
+        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds, this._heatmapOn());
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
             color: cool,
@@ -2639,7 +2640,7 @@ export class LanFlowMap {
         geo.setAttribute('aGirth', new THREE.BufferAttribute(girth, 1));
         const grow = { value: 0 };
         // A cable's look, or a radio link's for a satellite WAN up to its dish.
-        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds, !!this._overlays?.heatmap);
+        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds, this._heatmapOn());
         const mat = new THREE.MeshStandardMaterial({
             color: cool,
             emissive: cool,
@@ -3267,7 +3268,7 @@ export class LanFlowMap {
         pipe.material.emissiveIntensity = 0.25 + u * 0.55;
         if (pipe.userData) pipe.userData.util = u;
         const link = pipe.userData?.link;
-        const rest = link ? pipeRestOpacity(link, this._radioAccessClouds, !!this._overlays?.heatmap) : CABLE_REST_OPACITY;
+        const rest = link ? pipeRestOpacity(link, this._radioAccessClouds, this._heatmapOn()) : CABLE_REST_OPACITY;
         pipe.material.opacity = Math.min(1, rest + u * 0.35);
     }
 
@@ -4803,8 +4804,12 @@ export class LanFlowMap {
             const row = document.createElement('div');
             row.className = `lan-flow-map-toggle ${this._overlays[key] ? 'is-on' : ''}`;
             row.innerHTML = `<span>${label}</span><span class="lan-flow-map-toggle-pill"></span>`;
-            if (key === 'heatmap') row.dataset.tour = 'lan-flow-map-heatmap';
+            if (key === 'heatmap') {
+                row.dataset.tour = 'lan-flow-map-heatmap';
+                this._panels.heatRow = row;
+            }
             row.addEventListener('click', () => {
+                if (row.classList.contains('is-disabled')) return;
                 this._overlays[key] = !this._overlays[key];
                 row.classList.toggle('is-on', this._overlays[key]);
                 this._applyOverlayVisibility();
@@ -5530,8 +5535,30 @@ export class LanFlowMap {
     }
 
     // The Wi-Fi heatmap's toggle, band chips, and legend follow its overlay switch and band.
+    // The heatmap paints the Signal Map's coverage, so it needs a floor plan and an AP placed on the map. Without both
+    // the row stays greyed out with a tooltip; the user's saved choice is kept for when they exist.
+    _heatmapOn() {
+        return !!this._overlays?.heatmap && this._heatmapAvailable !== false;
+    }
+
+    _setHeatmapAvailable(snap) {
+        const hasFloor = (snap?.buildings || []).some((b) => (b.floors || []).length > 0);
+        const hasAp = (snap?.nodes || []).some((n) => n.kind === NODE_KIND.AccessPoint && n.placement?.source === PLACEMENT_SOURCE.Anchor);
+        const available = hasFloor && hasAp;
+        const row = this._panels?.heatRow;
+        if (row) {
+            row.classList.toggle('is-disabled', !available);
+            row.classList.toggle('is-on', available && !!this._overlays.heatmap);
+            if (available) row.removeAttribute('data-tooltip');
+            else row.setAttribute('data-tooltip', 'Needs a floor plan with your APs placed on the Signal Map');
+        }
+        if (available === this._heatmapAvailable) return;
+        this._heatmapAvailable = available;
+        this._applyHeatmap();
+    }
+
     _applyHeatmap() {
-        const on = !!this._overlays.heatmap;
+        const on = this._heatmapOn();
         this._heatmap?.setEnabled(on);
         const bands = this._panels?.heatBands;
         if (bands) {
@@ -5554,7 +5581,7 @@ export class LanFlowMap {
     // follows the zoom scaling: the body draws over its middle, so it shows behind and around the device. Never the
     // halo or the body's emissive: the halo is a pick target, not sized to the body, and drew as an orb in front of it.
     _applyClientGlow() {
-        const on = !!this._overlays.heatmap, stops = this._snapshot?.signalStops;
+        const on = this._heatmapOn(), stops = this._snapshot?.signalStops;
         for (const group of this._nodeMeshes.values()) {
             const { core, node } = group.userData ?? {};
             if (!core || node?.kind !== NODE_KIND.WifiClient) continue;
