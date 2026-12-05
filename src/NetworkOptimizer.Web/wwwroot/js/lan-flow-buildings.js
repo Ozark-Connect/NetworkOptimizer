@@ -6306,13 +6306,14 @@ function _buildPosts(floor, sFloor, scale, floorY, parent, reg) {
             // An Open (Posts) side spans up to a car bay between posts (a drive-in end stays open); a guardrail's run
             // keeps the closer spacing.
             const n = Math.max(1, Math.ceil(L / (kind === 'open' ? ANNEX_BAY_M : POST_SPACING_M)));
+            // Each post square to its side, as the header over it is: never to the scene's axes (spun on a turned building).
+            const sp = toScene(p, scale), sq = toScene(q, scale), dir = { x: sq.x - sp.x, z: sq.z - sp.z };
             for (let k = 0; k <= n; k++) {
                 const pt = { x: p.x + (q.x - p.x) * k / n, y: p.y + (q.y - p.y) * k / n };
                 const id = `${Math.round(pt.x * 100)},${Math.round(pt.y * 100)}`;
                 if (seen.has(id)) continue;
                 seen.add(id);
-                const s = toScene(pt, scale);
-                geo.box(s.x - half, s.x + half, floorY, top, s.z - half, s.z + half, 0, RAIL_GRAIN_TILE_M * scale);
+                _uprightBox(geo, toScene(pt, scale), dir, half, floorY, top, RAIL_GRAIN_TILE_M * scale);
             }
             _orientedBox(geo, toScene(p, scale), toScene(q, scale), half, top - HEADER_H_M * scale, top, 0, RAIL_GRAIN_TILE_M * scale);
             // One mesh a side, wood posts in the wood railing's own material (grain and shade). Its line lets a deck run
