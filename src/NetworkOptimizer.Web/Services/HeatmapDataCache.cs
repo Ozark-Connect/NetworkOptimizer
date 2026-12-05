@@ -76,7 +76,8 @@ public sealed class HeatmapDataCache
                     var levelsBelow = building.Floors.Count(o => o.FloorNumber >= f.FloorNumber && o.FloorNumber < 1);
                     if (CrawlGrade(floorWalls, f.HeightM, levelsBelow) is { } grade)
                     {
-                        grade.Outline.BelowGrade = true;
+                        // Earth under the outline's raised bottoms only for a whole crawl space.
+                        grade.Outline.BelowGrade = grade.Whole;
                         grades[building] = grade.Plane;
                     }
                 }
@@ -118,16 +119,18 @@ public sealed class HeatmapDataCache
     /// A crawl space's grade: its outline (the largest closed wall) when every segment's bottom edge is raised (its
     /// walls reach the ceiling from a raised bottom, its doors have a sill; windows do not count), as the plane through
     /// those bottoms relative to floor 1's level. levelsBelow: how many floors from this one up to floor 1 (compacted:
-    /// no floor 0 means floor -1 sits directly under 1). Null when the floor is no crawl space.
-    /// KEEP IN SYNC: lan-flow-buildings.js _crawlSpace.
+    /// no floor 0 means floor -1 sits directly under 1). A partial crawl space (three or more raised segments, the rest
+    /// on the floor) gives the plane through its raised bottoms, with Whole false. Null otherwise.
+    /// KEEP IN SYNC: lan-flow-buildings.js _crawlSpace and _hangingGrade.
     /// </summary>
-    internal static (GradePlane Plane, PropagationWall Outline)? CrawlGrade(List<PropagationWall> walls, double? floorHeightM, int levelsBelow)
+    internal static (GradePlane Plane, PropagationWall Outline, bool Whole)? CrawlGrade(List<PropagationWall> walls, double? floorHeightM, int levelsBelow)
     {
         var outline = LargestClosedWall(walls);
         if (outline == null) return null;
 
         var wallH = WallHeights.WallHeightM(floorHeightM);
         var samples = new List<(double, double, double, double)>();
+        var whole = true;
         var pts = outline.Points;
         for (var i = 0; i < pts.Count - 1; i++)
         {
@@ -140,12 +143,12 @@ public sealed class HeatmapDataCache
             if (kind == WallKind.Window) continue;
             var raised = kind == WallKind.Door ? bottom > 0.02
                 : kind == WallKind.Wall && bottom > 0.02 && top >= 0.98;
-            if (!raised) return null;
+            if (!raised) { whole = false; continue; }
             samples.Add(((pts[i].Lat + pts[i + 1].Lat) / 2, (pts[i].Lng + pts[i + 1].Lng) / 2, bottom * wallH - levelsBelow * WallHeights.StandardStoreyHeightM, lenM));
         }
         var lo = -levelsBelow * WallHeights.StandardStoreyHeightM;
         var plane = GradePlane.Fit(samples, lo, lo + wallH * 0.95);
-        return plane == null ? null : (plane, outline);
+        return plane == null ? null : (plane, outline, whole);
     }
 
     /// <summary>A floor's outline: its closed wall (four or more points, ends within 5 cm) of the largest area, or null.</summary>

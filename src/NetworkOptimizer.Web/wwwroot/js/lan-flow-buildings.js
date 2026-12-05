@@ -226,6 +226,19 @@ function _crawlSpace(floor, scale, floorY, wallH) {
     return { outline, y: _fitGrade(s, floorY, wallH) };
 }
 
+// A partial crawl space's grade: the plane through its hanging outline segments' bottoms, as _crawlSpace fits a whole
+// one's. Null under three of them. KEEP IN SYNC: HeatmapDataCache.CrawlGrade.
+function _hangingGrade(floor, scale, floorY, wallH) {
+    const outline = floor && floor.floorNumber < 1 ? _closedLoopWall(floor) : null;
+    if (!outline) return null;
+    const pts = outline.points, s = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+        const lenM = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+        if (lenM >= 0.01 && _hangs(outline, i, lenM) === true) s.push(_bottomSample(outline, i, lenM, scale, floorY, wallH));
+    }
+    return s.length < 3 ? null : _fitGrade(s, floorY, wallH);
+}
+
 // Whether an outline segment hangs from the ceiling, by the crawl space test above: a plain wall whose band starts above
 // the floor and reaches the ceiling, or a raised door. Null for a window: it says nothing.
 function _hangs(wall, i, lenM) {
@@ -514,7 +527,7 @@ export function buildBuildings(snap, opts = {}) {
         if (!mains[bi] || !gf) return null;
         let at = null;
         const crawls = [], walkouts = [];
-        let under = null;
+        let under = null, slope = null;
         building.floors.forEach((f, fi) => {
             if (at || f.floorNumber >= 1) return;
             const fy = f.z * scale, wh = (f.wallHeightM > 0.5 ? f.wallHeightM : STOREY_M) * scale;
@@ -523,13 +536,15 @@ export function buildBuildings(snap, opts = {}) {
             else {
                 // A partial crawl space's dirt: the terrain inside it is its floor.
                 for (const p of _partialCrawls(structurals[bi].floors[fi], scale, fy, wh)) crawls.push({ loop: p.loop, at: p.y });
+                slope = _hangingGrade(structurals[bi].floors[fi], scale, fy, wh);
                 const w = _walkouts(structurals[bi].floors[fi], scale, fy);
                 if (w.length) { walkouts.push(...w); under ??= w[0].outline; }
             }
         });
         // under: with a walk-out, the basement's outline, the only part the ground leaves out (it runs on under a
         // ground floor that reaches past the basement, down to the door).
-        return { loop: mains[bi], y: gf.z * scale, at, crawls, walkouts, under };
+        // slope: a partial crawl space's grade, carried round the building as a whole one's is (at), with no dirt floor.
+        return { loop: mains[bi], y: gf.z * scale, at, slope, crawls, walkouts, under };
     }).filter(Boolean);
     // A deck caps the ground under and round it (deckCeilings, filled as decks are built): never above
     // DECK_CLEAR_M under its rim, rising DECK_CEILING_RISE away from its edge. The ground is the lower of the two.
@@ -1970,11 +1985,12 @@ function _walkouts(floor, scale, floorY) {
 
 function _terrainGrades(grades, scale) {
     const own = grades.map((g) => {
-        if (!g.at) return { g, at: () => g.y };
+        const plane = g.at || g.slope;
+        if (!plane) return { g, at: () => g.y };
         let lo = Infinity, hi = -Infinity;
-        for (const q of g.loop) { const y = g.at(q.x, q.z); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+        for (const q of g.loop) { const y = plane(q.x, q.z); lo = Math.min(lo, y); hi = Math.max(hi, y); }
         const reach = TERRAIN_REACH_M * scale;
-        return { g, at: (x, z) => Math.min(hi + reach, Math.max(lo - reach, g.at(x, z))) };
+        return { g, at: (x, z) => Math.min(hi + reach, Math.max(lo - reach, plane(x, z))) };
     });
     const soft = (0.5 * scale) ** 2;
     return (x, z) => {

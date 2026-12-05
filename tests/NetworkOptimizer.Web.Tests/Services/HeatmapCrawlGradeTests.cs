@@ -39,9 +39,24 @@ public class HeatmapCrawlGradeTests
     }
 
     [Fact]
-    public void AnyWallOnTheFloor_IsNoCrawlSpace()
+    public void SomeWallsOnTheFloor_FitTheRaisedOnes_AsAPartialCrawlSpace()
     {
-        HeatmapDataCache.CrawlGrade(new() { Square(0, 0.5, 0.3, 0.1) }, null, 1).Should().BeNull();
+        // South on the floor; east, north, west raised: the plane through those three, not a whole crawl space.
+        var r = HeatmapDataCache.CrawlGrade(new() { Square(0, 0.5, 0.3, 0.1) }, null, 1)!.Value;
+        r.Whole.Should().BeFalse();
+        r.Plane.PerEast.Should().BeApproximately(0.04, 1e-3);
+    }
+
+    [Fact]
+    public void FewerThanThreeRaised_IsNoGrade()
+    {
+        HeatmapDataCache.CrawlGrade(new() { Square(0, 0, 0.3, 0.1) }, null, 1).Should().BeNull();
         HeatmapDataCache.CrawlGrade(new() { Square(0, 0, 0, 0) }, null, 1).Should().BeNull();
+    }
+
+    [Fact]
+    public void AllRaised_IsWhole()
+    {
+        HeatmapDataCache.CrawlGrade(new() { Square(0.3, 0.5, 0.3, 0.1) }, null, 1)!.Value.Whole.Should().BeTrue();
     }
 }
