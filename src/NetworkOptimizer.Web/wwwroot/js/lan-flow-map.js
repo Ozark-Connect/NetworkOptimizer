@@ -475,6 +475,10 @@ const CABLE_BEND_SAMPLES = 12;
 // MIN_M in STEP_M; a miss of MISS_DB between predicted and reported signal halves a spot's score.
 const SIGNAL_FIT_RADIUS_M = 50;
 const SIGNAL_FIT_CELL_M = 0.6;
+const SIGNAL_ENVELOPE_DEG = 10;
+const SIGNAL_ENVELOPE_FRAC = 0.1;
+const SIGNAL_OTHER_AP_DB = 10;
+const SIGNAL_OTHER_AP_PENALTY_DB = 20;
 const SIGNAL_FIT_MIN_M = 0.6;
 const SIGNAL_FIT_STEP_M = 0.25;
 const SIGNAL_FIT_MISS_DB = 3;
@@ -5543,8 +5547,31 @@ export class LanFlowMap {
         const key = this._signalKey(ap, band), grid = this._signalGrids?.get(key);
         if (!grid) this._requestSignalGrid(ap, band, key);
         if (!grid?.data) return null;
-        const scale = this._anchorScale ?? 1;
-        return { target: sig, at: (x, z) => grid.at(-x / scale, z / scale) };
+        const scale = this._anchorScale ?? 1, p = ap.placement;
+        // Best effort: where another AP is SIGNAL_OTHER_AP_DB stronger than this reading the client would likely have
+        // roamed, so the spot reads as a large miss. It loses to any spot without that, never blocks placement.
+        return { target: sig, at: (x, z) => {
+            const px = -x / scale, py = z / scale, v = this._signalEnvelope(grid, p.x, p.y, px, py);
+            const o = grid.other?.(px, py);
+            return v != null && o != null && o >= sig + SIGNAL_OTHER_AP_DB ? v + SIGNAL_OTHER_AP_PENALTY_DB : v;
+        } };
+    }
+
+    // The prediction a client is fitted against: the strongest within SIGNAL_ENVELOPE_DEG and SIGNAL_ENVELOPE_FRAC of
+    // the point, seen from the AP. Never the raw grid: a narrow pattern null matches a weak signal at a short range,
+    // and clients landed in the notch with strong signal all round them.
+    _signalEnvelope(grid, ax, ay, x, y) {
+        const dx = x - ax, dy = y - ay, r = Math.hypot(dx, dy);
+        if (r < 1.5) return grid.at(x, y);
+        const th = Math.atan2(dy, dx), dt = SIGNAL_ENVELOPE_DEG * Math.PI / 180;
+        let best = null;
+        for (const f of [1 - SIGNAL_ENVELOPE_FRAC, 1, 1 + SIGNAL_ENVELOPE_FRAC]) {
+            for (const a of [th - dt, th - dt / 2, th, th + dt / 2, th + dt]) {
+                const v = grid.at(ax + Math.cos(a) * r * f, ay + Math.sin(a) * r * f);
+                if (v != null && (best == null || v > best)) best = v;
+            }
+        }
+        return best;
     }
 
     // The node an id names, from the meshes (historic clients included) or the snapshot.
@@ -5583,14 +5610,24 @@ export class LanFlowMap {
         if (grids === this._signalGrids && !this._destroyed) this._refitClients();
     }
 
-    // One AP's predicted signal on its floor, SIGNAL_FIT_RADIUS_M round it, sampled bilinearly in plan metres.
+    // One AP's predicted signal on its floor, SIGNAL_FIT_RADIUS_M round it, sampled bilinearly in plan metres, with
+    // the strongest of every other AP on the band over the same area as other(x, y) when that grid loads.
     async _fetchSignalGrid(b, ap, band) {
+        const [own, other] = await Promise.all([
+            this._fetchSignalGridPart(b, ap, band, { apMac: ap.mac }),
+            this._fetchSignalGridPart(b, ap, band, { disabledMacs: [ap.mac] }).catch(() => null),
+        ]);
+        if (own.data && other?.data) own.other = other.at;
+        return own;
+    }
+
+    async _fetchSignalGridPart(b, ap, band, which) {
         const R = 6371000, d = Math.PI / 180, r = SIGNAL_FIT_RADIUS_M, p = ap.placement;
         const lat = (y) => b.centerLat + y / R / d, lng = (x) => b.centerLng + x / (b.lngScale * R) / d;
         const res = await fetch(this._heatmap?.endpoint ?? '/api/floor-plan/heatmap', {
             method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                activeFloor: this._floorNumAt(p.z), band, gridResolutionMeters: SIGNAL_FIT_CELL_M, excludePlannedAps: true, apMac: ap.mac, uplink: true,
+                activeFloor: this._floorNumAt(p.z), band, gridResolutionMeters: SIGNAL_FIT_CELL_M, excludePlannedAps: true, uplink: true, ...which,
                 swLat: lat(p.y - r), swLng: lng(p.x - r), neLat: lat(p.y + r), neLng: lng(p.x + r),
             }),
         });
