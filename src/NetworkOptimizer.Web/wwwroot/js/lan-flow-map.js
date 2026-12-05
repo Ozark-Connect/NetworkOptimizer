@@ -5922,8 +5922,9 @@ export class LanFlowMap {
         const geo = core.geometry;
         if (!geo.boundingSphere) geo.computeBoundingSphere();
         const { center, radius } = geo.boundingSphere;
+        // No fog, as the overlay it matches: fogged, it faded to the dark fog color far off and read as a shadow.
         const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-            map: _heatGlowTexture(), transparent: true, depthTest: false, depthWrite: false,
+            map: _heatGlowTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false,
         }));
         glow.position.copy(center);
         // Wide enough to read from across the site: the body's span, never under HEAT_GLOW_MIN_M.
