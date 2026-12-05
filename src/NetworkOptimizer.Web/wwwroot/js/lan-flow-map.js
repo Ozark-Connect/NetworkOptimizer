@@ -478,6 +478,8 @@ const SIGNAL_FIT_RADIUS_M = 50;
 const SIGNAL_FIT_CELL_M = 0.6;
 const SIGNAL_ENVELOPE_DEG = 10;
 const SIGNAL_ENVELOPE_FRAC = 0.1;
+// A spot whose prediction sits this far under its envelope is in a notch (a pattern null, a shadow's edge): never a match.
+const SIGNAL_NOTCH_DB = 6;
 const SIGNAL_OTHER_AP_DB = 10;
 const SIGNAL_DEVICE_CLEAR_M = 0.8;
 const SIGNAL_LOBE_DB = 10;
@@ -5602,26 +5604,33 @@ export class LanFlowMap {
         // A wall-mounted AP's Facing is the way its face points, as the heatmap reads it (a stand model on a desk too).
         const facing = Number.isFinite(ap.orientationDeg)
             && (ap.mountType === 'wall' || (ap.mountType === 'desktop' && isStandMountModel(ap.model))) ? ap.orientationDeg : null;
-        // Best effort, a spot reads as a large miss where the client would likely have roamed (another AP
-        // SIGNAL_OTHER_AP_DB louder to the client than its own: downlink, as the client judges a roam, its own being this
-        // reading plus its AP's power over the client's) or behind a wall-mounted AP's face, where a weak back lobe matches
+        // Best effort, a spot reads as a large miss right beside another AP, where the client would have roamed (within
+        // SIGNAL_NEAR_AP_M of it, that AP SIGNAL_OTHER_AP_DB louder to the client than its own: downlink, its own being
+        // this reading plus its AP's power over the client's), or behind a wall-mounted AP's face, where a weak back lobe matches
         // a weak reading at a short range as well as the front does far out. Either loses to any spot without it, never
         // blocks placement, and settles that tie the same way every time.
         return { target: sig, at: (x, z) => {
-            const px = -x / scale, py = z / scale, v = this._signalEnvelope(grid, p.x, p.y, px, py);
+            // The fit reads the grid as the overlay paints it, so a client sits where the overlay shows its signal. The envelope
+            // only rules out a notch: matched on the envelope, a client sat where the overlay showed it several dB weaker.
+            const px = -x / scale, py = z / scale, v = grid.at(px, py);
             if (v == null) return v;
-            let o = grid.other?.(px, py);
+            const env = this._signalEnvelope(grid, p.x, p.y, px, py), notch = env != null && env - v > SIGNAL_NOTCH_DB;
+            // Only the client's own AP decides a spot away from other APs: a client stays on its AP in another's louder
+            // coverage until its own signal fades, so that coverage says nothing about where it is.
             // Close to another AP, a client hears it off the back too, however deep the pattern's back lobe: within
             // SIGNAL_NEAR_AP_M it hears that AP at least SIGNAL_NEAR_AP_DB under the AP's best direction at that distance.
-            if (o != null) for (const q of others) {
+            let o = null;
+            if (grid.other) for (const q of others) {
                 const rq = Math.hypot(px - q.x, py - q.y);
                 if (rq > SIGNAL_NEAR_AP_M) continue;
+                o = Math.max(o ?? -Infinity, grid.other(px, py) ?? -Infinity);
                 let ring = -Infinity;
                 for (let i = 0; i < 24; i++) {
                     const a = (i / 24) * Math.PI * 2, w = grid.other(q.x + Math.sin(a) * Math.max(rq, 0.5), q.y + Math.cos(a) * Math.max(rq, 0.5));
                     if (w != null && w > ring) ring = w;
                 }
                 if (ring > -Infinity) o = Math.max(o, ring - SIGNAL_NEAR_AP_DB);
+                if (o === -Infinity) o = null;
             }
             let behind = false;
             const r = Math.hypot(px - p.x, py - p.y);
@@ -5643,7 +5652,7 @@ export class LanFlowMap {
                 }
             }
             // Never v plus the penalty: a spot already that much weaker (a back lobe) then read as a match.
-            return (o != null && o >= sig + (grid.offset ?? 0) + SIGNAL_OTHER_AP_DB) || behind ? Math.max(v, sig) + SIGNAL_OTHER_AP_PENALTY_DB : v;
+            return (o != null && o >= sig + (grid.offset ?? 0) + SIGNAL_OTHER_AP_DB) || behind || notch ? Math.max(v, sig) + SIGNAL_OTHER_AP_PENALTY_DB : v;
         } };
     }
 
