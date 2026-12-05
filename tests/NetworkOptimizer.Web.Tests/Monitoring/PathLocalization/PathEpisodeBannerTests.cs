@@ -164,7 +164,7 @@ public class PathEpisodeBannerTests
         };
 
         PathEpisodePresentation.Entries(new[] { e }).Single().Text.Should().Be(
-            "Target A and Target B are losing packets (peak 12%) and running 13 ms slower, for 25 min so far. "
+            "Target A and Target B are losing packets (peak 12%) and running up to 13 ms slower, for 25 min so far. "
             + "Their routes share nothing after their last clean routers, so the common factor is most likely the return path into Example, which a traceroute can't see.");
 
         PathEpisodePresentation.WithoutNames("A and B all cross Lumen (`AS3356`) after their last clean router, and every one shows the problem inside it.")
@@ -217,12 +217,12 @@ public class PathEpisodeBannerTests
         b.EpisodeId.Should().Be(3);
         b.Phase.Should().Be("ongoing");
         b.Lead.Should().Be("Still slow");
-        b.Text.Should().Be("Target A is still running 21 ms slower. Network Optimizer traced it 10 times, and traces it once more after it recovers, to compare.");
+        b.Text.Should().Be("Target A is still running up to 21 ms slower. Network Optimizer traced it 10 times, and traces it once more after it recovers, to compare.");
         PathEpisodePresentation.BadgeLabel(e).Should().Be("Ongoing");
-        PathEpisodePresentation.Entries(new[] { e }).Single().Text.Should().StartWith("Target A is running 21 ms slower, for ").And.Contain(" so far.");
+        PathEpisodePresentation.Entries(new[] { e }).Single().Text.Should().StartWith("Target A is running up to 21 ms slower, for ").And.Contain(" so far.");
 
         PathEpisodePresentation.Banner(new[] { e with { Metered = true } }, Now, TimeZoneInfo.Utc, DisplayFormat.Fallback)!.Text
-            .Should().Be("Target A is still running 21 ms slower. This WAN is metered, so Network Optimizer traced it once.");
+            .Should().Be("Target A is still running up to 21 ms slower. This WAN is metered, so Network Optimizer traced it once.");
     }
 
     [Fact]
@@ -252,9 +252,9 @@ public class PathEpisodeBannerTests
     public void Symptom_NamesLossAndAddedLatency()
     {
         PathEpisodePresentation.Symptom(Episode(1, Now, null, peakLoss: 0, baseRtt: 40, peakRtt: 82))
-            .Should().Be("running 42 ms slower");
+            .Should().Be("running up to 42 ms slower");
         PathEpisodePresentation.Symptom(Episode(1, Now, null, peakLoss: 9, baseRtt: 40, peakRtt: 82))
-            .Should().Be("losing packets (peak 9%) and running 42 ms slower");
+            .Should().Be("losing packets (peak 9%) and running up to 42 ms slower");
     }
 
     [Fact]
@@ -263,7 +263,7 @@ public class PathEpisodeBannerTests
         PathEpisodePresentation.PastSymptom(Episode(1, Now, Now, peakLoss: 45.7), "18 min")
             .Should().Be("lost packets for 18 min (peak 46%)");
         PathEpisodePresentation.PastSymptom(Episode(1, Now, Now, peakLoss: 0, baseRtt: 40, peakRtt: 82), "18 min")
-            .Should().Be("ran 42 ms slower for 18 min");
+            .Should().Be("ran up to 42 ms slower for 18 min");
     }
 
     [Fact]
