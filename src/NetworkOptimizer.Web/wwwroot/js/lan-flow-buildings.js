@@ -513,16 +513,23 @@ export function buildBuildings(snap, opts = {}) {
         const gf = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
         if (!mains[bi] || !gf) return null;
         let at = null;
-        const crawls = [];
+        const crawls = [], walkouts = [];
+        let under = null;
         building.floors.forEach((f, fi) => {
             if (at || f.floorNumber >= 1) return;
             const fy = f.z * scale, wh = (f.wallHeightM > 0.5 ? f.wallHeightM : STOREY_M) * scale;
             const c = _crawlSpace(structurals[bi].floors[fi], scale, fy, wh);
             if (c) at = c.y;
-            // A partial crawl space's dirt: the terrain inside it is its floor.
-            else for (const p of _partialCrawls(structurals[bi].floors[fi], scale, fy, wh)) crawls.push({ loop: p.loop, at: p.y });
+            else {
+                // A partial crawl space's dirt: the terrain inside it is its floor.
+                for (const p of _partialCrawls(structurals[bi].floors[fi], scale, fy, wh)) crawls.push({ loop: p.loop, at: p.y });
+                const w = _walkouts(structurals[bi].floors[fi], scale, fy);
+                if (w.length) { walkouts.push(...w); under ??= w[0].outline; }
+            }
         });
-        return { loop: mains[bi], y: gf.z * scale, at, crawls };
+        // under: with a walk-out, the basement's outline, the only part the ground leaves out (it runs on under a
+        // ground floor that reaches past the basement, down to the door).
+        return { loop: mains[bi], y: gf.z * scale, at, crawls, walkouts, under };
     }).filter(Boolean);
     // A deck caps the ground under and round it (deckCeilings, filled as decks are built): never above
     // DECK_CLEAR_M under its rim, rising DECK_CEILING_RISE away from its edge. The ground is the lower of the two.
@@ -1928,6 +1935,40 @@ function _ceilingLightMap(outlines, x0, x1, z0, z1, scale) {
 const TERRAIN_REACH_M = 3;
 function _terrain(grades, scale) {
     if (!grades.length) return null;
+    const ground = _terrainGrades(grades, scale), walks = grades.flatMap((g) => g.walkouts || []);
+    if (!walks.length) return ground;
+    // A walk-out door's ground: at its floor across WALKOUT_PAD_M in front of it, rising smoothly back to the terrain
+    // by WALKOUT_REACH_M. Outside the buildings only (on an outline counts as outside, so the ground meets the door).
+    const pad = WALKOUT_PAD_M * scale, reach = WALKOUT_REACH_M * scale, edge = 0.05 * scale;
+    return (x, z) => {
+        const y = ground(x, z);
+        if (grades.some((g) => { const l = g.under || g.loop; return _insidePoly(l, x, z) && _distToLoop({ x, z }, l) > edge; })) return y;
+        let out = y;
+        for (const w of walks) {
+            const d = _distToLoop({ x, z }, [w.a, w.b]), t = Math.min(1, Math.max(0, (d - pad) / (reach - pad)));
+            out = Math.min(out, w.y + (y - w.y) * t * t * (3 - 2 * t));
+        }
+        return out;
+    };
+}
+
+// Doors in a basement's outline that stand on its floor (no sill): each one a walk-out, the ground outside it brought down
+// to that floor (_terrain). A raised door (a crawl space's) and a window say nothing. [{ a, b (scene), y (scene), outline
+// (the basement's outline, scene) }].
+const WALKOUT_PAD_M = 1.5, WALKOUT_REACH_M = 8;
+function _walkouts(floor, scale, floorY) {
+    const outline = floor && floor.floorNumber < 1 ? _closedLoopWall(floor) : null;
+    if (!outline) return [];
+    const pts = outline.points, out = [], loop = pts.slice(0, -1).map((q) => toScene(q, scale));
+    for (let i = 0; i < pts.length - 1; i++) {
+        const lenM = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+        if (_kindOf(_segMat(outline, i)) !== 'door' || _hangs(outline, i, lenM) !== false) continue;
+        out.push({ a: toScene(pts[i], scale), b: toScene(pts[i + 1], scale), y: floorY, outline: loop });
+    }
+    return out;
+}
+
+function _terrainGrades(grades, scale) {
     const own = grades.map((g) => {
         if (!g.at) return { g, at: () => g.y };
         let lo = Infinity, hi = -Infinity;
@@ -1968,7 +2009,7 @@ function _buildGroundShadow(buildings, scale, group, grades = [], terrainAt = nu
     if (!Number.isFinite(x0)) return;
     if (!Number.isFinite(ground)) ground = Math.min(...buildings.flatMap((b) => (b.floors || []).map((f) => f.z * scale)));
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, half = Math.max(x1 - x0, z1 - z0) * 1.5;
-    const holes = grades.filter((g) => !g.at).map((g) => g.loop);
+    const holes = grades.filter((g) => !g.at).map((g) => g.under || g.loop);
     const height = (x, z) => terrainAt?.(x, z) ?? ground;
     // A square cut by the footprints (earcut keeps every outline exact), then refined until no edge is longer than a
     // grid cell so the surface can bend. Each long edge splits at one shared midpoint in both its triangles: no cracks.
