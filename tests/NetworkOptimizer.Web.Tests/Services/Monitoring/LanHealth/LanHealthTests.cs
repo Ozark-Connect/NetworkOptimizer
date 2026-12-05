@@ -788,7 +788,7 @@ public class LanHealthTests
     [Fact]
     public void KeepStoredIdentity_ARecomputedAccessHourKeepsItsStoredClient()
     {
-        var stored = new NetworkOptimizer.Storage.Models.LanHealthLinkHour { LinkId = "a", Kind = (int)LinkKind.Access, Name = "Old client", ClientMac = OldClient };
+        var stored = new NetworkOptimizer.Storage.Models.LanHealthLinkHour { LinkId = "a", Kind = (int)LinkKind.Access, Name = "Old client", ClientMac = OldClient, ClientsBehind = 2 };
         var storedFabric = new NetworkOptimizer.Storage.Models.LanHealthLinkHour { LinkId = "f", Kind = (int)LinkKind.FabricWired, Name = "Old name" };
         var fresh = new NetworkOptimizer.Storage.Models.LanHealthLinkHour { LinkId = "a", Kind = (int)LinkKind.Access, Name = "New client", ClientMac = NewClient };
         var freshFabric = new NetworkOptimizer.Storage.Models.LanHealthLinkHour { LinkId = "f", Kind = (int)LinkKind.FabricWired, Name = "New name" };
@@ -796,6 +796,7 @@ public class LanHealthTests
         LanHealthEngine.KeepStoredIdentity([fresh, freshFabric, firstStore], [stored, storedFabric]);
         fresh.Name.Should().Be("Old client");
         fresh.ClientMac.Should().Be(OldClient);
+        fresh.ClientsBehind.Should().Be(2);
         freshFabric.Name.Should().Be("New name");
         firstStore.ClientMac.Should().Be(NewClient);
     }

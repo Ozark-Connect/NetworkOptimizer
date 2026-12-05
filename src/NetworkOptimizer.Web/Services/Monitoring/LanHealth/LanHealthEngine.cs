@@ -17,7 +17,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 31;
+    public const int Version = 32;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -332,6 +332,7 @@ public sealed class LanHealthEngine
         await Task.WhenAll(portsTask, eventsTask, lossTask, probesTask, devicesTask, rebootsTask);
 
         var explain = await ExplainWindowsAsync(hour, to, topology, eventsTask.Result, rebootsTask.Result, ct);
+        explain.AddRange(await ClientChangeWindowsAsync(hour, topology, ct));
         // One boot can write several reboot points; one per device per ten minutes.
         var reboots = rebootsTask.Result
             .GroupBy(r => LanLinkBuilder.Mac(r.DeviceMac))
@@ -355,6 +356,57 @@ public sealed class LanHealthEngine
         return topology.Links
             .Select(l => LanHealthEvidenceBuilder.BuildHour(l, inputs, topology.DownstreamToLink, topology.SubtreeAps, Version).Row)
             .ToList();
+    }
+
+    /// <summary>How far back an access port's previous client is looked up.</summary>
+    internal static readonly TimeSpan ClientChangeLookback = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// The hour's <see cref="ClientChangeWindows"/>, from the stored hours: the hour's own row when it is being
+    /// recomputed, else the live client, against the latest row before it.
+    /// </summary>
+    private async Task<List<ExplainWindow>> ClientChangeWindowsAsync(DateTime hour, Topology topology, CancellationToken ct)
+    {
+        try
+        {
+            await using var db = await _db(ct);
+            var since = hour - ClientChangeLookback;
+            var access = (int)LinkKind.Access;
+            var rows = await db.LanHealthLinkHours.AsNoTracking()
+                .Where(r => r.Kind == access && r.HourStart >= since && r.HourStart <= hour && r.ClientMac != null)
+                .Select(r => new { r.LinkId, r.HourStart, r.ClientMac, r.ClientsBehind }).ToListAsync(ct);
+            var before = rows.Where(r => r.HourStart < hour).GroupBy(r => r.LinkId)
+                .ToDictionary(g => g.Key, g =>
+                {
+                    var last = g.MaxBy(r => r.HourStart)!;
+                    return (Mac: last.ClientMac!, Clients: last.ClientsBehind);
+                });
+            var stored = rows.Where(r => r.HourStart == hour).GroupBy(r => r.LinkId).ToDictionary(g => g.Key, g => g.First().ClientMac!);
+            return ClientChangeWindows(hour, topology.Links, before, stored).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN Health: client change lookup failed for {Site}", _slug);
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// The whole hour on each access port whose client differs from the one its latest earlier hour names: the
+    /// swap's unplug, plug-in, and the new client's boot all drop the link. Keyed on the port's client, so it covers
+    /// that port only. Only after an hour with one client on the port: behind an unmanaged switch, or on a server
+    /// or NAS port with VMs, the named client is whichever spoke last, so it changes with no swap.
+    /// </summary>
+    internal static IEnumerable<ExplainWindow> ClientChangeWindows(DateTime hour, IEnumerable<LinkRecord> links,
+        IReadOnlyDictionary<string, (string Mac, int Clients)> clientBefore, IReadOnlyDictionary<string, string> storedClient)
+    {
+        foreach (var l in links.Where(l => l.Kind == LinkKind.Access && !l.ServerOnPort && l.Downstream.DeviceMac.Length > 0))
+        {
+            var now = storedClient.GetValueOrDefault(l.Id) ?? l.ClientMac;
+            if (now == null || !clientBefore.TryGetValue(l.Id, out var before) || before.Clients > 1
+                || string.Equals(before.Mac, now, StringComparison.OrdinalIgnoreCase)) continue;
+            yield return new ExplainWindow(hour, hour.AddHours(1), l.Downstream.DeviceMac, ExplainReason.ClientChanged, before.Mac);
+        }
     }
 
     /// <summary>How long one Re-pair Uplink run can keep an AP's uplink unsettled. The aligner adds its own two minutes.</summary>
@@ -724,8 +776,9 @@ public sealed class LanHealthEngine
     }
 
     /// <summary>
-    /// A recomputed access port hour keeps the name and client MAC its row was stored with: the topology now names
-    /// today's occupant, and restamping old hours with it would hand the previous client's speeds to the new one.
+    /// A recomputed access port hour keeps the name, client MAC, and client count its row was stored with: the
+    /// topology now names today's occupant, and restamping old hours with it would hand the previous client's speeds
+    /// to the new one, or misjudge a later hour's client change.
     /// </summary>
     internal static void KeepStoredIdentity(IEnumerable<LanHealthLinkHour> rows, IEnumerable<LanHealthLinkHour> stored)
     {
@@ -735,6 +788,7 @@ public sealed class LanHealthEngine
             {
                 r.Name = s.Name;
                 r.ClientMac = s.ClientMac;
+                r.ClientsBehind = s.ClientsBehind;
             }
     }
 

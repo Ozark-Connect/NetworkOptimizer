@@ -113,6 +113,8 @@ public enum ExplainReason
     BackhaulChannelChange,
     /// <summary>A Re-pair Uplink run on the AP: its scan makes the AP re-associate, and a roam can drop it for minutes.</summary>
     RepairUplink,
+    /// <summary>A different client took the access port: unplugging one and plugging in the next drops the link.</summary>
+    ClientChanged,
 }
 
 /// <summary>A rollout step a link's trouble started after: the upgraded device, its versions, and when it came back.</summary>
