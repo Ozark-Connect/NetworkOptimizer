@@ -1469,10 +1469,11 @@ export class LanFlowMap {
             // The tick was computed against a snapshot generation the store does not hold: its
             // patch was withheld, and the rebuilt snapshot is what carries the change - get it.
             if (flowData.snapshotIsStale()) this._refreshSnapshot();
+            // Stats first: a client added back below is placed by its signal at this tick.
+            this._currentClientStats = update.clientStats || {};
             // Live ticks carry no historic clients, so this drops any still on the scene.
             this._applyHistoricClients(update);
             this._currentBadges = update.nodeBadges || {};
-            this._currentClientStats = update.clientStats || {};
             this._applyOnlineState();
             this._applyClientAssoc3D();
             this._applyClientGlow();
@@ -4475,9 +4476,13 @@ export class LanFlowMap {
 
     // Incremental client remove: dispose mesh, link, particles.
     _removeNodeIncremental(nodeId) {
-        // A client added back is placed afresh, at the signal it has then.
+        // A client added back is placed afresh, at the signal it has then, and drawn to its snapshot parent: its
+        // roam state goes with it. Kept, it said the client was already on its historic AP, so the re-point after
+        // the re-add never ran and the client stayed on the snapshot parent with another AP's signal.
         this._signalDrift?.delete(nodeId);
         this._signalGlides?.delete(nodeId);
+        this._appliedAssoc3D?.delete(nodeId);
+        this._roamBasePos?.delete(nodeId);
         // Remove node mesh
         const group = this._nodeMeshes.get(nodeId);
         if (group) {
@@ -6200,12 +6205,13 @@ export class LanFlowMap {
             if (gen !== this._historicGen) return;
             flowData.publishLive(update);
             // Add the clients that were connected at this instant but are not now, before
-            // skinning and rates so they are treated like any other leaf.
+            // skinning and rates so they are treated like any other leaf. Stats first: a client added back is
+            // placed by its signal at this instant.
+            this._currentClientStats = update.clientStats || {};
             this._applyHistoricClients(update);
             // Set badges before applying rates: _applyOnlineState re-skins the nodes and
             // _applyLiveRates reads the badges to force offline endpoints' pipes idle.
             this._currentBadges = update.nodeBadges || {};
-            this._currentClientStats = update.clientStats || {};
             this._applyOnlineState();
             this._applyClientAssoc3D();
             this._applyClientGlow();
