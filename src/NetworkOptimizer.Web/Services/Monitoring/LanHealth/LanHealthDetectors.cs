@@ -562,7 +562,7 @@ public static class LanHealthDetectors
             var post = Median(all.Where(m => m.At >= since).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
             if (pre is double p && post is double q && p - q >= MeshSignalDropDb)
                 yield return MeshFinding(ev, "Mesh Signal Reading Changed",
-                    $"Backhaul signal reads {q:0} dBm, {p - q:0} dB below the {p:0} dBm it read before the firmware upgrade. Firmware can change how mesh signal is measured, so this does not count as a drop.", 0);
+                    $"Backhaul signal reads {p - q:0} dB lower since firmware {MeshSignalBasis.Label(ev.MeshSignalBasis ?? MeshSignalBasis.MloWidebandFrom)}, which measures MLO mesh signal differently. Not a drop.", 0);
         }
 
         var baseRate = Median(ev.MeshBaseline.Select(m => m.TxRateKbps).OfType<long>().Select(v => (double)v));

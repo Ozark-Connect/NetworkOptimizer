@@ -765,7 +765,7 @@ public class LanHealthTests
         // The step shows as a 0-point note instead.
         var note = MeshFindings(link, MeshHours(link, t0, step, 24), 24).Should().ContainSingle(f => f.Class == "Mesh Signal Reading Changed").Subject;
         note.Points.Should().Be(0);
-        note.Body.Should().Be("Backhaul signal reads -43 dBm, 9 dB below the -34 dBm it read before the firmware upgrade. Firmware can change how mesh signal is measured, so this does not count as a drop.");
+        note.Body.Should().Be("Backhaul signal reads 9 dB lower since firmware 8.9, which measures MLO mesh signal differently. Not a drop.");
         // Any other change (an upgrade not on the list, a reboot) is a real drop to raise, with no note.
         SignalDrop(link, MeshHours(link, t0, step, -1), 24).Should().BeTrue();
         MeshFindings(link, MeshHours(link, t0, step, -1), 24).Should().NotContain(f => f.Class == "Mesh Signal Reading Changed");

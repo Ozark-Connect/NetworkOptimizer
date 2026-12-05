@@ -73,6 +73,8 @@ public sealed class LinkEvidence
     /// signal reading steps across one with no change in radiated power, so it compares only after it.
     /// </summary>
     public DateTime? MeshSignalSince { get; init; }
+    /// <summary>The boundary that latest change crossed (<see cref="NetworkOptimizer.Storage.Models.LanHealthLinkHour.MeshSignalBasis"/>).</summary>
+    public string? MeshSignalBasis { get; init; }
     /// <summary>PoE draw readings on the upstream port.</summary>
     public List<(DateTime At, double Watts)> PoeDraw { get; init; } = [];
     /// <summary>Probe loss over the window to devices below the link (APs only; switches are poor targets).</summary>

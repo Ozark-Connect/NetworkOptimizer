@@ -240,6 +240,7 @@ public static class LanHealthReportBuilder
             MeshBaseline = baseline.Where(r => r.MeshSignalDbm != null || r.MeshTxRateKbps != null)
                 .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac)).ToList(),
             MeshSignalSince = link.IsMesh ? AfterLastBasisChange(rows.Concat(baseline)) : null,
+            MeshSignalBasis = link.IsMesh ? rows.Concat(baseline).Where(r => r.MeshSignalBasis != null).MaxBy(r => r.HourStart)?.MeshSignalBasis : null,
             PoeDraw = rows.Where(r => r.PoeWattsMin != null).SelectMany(r => new[] { (r.HourStart, r.PoeWattsMin!.Value), (r.HourStart.AddMinutes(30), r.PoeWattsMax ?? r.PoeWattsMin!.Value) }).ToList(),
             ProbeLossPct = rows.Any(r => r.ProbeLossPct != null) ? rows.Where(r => r.ProbeLossPct != null).Average(r => r.ProbeLossPct!.Value) : null,
             ParentProbeLossPct = parentLoss is { Count: > 0 } ? parentLoss.Average() : null,
