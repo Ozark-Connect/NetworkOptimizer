@@ -170,7 +170,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map-2d.js imports the same module with the same ?v=.
-import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
+import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls, focusFilterOnFind } from './map-panel-toggle.js?v=3';
 import { buildFloorGraphs, CableRouter, floorAt, insideOutline, nearestOutlinePoint, routeMidpoint, wallAt } from './lan-flow-cable-route.js?v=40';
 import { floorMainLoop } from './lan-flow-openings.js?v=41';
 import { HeatmapOverlay, rampColor } from './lan-flow-heatmap.js?v=3';
@@ -1308,6 +1308,7 @@ export class LanFlowMap {
         if (this._releaseKeysOnHide) document.removeEventListener('visibilitychange', this._releaseKeysOnHide);
         this._wheelGate?.dispose();
         this._disposeOutsidePanelPress?.();
+        this._disposeFindKey?.();
         if (this._spanLift) {
             document.removeEventListener('pointerup', this._spanLift, true);
             document.removeEventListener('pointercancel', this._spanLift, true);
@@ -4978,6 +4979,9 @@ export class LanFlowMap {
         this._disposeOutsidePanelPress = closePanelsOnOutsidePress(
             () => isMobile ? [[help, helpBody], [filter, filterBody], [controls, controlsBody]] : [[help, helpBody]],
             (t) => !!this._contextMenuEl?.contains(t));
+        const filterBox = filterBody.querySelector('.lan-flow-map-search');
+        this._disposeFindKey = focusFilterOnFind(() => this.stage, () => filterBox,
+            () => !!this.stage?.classList.contains('lan-flow-map-fullscreen'));
 
         // Status / mode indicator (bottom-left)
         const status = this._makePanel('lan-flow-map-status');

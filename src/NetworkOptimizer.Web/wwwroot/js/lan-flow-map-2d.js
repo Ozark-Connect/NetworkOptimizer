@@ -8,7 +8,7 @@ import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
 // KEEP IN SYNC: lan-flow-map.js imports the same module with the same ?v=.
 import * as lanHealth from './lan-health-map.js?v=1';
 // KEEP IN SYNC: lan-flow-map.js imports the same module with the same ?v=.
-import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls } from './map-panel-toggle.js?v=2';
+import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls, focusFilterOnFind } from './map-panel-toggle.js?v=3';
 
 function demoMask(text) {
     const dm = window.DemoMask;
@@ -490,6 +490,7 @@ class LanFlowMap2D {
         cancelAnimationFrame(this._animId);
         this._wheelGate?.dispose();
         this._disposeOutsidePanelPress?.();
+        this._disposeFindKey?.();
         if(this._healthUnsub){this._healthUnsub();this._healthUnsub=null;}
         this._healthEls=null;
         if(this._unsub)this._unsub();
@@ -683,6 +684,8 @@ class LanFlowMap2D {
         // A press outside an open panel closes it: Controls everywhere, Filter and Overlays on a phone.
         this._disposeOutsidePanelPress=closePanelsOnOutsidePress(()=>isMobile
             ?[[help,helpBody],[filter,filterBody],[controls,ctrlBody]]:[[help,helpBody]]);
+        // The fullscreen target holds the map and its timeline, so a press on either gives the map focus.
+        this._disposeFindKey=focusFilterOnFind(()=>this._fsTarget||this._el,()=>this._hideFilter?null:search,()=>!!this._isFullscreen);
 
         // Mode badge (bottom-left, matching 3D style)
         const status=document.createElement('div');

@@ -89,3 +89,29 @@ export function closePanelsOnOutsidePress(panels, inside = () => false) {
     document.addEventListener('pointerdown', onPress, true);
     return () => document.removeEventListener('pointerdown', onPress, true);
 }
+
+/**
+ * Ctrl+F (Cmd+F on a Mac) focuses a map's client filter while the map has focus: fullscreen, the last press landed on
+ * `stage()`, or keyboard focus is inside it. Otherwise, or with the filter hidden, the browser's own find runs.
+ * Returns a dispose.
+ */
+export function focusFilterOnFind(stage, search, isFullscreen) {
+    let engaged = false;
+    const onPress = (e) => { engaged = !!stage()?.contains(e.target); };
+    const onKey = (e) => {
+        if (e.key?.toLowerCase() !== 'f' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+        const box = search();
+        // Not rendered (no filter on this page, or its panel collapsed): leave the key to the browser.
+        if (!box?.isConnected || !box.getClientRects().length) return;
+        if (!isFullscreen() && !engaged && !stage()?.contains(document.activeElement)) return;
+        e.preventDefault();
+        box.focus();
+        box.select();
+    };
+    document.addEventListener('pointerdown', onPress, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+        document.removeEventListener('pointerdown', onPress, true);
+        document.removeEventListener('keydown', onKey);
+    };
+}
