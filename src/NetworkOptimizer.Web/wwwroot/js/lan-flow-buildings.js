@@ -4642,7 +4642,12 @@ function _trusses(out, caps, outline, scale, sy, eave, hidden, runs = [], fw = 0
         for (let s = 0.3 * scale; s < L - 0.3 * scale + 1e-6; s += 0.61 * scale) {
             const R = c.a.clone().addScaledVector(u, s);
             if (!_inPoly(R.x, R.z, outline)) continue;
-            const ws = sides.map((sd) => rayToWall(R, sd.d));
+            // A wall past this plane's own eave line is a wing's, reached through the opening where it joins: the truss
+            // stops at its own wall line (the eave's back face less the overhang). Run on, its chord fell to the basement.
+            const ws = sides.map((sd) => {
+                const w = rayToWall(R, sd.d), edge = toEave(R, sd.d);
+                return Number.isFinite(edge) && w > edge - fw ? Math.max(0.1 * scale, edge - fw - eave * scale) : w;
+            });
             if (ws.some((w) => !Number.isFinite(w))) continue;
             // A wing's truss whose top chord would run under another plane of the roof stops: the wing is framed
             // into the main roof there, never through its trusses.
