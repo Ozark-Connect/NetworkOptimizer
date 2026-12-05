@@ -2403,10 +2403,10 @@ window.fpEditor = {
 
     _heightRowHtml: function (state, commit) {
         var st = this._popupInputStyle;
-        var from = state ? state.from : 'floor';
+        var from = state ? state.from : 'floor', pct = state ? state.pct : null;
         return this._fieldRow('Height',
-            '<input id="fp-h-pct" type="number" min="5" max="100" step="5" value="' + (state ? state.pct : '') + '"' +
-            (state ? '' : ' placeholder="Mixed"') + ' style="width:58px;' + st + '" onchange="' + commit + '">' +
+            '<input id="fp-h-pct" type="number" min="5" max="100" step="5" value="' + (pct != null ? pct : '') + '"' +
+            (pct != null ? '' : ' placeholder="Mixed"') + ' style="width:58px;' + st + '" onchange="' + commit + '">' +
             '<span>%</span>' +
             '<select id="fp-h-from" style="' + st + '" onchange="' + commit + '">' +
             '<option value="floor"' + (from === 'floor' ? ' selected' : '') + '>from floor</option>' +
@@ -2414,12 +2414,25 @@ window.fpEditor = {
             '</select>');
     },
 
-    // Reads the open popup's height row: { pct, from }, or null when the percent is empty or not a number.
+    // Reads the open popup's height row: { pct, from }, pct null when the field is empty (Mixed); null when it is no number.
     _readHeightRow: function () {
         var p = document.getElementById('fp-h-pct'), f = document.getElementById('fp-h-from');
-        if (!p || !f || p.value === '') return null;
-        var pct = parseFloat(p.value);
-        return isFinite(pct) ? { pct: pct, from: f.value === 'ceiling' ? 'ceiling' : 'floor' } : null;
+        if (!p || !f) return null;
+        var pct = p.value === '' ? null : parseFloat(p.value);
+        return pct === null || isFinite(pct) ? { pct: pct, from: f.value === 'ceiling' ? 'ceiling' : 'floor' } : null;
+    },
+
+    // Applies a height row to segments: an empty percent keeps each segment's own. True when any span changed. A full-height
+    // wall stores no anchor, so picking one at 100% changes nothing: the popup then stays open with the pick shown, and it
+    // applies with the next percent. Saving would rebuild the popup and drop it.
+    _applyHeightRow: function (segs, h) {
+        var self = this, changed = false;
+        segs.forEach(function (s) {
+            var before = JSON.stringify(s.wall.spans ? s.wall.spans[s.si] : null);
+            self._setSegHeight(s.wall, s.si, h.pct != null ? h.pct : self._segHeight(s.wall, s.si).pct, h.from);
+            if (JSON.stringify(s.wall.spans ? s.wall.spans[s.si] : null) !== before) changed = true;
+        });
+        return changed;
     },
 
     // Two swatch rows, one per side. `sides` = [{ key, label, hex }]; `pick` builds the JS call for (key, hexLiteral).
@@ -2874,8 +2887,9 @@ window.fpEditor = {
         }
         if (mats.every(function (mm) { return self._wallKind(mm) === 'wall'; })) {
             var hs = segs.map(function (s) { return self._segHeight(walls[s.wi], s.si); });
-            var same = hs.every(function (h) { return h.pct === hs[0].pct && h.from === hs[0].from; });
-            html += this._heightRowHtml(same ? hs[0] : null, heightCall);
+            // Percent and anchor show separately: one shared anchor still shows when the percents differ.
+            var samePct = hs.every(function (h) { return h.pct === hs[0].pct; }), sameFrom = hs.every(function (h) { return h.from === hs[0].from; });
+            html += this._heightRowHtml({ pct: samePct ? hs[0].pct : null, from: sameFrom ? hs[0].from : 'floor' }, heightCall);
         }
         // Colors cover the paintable segments in the selection (doors and windows are skipped): Exterior when any of them
         // is an exterior wall (its outside face), Interior always (inside faces, and both faces of a partition).
@@ -2945,27 +2959,27 @@ window.fpEditor = {
     changeSegHeight: function (wi, si) {
         var wall = this._allWalls[wi], h = this._readHeightRow();
         if (!wall || !h) return;
-        this._setSegHeight(wall, si, h.pct, h.from);
-        this._saveWallsAndClose([wall], this._captureSel());
+        if (this._applyHeightRow([{ wall: wall, si: si }], h)) this._saveWallsAndClose([wall], this._captureSel());
     },
 
     changeWallHeight: function (wi) {
-        var wall = this._allWalls[wi], h = this._readHeightRow();
+        var wall = this._allWalls[wi], h = this._readHeightRow(), segs = [];
         if (!wall || !h) return;
-        for (var si = 0; si < wall.points.length - 1; si++) this._setSegHeight(wall, si, h.pct, h.from);
-        this._saveWallsAndClose([wall], this._captureSel());
+        for (var si = 0; si < wall.points.length - 1; si++) segs.push({ wall: wall, si: si });
+        if (this._applyHeightRow(segs, h)) this._saveWallsAndClose([wall], this._captureSel());
     },
 
     changeMultiHeight: function () {
         var self = this, sel = this._multiSel, h = this._readHeightRow();
         if (!sel || !h) return;
-        var touched = [];
+        var touched = [], segs = [];
         sel.forEach(function (s) {
             var wall = self._allWalls[s.wi];
             if (!wall) return;
-            self._setSegHeight(wall, s.si, h.pct, h.from);
+            segs.push({ wall: wall, si: s.si });
             if (touched.indexOf(wall) < 0) touched.push(wall);
         });
+        if (!this._applyHeightRow(segs, h)) return;
         var keep = this._captureSel();
         this._clearMultiSel();
         this._saveWallsAndClose(touched, keep);
