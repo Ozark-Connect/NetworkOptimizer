@@ -477,7 +477,7 @@ public static class LanHealthEvidenceBuilder
     /// A gateway port's receive errors: the switch chip's CRC count, or UniFi's port-table count when that is
     /// higher. UniFi reads the same chip, and its errors are a count of their own: never net them of drops,
     /// which run far higher (an errored frame is counted as dropped too). Never SNMP <c>errors_in</c>, which
-    /// dips to 0 when the gateway's SNMP agent restarts.
+    /// reads 0 for a few seconds each time the gateway applies a provisioned config.
     /// </summary>
     private static (double? Rx, LinkSource Source) GatewayRx(EndSeries s, bool chip)
     {

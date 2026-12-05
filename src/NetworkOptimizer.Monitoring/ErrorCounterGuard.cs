@@ -2,9 +2,9 @@ namespace NetworkOptimizer.Monitoring;
 
 /// <summary>
 /// Holds back an SNMP error or discard counter that reads lower than its last stored value while the
-/// octet counters did not reset. A restarting SNMP agent answers 0 for these counters for several
-/// seconds while its octet and packet counters are already right; stored, that dip differences into
-/// the whole counter's worth of errors. A counter still low after <see cref="ClearedAfter"/> was
+/// octet counters did not reset. A UniFi gateway applying a provisioned config drops its AgentX
+/// sub-agent; for about 10 s after it reconnects these counters read 0 while octets and packets are
+/// already right. Stored, that dip differences into the whole counter's worth of errors. A counter still low after <see cref="ClearedAfter"/> was
 /// cleared, and its new value is accepted.
 /// </summary>
 public sealed class ErrorCounterGuard
