@@ -473,8 +473,8 @@ const CABLE_BEND_SAMPLES = 12;
 // The control mode switch (Map / Orbit): in Controls on a desktop, atop Overlays on a phone.
 // Signal-fit placement (_signalFit): an AP's grid covers RADIUS_M round it at CELL_M; a spot's search walks out from
 // MIN_M in STEP_M; a miss of MISS_DB between predicted and reported signal halves a spot's score.
-const SIGNAL_FIT_RADIUS_M = 30;
-const SIGNAL_FIT_CELL_M = 0.5;
+const SIGNAL_FIT_RADIUS_M = 50;
+const SIGNAL_FIT_CELL_M = 0.6;
 const SIGNAL_FIT_MIN_M = 0.6;
 const SIGNAL_FIT_STEP_M = 0.25;
 const SIGNAL_FIT_MISS_DB = 3;
@@ -4292,7 +4292,12 @@ export class LanFlowMap {
         if (fit) taken = taken.filter((t) => t !== parentPos);
         if (outline && this._insideOutline(outline, parentPos.x, parentPos.z, 0)) {
             const inside = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit, reach);
-            if (inside.best && inside.clear >= overflow2) return inside.best;
+            // With a fit, inside wins only when it matches: a client weaker than anywhere in the building is outside it.
+            if (inside.best && inside.clear >= overflow2 && (!fit || inside.miss <= SIGNAL_FIT_MISS_DB)) return inside.best;
+            if (fit && inside.best) {
+                const out = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach);
+                return out.best && out.miss < inside.miss - SIGNAL_FIT_MISS_DB ? out.best : inside.best;
+            }
         }
         const anywhere = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach);
         return anywhere.best ?? { x: parentPos.x, y: parentPos.y - 1, z: parentPos.z, pinned: false };
@@ -4306,7 +4311,7 @@ export class LanFlowMap {
     // them) beats every other: a client crosses a wall only when nothing in the room matches its signal.
     _searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit = null, reach = null) {
         let best = null;
-        let bestScore = -1, bestClear = -1, bestTier = -1;
+        let bestScore = -1, bestClear = -1, bestTier = -1, bestMiss = Infinity;
         const segs = floor?.segs || [];
         for (let ring = 0; ring < 6; ring++) {
             const ringRadius = baseDist * (1 + ring * 0.12);
@@ -4354,14 +4359,14 @@ export class LanFlowMap {
                     const wall = d > 1e-6 ? this._rayToWall(segs, parentPos.x, parentPos.z, dx / d, dz / d) : null;
                     tier = wall === null || wall >= d ? 1 : 0;
                 }
-                if (tier > bestTier || (tier === bestTier && score > bestScore)) { bestTier = tier; bestScore = score; bestClear = nearest; best = cand; }
+                if (tier > bestTier || (tier === bestTier && score > bestScore)) { bestTier = tier; bestScore = score; bestClear = nearest; bestMiss = miss; best = cand; }
                 // Roomy enough (and, with a fit, a match in the AP's room) that looking further would only be churn.
-                if (nearest > roomy2 && (!fit || (tier === 1 && miss < SIGNAL_FIT_MISS_DB / 2))) return { best: cand, score, clear: nearest };
+                if (nearest > roomy2 && (!fit || (tier === 1 && miss < SIGNAL_FIT_MISS_DB / 2))) return { best: cand, score, clear: nearest, miss };
             }
             // A ring with a genuinely clear spot (with a fit, one in the AP's room) ends the search; otherwise widen.
             if (bestScore > clear2 && (!fit || bestTier === 1)) break;
         }
-        return { best, score: bestScore, clear: bestClear };
+        return { best, score: bestScore, clear: bestClear, miss: bestMiss };
     }
 
     // How far from the AP, along an angle in scene units, its predicted signal first falls to the client's: right by
@@ -5700,14 +5705,18 @@ export class LanFlowMap {
             .then(() => { if (grids === this._signalGrids && !this._destroyed) this._applySignalDrift(); });
     }
     // Where a drifting client goes: along its current direction from the AP, at the distance its signal now matches,
-    // pulled back inside the building when the AP is in one. Null when the move is too small to see.
+    // pulled back inside the building when the AP is in one and a spot inside still matches. Null when the move is too
+    // small to see.
     _driftSpot(fit, apPos, pos) {
         const scale = this._anchorScale ?? 1;
         const angle = Math.atan2(pos.z - apPos.z, pos.x - apPos.x), c = Math.cos(angle), s = Math.sin(angle);
         let r = this._signalReach(fit, apPos, angle, scale);
         const outline = this._apFloor(apPos)?.outline;
         if (outline && this._insideOutline(outline, apPos.x, apPos.z, 0)) {
-            for (let i = 0; i < 12 && !this._insideOutline(outline, apPos.x + c * r, apPos.z + s * r, 0.3 * scale); i++) r *= 0.85;
+            let ri = r;
+            for (let i = 0; i < 12 && !this._insideOutline(outline, apPos.x + c * ri, apPos.z + s * ri, 0.3 * scale); i++) ri *= 0.85;
+            const miss = (q) => Math.abs((fit.at(apPos.x + c * q, apPos.z + s * q) ?? fit.target - 99) - fit.target);
+            if (miss(ri) <= SIGNAL_FIT_MISS_DB || miss(ri) <= miss(r) + SIGNAL_FIT_MISS_DB) r = ri;
         }
         const to = { x: apPos.x + c * r, y: pos.y, z: apPos.z + s * r };
         return Math.hypot(to.x - pos.x, to.z - pos.z) < 0.2 * scale ? null : to;
