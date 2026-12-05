@@ -45,25 +45,44 @@ export function renderHistory(elId, points, cutoverMs) {
 /**
  * Draws a link's Timeline as stacked columns per bucket: unexplained events, then explained ones,
  * with each Change Control change marked, so a run of drops thinning out or growing shows at a glance.
+ * Errors, when the window has any, are a dot per bucket that had them, on their own logarithmic
+ * right-hand axis: a bucket can hold thousands, which on the drop axis would flatten every column
+ * and on a linear axis would hide a bucket of four.
  */
 export function renderTimeline(elId, buckets, changesMs) {
     const el = document.getElementById(elId);
     if (!el) return;
     const drops = (buckets || []).map(b => ({ x: noTime.toChart(b.t), y: b.drops }));
     const explained = (buckets || []).map(b => ({ x: noTime.toChart(b.t), y: b.explained }));
+    // Plotted as log10(count) on a linear axis: ApexCharts' own logarithmic axis left every dot on the baseline.
+    const errorCounts = (buckets || []).map(b => b.errors > 0 ? b.errors : null);
+    const errors = (buckets || []).map((b, i) => ({ x: noTime.toChart(b.t), y: errorCounts[i] ? Math.log10(errorCounts[i]) : null }));
+    const hasErrors = errorCounts.some(c => c != null);
+    const decades = Math.max(1, Math.ceil(Math.log10(Math.max(10, ...errorCounts.filter(c => c != null)))));
+    const compact = n => n >= 1e6 ? `${Math.round(n / 1e6)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n)}`;
+    const countAxis = { min: 0, forceNiceScale: true, labels: { style: { colors: '#9ca3af' }, formatter: v => Math.round(v) } };
     const opts = {
-        chart: { type: 'bar', stacked: true, height: 160, background: 'transparent', toolbar: { show: false }, zoom: { enabled: false },
-            animations: { enabled: false }, parentHeightOffset: 0 },
+        chart: { type: 'line', stacked: true, stackOnlyBar: true, height: hasErrors ? 190 : 160, background: 'transparent', toolbar: { show: false },
+            zoom: { enabled: false }, animations: { enabled: false }, parentHeightOffset: 0 },
         theme: { mode: 'dark' },
-        series: [{ name: 'Drops', data: drops }, { name: 'Explained', data: explained }],
-        colors: ['#ef5858', '#9ca3af'],
+        series: [{ name: 'Drops', type: 'column', data: drops }, { name: 'Explained', type: 'column', data: explained },
+            ...(hasErrors ? [{ name: 'Errors', type: 'line', data: errors }] : [])],
+        colors: ['#ef5858', '#9ca3af', '#a78bfa'],
+        stroke: { width: 0 },
+        markers: { size: [0, 0, 5], strokeWidth: 0, hover: { sizeOffset: 2 } },
         plotOptions: { bar: { columnWidth: '80%' } },
         grid: { borderColor: '#374151', strokeDashArray: 3 },
         xaxis: { type: 'datetime', labels: axisLabels(), axisBorder: { show: false }, axisTicks: { show: false } },
-        yaxis: { min: 0, forceNiceScale: true, labels: { style: { colors: '#9ca3af' }, formatter: v => Math.round(v) } },
-        tooltip: { theme: 'dark', x: { formatter: noTime.chartTooltipFormatter(false) } },
+        // One entry per series: Explained rides the Drops scale, Errors has its own.
+        yaxis: hasErrors
+            ? [{ ...countAxis, seriesName: 'Drops' }, { ...countAxis, seriesName: 'Drops', show: false },
+               { seriesName: 'Errors', opposite: true, min: 0, max: decades, tickAmount: decades,
+                 labels: { style: { colors: '#a78bfa' }, formatter: v => compact(Math.pow(10, Math.round(v))) } }]
+            : countAxis,
+        tooltip: { theme: 'dark', x: { formatter: noTime.chartTooltipFormatter(false) },
+            y: { formatter: (v, o) => o && o.seriesIndex === 2 ? `${errorCounts[o.dataPointIndex] ?? 0}` : `${Math.round(v ?? 0)}` } },
         dataLabels: { enabled: false },
-        legend: { show: true, labels: { colors: '#a0a0a8' }, position: 'top', horizontalAlign: 'left' },
+        legend: { show: true, labels: { colors: '#a0a0a8' }, position: 'top', horizontalAlign: 'left', clusterGroupedSeries: false },
         annotations: { xaxis: (changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4,
             label: { text: 'Change', style: { background: '#232326', color: '#a0a0a8', fontSize: '11px' } } })) },
     };
