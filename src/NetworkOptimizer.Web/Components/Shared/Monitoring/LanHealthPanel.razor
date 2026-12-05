@@ -80,7 +80,7 @@ else
                 {
                     @if (findings.Count == 0)
                     {
-                        <div class="empty-state"><p>No findings in this window.</p></div>
+                        <div class="empty-state empty-state-small"><p>No findings in this window.</p></div>
                     }
                 @foreach (var f in findings)
                 {
@@ -111,7 +111,7 @@ else
                     var shownExplained = explained.Take(_explainedShown).ToList();
                     @if (explained.Count == 0)
                     {
-                        <div class="empty-state"><p>Nothing explained in this window.</p></div>
+                        <div class="empty-state empty-state-small"><p>Nothing explained in this window.</p></div>
                     }
                     else
                     {

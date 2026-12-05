@@ -6985,6 +6985,11 @@ tr:hover .snmp-row-chevron {
     padding: 1.5rem;
 }
 
+/* The last line sits on the padding, so the message is centered in its card. */
+.empty-state.empty-state-small p:last-child {
+    margin-bottom: 0;
+}
+
 .empty-state.empty-state-small .empty-icon {
     font-size: 2rem;
 }
