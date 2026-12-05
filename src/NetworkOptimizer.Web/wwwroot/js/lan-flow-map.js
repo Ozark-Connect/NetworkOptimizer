@@ -478,6 +478,11 @@ const SIGNAL_FIT_CELL_M = 0.5;
 const SIGNAL_FIT_MIN_M = 0.6;
 const SIGNAL_FIT_STEP_M = 0.25;
 const SIGNAL_FIT_MISS_DB = 3;
+// A placed-by-signal client moves once its signal, smoothed with a TAU_MS time constant, is DB from the signal it was
+// placed at; it glides there over GLIDE_MS.
+const SIGNAL_DRIFT_DB = 4;
+const SIGNAL_DRIFT_TAU_MS = 60000;
+const SIGNAL_GLIDE_MS = 1500;
 // A Wi-Fi client's glow under the Wi-Fi heatmap: its width as a multiple of the body's bounding radius, never under
 // MIN_M; drawn at ORDER, its body just after it: over walls, pipes, and flow dots, under client labels (2).
 const HEAT_GLOW_SPAN = 3.2;
@@ -1329,6 +1334,8 @@ export class LanFlowMap {
         this._linkMeshes.clear();
         this._cloudMeshes.clear();
         this._positions.clear();
+        this._signalDrift?.clear();
+        this._signalGlides?.clear();
         this._currentRates = {};
         // Mesh refs are recreated below, so any roam re-pointing state is now stale.
         this._appliedAssoc3D?.clear();
@@ -1469,6 +1476,7 @@ export class LanFlowMap {
             this._applyOnlineState();
             this._applyClientAssoc3D();
             this._applyClientGlow();
+            this._applySignalDrift();
             this._applyLiveRates(update.linkRates || {});
         } catch (err) {
             // Keep ticking; transient network errors are fine.
@@ -3036,6 +3044,8 @@ export class LanFlowMap {
             && (spot = this._placeInRoom(clientId, apPos, null, 12, [...this._positions.values()].filter((p) => p !== pos), fit))) {
             // A grid for the new AP: the client goes where its signal to that AP puts it.
             pos.x = spot.x; pos.y = spot.y; pos.z = spot.z;
+            this._signalDrift?.delete(clientId);
+            this._signalGlides?.delete(clientId);
         } else {
             // Same scatter as a freshly-attached client (_addNodeIncremental): random
             // angle, 6-12 units out, slight y jitter - but seeded off the client id so
@@ -3542,6 +3552,7 @@ export class LanFlowMap {
             core.material.emissiveIntensity = base * factor;
         }
         this._pulseFocus(nowMs);
+        this._stepSignalGlides(nowMs);
         // Ramp opacity back up on clients that just roamed to a new AP so they fade in
         // rather than pop. _applyOnlineState re-asserts the correct opacity afterwards.
         if (this._roamFade3D && this._roamFade3D.size) {
@@ -4185,11 +4196,8 @@ export class LanFlowMap {
         return best;
     }
 
-    // A spot for a client inside its parent's room: an angle of its own, a radius bounded by how
-    // far the room actually goes, and a nudge off anything already placed there.
-    // With a signal fit (_signalFit), the distance along each direction is where the AP's predicted signal falls to the
-    // client's, and a spot is scored by how well it matches as well as by how empty it is.
-    _placeInRoom(nodeId, parentPos, current, preferred, taken, fit = null) {
+    // The floor an AP's clients stand on: its base elevation (scene units), wall segments, and outline.
+    _apFloor(parentPos) {
         const scale = this._anchorScale ?? 1;
         // The floor this AP sits above: its base elevation is what client heights are measured
         // from, since an AP is usually on the ceiling and hanging clients under it would leave
@@ -4212,8 +4220,17 @@ export class LanFlowMap {
                 || (hasAp === floorHasAp && baseY > floor.baseY);
             if (better) { floor = { baseY, segs: f.segs, outline: f.outline }; floorHasAp = hasAp; }
         }
-        const wallsForFloor = floor ? floor.segs : [];
+        return floor;
+    }
 
+    // A spot for a client inside its parent's room: an angle of its own, a radius bounded by how
+    // far the room actually goes, and a nudge off anything already placed there.
+    // With a signal fit (_signalFit), the distance along each direction is where the AP's predicted signal falls to the
+    // client's, and a spot is scored by how well it matches as well as by how empty it is.
+    _placeInRoom(nodeId, parentPos, current, preferred, taken, fit = null) {
+        const scale = this._anchorScale ?? 1;
+        const floor = this._apFloor(parentPos);
+        const wallsForFloor = floor ? floor.segs : [];
         // Stable angle per client, so a rebuild puts it back where it was.
         const rnd = _roamSeed(nodeId);
         let radius = preferred;
@@ -4456,6 +4473,9 @@ export class LanFlowMap {
 
     // Incremental client remove: dispose mesh, link, particles.
     _removeNodeIncremental(nodeId) {
+        // A client added back is placed afresh, at the signal it has then.
+        this._signalDrift?.delete(nodeId);
+        this._signalGlides?.delete(nodeId);
         // Remove node mesh
         const group = this._nodeMeshes.get(nodeId);
         if (group) {
@@ -5591,6 +5611,7 @@ export class LanFlowMap {
                 pos.x = spot.x; pos.y = spot.y; pos.z = spot.z;
                 group.position.set(pos.x, pos.y, pos.z);
                 moved.add(id);
+                this._signalDrift?.delete(id);
             }
             taken.push(pos);
         }
@@ -5598,6 +5619,81 @@ export class LanFlowMap {
         for (const [linkId, [a, b]] of [...this._nodesByLink]) if (moved.has(a) || moved.has(b)) this._rebuildLinkPipe(linkId, a, b);
         this._fitSun();
         this._shadowDirty = true;
+    }
+
+    // Live and playback ticks: a client whose smoothed signal has moved SIGNAL_DRIFT_DB from the signal it was placed at
+    // glides to the distance its signal now puts it, in the same direction from its AP. Never one being hovered: it
+    // waits until the tooltip closes.
+    _applySignalDrift() {
+        if (!this._signalGrids?.size) return;
+        const now = performance.now();
+        this._signalDrift ??= new Map();
+        for (const [id, group] of this._nodeMeshes) {
+            const node = group.userData?.node, pos = this._positions.get(id);
+            if (node?.kind !== NODE_KIND.WifiClient || !pos || pos.pinned || this._roamBasePos?.has(id) || this._isHiddenNode(node)) continue;
+            const { sig } = this._clientSignal(node);
+            if (sig == null) continue;
+            const s = this._signalDrift.get(id);
+            if (!s) { this._signalDrift.set(id, { ema: sig, placedAt: sig, at: now }); continue; }
+            s.ema += (sig - s.ema) * (1 - Math.exp(-(now - s.at) / SIGNAL_DRIFT_TAU_MS));
+            s.at = now;
+            if (Math.abs(s.ema - s.placedAt) < SIGNAL_DRIFT_DB || this._hoverTarget?.id === id || this._signalGlides?.has(id) || this._repositionMode) continue;
+            const apPos = this._positions.get(node.parentId), fit = apPos && this._signalFit(node, this._nodeById(node.parentId));
+            if (!fit) continue;
+            fit.target = s.ema;
+            const to = this._driftSpot(fit, apPos, pos);
+            s.placedAt = s.ema;
+            if (!to) continue;
+            (this._signalGlides ??= new Map()).set(id, { from: { x: pos.x, y: pos.y, z: pos.z }, to, start: now });
+            this._wake?.();
+        }
+    }
+
+    // Where a drifting client goes: along its current direction from the AP, at the distance its signal now matches,
+    // pulled back inside the building when the AP is in one. Null when the move is too small to see.
+    _driftSpot(fit, apPos, pos) {
+        const scale = this._anchorScale ?? 1;
+        const angle = Math.atan2(pos.z - apPos.z, pos.x - apPos.x), c = Math.cos(angle), s = Math.sin(angle);
+        let r = this._signalReach(fit, apPos, angle, scale);
+        const outline = this._apFloor(apPos)?.outline;
+        if (outline && this._insideOutline(outline, apPos.x, apPos.z, 0)) {
+            for (let i = 0; i < 12 && !this._insideOutline(outline, apPos.x + c * r, apPos.z + s * r, 0.3 * scale); i++) r *= 0.85;
+        }
+        const to = { x: apPos.x + c * r, y: pos.y, z: apPos.z + s * r };
+        return Math.hypot(to.x - pos.x, to.z - pos.z) < 0.2 * scale ? null : to;
+    }
+
+    // Each frame: drifting clients ease toward their spots, their radio links with them. A hovered client holds still.
+    _stepSignalGlides(now) {
+        if (!this._signalGlides?.size) { this._glideLast = null; return; }
+        const dt = now - (this._glideLast ?? now);
+        this._glideLast = now;
+        for (const [id, g] of this._signalGlides) {
+            const group = this._nodeMeshes.get(id), pos = this._positions.get(id);
+            if (!group || !pos) { this._signalGlides.delete(id); continue; }
+            if (this._hoverTarget?.id === id) { g.start += dt; continue; }
+            const t = Math.min(1, (now - g.start) / SIGNAL_GLIDE_MS), e = t * t * (3 - 2 * t);
+            pos.x = g.from.x + (g.to.x - g.from.x) * e;
+            pos.y = g.from.y + (g.to.y - g.from.y) * e;
+            pos.z = g.from.z + (g.to.z - g.from.z) * e;
+            group.position.set(pos.x, pos.y, pos.z);
+            this._moveRadioLinks(id);
+            if (t >= 1) { this._signalGlides.delete(id); this._shadowDirty = true; }
+        }
+        if (this._signalGlides.size) this._wake?.();
+    }
+
+    // A moved client's radio links follow it without a rebuild, as the reposition drag moves them.
+    _moveRadioLinks(id) {
+        for (const [linkId, [from, to]] of this._nodesByLink) {
+            if (from !== id && to !== id) continue;
+            const obj = this._linkMeshes.get(linkId), a0 = this._positions.get(from), b0 = this._positions.get(to);
+            if (!obj || !a0 || !b0) continue;
+            const { a, b } = this._pipeEnds(obj.link, a0, b0);
+            this._updatePipePosition(obj.pipe, a, b);
+            obj.down.updateEndpoints(a, b);
+            obj.up.updateEndpoints(b, a);
+        }
     }
 
     // A client body's heatmap glow: a camera-facing disc centered on the body that draws over everything (no depth
@@ -6068,6 +6164,7 @@ export class LanFlowMap {
             this._applyOnlineState();
             this._applyClientAssoc3D();
             this._applyClientGlow();
+            this._applySignalDrift();
             this._applyLiveRates(update.linkRates || {});
         } catch (err) {
             // Keep ticking; transient errors are fine.
