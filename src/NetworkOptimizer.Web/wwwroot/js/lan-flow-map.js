@@ -226,12 +226,12 @@ function isRadioLink(link, radioClouds) {
     return link.kind === LINK_KIND.Wan && !!radioClouds && (radioClouds.has(link.toNodeId) || radioClouds.has(link.fromNodeId));
 }
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
-// heat: the Wi-Fi heatmap is on. Its colors wash out the faint Wi-Fi pipes, so those rest near a cable's opacity then.
+// heat: the Wi-Fi heatmap is on. Its colors wash out the faint Wi-Fi pipes, so those rest at a cable's opacity then.
 function pipeRestOpacity(link, radioClouds, heat) {
     if (heat && (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul)) return HEATMAP_WIFI_PIPE_OPACITY;
     return link.kind === LINK_KIND.WifiClient ? 0.194 : isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY;
 }
-const HEATMAP_WIFI_PIPE_OPACITY = 0.55;
+const HEATMAP_WIFI_PIPE_OPACITY = 0.7;
 
 // A Wi-Fi link's assumed rate when none is known: 144 Mbps, a 2x2 802.11n radio at 20 MHz.
 const WIFI_ASSUMED_BPS = 144_000_000;
