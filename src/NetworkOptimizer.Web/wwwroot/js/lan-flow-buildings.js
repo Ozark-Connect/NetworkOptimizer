@@ -210,26 +210,40 @@ function _structural(building) {
 // floor, a basement with full-height walls included, is null and builds as before.
 function _crawlSpace(floor, scale, floorY, wallH) {
     if (!floor || floor.floorNumber >= 1) return null;
-    let outline = null, best = 0;
-    for (const w of floor.walls || []) {
-        const p = w.points || [];
-        if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 0.05) continue;
-        const a = Math.abs(_signedArea(p.map((q) => ({ x: q.x, z: q.y }))));
-        if (a > best) { best = a; outline = w; }
-    }
+    const outline = _closedLoopWall(floor);
     if (!outline) return null;
     const s = [];
     const pts = outline.points;
     for (let i = 0; i < pts.length - 1; i++) {
         const lenM = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
         if (lenM < 0.01) continue;
-        const mat = _segMat(outline, i), band = _segBand(outline, i, mat, lenM), kind = _kindOf(mat);
-        if (kind === 'window') continue;
-        if (kind === 'door' ? !(band[0] > 0.02) : kind !== 'wall' || !(band[0] > 0.02 && band[1] >= 0.98)) return null;
-        const a = toScene(pts[i], scale), b = toScene(pts[i + 1], scale);
-        s.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, y: floorY + band[0] * wallH, w: lenM });
+        const h = _hangs(outline, i, lenM);
+        if (h === null) continue;
+        if (!h) return null;
+        s.push(_bottomSample(outline, i, lenM, scale, floorY, wallH));
     }
     if (s.length < 3) return null;
+    return { outline, y: _fitGrade(s, floorY, wallH) };
+}
+
+// Whether an outline segment hangs from the ceiling, by the crawl space test above: a plain wall whose band starts above
+// the floor and reaches the ceiling, or a raised door. Null for a window: it says nothing.
+function _hangs(wall, i, lenM) {
+    const mat = _segMat(wall, i), band = _segBand(wall, i, mat, lenM), kind = _kindOf(mat);
+    if (kind === 'window') return null;
+    return kind === 'door' ? band[0] > 0.02 : kind === 'wall' && band[0] > 0.02 && band[1] >= 0.98;
+}
+
+// A hanging segment's bottom edge at its midpoint (scene), weighted by its length: one sample for _fitGrade.
+function _bottomSample(wall, i, lenM, scale, floorY, wallH) {
+    const p = wall.points, a = toScene(p[i], scale), b = toScene(p[i + 1], scale);
+    const band = _segBand(wall, i, _segMat(wall, i), lenM);
+    return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, y: floorY + band[0] * wallH, w: lenM };
+}
+
+// A crawl floor's height (scene) at x, z: the plane through the samples' bottoms (least squares, weighted by length),
+// clamped between the floor and 95% of the wall height. Level at their mean when they cannot tilt it (all in one line).
+function _fitGrade(s, floorY, wallH) {
     // Weighted least squares for y = c0 + c1 dx + c2 dz about the weighted centroid (well conditioned).
     const W = s.reduce((t, q) => t + q.w, 0);
     const mx = s.reduce((t, q) => t + q.w * q.x, 0) / W, mz = s.reduce((t, q) => t + q.w * q.z, 0) / W;
@@ -242,19 +256,185 @@ function _crawlSpace(floor, scale, floorY, wallH) {
     const det = sxx * szz - sxz * sxz;
     const c1 = Math.abs(det) > 1e-9 ? (sxy * szz - szy * sxz) / det : 0, c2 = Math.abs(det) > 1e-9 ? (szy * sxx - sxy * sxz) / det : 0;
     const lo = floorY, hi = floorY + wallH * 0.95;
-    return { outline, y: (x, z) => Math.max(lo, Math.min(hi, my + c1 * (x - mx) + c2 * (z - mz))) };
+    return (x, z) => Math.max(lo, Math.min(hi, my + c1 * (x - mx) + c2 * (z - mz)));
+}
+
+// The floor's outline loop: its closed wall of four or more points enclosing the most area. Null without one.
+function _closedLoopWall(floor) {
+    let outline = null, best = 0;
+    for (const w of floor.walls || []) {
+        const p = w.points || [];
+        if (p.length < 4 || Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) > 0.05) continue;
+        const a = Math.abs(_signedArea(p.map((q) => ({ x: q.x, z: q.y }))));
+        if (a > best) { best = a; outline = w; }
+    }
+    return outline;
+}
+
+// A partial crawl space: part of a below-grade floor's outline hangs from the ceiling (a run of hanging segments) and
+// the rest stands full height. Each run closes back to its start along the floor's other walls, and the crawl space is
+// what they fence off: the path crossing the fewest meters of opening (at most one, up to CRAWL_GAP_M: a door or stair
+// gap), then the one fencing off the least area, so a stairwell reaching into it stays basement. With no such path,
+// the straight line between the run's ends. Its floor is the plane through that run's bottoms, as a whole one's is.
+// Returns [{ outline, run (segment indices), path ([{ wall, i }] closing it), loop (scene), revPath (plan points,
+// from the run's start back toward its end), y(x, z) }]; [] on any other floor.
+const CRAWL_GAP_M = 2, CRAWL_SNAP_M = 0.3;
+function _partialCrawls(floor, scale, floorY, wallH) {
+    if (!floor || floor.floorNumber >= 1) return [];
+    const outline = _closedLoopWall(floor);
+    if (!outline) return [];
+    const P = outline.points, n = P.length - 1, segLen = (w, i) => Math.hypot(w.points[i + 1].x - w.points[i].x, w.points[i + 1].y - w.points[i].y);
+    const hang = [];
+    for (let i = 0; i < n; i++) hang.push(segLen(outline, i) < 0.01 ? null : _hangs(outline, i, segLen(outline, i)));
+    const first = hang.indexOf(false);
+    if (first < 0 || !hang.includes(true)) return [];
+    // Runs of hanging segments (windows between them ride along), walked from a standing one so none wraps.
+    const runs = [];
+    let cur = null;
+    for (let k = 1; k <= n; k++) {
+        const i = (first + k) % n;
+        if (hang[i] === false) { if (cur) runs.push(cur); cur = null; continue; }
+        if (cur) cur.push(i); else if (hang[i] === true) cur = [i];
+    }
+    for (const r of runs) while (hang[r[r.length - 1]] !== true) r.pop();
+
+    // The other walls as a graph in plan meters, split where one wall ends on another.
+    const eps = 0.05, nodes = [], edges = [];
+    const node = (q) => {
+        for (let k = 0; k < nodes.length; k++) if (Math.hypot(nodes[k].x - q.x, nodes[k].y - q.y) < eps) return k;
+        nodes.push({ x: q.x, y: q.y });
+        return nodes.length - 1;
+    };
+    const segs = [];
+    for (const w of floor.walls || []) {
+        if (w === outline) continue;
+        for (let i = 0; i < (w.points || []).length - 1; i++) {
+            const k = _kindOf(_segMat(w, i));
+            if (k === 'guardrail' || k === 'open' || segLen(w, i) < 0.01) continue;
+            segs.push({ a: w.points[i], b: w.points[i + 1], wall: w, i });
+        }
+    }
+    for (const s of segs) { node(s.a); node(s.b); }
+    for (const s of segs) {
+        const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, L2 = dx * dx + dy * dy, cuts = [];
+        nodes.forEach((q, k) => {
+            const t = ((q.x - s.a.x) * dx + (q.y - s.a.y) * dy) / L2;
+            if (t > 1e-3 && t < 1 - 1e-3 && Math.hypot(s.a.x + dx * t - q.x, s.a.y + dy * t - q.y) < eps) cuts.push([t, k]);
+        });
+        cuts.sort((x, y) => x[0] - y[0]);
+        let prev = node(s.a), pt = 0;
+        for (const [t, k] of [...cuts, [1, node(s.b)]]) {
+            edges.push({ u: prev, v: k, len: Math.sqrt(L2) * (t - pt), wall: s.wall, i: s.i });
+            prev = k; pt = t;
+        }
+    }
+    const outlineArea = Math.abs(_signedArea(P.map((q) => ({ x: q.x, z: q.y }))));
+
+    const out = [];
+    for (const run of runs) {
+        const T = P[run[0]], S = P[(run[run.length - 1] + 1) % n];
+        const all = [...nodes, S, T], sN = nodes.length, tN = nodes.length + 1;
+        const adj = all.map(() => []);
+        const link = (u, v, len, seg = null) => { adj[u].push({ v, len, seg }); adj[v].push({ v: u, len, seg }); };
+        for (const e of edges) link(e.u, e.v, e.len, e);
+        nodes.forEach((q, k) => {
+            for (const [x, X] of [[sN, S], [tN, T]]) { const d = Math.hypot(q.x - X.x, q.y - X.y); if (d <= CRAWL_SNAP_M) link(x, k, d); }
+        });
+        // An opening is crossed between free wall ends (or the run's own ends).
+        const ends = all.map((_, k) => k).filter((k) => k >= sN || adj[k].length <= 1);
+        const shortest = (extra) => {
+            const N = all.length, dist = new Array(N).fill(Infinity), prev = new Array(N).fill(-1), via = new Array(N).fill(null), done = new Array(N).fill(false);
+            dist[sN] = 0;
+            for (;;) {
+                let u = -1;
+                for (let k = 0; k < N; k++) if (!done[k] && dist[k] < Infinity && (u < 0 || dist[k] < dist[u])) u = k;
+                if (u < 0 || u === tN) break;
+                done[u] = true;
+                const nb = extra && (extra[0] === u || extra[1] === u) ? [...adj[u], { v: extra[0] === u ? extra[1] : extra[0], len: extra[2], seg: null }] : adj[u];
+                for (const e of nb) if (dist[u] + e.len < dist[e.v]) { dist[e.v] = dist[u] + e.len; prev[e.v] = u; via[e.v] = e.seg; }
+            }
+            if (dist[tN] === Infinity) return null;
+            const path = [], used = [];
+            for (let k = tN; k >= 0; k = prev[k]) { path.unshift(k); if (via[k]) used.push(via[k]); }
+            return { path, used };
+        };
+        const runLoop = [...run.map((i) => P[i]), S];
+        const loopOf = (path) => [...runLoop, ...path.slice(1, -1).map((k) => all[k])];
+        let best = null;
+        const consider = (gap, extra) => {
+            const r = shortest(extra);
+            if (!r) return;
+            const area = Math.abs(_signedArea(loopOf(r.path).map((q) => ({ x: q.x, z: q.y }))));
+            if (area < 0.5 || area > outlineArea * 0.95) return;
+            if (!best || gap < best.gap - 0.15 || (gap <= best.gap + 0.15 && area < best.area)) best = { gap, area, ...r };
+        };
+        consider(0, null);
+        for (let x = 0; x < ends.length; x++) for (let y = x + 1; y < ends.length; y++) {
+            const u = ends[x], v = ends[y], d = Math.hypot(all[u].x - all[v].x, all[u].y - all[v].y);
+            if (d > CRAWL_SNAP_M && d <= CRAWL_GAP_M) consider(d, [u, v, d]);
+        }
+        const path = best ? best.path : [sN, tN];
+        const s = run.filter((i) => hang[i] === true).map((i) => _bottomSample(outline, i, segLen(outline, i), scale, floorY, wallH));
+        out.push({
+            outline, run, path: best ? best.used.map((e) => ({ wall: e.wall, i: e.i })) : [],
+            loop: loopOf(path).map((q) => toScene(q, scale)), revPath: path.slice(1, -1).map((k) => all[k]).reverse(),
+            y: _fitGrade(s, floorY, wallH),
+        });
+    }
+    return out;
+}
+
+// The floor's outline without its partial crawl spaces: each run's hanging stretch replaced by the walls closing it
+// off. Plan points, closed.
+function _outlineWithoutCrawls(parts) {
+    const P = parts[0].outline.points, n = P.length - 1, skip = new Set(), after = new Map();
+    for (const c of parts) { after.set(c.run[0], c); for (const v of c.run.slice(1)) skip.add(v); }
+    let start = 0;
+    while (skip.has(start)) start++;
+    const loop = [];
+    for (let k = 0; k < n; k++) {
+        const v = (start + k) % n;
+        if (skip.has(v)) continue;
+        loop.push(P[v]);
+        if (after.has(v)) loop.push(...after.get(v).revPath);
+    }
+    loop.push(loop[0]);
+    return loop;
+}
+
+// A door in the walls closing off a partial crawl space opens onto its floor: it stands on the crawl floor there, its
+// head where the crawl warp takes the standard gap above a door (as _fullHeight places a hanging door), with wall
+// under it on the basement side (crawlDoors). Returns the walls to swap in (old -> new).
+function _crawlDoorWalls(parts, scale, floorY, wallH) {
+    const swaps = new Map(), ceilY = floorY + wallH;
+    for (const c of parts) for (const { wall, i } of c.path) {
+        const mat = _segMat(wall, i);
+        if (_kindOf(mat) !== 'door') continue;
+        const w = swaps.get(wall) || { ...wall, bands: (wall.points || []).slice(1).map((q, k) => _segBand(wall, k, _segMat(wall, k),
+            Math.hypot(q.x - wall.points[k].x, q.y - wall.points[k].y))), crawlDoors: new Set(wall.crawlDoors || []) };
+        const p = wall.points[i], q = wall.points[i + 1], a = toScene(p, scale), b = toScene(q, scale);
+        const g = c.y((a.x + b.x) / 2, (a.z + b.z) / 2);
+        if (g - floorY < 0.02 * wallH) continue;
+        const band = w.bands[i], head = floorY + wallH * band[1], top = ceilY - (ceilY - head) * (ceilY - g) / wallH;
+        w.bands[i] = [(g - floorY) / wallH, (top - floorY) / wallH];
+        w.crawlDoors.add(i);
+        swaps.set(wall, w);
+    }
+    return swaps;
 }
 
 // The crawl space's outline built floor to ceiling: _warpToCrawl brings its bottom down onto the crawl floor. A door
 // or window is never warped (it would squash): a door stands on the crawl floor at its spot, and its head is where the
 // warp takes the header over it (the standard gap above a door, scaled with the wall); a window keeps its own band.
 // wallH: the wall height, scene units.
-function _fullHeight(wall, crawl, scale, floorY, wallH) {
+// only: the segment indices to build so (a partial crawl space's run); the rest keep their bands.
+function _fullHeight(wall, crawl, scale, floorY, wallH, only = null) {
     const n = (wall.points || []).length - 1, bands = [], ceilY = floorY + wallH;
     for (let i = 0; i < n; i++) {
         const p = wall.points[i], q = wall.points[i + 1], mat = _segMat(wall, i), kind = _kindOf(mat);
         const band = _segBand(wall, i, mat, Math.hypot(q.x - p.x, q.y - p.y));
-        if (kind === 'door') {
+        if (only && !only.has(i)) bands.push(band);
+        else if (kind === 'door') {
             const a = toScene(p, scale), b = toScene(q, scale), g = crawl.y((a.x + b.x) / 2, (a.z + b.z) / 2);
             const k = (ceilY - g) / wallH, head = floorY + wallH * band[1];
             const top = ceilY - (ceilY - head) * k;
@@ -333,12 +513,16 @@ export function buildBuildings(snap, opts = {}) {
         const gf = building.floors.filter((f) => f.floorNumber >= 1).sort((a, b) => a.floorNumber - b.floorNumber)[0];
         if (!mains[bi] || !gf) return null;
         let at = null;
+        const crawls = [];
         building.floors.forEach((f, fi) => {
             if (at || f.floorNumber >= 1) return;
-            const c = _crawlSpace(structurals[bi].floors[fi], scale, f.z * scale, (f.wallHeightM > 0.5 ? f.wallHeightM : STOREY_M) * scale);
+            const fy = f.z * scale, wh = (f.wallHeightM > 0.5 ? f.wallHeightM : STOREY_M) * scale;
+            const c = _crawlSpace(structurals[bi].floors[fi], scale, fy, wh);
             if (c) at = c.y;
+            // A partial crawl space's dirt: the terrain inside it is its floor.
+            else for (const p of _partialCrawls(structurals[bi].floors[fi], scale, fy, wh)) crawls.push({ loop: p.loop, at: p.y });
         });
-        return { loop: mains[bi], y: gf.z * scale, at };
+        return { loop: mains[bi], y: gf.z * scale, at, crawls };
     }).filter(Boolean);
     // A deck caps the ground under and round it (deckCeilings, filled as decks are built): never above
     // DECK_CLEAR_M under its rim, rising DECK_CEILING_RISE away from its edge. The ground is the lower of the two.
@@ -422,7 +606,11 @@ export function buildBuildings(snap, opts = {}) {
 
             const kind = _floorSurfaceKind(floor, surface);
             const crawl = _crawlSpace(sFloor, scale, floorY, wallHScene);            // A crawl space has no floor: its ground is dirt.
-            if (!crawl) _buildFloorPlane(sFloor, scale, floorY, bGroup, kind, grain,
+            // Part of one (a partial crawl space): the slab stops at the walls closing it off.
+            const parts = crawl ? [] : _partialCrawls(sFloor, scale, floorY, wallHScene);
+            const slabFloor = parts.length
+                ? { ...sFloor, walls: sFloor.walls.map((w) => (w === parts[0].outline ? { ...w, points: _outlineWithoutCrawls(parts) } : w)) } : sFloor;
+            if (!crawl) _buildFloorPlane(slabFloor, scale, floorY, bGroup, kind, grain,
                 (holes.get(floor.floorNumber) || []).map((poly) => poly.map((p) => toScene({ x: p.x, y: p.z }, scale))));
             // A door or window drawn over a wall is built as an opening in it.
             // The structural walls must be these same objects: _buildWalls finds the outline among them by identity.
@@ -440,6 +628,18 @@ export function buildBuildings(snap, opts = {}) {
             const crawlWall = crawl && builtStructural.walls.includes(crawl.outline) ? _fullHeight(crawl.outline, crawl, scale, floorY, wallHScene) : null;
             if (crawlWall) {
                 const swap = (w) => (w === crawl.outline ? crawlWall : w);
+                builtStructural = { ...builtStructural, walls: builtStructural.walls.map(swap) };
+                wallFloor = { ...wallFloor, walls: wallFloor.walls.map(swap) };
+            }
+            // A partial crawl space's run is built floor to ceiling and warped onto its floor, as a whole one's outline
+            // is; a door in the walls closing it off stands on that floor.
+            let partWall = null;
+            if (parts.length && builtStructural.walls.includes(parts[0].outline)) {
+                partWall = parts[0].outline;
+                for (const c of parts) partWall = _fullHeight(partWall, c, scale, floorY, wallHScene, new Set(c.run));
+                const swaps = _crawlDoorWalls(parts, scale, floorY, wallHScene);
+                swaps.set(parts[0].outline, partWall);
+                const swap = (w) => swaps.get(w) || w;
                 builtStructural = { ...builtStructural, walls: builtStructural.walls.map(swap) };
                 wallFloor = { ...wallFloor, walls: wallFloor.walls.map(swap) };
             }
@@ -466,8 +666,13 @@ export function buildBuildings(snap, opts = {}) {
                 const railed = wallFloor.walls.filter((w) => ext.has(w));
                 if (railed.length) _buildWalls({ ...wallFloor, walls: railed }, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
             } else {
+                const firstState = reg.wallStates.length;
                 _buildWalls(wallFloor, builtStructural, scale, floorY, wallHScene, wallDScene, winding, bGroup, reg, lifts);
                 _buildPosts(built, builtStructural, scale, floorY, bGroup, reg);
+                if (partWall) for (const c of parts) {
+                    const run = new Set(c.run), mine = reg.wallStates.slice(firstState).filter((st) => st.src?.wall === partWall && run.has(st.src.i));
+                    _warpToCrawl(mine.flatMap((st) => st.meshes), c, floorY, floorY + wallHScene);
+                }
             }
             _buildExtensions(built, ext, scale, floorY, groundY, wallHScene, building, bGroup, reg, surfaceY, groundAt, groundAtXZ, deckCeilings, decks,
                 floor.floorNumber === topNum ? { at: mainRoofAt, outline: mains[bi] } : null);
@@ -1734,7 +1939,10 @@ function _terrain(grades, scale) {
     return (x, z) => {
         let ws = 0, ys = 0;
         for (const b of own) {
-            if (_insidePoly(b.g.loop, x, z)) return b.at(x, z);
+            if (_insidePoly(b.g.loop, x, z)) {
+                for (const c of b.g.crawls || []) if (_insidePoly(c.loop, x, z)) return c.at(x, z);
+                return b.at(x, z);
+            }
             const d = _distToLoop({ x, z }, b.g.loop), w = 1 / (d * d + soft);
             ws += w; ys += w * b.at(x, z);
         }
@@ -1830,6 +2038,32 @@ function _buildGroundShadow(buildings, scale, group, grades = [], terrainAt = nu
     plane.receiveShadow = true;
     plane.userData.heatPaint = true;
     group.add(plane);
+    // A partial crawl space's dirt floor, inside a footprint the ground leaves out: its plane is linear, so its own
+    // corners carry it exactly.
+    for (const gr of grades) for (const c of gr.crawls || []) {
+        const ring = c.loop.map((q) => new THREE.Vector2(q.x, q.z)), tri = THREE.ShapeUtils.triangulateShape(ring, []);
+        if (!tri.length) continue;
+        const pp = new Float32Array(ring.length * 3), uu = new Float32Array(ring.length * 2), nn = new Float32Array(ring.length * 3);
+        ring.forEach((v, i) => {
+            pp[i * 3] = v.x; pp[i * 3 + 1] = c.at(v.x, v.y) - 0.02 * scale; pp[i * 3 + 2] = v.y; nn[i * 3 + 1] = 1;
+            uu[i * 2] = (v.x - (cx - half)) / (2 * half); uu[i * 2 + 1] = (v.y - (cz - half)) / (2 * half);
+        });
+        const ix = [];
+        for (const [a, b, d] of tri) {
+            const ny = (ring[b].y - ring[a].y) * (ring[d].x - ring[a].x) - (ring[b].x - ring[a].x) * (ring[d].y - ring[a].y);
+            if (ny > 0) ix.push(a, b, d); else ix.push(a, d, b);
+        }
+        const pg = new THREE.BufferGeometry();
+        pg.setAttribute('position', new THREE.BufferAttribute(pp, 3));
+        pg.setAttribute('uv', new THREE.BufferAttribute(uu, 2));
+        pg.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+        pg.setIndex(ix);
+        const dirt = new THREE.Mesh(pg, mat);
+        dirt.renderOrder = -1;
+        dirt.receiveShadow = true;
+        dirt.userData.heatPaint = true;
+        group.add(dirt);
+    }
 }// -- walls --------------------------------------------------------------------
 
 // 1 if the +normal side (face 4) of segment a-b lies farther from the outline (segs) than its other side, -1 if
@@ -2034,7 +2268,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
 
     // Every segment, with its kind, its band, and how far along its wall it starts (s0, meters): textures run on
     // from one segment to the next, so brick courses and siding laps carry through joints.
-    const segs = [];
+    const segs = [], slopes = _slopeRuns(floor.walls);
     for (const wall of floor.walls) {
         const pts = wall.points;
         if (!pts || pts.length < 2) continue;
@@ -2043,8 +2277,9 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             const a = toScene(pts[i], scale), b = toScene(pts[i + 1], scale);
             const segLenM = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
             if (Math.hypot(b.x - a.x, b.z - a.z) >= 0.001) {
-                const mat = _segMat(wall, i), kind = _kindOf(mat);
-                segs.push({ wall, i, a, b, segLenM, s0, mat, kind, band: _segBand(wall, i, mat, segLenM) });
+                const mat = _segMat(wall, i), kind = _kindOf(mat), slope = slopes.get(wall)?.get(i) || null;
+                // A sloped run's chunks are built to the floor and warped up to its line after (_warpSlope).
+                segs.push({ wall, i, a, b, segLenM, s0, mat, kind, slope, band: slope ? [0, slope.top] : _segBand(wall, i, mat, segLenM) });
             }
             s0 += segLenM;
         }
@@ -2236,7 +2471,8 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         if (extSign) { ox *= extSign; oz *= extSign; }
         else if ((mx - cx) * ox + (mz - cz) * oz < 0) { ox = -ox; oz = -oz; }
         const state = { x: mx, z: mz, ox, oz, front: false, k: 1, kFront: CUT_OPACITY / WALL_OPACITY, shade: _wallShadowDepth(WALL_OPACITY), meshes: [],
-            seg: { a, b, floorY } };   // an island looks through it (_islandCutaway)
+            seg: { a, b, floorY },   // an island looks through it (_islandCutaway)
+            src: { wall, i } };   // which segment it is, for the warps after the build
         reg.wallStates.push(state);
         const add = (mesh, cast = true) => _addWallMesh(mesh, state, parent, reg, cast);
         const opening = kind === 'door' || kind === 'window';
@@ -2342,7 +2578,9 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
         const gap = 0.002 / _wallH;
         // A gate (a door in a railing) has no wall over it either: the railing is open above.
         const gate = kind === 'door' && (wall.materials || []).some((m) => _kindOf(m) === 'guardrail');
-        const pieces = opening ? [[0, s.band[0] - gap], [s.band[1] + gap, 1]].filter(([lo, hi], k) => hi - lo > 0.002 && !(k === 0 && kind === 'door') && !(k === 1 && gate)) : [band];
+        // A door onto a partial crawl space's floor (crawlDoors) has wall under it on the basement side.
+        const under = kind === 'door' && wall.crawlDoors?.has(i);
+        const pieces = opening ? [[0, s.band[0] - gap], [s.band[1] + gap, 1]].filter(([lo, hi], k) => hi - lo > 0.002 && !(k === 0 && kind === 'door' && !under) && !(k === 1 && gate)) : [band];
         for (const [lo, hi] of bareStuds ? [] : pieces) {
             const clip = (parts) => parts.map(([pl, ph]) => [Math.max(pl, lo), Math.min(ph, hi)]).filter(([pl, ph]) => ph - pl > 1e-4).map(toY);
             const [y0, y1] = toY([lo, hi]);
@@ -2359,6 +2597,7 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             // Over a door only the header is here, already at the crawl warp's height (_fullHeight): warped again it lifted
             // off the door.
             if (kind === 'door') mesh.userData.noWarp = true;
+            if (s.slope) mesh.userData.slope = s.slope;
             // The heatmap paints the wall's faces and section, never a low wall's trim cap (slot 6): trim, doors, and
             // windows keep their own look, so a viewer keeps their bearings.
             mesh.userData.heatPaint = [0, 1, 2, 3, 4, 5];
@@ -2388,7 +2627,66 @@ function _buildWalls(floor, sFloor, scale, floorY, wallH, wallD, winding, parent
             if (unA) _buildShedFraming(s, scale, floorY, 1, opening, { a: false, b: false }, null, add, frameSpan(-1), _studSkinM(hostMat));
             if (unB) _buildShedFraming(s, scale, floorY, -1, opening, { a: false, b: false }, null, add, frameSpan(1), _studSkinM(hostMat));
         }
+        if (s.slope) _warpSlope(state.meshes, s.slope, scale, floorY, wallH);
     }
+}
+
+// Chunks of one wall in a straight line whose bottoms step one way (a stairwell's wall split by hand into rising
+// pieces) draw one even slope: their bottom edge is the line through the chunks' bottoms, by least squares over each
+// chunk's midpoint weighted by its length. At least SLOPE_MIN_CHUNKS hanging chunks with the same top; a full-height
+// chunk in line at the low end continues the slope to the floor. Returns wall -> (segment index -> { top, a, d,
+// line(sM) }): top a band fraction, a the run's start and d its direction (plan meters), line the bottom fraction at
+// sM meters along it.
+const SLOPE_MIN_CHUNKS = 3, SLOPE_COLLINEAR = Math.cos(3 * Math.PI / 180);
+function _slopeRuns(walls) {
+    const out = new Map();
+    for (const wall of walls) {
+        const p = wall.points || [], n = p.length - 1;
+        if (n < SLOPE_MIN_CHUNKS) continue;
+        const seg = [];
+        for (let i = 0; i < n; i++) {
+            const dx = p[i + 1].x - p[i].x, dy = p[i + 1].y - p[i].y, len = Math.hypot(dx, dy), mat = _segMat(wall, i);
+            seg.push({ len, dx: dx / (len || 1), dy: dy / (len || 1), ok: len >= 0.01 && _kindOf(mat) === 'wall', band: _segBand(wall, i, mat, len) });
+        }
+        const inLine = (j, k) => seg[j].dx * seg[k].dx + seg[j].dy * seg[k].dy >= SLOPE_COLLINEAR && Math.abs(seg[j].band[1] - seg[k].band[1]) <= 0.02;
+        const hangs = (k) => seg[k].ok && seg[k].band[0] > 0.02;
+        for (let i = 0; i < n;) {
+            if (!hangs(i)) { i++; continue; }
+            let j = i, dir = 0;
+            while (j + 1 < n && hangs(j + 1) && inLine(j, j + 1)) {
+                const step = Math.sign(seg[j + 1].band[0] - seg[j].band[0]);
+                if (!step || (dir && step !== dir)) break;
+                dir = step; j++;
+            }
+            if (j - i + 1 >= SLOPE_MIN_CHUNKS) {
+                const floorIn = (k, ref) => k >= 0 && k < n && seg[k].ok && seg[k].band[0] <= 0.02 && inLine(k, ref);
+                const lo = dir > 0 && floorIn(i - 1, i) ? i - 1 : i, hi = dir < 0 && floorIn(j + 1, j) ? j + 1 : j;
+                const a = p[lo], d = { x: seg[i].dx, y: seg[i].dy }, top = seg[i].band[1];
+                let W = 0, ms = 0, mb = 0, sAt = 0;
+                const pts = [];
+                for (let k = lo; k <= hi; k++) { pts.push({ s: sAt + seg[k].len / 2, b: seg[k].band[0], w: seg[k].len }); sAt += seg[k].len; }
+                for (const q of pts) { W += q.w; ms += q.w * q.s; mb += q.w * q.b; }
+                ms /= W; mb /= W;
+                let sss = 0, ssb = 0;
+                for (const q of pts) { sss += q.w * (q.s - ms) ** 2; ssb += q.w * (q.s - ms) * (q.b - mb); }
+                const k1 = sss > 1e-9 ? ssb / sss : 0, max = Math.max(0, top - 0.2 / _wallH);
+                const run = { top, a, d, line: (sM) => Math.max(0, Math.min(max, mb + k1 * (sM - ms))) };
+                const m = out.get(wall) || new Map();
+                for (let k = lo; k <= hi; k++) m.set(k, run);
+                out.set(wall, m);
+            }
+            i = j + 1;
+        }
+    }
+    return out;
+}
+
+// Moves a sloped run's chunk (built from the floor to its top) up onto the run's bottom line: a height between the
+// floor and the top maps linearly, the top stays. Meshes in scene units with identity transforms.
+function _warpSlope(meshes, run, scale, floorY, wallH) {
+    const topY = floorY + run.top * wallH;
+    const at = (x, z) => floorY + run.line((-x / scale - run.a.x) * run.d.x + (z / scale - run.a.y) * run.d.y) * wallH;
+    _warpToCrawl(meshes, { y: at }, floorY, topY);
 }
 
 // A mesh that is part of one segment's wall: it fades with the segment (updateWallCutaway sets every material's
