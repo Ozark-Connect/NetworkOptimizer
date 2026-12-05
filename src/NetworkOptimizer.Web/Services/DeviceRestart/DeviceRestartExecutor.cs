@@ -39,6 +39,8 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
 
     private readonly ConcurrentDictionary<string, DeviceRestartSiteReader> _readers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _lastPoeSample = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Per site, this process's last pass that could have run a due request (see <see cref="RestartRules.Missed"/>).</summary>
+    private readonly ConcurrentDictionary<string, DateTime> _lastPass = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _tickLock = new(1, 1);
     private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
 
@@ -76,6 +78,7 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
     {
         _readers.TryRemove(slug, out _);
         _lastPoeSample.TryRemove(slug, out _);
+        _lastPass.TryRemove(slug, out _);
         _suppression.ClearRestartActive(slug);
         _poe.ClearSite(slug);
         // A pass may be reading this site's database; the removal deletes it only after this returns.
@@ -154,9 +157,12 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
             .Where(r => r.Status == DeviceRestartStatus.Pending || r.Status == DeviceRestartStatus.Waiting || r.Status == DeviceRestartStatus.Running)
             .ToListAsync(ct);
 
+        DateTime? lastPass = _lastPass.TryGetValue(slug, out var last0) ? last0 : null;
+
         // Nothing due and nothing under way: a restart scheduled for later costs no console reads.
         if (!open.Any(r => r.Status == DeviceRestartStatus.Running || r.DueAtUtc <= now))
         {
+            _lastPass[slug] = now;
             MarkRestartActive(slug, open);
             // Keeps the PoE draw of every device known, so a device that hangs later can still be power-cycled.
             if (!_lastPoeSample.TryGetValue(slug, out var last) || now - last >= PoeSampleInterval)
@@ -180,9 +186,15 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
         _lastPoeSample[slug] = now;
 
         var topology = snapshot.Topology;
+        var missed = open.Where(r => RestartRules.Missed(r, lastPass, now)).ToList();
+        foreach (var request in missed)
+            await MoveMissedAsync(reader, request, topology, snapshot.Devices, now, ct);
+        _lastPass[slug] = now;
+
         var candidates = RestartRules.Candidates(open, topology, now);
         if (candidates.Count == 0)
         {
+            if (missed.Count > 0) await SavePassAsync(db, slug, ct);
             MarkRestartActive(slug, open);
             return;
         }
@@ -195,6 +207,12 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
             if (await StepAsync(reader, db, open, candidate, topology, snapshot.Devices, site, now, ct))
                 break;
         }
+        await SavePassAsync(db, slug, ct);
+        MarkRestartActive(slug, open);
+    }
+
+    private async Task SavePassAsync(NetworkOptimizerDbContext db, string slug, CancellationToken ct)
+    {
         try
         {
             await db.SaveChangesAsync(ct);
@@ -204,7 +222,33 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
             // A user cancelled or replaced the request during this pass; the next pass reads theirs.
             _logger.LogInformation("Device restart {Site}: a request changed during the pass; re-reading it next pass", slug);
         }
-        MarkRestartActive(slug, open);
+    }
+
+    /// <summary>
+    /// A timed or quiet-hour restart that came due while nothing could run it: a quiet one moves to
+    /// the next quiet hour, a timed one to the same time the next day, so neither runs off-hours.
+    /// </summary>
+    private async Task MoveMissedAsync(
+        DeviceRestartSiteReader reader, DeviceRestartRequest request, RestartTopology topology,
+        IReadOnlyList<DiscoveredDevice> devices, DateTime now, CancellationToken ct)
+    {
+        var missedAt = request.DueAtUtc;
+        if (request.Mode == DeviceRestartMode.Quiet)
+        {
+            var proposal = await reader.ProposeQuietAsync(topology, devices, request.DeviceMac, ct);
+            request.DueAtUtc = proposal.StartUtc;
+            request.QuietBasis = proposal.Basis;
+            request.StatusReason = "Missed its quiet hour while Network Optimizer or the UniFi Console was down, so it moved to the next one.";
+        }
+        else
+        {
+            var zone = TimeZoneCatalog.TryResolve(await reader.ConsoleTimeZoneAsync(ct), out var tz) ? tz : TimeZoneInfo.Local;
+            request.DueAtUtc = RestartRules.NextSameTime(request.DueAtUtc, now, zone);
+            request.StatusReason = "Missed its time while Network Optimizer or the UniFi Console was down, so it moved to the same time the next day.";
+        }
+        Audit(reader.SiteSlug, request, AuditOutcomes.Success, "moved",
+            $"Missed {missedAt:yyyy-MM-dd HH:mm} UTC while nothing could run it; moved to {request.DueAtUtc:yyyy-MM-dd HH:mm} UTC.");
+        _logger.LogInformation("Device restart {Site}: {Device} missed {Missed:u}; moved to {At:u}", reader.SiteSlug, request.DeviceName, missedAt, request.DueAtUtc);
     }
 
     /// <summary>While anything is under way the Firmware Rollout holds its next wave.</summary>

@@ -33,6 +33,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
   - Power-cycle a PoE-powered device's switch port instead, or when it hangs (Site Admin)
   - Restarts close together run once each, top of the uplink tree first
   - Restarts wait out firmware upgrades, provisioning, Firmware Rollout, and Change Control
+  - A scheduled restart missed while Network Optimizer or the UniFi Console was down moves to its next quiet hour, or the same time the next day, instead of running off-hours
   - Its restart reason names who asked, how, and which devices lost power with it
   - **Device: Restart Failed** alert when a requested restart does not complete
 - **Live View** - the 2D or 3D map embedded on the Dashboard

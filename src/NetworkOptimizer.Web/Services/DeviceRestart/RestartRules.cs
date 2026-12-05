@@ -39,6 +39,34 @@ public static class RestartRules
     /// <summary>Wait after a lockout clears before a held restart runs.</summary>
     public static readonly TimeSpan LockoutSettle = TimeSpan.FromMinutes(5);
 
+    /// <summary>How late a timed or quiet-hour restart may still start; the quiet hour is this long too.</summary>
+    public static readonly TimeSpan LateGrace = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// True when a timed or quiet-hour restart came due while no pass could run it (the app or the
+    /// console was down) and is now past <see cref="LateGrace"/>: it moves on rather than run off-hours.
+    /// <paramref name="lastPassUtc"/> is this process's last pass that could have run it; a request
+    /// that pass already saw due is only queued behind others in its batch, and still runs.
+    /// </summary>
+    public static bool Missed(DeviceRestartRequest request, DateTime? lastPassUtc, DateTime nowUtc) =>
+        request.Mode is DeviceRestartMode.At or DeviceRestartMode.Quiet
+        && request.Status == DeviceRestartStatus.Pending
+        && request.LastCommandAt == null
+        && nowUtc - request.DueAtUtc > LateGrace
+        && (lastPassUtc == null || lastPassUtc < request.DueAtUtc);
+
+    /// <summary>The first time after <paramref name="nowUtc"/> with the same wall-clock time in <paramref name="zone"/> as <paramref name="dueUtc"/>.</summary>
+    public static DateTime NextSameTime(DateTime dueUtc, DateTime nowUtc, TimeZoneInfo zone)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(dueUtc, DateTimeKind.Utc), zone);
+        for (var day = 1; ; day++)
+        {
+            var next = QuietWindowService.SkipSpringForwardGap(local.AddDays(day), zone);
+            var utc = TimeZoneInfo.ConvertTimeToUtc(next, zone);
+            if (utc > nowUtc) return utc;
+        }
+    }
+
     /// <summary>
     /// How long a restarted device gets to go down and come back. A gateway takes the console's
     /// own link with it on a UniFi OS console, so it gets longer.

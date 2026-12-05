@@ -279,4 +279,73 @@ public class RestartRulesTests
 
         RestartRules.PoweringPort(tree, Ap, null).Should().Be(new PoePort(Gw, "Gateway", 3));
     }
+
+    [Theory]
+    [InlineData(DeviceRestartMode.Quiet)]
+    [InlineData(DeviceRestartMode.At)]
+    public void Missed_DueWhileNoPassRan_AndPastTheGrace_IsMissed(DeviceRestartMode mode)
+    {
+        var due = Now.AddHours(-6);
+        var r = Request(1, Ap, due);
+        r.Mode = mode;
+
+        RestartRules.Missed(r, lastPassUtc: null, Now).Should().BeTrue("the app started after the restart's time");
+        RestartRules.Missed(r, lastPassUtc: due.AddMinutes(-1), Now).Should().BeTrue("the last pass ran before it came due");
+    }
+
+    [Fact]
+    public void Missed_WithinTheGrace_StillRuns()
+    {
+        var r = Request(1, Ap, Now.AddMinutes(-20));
+        r.Mode = DeviceRestartMode.Quiet;
+
+        RestartRules.Missed(r, lastPassUtc: null, Now).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Missed_APassSawItDue_IsOnlyQueuedAndStillRuns()
+    {
+        // A long batch: the tail of it is past the grace, but a pass already had it in hand.
+        var due = Now.AddHours(-2);
+        var r = Request(1, Ap, due);
+        r.Mode = DeviceRestartMode.Quiet;
+
+        RestartRules.Missed(r, lastPassUtc: Now.AddSeconds(-15), Now).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Missed_RestartNowWaitingOrStarted_IsNeverMissed()
+    {
+        var due = Now.AddHours(-6);
+        var asap = Request(1, Ap, due);
+        asap.Mode = DeviceRestartMode.Now;
+        var waiting = Request(2, Ap, due, DeviceRestartStatus.Waiting);
+        waiting.Mode = DeviceRestartMode.Quiet;
+        var running = Request(3, Ap, due, DeviceRestartStatus.Running);
+        running.Mode = DeviceRestartMode.At;
+
+        RestartRules.Missed(asap, null, Now).Should().BeFalse();
+        RestartRules.Missed(waiting, null, Now).Should().BeFalse();
+        RestartRules.Missed(running, null, Now).Should().BeFalse();
+    }
+
+    [Fact]
+    public void NextSameTime_KeepsTheWallClockTimeAcrossADstChange()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Chicago");
+        // 02:30 CDT on 2026-10-31 is 07:30 UTC; DST ends 2026-11-01, so 02:30 CST that day is 08:30 UTC.
+        var due = new DateTime(2026, 10, 31, 7, 30, 0, DateTimeKind.Utc);
+
+        RestartRules.NextSameTime(due, due.AddHours(6), zone)
+            .Should().Be(new DateTime(2026, 11, 1, 8, 30, 0, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void NextSameTime_SkipsDaysAlreadyPast()
+    {
+        var due = new DateTime(2026, 11, 20, 9, 0, 0, DateTimeKind.Utc);
+
+        RestartRules.NextSameTime(due, due.AddDays(3).AddMinutes(1), TimeZoneInfo.Utc)
+            .Should().Be(due.AddDays(4));
+    }
 }
