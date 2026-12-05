@@ -485,8 +485,8 @@ const SIGNAL_FIT_STEP_M = 0.25;
 const SIGNAL_FIT_MISS_DB = 3;
 // A placed-by-signal client moves once its signal, smoothed with a TAU_MS time constant, is DB from the signal it was
 // placed at; it glides there over GLIDE_MS.
-const SIGNAL_DRIFT_DB = 4;
-const SIGNAL_DRIFT_TAU_MS = 60000;
+const SIGNAL_DRIFT_DB = 3;
+const SIGNAL_DRIFT_TAU_MS = 8000;
 const SIGNAL_GLIDE_MS = 1500;
 // A Wi-Fi client's glow under the Wi-Fi heatmap: its width as a multiple of the body's bounding radius, never under
 // MIN_M; drawn at ORDER, its body just after it: over walls, pipes, and flow dots, under client labels (2).
@@ -4362,7 +4362,8 @@ export class LanFlowMap {
                 const miss = fit ? Math.abs((fit.at(cand.x, cand.z) ?? fit.target - SIGNAL_FIT_MISS_DB * 3) - fit.target) : 0;
                 const score = fit ? Math.min(nearest, roomy2) / (1 + (miss / SIGNAL_FIT_MISS_DB) ** 2) : nearest;
                 let tier = 0;
-                if (fit && miss <= SIGNAL_FIT_MISS_DB) {
+                // A match on top of something already placed (a switch, another client) is no match: it never outranks a clear spot.
+                if (fit && miss <= SIGNAL_FIT_MISS_DB && nearest >= clear2) {
                     const dx = cand.x - parentPos.x, dz = cand.z - parentPos.z, d = Math.hypot(dx, dz);
                     const wall = d > 1e-6 ? this._rayToWall(segs, parentPos.x, parentPos.z, dx / d, dz / d) : null;
                     tier = wall === null || wall >= d ? 1 : 0;
@@ -5552,12 +5553,24 @@ export class LanFlowMap {
         if (!grid) this._requestSignalGrid(ap, band, key);
         if (!grid?.data) return null;
         const scale = this._anchorScale ?? 1, p = ap.placement;
-        // Best effort: where another AP is SIGNAL_OTHER_AP_DB stronger than this reading the client would likely have
-        // roamed, so the spot reads as a large miss. It loses to any spot without that, never blocks placement.
+        // A wall-mounted AP's Facing is the way its face points, as the heatmap reads it (a stand model on a desk too).
+        const facing = Number.isFinite(ap.orientationDeg)
+            && (ap.mountType === 'wall' || (ap.mountType === 'desktop' && isStandMountModel(ap.model))) ? ap.orientationDeg : null;
+        // Best effort, a spot reads as a large miss where the client would likely have roamed (another AP
+        // SIGNAL_OTHER_AP_DB stronger than this reading) or behind a wall-mounted AP's face, where a weak back lobe matches
+        // a weak reading at a short range as well as the front does far out. Either loses to any spot without it, never
+        // blocks placement, and settles that tie the same way every time.
         return { target: sig, at: (x, z) => {
             const px = -x / scale, py = z / scale, v = this._signalEnvelope(grid, p.x, p.y, px, py);
+            if (v == null) return v;
             const o = grid.other?.(px, py);
-            return v != null && o != null && o >= sig + SIGNAL_OTHER_AP_DB ? v + SIGNAL_OTHER_AP_PENALTY_DB : v;
+            let behind = false;
+            if (facing != null && Math.hypot(px - p.x, py - p.y) > 0.5) {
+                const bearing = Math.atan2(px - p.x, py - p.y) * 180 / Math.PI;
+                behind = Math.abs(((bearing - facing) % 360 + 540) % 360 - 180) > 90;
+            }
+            // Never v plus the penalty: a spot already that much weaker (a back lobe) then read as a match.
+            return (o != null && o >= sig + SIGNAL_OTHER_AP_DB) || behind ? Math.max(v, sig) + SIGNAL_OTHER_AP_PENALTY_DB : v;
         } };
     }
 
@@ -5654,7 +5667,10 @@ export class LanFlowMap {
     // Grids that arrived after the layout: each unplaced Wi-Fi client moves to its signal spot, its link with it.
     // A client re-pointed by a roam keeps the roam's spot.
     _refitClients() {
-        const taken = [...this._positions.values()].filter((p) => p.pinned);
+        // Everything but the Wi-Fi clients about to move: devices placed by the layout are not pinned, and a client
+        // fitted onto one sat on it.
+        const taken = [...this._nodeMeshes].filter(([id, g]) => g.userData?.node?.kind !== NODE_KIND.WifiClient || this._positions.get(id)?.pinned)
+            .map(([id]) => this._positions.get(id)).filter(Boolean);
         const moved = new Set();
         for (const [id, group] of this._nodeMeshes) {
             const node = group.userData?.node, pos = this._positions.get(id);
@@ -5708,7 +5724,8 @@ export class LanFlowMap {
             s.at = clock;
             if (Math.abs(s.ema - s.placedAt) < SIGNAL_DRIFT_DB || busy) continue;
             fit.target = s.ema;
-            const to = this._driftSpot(fit, apPos, pos);
+            let to = this._driftSpot(fit, apPos, pos);
+            if (to?.refit) to = this._placeInRoom(id, apPos, pos, 12, taken.filter((t) => t !== pos), fit);
             s.placedAt = s.ema;
             if (to) this._startGlide(id, pos, to, now);
         }
@@ -5760,6 +5777,16 @@ export class LanFlowMap {
             if (miss(ri) <= SIGNAL_FIT_MISS_DB || miss(ri) <= miss(r) + SIGNAL_FIT_MISS_DB) r = ri;
         }
         const to = { x: apPos.x + c * r, y: pos.y, z: apPos.z + s * r };
+        // Its direction no longer fits (behind the AP's face, another AP's zone): place it afresh instead.
+        const at = fit.at(to.x, to.z);
+        if (at == null || Math.abs(at - fit.target) > SIGNAL_FIT_MISS_DB) return { refit: true };
+        // Or it lands on a device: place it afresh, clear of them.
+        const clear = 0.8 * scale;
+        for (const [id, g] of this._nodeMeshes) {
+            if (g.userData?.node?.kind === NODE_KIND.WifiClient) continue;
+            const q = this._positions.get(id);
+            if (q && Math.hypot(q.x - to.x, q.z - to.z) < clear) return { refit: true };
+        }
         return Math.hypot(to.x - pos.x, to.z - pos.z) < 0.2 * scale ? null : to;
     }
 
