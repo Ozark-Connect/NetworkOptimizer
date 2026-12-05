@@ -506,6 +506,10 @@ const SIGNAL_FIT_MISS_DB = 3;
 const SIGNAL_DRIFT_DB = 5;
 const SIGNAL_DRIFT_TAU_MS = 8000;
 const SIGNAL_GLIDE_MS = 1500;
+// A sample DROP_STEP_DB weaker than the last holds moves away from the AP for DROP_HOLD_MS. A step that size is a wall or
+// body in the way, or a client clinging to its AP just before it roams, not distance; a walk changes signal gradually.
+const SIGNAL_DROP_STEP_DB = 10;
+const SIGNAL_DROP_HOLD_MS = 20000;
 // A roaming client's new spot is scored down by its distance from where it was, halved at ROAM_NEAR_M meters.
 const SIGNAL_ROAM_NEAR_M = 4;
 // A Wi-Fi client's glow under the Wi-Fi heatmap: its width as a multiple of the body's bounding radius, never under
@@ -5823,9 +5827,14 @@ export class LanFlowMap {
                 if (to) { this._startGlide(id, pos, to, now); taken.push(to); }
                 continue;
             }
+            // A sharp drop starts a hold (SIGNAL_DROP_HOLD_MS) on moving away from the AP.
+            if (s.last != null && s.last - sig >= SIGNAL_DROP_STEP_DB) s.hold = { from: clock, until: clock + SIGNAL_DROP_HOLD_MS };
+            s.last = sig;
             s.ema += (sig - s.ema) * (1 - Math.exp(-Math.abs(clock - s.at) / SIGNAL_DRIFT_TAU_MS));
             s.at = clock;
             if (Math.abs(s.ema - s.placedAt) < SIGNAL_DRIFT_DB || busy) continue;
+            // Bounded both ways: a scrub back to before the drop is no hold.
+            if (s.ema < s.placedAt && s.hold && clock >= s.hold.from && clock < s.hold.until) continue;
             fit.target = s.ema;
             let to = this._driftSpot(fit, apPos, pos);
             if (to?.refit) to = this._placeInRoom(id, apPos, pos, 12, taken.filter((t) => t !== pos), fit);
