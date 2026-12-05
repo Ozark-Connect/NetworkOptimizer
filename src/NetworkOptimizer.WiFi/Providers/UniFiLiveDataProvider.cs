@@ -1161,6 +1161,7 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
                 {
                     antennaMode = ap.AntennaTable
                         .FirstOrDefault(a => a.Id == antennaId.Value)?.Name;
+                    antennaMode = NetworkOptimizer.WiFi.Data.AntennaModeNames.Canonical(antennaMode);
                 }
 
                 snapshot.Radios.Add(new RadioSnapshot
