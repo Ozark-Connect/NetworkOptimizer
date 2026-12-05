@@ -770,17 +770,19 @@ public class LanHealthTests
         // A 20 MHz basis at -34 dBm, the upgrade hour, then the wideband basis at -43 dBm.
         var step = Enumerable.Repeat(-34, 24).Append(-39).Concat(Enumerable.Repeat(-43, 6)).ToArray();
         SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 24).Should().BeFalse();
-        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.FirmwareRolloutWave, "1.2.3"), 24).Should().BeFalse();
         SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceUpgrading, null), 24).Should().BeFalse();
-        // Any other reboot keeps the comparison.
+        // Any other reboot keeps the comparison, and so does a wave (it also covers devices below an upstream upgrade).
         SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "PowerCycle"), 24).Should().BeTrue();
+        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.FirmwareRolloutWave, "1.2.3"), 24).Should().BeTrue();
         SignalDrop(link, MeshHours(link, t0, step, -1, ExplainReason.DeviceRebooted, null), 24).Should().BeTrue();
 
         // Once the upgrade is in the baseline, the post-upgrade hours are the normal: a later real drop still flags.
         var later = Enumerable.Repeat(-34, 10).Append(-39).Concat(Enumerable.Repeat(-43, 12)).Concat(Enumerable.Repeat(-53, 3)).ToArray();
         SignalDrop(link, MeshHours(link, t0, later, 10, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 23).Should().BeTrue();
-        var steady = Enumerable.Repeat(-34, 10).Append(-39).Concat(Enumerable.Repeat(-43, 15)).ToArray();
-        SignalDrop(link, MeshHours(link, t0, steady, 10, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 23).Should().BeFalse();
+        // Mostly pre-upgrade hours in the baseline: their -34 median must not stand as the normal.
+        var steady = Enumerable.Repeat(-34, 20).Append(-39).Concat(Enumerable.Repeat(-43, 9)).ToArray();
+        SignalDrop(link, MeshHours(link, t0, steady, 20, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 27).Should().BeFalse();
+        SignalDrop(link, MeshHours(link, t0, steady, -1, ExplainReason.DeviceRebooted, null), 27).Should().BeTrue();
     }
 
     [Fact]

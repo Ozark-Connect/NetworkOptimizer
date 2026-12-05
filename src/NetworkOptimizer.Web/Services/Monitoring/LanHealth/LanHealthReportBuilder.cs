@@ -265,13 +265,14 @@ public static class LanHealthReportBuilder
     }
 
     /// <summary>
-    /// The first whole hour after the latest firmware upgrade among the hours' incidents (a boot the reboot probe
-    /// attributes to an upgrade, the Upgrading state, or a Firmware Rollout wave); null when none.
+    /// The first whole hour after the latest firmware upgrade of either end, from the hours' incidents (a boot the
+    /// reboot probe attributes to an upgrade, or the Upgrading state); null when none. Never a Firmware Rollout wave:
+    /// it also covers every device below the upgraded one, so an upstream switch upgrade would reset the baseline.
     /// </summary>
     internal static DateTime? AfterLastUpgrade(IEnumerable<LanHealthLinkHour> hours)
     {
         var last = hours.SelectMany(r => LanHealthIncidentJson.Deserialize(r.IncidentsJson))
-            .Where(i => i.Explained is ExplainReason.DeviceUpgrading or ExplainReason.FirmwareRolloutWave
+            .Where(i => i.Explained == ExplainReason.DeviceUpgrading
                 || (i.Explained == ExplainReason.DeviceRebooted && i.ExplainedDetail == nameof(Monitoring.RebootReason.RebootCategory.FirmwareUpgrade)))
             .Select(i => (DateTime?)i.End).Max();
         return last is DateTime e ? new DateTime(e.Year, e.Month, e.Day, e.Hour, 0, 0, e.Kind).AddHours(1) : null;
