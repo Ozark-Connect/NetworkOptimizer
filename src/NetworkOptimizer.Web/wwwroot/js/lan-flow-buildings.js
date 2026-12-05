@@ -799,7 +799,13 @@ export function buildBuildings(snap, opts = {}) {
             const { topIdx, shape, topH, highEdge } = roofPlan;
             const covering = ['glass', 'shingles', 'architectural-shingles'].includes(building.roofCovering) ? building.roofCovering
                 : _allGlass(structural.floors[topIdx]) ? 'glass' : 'shingles';
-            _buildRoof(structural.floors[topIdx], structural, scale, topH * scale, bGroup, reg, { shape, covering, highEdge, groundAt: groundAtXZ });
+            // A top-floor run's gable runs back over the house: the main eaves stop at its roof's edge (its footprint and the
+            // 0.3 m its own eaves overhang).
+            const topNumber = building.floors[topIdx]?.floorNumber;
+            const covers = decks.filter((d) => d.floorNumber === topNumber && d.run.roof === 'gable')
+                .map((d) => _growFootprint(d.footprint, [...d.footprint, d.footprint[0]], 0.3).map((q) => toScene(q, scale)));
+            const surfaces = decks.map((d) => ({ loop: d.footprint.map((q) => toScene(q, scale)), y: d.y }));
+            _buildRoof(structural.floors[topIdx], structural, scale, topH * scale, bGroup, reg, { shape, covering, highEdge, groundAt: groundAtXZ, covers, surfaces });
         }
 
         group.add(bGroup);
@@ -3966,7 +3972,7 @@ function _roofSurfaceAt(verts) {
     };
 }
 
-function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false, fall = null, trimOutside = null } = {}) {
+function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'gable', covering = 'shingles', highEdge = null, verts: given = null, groundAt = null, panels = false, fall = null, trimOutside = null, covers = [], surfaces = [] } = {}) {
     const g = _roofGeometry(topFloor, building, scale, wallH, { shape, highEdge, given });
     const { eaveY, maxRidgeScene, outlines, sidingLook, smallShed, overhangs, roofBase } = g;
     const verts = g.verts;
@@ -4075,7 +4081,7 @@ function _buildRoof(topFloor, building, scale, wallH, parent, reg, { shape = 'ga
         }
         ({ trim: trims, trusses, sides: trimSides } = _roofTrim(pos, roofIdx.length, scale, {
             trimColor: residential ? TRIM_COLOR : 0x5c626c, gutters: gutters && !given,
-            outline: topLoop, soffits: !smallShed, groundAt, groundY: (ground ? ground.z : topFloor.z) * scale, eaveY, overhangs, trimOutside,
+            outline: topLoop, soffits: !smallShed, groundAt, groundY: (ground ? ground.z : topFloor.z) * scale, eaveY, overhangs, trimOutside, covers, surfaces,
         }));
         underside = _roofUnderside(pos, uv, roofIdx.length, scale);
         // Under the trusses' bottom chords (_trusses hangs them below the roof plane, which meets the wall tops).
@@ -4204,7 +4210,10 @@ const TRIM_CORNER_SLACK_M = 0.6;    // a downspout takes a second wall within th
 // floor's loop, which the eaves overhang), groundY }. Returns the meshes.
 // trimOutside: a loop (scene) whose inside takes no fascia, gutter, or soffit: where an attached run's roof runs back over
 // the house to meet its roof, its edges there are valleys.
-function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits = true, groundAt = null, groundY, eaveY, overhangs = ROOF_OVERHANG.residential, trimOutside = null }) {
+// covers: loops (scene) of attached runs' own roofs that run back over this one's eaves (a porch or carport gable): no
+// fascia or gutter under them. surfaces: [{ loop (scene), y }] the building's patios and decks: no downspout stands at
+// one raised off the ground, where the pipe ran down past its edge.
+function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits = true, groundAt = null, groundY, eaveY, overhangs = ROOF_OVERHANG.residential, trimOutside = null, covers = [], surfaces = [] }) {
     const V = (i) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
     const ptKey = (p) => `${(p.x / scale).toFixed(2)},${(p.y / scale).toFixed(2)},${(p.z / scale).toFixed(2)}`;
     const sy = scale, up = new THREE.Vector3(0, 1, 0);
@@ -4269,12 +4278,14 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             const mx = (e.a.x + e.b.x) / 2, mz = (e.a.z + e.b.z) / 2;
             if (_inPoly(mx, mz, trimOutside) || _distToLoop({ x: mx, z: mz }, trimOutside) <= WALL_THICKNESS_M * scale) continue;
         }
-        fascia.push({ a: e.a, b: e.b, ka: e.ka, kb: e.kb, n: f.n, id: f.id });
         // An eave: level, with its plane rising away from it. Gathered, then joined into runs below. A sloped plane and
         // any rise at all: a plane cut into thin strips along its eave rises only a few centimeters across each.
         const level = Math.abs(e.a.y - e.b.y) < 0.02 * scale;
         const low = f.n.y < 0.9999 && f.other.y > Math.max(e.a.y, e.b.y) + 0.003 * scale;
-        if (level && low) eaves.push({ a: e.a, b: e.b, f });
+        for (const [a, b, cutA, cutB] of _outsideLoops(e.a, e.b, covers, 0.02 * scale)) {
+            fascia.push({ a, b, ka: cutA ? ptKey(a) : e.ka, kb: cutB ? ptKey(b) : e.kb, n: f.n, id: f.id });
+            if (level && low) eaves.push({ a, b, f, cuts: [cutA && a, cutB && b].filter(Boolean) });
+        }
     }
 
     const parts = { trim: [], cap: [], gutter: [], hanger: [], spout: [], strap: [], soffit: [], frieze: [], truss: [] };
@@ -4322,15 +4333,17 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
         if (out.dot(flat(new THREE.Vector3().subVectors(v.f.other, v.a))) > 0) out.negate();
         const dir = new THREE.Vector3(out.z, 0, -out.x);   // one along-direction per side, whichever way the edge ran
         const s0 = v.a.x * dir.x + v.a.z * dir.z, s1 = v.b.x * dir.x + v.b.z * dir.z;
-        const q = { out, dir, c: v.a.x * out.x + v.a.z * out.z, y: v.a.y, ny: v.f.n.y, s0: Math.min(s0, s1), s1: Math.max(s0, s1) };
+        const q = { out, dir, c: v.a.x * out.x + v.a.z * out.z, y: v.a.y, ny: v.f.n.y, s0: Math.min(s0, s1), s1: Math.max(s0, s1),
+            cuts: v.cuts.map((p) => p.x * dir.x + p.z * dir.z) };
         const run = runs.find((r) => sameLine(r, q));
-        if (run) { run.s0 = Math.min(run.s0, q.s0); run.s1 = Math.max(run.s1, q.s1); } else runs.push(q);
+        if (run) { run.s0 = Math.min(run.s0, q.s0); run.s1 = Math.max(run.s1, q.s1); run.cuts.push(...q.cuts); } else runs.push(q);
     }
     for (let merged = true; merged;) {
         merged = false;
         for (let i = 0; i < runs.length && !merged; i++) for (let j = i + 1; j < runs.length && !merged; j++) {
             if (!sameLine(runs[i], runs[j])) continue;
             runs[i].s0 = Math.min(runs[i].s0, runs[j].s0); runs[i].s1 = Math.max(runs[i].s1, runs[j].s1);
+            runs[i].cuts.push(...runs[j].cuts);
             runs.splice(j, 1); merged = true;
         }
     }
@@ -4360,6 +4373,11 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
     }
     const gs = (p) => p.map(([w, h]) => [w * scale, (h - GUTTER_H) * sy]);   // (out, up) about the gutter's top back corner
     const clear = (DOWNSPOUT.d / 2 + 0.03) * scale;
+    // A pipe on or within 0.3 m of a patio or deck standing over the ground beside it would run down past its edge.
+    const besideSlab = (p) => surfaces.some((s) => {
+        const gy = groundAt ? Math.min(groundY, groundAt(p.x, p.z)) : groundY;
+        return s.y > gy + 0.1 * sy && (_inPoly(p.x, p.z, s.loop) || _distToLoop(p, s.loop) < 0.3 * scale);
+    });
     if (outline && soffits) _soffits(parts.soffit, live, fascia, outline, scale, sy, fw, fd, parts.frieze);
     if (outline && eaveY != null) _trusses(parts.truss, caps, outline, scale, sy, overhangs.eave, hidden, runs, fw);
     for (const r of gutters ? live : []) {
@@ -4389,13 +4407,15 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
         // edge), else the end farther from the building's middle: never an inside corner when an outside one is there.
         const area = outline ? _signedArea(outline) : 0;
         const mid0 = outline ? outline.reduce((s, v) => ({ x: s.x + v.x / outline.length, z: s.z + v.z / outline.length }), { x: 0, z: 0 }) : null;
-        const ends = [[r.e0, 1], [r.e1, -1]].map(([g, sgn]) => {
+        const ends = [[r.e0, r.s0, 1], [r.e1, r.s1, -1]].map(([g, s, sgn]) => {
+            // An end cut where an attached run's roof covers the eave drains just clear of that roof, on its wall.
+            const cut = r.cuts.some((v) => Math.abs(v - s) < 0.02 * scale);
             let c = null, ci = -1, cd = Infinity;
-            (outline || []).forEach((v, i) => { const dd = Math.hypot(v.x - g.x, v.z - g.z); if (dd < cd) { cd = dd; c = v; ci = i; } });
+            if (!cut) (outline || []).forEach((v, i) => { const dd = Math.hypot(v.x - g.x, v.z - g.z); if (dd < cd) { cd = dd; c = v; ci = i; } });
             const near = c && cd < 2.5 * scale;
             const wall = near
                 ? new THREE.Vector3(c.x, 0, c.z).addScaledVector(r.out, clear).addScaledVector(r.dir, sgn * (DOWNSPOUT.w / 2 + 0.05) * scale)
-                : g.clone().addScaledVector(r.dir, sgn * overhang).addScaledVector(r.out, -overhang + clear);
+                : g.clone().addScaledVector(r.dir, cut ? sgn * (DOWNSPOUT.w / 2 + 0.05) * scale : sgn * overhang).addScaledVector(r.out, -overhang + clear);
             let outside = false;
             if (near) {
                 const a = outline[(ci - 1 + outline.length) % outline.length], b = outline[(ci + 1) % outline.length];
@@ -4404,7 +4424,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             }
             const far = mid0 ? Math.hypot(wall.x - mid0.x, wall.z - mid0.z) : 0;
             return { wall, sgn, outside, far };
-        }).filter((s) => !outline || !_inPoly(s.wall.x, s.wall.z, outline))
+        }).filter((s) => (!outline || !_inPoly(s.wall.x, s.wall.z, outline)) && !besideSlab(s.wall))
             .sort((p, q) => (q.outside - p.outside) || (q.far - p.far));
         // A long run drains at both ends where both are outside corners (or neither is). An end at an inside corner (or
         // a mid-wall eave break) takes the second downspout only past DOWNSPOUT_INSIDE_SPAN_M.
@@ -5408,11 +5428,17 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                     if (_kindOf(mat) === 'guardrail') {
                         const p0 = w.points[s.i], p1 = w.points[s.i + 1], segLenM = Math.hypot(p1.x - p0.x, p1.y - p0.y);
                         const band = _segBand(w, s.i, mat, segLenM);
-                        for (let k = 0; k < n; k++) bays.push({ a: at(k), b: at(k + 1), mat, i: s.i, segLenM: segLenM / n, band });
+                        // Each bay's own length between post centers: its rails stop at the posts' faces.
+                        for (let k = 0; k < n; k++) {
+                            const p = at(k), q = at(k + 1);
+                            bays.push({ a: p, b: q, mat, i: s.i, segLenM: Math.hypot(q.x - p.x, q.z - p.z) / scale, band });
+                        }
                     } else if (_kindOf(mat) === 'door' && (w.materials || []).some((m) => _kindOf(m) === 'guardrail')) {
                         // Its gate, between the posts at its ends: this run's walls are built here, never by _buildWalls.
                         const p0 = w.points[s.i], p1 = w.points[s.i + 1], segLenM = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-                        gates.push({ a, b, segLenM, mat, i: s.i, band: _segBand(w, s.i, mat, segLenM), doorStyle: _segStyle(w, s.i) });
+                        // It hangs between the posts' faces, never across their centers.
+                        const ph = POST_W_M / 2 * scale, ga = { x: a.x + dir.x * ph, z: a.z + dir.z * ph }, gb = { x: b.x - dir.x * ph, z: b.z - dir.z * ph };
+                        gates.push({ a: ga, b: gb, segLenM: Math.hypot(gb.x - ga.x, gb.z - ga.z) / scale, mat, i: s.i, band: _segBand(w, s.i, mat, segLenM), doorStyle: _segStyle(w, s.i) });
                     }
                 }
                 // Posts and header match the run's wood railing (its paint, else its bare wood); with none, plain wood.
@@ -5541,9 +5567,8 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 }
                 // Posts: one centered on every vertex (it covers a railing's corner joint) and between them at most
                 // DECK_POST_SPACING_M apart, on a railing's own post positions; an end on the building sits on it (an end
-                // at an opening stands on a post). Each stands on its concrete footing; a corner post runs on through the deck
-                // to the railing's top where the edge has one (rail post and deck post one member, covering the railing's
-                // joint), and a post between corners runs up to the boards' underside.
+                // at an opening stands on a post). Each stands on its concrete footing and runs up to the boards' underside.
+                // Never on through the deck to the railing's top at a corner: a 6x6 round the railing's own post looked messy.
                 const top = surfY - DECK_RIM.d * sy, seen = new Set();
                 const ends = x.shape === 'loop' ? [] : [pts[0], pts[pts.length - 1]].filter((e, i) => !x.attached || x.attached[i]);
                 // A deck no deeper than DECK_CANTILEVER_M off its ledger is cantilevered on its joists: no posts.
@@ -5563,7 +5588,6 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const n = Math.max(1, Math.ceil(lenM / DECK_POST_SPACING_M));
                         at = Array.from({ length: n + 1 }, (_, k) => lenM * k / n);
                     }
-                    const postTop = railed ? surfY + _segBand(w, s.i, mat, lenM)[1] * _wallH * sy : top;
                     for (const d of at) {
                         const p = { x: s.a.x + s.dir.x * d * scale, z: s.a.z + s.dir.z * d * scale };
                         if (ends.some((e) => Math.hypot(e.x - p.x, e.z - p.z) < 0.01 * scale)) continue;
@@ -5575,10 +5599,9 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                         const onDeck = lower.find((d) => _inPoly(p.x, p.z, d.loop));
                         const foot = onDeck ? onDeck.y : (slopeAt ? slopeAt(p.x, p.z) : groundY) + DECK_FOOTING.h * sy, footTop = Math.min(foot, top);
                         const footBottom = onDeck ? onDeck.y : foot - DECK_FOOTING.depth * sy;
-                        const corner = d === 0 || d === lenM;
-                        // Kept off every face it meets (Z_FIGHT_M): inside the rim's outer face, over the railing post's top at a
-                        // corner, under the joists' tops between corners. Flush, the shared faces flickered.
-                        const postEnd = corner ? postTop + Z_FIGHT_M * sy : surfY - (DECK_BOARD_T_M + Z_FIGHT_M) * sy;
+                        // Kept off every face it meets (Z_FIGHT_M): inside the rim's outer face, under the joists' tops.
+                        // Flush, the shared faces flickered.
+                        const postEnd = surfY - (DECK_BOARD_T_M + Z_FIGHT_M) * sy;
                         under.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, postEnd, p.z), n: s.dir,
                             size: { w: DECK_POST_W_M - 2 * Z_FIGHT_M, d: DECK_POST_W_M - 2 * Z_FIGHT_M } });
                         if (footTop > footBottom) piers.push({ a: new THREE.Vector3(p.x, footBottom, p.z), b: new THREE.Vector3(p.x, footTop, p.z), n: s.dir,
@@ -5785,6 +5808,32 @@ function _distToLoop(p, loop) {
         best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz));
     }
     return best;
+}
+
+// The pieces of segment a-b (Vector3, y interpolated) outside every loop (scene, x/z), as [a, b, cutA, cutB]: cut* is
+// true where a loop's edge ended the piece. A piece no more than edge inside a loop (along its border) stays outside.
+function _outsideLoops(a, b, loops, edge = 0) {
+    if (!loops.length) return [[a, b, false, false]];
+    const dx = b.x - a.x, dz = b.z - a.z, ts = [0, 1];
+    for (const loop of loops) for (let i = 0; i < loop.length; i++) {
+        const p = loop[i], q = loop[(i + 1) % loop.length], ex = q.x - p.x, ez = q.z - p.z, den = dx * ez - dz * ex;
+        if (Math.abs(den) < 1e-12) continue;
+        const t = ((p.x - a.x) * ez - (p.z - a.z) * ex) / den, u = ((p.x - a.x) * dz - (p.z - a.z) * dx) / den;
+        if (t > 1e-6 && t < 1 - 1e-6 && u >= 0 && u <= 1) ts.push(t);
+    }
+    ts.sort((p, q) => p - q);
+    const at = (t) => new THREE.Vector3().lerpVectors(a, b, t), out = [];
+    for (let k = 0; k + 1 < ts.length; k++) {
+        const t0 = ts[k], t1 = ts[k + 1];
+        if (t1 - t0 < 1e-6) continue;
+        const m = at((t0 + t1) / 2);
+        const covered = loops.some((l) => _inPoly(m.x, m.z, l) && _distToLoop(m, l) > edge);
+        const last = out[out.length - 1];
+        if (covered) continue;
+        if (last && last[1].distanceTo(at(t0)) < 1e-9) { last[1] = at(t1); last[3] = t1 < 1; continue; }
+        out.push([at(t0), at(t1), t0 > 0, t1 < 1]);
+    }
+    return out;
 }
 
 // The outer outlines of these floors: the wall loop with the largest area, plus every closed loop
