@@ -236,6 +236,7 @@ const CABLE_REST_OPACITY = 0.7;
 
 // A switch, gateway or AP this close to a wall (metres) locks parallel to it instead of facing the camera.
 const NET_WALL_LOCK_M = 1.0;
+const WALL_SQUARE_MAX_DEG = 9;
 // How long a still (paused) scene keeps drawing every frame after input or new data: hover glows and eased moves settle.
 const STILL_WAKE_MS = 1500;
 
@@ -1951,19 +1952,22 @@ export class LanFlowMap {
 
     // A wall-mounted AP's heading (degrees, as poseQuaternion takes it) squared to the nearest wall within reach: of the
     // two ways across that wall, the one nearer its saved heading, so it sits flat against the wall. Turned by its own
-    // arrow, an arrow a few degrees off left it skewed to the wall. The saved heading when no wall is within reach.
+    // arrow, an arrow a few degrees off left it skewed to the wall. Only a wall within WALL_SQUARE_MAX_DEG of the saved
+    // heading counts: further off, the heading is what the heatmap computes from, and squaring near a corner turned an AP
+    // 90 degrees to the side wall. The saved heading when no such wall is within reach.
     _wallSquareHeading(pos, headingDeg, reach = NET_WALL_LOCK_M * this._anchorScale) {
-        const best = this._nearestWall(pos, reach);
-        if (!best) return headingDeg;
-        const len = Math.hypot(best.dx, best.dz) || 1, nx = -best.dz / len, nz = best.dx / len;
-        const across = Math.atan2(-nx, nz) * 180 / Math.PI;
         const off = (a) => Math.abs(((a - headingDeg) % 360 + 540) % 360 - 180);
-        return off(across) <= off(across + 180) ? across : across + 180;
+        const square = (dx, dz) => {
+            const len = Math.hypot(dx, dz) || 1, across = Math.atan2(dz / len, dx / len) * 180 / Math.PI;
+            return off(across) <= off(across + 180) ? across : across + 180;
+        };
+        const best = this._nearestWall(pos, reach, (dx, dz) => off(square(dx, dz)) <= WALL_SQUARE_MAX_DEG);
+        return best ? square(best.dx, best.dz) : headingDeg;
     }
 
     // The nearest wall segment to pos on its floor within reach ({ d, nx, nz: from the wall to pos; dx, dz: along it }),
     // or null. A guardrail or Open (Posts) never, and a partial wall only within its height.
-    _nearestWall(pos, reach) {
+    _nearestWall(pos, reach, accept = null) {
         if (!this._anchored || !this._buildings?.length) return null;
         const scale = this._anchorScale, wallH = STOREY_M * scale;
         let best = null;
@@ -1989,7 +1993,7 @@ export class LanFlowMap {
                         const t = Math.max(0, Math.min(1, ((pos.x - ax) * dx + (pos.z - az) * dz) / len2));
                         const nx = pos.x - (ax + t * dx), nz = pos.z - (az + t * dz);
                         const d = Math.hypot(nx, nz);
-                        if (d < reach && (!best || d < best.d)) best = { d, nx, nz, dx, dz };
+                        if (d < reach && (!best || d < best.d) && (!accept || accept(dx, dz))) best = { d, nx, nz, dx, dz };
                     }
                 }
             }
