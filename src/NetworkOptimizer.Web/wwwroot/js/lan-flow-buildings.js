@@ -603,7 +603,8 @@ export function buildBuildings(snap, opts = {}) {
                 const m = x.footprint.reduce((s, p) => ({ x: s.x + p.x / x.footprint.length, y: s.y + p.y / x.footprint.length }), { x: 0, y: 0 });
                 // Off a floor above the terrain (floor 1 over a walk-out or crawl space), the ground is the terrain under it.
                 const sc = toScene(m, scale), base = c ? c.y(sc.x, sc.z) : fy, ground = c ? base : Math.min(gy, groundAtXZ ? groundAtXZ(sc.x, sc.z) : gy);
-                decks.push({ floorNumber: f.floorNumber, footprint: x.footprint, y: base + _extLift(x, base, ground, scale), kind: x.surface === 'deck' ? 'deck' : 'concrete' });
+                decks.push({ floorNumber: f.floorNumber, footprint: x.footprint, y: base + _extLift(x, base, ground, scale), kind: x.surface === 'deck' ? 'deck' : 'concrete',
+                    filled: x.surface !== 'deck' && !x.offsetM && !c && f === groundFloorY });
             }
         });
         const holes = _buildStairs(building, scale, bGroup, reg, { decks, groundAt: groundAtXZ, main: mains[bi], floorKind: (f) => _floorSurfaceKind(f, surface) });
@@ -732,6 +733,44 @@ export function buildBuildings(snap, opts = {}) {
             // The Wi-Fi heatmap colors what this floor's pass built by this floor's signal (lan-flow-heatmap.js).
             for (const o of bGroup.children.slice(heatFirst)) o.userData.heatFloor = { num: floor.floorNumber, y0: floorY };
         });
+
+        // Where the ground floor's outline runs past the basement (or there is none) and the terrain falls away under it,
+        // the room stands on posts and footings, as a raised deck does: never a room floating over open ground.
+        if (groundAtXZ && groundFloorY && mains[bi]) {
+            const bf = building.floors.map((f, fi) => ({ f, fi })).filter((o) => o.f.floorNumber < 1).sort((a, b) => a.f.floorNumber - b.f.floorNumber)[0];
+            const bo = bf ? _closedLoopWall(structural.floors[bf.fi]) : null, bLoop = bo ? bo.points.slice(0, -1).map((q) => toScene(q, scale)) : null;
+            const onWall = FOUNDATION_ON_WALL_M * scale, onBasement = (m) => bLoop && _distToLoop(m, bLoop) <= onWall;
+            // A filled patio: a concrete wall down to the ground round its footprint, except along the basement's wall.
+            const filled = decks.filter((d) => d.filled), fills = filled.map((d) => d.footprint.map((q) => toScene(q, scale)));
+            filled.forEach((d, k) => {
+                const fp = fills[k], edges = [];
+                for (let i = 0; i < fp.length; i++) {
+                    const a = fp[i], b = fp[(i + 1) % fp.length];
+                    if (!onBasement({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 })) edges.push({ a, b });
+                }
+                const skirt = _foundationSkirt(edges, d.y, groundAtXZ, scale);
+                if (skirt) { bGroup.add(skirt); reg.solids.push(skirt); }
+            });
+            // The room's edges past the basement, but not one a filled patio's wall already closes.
+            const loop = mains[bi], off = loop.map((a, i) => {
+                const b = loop[(i + 1) % loop.length], m = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+                return !onBasement(m) && !fills.some((fp) => _distToLoop(m, fp) <= onWall);
+            });
+            // Runs of consecutive outline edges past the basement, each a path of points (a whole loop when none is on it).
+            const runs = [];
+            if (off.every(Boolean)) runs.push({ pts: [...loop, loop[0]], loop: true });
+            else {
+                const s0 = off.findIndex((v) => !v);
+                let cur = null;
+                for (let k = 1; k <= loop.length; k++) {
+                    const i = (s0 + k) % loop.length;
+                    if (off[i]) { cur ??= { pts: [loop[i]], loop: false }; cur.pts.push(loop[(i + 1) % loop.length]); }
+                    else if (cur) { runs.push(cur); cur = null; }
+                }
+                if (cur) runs.push(cur);
+            }
+            for (const mesh of _roomFraming(runs, loop, bLoop, groundFloorY.z * scale, groundAtXZ, scale)) { bGroup.add(mesh); reg.solids.push(mesh); }
+        }
 
         if (roofPlan) {
             const { topIdx, shape, topH, highEdge } = roofPlan;
@@ -5391,7 +5430,12 @@ function _buildExtensions(floor, ext, scale, floorY, groundY0, wallH, building, 
                 under.push({ a: new THREE.Vector3(s.a.x, cy, s.a.z), b: new THREE.Vector3(s.b.x, cy, s.b.z), n: up, size: { w: DECK_RIM.w, d: depthM } });
             }
         };
-        if (deck ? h <= DECK_RIM.d + 0.05 : h <= DECK_RAISED_M) {
+        // A concrete patio on the ground floor (no set offset) is filled to the ground under it, following the terrain;
+        // only a deck stands on posts, and only an upper floor's slab (a balcony) shows its edge over open air.
+        const groundNum = Math.min(...building.floors.filter((f) => f.floorNumber >= 1).map((f) => f.floorNumber));
+        if (!deck && slopeAt && !x.offsetM && floor.floorNumber === groundNum) {
+            // Its fill's walls are built with the building's foundations (buildBuildings), round its whole footprint.
+        } else if (deck ? h <= DECK_RIM.d + 0.05 : h <= DECK_RAISED_M) {
             if (deck) band(Math.max(h, DECK_GRADE_M));
             else if (h > 0.02) band(h);
         } else {
@@ -5942,6 +5986,149 @@ function _extLift(x, baseY, groundY, scale) {
     return Math.max(0, floorAt - baseY);
 }
 const DECK_TILE_M = 2.4, DECK_BOARD_M = 0.14;
+
+// A concrete wall from topY down into the ground along each edge ({ a, b } scene), its bottom following the terrain
+// (groundAt) sampled every FOUNDATION_STEP_M. Null where the ground is never more than 2 cm below topY.
+const FOUNDATION_STEP_M = 0.5, FOUNDATION_SINK_M = 0.1, FOUNDATION_ON_WALL_M = 0.3;
+
+// A room's floor over open ground, framed as a raised deck is: a 2x10 rim under each run of its outline past the basement
+// (runs: [{ pts (scene), loop }]), 2x8 joists every DECK_JOIST_M square to the run's longest edge, from the rim across the
+// floor (its outline, floorLoop) to the basement wall (bLoop) they bear on, and 6x6 posts on concrete footings at every
+// corner and at most DECK_POST_SPACING_M apart between, each footing on the terrain (groundAt) at its own spot. A run's end
+// on the basement wall bears on it (no post). Only where the ground is more than ROOM_POST_CLEAR_M under the floor.
+const ROOM_POST_CLEAR_M = 0.3, ROOM_CORNER_RAD = 0.09;   // a 5 degree turn or more is a corner
+function _roomFraming(runs, floorLoop, bLoop, topY, groundAt, scale) {
+    const sy = scale, clear = ROOM_POST_CLEAR_M * sy, up = new THREE.Vector3(0, 1, 0), out = [];
+    const posts = [], piers = [], joists = [], seen = new Set();
+    const rimY = topY - DECK_RIM.d * sy / 2, top = topY - DECK_RIM.d * sy;
+    const wood = () => new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.8, metalness: 0 });
+    const inBasement = (x, z) => bLoop && _insidePoly(bLoop, x, z);
+    for (const run of runs) {
+        // In-line points (a window's or door's ends along one wall) are no corners: a post at each crowded the wall.
+        const pts = run.pts.filter((p, i, a) => {
+            if (i === 0 || i === a.length - 1) return true;
+            const q = a[i - 1], r = a[i + 1], c = (p.x - q.x) * (r.z - p.z) - (p.z - q.z) * (r.x - p.x);
+            return Math.abs(c) > Math.sin(ROOM_CORNER_RAD) * Math.hypot(p.x - q.x, p.z - q.z) * Math.hypot(r.x - p.x, r.z - p.z);
+        });
+        if (pts.length < 2) continue;
+        // Open where the ground lies more than the clearance under the floor anywhere along the run.
+        let open = false;
+        for (let i = 0; i < pts.length - 1 && !open; i++) for (let k = 0; k <= 4; k++) {
+            const x = pts[i].x + (pts[i + 1].x - pts[i].x) * k / 4, z = pts[i].z + (pts[i + 1].z - pts[i].z) * k / 4;
+            if (groundAt(x, z) < topY - clear) { open = true; break; }
+        }
+        if (!open) continue;
+        // The rim: one board round the run, its outer face on the outline, mitred at every corner.
+        const inward = (a, b) => { const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; let nx = -(b.z - a.z) / l, nz = (b.x - a.x) / l;
+            if (!_insidePoly(floorLoop, (a.x + b.x) / 2 + nx * 0.05 * sy, (a.z + b.z) / 2 + nz * 0.05 * sy)) { nx = -nx; nz = -nz; } return { nx, nz }; };
+        const path = pts.map((p, i) => {
+            const n1 = i > 0 ? inward(pts[i - 1], p) : null, n2 = i < pts.length - 1 ? inward(p, pts[i + 1]) : null;
+            const nx = (n1?.nx ?? 0) + (n2?.nx ?? 0), nz = (n1?.nz ?? 0) + (n2?.nz ?? 0), l = Math.hypot(nx, nz) || 1;
+            const dot = n1 && n2 ? Math.max(0.3, (nx / l) * n1.nx + (nz / l) * n1.nz) : 1;
+            const d = DECK_RIM.w * scale / 2 / dot;
+            return new THREE.Vector3(p.x + nx / l * d, rimY, p.z + nz / l * d);
+        });
+        // An open run's ends bear on the basement wall or a patio's fill wall: kept off that wall's face (Z_FIGHT_M).
+        if (!run.loop) for (const [e, f] of [[0, 1], [path.length - 1, path.length - 2]]) {
+            const v = new THREE.Vector3().subVectors(path[f], path[e]).normalize().multiplyScalar(Z_FIGHT_M * sy);
+            path[e] = path[e].clone().add(v);
+        }
+        const hw = DECK_RIM.w * scale / 2, hd = DECK_RIM.d * sy / 2;
+        const close = run.loop ? new THREE.Vector3().subVectors(path[1], path[0]).normalize().add(new THREE.Vector3().subVectors(path[path.length - 1], path[path.length - 2]).normalize()).normalize() : null;
+        const g = _sweep(path, [[-hd, -hw], [hd, -hw], [hd, hw], [-hd, hw]], { across: () => up.clone(), mitreA: close, mitreB: close, caps: true });
+        if (g) { const m = new THREE.Mesh(g, wood()); m.castShadow = m.receiveShadow = true; out.push(m); }
+        // Joists: square to the run's longest edge, every DECK_JOIST_M along it, across the floor outside the basement.
+        let li = 0, ll = 0;
+        for (let i = 0; i < pts.length - 1; i++) { const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z); if (l > ll) { ll = l; li = i; } }
+        const L = { x: (pts[li + 1].x - pts[li].x) / ll, z: (pts[li + 1].z - pts[li].z) / ll }, N = { x: -L.z, z: L.x }, o0 = pts[li];
+        const along = pts.map((q) => (q.x - o0.x) * L.x + (q.z - o0.z) * L.z);
+        const cross = (poly, o) => {
+            const ts = [];
+            for (let i = 0; i < poly.length; i++) {
+                const a = poly[i], b = poly[(i + 1) % poly.length], ex = b.x - a.x, ez = b.z - a.z, den = N.x * ez - N.z * ex;
+                if (Math.abs(den) < 1e-12) continue;
+                const tt = ((a.x - o.x) * ez - (a.z - o.z) * ex) / den, u = ((a.x - o.x) * N.z - (a.z - o.z) * N.x) / den;
+                if (u >= 0 && u < 1) ts.push(tt);
+            }
+            return ts.sort((p, q) => p - q);
+        };
+        // To the rim's middle, inside it: run to its inner face, a joist's end lay on that face and flickered.
+        const jy = topY - (DECK_BOARD_T_M + DECK_JOIST.d / 2) * sy, inset = DECK_RIM.w * scale / 2;
+        for (let s = Math.min(...along) + DECK_JOIST.w * scale; s < Math.max(...along) - 0.02 * scale; s += DECK_JOIST_M * scale) {
+            const o = { x: o0.x + L.x * s, z: o0.z + L.z * s }, ts = cross(floorLoop, o);
+            for (let k = 0; k + 1 < ts.length; k += 2) {
+                // The floor's span along this line, cut where it crosses the basement: the part outside it, beside the run.
+                const cuts = bLoop ? cross(bLoop, o).filter((v) => v > ts[k] && v < ts[k + 1]) : [];
+                const marks = [ts[k], ...cuts, ts[k + 1]];
+                for (let m = 0; m + 1 < marks.length; m++) {
+                    const t0 = marks[m], t1 = marks[m + 1], tm = (t0 + t1) / 2;
+                    if (t1 - t0 < 0.1 * scale || inBasement(o.x + N.x * tm, o.z + N.z * tm)) continue;
+                    joists.push({ a: new THREE.Vector3(o.x + N.x * (t0 + inset), jy, o.z + N.z * (t0 + inset)), b: new THREE.Vector3(o.x + N.x * (t1 - inset), jy, o.z + N.z * (t1 - inset)),
+                        n: up, size: { w: DECK_JOIST.w, d: DECK_JOIST.d } });
+                }
+            }
+        }
+        // Posts: on every vertex and between them at most DECK_POST_SPACING_M apart, inside the rim; an end on the
+        // basement wall bears on it.
+        const ends = run.loop ? [] : [pts[0], pts[pts.length - 1]];
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = path[i], b = path[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
+            if (len < 0.05 * scale) continue;
+            const dir = new THREE.Vector3((b.x - a.x) / len, 0, (b.z - a.z) / len), n = Math.max(1, Math.ceil(len / (DECK_POST_SPACING_M * scale)));
+            const inn = inward(pts[i], pts[i + 1]), sh = (DECK_POST_W_M / 2 - DECK_RIM.w / 2) * scale;
+            for (let k = 0; k <= n; k++) {
+                const src = { x: pts[i].x + (pts[i + 1].x - pts[i].x) * k / n, z: pts[i].z + (pts[i + 1].z - pts[i].z) * k / n };
+                if (ends.some((e) => Math.hypot(e.x - src.x, e.z - src.z) < 0.01 * scale)) continue;
+                const x = a.x + (b.x - a.x) * k / n + inn.nx * sh, z = a.z + (b.z - a.z) * k / n + inn.nz * sh, g0 = groundAt(x, z);
+                if (g0 > topY - clear) continue;
+                const id = `${Math.round(x / scale * 100)},${Math.round(z / scale * 100)}`;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                const foot = g0 + DECK_FOOTING.h * sy, footBottom = foot - DECK_FOOTING.depth * sy;
+                // Its foot inside the footing and its top under the rim's bottom, never on either's face.
+                posts.push({ a: new THREE.Vector3(x, footBottom + Z_FIGHT_M * sy, z), n: dir, y1: top - Z_FIGHT_M * sy });
+                piers.push({ a: new THREE.Vector3(x, footBottom, z), b: new THREE.Vector3(x, Math.min(foot, top), z), n: dir, size: { w: DECK_FOOTING.w, d: DECK_FOOTING.w } });
+            }
+        }
+    }
+    if (posts.length) {
+        // The deck's posts: the wood railing's material, grain running up them.
+        const geo = new Geo(), tile = RAIL_GRAIN_TILE_M * scale;
+        for (const p of posts) _uprightBox(geo, p.a, p.n, (DECK_POST_W_M - 2 * Z_FIGHT_M) * scale / 2, p.a.y, p.y1, tile);
+        const m = new THREE.Mesh(geo.build(), _railWoodMaterial(null));
+        m.castShadow = m.receiveShadow = true;
+        out.push(m);
+    }
+    if (joists.length) {
+        const m = wood();
+        m.transparent = true; m.opacity = DECK_JOIST_OPACITY; m.depthWrite = false;
+        out.push(_barsMesh(joists, m, scale));
+    }
+    if (piers.length) out.push(_barsMesh(piers, new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0 }), scale));
+    return out;
+}function _foundationSkirt(edges, topY, groundAt, scale) {
+    const pos = [], idx = [];
+    let any = false;
+    for (const { a, b } of edges) {
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        if (len < 0.01 * scale) continue;
+        const n = Math.max(1, Math.ceil(len / (FOUNDATION_STEP_M * scale))), base = pos.length / 3;
+        for (let k = 0; k <= n; k++) {
+            const x = a.x + (b.x - a.x) * k / n, z = a.z + (b.z - a.z) * k / n, g = groundAt(x, z);
+            if (g < topY - 0.02 * scale) any = true;
+            pos.push(x, topY, z, x, Math.min(topY, g - FOUNDATION_SINK_M * scale), z);
+            if (k) { const q = base + 2 * k; idx.push(q - 2, q - 1, q, q - 1, q + 1, q); }
+        }
+    }
+    if (!any) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: REALISTIC_COLORS.concrete, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+}
 const DECK_CANTILEVER_M = 0.61;   // 2 ft: the usual limit a deck's joists carry past its ledger with no posts
 
 // A floor's open sides: 4x4 posts at the ends of every Open (Posts) or guardrail segment of its outline and at most
