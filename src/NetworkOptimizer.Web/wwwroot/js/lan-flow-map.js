@@ -506,6 +506,8 @@ const SIGNAL_FIT_MISS_DB = 3;
 const SIGNAL_DRIFT_DB = 5;
 const SIGNAL_DRIFT_TAU_MS = 8000;
 const SIGNAL_GLIDE_MS = 1500;
+// A roaming client's new spot is scored down by its distance from where it was, halved at ROAM_NEAR_M meters.
+const SIGNAL_ROAM_NEAR_M = 4;
 // A Wi-Fi client's glow under the Wi-Fi heatmap: its width as a multiple of the body's bounding radius, never under
 // MIN_M; drawn at ORDER, its body just after it: over walls, pipes, and flow dots, under client labels (2).
 const HEAT_GLOW_SPAN = 3.2;
@@ -3062,18 +3064,20 @@ export class LanFlowMap {
         const group = this._nodeMeshes.get(clientId);
         const apPos = this._positions.get(apId);
         if (!pos || !group || !apPos) return;
-        let fit, spot;
+        let fit, spot, glide = false;
+        // A glide still running from before would carry the client off whatever spot is chosen here.
+        this._signalGlides?.delete(clientId);
         if (explicitPos) {
             pos.x = explicitPos.x; pos.y = explicitPos.y; pos.z = explicitPos.z;
         } else if (pos.pinned) {
             // A device someone placed stays where they put it. Roaming changes which AP it talks
             // to, not where it physically is, so only the link is re-pointed below.
         } else if ((fit = this._signalFit(group.userData?.node, this._nodeById(apId)))
-            && (spot = this._placeInRoom(clientId, apPos, null, 12, [...this._positions.values()].filter((p) => p !== pos), fit))) {
-            // A grid for the new AP: the client goes where its signal to that AP puts it.
-            pos.x = spot.x; pos.y = spot.y; pos.z = spot.z;
+            && (spot = this._placeInRoom(clientId, apPos, pos, 12, [...this._positions.values()].filter((p) => p !== pos), fit, pos))) {
+            // A grid for the new AP: the client glides to where its signal to that AP puts it, nearest the spot it
+            // roamed from. Never a fresh search from a seeded angle: it threw the client to the far side of the new AP.
             this._markFit(clientId, group.userData.node, this._nodeById(apId));
-            this._signalGlides?.delete(clientId);
+            glide = true;
         } else {
             // Same scatter as a freshly-attached client (_addNodeIncremental): random
             // angle, 6-12 units out, slight y jitter - but seeded off the client id so
@@ -3093,6 +3097,8 @@ export class LanFlowMap {
         }
         if (linkId) this._rebuildLinkPipe(linkId, apId, clientId);
 
+        // A gliding client stays in view the whole way, so it needs no fade-in.
+        if (glide) { this._startGlide(clientId, pos, spot, performance.now()); return; }
         if (!this._roamFade3D) this._roamFade3D = new Map();
         this._roamFade3D.set(clientId, performance.now() + ROAM_FADE_MS);
     }
@@ -4269,7 +4275,8 @@ export class LanFlowMap {
     // far the room actually goes, and a nudge off anything already placed there.
     // With a signal fit (_signalFit), the distance along each direction is where the AP's predicted signal falls to the
     // client's, and a spot is scored by how well it matches as well as by how empty it is.
-    _placeInRoom(nodeId, parentPos, current, preferred, taken, fit = null) {
+    // near: a spot the client should stay close to (where it was when it roamed); closer spots score higher.
+    _placeInRoom(nodeId, parentPos, current, preferred, taken, fit = null, near = null) {
         const scale = this._anchorScale ?? 1;
         const floor = this._apFloor(parentPos);
         const wallsForFloor = floor ? floor.segs : [];
@@ -4331,20 +4338,20 @@ export class LanFlowMap {
         // A fit keeps clear of other devices but not of its own AP: a strong client belongs right by it.
         if (fit) taken = taken.filter((t) => t !== parentPos);
         if (outline && this._insideOutline(outline, parentPos.x, parentPos.z, 0)) {
-            const inside = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit, reach);
+            const inside = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit, reach, near);
             // With a fit, a match inside wins. Otherwise a real match outside does: one clear of the exterior wall, since
             // just outside it the grid's interpolation ramps through almost any signal. Failing both, inside still wins
             // unless the reading is well past anything the building predicts.
             if (inside.best && inside.clear >= overflow2 && (!fit || inside.miss <= SIGNAL_FIT_MISS_DB)) return inside.best;
             if (fit && inside.best) {
-                const out = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach);
+                const out = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach, near);
                 const better = out.best && out.miss < inside.miss - SIGNAL_FIT_MISS_DB;
                 if (better && out.miss <= SIGNAL_FIT_MISS_DB && this._outlineDistance(outline, out.best.x, out.best.z) > SIGNAL_RAMP_M * scale) return out.best;
                 if (inside.clear >= overflow2 && inside.miss <= SIGNAL_INSIDE_SLACK_DB) return inside.best;
                 return better ? out.best : inside.best;
             }
         }
-        const anywhere = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach);
+        const anywhere = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach, near);
         return anywhere.best ?? { x: parentPos.x, y: parentPos.y - 1, z: parentPos.z, pinned: false };
     }
 
@@ -4354,7 +4361,7 @@ export class LanFlowMap {
     // With a fit, reach(angle) gives the radius instead of the rings, each ring loosening it a little more, and the
     // score is the clearance discounted by the miss in dB. A spot within MISS_DB in the AP's own room (no wall between
     // them) beats every other: a client crosses a wall only when nothing in the room matches its signal.
-    _searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit = null, reach = null) {
+    _searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit = null, reach = null, near = null) {
         let best = null;
         let bestScore = -1, bestClear = -1, bestTier = -1, bestMiss = Infinity;
         const segs = floor?.segs || [];
@@ -4402,7 +4409,9 @@ export class LanFlowMap {
                     if (d2 < nearest) nearest = d2;
                 }
                 const miss = fit ? Math.abs((fit.at(cand.x, cand.z) ?? fit.target - SIGNAL_FIT_MISS_DB * 3) - fit.target) : 0;
-                const score = fit ? Math.min(nearest, roomy2) / (1 + (miss / SIGNAL_FIT_MISS_DB) ** 2) : nearest;
+                // A spot ROAM_NEAR_M from where a roaming client was scores half one right there.
+                const away = near ? Math.hypot(cand.x - near.x, cand.z - near.z) / (SIGNAL_ROAM_NEAR_M * scale) : 0;
+                const score = (fit ? Math.min(nearest, roomy2) / (1 + (miss / SIGNAL_FIT_MISS_DB) ** 2) : nearest) / (1 + away * away);
                 let tier = 0;
                 // A match on top of a network device or another client is no match: it never outranks a clear spot.
                 const crowded = fit && (devices.some((q) => (q.x - cand.x) ** 2 + (q.z - cand.z) ** 2 < devClear2)
@@ -4414,7 +4423,7 @@ export class LanFlowMap {
                 }
                 if (tier > bestTier || (tier === bestTier && score > bestScore)) { bestTier = tier; bestScore = score; bestClear = nearest; bestMiss = miss; best = cand; }
                 // Roomy enough (and, with a fit, a match in the AP's room) that looking further would only be churn.
-                if (nearest > roomy2 && (!fit || (tier === 1 && miss < SIGNAL_FIT_MISS_DB / 2))) return { best: cand, score, clear: nearest, miss };
+                if (nearest > roomy2 && (!fit || (tier === 1 && miss < SIGNAL_FIT_MISS_DB / 2)) && away <= 1) return { best: cand, score, clear: nearest, miss };
             }
             // A ring with a genuinely clear spot (with a fit, one in the AP's room) ends the search; otherwise widen.
             if (bestScore > clear2 && (!fit || bestTier === 1)) break;
