@@ -64,7 +64,7 @@ else
     </div>
 
     var findings = r.Findings.Take(30).ToList();
-    @if (findings.Count > 0 || r.Explained > 0)
+    @* Always shown: a clean window says so, rather than the card vanishing. *@
     {
         @* Titled by its tabs, not a .card-title, so it names itself for the On this page index. *@
         <div class="card isp-health-card lan-health-findings" data-card-index="Findings">
@@ -109,6 +109,12 @@ else
                     var explained = r.Links.SelectMany(l => l.Incidents.Where(i => i.IsExplained).Select(i => (Link: l.Link, Incident: i)))
                         .OrderByDescending(x => x.Incident.Start).ToList();
                     var shownExplained = explained.Take(_explainedShown).ToList();
+                    @if (explained.Count == 0)
+                    {
+                        <div class="empty-state"><p>Nothing explained in this window.</p></div>
+                    }
+                    else
+                    {
                     <div class="table-responsive">
                         <table class="data-table">
                             <thead><tr><th>Time</th><th>Link</th><th>Event</th><th>Why</th></tr></thead>
@@ -130,6 +136,7 @@ else
                         <div class="lan-health-more">
                             <button class="btn btn-secondary btn-sm" @onclick="() => _explainedShown += LinksPage">Show more</button>
                         </div>
+                    }
                     }
                 }
             </div>
