@@ -394,9 +394,9 @@ else
         "access" => r.Links.Where(l => !l.Link.IsFabric),
         _ => r.Links,
     }).OrderBy(l => l.Exclusion == ExclusionLevel.ExcludeFromScore).ThenBy(l => l.Score)
-        // Equal scores: mesh backhauls first, then the fastest links.
-        .ThenBy(l => l.Link.IsMesh ? 0 : 1).ThenByDescending(l => l.Link.SpeedMbps ?? -1)
-        .ThenBy(l => l.Link.IsFabric ? 0 : 1).ThenBy(l => l.Link.Name);
+        // Equal scores: fabric before access, then mesh backhauls, then the fastest links.
+        .ThenBy(l => l.Link.IsFabric ? 0 : 1).ThenBy(l => l.Link.IsMesh ? 0 : 1)
+        .ThenByDescending(l => l.Link.SpeedMbps ?? -1).ThenBy(l => l.Link.Name);
 
     private static double? FabricScore(LanHealthReport r) => LanHealthScorer.SiteScore(r.Links.Where(l => l.Link.IsFabric).ToList());
 
