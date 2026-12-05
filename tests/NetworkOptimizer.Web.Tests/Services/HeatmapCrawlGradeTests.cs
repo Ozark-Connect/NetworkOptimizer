@@ -39,21 +39,22 @@ public class HeatmapCrawlGradeTests
     }
 
     [Fact]
-    public void SomeWallsOnTheFloor_FitTheRaisedOnes_AsAPartialCrawlSpace()
+    public void SomeWallsOnTheFloor_MeetEachWall_AsAPartialCrawlSpace()
     {
-        // South on the floor; east, north, west raised: the plane through those three, not a whole crawl space.
+        // South stands full height (buried: floor 1's level); east, north, west hang. The grade meets each wall.
         var r = HeatmapDataCache.CrawlGrade(new() { Square(0, 0.5, 0.3, 0.1) }, null, 1)!.Value;
         r.Whole.Should().BeFalse();
-        r.Plane.PerEast.Should().BeApproximately(0.04, 1e-3);
+        var storey = WallHeights.StandardStoreyHeightM;
+        r.Plane.At(P(5, -0.05).Lat, P(5, -0.05).Lng).Should().BeApproximately(0, 0.15);
+        r.Plane.At(P(10.05, 5).Lat, P(10.05, 5).Lng).Should().BeApproximately(0.5 - storey, 0.15);
+        r.Plane.At(P(-0.05, 5).Lat, P(-0.05, 5).Lng).Should().BeApproximately(0.1 - storey, 0.15);
     }
 
     [Fact]
-    public void FewerThanThreeRaised_IsNoGrade()
+    public void NoWallRaised_IsNoGrade()
     {
-        HeatmapDataCache.CrawlGrade(new() { Square(0, 0, 0.3, 0.1) }, null, 1).Should().BeNull();
         HeatmapDataCache.CrawlGrade(new() { Square(0, 0, 0, 0) }, null, 1).Should().BeNull();
     }
-
     [Fact]
     public void AllRaised_IsWhole()
     {

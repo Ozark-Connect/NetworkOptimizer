@@ -371,10 +371,34 @@ public class GradePlane
     public double Lo { get; set; }
     public double Hi { get; set; }
 
+    /// <summary>
+    /// A partial crawl space's grade instead of a plane: each outline segment's height (a hanging wall's bottom, a
+    /// full-height wall's 0) and length; the grade eases between them by inverse square distance, weighted by length.
+    /// KEEP IN SYNC: lan-flow-buildings.js _hangingGrade.
+    /// </summary>
+    public List<(double LatA, double LngA, double LatB, double LngB, double Height, double LenM)>? Segments { get; set; }
+
+    private const double SegmentSoftM = 0.5;
+
     /// <summary>The grade at a point, meters relative to floor 1's level, clamped to [Lo, Hi].</summary>
     public double At(double lat, double lng)
     {
         var (e, n) = Offset(lat, lng);
+        if (Segments is { Count: > 0 })
+        {
+            double ws = 0, hs = 0;
+            foreach (var s in Segments)
+            {
+                var (ae, an) = Offset(s.LatA, s.LngA);
+                var (be, bn) = Offset(s.LatB, s.LngB);
+                double dx = be - ae, dy = bn - an, l2 = dx * dx + dy * dy;
+                var u = l2 > 0 ? Math.Clamp(((e - ae) * dx + (n - an) * dy) / l2, 0, 1) : 0;
+                double ex = e - ae - u * dx, ey = n - an - u * dy;
+                var w = s.LenM / (ex * ex + ey * ey + SegmentSoftM * SegmentSoftM);
+                ws += w; hs += w * s.Height;
+            }
+            return Math.Clamp(hs / ws, Lo, Hi);
+        }
         return Math.Clamp(C0 + PerEast * e + PerNorth * n, Lo, Hi);
     }
 
