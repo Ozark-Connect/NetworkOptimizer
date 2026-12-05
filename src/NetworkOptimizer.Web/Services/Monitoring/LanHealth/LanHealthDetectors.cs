@@ -547,7 +547,7 @@ public static class LanHealthDetectors
         if (!ev.Link.IsMesh) yield break;
         var nowSignal = Median(ev.Mesh.Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         foreach (var f in MeshQuality(ev, nowSignal)) yield return f;
-        // Never compare signal across a firmware upgrade: the new image can measure it on another basis.
+        // Never compare signal across a known basis change: the reading steps with no change in radiated power.
         bool SameBasis(MeshReading m) => ev.MeshSignalSince is not DateTime s || m.At >= s;
         var baseSignal = Median(ev.MeshBaseline.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));
         var nowBasis = Median(ev.Mesh.Where(SameBasis).Select(m => m.SignalDbm).OfType<int>().Select(v => (double)v));

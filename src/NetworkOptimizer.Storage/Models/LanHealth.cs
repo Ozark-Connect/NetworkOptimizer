@@ -100,6 +100,12 @@ public class LanHealthLinkHour
     public string? MeshWorstSignalRadio { get; set; }
     /// <summary>Whether <see cref="MeshWorstSignalDbm"/> is the parent's reading of the child (else the child's of the parent).</summary>
     public bool? MeshWorstSignalAtParent { get; set; }
+    /// <summary>
+    /// A known firmware change on either end in the hour that measures the mesh signal on another basis (the
+    /// boundary it crossed, "8.9.0"); null when none. The signal compares only after the latest such hour.
+    /// </summary>
+    [MaxLength(20)]
+    public string? MeshSignalBasis { get; set; }
     public double? PoeWattsMin { get; set; }
     public double? PoeWattsMax { get; set; }
     public int Reboots { get; set; }

@@ -3117,6 +3117,10 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<double?>("MeanOutBps")
                         .HasColumnType("REAL");
 
+                    b.Property<string>("MeshSignalBasis")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("MeshSignalDbm")
                         .HasColumnType("INTEGER");
 

@@ -239,7 +239,7 @@ public static class LanHealthReportBuilder
                 .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac)).ToList(),
             MeshBaseline = baseline.Where(r => r.MeshSignalDbm != null || r.MeshTxRateKbps != null)
                 .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac)).ToList(),
-            MeshSignalSince = link.IsMesh ? AfterLastUpgrade(rows.Concat(baseline)) : null,
+            MeshSignalSince = link.IsMesh ? AfterLastBasisChange(rows.Concat(baseline)) : null,
             PoeDraw = rows.Where(r => r.PoeWattsMin != null).SelectMany(r => new[] { (r.HourStart, r.PoeWattsMin!.Value), (r.HourStart.AddMinutes(30), r.PoeWattsMax ?? r.PoeWattsMin!.Value) }).ToList(),
             ProbeLossPct = rows.Any(r => r.ProbeLossPct != null) ? rows.Where(r => r.ProbeLossPct != null).Average(r => r.ProbeLossPct!.Value) : null,
             ParentProbeLossPct = parentLoss is { Count: > 0 } ? parentLoss.Average() : null,
@@ -265,18 +265,11 @@ public static class LanHealthReportBuilder
     }
 
     /// <summary>
-    /// The first whole hour after the latest firmware upgrade of either end, from the hours' incidents (a boot the
-    /// reboot probe attributes to an upgrade, or the Upgrading state); null when none. Never a Firmware Rollout wave:
-    /// it also covers every device below the upgraded one, so an upstream switch upgrade would reset the baseline.
+    /// The first hour after the latest hour an end booted across a known basis change (<see cref="MeshSignalBasis"/>);
+    /// null when none. Any other firmware change keeps the comparison.
     /// </summary>
-    internal static DateTime? AfterLastUpgrade(IEnumerable<LanHealthLinkHour> hours)
-    {
-        var last = hours.SelectMany(r => LanHealthIncidentJson.Deserialize(r.IncidentsJson))
-            .Where(i => i.Explained == ExplainReason.DeviceUpgrading
-                || (i.Explained == ExplainReason.DeviceRebooted && i.ExplainedDetail == nameof(Monitoring.RebootReason.RebootCategory.FirmwareUpgrade)))
-            .Select(i => (DateTime?)i.End).Max();
-        return last is DateTime e ? new DateTime(e.Year, e.Month, e.Day, e.Hour, 0, 0, e.Kind).AddHours(1) : null;
-    }
+    internal static DateTime? AfterLastBasisChange(IEnumerable<LanHealthLinkHour> hours) =>
+        hours.Where(r => r.MeshSignalBasis != null).Select(r => (DateTime?)r.HourStart).Max()?.AddHours(1);
 
     /// <summary>
     /// The fastest speed the link reached over its hours: its usual speed. A wired fabric link's id names both devices,

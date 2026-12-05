@@ -732,21 +732,13 @@ public class LanHealthTests
         LanHealthDetectors.AccessDegraded(degraded).Should().NotBeNull();
     }
 
-    private static List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> MeshHours(LinkRecord link, DateTime start, int[] signals, int upgradeAt, ExplainReason reason, string? detail)
-    {
-        return signals.Select((dbm, i) =>
+    /// <summary>Hourly MLO mesh rows; the hour at <paramref name="basisAt"/> carries a known basis change (-1: none).</summary>
+    private static List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> MeshHours(LinkRecord link, DateTime start, int[] signals, int basisAt) =>
+        signals.Select((dbm, i) => new NetworkOptimizer.Storage.Models.LanHealthLinkHour
         {
-            var h = start.AddHours(i);
-            var incidents = i == upgradeAt
-                ? new List<LinkIncident> { new() { Start = h.AddMinutes(33), End = h.AddMinutes(37), Kind = IncidentKind.Drop, Count = 1, Explained = reason, ExplainedDetail = detail } }
-                : [];
-            return new NetworkOptimizer.Storage.Models.LanHealthLinkHour
-            {
-                LinkId = link.Id, Kind = (int)link.Kind, HourStart = h, MeshSignalDbm = dbm, MeshTxRateKbps = 6_300_000, MloMembers = 2,
-                IncidentsJson = LanHealthIncidentJson.Serialize(incidents),
-            };
+            LinkId = link.Id, Kind = (int)link.Kind, HourStart = start.AddHours(i), MeshSignalDbm = dbm, MeshTxRateKbps = 6_300_000, MloMembers = 2,
+            MeshSignalBasis = i == basisAt ? MeshSignalBasis.MloWidebandFrom : null,
         }).ToList();
-    }
 
     private static LinkRecord MloMesh() => new()
     {
@@ -755,40 +747,76 @@ public class LanHealthTests
         Downstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:20", DeviceName = "AP Child", DeviceType = DeviceType.AccessPoint },
     };
 
-    private static bool SignalDrop(LinkRecord link, List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> hours, int windowFrom)
-    {
-        var ev = LanHealthReportBuilder.EvidenceFromRows(link, hours.Skip(windowFrom).ToList(), hours.Take(windowFrom).ToList(),
-            hours[windowFrom].HourStart, hours[^1].HourStart.AddHours(1), null);
-        return LanHealthDetectors.Mesh(ev).Any(f => f.Class == "Mesh Signal Drop");
-    }
+    private static List<LinkFinding> MeshFindings(LinkRecord link, List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> hours, int windowFrom) =>
+        LanHealthDetectors.Mesh(LanHealthReportBuilder.EvidenceFromRows(link, hours.Skip(windowFrom).ToList(), hours.Take(windowFrom).ToList(),
+            hours[windowFrom].HourStart, hours[^1].HourStart.AddHours(1), null)).ToList();
+
+    private static bool SignalDrop(LinkRecord link, List<NetworkOptimizer.Storage.Models.LanHealthLinkHour> hours, int windowFrom) =>
+        MeshFindings(link, hours, windowFrom).Any(f => f.Class == "Mesh Signal Drop");
 
     [Fact]
-    public void MeshSignalDrop_NeverComparesAcrossAFirmwareUpgrade()
+    public void MeshSignalDrop_NeverComparesAcrossAKnownBasisChange()
     {
         var link = MloMesh();
         var t0 = new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc);
         // A 20 MHz basis at -34 dBm, the upgrade hour, then the wideband basis at -43 dBm.
         var step = Enumerable.Repeat(-34, 24).Append(-39).Concat(Enumerable.Repeat(-43, 6)).ToArray();
-        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 24).Should().BeFalse();
-        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceUpgrading, null), 24).Should().BeFalse();
+        SignalDrop(link, MeshHours(link, t0, step, 24), 24).Should().BeFalse();
         // The step shows as a 0-point note instead.
-        var hours = MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "FirmwareUpgrade");
-        var note = LanHealthDetectors.Mesh(LanHealthReportBuilder.EvidenceFromRows(link, hours.Skip(24).ToList(), hours.Take(24).ToList(),
-            hours[24].HourStart, hours[^1].HourStart.AddHours(1), null)).Should().ContainSingle(f => f.Class == "Mesh Signal Reading Changed").Subject;
+        var note = MeshFindings(link, MeshHours(link, t0, step, 24), 24).Should().ContainSingle(f => f.Class == "Mesh Signal Reading Changed").Subject;
         note.Points.Should().Be(0);
         note.Body.Should().Be("Backhaul signal reads -43 dBm, 9 dB below the -34 dBm it read before the firmware upgrade. Firmware can change how mesh signal is measured, so this does not count as a drop.");
-        // Any other reboot keeps the comparison, and so does a wave (it also covers devices below an upstream upgrade).
-        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.DeviceRebooted, "PowerCycle"), 24).Should().BeTrue();
-        SignalDrop(link, MeshHours(link, t0, step, 24, ExplainReason.FirmwareRolloutWave, "1.2.3"), 24).Should().BeTrue();
-        SignalDrop(link, MeshHours(link, t0, step, -1, ExplainReason.DeviceRebooted, null), 24).Should().BeTrue();
+        // Any other change (an upgrade not on the list, a reboot) is a real drop to raise, with no note.
+        SignalDrop(link, MeshHours(link, t0, step, -1), 24).Should().BeTrue();
+        MeshFindings(link, MeshHours(link, t0, step, -1), 24).Should().NotContain(f => f.Class == "Mesh Signal Reading Changed");
 
-        // Once the upgrade is in the baseline, the post-upgrade hours are the normal: a later real drop still flags.
+        // Once the change is in the baseline, the post-change hours are the normal: a later real drop still flags.
         var later = Enumerable.Repeat(-34, 10).Append(-39).Concat(Enumerable.Repeat(-43, 12)).Concat(Enumerable.Repeat(-53, 3)).ToArray();
-        SignalDrop(link, MeshHours(link, t0, later, 10, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 23).Should().BeTrue();
-        // Mostly pre-upgrade hours in the baseline: their -34 median must not stand as the normal.
+        SignalDrop(link, MeshHours(link, t0, later, 10), 23).Should().BeTrue();
+        // Mostly pre-change hours in the baseline: their -34 median must not stand as the normal.
         var steady = Enumerable.Repeat(-34, 20).Append(-39).Concat(Enumerable.Repeat(-43, 9)).ToArray();
-        SignalDrop(link, MeshHours(link, t0, steady, 20, ExplainReason.DeviceRebooted, "FirmwareUpgrade"), 27).Should().BeFalse();
-        SignalDrop(link, MeshHours(link, t0, steady, -1, ExplainReason.DeviceRebooted, null), 27).Should().BeTrue();
+        SignalDrop(link, MeshHours(link, t0, steady, 20), 27).Should().BeFalse();
+        SignalDrop(link, MeshHours(link, t0, steady, -1), 27).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("8.8.16.17890", "8.9.3.21798", true, "8.9.0")]
+    [InlineData("8.8.16", "8.9.0", true, "8.9.0")]
+    [InlineData("8.9.3", "8.8.16", true, "8.9.0")]   // a downgrade crosses back
+    [InlineData("8.9.3", "8.9.4", true, null)]       // both on the new basis
+    [InlineData("8.7.2", "8.8.16", true, null)]      // both on the old basis
+    [InlineData("8.10.1", "8.11.0", true, null)]     // numeric, not text: 8.10 is past 8.9
+    [InlineData("8.8.16", "8.10.1", true, "8.9.0")]
+    [InlineData("8.8.16", "8.9.3", false, null)]     // a non-MLO link did not change
+    [InlineData(null, "8.9.3", true, null)]          // an unknown previous version is no known change
+    [InlineData("8.8.16", "", true, null)]
+    public void MeshSignalBasis_CrossesOnlyBetween88xAnd89x(string? previous, string? current, bool mlo, string? expected)
+    {
+        MeshSignalBasis.Crossed(previous, current, mlo).Should().Be(expected);
+    }
+
+    [Fact]
+    public void FirmwareChanges_ComparesEachBootWithTheDevicesPreviousBoot()
+    {
+        var hour = new DateTime(2026, 1, 4, 15, 0, 0, DateTimeKind.Utc);
+        NetworkOptimizer.Storage.Services.MonitoringInfluxClient.DeviceRebootPoint Boot(string mac, DateTime at, string? fw) => new() { DeviceMac = mac, BootedAt = at, FirmwareVersion = fw };
+        var points = new[]
+        {
+            Boot("AA:BB:CC:00:00:10", hour.AddDays(-20), "8.8.16"),
+            Boot("aa:bb:cc:00:00:10", hour.AddMinutes(33), "8.9.3"),
+            Boot("aa:bb:cc:00:00:10", hour.AddMinutes(38), "8.9.3"),   // a second point of the same boot
+            Boot("aa:bb:cc:00:00:30", hour.AddMinutes(10), "8.9.3"),   // not a mesh end
+            Boot("aa:bb:cc:00:00:20", hour.AddMinutes(50), "8.9.3"),   // no earlier boot known
+        };
+        var macs = new HashSet<string> { "aa:bb:cc:00:00:10", "aa:bb:cc:00:00:20" };
+
+        var changes = LanHealthEngine.FirmwareChanges(hour, hour.AddHours(1), macs, points);
+
+        changes.Should().Equal(("aa:bb:cc:00:00:10", "8.8.16", "8.9.3"), ("aa:bb:cc:00:00:10", "8.8.16", "8.9.3"));
+        var row = new NetworkOptimizer.Storage.Models.LanHealthLinkHour { MloMembers = 2 };
+        LanHealthEngine.SignalBasisChange(MloMesh(), row, changes).Should().Be("8.9.0");
+        LanHealthEngine.SignalBasisChange(new LinkRecord { Id = "m", Kind = LinkKind.FabricMesh, Upstream = MloMesh().Upstream, Downstream = MloMesh().Downstream },
+            new NetworkOptimizer.Storage.Models.LanHealthLinkHour { MloMembers = 1 }, changes).Should().BeNull("a single-link backhaul did not change");
     }
 
     [Fact]

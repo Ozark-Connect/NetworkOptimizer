@@ -17,7 +17,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 32;
+    public const int Version = 33;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -353,9 +353,69 @@ public sealed class LanHealthEngine
             Reboots = reboots,
             PortInsightsAvailable = PortInsightsAvailable,
         };
-        return topology.Links
+        var rows = topology.Links
             .Select(l => LanHealthEvidenceBuilder.BuildHour(l, inputs, topology.DownstreamToLink, topology.SubtreeAps, Version).Row)
             .ToList();
+        await MarkMeshSignalBasisAsync(hour, to, topology, rows, rebootsTask.Result, ct);
+        return rows;
+    }
+
+    /// <summary>How far back a booted device's previous firmware is looked up.</summary>
+    internal static readonly TimeSpan PreviousFirmwareLookback = TimeSpan.FromDays(90);
+
+    /// <summary>
+    /// Sets <see cref="LanHealthLinkHour.MeshSignalBasis"/> on the hour's mesh rows whose either end booted across a
+    /// known basis change, from the boot's firmware against the device's previous boot. Reads further back only when
+    /// a boot has no earlier one in the day already read.
+    /// </summary>
+    private async Task MarkMeshSignalBasisAsync(DateTime hour, DateTime to, Topology topology, List<LanHealthLinkHour> rows,
+        IReadOnlyList<MonitoringInfluxClient.DeviceRebootPoint> recent, CancellationToken ct)
+    {
+        var ends = topology.Links.Where(l => l.IsMesh).SelectMany(l => new[] { l.Upstream.DeviceMac, l.Downstream.DeviceMac }).ToHashSet();
+        var booted = recent.Count(r => r.BootedAt >= hour && r.BootedAt < to && ends.Contains(LanLinkBuilder.Mac(r.DeviceMac))
+            && !string.IsNullOrWhiteSpace(r.FirmwareVersion));
+        if (booted == 0) return;
+        var history = recent;
+        // A boot with no earlier one in the day read: its previous firmware is further back.
+        if (FirmwareChanges(hour, to, ends, recent).Count < booted)
+        {
+            try { history = await _influx().QueryDeviceRebootsInRangeAsync(hour - PreviousFirmwareLookback, to, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "LAN Health: firmware history lookup failed for {Site}", _slug);
+            }
+        }
+        var changes = FirmwareChanges(hour, to, ends, history);
+        var links = topology.Links.Where(l => l.IsMesh).ToDictionary(l => l.Id);
+        foreach (var row in rows)
+            if (links.TryGetValue(row.LinkId, out var link))
+                row.MeshSignalBasis = SignalBasisChange(link, row, changes);
+    }
+
+    /// <summary>
+    /// Each boot in [<paramref name="from"/>, <paramref name="to"/>) on one of <paramref name="macs"/> that has an
+    /// earlier boot to compare: the device's previous firmware and the one it booted. Points of one boot land within
+    /// minutes of each other, so the previous boot is the latest point over ten minutes before.
+    /// </summary>
+    internal static List<(string Mac, string Previous, string Current)> FirmwareChanges(DateTime from, DateTime to,
+        IReadOnlySet<string> macs, IEnumerable<MonitoringInfluxClient.DeviceRebootPoint> points)
+    {
+        var known = points.Where(p => !string.IsNullOrWhiteSpace(p.FirmwareVersion)).GroupBy(p => LanLinkBuilder.Mac(p.DeviceMac))
+            .Where(g => macs.Contains(g.Key)).ToDictionary(g => g.Key, g => g.OrderBy(p => p.BootedAt).ToList());
+        var result = new List<(string, string, string)>();
+        foreach (var (mac, list) in known)
+            foreach (var boot in list.Where(p => p.BootedAt >= from && p.BootedAt < to))
+                if (list.LastOrDefault(p => p.BootedAt < boot.BootedAt.AddMinutes(-10)) is { } prior)
+                    result.Add((mac, prior.FirmwareVersion!, boot.FirmwareVersion!));
+        return result;
+    }
+
+    /// <summary>The known basis change either end of an MLO mesh backhaul booted across in the hour; null when none.</summary>
+    internal static string? SignalBasisChange(LinkRecord link, LanHealthLinkHour row, IEnumerable<(string Mac, string Previous, string Current)> changes)
+    {
+        var mlo = link.Kind == LinkKind.FabricMeshMlo || row.MloMembers > 1;
+        return changes.Where(c => c.Mac == link.Upstream.DeviceMac || c.Mac == link.Downstream.DeviceMac)
+            .Select(c => MeshSignalBasis.Crossed(c.Previous, c.Current, mlo)).FirstOrDefault(b => b != null);
     }
 
     /// <summary>How far back an access port's previous client is looked up.</summary>
