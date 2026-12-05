@@ -6073,6 +6073,16 @@ function _roomFraming(runs, floorLoop, bLoop, topY, groundAt, scale, lower = [])
             const d = DECK_RIM.w * scale / 2 / dot;
             return new THREE.Vector3(p.x + nx / l * d, rimY, p.z + nz / l * d);
         });
+        // The posts' centers: half a post in from the outline, mitred at a corner (a loop's seam too), so both edges
+        // meeting there put its post on one spot. Never each edge's own normal: it set a corner's two posts 7 cm apart.
+        const last = pts.length - 1, postLine = pts.map((p, i) => {
+            const prev = i > 0 ? pts[i - 1] : run.loop ? pts[last - 1] : null, next = i < last ? pts[i + 1] : run.loop ? pts[1] : null;
+            const n1 = prev ? inward(prev, p) : null, n2 = next ? inward(p, next) : null;
+            const nx = (n1?.nx ?? 0) + (n2?.nx ?? 0), nz = (n1?.nz ?? 0) + (n2?.nz ?? 0), l = Math.hypot(nx, nz) || 1;
+            const dot = n1 && n2 ? Math.max(0.3, (nx / l) * n1.nx + (nz / l) * n1.nz) : 1;
+            const d = DECK_POST_W_M * scale / 2 / dot;
+            return { x: p.x + nx / l * d, z: p.z + nz / l * d };
+        });
         // An open run's ends bear on the basement wall or a patio's fill wall: kept off that wall's face (Z_FIGHT_M).
         if (!run.loop) for (const [e, f] of [[0, 1], [path.length - 1, path.length - 2]]) {
             const v = new THREE.Vector3().subVectors(path[f], path[e]).normalize().multiplyScalar(Z_FIGHT_M * sy);
@@ -6120,11 +6130,11 @@ function _roomFraming(runs, floorLoop, bLoop, topY, groundAt, scale, lower = [])
             const a = path[i], b = path[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z);
             if (len < 0.05 * scale) continue;
             const dir = new THREE.Vector3((b.x - a.x) / len, 0, (b.z - a.z) / len), n = Math.max(1, Math.ceil(len / (DECK_POST_SPACING_M * scale)));
-            const inn = inward(pts[i], pts[i + 1]), sh = (DECK_POST_W_M / 2 - DECK_RIM.w / 2) * scale;
+            const pa = postLine[i], pb = postLine[i + 1];
             for (let k = 0; k <= n; k++) {
                 const src = { x: pts[i].x + (pts[i + 1].x - pts[i].x) * k / n, z: pts[i].z + (pts[i + 1].z - pts[i].z) * k / n };
                 if (ends.some((e) => Math.hypot(e.x - src.x, e.z - src.z) < 0.01 * scale)) continue;
-                const x = a.x + (b.x - a.x) * k / n + inn.nx * sh, z = a.z + (b.z - a.z) * k / n + inn.nz * sh;
+                const x = pa.x + (pb.x - pa.x) * k / n, z = pa.z + (pb.z - pa.z) * k / n;
                 const onDeck = lower.find((d) => d.y < top && _inPoly(x, z, d.loop)), g0 = onDeck ? onDeck.y : groundAt(x, z);
                 // Within DECK_CANTILEVER_M of the wall below, the joists carry it: no post.
                 if (g0 > topY - clear || (bLoop && _distToLoop({ x, z }, bLoop) <= DECK_CANTILEVER_M * scale)) continue;
