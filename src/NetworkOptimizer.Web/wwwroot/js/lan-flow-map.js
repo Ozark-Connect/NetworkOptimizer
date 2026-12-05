@@ -226,7 +226,12 @@ function isRadioLink(link, radioClouds) {
     return link.kind === LINK_KIND.Wan && !!radioClouds && (radioClouds.has(link.toNodeId) || radioClouds.has(link.fromNodeId));
 }
 function pipeBaseColor(link, radioClouds) { return isRadioLink(link, radioClouds) ? COLORS.pipeWireless : COLORS.pipeCool; }
-function pipeRestOpacity(link, radioClouds) { return link.kind === LINK_KIND.WifiClient ? 0.194 : isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY; }
+// heat: the Wi-Fi heatmap is on. Its colors wash out the faint Wi-Fi pipes, so those rest near a cable's opacity then.
+function pipeRestOpacity(link, radioClouds, heat) {
+    if (heat && (link.kind === LINK_KIND.WifiClient || link.kind === LINK_KIND.MeshBackhaul)) return HEATMAP_WIFI_PIPE_OPACITY;
+    return link.kind === LINK_KIND.WifiClient ? 0.194 : isRadioLink(link, radioClouds) ? 0.16 : CABLE_REST_OPACITY;
+}
+const HEATMAP_WIFI_PIPE_OPACITY = 0.55;
 
 // A Wi-Fi link's assumed rate when none is known: 144 Mbps, a 2x2 802.11n radio at 20 MHz.
 const WIFI_ASSUMED_BPS = 144_000_000;
@@ -2514,7 +2519,7 @@ export class LanFlowMap {
         if (route && route.points.length > 2) {
             return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside);
         }
-        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
+        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds, !!this._overlays?.heatmap);
         const geo = new THREE.CylinderGeometry(baseRadius, baseRadius, length, 14, 1, true);
         const mat = new THREE.MeshStandardMaterial({
             color: cool,
@@ -2627,7 +2632,7 @@ export class LanFlowMap {
         geo.setAttribute('aGirth', new THREE.BufferAttribute(girth, 1));
         const grow = { value: 0 };
         // A cable's look, or a radio link's for a satellite WAN up to its dish.
-        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds);
+        const cool = pipeBaseColor(link, this._radioAccessClouds), restOpacity = pipeRestOpacity(link, this._radioAccessClouds, !!this._overlays?.heatmap);
         const mat = new THREE.MeshStandardMaterial({
             color: cool,
             emissive: cool,
@@ -3249,7 +3254,10 @@ export class LanFlowMap {
         pipe.material.color.setHex(color);
         pipe.material.emissive.setHex(color);
         pipe.material.emissiveIntensity = 0.25 + u * 0.55;
-        pipe.material.opacity = Math.min(1, (pipe.userData?.restOpacity ?? CABLE_REST_OPACITY) + u * 0.35);
+        if (pipe.userData) pipe.userData.util = u;
+        const link = pipe.userData?.link;
+        const rest = link ? pipeRestOpacity(link, this._radioAccessClouds, !!this._overlays?.heatmap) : CABLE_REST_OPACITY;
+        pipe.material.opacity = Math.min(1, rest + u * 0.35);
     }
 
     // ------------------------------------------------------------------------
@@ -5519,6 +5527,8 @@ export class LanFlowMap {
             legend.querySelector('.lan-flow-map-legend-flow').hidden = false;
         }
         this._applyClientGlow();
+        // Wi-Fi pipes rest firmer under the heatmap (pipeRestOpacity), at the load they last showed.
+        for (const [, lm] of this._linkMeshes ?? []) if (lm.pipe) this._setPipeHealth(lm.pipe, lm.pipe.userData?.util ?? 0);
         this._shadowDirty = true;
     }
 
@@ -7128,6 +7138,12 @@ export class LanFlowMap {
         if (node.mac) rows.push(['MAC', node.mac]);
         if (node.model) rows.push(['Model', node.model]);
         if (band) rows.push(['Band', `${band} GHz`]);
+        if (node.kind === NODE_KIND.WifiClient) {
+            // The AP it is on at the scrubbed instant in playback (a roam re-points it), else its snapshot parent.
+            const apId = this._appliedAssoc3D?.get(node.id) || node.parentId;
+            const ap = this._nodeMeshes.get(apId)?.userData?.node ?? this._snapshot?.nodes?.find(n => n.id === apId);
+            if (ap?.name) rows.push(['AP', ap.name]);
+        }
         if (node.ssid) rows.push(['SSID', node.ssid]);
         if (node.network) rows.push(['Network', node.network]);
         // An MLO backhaul reads per link; the single reading is just the link the child measures.
