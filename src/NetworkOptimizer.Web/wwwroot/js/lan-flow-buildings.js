@@ -4182,6 +4182,7 @@ const DOWNSPOUT_INSIDE_SPAN_M = 12;                  // ...and at an inside-corn
 const DOWNSPOUT_SHARE_M = 1.2;                       // downspouts closer than this are one (two runs' shared corner)
 const GUTTER_COLOR = 0xe9e7e1;
 const SOFFIT_LIP_M = 0.03;                          // the fascia's lip below a boxed soffit
+const RAKE_SOFFIT_MAX_PITCH = Math.PI / 3;           // 60 degrees: no eave overhang is built steeper
 const TRIM_CUT_OPACITY = 0.12;
 const TRUSS_OPACITY = 0.55;
 const TRUSS_NO_WEB_M = 3.6, TRUSS_KING_POST_M = 6;   // spans under these: rafters and a tie only; a king post; else a Fink W
@@ -4581,6 +4582,9 @@ function _soffits(out, runs, fascia, outline, scale, sy, fw, fd, frieze) {
         if (d - face < 0.05 * scale || d > 1.2 * scale) continue;
         const p = new THREE.Vector3(-h.z, 0, h.x);
         if (_distToLoop({ x: mid.x + p.x * d * 0.5, z: mid.z + p.z * d * 0.5 }, outline) > d) p.negate();
+        // Never under a facet steeper than RAKE_SOFFIT_MAX_PITCH (a sliver where a roof meets a notch in its outline): following
+        // that plane out to the wall, the strip stood up out of the roof.
+        if (b.n.y < Math.cos(RAKE_SOFFIT_MAX_PITCH)) continue;
         // Parallel to the roof, SOFFIT_LIP_M above the rake board's bottom edge.
         const n = b.n, drop = (fd - SOFFIT_LIP_M * scale) / n.y;
         const onPlane = (q) => new THREE.Vector3(q.x, b.a.y - (n.x * (q.x - b.a.x) + n.z * (q.z - b.a.z)) / n.y - drop, q.z);
