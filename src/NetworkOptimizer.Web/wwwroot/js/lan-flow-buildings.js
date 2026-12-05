@@ -4182,6 +4182,7 @@ const DOWNSPOUT_INSIDE_SPAN_M = 12;                  // ...and at an inside-corn
 const DOWNSPOUT_SHARE_M = 1.2;                       // downspouts closer than this are one (two runs' shared corner)
 const GUTTER_COLOR = 0xe9e7e1;
 const SOFFIT_LIP_M = 0.03;                          // the fascia's lip below a boxed soffit
+const TRUSS_HIDDEN_TOL_M = 0.06;                     // a truss runs under another roof plane only if that plane is this far above it
 const RAKE_SOFFIT_MAX_PITCH = Math.PI / 3;           // 60 degrees: no eave overhang is built steeper
 const TRIM_CUT_OPACITY = 0.12;
 const TRUSS_OPACITY = 0.55;
@@ -4224,7 +4225,8 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
         tris.push({ p, n, d, id });
     }
     // An edge under another plane of the roof (a wing's edge where it runs into the main roof) is no roof edge.
-    const hidden = (a, b, ids) => {
+    // tol: how far above the point another plane must be (a truss allows a sliver facet's few centimeters of noise).
+    const hidden = (a, b, ids, tol = 0.02 * scale) => {
         const m = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
         for (const t of tris) {
             if (ids.includes(t.id)) continue;
@@ -4234,7 +4236,7 @@ function _roofTrim(pos, roofTris, scale, { trimColor, gutters, outline, soffits 
             const l0 = ((p1.z - p2.z) * (m.x - p2.x) + (p2.x - p1.x) * (m.z - p2.z)) / den;
             const l1 = ((p2.z - p0.z) * (m.x - p2.x) + (p0.x - p2.x) * (m.z - p2.z)) / den;
             if (l0 < -1e-3 || l1 < -1e-3 || 1 - l0 - l1 < -1e-3) continue;
-            if ((t.d - t.n.x * m.x - t.n.z * m.z) / t.n.y > m.y + 0.02 * scale) return true;
+            if ((t.d - t.n.x * m.x - t.n.z * m.z) / t.n.y > m.y + tol) return true;
         }
         return false;
     };
@@ -4621,8 +4623,14 @@ function _trusses(out, caps, outline, scale, sy, eave, hidden, runs = [], fw = 0
         }
         return best;
     };
+    // A ridge's length: every level cap between the same two planes (a ridge split where a wing joins is one ridge).
+    const level = caps.filter((c) => Math.abs(c.a.y - c.b.y) <= 0.02 * scale), key = (c) => [...c.ids].sort().join('/');
+    const len = (c) => level.filter((o) => key(o) === key(c)).reduce((s, o) => s + o.a.distanceTo(o.b), 0);
     for (const c of caps) {
         if (Math.abs(c.a.y - c.b.y) > 0.02 * scale) continue;   // a hip slopes: no common trusses under it
+        // A shorter ridge's planes are a wing framed onto this roof: its trusses run on under them (the wing's stop at
+        // this roof instead). Counting them too dropped both sets where a wing joins.
+        const ids = [...c.ids, ...level.filter((o) => key(o) !== key(c) && len(o) < len(c) - 0.01 * scale).flatMap((o) => o.ids)];
         const u = new THREE.Vector3().subVectors(c.b, c.a), L = u.length();
         u.normalize();
         const sides = [c.n1, c.n2].map((n) => {
@@ -4639,7 +4647,7 @@ function _trusses(out, caps, outline, scale, sy, eave, hidden, runs = [], fw = 0
             // A wing's truss whose top chord would run under another plane of the roof stops: the wing is framed
             // into the main roof there, never through its trusses.
             const surf = (sd, x) => R.clone().addScaledVector(sd.d, x).setY(R.y - sd.slope * x);
-            if (sides.some((sd, i) => [0.25, 0.5, 0.75, 1].some((f) => { const q = surf(sd, ws[i] * f); return hidden(q, q, c.ids); }))) continue;
+            if (sides.some((sd, i) => [0.25, 0.5, 0.75, 1].some((f) => { const q = surf(sd, ws[i] * f); return hidden(q, q, ids, TRUSS_HIDDEN_TOL_M * scale); }))) continue;
             const chord = (sd, x) => R.clone().addScaledVector(sd.d, x).setY(R.y - sd.slope * x - deck - half);
             const top = chord(sides[0], 0);
             const heels = sides.map((sd, i) => chord(sd, ws[i]));
