@@ -5599,7 +5599,8 @@ export class LanFlowMap {
         const facing = Number.isFinite(ap.orientationDeg)
             && (ap.mountType === 'wall' || (ap.mountType === 'desktop' && isStandMountModel(ap.model))) ? ap.orientationDeg : null;
         // Best effort, a spot reads as a large miss where the client would likely have roamed (another AP
-        // SIGNAL_OTHER_AP_DB stronger than this reading) or behind a wall-mounted AP's face, where a weak back lobe matches
+        // SIGNAL_OTHER_AP_DB louder to the client than its own: downlink, as the client judges a roam, its own being this
+        // reading plus its AP's power over the client's) or behind a wall-mounted AP's face, where a weak back lobe matches
         // a weak reading at a short range as well as the front does far out. Either loses to any spot without it, never
         // blocks placement, and settles that tie the same way every time.
         return { target: sig, at: (x, z) => {
@@ -5638,7 +5639,7 @@ export class LanFlowMap {
                 }
             }
             // Never v plus the penalty: a spot already that much weaker (a back lobe) then read as a match.
-            return (o != null && o >= sig + SIGNAL_OTHER_AP_DB) || behind ? Math.max(v, sig) + SIGNAL_OTHER_AP_PENALTY_DB : v;
+            return (o != null && o >= sig + (grid.offset ?? 0) + SIGNAL_OTHER_AP_DB) || behind ? Math.max(v, sig) + SIGNAL_OTHER_AP_PENALTY_DB : v;
         } };
     }
 
@@ -5695,12 +5696,13 @@ export class LanFlowMap {
         if (grids === this._signalGrids && !this._destroyed) { this._refitClients(); this._applyClientGlow(); }
     }
 
-    // One AP's predicted signal on its floor, SIGNAL_FIT_RADIUS_M round it, sampled bilinearly in plan metres, with
-    // the strongest of every other AP on the band over the same area as other(x, y) when that grid loads.
+    // One AP's predicted uplink on its floor, SIGNAL_FIT_RADIUS_M round it, sampled bilinearly in plan metres, with
+    // the strongest of every other AP on the band over the same area as other(x, y) when that grid loads: downlink,
+    // what the client hears, since an AP transmitting hotter wins the client's roam where its uplink would not.
     async _fetchSignalGrid(b, ap, band) {
         const [own, other] = await Promise.all([
             this._fetchSignalGridPart(b, ap, band, { apMac: ap.mac }),
-            this._fetchSignalGridPart(b, ap, band, { disabledMacs: [ap.mac] }).catch(() => null),
+            this._fetchSignalGridPart(b, ap, band, { disabledMacs: [ap.mac], uplink: false }).catch(() => null),
         ]);
         if (own.data && other?.data) own.other = other.at;
         return own;
