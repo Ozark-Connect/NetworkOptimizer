@@ -479,6 +479,10 @@ const SIGNAL_FIT_CELL_M = 0.6;
 const SIGNAL_ENVELOPE_DEG = 10;
 const SIGNAL_ENVELOPE_FRAC = 0.1;
 const SIGNAL_OTHER_AP_DB = 10;
+// How much weaker than the weakest spot in its AP's building a reading must be before the client is drawn outside. The
+// grid's interpolation ramps across an exterior wall's drop, so a spot just outside the wall reads as almost any signal:
+// a strict match let a -57 dBm phone in a small building land in the yard.
+const SIGNAL_INSIDE_SLACK_DB = 10;
 const SIGNAL_OTHER_AP_PENALTY_DB = 20;
 const SIGNAL_FIT_MIN_M = 0.6;
 const SIGNAL_FIT_STEP_M = 0.25;
@@ -4300,8 +4304,9 @@ export class LanFlowMap {
         if (fit) taken = taken.filter((t) => t !== parentPos);
         if (outline && this._insideOutline(outline, parentPos.x, parentPos.z, 0)) {
             const inside = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, outline, wallMargin, fit, reach);
-            // With a fit, inside wins only when it matches: a client weaker than anywhere in the building is outside it.
-            if (inside.best && inside.clear >= overflow2 && (!fit || inside.miss <= SIGNAL_FIT_MISS_DB)) return inside.best;
+            // With a fit, inside wins unless the reading is well past anything the building predicts: only then is the
+            // client outside it.
+            if (inside.best && inside.clear >= overflow2 && (!fit || inside.miss <= SIGNAL_INSIDE_SLACK_DB)) return inside.best;
             if (fit && inside.best) {
                 const out = this._searchRoom(parentPos, taken, floor, scale, rnd, baseAngle, baseDist, roomy2, clear2, null, 0, fit, reach);
                 return out.best && out.miss < inside.miss - SIGNAL_FIT_MISS_DB ? out.best : inside.best;
@@ -5496,7 +5501,11 @@ export class LanFlowMap {
             const { core, node } = group.userData ?? {};
             if (!core || node?.kind !== NODE_KIND.WifiClient) continue;
             const { sig, band: key } = this._clientSignal(node);
-            const color = on && sig && key ? rampColor(stops?.[key], sig) : null;
+            // Colored as the overlay paints the spot: the reading is what the AP hears, the overlay what a client hears
+            // from the AP, stronger by the AP's transmit power less the client's (its signal grid's offset, once loaded).
+            const apNode = on && sig && key ? this._nodeById(this._appliedAssoc3D?.get(node.id) || node.parentId) : null;
+            const offset = apNode?.mac ? this._signalGrids?.get(this._signalKey(apNode, key))?.offset ?? 0 : 0;
+            const color = on && sig && key ? rampColor(stops?.[key], sig + offset) : null;
             let glow = core.userData.heatGlow;
             if (!color) {
                 if (glow) {
@@ -5624,7 +5633,7 @@ export class LanFlowMap {
                 console.warn('[LanFlowMap] signal placement grid failed', ap.mac, band, err);
             }
         }));
-        if (grids === this._signalGrids && !this._destroyed) this._refitClients();
+        if (grids === this._signalGrids && !this._destroyed) { this._refitClients(); this._applyClientGlow(); }
     }
 
     // One AP's predicted signal on its floor, SIGNAL_FIT_RADIUS_M round it, sampled bilinearly in plan metres, with
@@ -5661,7 +5670,7 @@ export class LanFlowMap {
             const q = (ii, jj) => data[jj * w + ii];
             return (q(i, j) * (1 - fu) + q(i + 1, j) * fu) * (1 - fv) + (q(i, j + 1) * (1 - fu) + q(i + 1, j + 1) * fu) * fv;
         };
-        return { data, at };
+        return { data, at, offset: Number.isFinite(g.uplinkOffsetDb) ? g.uplinkOffsetDb : null };
     }
 
     // Grids that arrived after the layout: each unplaced Wi-Fi client moves to its signal spot, its link with it.
@@ -5760,7 +5769,7 @@ export class LanFlowMap {
                 grids.set(key, { failed: true });
                 console.warn('[LanFlowMap] signal placement grid failed', ap.mac, band, err);
             })
-            .then(() => { if (grids === this._signalGrids && !this._destroyed) this._applySignalDrift(); });
+            .then(() => { if (grids === this._signalGrids && !this._destroyed) { this._applySignalDrift(); this._applyClientGlow(); } });
     }
     // Where a drifting client goes: along its current direction from the AP, at the distance its signal now matches,
     // pulled back inside the building when the AP is in one and a spot inside still matches. Null when the move is too
@@ -5774,7 +5783,11 @@ export class LanFlowMap {
             let ri = r;
             for (let i = 0; i < 12 && !this._insideOutline(outline, apPos.x + c * ri, apPos.z + s * ri, 0.3 * scale); i++) ri *= 0.85;
             const miss = (q) => Math.abs((fit.at(apPos.x + c * q, apPos.z + s * q) ?? fit.target - 99) - fit.target);
-            if (miss(ri) <= SIGNAL_FIT_MISS_DB || miss(ri) <= miss(r) + SIGNAL_FIT_MISS_DB) r = ri;
+            if (miss(ri) <= SIGNAL_INSIDE_SLACK_DB) r = ri;
+            // Out of the building along this line, and the spot inside on it misses: another direction inside may match,
+            // which only the full search finds (it fills the AP's building first). Kept outside, a -57 dBm phone in a
+            // small building was drawn out in the yard.
+            else if (r !== ri) return { refit: true };
         }
         const to = { x: apPos.x + c * r, y: pos.y, z: apPos.z + s * r };
         // Its direction no longer fits (behind the AP's face, another AP's zone): place it afresh instead.

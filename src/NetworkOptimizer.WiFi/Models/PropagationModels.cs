@@ -90,6 +90,13 @@ public class HeatmapResponse
 
     /// <summary>The band's signal ramp, strongest first (SignalClassification.GetSignalGradient), for clients to color by.</summary>
     public List<HeatmapStop>? Stops { get; set; }
+
+    /// <summary>
+    /// An uplink grid of one AP only: how much stronger the AP's own signal reaches a client than the client's reaches
+    /// the AP (the AP's transmit power less the client's), so a reading as the AP hears it can be colored as the
+    /// downlink heatmap paints that spot. Null otherwise.
+    /// </summary>
+    public double? UplinkOffsetDb { get; set; }
 }
 
 /// <summary>

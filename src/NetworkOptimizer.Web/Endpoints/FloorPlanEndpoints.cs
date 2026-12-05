@@ -395,13 +395,17 @@ public static class FloorPlanEndpoints
             }
             if (!string.IsNullOrEmpty(request.ApMac))
                 placedAps.RemoveAll(ap => !string.Equals(ap.Mac, request.ApMac, StringComparison.OrdinalIgnoreCase));
+            var clientTx = NetworkOptimizer.WiFi.Services.PropagationService.ClientTransmitPowerDbm(bandFilter);
+            double? uplinkOffset = request.Uplink && !string.IsNullOrEmpty(request.ApMac) && placedAps.Count == 1
+                ? placedAps[0].TxPowerDbm - clientTx : null;
             if (request.Uplink)
-                foreach (var ap in placedAps) ap.TxPowerDbm = NetworkOptimizer.WiFi.Services.PropagationService.ClientTransmitPowerDbm(bandFilter);
+                foreach (var ap in placedAps) ap.TxPowerDbm = clientTx;
 
             var result = propagationSvc.ComputeHeatmap(
                 request.SwLat.Value, request.SwLng.Value, request.NeLat.Value, request.NeLng.Value,
                 request.Band, placedAps, cached.WallsByFloor, activeFloor, request.GridResolutionMeters, cached.BuildingFloorInfos,
                 Math.Clamp(request.ReceiverHeightM ?? 1.0, 0.0, 10.0));
+            result.UplinkOffsetDb = uplinkOffset;
             result.Stops = NetworkOptimizer.WiFi.Helpers.SignalClassification.GetSignalGradient(request.Band)
                 .Select(s => new NetworkOptimizer.WiFi.Models.HeatmapStop { Dbm = s.Dbm, Hex = s.Hex }).ToList();
 
