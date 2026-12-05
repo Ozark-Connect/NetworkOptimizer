@@ -475,16 +475,14 @@ public static class LanHealthEvidenceBuilder
 
     /// <summary>
     /// A gateway port's receive errors: the switch chip's CRC count, or UniFi's port-table count when that is
-    /// higher. UniFi counts a gateway port's receive drops as receive errors, so its drops come off first:
-    /// a line-rate test raised both by the same amount with no CRC behind them. Never SNMP <c>errors_in</c>,
-    /// which counts the same drops and dips to 0 when the gateway's SNMP agent restarts.
+    /// higher. UniFi reads the same chip, and its errors are a count of their own: never net them of drops,
+    /// which run far higher (an errored frame is counted as dropped too). Never SNMP <c>errors_in</c>, which
+    /// dips to 0 when the gateway's SNMP agent restarts.
     /// </summary>
     private static (double? Rx, LinkSource Source) GatewayRx(EndSeries s, bool chip)
     {
         var crc = chip ? s.Rise(InfluxFieldNames.ChipRxCrcErrors) : null;
-        double? unifi = s.Rise(InfluxFieldNames.PortRxErrors) is double e
-            ? Math.Max(0, e - (s.Rise(InfluxFieldNames.PortRxDropped) ?? 0))
-            : null;
+        var unifi = s.Rise(InfluxFieldNames.PortRxErrors);
         if (unifi is double u && u > (crc ?? 0)) return (u, LinkSource.PortTableCounters);
         return crc is double c ? (c, LinkSource.GatewaySwitchChip) : (unifi, LinkSource.PortTableCounters);
     }

@@ -10,7 +10,7 @@ namespace NetworkOptimizer.Web.Tests.Services.Monitoring.LanHealth;
 
 /// <summary>
 /// A gateway LAN port's error and discard counters: the switch chip's when it has MAC counters for the port,
-/// UniFi's port-table count net of drops when that is higher, and never SNMP's.
+/// UniFi's port-table error count when that is higher (never net of drops), and never SNMP's.
 /// </summary>
 public class LanHealthGatewayCounterTests
 {
@@ -62,15 +62,24 @@ public class LanHealthGatewayCounterTests
     // ---- The chip follows the link but has no MAC counters for the port ----
 
     [Fact]
-    public void NoMacMib_LineRateDrops_AreNotErrors_AndTheEndIsBlind()
+    public void NoMacMib_DropsAlone_AreNotErrors_AndTheEndIsBlind()
     {
-        // A line-rate test: UniFi's receive errors rose by exactly its receive drops, with no CRC behind them.
-        var b = Build([.. ChipLinkOnly(), .. PortTable(errorsRise: 4, droppedRise: 4)]);
+        var b = Build([.. ChipLinkOnly(), .. PortTable(errorsRise: 0, droppedRise: 284)]);
 
         b.Row.UpErrorsBlind.Should().BeTrue();
         b.Row.UpRxErrors.Should().BeNull("a gateway 0 is no evidence without the chip's CRC count");
         b.Row.ErrorBursts.Should().Be(0);
         b.Evidence.Events.Should().NotContain(e => e.Type == LinkEventType.ErrorBurst);
+    }
+
+    [Fact]
+    public void NoMacMib_ErrorsWithAsManyDrops_AreStillErrors()
+    {
+        // A line-rate test raised both by 4: an errored frame is counted as dropped too, so the errors are real.
+        var b = Build([.. ChipLinkOnly(), .. PortTable(errorsRise: 4, droppedRise: 4)]);
+
+        b.Row.UpRxErrors.Should().Be(4);
+        b.Evidence.Events.Should().ContainSingle(e => e.Type == LinkEventType.ErrorBurst).Which.Count.Should().Be(4);
     }
 
     [Fact]
@@ -97,9 +106,10 @@ public class LanHealthGatewayCounterTests
     }
 
     [Fact]
-    public void NoMacMib_ErrorsBeyondTheDrops_AreKept()
+    public void NoMacMib_ErrorsAmongManyMoreDrops_AreKept_NeverNetted()
     {
-        var b = Build([.. ChipLinkOnly(), .. PortTable(errorsRise: 7, droppedRise: 4)]);
+        // The gateway's totals: 4 receive errors against 284 drops.
+        var b = Build([.. ChipLinkOnly(), .. PortTable(errorsRise: 3, droppedRise: 200)]);
 
         b.Row.UpRxErrors.Should().Be(3);
         b.Row.UpErrorsBlind.Should().BeTrue("one count UniFi reports is kept, but its 0 still proves nothing");
@@ -110,7 +120,7 @@ public class LanHealthGatewayCounterTests
     [Fact]
     public void SnmpErrorsIn_OnAGatewayPort_IsNeverRead()
     {
-        // SNMP counts the same drops, and reads 0 for a few seconds whenever the gateway's SNMP agent restarts.
+        // SNMP reads 0 for a few seconds whenever the gateway's SNMP agent restarts.
         var b = Build([.. ChipLinkOnly(), Rise("eth4", "errors_in", 0, 7)]);
 
         b.Row.UpRxErrors.Should().BeNull();
@@ -134,25 +144,25 @@ public class LanHealthGatewayCounterTests
     [Fact]
     public void WithMacMib_ACleanChip_ReadsZero_NotUnknown()
     {
-        var b = Build([.. ChipWithMib(crcRise: 0), .. PortTable(4, 4)]);
+        var b = Build([.. ChipWithMib(crcRise: 0), .. PortTable(0, 40)]);
 
         b.Row.UpRxErrors.Should().Be(0);
         b.Row.UpErrorsBlind.Should().BeFalse();
     }
 
     [Fact]
-    public void WithMacMib_UniFiHigherNetOfDrops_Wins()
+    public void WithMacMib_UniFiHigher_Wins()
     {
-        var b = Build([.. ChipWithMib(crcRise: 1), .. PortTable(errorsRise: 5, droppedRise: 1)]);
+        var b = Build([.. ChipWithMib(crcRise: 1), .. PortTable(errorsRise: 5, droppedRise: 5)]);
 
-        b.Row.UpRxErrors.Should().Be(4);
+        b.Row.UpRxErrors.Should().Be(5);
         b.Evidence.Events.Single(e => e.Type == LinkEventType.ErrorBurst).Source.Should().Be(LinkSource.PortTableCounters);
     }
 
     [Fact]
-    public void WithMacMib_UniFiDropsOnly_LeaveTheChipCount()
+    public void WithMacMib_ChipHigher_Wins_AndDropsAloneAddNothing()
     {
-        var b = Build([.. ChipWithMib(crcRise: 3), .. PortTable(errorsRise: 4, droppedRise: 4)]);
+        var b = Build([.. ChipWithMib(crcRise: 3), .. PortTable(errorsRise: 1, droppedRise: 40)]);
 
         b.Row.UpRxErrors.Should().Be(3);
         b.Evidence.Events.Single(e => e.Type == LinkEventType.ErrorBurst).Source.Should().Be(LinkSource.GatewaySwitchChip);
@@ -181,7 +191,7 @@ public class LanHealthGatewayCounterTests
     [Fact]
     public void Report_ABlindEndsCount_ReachesTheFindings()
     {
-        var ev = FromRows(Build(ChipLinkOnly()), Build([.. ChipLinkOnly(), .. PortTable(errorsRise: 7, droppedRise: 4)]));
+        var ev = FromRows(Build(ChipLinkOnly()), Build([.. ChipLinkOnly(), .. PortTable(errorsRise: 3, droppedRise: 200)]));
 
         ev.Upstream.ErrorsBlind.Should().BeTrue();
         ev.Upstream.RxErrors.Should().Be(3);
@@ -190,7 +200,7 @@ public class LanHealthGatewayCounterTests
     [Fact]
     public void Report_ABlindEndWithNoCount_StaysUnknown()
     {
-        var ev = FromRows(Build(ChipLinkOnly()), Build([.. ChipLinkOnly(), .. PortTable(4, 4)]));
+        var ev = FromRows(Build(ChipLinkOnly()), Build([.. ChipLinkOnly(), .. PortTable(0, 284)]));
 
         ev.Upstream.ErrorsBlind.Should().BeTrue();
         ev.Upstream.RxErrors.Should().BeNull("a gateway 0 never clears a link");
