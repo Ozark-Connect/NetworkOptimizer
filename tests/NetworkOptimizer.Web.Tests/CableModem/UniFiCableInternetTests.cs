@@ -10,6 +10,7 @@ using NetworkOptimizer.Monitoring.Models;
 using NetworkOptimizer.Monitoring.Providers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Web.Endpoints;
+using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.CableModemProviders;
 using NetworkOptimizer.Web.Services.CableModemProviders.Uci;
 using NetworkOptimizer.Web.Services.Monitoring;
@@ -203,6 +204,37 @@ public class UniFiCableInternetTests
     }
 
     [Fact]
+    public void Map_NotLockedFillerSlots_AreDropped_AndOfdmZeroSnrIsUnreported()
+    {
+        var json = """
+        {
+          "ds_table": [
+            { "ch_id": 1, "freq": " 555.0", "modulation": "QAM256", "state": "Locked", "pwr": " 4.0", "snr": "-38.0" },
+            { "ch_id": 2, "freq": "   0.0", "modulation": "QAM256", "state": "Not Locked", "pwr": "-60.0", "snr": "-15.8" },
+            { "ch_id": 3, "freq": " 561.0", "modulation": "QAM256", "state": "Not Locked", "pwr": " 1.0", "snr": "-30.0" }
+          ],
+          "ofdm_table": [
+            { "ch_id": 1, "freq": "   0.0", "pwr": " 0.0", "snr": 0, "speed": 0, "state": "Not Locked" },
+            { "ch_id": 2, "freq": " 623.6", "pwr": " 7.4", "snr": 0, "speed": 1240, "state": "Locked" }
+          ],
+          "us_table": [
+            { "ch_id": 1, "freq": "  36.2", "modulation": "QAM64", "state": "Locked", "pwr": "44.5", "type": "ATDMA" },
+            { "ch_id": 7, "freq": "  10.0", "modulation": "QPSK", "state": "Not Locked", "pwr": "0.00", "type": "unknown" },
+            { "ch_id": 8, "freq": "  10.0", "modulation": "QPSK", "state": "Not Locked", "pwr": "0.00", "type": "unknown" }
+          ]
+        }
+        """;
+        var payload = UciInformPayload.Parse(Encoding.UTF8.GetBytes(json))!;
+        var stats = UciStatsMapper.Map(payload, "Cable", Mac, DateTime.UtcNow);
+
+        stats.DownstreamChannels.Select(c => (c.Modulation, c.ChannelId)).Should().Equal(
+            ("QAM256", 1), ("QAM256", 3), ("OFDM", 2));
+        stats.DownstreamChannels.Single(c => c.Modulation == "OFDM").Snr.Should().BeNull("the UCI sends 0 for an OFDM SNR it does not report");
+        stats.DownstreamSnrAvgDb.Should().BeApproximately(38.0, 0.001, "only channels that report an SNR count");
+        stats.UpstreamChannels.Select(c => c.ChannelId).Should().Equal(1);
+    }
+
+    [Fact]
     public void Parse_NotJsonObject_IsNull()
     {
         UciInformPayload.Parse("[1,2,3]"u8.ToArray()).Should().BeNull();
@@ -215,6 +247,8 @@ public class UniFiCableInternetTests
     [InlineData("567 MHz", 567_000_000L)]
     [InlineData("0.567 GHz", 567_000_000L)]
     [InlineData("567000000", 567_000_000L)]
+    [InlineData(" 623.6", 623_600_000L)]
+    [InlineData("  10.0", 10_000_000L)]
     [InlineData("", 0L)]
     [InlineData(null, 0L)]
     [InlineData("n/a", 0L)]
@@ -229,7 +263,7 @@ public class UniFiCableInternetTests
     public void EventLog_SplitsTimeLevelAndText_AndClassifies()
     {
         var payload = UciInformPayload.Parse(Encoding.UTF8.GetBytes(SamplePayload))!;
-        var events = UciStatsMapper.ParseEventLog(payload.EventLog);
+        var events = UciStatsMapper.ParseEventLog(payload.EventLog, new DateTime(2026, 9, 28, 12, 0, 0, DateTimeKind.Utc));
 
         events.Should().HaveCount(3);
 
@@ -259,8 +293,78 @@ public class UniFiCableInternetTests
     [Fact]
     public void EventLog_PreClockSyncYear_HasNoTime()
     {
-        var events = UciStatsMapper.ParseEventLog("Thu Jan 1 00:00:31 1970 [Critical] No Ranging Response received - T3 time-out");
+        var events = UciStatsMapper.ParseEventLog("Thu Jan 1 00:00:31 1970 [Critical] No Ranging Response received - T3 time-out", DateTime.UtcNow);
         events.Should().ContainSingle().Which.Time.Should().BeNull();
+    }
+
+    private static readonly TimeZoneInfo Chicago = TimeZoneInfo.FindSystemTimeZoneById("America/Chicago");
+
+    // Current firmware: "MM-dd HH:mm:ss : [Level] text", no year, no zone.
+    private const string BootLogUtc = """
+        12-03 19:56:15 : [Critical] Started Unicast Maintenance Ranging - No Response received - T3 time-out;CM-MAC=aa:bb:cc:00:11:22;CMTS-MAC=00:11:22:33:44:55;CM-QOS=1.1;CM-VER=3.1;
+        12-03 19:56:15 : [Critical] Ranging Request Retries exhausted;CM-MAC=aa:bb:cc:00:11:22;
+        12-03 19:57:03 : [Critical] Started Unicast Maintenance Ranging - No Response received - T3 time-out;CM-MAC=aa:bb:cc:00:11:22;
+        12-03 19:59:41 : [Critical] No Ranging Response received - T3 time-out;CM-MAC=aa:bb:cc:00:11:22;
+        """;
+
+    [Fact]
+    public void EventLog_ShortFormat_WrittenInUtcAfterBoot_ReadsAsUtc()
+    {
+        var capturedAt = new DateTime(2026, 12, 3, 20, 6, 7, DateTimeKind.Utc);
+        var events = UciStatsMapper.ParseEventLog(BootLogUtc, capturedAt, Chicago);
+
+        events.Select(e => e.Time).Should().Equal(
+            new DateTime(2026, 12, 3, 19, 56, 15, DateTimeKind.Utc),
+            new DateTime(2026, 12, 3, 19, 56, 15, DateTimeKind.Utc),
+            new DateTime(2026, 12, 3, 19, 57, 3, DateTimeKind.Utc),
+            new DateTime(2026, 12, 3, 19, 59, 41, DateTimeKind.Utc));
+        events.Select(e => e.Kind).Should().Equal(
+            CmEventKinds.T3Timeout, CmEventKinds.RangingFailure, CmEventKinds.T3Timeout, CmEventKinds.T3Timeout);
+        events[0].Level.Should().Be("Critical");
+        events[0].Text.Should().StartWith("Started Unicast Maintenance Ranging");
+    }
+
+    [Fact]
+    public void EventLog_ShortFormat_RewrittenOnTheSiteClock_ResolvesToTheSameInstants()
+    {
+        // The same lines a day later, after the UCI switched its log to the site's zone (UTC-6).
+        var local = BootLogUtc.Replace("12-03 19:", "12-03 13:");
+        var capturedAt = new DateTime(2026, 12, 4, 15, 30, 0, DateTimeKind.Utc);
+
+        var utcRead = UciStatsMapper.ParseEventLog(BootLogUtc, new DateTime(2026, 12, 3, 20, 6, 7, DateTimeKind.Utc), Chicago);
+        var localRead = UciStatsMapper.ParseEventLog(local, capturedAt, Chicago);
+
+        localRead.Select(e => e.Time).Should().Equal(utcRead.Select(e => e.Time));
+        localRead.Select(e => CableModemMonitorService.EventKey(e.Time!.Value, e.Text))
+            .Should().Equal(utcRead.Select(e => CableModemMonitorService.EventKey(e.Time!.Value, e.Text)));
+    }
+
+    [Fact]
+    public void EventLog_PreSyncStampBetweenRealOnes_HasNoTime()
+    {
+        const string log = """
+            11-20 08:00:00 : [Critical] No Ranging Response received - T3 time-out;CM-MAC=aa:bb:cc:00:11:22;
+            08-25 11:49:41 : [Critical] No Ranging Response received - T3 time-out;CM-MAC=aa:bb:cc:00:11:22;
+            12-03 13:56:15 : [Critical] Ranging Request Retries exhausted;CM-MAC=aa:bb:cc:00:11:22;
+            """;
+        var events = UciStatsMapper.ParseEventLog(log, new DateTime(2026, 12, 4, 15, 30, 0, DateTimeKind.Utc), Chicago);
+
+        events[0].Time.Should().Be(new DateTime(2026, 11, 20, 14, 0, 0, DateTimeKind.Utc));
+        events[1].Time.Should().BeNull("a stamp months behind the line before it was logged before the clock synced");
+        events[2].Time.Should().Be(new DateTime(2026, 12, 3, 19, 56, 15, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void EventLog_ShortFormat_AcrossNewYear_TakesThePreviousYear()
+    {
+        const string log = """
+            12-31 23:00:00 : [Warning] Lost MDD Timeout;CM-MAC=aa:bb:cc:00:11:22;
+            01-02 04:00:00 : [Critical] No Ranging Response received - T3 time-out;CM-MAC=aa:bb:cc:00:11:22;
+            """;
+        var events = UciStatsMapper.ParseEventLog(log, new DateTime(2027, 1, 2, 5, 0, 0, DateTimeKind.Utc));
+
+        events[0].Time.Should().Be(new DateTime(2026, 12, 31, 23, 0, 0, DateTimeKind.Utc));
+        events[1].Time.Should().Be(new DateTime(2027, 1, 2, 4, 0, 0, DateTimeKind.Utc));
     }
 
     // ---- Redaction ----

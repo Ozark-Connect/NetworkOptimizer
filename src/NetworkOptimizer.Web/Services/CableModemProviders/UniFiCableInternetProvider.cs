@@ -16,10 +16,12 @@ namespace NetworkOptimizer.Web.Services.CableModemProviders;
 public sealed class UniFiCableInternetProvider : ICableModemProvider
 {
     private readonly UciInformService _informs;
+    private readonly ISiteTimeZones _siteZones;
 
-    public UniFiCableInternetProvider(UciInformService informs)
+    public UniFiCableInternetProvider(UciInformService informs, ISiteTimeZones siteZones)
     {
         _informs = informs;
+        _siteZones = siteZones;
     }
 
     /// <inheritdoc/>
@@ -42,7 +44,9 @@ public sealed class UniFiCableInternetProvider : ICableModemProvider
         if (snapshot == null || DateTime.UtcNow - snapshot.ReceivedAt > UciInformService.StaleAfter)
             return Task.FromResult(PollResult<CableModemStats>.Failed(_informs.DescribeMissing(context.SiteSlug, mac)));
 
-        var stats = UciStatsMapper.Map(snapshot.Payload, context.Name, UciInformService.NormalizeMac(mac) ?? mac, snapshot.ReceivedAt);
+        // The console pushes the site's zone to the UCI, which writes its event log on that clock.
+        var stats = UciStatsMapper.Map(snapshot.Payload, context.Name, UciInformService.NormalizeMac(mac) ?? mac,
+            snapshot.ReceivedAt, _siteZones.Cached(context.SiteSlug));
         return Task.FromResult(PollResult<CableModemStats>.Ok(stats));
     }
 
