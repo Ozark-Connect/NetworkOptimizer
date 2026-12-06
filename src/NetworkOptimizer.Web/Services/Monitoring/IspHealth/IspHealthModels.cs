@@ -435,6 +435,26 @@ public class PathShiftEvent
     public List<string> TargetIds { get; init; } = new();
 
     /// <summary>
+    /// The cellular mode change this step lines up with, or null. The step is the new radio path, not a
+    /// route change: it reads as the mode change, and stays a shift for everything a shift absolves.
+    /// </summary>
+    public CellularModeChange? ModeChange { get; set; }
+
+    /// <summary>
+    /// Tags each RTT step that falls on a mode change with it. A step is placed to within
+    /// <paramref name="tolerance"/> (one aggregate bucket), and so is the switch between its two samples.
+    /// </summary>
+    public static void TagModeChanges(IEnumerable<PathShiftEvent> shifts, IReadOnlyList<CellularModeChange> changes,
+        TimeSpan tolerance)
+    {
+        if (changes.Count == 0) return;
+        foreach (var shift in shifts.Where(s => !s.IsUnreachable))
+            shift.ModeChange = changes
+                .Where(c => shift.Time >= c.LastBefore - tolerance && shift.Time <= c.Time + tolerance)
+                .MinBy(c => Math.Abs((shift.Time - c.Time).Ticks));
+    }
+
+    /// <summary>
     /// The correlated series behind this event, representative first, or empty when it stands
     /// alone. Correlation reports one series' levels for the whole group, so without these the
     /// other paths' own steps are unrecoverable. Display only.

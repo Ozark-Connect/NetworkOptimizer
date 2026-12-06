@@ -1508,6 +1508,10 @@ public class IspHealthService
         var physical = await _physicalLinkResolver.ResolveAsync(technology, windowStart, windowEnd, aggregate, ct);
         if (physical.Input?.Medium == PhysicalMedium.Cellular && outages.Count > 0)
             await AttributeModemRestartsAsync(outages, physical.SelectedKey, windowStart, windowEnd, ct);
+        // An RTT step at an LTE/5G switch is the modem's new radio path, not a route change.
+        if (physical.Input is { Medium: PhysicalMedium.Cellular } cellular)
+            PathShiftEvent.TagModeChanges(pathShifts, cellular.ModeChanges,
+                aggregate > TimeSpan.FromMinutes(2) ? aggregate : TimeSpan.FromMinutes(2));
 
         var inputs = new IspHealthInputs
         {

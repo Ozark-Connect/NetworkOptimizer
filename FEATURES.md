@@ -227,6 +227,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - A traced route change shows once, as its path shift with the hop table; it is not congestion and does not score
   - A sustained rise on RTT alone, with no loss and no wider jitter, is a route change too: it shows as a path shift with its hop table even when no step was detected
   - On the Per-Network RTT chart, an episode that is a route change is shaded as a path shift, in the path shift's blue, not as congestion
+  - On a cellular WAN, an RTT step at an LTE/5G mode change shows as that change (**LTE → 5G**, **5G → LTE**), not as a route change, in the events list, on the chart, and in the PDF
   - Episodes across 2 or more destination networks lower Transit Health by impact (length, breadth, depth, and time of day), shown as a **Path Congestion** row
   - Banner at the top of ISP Health while a path is being traced and for 24 hours after; dismissible, and a new episode shows again
   - **Acknowledge** on a recurring finding in one destination network that could not be pinned on a forward hop (Site Admin), on the finding or under its hop table: it moves to **Acknowledged** and stays scored, and its episodes leave the top banner, and leave the events list and the chart for an **Acknowledged** filter. It shows again if another target joins it, its last clean router changes, or it starts costing points

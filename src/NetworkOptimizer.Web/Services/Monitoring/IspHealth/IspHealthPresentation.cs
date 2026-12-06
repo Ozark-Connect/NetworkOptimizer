@@ -175,13 +175,19 @@ public static class IspHealthPresentation
             var shiftMembers = shift.Members.Count > 1
                 ? shift.Members.Select(m => $"{m.Name} - {m.BeforeMedianMs:0.#} to {m.AfterMedianMs:0.#} ms").ToList()
                 : null;
-            entries.Add(new TimelineEntry(shift.Time, "Path shift", "isp-event-badge-shift",
-                $"RTT stepped {direction} {Math.Abs(shift.DeltaMs):0.#} ms on {where}{lasted} ({shift.BeforeMedianMs:0.#} to {shift.AfterMedianMs:0.#} ms){correlated}. BGP or transport fabric change.",
+            var step = $"RTT stepped {direction} {Math.Abs(shift.DeltaMs):0.#} ms on {where}{lasted} ({shift.BeforeMedianMs:0.#} to {shift.AfterMedianMs:0.#} ms){correlated}";
+            entries.Add(new TimelineEntry(shift.Time, ShiftBadge(shift), "isp-event-badge-shift",
+                shift.ModeChange is { } mode
+                    ? $"{step}, as the modem moved from {mode.From} to {mode.To}. A radio change, not a route change."
+                    : $"{step}. BGP or transport fabric change.",
                 Category: EventCategory.Shift, Members: shiftMembers, MemberNoun: "path", TargetIds: shift.TargetIds,
                 EpisodeId: traceByShift != null && traceByShift.TryGetValue(shift, out var traced) ? traced : null));
         }
         return entries.OrderBy(e => e.Time);
     }
+
+    /// <summary>An RTT step's badge: its mode change ("LTE → 5G") when it falls on one, else Path shift.</summary>
+    public static string ShiftBadge(PathShiftEvent shift) => shift.ModeChange?.Badge ?? "Path shift";
 
     /// <summary>
     /// Congestion events that describe ONE incident, as groups ordered nearest hop first.

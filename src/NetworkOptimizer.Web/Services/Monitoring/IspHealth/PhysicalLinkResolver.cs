@@ -382,6 +382,7 @@ public class PhysicalLinkResolver
             NetworkMode = latestMode,
             NetworkModeDowngraded = downgraded,
             Is5gCapable = had5g,
+            ModeChanges = ModeChanges(pts),
             WindowDays = (windowEnd - windowStart).TotalDays
         };
     }
@@ -462,6 +463,27 @@ public class PhysicalLinkResolver
             : lastPoint?.NetworkMode ?? (live != null ? live.NetworkModeLabel : null);
 
         return (had5g, mode, had5g && !on5g && IsLte(mode));
+    }
+
+    /// <summary>
+    /// Every mode change in the window, oldest first. NSA can write an LTE point beside its 5G one for
+    /// the same poll, so an instant with any 5G point reads as 5G.
+    /// </summary>
+    /// <param name="pts">All points across every mode series.</param>
+    internal static List<CellularModeChange> ModeChanges(IReadOnlyList<MonitoringInfluxClient.CellularPoint> pts)
+    {
+        var changes = new List<CellularModeChange>();
+        string? mode = null;
+        DateTime last = default;
+        foreach (var instant in pts.Where(p => !string.IsNullOrEmpty(p.NetworkMode)).GroupBy(p => p.Time).OrderBy(g => g.Key))
+        {
+            var now = instant.FirstOrDefault(p => IsFiveG(p.NetworkMode))?.NetworkMode ?? instant.First().NetworkMode!;
+            if (mode != null && !string.Equals(now, mode, StringComparison.OrdinalIgnoreCase))
+                changes.Add(new CellularModeChange(last, instant.Key, mode, now));
+            mode = now;
+            last = instant.Key;
+        }
+        return changes;
     }
 
     private static bool IsFiveG(string? mode) =>

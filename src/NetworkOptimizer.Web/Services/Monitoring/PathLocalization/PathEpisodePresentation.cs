@@ -78,8 +78,10 @@ public static class PathEpisodePresentation
     /// <param name="Explained">Every episode a shift explains.</param>
     /// <param name="ClearedByShift">When each shift's elevation cleared: the last close of the episodes it
     /// explains, present only once every one of them has closed.</param>
+    /// <param name="ShiftByEpisode">The shift that explains each explained episode.</param>
     public sealed record ShiftFold(IReadOnlyDictionary<PathShiftEvent, int> TraceByShift, IReadOnlySet<int> Explained,
-        IReadOnlyDictionary<PathShiftEvent, DateTime>? ClearedByShift = null)
+        IReadOnlyDictionary<PathShiftEvent, DateTime>? ClearedByShift = null,
+        IReadOnlyDictionary<int, PathShiftEvent>? ShiftByEpisode = null)
     {
         public static readonly ShiftFold None = new(new Dictionary<PathShiftEvent, int>(), new HashSet<int>());
 
@@ -102,7 +104,7 @@ public static class PathEpisodePresentation
         var clearedByShift = groups
             .Where(g => g.All(m => closedAt[m.Key] != null))
             .ToDictionary(g => (PathShiftEvent)g.Key!, g => g.Max(m => closedAt[m.Key]!.Value), comparer);
-        return new ShiftFold(traceByShift, matched.Keys.ToHashSet(), clearedByShift);
+        return new ShiftFold(traceByShift, matched.Keys.ToHashSet(), clearedByShift, matched);
     }
 
     /// <summary>
@@ -112,7 +114,9 @@ public static class PathEpisodePresentation
     /// <returns>The chart event type and its label.</returns>
     /// <param name="acknowledged">The episode belongs to an acknowledged finding: its own band, hidden by default.</param>
     public static (string Type, string Label) ChartBand(PathEpisodeView e, ShiftFold fold, bool acknowledged = false) =>
-        fold.Explained.Contains(e.Id) ? ("path-shift", "Path shift")
+        fold.Explained.Contains(e.Id)
+            ? ("path-shift", fold.ShiftByEpisode?.GetValueOrDefault(e.Id) is { } shift
+                ? IspHealthPresentation.ShiftBadge(shift) : "Path shift")
             : acknowledged ? ("acknowledged", "Acknowledged")
             : ("congestion", BadgeLabel(e));
 
