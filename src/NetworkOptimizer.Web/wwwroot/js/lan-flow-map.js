@@ -145,7 +145,7 @@ const PERF_WINDOW_MS = 3000;
 const PERF_LOW_GAP_MS = 1000 / 30;
 const PERF_PEGGED_GAP_MS = 1000 / 55;
 const PERF_PEGGED_WINDOWS = 3;
-const AUTO_LOW_TIP = 'Turned off for smoother frames on this device';
+const AUTO_LOW_TIP = 'Turned off for optimal FPS on this device';
 
 // A material and every texture it holds. A shared texture (wall looks clone one) is freed when its last clone goes.
 function _disposeMaterial(m) {
