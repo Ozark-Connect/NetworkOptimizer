@@ -90,7 +90,7 @@ export function renderStatsTable(el, container, opts) {
             const colCls = columns[i].cls ? ` class="${columns[i].cls}"` : '';
             return `<td${colCls}>${filtered ? '-' : columns[i].format(v)}</td>`;
         }).join('');
-        const badge = `<span class="stat-filter-badge"${r.destIp ? ` data-dest-ip="${escapeHtml(r.destIp)}" data-dest-name="${escapeHtml(r.destName || r.label)}"` : ''}><span class="wan-badge-dot" style="background-color:${r.color}"></span>${escapeHtml(r.label)}</span>`;
+        const badge = `<span class="stat-filter-badge"${r.destIp ? ` data-dest-ip="${escapeHtml(r.destIp)}" data-dest-name="${escapeHtml(r.destName || r.label)}"${r.destFrom ? ` data-dest-from="${escapeHtml(r.destFrom)}"` : ''}` : ''}><span class="wan-badge-dot" style="background-color:${r.color}"></span>${escapeHtml(r.label)}</span>`;
         // With a link out, badge and icon share one flex row so the icon centers on the badge, not the text baseline.
         const name = r.href
             ? `<span class="stats-name-linked">${badge}<a class="stats-row-link" href="${escapeHtml(r.href)}"${r.hrefTip ? ` data-tooltip="${escapeHtml(r.hrefTip)}"` : ''} aria-label="${escapeHtml(r.hrefTip || r.label)}">${LINK_OUT_SVG}</a></span>`

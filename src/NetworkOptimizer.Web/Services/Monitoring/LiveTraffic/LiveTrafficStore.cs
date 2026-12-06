@@ -14,7 +14,9 @@ public sealed record LiveClientInfo(string Mac, string Name, string Ip, string? 
     string? SwitchMac = null, int? SwitchPort = null, string? Vendor = null, bool IsDevice = false);
 
 /// <summary>A route a flow can leave by, with the console's expected speeds when it is a WAN.</summary>
-public sealed record LiveRouteInfo(string Name, LiveRouteKind Kind, double? CapacityDownBps, double? CapacityUpBps);
+/// <param name="TraceFrom">The Network Tools vantage key that probes this WAN (<see cref="ProbeVantages.KeyFor"/>), or null.</param>
+public sealed record LiveRouteInfo(string Name, LiveRouteKind Kind, double? CapacityDownBps, double? CapacityUpBps,
+    string? TraceFrom = null);
 
 /// <summary>
 /// One site's Live Traffic state, in memory only: the agent's latest flows with two minutes of
@@ -1166,6 +1168,7 @@ public sealed class LiveTrafficStore
             Category = deviceApp != null ? null : match?.Category ?? (destinationApp != null ? destInfo?.Category : null),
             Route = route,
             RouteKind = kind,
+            RouteTraceFrom = kind == LiveRouteKind.Wan ? RouteTraceFrom(route) : null,
             IsGateway = f.Gateway || _gatewayIps.Contains(f.ClientIp),
             // A tailnet peer behind the gateway's NAT is the client, not the gateway.
             ClientDeviceMac = clientTailnet ? null : DeviceMacFor(f.Gateway || _gatewayIps.Contains(f.ClientIp), mac),
@@ -1226,6 +1229,11 @@ public sealed class LiveTrafficStore
         if (ifname.Length == 0) return (_defaultRoute?.Name ?? "WAN", LiveRouteKind.Wan);
         return (ifname, IsTunnel(ifname) ? LiveRouteKind.Vpn : LiveRouteKind.Wan);
     }
+
+    /// <summary>The Network Tools origin for a WAN route by its name, or null when none is known.</summary>
+    private string? RouteTraceFrom(string route) =>
+        _routesByIfname.Values.Append(_defaultRoute).OfType<LiveRouteInfo>()
+            .FirstOrDefault(r => r.Kind == LiveRouteKind.Wan && Eq(r.Name, route))?.TraceFrom;
 
     // Kind only; the name comes from the console's network names, so Live and History agree. The
     // prefixes match InterfaceLabelResolver's tunnel rules (wgclt, tun, ovpn, vtun) plus IPsec.

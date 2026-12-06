@@ -257,7 +257,7 @@
                                     @foreach (var trace in _state.Traces)
                                     {
                                         <tr>
-                                            <td>@trace.CdnLabel <span class="text-muted">(<span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(trace.CdnEndpoint, trace.CdnLabel, threatsLink: false)">@trace.CdnEndpoint</span>)</span></td>
+                                            <td>@trace.CdnLabel <span class="text-muted">(<span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(trace.CdnEndpoint, trace.CdnLabel, threatsLink: false, traceFrom: TracerTraceFrom)">@trace.CdnEndpoint</span>)</span></td>
                                             <td>@trace.Mode.ToDisplayName()</td>
                                             <td>@trace.HopsResponding / @trace.HopsRecorded</td>
                                             <td>
@@ -870,6 +870,20 @@
     private List<TracerWanChoice> _wanChoices = new();
     private string _selectedTracerWanKey = "";
     private bool _tracerWanRestored;
+
+    /// <summary>
+    /// The origin a trace result's Trace opens on: the vantage that ran discovery for the selected WAN.
+    /// Null with no WAN bar, where Network Tools' own default is that origin.
+    /// </summary>
+    private string? TracerTraceFrom
+    {
+        get
+        {
+            if (_wanChoices.Count == 0) return null;
+            var context = _wanChoices.FirstOrDefault(c => string.Equals(c.Key, _selectedTracerWanKey, StringComparison.OrdinalIgnoreCase))?.Context;
+            return NetworkOptimizer.Web.Services.Monitoring.ProbeVantages.KeyFor(context?.AgentId, context?.Id);
+        }
+    }
     private readonly Dictionary<string, UpstreamTracerService> _contextTracers = new(StringComparer.OrdinalIgnoreCase);
     private string SharedWanScopeKey => SiteCtx.ScopeStorageKey("monitoringWanScope");
 

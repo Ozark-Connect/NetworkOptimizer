@@ -5,7 +5,7 @@
 // device-health-charts, and future chart sets share one implementation.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=13';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
 import { valueSortedTooltip, tooltipHeld } from './chart-tooltip.js?v=22';
 import { renderFilterReset, renderInactiveToggle, isFiltered } from './chart-filter.js?v=7';
 import { downloadColor, uploadColor } from './chart-colors.js?v=2';
@@ -349,7 +349,7 @@ function renderBadges(container) {
         // not-probed state needs its own name here even though the control calls it inactive.
         const unprobed = g.unprobed ? ' wan-badge-unprobed' : '';
         // App.razor's delegated handler opens the destination card for any [data-dest-ip].
-        const card = g.address ? ` data-dest-ip="${escapeHtml(g.address)}" data-dest-name="${escapeHtml(g.key)}"` : '';
+        const card = g.address ? ` data-dest-ip="${escapeHtml(g.address)}" data-dest-name="${escapeHtml(g.key)}"${g.traceFrom ? ` data-dest-from="${escapeHtml(g.traceFrom)}"` : ''}` : '';
         return `<button class="wan-filter-badge ${vis ? 'active' : 'inactive'}${unprobed}" data-target="${escapeHtml(g.key)}"${card}>
             <span class="wan-badge-dot" style="background-color: ${g.color}"></span>
             <span>${escapeHtml(g.key)}</span>
@@ -425,7 +425,9 @@ function badgeGroups() {
         const key = t.hostName ?? t.name;
         // A host is shown as not-probed only when every series it owns is: a host with a retired
         // target and a live replacement is still being probed, and saying otherwise would be wrong.
-        if (!byHost.has(key)) byHost.set(key, { key, color: t.color, ids: [], unprobed: true, address: t.address });
+        if (!byHost.has(key)) byHost.set(key, { key, color: t.color, ids: [], unprobed: true, address: t.address, traceFrom: t.traceFrom });
+        // Twins over different WANs share the chip: with no one origin for it, Trace keeps Network Tools' default.
+        else if (byHost.get(key).traceFrom !== t.traceFrom) byHost.get(key).traceFrom = null;
         if (!t.inactive) byHost.get(key).unprobed = false;
         byHost.get(key).ids.push(t.id);
     });
@@ -667,6 +669,8 @@ async function loadAndUpdateCore() {
         inactive: t.inactive === true,
         // An external target's address, for the chip's destination card (copy, Threats, Trace).
         address: t.isLan ? null : (t.address || null),
+        // The vantage that probes its WAN, so the card's Trace leaves the same way (ProbeVantages.KeyFor).
+        traceFrom: t.traceFrom || null,
     }));
 
     lastFetchData = { ...data, targets: scopedTargets };
@@ -777,7 +781,7 @@ function renderStatsTable(container, showAll) {
         const rtt = computeStats(rttVals);
         const loss = computeStats(lossVals);
         const meta = targetMeta.find(m => m.id === t.targetId);
-        return { id: t.targetId, label: meta?.name || t.name, color: meta?.color || '#9ca3af', destIp: meta?.address, destName: meta?.hostName,
+        return { id: t.targetId, label: meta?.name || t.name, color: meta?.color || '#9ca3af', destIp: meta?.address, destName: meta?.hostName, destFrom: meta?.traceFrom,
             visible: meta && visibility[meta.id] !== false,
             values: [rtt?.mean, rtt?.min, rtt?.max, rtt?.p95, rtt?.p99, loss?.mean, loss?.max] };
     });

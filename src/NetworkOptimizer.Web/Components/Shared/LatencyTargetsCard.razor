@@ -144,7 +144,7 @@
                                     </span>
                                 }
                             </td>
-                            <td><code @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(t.Address, t.Name, threatsLink: false)">@t.Address</code></td>
+                            <td><code @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(t.Address, t.Name, threatsLink: false, traceFrom: TraceFrom(t))">@t.Address</code></td>
                             @if (WanContexts.Count > 0)
                             {
                                 <td>
@@ -876,12 +876,19 @@
                 ? WanContexts.FirstOrDefault(w => w.Id == id)
                 : ScopeWanContext ?? (WanContexts.Count == 1 ? WanContexts[0] : null);
 
-            // The picker keys an agent entry per WAN vantage, and a vantage id IS the context id.
-            // Naming the server beats sending nothing: no param leaves whatever was last used.
-            return context?.AgentId is int agentId
-                ? $"agent:{agentId}:{context.Id}"
-                : NetworkOptimizer.Web.Services.Monitoring.ProbeVantages.ServerKey;
+            return NetworkOptimizer.Web.Services.Monitoring.ProbeVantages.KeyFor(context?.AgentId, context?.Id);
         }
+    }
+
+    /// <summary>
+    /// The origin a row's Trace opens on: the vantage that probes its WAN context. Null on a site with
+    /// no WAN contexts, where Network Tools' own default is already the only origin.
+    /// </summary>
+    private string? TraceFrom(MonitoringTarget t)
+    {
+        if (WanContexts.Count == 0) return null;
+        var context = t.WanContextId is int id ? WanContexts.FirstOrDefault(w => w.Id == id) : null;
+        return NetworkOptimizer.Web.Services.Monitoring.ProbeVantages.KeyFor(context?.AgentId, context?.Id);
     }
 
     private string RunProbeUrl => RunProbeVantage is string vantage

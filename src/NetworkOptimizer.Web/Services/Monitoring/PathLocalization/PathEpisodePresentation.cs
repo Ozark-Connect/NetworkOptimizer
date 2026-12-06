@@ -506,10 +506,11 @@ public static class PathEpisodePresentation
     /// <summary>The Network Tools link that fills Run a Probe with an episode trace's target, vantage, and bind.</summary>
     public static string RerunUrl(string address, string vantage, int? wanContextId)
     {
-        var from = PathVantage.FromLabel(vantage, null).AgentId is int id
-            ? wanContextId is int ctx ? $"agent:{id}:{ctx}" : $"agent:{id}"
-            : "server";
         // The fragment puts Run a Probe at the top of the view (scrollRestoration.js).
-        return $"/network-tools?from={Uri.EscapeDataString(from)}&target={Uri.EscapeDataString(address)}#run-a-probe";
+        return $"/network-tools?from={Uri.EscapeDataString(VantageKey(vantage, wanContextId))}&target={Uri.EscapeDataString(address)}#run-a-probe";
     }
+
+    /// <summary>The Network Tools vantage key for an episode trace's vantage and WAN context.</summary>
+    public static string VantageKey(string vantage, int? wanContextId) =>
+        ProbeVantages.KeyFor(PathVantage.FromLabel(vantage, null).AgentId, wanContextId);
 }

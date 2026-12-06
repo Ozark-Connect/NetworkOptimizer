@@ -588,12 +588,21 @@ public sealed class LiveTrafficService : ILiveTrafficService
         var byIfname = new Dictionary<string, LiveRouteInfo>(StringComparer.OrdinalIgnoreCase);
         LiveRouteInfo? primary = null;
         await using var db = _siteDb.CreateForSite(slug, slug == SiteManagementService.DefaultSiteSlug);
+        var contexts = await db.WanContexts.AsNoTracking().Where(c => c.WanInterface != null && c.WanInterface != "").ToListAsync();
         foreach (var p in await db.WanProfiles.AsNoTracking().ToListAsync())
         {
             var name = !string.IsNullOrWhiteSpace(p.Name) ? p.Name! : p.WanNetworkgroup;
+            // The vantage that probes this WAN, so a flow's Trace leaves by it. None on a site
+            // without WAN contexts, where Network Tools' own default is the only origin.
+            var index = GatewayWanHelper.WanIndexFromKey(p.WanNetworkgroup);
+            var context = index > 0
+                ? contexts.Where(c => GatewayWanHelper.WanIndexFromKey(c.WanInterface) == index)
+                    .OrderByDescending(c => c.AgentId != null).FirstOrDefault()
+                : null;
             var info = new LiveRouteInfo(name, LiveRouteKind.Wan,
                 p.DownloadMbps is > 0 ? p.DownloadMbps * 1_000_000 : null,
-                p.UploadMbps is > 0 ? p.UploadMbps * 1_000_000 : null);
+                p.UploadMbps is > 0 ? p.UploadMbps * 1_000_000 : null,
+                contexts.Count > 0 ? ProbeVantages.KeyFor(context?.AgentId, context?.Id) : null);
             if (!string.IsNullOrEmpty(p.DataPathInterface)) byIfname[p.DataPathInterface!] = info;
             if (!string.IsNullOrEmpty(p.CounterInterface)) byIfname.TryAdd(p.CounterInterface!, info);
             if (p.IsPrimary == true) primary = info;

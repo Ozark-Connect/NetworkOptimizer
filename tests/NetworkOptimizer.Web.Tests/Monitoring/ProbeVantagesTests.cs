@@ -122,4 +122,15 @@ public class ProbeVantagesTests
         options.Select(o => o.Key).Should().Equal("agent:1:3", "agent:2");
         options.Should().NotContain(o => o.Key == ProbeVantages.ServerKey);
     }
+
+    [Theory]
+    [InlineData(4, 7, "agent:4:7")]
+    [InlineData(4, null, "agent:4")]
+    [InlineData(null, 7, "server")]
+    [InlineData(null, null, "server")]
+    public void KeyFor_MatchesThePickerKeys(int? agentId, int? contextId, string expected)
+    {
+        // A context with no agent is probed by the server, whatever its id.
+        ProbeVantages.KeyFor(agentId, contextId).Should().Be(expected);
+    }
 }

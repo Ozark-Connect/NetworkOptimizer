@@ -124,11 +124,11 @@
                                     }
                                     else if (!string.IsNullOrEmpty(hop.Hostname))
                                     {
-                                        <span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, hop.Hostname, threatsLink: false)">@hop.Hostname (@hop.Address)</span>
+                                        <span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, hop.Hostname, threatsLink: false, traceFrom: PathEpisodePresentation.VantageKey(table.Vantage, _detail.Episode.WanContextId))">@hop.Hostname (@hop.Address)</span>
                                     }
                                     else
                                     {
-                                        <span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, threatsLink: false)">@hop.Address</span>
+                                        <span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, threatsLink: false, traceFrom: PathEpisodePresentation.VantageKey(table.Vantage, _detail.Episode.WanContextId))">@hop.Address</span>
                                     }
                                     @if (tag != null)
                                     {

@@ -688,7 +688,9 @@
             if (!ip) return null;
             // Network Tools fills its target from ?target= and runs nothing until asked; the fragment
             // puts Run a Probe at the top of the view (scrollRestoration.js).
-            var trace = '/network-tools?target=' + encodeURIComponent(ip) + '#run-a-probe';
+            var from = cell.getAttribute('data-dest-from');
+            var trace = '/network-tools?' + (from ? 'from=' + encodeURIComponent(from) + '&' : '')
+                + 'target=' + encodeURIComponent(ip) + '#run-a-probe';
             return (name && name !== ip ? '<div>' + escapeHtml(name) + (isDomain(name) ? tipCopy(name) : '') + '</div>' : '')
                 + '<div>' + escapeHtml(ip) + tipCopy(ip) + '</div>'
                 + (note ? '<div>' + escapeHtml(note) + '</div>' : '')
