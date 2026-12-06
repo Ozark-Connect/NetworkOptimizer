@@ -148,6 +148,12 @@ const PERF_FLOOR_GAP_MS = 1000 / 15;
 const PERF_FLOOR_WINDOWS = 2;
 const PERF_PEGGED_GAP_MS = 1000 / 55;
 const PERF_PEGGED_WINDOWS = 3;
+// Dynamic resolution: on the high tier, a slow window first lowers the pixel ratio to the step that should reach
+// about 45 fps (pixels scale with its square), and drops the tier only when even native size is too slow. The step
+// is saved per browser, like the tier.
+const DETAIL_PX_KEY = 'lanFlowMapDetailPx';
+const PX_STEPS = [2, 1.5, 1.25, 1];
+const PERF_TARGET_GAP_MS = 1000 / 45;
 const AUTO_LOW_TIP = 'Turned off for optimal FPS on this device';
 
 // A material and every texture it holds. A shared texture (wall looks clone one) is freed when its last clone goes.
@@ -703,7 +709,7 @@ export class LanFlowMap {
         this._perfReset();
         this._fpsOn = new URLSearchParams(window.location.search).has('fps');
         const low = this._tier === 'low';
-        this._pixelRatio = Math.min(window.devicePixelRatio || 1, low ? 1.5 : 2);
+        this._pixelRatio = this._tierPixelRatio();
         this._frameMs = 1000 / (low ? 60 : 120);
 
         this.renderer = new THREE.WebGLRenderer({
@@ -945,6 +951,7 @@ export class LanFlowMap {
     _pickTier() {
         this._perfWatch = null;
         this._autoLowered = false;
+        this._pxCap = 0;
         const forced = new URLSearchParams(window.location.search).get('detail');
         if (forced === 'high' || forced === 'low') return forced;
         let saved = null;
@@ -956,8 +963,64 @@ export class LanFlowMap {
             return 'low';
         }
         const tier = this._isTouch ? this._bootGuard() : 'high';
-        if (tier === 'high') this._perfWatch = saved === null ? 'down' : 'floor';
+        if (tier === 'high') {
+            this._perfWatch = saved === null ? 'down' : 'floor';
+            try { this._pxCap = Number(localStorage.getItem(DETAIL_PX_KEY)) || 0; } catch { }
+        }
         return tier;
+    }
+
+    // The pixel ratio for the tier: the device's, capped at 2 (high) or 1.5 (low), and on high by the dynamic
+    // resolution step.
+    _tierPixelRatio() {
+        const full = Math.min(window.devicePixelRatio || 1, this._tier === 'low' ? 1.5 : 2);
+        return this._tier === 'high' && this._pxCap > 0 ? Math.min(full, this._pxCap) : full;
+    }
+
+    // MSAA in the composer. None at a pixel ratio of 2: the extra pixels already smooth edges, and 4x on top quadrupled
+    // the samples. A lowered step takes 2x, never 4x, so a step down never costs more samples than the step above.
+    _msaaSamples() {
+        if (this._tier === 'low') return 2;
+        if (this._pixelRatio >= 2) return 0;
+        return this._pxCap > 0 ? 2 : 4;
+    }
+
+    // Renderer and composer at the current pixel ratio, with a new composer target when the MSAA count changed with
+    // it. reset() disposes the old pair and clones this target for the second buffer; it keeps its stored size, so
+    // the size is set again after it.
+    _applyPixelRatio() {
+        const rect = this.canvas.getBoundingClientRect();
+        const width = Math.max(rect.width || this.canvas.clientWidth || 800, 320);
+        const height = Math.max(rect.height || this.canvas.clientHeight || 480, 240);
+        this._pixelRatio = this._tierPixelRatio();
+        this.renderer.setPixelRatio(this._pixelRatio);
+        this.composer.reset(this._composerTarget(width, height));
+        this.composer.setPixelRatio(this._pixelRatio);
+        this.composer.setSize(width, height);
+        return { width, height };
+    }
+
+    // The dynamic resolution step that should bring the window's median gap to about 45 fps, or null when even native
+    // size (a pixel ratio of 1) would be too slow and the tier has to drop instead. The first step may keep the pixel
+    // ratio and only halve MSAA: the one step a screen at a device pixel ratio of 1 has.
+    _nextPixelStep(median) {
+        const pr = this._pixelRatio;
+        const want = pr * Math.sqrt(PERF_TARGET_GAP_MS / median);
+        if (want < 0.85) return null;
+        const msaaOnly = !this._pxCap && pr < 2;
+        return PX_STEPS.find((s) => (s < pr - 1e-6 || (msaaOnly && Math.abs(s - pr) < 1e-6)) && s <= Math.max(want, 1)) ?? null;
+    }
+
+    _setPixelStep(pr) {
+        this._pxCap = pr;
+        try { localStorage.setItem(DETAIL_PX_KEY, String(pr)); } catch { }
+        this._applyPixelRatio();
+        this._handleResize();
+    }
+
+    _clearPixelStep() {
+        this._pxCap = 0;
+        try { localStorage.removeItem(DETAIL_PX_KEY); } catch { }
     }
 
     _autoStrikes() {
@@ -998,8 +1061,11 @@ export class LanFlowMap {
             this._perfSlow = median > (floor ? PERF_FLOOR_GAP_MS : PERF_LOW_GAP_MS) ? (this._perfSlow || 0) + 1 : 0;
             if (this._perfSlow < (floor ? PERF_FLOOR_WINDOWS : 1)) return;
             this._perfSlow = 0;
+            const step = this._nextPixelStep(median);
+            if (step) { this._setPixelStep(step); return; }
             // The rest of this view stays low: the next view decides whether low runs at the cap.
             this._perfWatch = null;
+            this._clearPixelStep();
             try {
                 localStorage.setItem(DETAIL_KEY, 'auto-low');
                 localStorage.setItem(DETAIL_STRIKES_KEY, String(this._autoStrikes() + 1));
@@ -1031,7 +1097,7 @@ export class LanFlowMap {
         if (now - this._fpsSince < 500) return;
         const fps = Math.round(this._fpsCount * 1000 / (now - this._fpsSince));
         const median = this._perfMedian ? `${this._perfMedian.toFixed(1)} ms` : '-';
-        this._fpsEl.textContent = `${fps} fps · ${this._tier} · monitor ${this._perfWatch || 'off'} · median ${median}`;
+        this._fpsEl.textContent = `${fps} fps · ${this._tier} · ${this._pixelRatio}x px · ${this._msaaSamples()}x MSAA · monitor ${this._perfWatch || 'off'} · median ${median}`;
         this._fpsSince = now;
         this._fpsCount = 0;
     }
@@ -1057,7 +1123,7 @@ export class LanFlowMap {
     // buffer carries the cables' depth passes, and resolving multisampled depth and stencil cost ~25 ms a frame.
     _composerTarget(width, height) {
         return new THREE.WebGLRenderTarget(width, height, {
-            type: THREE.HalfFloatType, samples: this._tier === 'low' ? 2 : 4, stencilBuffer: true,
+            type: THREE.HalfFloatType, samples: this._msaaSamples(), stencilBuffer: true,
             resolveDepthBuffer: false, resolveStencilBuffer: false,
         });
     }
@@ -1085,20 +1151,13 @@ export class LanFlowMap {
             this._perfWatch = low ? null : 'floor';
             this._perfSlow = 0;
             this._autoLowered = false;
+            // A choice starts at full resolution again; the floor steps it down if it has to.
+            this._clearPixelStep();
             try { localStorage.setItem(DETAIL_KEY, this._tier); } catch { }
             // Choosing high again on a touch device re-arms the crash guard.
             if (!low && this._isTouch) { try { localStorage.setItem(DETAIL_BOOT_KEY, '1'); this._guardFrames = 120; } catch { } }
         }
-        const rect = this.canvas.getBoundingClientRect();
-        const width = Math.max(rect.width || this.canvas.clientWidth || 800, 320);
-        const height = Math.max(rect.height || this.canvas.clientHeight || 480, 240);
-        this._pixelRatio = Math.min(window.devicePixelRatio || 1, low ? 1.5 : 2);
-        this.renderer.setPixelRatio(this._pixelRatio);
-        // reset() disposes the old pair and clones this target for the second buffer; it keeps its stored size, so
-        // the size is set again after it.
-        this.composer.reset(this._composerTarget(width, height));
-        this.composer.setPixelRatio(this._pixelRatio);
-        this.composer.setSize(width, height);
+        const { width, height } = this._applyPixelRatio();
         if (low && this.aoPass) {
             // A disabled GTAO pass still holds its full-resolution targets: take it out.
             this.composer.removePass(this.aoPass);
