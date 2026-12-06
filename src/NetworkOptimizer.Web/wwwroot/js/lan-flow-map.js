@@ -136,6 +136,16 @@ function _placeInStage(el, stage, x, y, gap) {
 // The detail tier saved per browser (not per site: it belongs to the device), and the crash guard's boot flag.
 const DETAIL_KEY = 'lanFlowMapDetail';
 const DETAIL_BOOT_KEY = 'lanFlowMapDetailBoot';
+// The frame monitor (_watchFrames). 'auto-low' in DETAIL_KEY is its downgrade, kept apart from a choice on the toggle;
+// the strike count caps how often it may lift one, so a device that is fast only on low cannot flap between views.
+const DETAIL_STRIKES_KEY = 'lanFlowMapDetailStrikes';
+const DETAIL_MAX_STRIKES = 2;
+const PERF_SETTLE_MS = 3000;
+const PERF_WINDOW_MS = 3000;
+const PERF_LOW_GAP_MS = 1000 / 30;
+const PERF_PEGGED_GAP_MS = 1000 / 55;
+const PERF_PEGGED_WINDOWS = 3;
+const AUTO_LOW_TIP = 'Turned off for smoother frames on this device';
 
 // A material and every texture it holds. A shared texture (wall looks clone one) is freed when its last clone goes.
 function _disposeMaterial(m) {
@@ -687,6 +697,7 @@ export class LanFlowMap {
         // composer only, a lower pixel ratio, smaller textures, and no relief.
         this._isTouch = !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
         this._tier = this._pickTier();
+        this._perfReset();
         const low = this._tier === 'low';
         this._pixelRatio = Math.min(window.devicePixelRatio || 1, low ? 1.5 : 2);
         this._frameMs = 1000 / (low ? 60 : 120);
@@ -924,15 +935,72 @@ export class LanFlowMap {
 
     // The tier at load: ?detail=high|low in the page URL, else the one saved in this browser (the right tier belongs
     // to the device, not the user), else high. A touch device tries high behind a crash guard: a high start that
-    // never finished (the tab killed for memory) falls back to low, and stays there.
+    // never finished (the tab killed for memory) falls back to low, and stays there. Also sets what the frame
+    // monitor watches: a default high start for slow frames, an auto-low start for frames at the cap.
     _pickTier() {
+        this._perfWatch = null;
+        this._autoLowered = false;
         const forced = new URLSearchParams(window.location.search).get('detail');
         if (forced === 'high' || forced === 'low') return forced;
         let saved = null;
         try { saved = localStorage.getItem(DETAIL_KEY); } catch { return this._isTouch ? 'low' : 'high'; }
         if (saved === 'low') return 'low';
-        if (!this._isTouch) return 'high';
-        return this._bootGuard();
+        if (saved === 'auto-low') {
+            this._autoLowered = true;
+            if (this._autoStrikes() < DETAIL_MAX_STRIKES) this._perfWatch = 'up';
+            return 'low';
+        }
+        const tier = this._isTouch ? this._bootGuard() : 'high';
+        if (saved === null && tier === 'high') this._perfWatch = 'down';
+        return tier;
+    }
+
+    _autoStrikes() {
+        try { return Number(localStorage.getItem(DETAIL_STRIKES_KEY)) || 0; } catch { return DETAIL_MAX_STRIKES; }
+    }
+
+    // The frame monitor's samples start over: after load, a tier switch, or a resize, whose shader compiles and
+    // target reallocations are one-time costs, not the device's pace.
+    _perfReset() {
+        this._perfGaps = [];
+        this._perfSum = 0;
+        this._perfLast = 0;
+        this._perfSettleUntil = performance.now() + PERF_SETTLE_MS;
+    }
+
+    // The frame monitor, run after each drawn frame. It samples only back-to-back drawn frames, so a still or
+    // off-screen map never reads as slow. On a default high start, a 3 s window whose median gap is over 33 ms
+    // (under 30 fps) switches to low and saves 'auto-low'. On an auto-low start, three windows in a row near the
+    // 60 fps cap clear it, so the next view starts high; a second downgrade after that makes it stick.
+    _watchFrames(now) {
+        const last = this._perfLast;
+        this._perfLast = now;
+        if (!last || now < this._perfSettleUntil || this._flyInWait || now < (this._flyInUntil || 0)) return;
+        const gap = now - last;
+        this._perfGaps.push(gap);
+        this._perfSum += gap;
+        if (this._perfSum < PERF_WINDOW_MS) return;
+        const gaps = this._perfGaps.sort((a, b) => a - b);
+        const median = gaps[gaps.length >> 1];
+        const mean = this._perfSum / gaps.length;
+        this._perfGaps = [];
+        this._perfSum = 0;
+        if (this._perfWatch === 'down' && this._tier === 'high') {
+            if (median <= PERF_LOW_GAP_MS) return;
+            // The rest of this view stays low: the next view decides whether low runs at the cap.
+            this._perfWatch = null;
+            try {
+                localStorage.setItem(DETAIL_KEY, 'auto-low');
+                localStorage.setItem(DETAIL_STRIKES_KEY, String(this._autoStrikes() + 1));
+            } catch { }
+            this._autoLowered = true;
+            this._applyTier('low');
+        } else if (this._perfWatch === 'up' && this._tier === 'low') {
+            this._perfPegged = mean <= PERF_PEGGED_GAP_MS ? (this._perfPegged || 0) + 1 : 0;
+            if (this._perfPegged < PERF_PEGGED_WINDOWS) return;
+            this._perfWatch = null;
+            try { localStorage.removeItem(DETAIL_KEY); } catch { }
+        }
     }
 
     // A touch device starting high: the boot flag, set until 120 frames have rendered. Found set, the last high
@@ -980,6 +1048,9 @@ export class LanFlowMap {
         this._tier = tier === 'low' ? 'low' : 'high';
         const low = this._tier === 'low';
         if (fromToggle) {
+            // A choice on the toggle ends the frame monitor for this browser: it saves 'high' or 'low', never 'auto-low'.
+            this._perfWatch = null;
+            this._autoLowered = false;
             try { localStorage.setItem(DETAIL_KEY, this._tier); } catch { }
             // Choosing high again on a touch device re-arms the crash guard.
             if (!low && this._isTouch) { try { localStorage.setItem(DETAIL_BOOT_KEY, '1'); this._guardFrames = 120; } catch { } }
@@ -1015,6 +1086,14 @@ export class LanFlowMap {
         // Last: composer.setSize resizes every pass, bloom included, and _handleResize sets bloom's tier size.
         this._handleResize();
         this._panels?.detailRow?.classList.toggle('is-on', !low);
+        this._setDetailTip();
+    }
+
+    _setDetailTip() {
+        const row = this._panels?.detailRow;
+        if (!row) return;
+        if (this._autoLowered && this._tier === 'low') row.setAttribute('data-tooltip', AUTO_LOW_TIP);
+        else row.removeAttribute('data-tooltip');
     }
 
     _initInteractions() {
@@ -1244,6 +1323,7 @@ export class LanFlowMap {
             if (this._lastPx && px > this._lastPx * 1.5) { try { localStorage.setItem(DETAIL_BOOT_KEY, '1'); this._guardFrames = 120; } catch { } }
             this._lastPx = px;
         }
+        this._perfReset();
         this.renderer.setSize(width, height, false);
         this.composer?.setSize(width, height);
         // After the composer (it resizes every pass): bloom at half size on the low tier.
@@ -3509,7 +3589,7 @@ export class LanFlowMap {
 
             // Everything above stays live while unseen: the fly-in must land even for a map
             // mounted below the fold, and arrow-key scrubbing drives the timeline both maps share.
-            if (!this._onScreen || document.hidden) return;
+            if (!this._onScreen || document.hidden) { this._perfLast = 0; return; }
 
             // A still scene is not redrawn: while paused (no particles move), a frame draws only when the camera moved,
             // a fade, fly-in, nudge, or shadow is under way, or the viewer or new data touched it in the last
@@ -3525,7 +3605,7 @@ export class LanFlowMap {
                 const keyHeld = !!this._keys && Object.keys(this._keys).some((k) => this._keys[k]);
                 const busy = moved || keyHeld || !!this._flyInWait || now < (this._flyInUntil || 0) || !!this._repositionMode
                     || !!this._wallsFading || this._shadowDirty || now < (this._wakeUntil || 0);
-                if (!busy && now - (this._lastDrawAt || 0) < 1000) return;
+                if (!busy && now - (this._lastDrawAt || 0) < 1000) { this._perfLast = 0; return; }
             }
             this._lastDrawAt = now;
 
@@ -3579,6 +3659,7 @@ export class LanFlowMap {
             // The crash guard's boot flag clears once 120 frames have actually drawn on the high tier (never counting
             // ticks skipped off screen or while still).
             if (this._guardFrames > 0 && --this._guardFrames === 0) { try { localStorage.removeItem(DETAIL_BOOT_KEY); } catch { } }
+            if (this._perfWatch) this._watchFrames(now);
             // After the render we have up-to-date matrixWorld for every node group;
             // project them to screen space for the floating DOM labels and WAN pills.
             this._updateFloatingLabels();
@@ -4843,6 +4924,7 @@ export class LanFlowMap {
         detailRow.addEventListener('click', () => this._applyTier(this._tier === 'high' ? 'low' : 'high', true));
         controlsBody.appendChild(detailRow);
         this._panels.detailRow = detailRow;
+        this._setDetailTip();
         // Clients taken out with Hide Device: the count, and the way to bring them back.
         const hiddenRow = document.createElement('div');
         hiddenRow.className = 'lan-flow-map-toggle lan-flow-map-hidden-row';
