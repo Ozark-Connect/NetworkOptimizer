@@ -139,6 +139,9 @@ const DETAIL_BOOT_KEY = 'lanFlowMapDetailBoot';
 // The frame monitor (_watchFrames). 'auto-low' in DETAIL_KEY is its downgrade, kept apart from a choice on the toggle;
 // the strike count caps how often it may lift one, so a device that is fast only on low cannot flap between views.
 const DETAIL_STRIKES_KEY = 'lanFlowMapDetailStrikes';
+// The GPU the learned state (auto-low, strikes, resolution levels) was learned on: one browser can move between GPUs
+// (a hybrid laptop, a desktop forced onto its integrated one).
+const DETAIL_GPU_KEY = 'lanFlowMapDetailGpu';
 const DETAIL_MAX_STRIKES = 2;
 const PERF_SETTLE_MS = 1500;
 // A window closes early when frames are far too slow to need the full 3 s to tell: 1 s and 8 frames under 15 fps.
@@ -968,6 +971,7 @@ export class LanFlowMap {
         const forced = new URLSearchParams(window.location.search).get('detail');
         if (forced === 'high' || forced === 'low') return forced;
         this._resWatch = true;
+        this._forgetOtherGpu();
         let saved = null;
         try { saved = localStorage.getItem(DETAIL_KEY); } catch { return this._isTouch ? 'low' : 'high'; }
         let tier;
@@ -983,6 +987,30 @@ export class LanFlowMap {
         this._tier = tier;
         this._loadPixelCap();
         return tier;
+    }
+
+    // A browser now on another GPU than the one its state was learned on starts over: 'auto-low', the strikes and
+    // every resolution level go. A choice on the toggle ('high' or 'low') stays. The GPU's name comes from a throwaway
+    // context, since the map's own is made after the tier is picked.
+    _forgetOtherGpu() {
+        let gpu = '';
+        try {
+            const gl = document.createElement('canvas').getContext('webgl2');
+            if (gl) {
+                const ext = gl.getExtension('WEBGL_debug_renderer_info');
+                gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+                gl.getExtension('WEBGL_lose_context')?.loseContext();
+            }
+        } catch { }
+        if (!gpu) return;
+        try {
+            const was = localStorage.getItem(DETAIL_GPU_KEY);
+            localStorage.setItem(DETAIL_GPU_KEY, gpu);
+            if (was === null || was === gpu) return;
+            if (localStorage.getItem(DETAIL_KEY) === 'auto-low') localStorage.removeItem(DETAIL_KEY);
+            localStorage.removeItem(DETAIL_STRIKES_KEY);
+            for (const k of ['', 'Fs', 'Low', 'LowFs']) localStorage.removeItem(DETAIL_PX_KEY + k);
+        } catch { }
     }
 
     _autoStrikes() {
