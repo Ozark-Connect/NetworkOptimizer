@@ -527,7 +527,7 @@ const SIGNAL_RAMP_M = 1.0;
 const SIGNAL_OTHER_AP_PENALTY_DB = 20;
 // Also the nearest a client is drawn to its own AP, center to center in plan. 2 m, not less: bodies draw larger than
 // real (screen-sized when zoomed out), so a 1 m gap still read as the client sitting on the AP.
-const SIGNAL_FIT_MIN_M = 2.0;
+const SIGNAL_FIT_MIN_M = 1.75;
 const SIGNAL_FIT_STEP_M = 0.25;
 const SIGNAL_FIT_MISS_DB = 3;
 // A placed-by-signal client moves once its signal, smoothed with a TAU_MS time constant, is DB from the signal it was
