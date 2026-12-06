@@ -140,7 +140,10 @@ const DETAIL_BOOT_KEY = 'lanFlowMapDetailBoot';
 // the strike count caps how often it may lift one, so a device that is fast only on low cannot flap between views.
 const DETAIL_STRIKES_KEY = 'lanFlowMapDetailStrikes';
 const DETAIL_MAX_STRIKES = 2;
-const PERF_SETTLE_MS = 3000;
+const PERF_SETTLE_MS = 1500;
+// A window closes early when frames are far too slow to need the full 3 s to tell: 1 s and 8 frames under 15 fps.
+const PERF_EARLY_MS = 1000;
+const PERF_EARLY_FRAMES = 8;
 const PERF_WINDOW_MS = 3000;
 const PERF_LOW_GAP_MS = 1000 / 30;
 // The floor holds even over a choice on the toggle: two windows in a row under 15 fps is not a usable map.
@@ -1092,7 +1095,11 @@ export class LanFlowMap {
         const gap = now - last;
         this._perfGaps.push(gap);
         this._perfSum += gap;
-        if (this._perfSum < PERF_WINDOW_MS) return;
+        if (this._perfSum < PERF_WINDOW_MS) {
+            const n = this._perfGaps.length;
+            if (this._perfSum < PERF_EARLY_MS || n < PERF_EARLY_FRAMES || this._perfSum / n <= PERF_FLOOR_GAP_MS / 2) return;
+            if ([...this._perfGaps].sort((a, b) => a - b)[n >> 1] <= PERF_FLOOR_GAP_MS) return;
+        }
         const gaps = this._perfGaps.sort((a, b) => a - b);
         const median = gaps[gaps.length >> 1];
         const mean = this._perfSum / gaps.length;
@@ -1142,8 +1149,9 @@ export class LanFlowMap {
         }
     }
 
-    // ?fps in the page URL: a debug readout of drawn frames per second, the tier, the frame monitor's mode, and the
-    // median gap of its last window. Drawn frames only, so a still, paused map reads about 1 fps.
+    // ?fps in the page URL: a debug readout of drawn frames per second, the tier, the resolution level and canvas
+    // size, the main-thread time per frame (JS and command submission), the frame monitor's tier mode, and the median
+    // gap of its last window. Drawn frames only, so a still, paused map reads about 1 fps.
     _tickFps(now) {
         if (!this._fpsEl) {
             if (!this.stage) return;
@@ -1159,9 +1167,12 @@ export class LanFlowMap {
         if (now - this._fpsSince < 500) return;
         const fps = Math.round(this._fpsCount * 1000 / (now - this._fpsSince));
         const median = this._perfMedian ? `${this._perfMedian.toFixed(1)} ms` : '-';
-        this._fpsEl.textContent = `${fps} fps · ${this._tier} · ${this._pixelRatio}x px · ${this._msaaSamples()}x MSAA · monitor ${this._perfWatch || 'off'} · median ${median}`;
+        const cpu = this._fpsCount > 1 ? ((this._fpsCpu || 0) / (this._fpsCount - 1)).toFixed(1) : '-';
+        this._fpsEl.textContent = `${fps} fps · ${this._tier} · ${this._pixelRatio}x px (${this.canvas.width}x${this.canvas.height})`
+            + ` · ${this._msaaSamples()}x MSAA · main ${cpu} ms · monitor ${this._perfWatch || 'off'} · median ${median}`;
         this._fpsSince = now;
         this._fpsCount = 0;
+        this._fpsCpu = 0;
     }
 
     // A touch device starting high: the boot flag, set until 120 frames have rendered. Found set, the last high
@@ -3586,6 +3597,7 @@ export class LanFlowMap {
             // Use modulo (not reset) to preserve leftover time and avoid drift
             // that would settle the effective cap below the target.
             accumulator = accumulator % this._frameMs;
+            const cpuT0 = performance.now();
 
             // The fly-in waits for two smooth frames in a row (under 50 ms), or 3 s at most; a touch from the viewer
             // while it waits cancels it, so it never pulls the view away from them.
@@ -3817,11 +3829,12 @@ export class LanFlowMap {
             // The crash guard's boot flag clears once 120 frames have actually drawn on the high tier (never counting
             // ticks skipped off screen or while still).
             if (this._guardFrames > 0 && --this._guardFrames === 0) { try { localStorage.removeItem(DETAIL_BOOT_KEY); } catch { } }
-            if (this._perfWatch) this._watchFrames(now);
+            if (this._perfWatch || this._resWatch) this._watchFrames(now);
             if (this._fpsOn) this._tickFps(now);
             // After the render we have up-to-date matrixWorld for every node group;
             // project them to screen space for the floating DOM labels and WAN pills.
             this._updateFloatingLabels();
+            if (this._fpsOn) this._fpsCpu = (this._fpsCpu || 0) + performance.now() - cpuT0;
         });
     }
 
