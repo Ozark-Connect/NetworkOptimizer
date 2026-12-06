@@ -151,14 +151,16 @@ const PERF_FLOOR_GAP_MS = 1000 / 15;
 const PERF_FLOOR_WINDOWS = 2;
 const PERF_PEGGED_GAP_MS = 1000 / 55;
 const PERF_PEGGED_WINDOWS = 3;
-// Dynamic resolution (_pxLevels): a slow window lowers the pixel ratio before the tier drops, toward about 45 fps
+// Dynamic resolution (_pxLevels): a slow window lowers the pixel ratio before the tier drops, toward about 35 fps
 // (pixels scale with its square); the low tier goes below native size, upscaled, because a weak integrated GPU is
 // still pixel-bound there. A window near the cap climbs back one level, never to one found slow since the last
 // resize. The level is saved per browser and per tier.
 const DETAIL_PX_KEY = 'lanFlowMapDetailPx';
 const PX_STEPS = [2, 1.5, 1.25, 1];
-const PX_STEPS_LOW = [1.5, 1.25, 1, 0.85, 0.75, 0.67, 0.5];
-const PERF_TARGET_GAP_MS = 1000 / 45;
+// 0.67 is the floor: at 0.5 the upscaled map is too rough to read.
+const PX_STEPS_LOW = [1.5, 1.25, 1, 0.85, 0.75, 0.67];
+// 35, not 30: the level is picked by pixel count alone, and the costs that do not shrink with it land it a little lower.
+const PERF_TARGET_GAP_MS = 1000 / 35;
 const PERF_UP_WINDOWS = 2;
 const AUTO_LOW_TIP = 'Turned off for optimal FPS on this device';
 
@@ -1057,7 +1059,7 @@ export class LanFlowMap {
         return { width, height };
     }
 
-    // The level after a slow window: at least one down, further when the pixel ratio that should reach about 45 fps
+    // The level after a slow window: at least one down, further when the pixel ratio that should reach about 35 fps
     // lies deeper. Null when there is none, and on high when even native size would be too slow: the tier drops.
     _downLevel(median) {
         const low = this._tier === 'low';
