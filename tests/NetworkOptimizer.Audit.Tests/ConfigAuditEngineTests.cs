@@ -1430,7 +1430,8 @@ public class ConfigAuditEngineTests
     [Theory]
     [InlineData(true, "native", false, "0", true, true, IssueTypes.SwitchAclCoverageGap)]
     [InlineData(false, "native", false, "0", true, true, IssueTypes.SwitchAclCapabilityLimit)]
-    [InlineData(true, "all", false, "0", true, true, IssueTypes.SwitchAclCapabilityLimit)]
+    [InlineData(true, "all", false, "0", true, true, IssueTypes.SwitchAclCoverageGap)]
+    [InlineData(true, "customize", false, "0", true, true, IssueTypes.SwitchAclCoverageGap)]
     [InlineData(true, "native", true, "0", true, true, IssueTypes.SwitchAclCapabilityLimit)]
     [InlineData(true, "native", false, "null", true, true, IssueTypes.SwitchAclCoverageGap)]
     [InlineData(true, "native", false, "128", true, true, null)]
@@ -1503,6 +1504,8 @@ public class ConfigAuditEngineTests
     [InlineData("MAC", "gateway", 0, 0, true, true)]
     [InlineData("MAC", "gateway", 128, 0, true, false)]
     [InlineData("MAC", "gateway", 0, 0, false, false)]
+    [InlineData("MAC", "gateway-only", 128, 128, true, true)]
+    [InlineData("MAC", "gateway-isolated-port", 0, 0, true, false)]
     [InlineData("MAC-allow-one-way", "gateway", 0, 0, true, true)]
     [InlineData("MAC-allow-all", "gateway", 0, 0, true, false)]
     [InlineData("MAC-allow-path", "gateway", 0, 0, true, false)]
@@ -1510,6 +1513,8 @@ public class ConfigAuditEngineTests
     [InlineData("MAC-allow-shadowed", "gateway", 0, 0, true, true)]
     [InlineData("IPV4", "gateway", 0, 0, true, true)]
     [InlineData("IPV4", "gateway-direct", 0, 128, true, true)]
+    [InlineData("IPV4", "gateway-only", 128, 128, true, true)]
+    [InlineData("IPV4", "gateway-isolated-port", 0, 0, true, true)]
     [InlineData("IPV4", "gateway-shared", 0, 0, true, true)]
     [InlineData("IPV4", "gateway-lag", 0, 0, true, true)]
     [InlineData("IPV4", "gateway-lag", 0, 128, true, false)]
@@ -1522,6 +1527,7 @@ public class ConfigAuditEngineTests
     [InlineData("IPV4", "switch", 0, 0, true, true)]
     [InlineData("IPV4", "unknown", 0, 0, true, false)]
     [InlineData("L3", "gateway", 0, 0, true, true)]
+    [InlineData("L3", "gateway-only", 128, 128, true, true)]
     [InlineData("L3", "gateway", 0, 128, true, false)]
     [InlineData("L3", "gateway", 0, null, true, true)]
     [InlineData("L3", "gateway", 0, 0, false, false)]
@@ -1551,7 +1557,9 @@ public class ConfigAuditEngineTests
         var l3Exception = type.StartsWith("L3-allow-", StringComparison.Ordinal);
         var destinationNetwork = sameVlan ? "iot" : "core";
         var switchRouter = routerKind == "switch";
-        var directToGateway = routerKind == "gateway-direct";
+        var gatewayOnly = routerKind == "gateway-only";
+        var directToGateway = gatewayOnly || routerKind == "gateway-direct";
+        var isolatedPort = routerKind == "gateway-isolated-port" ? "true" : "false";
         var clientLag = routerKind.StartsWith("gateway-lag", StringComparison.Ordinal);
         var lagLink = routerKind == "gateway-lag-uplink"
             ? """, {"port_idx":5,"up":true,"is_uplink":true,"lag_idx":0,"aggregated_by":4}"""
@@ -1641,7 +1649,7 @@ public class ConfigAuditEngineTests
 
         var clients = new List<UniFiClientResponse>
         {
-            new() { IsWired = true, SwMac = leftMac, SwPort = 3, Mac = sourceMac, Ip = "192.0.2.4",
+            new() { IsWired = true, SwMac = gatewayOnly ? routerMac : leftMac, SwPort = 3, Mac = sourceMac, Ip = "192.0.2.4",
                 NetworkId = "iot", Vlan = 6, LastSeen = now }
         };
         if (clientLag || routerKind == "gateway-shared")
@@ -1659,7 +1667,7 @@ public class ConfigAuditEngineTests
                     { "_id":"left","name":"Source switch","mac":"{{leftMac}}","type":"usw","adopted":true,"state":1,
                       "switch_caps":{"max_custom_mac_acls":0,"max_custom_ip_acls":0,"max_global_acls":0},
                       "uplink":{"uplink_mac":"{{beforeMac}}","port_idx":8,"uplink_remote_port":1},
-                      "port_table":[{"port_idx":3,"up":true,"forward":"native","native_networkconf_id":"iot"},
+                      "port_table":[{"port_idx":3,"up":true,"forward":"native","native_networkconf_id":"iot","isolation":{{isolatedPort}}},
                                     {"port_idx":8,"up":true,"forward":"all","is_uplink":true}] },
                     { "_id":"right","name":"Destination switch","mac":"{{rightMac}}","type":"usw","adopted":true,"state":1,
                       "switch_caps":{"max_custom_mac_acls":0,"max_custom_ip_acls":0,"max_global_acls":0},
@@ -1678,7 +1686,8 @@ public class ConfigAuditEngineTests
                     { "_id":"router","name":"Router","mac":"{{routerMac}}","type":"{{(switchRouter ? "usw" : "udm")}}","adopted":true,"state":1,
                       "switch_caps":{"max_custom_mac_acls":0,"max_custom_ip_acls":0,"max_global_acls":0},
                       "port_table":[{"port_idx":1,"up":true,"forward":"all"},{"port_idx":2,"up":true,"forward":"all"},
-                                    {"port_idx":4,"up":true,"forward":"native","native_networkconf_id":"core"}],
+                                    {"port_idx":3,"up":true,"forward":"native","native_networkconf_id":"iot"},
+                                    {"port_idx":4,"up":true,"forward":"native","native_networkconf_id":"{{destinationNetwork}}"}],
                       "network_table":[{"_id":"iot","name":"IoT","vlan":6,"purpose":"corporate","gateway_interface_name":"br6","ip_subnet":"192.0.2.1/24"},
                                        {"_id":"core","name":"Core","vlan":7,"purpose":"corporate","gateway_interface_name":"br7","ip_subnet":"198.51.100.1/24"}] },
                     { "_id":"off-path","name":"Off-path capable switch","mac":"{{offPathMac}}","type":"usw","adopted":true,"state":1,
@@ -1708,11 +1717,15 @@ public class ConfigAuditEngineTests
         {
             var gap = gaps.Should().ContainSingle().Which;
             var destinationName = directToGateway ? "Router" : "Destination switch";
-            gap.Message.Should().Contain("Source switch port(s) 3").And.Contain($"{destinationName} port(s) 4");
+            var sourceName = gatewayOnly ? "Router" : "Source switch";
+            if (gatewayOnly && sameVlan)
+                gap.Message.Should().Contain("Router ports 3, 4");
+            else
+                gap.Message.Should().Contain($"{sourceName} port(s) 3").And.Contain($"{destinationName} port(s) 4");
             if (!macException)
                 gap.Message.Should().Contain(builtInL3 ? "L3 Network Isolation" : "Test transit block");
             if (builtInL3)
-                gap.Message.Should().Contain($"{destinationName} port(s) 4 ↔ IoT (VLAN 6), Source switch port(s) 3");
+                gap.Message.Should().Contain($"{destinationName} port(s) 4 ↔ IoT (VLAN 6), {sourceName} port(s) 3");
             if (sameVlan)
                 gap.Message.Should().Contain("Device Isolation");
             else
@@ -1724,7 +1737,7 @@ public class ConfigAuditEngineTests
         if (builtInL3)
         {
             var advisories = result.Issues.Where(i => i.Type == IssueTypes.SwitchAclCapabilityLimit);
-            if ((type == "L3" || l3Exception) && !expectGap)
+            if ((type == "L3" || l3Exception) && (!expectGap || gatewayOnly))
                 advisories.Should().ContainSingle().Which.Message.Should().Contain("L3 Network Isolation");
             else
                 advisories.Should().NotContain(i => i.Message.Contains("L3 Network Isolation", StringComparison.Ordinal));
@@ -1785,18 +1798,21 @@ public class ConfigAuditEngineTests
     }
 
     [Theory]
-    [InlineData(1, IssueTypes.SwitchAclCoverageGap)]
-    [InlineData(4, IssueTypes.SwitchAclCapabilityLimit)]
-    public async Task RunAudit_DeviceIsolationCoverage_TreatsAbsentCapabilitiesAsZero(int state, string expectedIssue)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunAudit_DeviceIsolationCoverage_DistinguishesMissingCapabilityObjectFromOmittedCounters(bool omitCapabilities)
     {
         using var settings = JsonDocument.Parse("""[{"key":"global_switch","acl_device_isolation":["net-iot"]}]""");
-        var request = CreateAclAuditRequest(true, "native", false, "null", 0, true, settings.RootElement,
-            state: state, omitCapabilities: true);
+        var request = CreateAclAuditRequest(true, "native", false, null, 0, true, settings.RootElement,
+            omitCapabilities: omitCapabilities);
 
         var result = await _engine.RunAuditAsync(request);
 
-        result.Issues.Where(i => i.Type is IssueTypes.SwitchAclCapabilityLimit or IssueTypes.SwitchAclCoverageGap)
-            .Should().ContainSingle().Which.Type.Should().Be(expectedIssue);
+        var findings = result.Issues.Where(i => i.Type is IssueTypes.SwitchAclCapabilityLimit or IssueTypes.SwitchAclCoverageGap);
+        if (omitCapabilities)
+            findings.Should().BeEmpty();
+        else
+            findings.Should().ContainSingle().Which.Type.Should().Be(IssueTypes.SwitchAclCoverageGap);
     }
 
     [Fact]
@@ -1897,8 +1913,8 @@ public class ConfigAuditEngineTests
     }
 
     private static AuditRequest CreateAclAuditRequest(bool secondClient, string secondPortMode, bool stale,
-        string macCapacity, int ipCapacity, bool adopted, JsonElement? settings = null, JsonElement? rules = null,
-        bool sharedPort = false, bool aggregate = false, int state = 1, bool omitCapabilities = false)
+        string? macCapacity, int ipCapacity, bool adopted, JsonElement? settings = null, JsonElement? rules = null,
+        bool sharedPort = false, bool aggregate = false, bool omitCapabilities = false)
     {
         const string switchMac = "02:00:00:00:00:01";
         var now = DateTimeOffset.UtcNow;
@@ -1910,7 +1926,9 @@ public class ConfigAuditEngineTests
                 clients[1].SwPort = 3;
         }
 
-        var capabilities = omitCapabilities ? "" :
+        var capabilities = omitCapabilities ? "" : macCapacity == null ? """
+            "switch_caps": {},
+            """ :
             $$"""
             "switch_caps": { "max_custom_mac_acls": {{macCapacity}}, "max_custom_ip_acls": {{ipCapacity}}, "max_global_acls": 0 },
             """;
@@ -1918,12 +1936,13 @@ public class ConfigAuditEngineTests
         {
             DeviceDataJson = $$"""
                 { "data": [{ "_id": "test-switch", "name": "Test switch", "type": "usw",
-                    "mac": "{{switchMac}}", "adopted": {{(adopted ? "true" : "false")}}, "state": {{state}},
+                    "mac": "{{switchMac}}", "adopted": {{(adopted ? "true" : "false")}}, "state": 1,
                     {{capabilities}}
                     "port_table": [
                         { "port_idx": 3, "up": true, "forward": "native", "native_networkconf_id": "net-iot",
                           "op_mode": "{{(aggregate ? "aggregate" : "switch")}}" },
-                        { "port_idx": 4, "up": true, "forward": "{{secondPortMode}}", "native_networkconf_id": "net-iot" }
+                        { "port_idx": 4, "up": true, "forward": "{{secondPortMode}}", "native_networkconf_id": "net-iot",
+                          "tagged_vlan_mgmt": "{{(secondPortMode == "customize" ? "block_all" : "auto")}}" }
                     ]
                 }] }
                 """,

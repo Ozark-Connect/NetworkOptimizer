@@ -136,6 +136,9 @@ public class SwitchCapabilities
 {
     private readonly int? _reportedCustomMacAclCapacity;
 
+    /// <summary>Whether UniFi supplied a switch capability object, even if it omitted the ACL counters.</summary>
+    internal bool HasReportedCapabilities { get; init; }
+
     /// <summary>
     /// Maximum number of custom MAC ACLs supported, with zero as a fallback for existing callers
     /// </summary>
