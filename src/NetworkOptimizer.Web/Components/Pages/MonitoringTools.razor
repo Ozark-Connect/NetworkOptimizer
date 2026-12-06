@@ -15,6 +15,7 @@
 @using NetworkOptimizer.Storage.Models
 @inject IAuthorizationService Authz
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 @inject NetworkOptimizer.Storage.Services.SiteDbContextFactory SiteDb
 @inject IDbContextFactory<NetworkOptimizerDbContext> MainDbFactory
 @inject AgentTunnelRegistry TunnelRegistry
@@ -1587,12 +1588,32 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
     // The target list's pick. An address from anywhere else (typed, or a link's ?target=) is a custom address.
     private string _targetPreset = string.Empty;
 
-    private void ClearTargetPreset() => _targetPreset = string.Empty;
+    private void ClearTargetPreset()
+    {
+        _targetPreset = string.Empty;
+        ConsumeLinkedTarget();
+    }
+
+    /// <summary>
+    /// The user picked their own target: drop the link's ?target= and ?run= from the address bar, so a reload or a
+    /// copied URL carries what is in the box, not the link's target. ?from= stays: the vantage is still the link's.
+    /// </summary>
+    private void ConsumeLinkedTarget()
+    {
+        if (string.IsNullOrEmpty(TargetParam) && string.IsNullOrEmpty(RunParam)) return;
+        // Marked applied first, so the navigation's parameter pass does not re-apply ?from= over the user's vantage.
+        if (_appliedLink != null) _appliedLink = (null, FromParam, null);
+        var uri = Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["target"] = null, ["run"] = null });
+        // No fragment: navigating to #run-a-probe again would scroll the page while the user types.
+        var hash = uri.IndexOf('#');
+        Navigation.NavigateTo(hash < 0 ? uri : uri[..hash], forceLoad: false, replace: true);
+    }
 
     private void OnTargetPresetChange(ChangeEventArgs e)
     {
         var v = e.Value?.ToString() ?? string.Empty;
         _targetPreset = v;
+        if (!string.IsNullOrEmpty(v)) ConsumeLinkedTarget();
         if (string.IsNullOrEmpty(v)) return;
         if (v.StartsWith("ext:"))
         {
