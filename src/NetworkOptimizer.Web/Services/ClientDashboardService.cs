@@ -2777,7 +2777,7 @@ public class ClientDashboardService
     {
         var sb = new StringBuilder();
         sb.Append(path.SourceMac).Append('|').Append(path.DestinationMac).Append('|');
-        sb.Append(path.RequiresRouting).Append('|');
+        sb.Append(path.IsRouted).Append('|');
         foreach (var hop in path.Hops)
         {
             sb.Append(hop.Order).Append(',');

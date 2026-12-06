@@ -401,7 +401,7 @@
                 </div>
             }
 
-            @if (PathAnalysis.Path.RequiresRouting && !PathAnalysis.Path.IsExternalPath)
+            @if (PathAnalysis.Path.IsRouted && !PathAnalysis.Path.IsExternalPath)
             {
                 <div class="routing-badge">
                     <AppIcon Name="routed" /> Inter-VLAN via @(PathAnalysis.Path.GatewayDevice ?? "gateway")

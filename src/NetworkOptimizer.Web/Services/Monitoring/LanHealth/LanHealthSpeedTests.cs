@@ -29,9 +29,9 @@ public static class LanHealthSpeedTests
             {
                 var path = r.PathAnalysis!.Path!;
                 var macs = path.Hops.OrderBy(h => h.Order).Select(h => LanLinkBuilder.Mac(h.DeviceMac)).Where(m => m.Length > 0).ToList();
-                var shape = $"{path.TheoreticalMaxMbps}|{path.Hops.Count}|{r.Direction}|{r.ParallelStreams}|{path.RequiresRouting}";
+                var shape = $"{path.TheoreticalMaxMbps}|{path.Hops.Count}|{r.Direction}|{r.ParallelStreams}|{path.IsRouted}";
                 return new Test(DateTime.SpecifyKind(r.TestTime, DateTimeKind.Utc), r.DownloadBitsPerSecond / 1e6, r.UploadBitsPerSecond / 1e6,
-                    r.DownloadRetransmits + r.UploadRetransmits, shape, r.Direction.ToString(), path.RequiresRouting, macs,
+                    r.DownloadRetransmits + r.UploadRetransmits, shape, r.Direction.ToString(), path.IsRouted, macs,
                     r.Id, string.IsNullOrWhiteSpace(r.DeviceName) ? r.DeviceHost : r.DeviceName, r.Direction);
             })
             .ToList();
