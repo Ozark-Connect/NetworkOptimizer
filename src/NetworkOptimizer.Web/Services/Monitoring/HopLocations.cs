@@ -90,10 +90,31 @@ public static class HopLocations
         // The placed hop with the lowest round trip is the nearest to where the trace started: usually
         // the access ISP's edge, whose GeoLite2 city is close to the site. A country-only location is
         // the country's center, which says nothing about where the trace started.
-        var nearest = list
-            .Where(h => geoByAddress[h.Address!] is { City.Length: > 0, Latitude: not null, Longitude: not null })
-            .OrderBy(h => h.MinRttMs ?? double.MaxValue)
-            .FirstOrDefault();
+        // A GeoLite2 city another hop's city rules out a few ms away cannot be the start: the block is not
+        // geolocated (a carrier core read San Diego and Miami 1.2 ms apart), and neither city places anything.
+        // Only the start's: later clashes are settled by the trace's end in the destination's network.
+        var clashes = Contradictions(list, geoByAddress, overrides);
+        var contradicted = new Dictionary<string, (string City, string OtherCity, double GapMs)>(StringComparer.OrdinalIgnoreCase);
+        (string? Address, string? Hostname, double? MinRttMs) nearest;
+        while (true)
+        {
+            nearest = list
+                .Where(h => !contradicted.ContainsKey(h.Address!))
+                .Where(h => geoByAddress[h.Address!] is { City.Length: > 0, Latitude: not null, Longitude: not null })
+                .OrderBy(h => h.MinRttMs ?? double.MaxValue)
+                .FirstOrDefault();
+            if (nearest.Address is not { } candidate || !clashes.TryGetValue(candidate, out var against)) break;
+            foreach (var (other, gap) in against)
+            {
+                contradicted.TryAdd(candidate, (geoByAddress[candidate].City!, geoByAddress[other].City!, gap));
+                contradicted.TryAdd(other, (geoByAddress[other].City!, geoByAddress[candidate].City!, gap));
+            }
+        }
+        foreach (var address in contradicted.Keys)
+        {
+            var g = geoByAddress[address];
+            geoByAddress[address] = new GeoInfo { CountryCode = g.CountryCode, Asn = g.Asn, AsnOrg = g.AsnOrg };
+        }
         // A city set by hand for that hop stands in for GeoLite2's.
         (double, double)? vantage = nearest.Address is not { } at ? null
             : overrides != null && overrides.TryGetValue(at, out var setAt) ? (setAt.Latitude, setAt.Longitude)
@@ -183,6 +204,11 @@ public static class HopLocations
                 result[h.Address!] = string.Equals(g.CountryCode, far.Anchor.CountryCode, StringComparison.OrdinalIgnoreCase)
                     ? new HopLocationView(g.CountryCode, CountryName(g.CountryCode!), tooltip)
                     : new HopLocationView(null, "-", tooltip);
+            }
+            else if (g is { CountryCode.Length: > 0 } && contradicted.TryGetValue(h.Address!, out var clash))
+            {
+                result[h.Address!] = new HopLocationView(g.CountryCode, CountryName(g.CountryCode!),
+                    $"GeoLite2 says {clash.City}: too far from {clash.OtherCity} for {clash.GapMs:0.0} ms.");
             }
             else if (g is { CountryCode.Length: > 0 })
             {
@@ -316,6 +342,40 @@ public static class HopLocations
             bounded[i] = bounded[i] with { MinRttMs = lowest };
         }
         return bounded;
+    }
+
+    /// <summary>
+    /// For each hop, the hops whose GeoLite2 city rules out its own: within <see cref="NeighborGapMs"/> of each other on
+    /// their own replies, yet farther apart than that gap and both accuracy radii allow. GeoLite2 gives no way to tell
+    /// which is right. Hops set by hand, named by a hostname, or anycast are not GeoLite2's to judge.
+    /// </summary>
+    private static Dictionary<string, List<(string Address, double GapMs)>> Contradictions(
+        List<(string? Address, string? Hostname, double? MinRttMs)> list, Dictionary<string, GeoInfo> geo,
+        IReadOnlyDictionary<string, HopLocationSetting>? overrides)
+    {
+        var found = new Dictionary<string, List<(string, double)>>(StringComparer.OrdinalIgnoreCase);
+        var cities = list
+            .Where(h => h.MinRttMs != null && !AnycastAddresses.Contains(h.Address)
+                && (overrides == null || !overrides.ContainsKey(h.Address!))
+                && RouterHostnameLocator.Locate(h.Hostname, h.MinRttMs, null) == null
+                && geo[h.Address!] is { City.Length: > 0, Latitude: not null, Longitude: not null })
+            .DistinctBy(h => h.Address, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        for (var i = 0; i < cities.Count; i++)
+        {
+            for (var j = i + 1; j < cities.Count; j++)
+            {
+                var gap = Math.Abs(cities[i].MinRttMs!.Value - cities[j].MinRttMs!.Value);
+                if (gap > NeighborGapMs) continue;
+                GeoInfo a = geo[cities[i].Address!], b = geo[cities[j].Address!];
+                var km = GeoDistance.Kilometers(a.Latitude!.Value, a.Longitude!.Value, b.Latitude!.Value, b.Longitude!.Value)
+                    - (a.AccuracyRadiusKm ?? 0) - (b.AccuracyRadiusKm ?? 0);
+                if (km <= gap * RouterHostnameLocator.KmPerMsRtt + RouterHostnameLocator.VantageSlackKm) continue;
+                (found.TryGetValue(cities[i].Address!, out var x) ? x : found[cities[i].Address!] = new()).Add((cities[j].Address!, gap));
+                (found.TryGetValue(cities[j].Address!, out var y) ? y : found[cities[j].Address!] = new()).Add((cities[i].Address!, gap));
+            }
+        }
+        return found;
     }
 
     /// <summary>A hop other hops are placed against.</summary>

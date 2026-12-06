@@ -647,6 +647,33 @@ public class HopLocationsTests
     }
 
     [Fact]
+    public void Resolve_TwoGeoLite2CitiesThatCannotBothBeRight_NeitherIsTheStart()
+    {
+        // A carrier core whose block GeoLite2 places in San Diego and Miami on hops 1.2 ms apart. The lower one
+        // was the start and lent San Diego to every hop, anycast resolver included.
+        GeoInfo Geo(string address) => address switch
+        {
+            "198.51.100.13" => new GeoInfo { City = "Miami", CountryCode = "US", Latitude = 25.77, Longitude = -80.19, AccuracyRadiusKm = 20 },
+            "198.51.100.14" => new GeoInfo { City = "San Diego", CountryCode = "US", Latitude = 32.72, Longitude = -117.16, AccuracyRadiusKm = 20 },
+            _ => new GeoInfo { CountryCode = "US", Latitude = 37.75, Longitude = -97.82, AccuracyRadiusKm = 1000 },
+        };
+        var found = HopLocations.Resolve(
+        [
+            ("100.64.0.1", null, 0.4),
+            ("203.0.113.92", null, 70.9),
+            ("198.51.100.13", null, 80.3),
+            ("198.51.100.14", null, 79.1),
+            ("203.0.113.87", null, 79.4),
+            ("8.8.8.8", "dns.google", 49.8),
+        ], Geo);
+
+        found.Values.Should().NotContain(v => v.City == "San Diego" || v.City == "Miami");
+        found["198.51.100.14"].Text.Should().Be("United States");
+        found["198.51.100.14"].Tooltip.Should().Be("GeoLite2 says San Diego: too far from Miami for 1.2 ms.");
+        found["203.0.113.87"].Source.Should().Be(HopLocationSource.Country);
+    }
+
+    [Fact]
     public void Resolve_AnycastAtTheEnd_DoesNotRuleOutTheHostnameCityBeforeIt()
     {
         var found = HopLocations.Resolve(
