@@ -1438,8 +1438,8 @@ else
                 html += $"<div class='ap-popup-test-row'{clickAttr}>";
                 html += $"<span class='ap-popup-test-time'>{testTime}</span>";
                 html += $"<span class='ap-popup-test-speeds'>";
-                html += $"<span style='color:{dlColor}'>↓ {down:F0}</span>";
-                html += $"<span style='color:{ulColor}'>↑ {up:F0}</span>";
+                html += $"<span style='color:{dlColor}'>↓ {DisplayFormatters.FormatMbpsCompact(down)}</span>";
+                html += $"<span style='color:{ulColor}'>↑ {DisplayFormatters.FormatMbpsCompact(up)}</span>";
                 html += " Mbps</span>";
                 html += "</div>";
             }
@@ -1683,8 +1683,8 @@ else
         // Speed row
         html += $"<div class='wifi-tooltip-row wifi-tooltip-speed'>";
         var (popupDown, popupUp) = Pair(result);
-        html += $"<span class='speed-down'>↓ {popupDown:F0}</span> · ";
-        html += $"<span class='speed-up'>↑ {popupUp:F0}</span> Mbps";
+        html += $"<span class='speed-down'>↓ {DisplayFormatters.FormatMbpsCompact(popupDown)}</span> · ";
+        html += $"<span class='speed-up'>↑ {DisplayFormatters.FormatMbpsCompact(popupUp)}</span> Mbps";
         html += "</div>";
 
         // AP name if available (clickable to filter + open AP popup)

@@ -12,6 +12,19 @@ public static class DisplayFormatters
             ? (mbps / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " Gbps"
             : mbps.ToString(System.Globalization.CultureInfo.InvariantCulture) + " Mbps";
 
+    /// <summary>
+    /// A measured throughput as a bare number for compact spots (table cells, cards, map tooltips):
+    /// whole Mbps from 1 up ("942"), one decimal below ("0.4"), "&lt;0.1" for a nonzero value that
+    /// would round to zero, and "0" only for a true zero. A slow result never reads as 0 Mbps.
+    /// </summary>
+    public static string FormatMbpsCompact(double mbps) => mbps switch
+    {
+        <= 0 => "0",
+        < 0.05 => "<0.1",
+        < 0.95 => mbps.ToString("F1"),
+        _ => mbps.ToString("F0")
+    };
+
     /// <summary>A link rate for tight spots (chips, labels): "2.5G", "100M".</summary>
     public static string FormatLinkSpeedShort(int mbps) =>
         mbps >= 1000

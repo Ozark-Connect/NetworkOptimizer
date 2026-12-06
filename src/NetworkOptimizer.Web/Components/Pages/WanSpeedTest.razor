@@ -599,7 +599,7 @@
                                     <td class="show-mobile">
                                         @if (result.Success)
                                         {
-                                            <span>↓@result.DownloadMbps.ToString("F0") ↑@result.UploadMbps.ToString("F0")</span>
+                                            <span>↓@DisplayFormatters.FormatMbpsCompact(result.DownloadMbps) ↑@DisplayFormatters.FormatMbpsCompact(result.UploadMbps)</span>
                                         }
                                         else
                                         {

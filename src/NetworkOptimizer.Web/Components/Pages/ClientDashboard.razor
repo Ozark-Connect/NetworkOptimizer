@@ -822,7 +822,7 @@
                                                 <td>@FormatTimeShort(r.TestTime)</td>
                                                 <td class="hide-mobile"><span class="speed-down">@FormatSpeed(down, "F1")</span> Mbps</td>
                                                 <td class="hide-mobile"><span class="speed-up">@FormatSpeed(up, "F1")</span> Mbps</td>
-                                                <td class="show-mobile"><span class="speed-down">@FormatSpeed(down, "F0")</span> / <span class="speed-up">@FormatSpeed(up, "F0")</span></td>
+                                                <td class="show-mobile"><span class="speed-down">@FormatSpeedCompact(down)</span> / <span class="speed-up">@FormatSpeedCompact(up)</span></td>
                                                 @if (!HidesApRates)
                                                 {
                                                     <td class="hide-mobile">@RenderRate(r.WifiTxRateKbps, "speed-down")</td>
@@ -2832,7 +2832,7 @@
             severity = "info",
             title = "Speed Test",
             detail = $"Download {r.UploadMbps:F1} Mbps, Upload {r.DownloadMbps:F1} Mbps",
-            reading = $"{r.UploadMbps:F0} / {r.DownloadMbps:F0} Mbps",
+            reading = $"{DisplayFormatters.FormatMbpsCompact(r.UploadMbps)} / {DisplayFormatters.FormatMbpsCompact(r.DownloadMbps)} Mbps",
             actionId = r.Id,
             actionLabel = "Show in Test Results",
         }).ToList();
@@ -4559,6 +4559,10 @@
     /// </summary>
     private static string FormatSpeed(double mbps, string format) =>
         mbps > 0 ? mbps.ToString(format) : "-";
+
+    /// <summary>The compact form of <see cref="FormatSpeed"/>: whole Mbps, one decimal below 1.</summary>
+    private static string FormatSpeedCompact(double mbps) =>
+        mbps > 0 ? DisplayFormatters.FormatMbpsCompact(mbps) : "-";
 
     private static MarkupString RenderRate(long? rateKbps, string colorClass)
     {

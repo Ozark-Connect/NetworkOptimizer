@@ -6,6 +6,7 @@
 @using NetworkOptimizer.Storage.Models
 @using NetworkOptimizer.Storage.Helpers
 @using NetworkOptimizer.Core.Enums
+@using NetworkOptimizer.Core.Helpers
 @using NetworkOptimizer.UniFi
 @using NetworkOptimizer.UniFi.Models
 @using NetworkOptimizer.Core.Models
@@ -1025,7 +1026,7 @@
                                 </td>
                                 <td class="hide-mobile">@(result.Success && result.DownloadMbps > 0 ? result.DownloadMbps.ToString("F1") : "-")</td>
                                 <td class="hide-mobile">@(result.Success && result.UploadMbps > 0 ? result.UploadMbps.ToString("F1") : "-")</td>
-                                <td class="show-mobile">@(result.Success ? $"{(result.DownloadMbps > 0 ? $"↓{result.DownloadMbps:F0}" : "")}{(result.DownloadMbps > 0 && result.UploadMbps > 0 ? " " : "")}{(result.UploadMbps > 0 ? $"↑{result.UploadMbps:F0}" : "")}" : "-")</td>
+                                <td class="show-mobile">@(result.Success ? $"{(result.DownloadMbps > 0 ? $"↓{DisplayFormatters.FormatMbpsCompact(result.DownloadMbps)}" : "")}{(result.DownloadMbps > 0 && result.UploadMbps > 0 ? " " : "")}{(result.UploadMbps > 0 ? $"↑{DisplayFormatters.FormatMbpsCompact(result.UploadMbps)}" : "")}" : "-")</td>
                                 <td class="hide-mobile">@result.ParallelStreams</td>
                                 <td class="hide-mobile">
                                     @if (result.Success)

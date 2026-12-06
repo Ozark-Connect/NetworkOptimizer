@@ -355,7 +355,7 @@
                                             <span>-</span>
                                         }
                                     </td>
-                                    <td class="show-mobile">@($"{(result.DownloadMbps > 0 ? $"↓{result.DownloadMbps:F0}" : "")}{(result.DownloadMbps > 0 && result.UploadMbps > 0 ? " " : "")}{(result.UploadMbps > 0 ? $"↑{result.UploadMbps:F0}" : "")}")</td>
+                                    <td class="show-mobile">@($"{(result.DownloadMbps > 0 ? $"↓{DisplayFormatters.FormatMbpsCompact(result.DownloadMbps)}" : "")}{(result.DownloadMbps > 0 && result.UploadMbps > 0 ? " " : "")}{(result.UploadMbps > 0 ? $"↑{DisplayFormatters.FormatMbpsCompact(result.UploadMbps)}" : "")}")</td>
                                     <td class="hide-mobile">
                                         @if (result.PingMs.HasValue)
                                         {

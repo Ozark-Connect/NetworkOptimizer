@@ -4413,8 +4413,8 @@
 
         // Speed row
         html += "<div class='wifi-tooltip-row wifi-tooltip-speed'>";
-        html += $"<span class='wifi-speed-rx'>\u2193 {result.DownloadMbps:F0}</span> \u00b7 ";
-        html += $"<span class='wifi-speed-tx'>\u2191 {result.UploadMbps:F0}</span> Mbps";
+        html += $"<span class='wifi-speed-rx'>\u2193 {DisplayFormatters.FormatMbpsCompact(result.DownloadMbps)}</span> \u00b7 ";
+        html += $"<span class='wifi-speed-tx'>\u2191 {DisplayFormatters.FormatMbpsCompact(result.UploadMbps)}</span> Mbps";
         html += "</div>";
 
         // Footer with time and links

@@ -3,6 +3,7 @@
 @using NetworkOptimizer.Web.Services
 @using NetworkOptimizer.Storage.Models
 @using NetworkOptimizer.WiFi
+@using NetworkOptimizer.Core.Helpers
 @using Microsoft.AspNetCore.Components.Routing
 @inject DashboardService DashboardService
 @inject DashboardLayoutService LayoutService
@@ -728,8 +729,8 @@
                                 <a class="speed-test-row speed-test-row-link" href="@SpeedTestLinks.WanResult(test)" @onclick:stopPropagation>
                                     <span class="speed-test-device">@(test.WanName ?? test.WanNetworkGroup ?? "WAN")</span>
                                     <span class="speed-test-speeds">
-                                        <span class="speed-down">↓@test.DownloadMbps.ToString("F0")</span>
-                                        <span class="speed-up">↑@test.UploadMbps.ToString("F0")</span>
+                                        <span class="speed-down">↓@DisplayFormatters.FormatMbpsCompact(test.DownloadMbps)</span>
+                                        <span class="speed-up">↑@DisplayFormatters.FormatMbpsCompact(test.UploadMbps)</span>
                                     </span>
                                     <span class="speed-test-time">@test.TestTime.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DayTime, DisplayFormat.Culture)</span>
                                 </a>
@@ -778,7 +779,7 @@
                                     <span class="speed-test-speeds">
                                         @if (test.DownloadMbps > 0)
                                         {
-                                            <span class="speed-down">↓@test.DownloadMbps.ToString("F0")</span>
+                                            <span class="speed-down">↓@DisplayFormatters.FormatMbpsCompact(test.DownloadMbps)</span>
                                         }
                                         else
                                         {
@@ -786,7 +787,7 @@
                                         }
                                         @if (test.UploadMbps > 0)
                                         {
-                                            <span class="speed-up">↑@test.UploadMbps.ToString("F0")</span>
+                                            <span class="speed-up">↑@DisplayFormatters.FormatMbpsCompact(test.UploadMbps)</span>
                                         }
                                         else
                                         {
