@@ -67,12 +67,13 @@ public static class NetgearModelJsonParser
             stats.Nr5g = BuildSignalInfo(d, "nr5gsigRssi", "nr5gsigRsrp", "nr5gsigRsrq", "nr5gsigSnr");
         }
 
-        // Fallback: wwan.signalStrength is a flat object with rssi/rsrp/rsrq/sinr
+        // Fallback: wwan.signalStrength is a flat object with rssi/rsrp/rsrq/sinr.
+        // Firmware like the LM1200 emits 0 for unavailable fields (e.g. rssi, sinr, rscp, ecio).
         if (stats.Lte == null && stats.Nr5g == null &&
             wwan.TryGetProperty("signalStrength", out var sig) &&
             sig.ValueKind == JsonValueKind.Object)
         {
-            stats.Lte = BuildSignalInfo(sig, "rssi", "rsrp", "rsrq", "sinr");
+            stats.Lte = BuildSignalInfo(sig, "rssi", "rsrp", "rsrq", "sinr", skipZero: true);
         }
 
         bool hasNr5g = stats.Nr5g?.Rsrp.HasValue == true;
@@ -82,12 +83,26 @@ public static class NetgearModelJsonParser
         return stats;
     }
 
-    private static SignalInfo? BuildSignalInfo(JsonElement source, string rssiKey, string rsrpKey, string rsrqKey, string snrKey)
+    private static SignalInfo? BuildSignalInfo(
+        JsonElement source,
+        string rssiKey,
+        string rsrpKey,
+        string rsrqKey,
+        string snrKey,
+        bool skipZero = false)
     {
         var rssi = TryGetDouble(source, rssiKey);
         var rsrp = TryGetDouble(source, rsrpKey);
         var rsrq = TryGetDouble(source, rsrqKey);
         var snr = TryGetDouble(source, snrKey);
+
+        if (skipZero)
+        {
+            if (rssi == 0) rssi = null;
+            if (rsrp == 0) rsrp = null;
+            if (rsrq == 0) rsrq = null;
+            if (snr == 0) snr = null;
+        }
 
         if (!rsrp.HasValue && !rssi.HasValue && !snr.HasValue && !rsrq.HasValue)
         {
@@ -111,9 +126,8 @@ public static class NetgearModelJsonParser
         var pcc = FindPccEntry(wwan, arrayKey);
         if (pcc == null)
         {
-            if (hasNr5g) return null;
             var curBand = TryGetString(wwan, "curBand")
-                       ?? TryGetString(root, "wwanadv", "curBand");
+                       ?? (hasNr5g ? null : TryGetString(root, "wwanadv", "curBand"));
             return string.IsNullOrEmpty(curBand) ? null : ParseCurBand(curBand);
         }
 
