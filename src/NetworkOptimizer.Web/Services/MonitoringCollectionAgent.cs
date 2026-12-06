@@ -2239,7 +2239,8 @@ public class MonitoringCollectionAgent : BackgroundService
             prevState, iface.InOctets, iface.OutOctets, now, hcCounters, speedBps);
         _counterCache[key] = calc.NewState;
         var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
-        if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed) guard.Reset();
+        if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed && prevState is { } before)
+            guard.OctetsReset(before.InOctets, before.OutOctets);
 
         double? rateInBps = calc.RateInBps;
         double? rateOutBps = calc.RateOutBps;
@@ -2279,7 +2280,7 @@ public class MonitoringCollectionAgent : BackgroundService
         if (calc.IsUntrusted)
             return (rateInBps, rateOutBps);
 
-        var counters = guard.Check(iface.InErrors, iface.OutErrors, iface.InDiscards, iface.OutDiscards, now);
+        var counters = guard.Check(iface.InOctets, iface.OutOctets, iface.InErrors, iface.OutErrors, iface.InDiscards, iface.OutDiscards, now);
         _ = _influx.WriteInterfaceCountersAsync(
             deviceMac: mac,
             ifName: ifName,

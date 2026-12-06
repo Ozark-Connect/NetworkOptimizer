@@ -1590,7 +1590,8 @@ public class AgentProbeResultSink
                 prevState, sample.InOctets, sample.OutOctets, timestamp, sample.HcCounters, sample.SpeedBps);
             _counterCache[key] = calc.NewState;
             var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
-            if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed) guard.Reset();
+            if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed && prevState is { } before)
+                guard.OctetsReset(before.InOctets, before.OutOctets);
 
             switch (calc.Outcome)
             {
@@ -1701,7 +1702,7 @@ public class AgentProbeResultSink
             if (calc.IsUntrusted)
                 continue;
 
-            var counters = guard.Check(sample.ErrorsIn, sample.ErrorsOut, sample.DiscardsIn, sample.DiscardsOut, timestamp);
+            var counters = guard.Check(sample.InOctets, sample.OutOctets, sample.ErrorsIn, sample.ErrorsOut, sample.DiscardsIn, sample.DiscardsOut, timestamp);
             await influx.WriteInterfaceCountersAsync(
                 deviceMac: sample.DeviceMac,
                 ifName: sample.IfName,
