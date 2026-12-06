@@ -92,7 +92,8 @@ public static class HopLocations
         // the country's center, which says nothing about where the trace started.
         // A GeoLite2 city another hop's city rules out a few ms away cannot be the start: the block is not
         // geolocated (a carrier core read San Diego and Miami 1.2 ms apart), and neither city places anything.
-        // Only the start's: later clashes are settled by the trace's end in the destination's network.
+        // A city set by hand rules it out the same way, and stands. Only the start's: later clashes are settled
+        // by the trace's end in the destination's network.
         var clashes = Contradictions(list, geoByAddress, overrides);
         var contradicted = new Dictionary<string, (string City, string OtherCity, double GapMs)>(StringComparer.OrdinalIgnoreCase);
         (string? Address, string? Hostname, double? MinRttMs) nearest;
@@ -104,10 +105,10 @@ public static class HopLocations
                 .OrderBy(h => h.MinRttMs ?? double.MaxValue)
                 .FirstOrDefault();
             if (nearest.Address is not { } candidate || !clashes.TryGetValue(candidate, out var against)) break;
-            foreach (var (other, gap) in against)
+            foreach (var (other, otherCity, gap, set) in against)
             {
-                contradicted.TryAdd(candidate, (geoByAddress[candidate].City!, geoByAddress[other].City!, gap));
-                contradicted.TryAdd(other, (geoByAddress[other].City!, geoByAddress[candidate].City!, gap));
+                contradicted.TryAdd(candidate, (geoByAddress[candidate].City!, otherCity, gap));
+                if (!set) contradicted.TryAdd(other, (otherCity, geoByAddress[candidate].City!, gap));
             }
         }
         foreach (var address in contradicted.Keys)
@@ -345,34 +346,39 @@ public static class HopLocations
     }
 
     /// <summary>
-    /// For each hop, the hops whose GeoLite2 city rules out its own: within <see cref="NeighborGapMs"/> of each other on
-    /// their own replies, yet farther apart than that gap and both accuracy radii allow. GeoLite2 gives no way to tell
-    /// which is right. Hops set by hand, named by a hostname, or anycast are not GeoLite2's to judge.
+    /// For each hop GeoLite2 places in a city, the hops whose city rules it out: within <see cref="NeighborGapMs"/> of
+    /// each other on their own replies, yet farther apart than that gap and both accuracy radii allow. Between two
+    /// GeoLite2 cities nothing tells which is right; a city set by hand is the one that stands. Hops named by a
+    /// hostname or anycast are not judged.
     /// </summary>
-    private static Dictionary<string, List<(string Address, double GapMs)>> Contradictions(
+    private static Dictionary<string, List<(string Address, string City, double GapMs, bool Set)>> Contradictions(
         List<(string? Address, string? Hostname, double? MinRttMs)> list, Dictionary<string, GeoInfo> geo,
         IReadOnlyDictionary<string, HopLocationSetting>? overrides)
     {
-        var found = new Dictionary<string, List<(string, double)>>(StringComparer.OrdinalIgnoreCase);
-        var cities = list
-            .Where(h => h.MinRttMs != null && !AnycastAddresses.Contains(h.Address)
-                && (overrides == null || !overrides.ContainsKey(h.Address!))
-                && RouterHostnameLocator.Locate(h.Hostname, h.MinRttMs, null) == null
-                && geo[h.Address!] is { City.Length: > 0, Latitude: not null, Longitude: not null })
-            .DistinctBy(h => h.Address, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        for (var i = 0; i < cities.Count; i++)
+        var places = new List<(string Address, double Rtt, string City, double Lat, double Lon, int AccuracyKm, bool Set)>();
+        foreach (var h in list.DistinctBy(h => h.Address, StringComparer.OrdinalIgnoreCase))
         {
-            for (var j = i + 1; j < cities.Count; j++)
+            if (h.MinRttMs is not double rtt || AnycastAddresses.Contains(h.Address)) continue;
+            if (overrides != null && overrides.TryGetValue(h.Address!, out var s))
+                places.Add((h.Address!, rtt, s.City, s.Latitude, s.Longitude, 0, true));
+            else if (RouterHostnameLocator.Locate(h.Hostname, h.MinRttMs, null) == null
+                     && geo[h.Address!] is { City.Length: > 0, Latitude: double lat, Longitude: double lon } g)
+                places.Add((h.Address!, rtt, g.City!, lat, lon, g.AccuracyRadiusKm ?? 0, false));
+        }
+        var found = new Dictionary<string, List<(string, string, double, bool)>>(StringComparer.OrdinalIgnoreCase);
+        void Add(string address, (string, string, double, bool) against) =>
+            (found.TryGetValue(address, out var l) ? l : found[address] = new()).Add(against);
+        for (var i = 0; i < places.Count; i++)
+        {
+            for (var j = i + 1; j < places.Count; j++)
             {
-                var gap = Math.Abs(cities[i].MinRttMs!.Value - cities[j].MinRttMs!.Value);
-                if (gap > NeighborGapMs) continue;
-                GeoInfo a = geo[cities[i].Address!], b = geo[cities[j].Address!];
-                var km = GeoDistance.Kilometers(a.Latitude!.Value, a.Longitude!.Value, b.Latitude!.Value, b.Longitude!.Value)
-                    - (a.AccuracyRadiusKm ?? 0) - (b.AccuracyRadiusKm ?? 0);
+                var (a, b) = (places[i], places[j]);
+                var gap = Math.Abs(a.Rtt - b.Rtt);
+                if ((a.Set && b.Set) || gap > NeighborGapMs) continue;
+                var km = GeoDistance.Kilometers(a.Lat, a.Lon, b.Lat, b.Lon) - a.AccuracyKm - b.AccuracyKm;
                 if (km <= gap * RouterHostnameLocator.KmPerMsRtt + RouterHostnameLocator.VantageSlackKm) continue;
-                (found.TryGetValue(cities[i].Address!, out var x) ? x : found[cities[i].Address!] = new()).Add((cities[j].Address!, gap));
-                (found.TryGetValue(cities[j].Address!, out var y) ? y : found[cities[j].Address!] = new()).Add((cities[i].Address!, gap));
+                if (!a.Set) Add(a.Address, (b.Address, b.City, gap, b.Set));
+                if (!b.Set) Add(b.Address, (a.Address, a.City, gap, a.Set));
             }
         }
         return found;

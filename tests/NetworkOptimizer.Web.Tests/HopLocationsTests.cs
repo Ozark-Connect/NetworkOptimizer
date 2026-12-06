@@ -674,6 +674,33 @@ public class HopLocationsTests
     }
 
     [Fact]
+    public void Resolve_AGeoLite2CityACitySetByHandRulesOut_IsNotTheStart()
+    {
+        // The Miami hop did not answer: San Diego clashed only with the Dallas set 0.2 ms away, and still lent its city.
+        GeoInfo Geo(string address) => address == "198.51.100.14"
+            ? new GeoInfo { City = "San Diego", CountryCode = "US", Latitude = 32.72, Longitude = -117.16, AccuracyRadiusKm = 20 }
+            : new GeoInfo { CountryCode = "US", Latitude = 37.75, Longitude = -97.82, AccuracyRadiusKm = 1000 };
+        var overrides = new Dictionary<string, HopLocationSetting>
+        {
+            ["203.0.113.85"] = new("203.0.113.85", "Dallas", "Texas", "US", 32.78, -96.80, "Admin"),
+        };
+        var found = HopLocations.Resolve(
+        [
+            ("100.64.0.1", null, 0.5),
+            ("203.0.113.85", null, 62.1),
+            ("203.0.113.218", null, 61.8),
+            ("198.51.100.14", null, 61.9),
+            ("203.0.113.87", null, 60.5),
+            // One fast reply bounds every hop before it, so the set hop reads delayed and lends nothing.
+            ("203.0.113.183", null, 49.4),
+        ], Geo, overrides);
+
+        found.Values.Should().NotContain(v => v.City == "San Diego");
+        found["203.0.113.85"].City.Should().Be("Dallas");
+        found["198.51.100.14"].Tooltip.Should().Be("GeoLite2 says San Diego: too far from Dallas for 0.2 ms.");
+    }
+
+    [Fact]
     public void Resolve_AnycastAtTheEnd_DoesNotRuleOutTheHostnameCityBeforeIt()
     {
         var found = HopLocations.Resolve(
