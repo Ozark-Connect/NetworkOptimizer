@@ -348,6 +348,11 @@ public class SshProbeExecutor : IProbeExecutor
         // it reached; an SSH command timeout would discard all of them. The SSH limit sits beyond it.
         var onBox = Math.Max(3, (int)overall.TotalSeconds - 1);
         var result = await _ssh.ExecuteCommandAsync(_connection, $"timeout {onBox} {cmd}", overall + TimeSpan.FromSeconds(5), ct);
+        if (OldBusyBoxTimeout(result.Output + result.Error))
+        {
+            // BusyBox before 1.30 (UniFi Device Bridge firmware) takes the seconds only as "-t N".
+            result = await _ssh.ExecuteCommandAsync(_connection, $"timeout -t {onBox} {cmd}", overall + TimeSpan.FromSeconds(5), ct);
+        }
         if (!result.Output.Contains("traceroute to", StringComparison.OrdinalIgnoreCase)
             && (result.Output + result.Error).Contains("timeout", StringComparison.OrdinalIgnoreCase)
             && (result.Output + result.Error).Contains("not found", StringComparison.OrdinalIgnoreCase))
@@ -359,6 +364,13 @@ public class SshProbeExecutor : IProbeExecutor
         var output = string.IsNullOrWhiteSpace(result.Output) ? result.Error : result.Output;
         return TracerouteOutputParser.Parse(output ?? string.Empty, target, Vantage, target.Mode);
     }
+
+    /// <summary>
+    /// An old BusyBox <c>timeout</c> read "timeout 9 traceroute ..." as a program named "9":
+    /// <c>timeout: can't execute '9': No such file or directory</c>.
+    /// </summary>
+    internal static bool OldBusyBoxTimeout(string? output) =>
+        output != null && output.Contains("timeout: can't execute", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Quotes a value for one level of shell quoting. Never use it inside a nested
