@@ -45,6 +45,30 @@ public class CounterStepGuardTests
     }
 
     [Fact]
+    public void OctetStep_OnePollAfterThePacketStep_IsRemoved()
+    {
+        // Captured on a UniFi AP radio: packets stepped one poll, octets the next, by exactly one step each.
+        var g = new CounterStepGuard();
+        g.Apply(R(51_539_772_047, 60_129_884_301, 60_129_542_542, 60_129_542_582), T0, 0);
+        g.Apply(R(51_539_772_047, 60_129_884_301, 64_424_509_440, 64_424_509_440), T0.AddSeconds(5), 0)
+            .Outcome.Should().Be(Outcome.StepRemoved);
+        var late = g.Apply(R(55_834_739_343, 64_424_851_597, 64_424_509_838, 64_424_509_878), T0.AddSeconds(10), 0);
+
+        late.Corrected[Counter.BytesIn].Should().Be(51_539_772_047);
+        late.Corrected[Counter.BytesOut].Should().Be(60_129_884_301);
+    }
+
+    [Fact]
+    public void BusyPortOctetJump_WithNoPacketStep_IsNeverRemoved()
+    {
+        var g = new CounterStepGuard();
+        g.Apply(Base(0), T0, 10_000_000_000);
+        // 4 GB in a poll on a 10G port with the packets to carry it: real traffic.
+        var busy = Base(2_900_000, bytesAdd: Step);
+        g.Apply(busy, T0.AddSeconds(5), 10_000_000_000).Corrected.Values.Should().Equal(busy.Values);
+    }
+
+    [Fact]
     public void DownwardStep_CancelsTheOffset_LeftByAnUpwardStep()
     {
         var g = new CounterStepGuard();

@@ -77,6 +77,7 @@ public class MonitoringCollectionAgent : BackgroundService
     private readonly ConcurrentDictionary<string, InterfaceRateCalculator.State> _counterCache = new();
     private readonly ConcurrentDictionary<string, ErrorCounterGuard> _errorGuards = new();
     private readonly Monitoring.SiteCounterStepGuards _counterSteps;
+    private readonly ConcurrentDictionary<string, Monitoring.CounterSpikeGuard<(UniFiDeviceResponse Device, InterfaceMetrics Iface)>> _spikeGuards = new();
     private readonly FanSpeedGuard _fanGuard = new();
     private bool _fabricSeeded;
     // Per-target last-probed time, for per-target poll intervals on a shared loop.
@@ -2229,6 +2230,23 @@ public class MonitoringCollectionAgent : BackgroundService
         if (string.IsNullOrEmpty(ifName)) return (null, null);
         var mac = NormalizeMac(device.Mac);
 
+        // A read with counters jumped far above their last values waits for the next read, which shows whether the
+        // device answered a glitch; a held read returns no rate this poll. KEEP IN SYNC with AgentProbeResultSink.
+        var spikes = _spikeGuards.GetOrAdd($"{mac}/{ifName}", _ => new());
+        (double? RateInBps, double? RateOutBps) rates = (null, null);
+        foreach (var r in spikes.Offer((device, iface), Monitoring.CounterStepGuard.Reading.Of(
+                     iface.InOctets, iface.OutOctets, iface.InUcastPkts, iface.OutUcastPkts,
+                     iface.InMulticastPkts, iface.OutMulticastPkts, iface.InBroadcastPkts, iface.OutBroadcastPkts), now))
+            rates = WriteInterfaceSample(r.Sample.Device, r.Sample.Iface, r.Counters, r.At);
+        return rates;
+    }
+
+    private (double? RateInBps, double? RateOutBps) WriteInterfaceSample(
+        UniFiDeviceResponse device, InterfaceMetrics iface, Monitoring.CounterStepGuard.Reading read, DateTime now)
+    {
+        var ifName = iface.MonitoredName!;
+        var mac = NormalizeMac(device.Mac);
+
         // Compute rate from previous snapshot. The calculator handles 32-bit wrap,
         // unchanged-counter holds, genuine resets, and single-sample SNMP glitches
         // (which would otherwise inject impossible terabit/sec spikes or poison the
@@ -2239,9 +2257,7 @@ public class MonitoringCollectionAgent : BackgroundService
 
         // Every reader below (rates, error guard, live cache, the stored series) takes the counters with any false
         // whole-step jump from the device's SNMP agent removed.
-        var (c, stepRemoved) = _counterSteps.Correct(mac, ifName, Monitoring.CounterStepGuard.Reading.Of(
-            iface.InOctets, iface.OutOctets, iface.InUcastPkts, iface.OutUcastPkts,
-            iface.InMulticastPkts, iface.OutMulticastPkts, iface.InBroadcastPkts, iface.OutBroadcastPkts), now, speedBps);
+        var (c, stepRemoved) = _counterSteps.Correct(mac, ifName, read, now, speedBps);
         long inOctets = c[Monitoring.CounterStepGuard.Counter.BytesIn], outOctets = c[Monitoring.CounterStepGuard.Counter.BytesOut];
         long ucastIn = c[Monitoring.CounterStepGuard.Counter.UcastIn], ucastOut = c[Monitoring.CounterStepGuard.Counter.UcastOut];
         long mcastIn = c[Monitoring.CounterStepGuard.Counter.McastIn], mcastOut = c[Monitoring.CounterStepGuard.Counter.McastOut];

@@ -41,6 +41,7 @@ public class AgentProbeResultSink
     // "slug/deviceMac/ifName" - same rate computation as the local fast tier.
     private readonly ConcurrentDictionary<string, InterfaceRateCalculator.State> _counterCache = new();
     private readonly ConcurrentDictionary<string, ErrorCounterGuard> _errorGuards = new();
+    private readonly ConcurrentDictionary<string, CounterSpikeGuard<SnmpInterfaceSample>> _spikeGuards = new();
     private readonly FanSpeedGuard _fanGuard = new();
 
     // Device display names per site (slug -> normalized MAC -> name), captured from
@@ -1582,170 +1583,179 @@ public class AgentProbeResultSink
         var fabricSum = new Dictionary<string, (double In, double Out)>();
         var meshUplink = new Dictionary<string, (double In, double Out)>();
 
-        foreach (var sample in batch.Interfaces)
+        foreach (var incoming in batch.Interfaces)
         {
-            var timestamp = DateTimeOffset.FromUnixTimeMilliseconds(sample.TimestampUnixMs).UtcDateTime;
+            var incomingAt = DateTimeOffset.FromUnixTimeMilliseconds(incoming.TimestampUnixMs).UtcDateTime;
             // Stamp last-seen so the SNMP Devices status table shows agent-polled devices
             // as Polling (the server's own SNMP tracker is empty on agent-covered sites).
-            liveStats.RecordSnmpSeen(sample.DeviceMac, timestamp);
-            var key = $"{connection.SiteSlug}/{sample.DeviceMac}/{sample.IfName}";
+            liveStats.RecordSnmpSeen(incoming.DeviceMac, incomingAt);
 
-            // Every reader below takes the counters with any false whole-step jump from the device's SNMP agent
-            // removed. KEEP IN SYNC with MonitoringCollectionAgent.WriteInterfaceCounters.
-            var (c, stepRemoved) = counterSteps.Correct(sample.DeviceMac, sample.IfName, CounterStepGuard.Reading.Of(
-                sample.InOctets, sample.OutOctets, sample.UcastPktsIn, sample.UcastPktsOut,
-                sample.McastPktsIn, sample.McastPktsOut, sample.BcastPktsIn, sample.BcastPktsOut), timestamp, sample.SpeedBps);
-            long inOctets = c[CounterStepGuard.Counter.BytesIn], outOctets = c[CounterStepGuard.Counter.BytesOut];
-            long ucastIn = c[CounterStepGuard.Counter.UcastIn], ucastOut = c[CounterStepGuard.Counter.UcastOut];
-            long mcastIn = c[CounterStepGuard.Counter.McastIn], mcastOut = c[CounterStepGuard.Counter.McastOut];
-            long bcastIn = c[CounterStepGuard.Counter.BcastIn], bcastOut = c[CounterStepGuard.Counter.BcastOut];
-
-            InterfaceRateCalculator.State? prevState =
-                !stepRemoved && _counterCache.TryGetValue(key, out var cached) ? cached : null;
-            var calc = InterfaceRateCalculator.Compute(
-                prevState, inOctets, outOctets, timestamp, sample.HcCounters, sample.SpeedBps);
-            _counterCache[key] = calc.NewState;
-            var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
-            if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed && prevState is { } before)
+            // A read with counters jumped far above their last values waits for the next read, which shows whether
+            // the device answered a glitch. KEEP IN SYNC with MonitoringCollectionAgent.WriteInterfaceCounters.
+            var spikes = _spikeGuards.GetOrAdd($"{connection.SiteSlug}/{incoming.DeviceMac}/{incoming.IfName}", _ => new());
+            foreach (var released in spikes.Offer(incoming, CounterStepGuard.Reading.Of(
+                         incoming.InOctets, incoming.OutOctets, incoming.UcastPktsIn, incoming.UcastPktsOut,
+                         incoming.McastPktsIn, incoming.McastPktsOut, incoming.BcastPktsIn, incoming.BcastPktsOut), incomingAt))
             {
-                guard.OctetsReset(before.InOctets, before.OutOctets);
-                counterSteps.CountersReset(sample.DeviceMac, sample.IfName);
-            }
+                var sample = released.Sample;
+                var timestamp = released.At;
+                var key = $"{connection.SiteSlug}/{sample.DeviceMac}/{sample.IfName}";
 
-            switch (calc.Outcome)
-            {
-                case InterfaceRateCalculator.Outcome.ResetConfirmed:
-                    _logger.LogInformation(
-                        "SNMP counter reset confirmed for {Slug} {Mac}/{IfName}; reseeding baseline.",
-                        connection.SiteSlug, sample.DeviceMac, sample.IfName);
-                    break;
-                case InterfaceRateCalculator.Outcome.ImplausibleRate:
-                    _logger.LogWarning(
-                        "Discarding implausible SNMP rate for {Slug} {Mac}/{IfName}: in={RateIn:F0} out={RateOut:F0} bps exceed link speed {LinkBps} bps (x{Margin}). Likely a corrupt counter read.",
-                        connection.SiteSlug, sample.DeviceMac, sample.IfName, calc.RejectedRateInBps ?? 0, calc.RejectedRateOutBps ?? 0,
-                        sample.SpeedBps, InterfaceRateCalculator.LinkSpeedToleranceFactor);
-                    break;
-                case InterfaceRateCalculator.Outcome.CeilingHeld:
-                    _logger.LogDebug(
-                        "Holding SNMP baseline for {Slug} {Mac}/{IfName}: in={RateIn:F0} out={RateOut:F0} bps is marginally over link speed {LinkBps} bps; the next window absorbs it.",
-                        connection.SiteSlug, sample.DeviceMac, sample.IfName, calc.RejectedRateInBps ?? 0, calc.RejectedRateOutBps ?? 0,
-                        sample.SpeedBps);
-                    break;
-            }
+                // Every reader below takes the counters with any false whole-step jump from the device's SNMP agent
+                // removed. KEEP IN SYNC with MonitoringCollectionAgent.WriteInterfaceCounters.
+                var (c, stepRemoved) = counterSteps.Correct(sample.DeviceMac, sample.IfName, released.Counters, timestamp, sample.SpeedBps);
+                long inOctets = c[CounterStepGuard.Counter.BytesIn], outOctets = c[CounterStepGuard.Counter.BytesOut];
+                long ucastIn = c[CounterStepGuard.Counter.UcastIn], ucastOut = c[CounterStepGuard.Counter.UcastOut];
+                long mcastIn = c[CounterStepGuard.Counter.McastIn], mcastOut = c[CounterStepGuard.Counter.McastOut];
+                long bcastIn = c[CounterStepGuard.Counter.BcastIn], bcastOut = c[CounterStepGuard.Counter.BcastOut];
 
-            // Mirror into the site's live caches the same way the local fast
-            // tier does, so the site's Live View port table and map refresh
-            // from memory.
-            if (calc.RateInBps.HasValue && calc.RateOutBps.HasValue)
-                liveStats.RecordPortRate(sample.DeviceMac, sample.IfName, calc.RateOutBps.Value, calc.RateInBps.Value, timestamp, sample.PortId);
-
-            // Feed the shared fabric aggregator, mirroring the fast tier: SNMP
-            // per-interface rate -> port_table PortIdx (the primary port rate), fabric-sum
-            // accumulation (physical ports only), and mesh-AP (vwiresta) backhaul.
-            if (calc.RateInBps.HasValue && calc.RateOutBps.HasValue
-                && deviceByMac.TryGetValue(NormalizeMac(sample.DeviceMac), out var aggDevice))
-            {
-                var pIdx = InterfacePortCorrelation
-                    .Correlate(aggDevice.PortTable, sample.IfIndex, sample.SpeedBps, sample.PortId, sample.IfName)
-                    .PortNumber ?? 0;
-                if (pIdx > 0)
-                    fabric.SetSnmpPortRate(NormalizeMac(sample.DeviceMac), pIdx, calc.RateInBps.Value, calc.RateOutBps.Value);
-
-                var dType = aggDevice.DeviceType;
-                if ((dType == DeviceType.Switch || dType == DeviceType.Gateway || dType == DeviceType.CellularModem)
-                    && LanFabricAggregator.IncludeInFabricSum(dType, sample.IfDescr))
+                InterfaceRateCalculator.State? prevState =
+                    !stepRemoved && _counterCache.TryGetValue(key, out var cached) ? cached : null;
+                var calc = InterfaceRateCalculator.Compute(
+                    prevState, inOctets, outOctets, timestamp, sample.HcCounters, sample.SpeedBps);
+                _counterCache[key] = calc.NewState;
+                var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
+                if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed && prevState is { } before)
                 {
-                    var fk = NormalizeMac(sample.DeviceMac);
-                    var cur = fabricSum.TryGetValue(fk, out var f) ? f : (0.0, 0.0);
-                    fabricSum[fk] = (cur.Item1 + calc.RateInBps.Value, cur.Item2 + calc.RateOutBps.Value);
+                    guard.OctetsReset(before.InOctets, before.OutOctets);
+                    counterSteps.CountersReset(sample.DeviceMac, sample.IfName);
                 }
-                else if (dType == DeviceType.AccessPoint
-                         && !string.IsNullOrEmpty(sample.IfDescr)
-                         && sample.IfDescr.StartsWith("vwiresta", StringComparison.OrdinalIgnoreCase)
-                         && !sample.IfDescr.Contains('.'))
+
+                switch (calc.Outcome)
                 {
-                    // Summed, not assigned: an MLO backhaul has one vwiresta slave per link,
-                    // mirroring the fast tier's accumulation.
-                    var meshKey = NormalizeMac(sample.DeviceMac);
-                    var meshCur = meshUplink.TryGetValue(meshKey, out var mPrev) ? mPrev : (0.0, 0.0);
-                    meshUplink[meshKey] = (meshCur.Item1 + calc.RateInBps.Value, meshCur.Item2 + calc.RateOutBps.Value);
+                    case InterfaceRateCalculator.Outcome.ResetConfirmed:
+                        _logger.LogInformation(
+                            "SNMP counter reset confirmed for {Slug} {Mac}/{IfName}; reseeding baseline.",
+                            connection.SiteSlug, sample.DeviceMac, sample.IfName);
+                        break;
+                    case InterfaceRateCalculator.Outcome.ImplausibleRate:
+                        _logger.LogWarning(
+                            "Discarding implausible SNMP rate for {Slug} {Mac}/{IfName}: in={RateIn:F0} out={RateOut:F0} bps exceed link speed {LinkBps} bps (x{Margin}). Likely a corrupt counter read.",
+                            connection.SiteSlug, sample.DeviceMac, sample.IfName, calc.RejectedRateInBps ?? 0, calc.RejectedRateOutBps ?? 0,
+                            sample.SpeedBps, InterfaceRateCalculator.LinkSpeedToleranceFactor);
+                        break;
+                    case InterfaceRateCalculator.Outcome.CeilingHeld:
+                        _logger.LogDebug(
+                            "Holding SNMP baseline for {Slug} {Mac}/{IfName}: in={RateIn:F0} out={RateOut:F0} bps is marginally over link speed {LinkBps} bps; the next window absorbs it.",
+                            connection.SiteSlug, sample.DeviceMac, sample.IfName, calc.RejectedRateInBps ?? 0, calc.RejectedRateOutBps ?? 0,
+                            sample.SpeedBps);
+                        break;
                 }
+
+                // Mirror into the site's live caches the same way the local fast
+                // tier does, so the site's Live View port table and map refresh
+                // from memory.
+                if (calc.RateInBps.HasValue && calc.RateOutBps.HasValue)
+                    liveStats.RecordPortRate(sample.DeviceMac, sample.IfName, calc.RateOutBps.Value, calc.RateInBps.Value, timestamp, sample.PortId);
+
+                // Feed the shared fabric aggregator, mirroring the fast tier: SNMP
+                // per-interface rate -> port_table PortIdx (the primary port rate), fabric-sum
+                // accumulation (physical ports only), and mesh-AP (vwiresta) backhaul.
+                if (calc.RateInBps.HasValue && calc.RateOutBps.HasValue
+                    && deviceByMac.TryGetValue(NormalizeMac(sample.DeviceMac), out var aggDevice))
+                {
+                    var pIdx = InterfacePortCorrelation
+                        .Correlate(aggDevice.PortTable, sample.IfIndex, sample.SpeedBps, sample.PortId, sample.IfName)
+                        .PortNumber ?? 0;
+                    if (pIdx > 0)
+                        fabric.SetSnmpPortRate(NormalizeMac(sample.DeviceMac), pIdx, calc.RateInBps.Value, calc.RateOutBps.Value);
+
+                    var dType = aggDevice.DeviceType;
+                    if ((dType == DeviceType.Switch || dType == DeviceType.Gateway || dType == DeviceType.CellularModem)
+                        && LanFabricAggregator.IncludeInFabricSum(dType, sample.IfDescr))
+                    {
+                        var fk = NormalizeMac(sample.DeviceMac);
+                        var cur = fabricSum.TryGetValue(fk, out var f) ? f : (0.0, 0.0);
+                        fabricSum[fk] = (cur.Item1 + calc.RateInBps.Value, cur.Item2 + calc.RateOutBps.Value);
+                    }
+                    else if (dType == DeviceType.AccessPoint
+                             && !string.IsNullOrEmpty(sample.IfDescr)
+                             && sample.IfDescr.StartsWith("vwiresta", StringComparison.OrdinalIgnoreCase)
+                             && !sample.IfDescr.Contains('.'))
+                    {
+                        // Summed, not assigned: an MLO backhaul has one vwiresta slave per link,
+                        // mirroring the fast tier's accumulation.
+                        var meshKey = NormalizeMac(sample.DeviceMac);
+                        var meshCur = meshUplink.TryGetValue(meshKey, out var mPrev) ? mPrev : (0.0, 0.0);
+                        meshUplink[meshKey] = (meshCur.Item1 + calc.RateInBps.Value, meshCur.Item2 + calc.RateOutBps.Value);
+                    }
+                }
+
+                // Live port-state resilience for gateways: when UniFi's port_table says the
+                // port is down or disabled and no frame counters moved this poll, mark the live
+                // port down - SNMP on a gateway keeps a dead port reporting a stale "up" at a
+                // placeholder 10 Mbps. Live cache only; the InfluxDB write below keeps the raw
+                // SNMP ifOperStatus.
+                // KEEP IN SYNC with the directly-monitored fast tier in
+                // MonitoringCollectionAgent.RecordInterfaceSample ("Live port-state resilience
+                // for gateways") - if you adjust one, adjust the other.
+                int liveOperStatus = sample.OperStatus;
+                if (deviceByMac.TryGetValue(NormalizeMac(sample.DeviceMac), out var portDevice)
+                    && portDevice.DeviceType == NetworkOptimizer.Core.Enums.DeviceType.Gateway
+                    && !(calc.RateInBps > 0) && !(calc.RateOutBps > 0))
+                {
+                    var uniPort = portDevice.PortTable?.FirstOrDefault(p =>
+                        !string.IsNullOrEmpty(p.IfName)
+                        && string.Equals(p.IfName, sample.IfName, StringComparison.OrdinalIgnoreCase));
+                    if (uniPort != null && (!uniPort.Up || !uniPort.Enable))
+                        liveOperStatus = 2; // ifOperStatus down
+                }
+
+                liveStats.RecordPortStats(new MonitoringInfluxClient.PortStatsPoint
+                {
+                    DeviceMac = sample.DeviceMac,
+                    IfName = sample.IfName,
+                    PortId = sample.PortId,
+                    OperStatus = liveOperStatus,
+                    SpeedBps = sample.SpeedBps > 0 ? sample.SpeedBps : null,
+                    RateInBps = calc.RateInBps,
+                    RateOutBps = calc.RateOutBps,
+                    BytesIn = inOctets,
+                    BytesOut = outOctets,
+                    UcastPktsIn = ucastIn,
+                    UcastPktsOut = ucastOut,
+                    McastPktsIn = mcastIn,
+                    McastPktsOut = mcastOut,
+                    BcastPktsIn = bcastIn,
+                    BcastPktsOut = bcastOut,
+                    ErrorsIn = sample.ErrorsIn,
+                    ErrorsOut = sample.ErrorsOut,
+                    DiscardsIn = sample.DiscardsIn,
+                    DiscardsOut = sample.DiscardsOut,
+                    Time = timestamp,
+                });
+
+                // A read the calculator does not trust is not stored: differenced, one bad sample
+                // reads as the whole counter's worth of traffic.
+                if (calc.IsUntrusted)
+                    continue;
+
+                var counters = guard.Check(inOctets, outOctets, sample.ErrorsIn, sample.ErrorsOut, sample.DiscardsIn, sample.DiscardsOut, timestamp);
+                await influx.WriteInterfaceCountersAsync(
+                    deviceMac: sample.DeviceMac,
+                    ifName: sample.IfName,
+                    portId: sample.PortId,
+                    direction: InterfaceDirection.Unknown,
+                    bytesIn: inOctets,
+                    bytesOut: outOctets,
+                    rateInBps: calc.RateInBps,
+                    rateOutBps: calc.RateOutBps,
+                    speedBps: sample.SpeedBps > 0 ? sample.SpeedBps : null,
+                    operStatus: sample.OperStatus,
+                    errorsIn: counters.ErrorsIn,
+                    errorsOut: counters.ErrorsOut,
+                    discardsIn: counters.DiscardsIn,
+                    discardsOut: counters.DiscardsOut,
+                    hcCounters: sample.HcCounters,
+                    ucastPktsIn: ucastIn > 0 ? ucastIn : null,
+                    ucastPktsOut: ucastOut > 0 ? ucastOut : null,
+                    mcastPktsIn: mcastIn > 0 ? mcastIn : null,
+                    mcastPktsOut: mcastOut > 0 ? mcastOut : null,
+                    bcastPktsIn: bcastIn > 0 ? bcastIn : null,
+                    bcastPktsOut: bcastOut > 0 ? bcastOut : null,
+                    timestamp: timestamp,
+                    lastChange: sample.LastChange > 0 ? sample.LastChange : null);
             }
-
-            // Live port-state resilience for gateways: when UniFi's port_table says the
-            // port is down or disabled and no frame counters moved this poll, mark the live
-            // port down - SNMP on a gateway keeps a dead port reporting a stale "up" at a
-            // placeholder 10 Mbps. Live cache only; the InfluxDB write below keeps the raw
-            // SNMP ifOperStatus.
-            // KEEP IN SYNC with the directly-monitored fast tier in
-            // MonitoringCollectionAgent.RecordInterfaceSample ("Live port-state resilience
-            // for gateways") - if you adjust one, adjust the other.
-            int liveOperStatus = sample.OperStatus;
-            if (deviceByMac.TryGetValue(NormalizeMac(sample.DeviceMac), out var portDevice)
-                && portDevice.DeviceType == NetworkOptimizer.Core.Enums.DeviceType.Gateway
-                && !(calc.RateInBps > 0) && !(calc.RateOutBps > 0))
-            {
-                var uniPort = portDevice.PortTable?.FirstOrDefault(p =>
-                    !string.IsNullOrEmpty(p.IfName)
-                    && string.Equals(p.IfName, sample.IfName, StringComparison.OrdinalIgnoreCase));
-                if (uniPort != null && (!uniPort.Up || !uniPort.Enable))
-                    liveOperStatus = 2; // ifOperStatus down
-            }
-
-            liveStats.RecordPortStats(new MonitoringInfluxClient.PortStatsPoint
-            {
-                DeviceMac = sample.DeviceMac,
-                IfName = sample.IfName,
-                PortId = sample.PortId,
-                OperStatus = liveOperStatus,
-                SpeedBps = sample.SpeedBps > 0 ? sample.SpeedBps : null,
-                RateInBps = calc.RateInBps,
-                RateOutBps = calc.RateOutBps,
-                BytesIn = inOctets,
-                BytesOut = outOctets,
-                UcastPktsIn = ucastIn,
-                UcastPktsOut = ucastOut,
-                McastPktsIn = mcastIn,
-                McastPktsOut = mcastOut,
-                BcastPktsIn = bcastIn,
-                BcastPktsOut = bcastOut,
-                ErrorsIn = sample.ErrorsIn,
-                ErrorsOut = sample.ErrorsOut,
-                DiscardsIn = sample.DiscardsIn,
-                DiscardsOut = sample.DiscardsOut,
-                Time = timestamp,
-            });
-
-            // A read the calculator does not trust is not stored: differenced, one bad sample
-            // reads as the whole counter's worth of traffic.
-            if (calc.IsUntrusted)
-                continue;
-
-            var counters = guard.Check(inOctets, outOctets, sample.ErrorsIn, sample.ErrorsOut, sample.DiscardsIn, sample.DiscardsOut, timestamp);
-            await influx.WriteInterfaceCountersAsync(
-                deviceMac: sample.DeviceMac,
-                ifName: sample.IfName,
-                portId: sample.PortId,
-                direction: InterfaceDirection.Unknown,
-                bytesIn: inOctets,
-                bytesOut: outOctets,
-                rateInBps: calc.RateInBps,
-                rateOutBps: calc.RateOutBps,
-                speedBps: sample.SpeedBps > 0 ? sample.SpeedBps : null,
-                operStatus: sample.OperStatus,
-                errorsIn: counters.ErrorsIn,
-                errorsOut: counters.ErrorsOut,
-                discardsIn: counters.DiscardsIn,
-                discardsOut: counters.DiscardsOut,
-                hcCounters: sample.HcCounters,
-                ucastPktsIn: ucastIn > 0 ? ucastIn : null,
-                ucastPktsOut: ucastOut > 0 ? ucastOut : null,
-                mcastPktsIn: mcastIn > 0 ? mcastIn : null,
-                mcastPktsOut: mcastOut > 0 ? mcastOut : null,
-                bcastPktsIn: bcastIn > 0 ? bcastIn : null,
-                bcastPktsOut: bcastOut > 0 ? bcastOut : null,
-                timestamp: timestamp,
-                lastChange: sample.LastChange > 0 ? sample.LastChange : null);
         }
 
         // Publish fabric sums + mesh-AP backhaul, then the topology-boundary aggregates -

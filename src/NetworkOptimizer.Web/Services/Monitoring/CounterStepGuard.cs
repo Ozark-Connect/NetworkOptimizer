@@ -126,6 +126,7 @@ public sealed class CounterStepGuard
                 // A fall against the state saved before a restart is a reset while the server was down: the rate
                 // calculator has no baseline to confirm it, so the offsets go now.
                 outcome = Outcome.Fell;
+                Array.Clear(_pendingOctetSteps);
                 if (_seeded) changed = DropOffsets();
             }
             else if (stepped)
@@ -135,9 +136,20 @@ public sealed class CounterStepGuard
                     _offset[i] -= jumps[i];
                 // Octet steps are not always whole multiples, so the octets take this poll's whole change as offset:
                 // they read flat for one poll, which leaves no rate for it rather than a false one.
-                for (var i = (int)Counter.BytesIn; i <= (int)Counter.BytesOut; i++)
-                    if (raw.Values[i] > 0 && _lastRaw[i] > 0) _offset[i] -= raw.Values[i] - _lastRaw[i];
+                for (var o = (int)Counter.BytesIn; o <= (int)Counter.BytesOut; o++)
+                {
+                    var octetDelta = raw.Values[o] > 0 && _lastRaw[o] > 0 ? raw.Values[o] - _lastRaw[o] : 0;
+                    _offset[o] -= octetDelta;
+                    // The octets may step a poll or two after the packets: they get that long to step by as much.
+                    var k = (long)Math.Round((double)jumps[o == (int)Counter.BytesIn ? (int)Counter.UcastIn : (int)Counter.UcastOut] / Step);
+                    _pendingOctetSteps[o] = k > 0 && octetDelta < Step / 2 ? k : 0;
+                    _pendingOctetPolls[o] = PendingOctetPolls;
+                }
                 changed = true;
+            }
+            else
+            {
+                changed |= AbsorbLateOctetSteps(raw);
             }
             _seeded = false;
 
@@ -158,6 +170,45 @@ public sealed class CounterStepGuard
             }
             return new Result(new Reading(corrected), outcome, changed);
         }
+    }
+
+    /// <summary>How many polls after a packet step the same direction's octets may still step to match it.</summary>
+    public const int PendingOctetPolls = 2;
+
+    /// <summary>The most bytes one counted frame can carry (a 64 KB offloaded segment), for a late octet step's remainder.</summary>
+    public const long MaxFrameBytes = 65_536;
+
+    private readonly long[] _pendingOctetSteps = new long[Count];
+    private readonly int[] _pendingOctetPolls = new int[Count];
+
+    /// <summary>
+    /// Removes an octet step that follows its direction's packet step by a poll or two: a whole step of the size the
+    /// packets took, with a remainder the poll's packets can carry. Never without that packet step, because a busy
+    /// port can move 4 GB in a poll.
+    /// </summary>
+    private bool AbsorbLateOctetSteps(Reading raw)
+    {
+        var changed = false;
+        for (var o = (int)Counter.BytesIn; o <= (int)Counter.BytesOut; o++)
+        {
+            if (_pendingOctetSteps[o] <= 0) continue;
+            if (_pendingOctetPolls[o]-- <= 0) { _pendingOctetSteps[o] = 0; continue; }
+            if (raw.Values[o] <= 0 || _lastRaw[o] <= 0) continue;
+
+            var delta = raw.Values[o] - _lastRaw[o];
+            var k = (long)Math.Round((double)delta / Step);
+            if (k < 1 || k > _pendingOctetSteps[o]) continue;
+            var residual = delta - k * Step;
+            var packets = 0L;
+            for (var i = o == (int)Counter.BytesIn ? (int)Counter.UcastIn : (int)Counter.UcastOut; i < Count; i += 2)
+                if (raw.Values[i] > 0 && _lastRaw[i] > 0 && raw.Values[i] > _lastRaw[i]) packets += raw.Values[i] - _lastRaw[i];
+            if (residual < 0 || residual > (packets + 1) * MaxFrameBytes) continue;
+
+            _offset[o] -= k * Step;
+            _pendingOctetSteps[o] -= k;
+            changed = true;
+        }
+        return changed;
     }
 
     private enum Kind { None, Step, Fell }
@@ -243,6 +294,7 @@ public sealed class CounterStepGuard
     {
         var had = HasOffsets();
         Array.Clear(_offset);
+        Array.Clear(_pendingOctetSteps);
         return had;
     }
 }
