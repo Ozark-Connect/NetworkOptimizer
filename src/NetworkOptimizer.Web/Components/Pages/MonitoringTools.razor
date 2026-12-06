@@ -1859,7 +1859,11 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
         var wan = string.IsNullOrEmpty(sourceBind)
             ? wans.FirstOrDefault(w => w.IsPrimary)
             : wans.FirstOrDefault(w => Same(w.UplinkIfName, sourceBind) || Same(w.PhysicalIfName, sourceBind) || Same(w.IpAddress, sourceBind));
-        if (wan?.IpAddress is not { Length: > 0 } ip || wan.IpClass != PublicAddressClass.PublicIPv4) return null;
+        // A WAN behind CGNAT (cellular, Starlink) has no address to place: the site is where its public WAN is.
+        static bool Placeable(WanSummary? w) => w?.IpAddress is { Length: > 0 } && w.IpClass == PublicAddressClass.PublicIPv4;
+        if (!Placeable(wan))
+            wan = wans.Where(Placeable).OrderByDescending(w => w.IsPrimary).FirstOrDefault();
+        if (wan?.IpAddress is not { Length: > 0 } ip) return null;
 
         return NetworkOptimizer.Web.Services.Monitoring.HopLocations.Start(ip, Geo.Enrich, overrides) is { } at
             ? (ip, at.City, at.CountryCode, at.Latitude, at.Longitude)
