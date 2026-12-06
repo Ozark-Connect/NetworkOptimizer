@@ -355,6 +355,29 @@ public class UniFiCableInternetTests
     }
 
     [Fact]
+    public void EventLog_StampWithYear_StaysUtc_WhateverTheSiteZone()
+    {
+        var payload = UciInformPayload.Parse(Encoding.UTF8.GetBytes(SamplePayload))!;
+        var events = UciStatsMapper.ParseEventLog(payload.EventLog, new DateTime(2026, 9, 28, 12, 0, 0, DateTimeKind.Utc), Chicago);
+
+        events[1].Time.Should().Be(new DateTime(2026, 8, 23, 14, 3, 11, DateTimeKind.Utc));
+        events[2].Time.Should().Be(new DateTime(2026, 8, 23, 14, 5, 0, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void EventLog_NewestFirst_KeepsEveryTime()
+    {
+        const string log = """
+            12-03 13:59:41 : [Critical] No Ranging Response received - T3 time-out;CM-MAC=aa:bb:cc:00:11:22;
+            12-01 09:00:00 : [Warning] Lost MDD Timeout;CM-MAC=aa:bb:cc:00:11:22;
+            11-20 08:00:00 : [Critical] No Ranging Response received - T3 time-out;CM-MAC=aa:bb:cc:00:11:22;
+            """;
+        var events = UciStatsMapper.ParseEventLog(log, new DateTime(2026, 12, 4, 15, 30, 0, DateTimeKind.Utc), Chicago);
+
+        events.Should().OnlyContain(e => e.Time != null);
+    }
+
+    [Fact]
     public void EventLog_ShortFormat_AcrossNewYear_TakesThePreviousYear()
     {
         const string log = """

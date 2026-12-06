@@ -188,17 +188,32 @@ public static partial class UciStatsMapper
         }
 
         var times = ResolveTimes(stamps, capturedAt.ToUniversalTime(), deviceZone);
+        var oldestFirst = IsMostlyAscending(times);
         DateTime? newest = null;
         for (var i = 0; i < events.Count; i++)
         {
-            // The log is in the order the modem wrote it, so a stamp well behind one before it was
-            // logged before the clock synced (it reads as a date months back): no trustworthy time.
-            if (times[i] is not { } at || at < EarliestPlausible || (newest is { } n && at < n - OutOfOrderTolerance))
+            // In a log written oldest first, a stamp well behind one before it was logged before the
+            // clock synced (it reads as a date months back): no trustworthy time.
+            if (times[i] is not { } at || at < EarliestPlausible
+                || (oldestFirst && newest is { } n && at < n - OutOfOrderTolerance))
                 continue;
             events[i].Time = at;
             if (newest == null || at > newest) newest = at;
         }
         return events;
+    }
+
+    /// <summary>True when more neighboring timed lines step forward than back.</summary>
+    private static bool IsMostlyAscending(DateTime?[] times)
+    {
+        var timed = times.Where(t => t.HasValue).Select(t => t!.Value).ToList();
+        int up = 0, down = 0;
+        for (var i = 1; i < timed.Count; i++)
+        {
+            if (timed[i] > timed[i - 1]) up++;
+            else if (timed[i] < timed[i - 1]) down++;
+        }
+        return up >= down;
     }
 
     /// <summary>
@@ -234,8 +249,10 @@ public static partial class UciStatsMapper
     private static DateTime? Resolve(LogStamp? stamp, DateTime capturedAt, TimeZoneInfo zone)
     {
         if (stamp is not { } s) return null;
+        // A stamp with a year comes from older firmware, read as UTC; the zone switch is seen only
+        // on the no-year format.
         if (s.Year is { } year)
-            return ToUtc(year, s, zone);
+            return ToUtc(year, s, TimeZoneInfo.Utc);
 
         // No year: the latest year that does not put the stamp more than a day past the capture.
         // The day of slack is wider than any zone offset, so a wrong-zone reading still lands in
