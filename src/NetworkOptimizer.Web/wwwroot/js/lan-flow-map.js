@@ -148,12 +148,15 @@ const PERF_FLOOR_GAP_MS = 1000 / 15;
 const PERF_FLOOR_WINDOWS = 2;
 const PERF_PEGGED_GAP_MS = 1000 / 55;
 const PERF_PEGGED_WINDOWS = 3;
-// Dynamic resolution: on the high tier, a slow window first lowers the pixel ratio to the step that should reach
-// about 45 fps (pixels scale with its square), and drops the tier only when even native size is too slow. The step
-// is saved per browser, like the tier.
+// Dynamic resolution (_pxLevels): a slow window lowers the pixel ratio before the tier drops, toward about 45 fps
+// (pixels scale with its square); the low tier goes below native size, upscaled, because a weak integrated GPU is
+// still pixel-bound there. A window near the cap climbs back one level, never to one found slow since the last
+// resize. The level is saved per browser and per tier.
 const DETAIL_PX_KEY = 'lanFlowMapDetailPx';
 const PX_STEPS = [2, 1.5, 1.25, 1];
+const PX_STEPS_LOW = [1.5, 1.25, 1, 0.85, 0.75, 0.67, 0.5];
 const PERF_TARGET_GAP_MS = 1000 / 45;
+const PERF_UP_WINDOWS = 2;
 const AUTO_LOW_TIP = 'Turned off for optimal FPS on this device';
 
 // A material and every texture it holds. A shared texture (wall looks clone one) is freed when its last clone goes.
@@ -946,48 +949,99 @@ export class LanFlowMap {
     // The tier at load: ?detail=high|low in the page URL, else the one saved in this browser (the right tier belongs
     // to the device, not the user), else high. A touch device tries high behind a crash guard: a high start that
     // never finished (the tab killed for memory) falls back to low, and stays there. Also sets what the frame
-    // monitor watches: a default high start for slow frames, a chosen high start for frames under the floor, an
-    // auto-low start for frames at the cap. ?detail= turns the monitor off, so a slow device can still test high.
+    // monitor may do with the tier: drop a default high start under 30 fps, a chosen high start under 15 fps, and lift
+    // an auto-low start at the cap. ?detail= turns the monitor off, resolution included, so any tier stays testable.
     _pickTier() {
         this._perfWatch = null;
+        this._resWatch = false;
         this._autoLowered = false;
         this._pxCap = 0;
+        this._pxSlowIdx = -1;
         const forced = new URLSearchParams(window.location.search).get('detail');
         if (forced === 'high' || forced === 'low') return forced;
+        this._resWatch = true;
         let saved = null;
         try { saved = localStorage.getItem(DETAIL_KEY); } catch { return this._isTouch ? 'low' : 'high'; }
-        if (saved === 'low') return 'low';
-        if (saved === 'auto-low') {
+        let tier;
+        if (saved === 'low') tier = 'low';
+        else if (saved === 'auto-low') {
             this._autoLowered = true;
             if (this._autoStrikes() < DETAIL_MAX_STRIKES) this._perfWatch = 'up';
-            return 'low';
+            tier = 'low';
+        } else {
+            tier = this._isTouch ? this._bootGuard() : 'high';
+            if (tier === 'high') this._perfWatch = saved === null ? 'down' : 'floor';
         }
-        const tier = this._isTouch ? this._bootGuard() : 'high';
-        if (tier === 'high') {
-            this._perfWatch = saved === null ? 'down' : 'floor';
-            try { this._pxCap = Number(localStorage.getItem(DETAIL_PX_KEY)) || 0; } catch { }
-        }
+        this._tier = tier;
+        this._loadPixelCap();
         return tier;
     }
 
-    // The pixel ratio for the tier: the device's, capped at 2 (high) or 1.5 (low), and on high by the dynamic
-    // resolution step.
-    _tierPixelRatio() {
-        const full = Math.min(window.devicePixelRatio || 1, this._tier === 'low' ? 1.5 : 2);
-        return this._tier === 'high' && this._pxCap > 0 ? Math.min(full, this._pxCap) : full;
+    _autoStrikes() {
+        try { return Number(localStorage.getItem(DETAIL_STRIKES_KEY)) || 0; } catch { return DETAIL_MAX_STRIKES; }
     }
 
-    // MSAA in the composer. None at a pixel ratio of 2: the extra pixels already smooth edges, and 4x on top quadrupled
-    // the samples. A lowered step takes 2x, never 4x, so a step down never costs more samples than the step above.
+    // The tier's full pixel ratio: the device's, capped at 2 (high) or 1.5 (low).
+    _fullPixelRatio() {
+        return Math.min(window.devicePixelRatio || 1, this._tier === 'low' ? 1.5 : 2);
+    }
+
+    // The pixel ratio drawn: the full one, or the dynamic resolution level's cap.
+    _tierPixelRatio() {
+        const full = this._fullPixelRatio();
+        return this._pxCap > 0 ? Math.min(full, this._pxCap) : full;
+    }
+
+    // MSAA in the composer. None at a pixel ratio of 2, where the extra pixels already smooth edges and 4x on top
+    // quadrupled the samples. A lowered level takes less (high 2x, low none), so a level down never costs more samples.
     _msaaSamples() {
-        if (this._tier === 'low') return 2;
+        if (this._tier === 'low') return this._pxCap > 0 ? 0 : 2;
         if (this._pixelRatio >= 2) return 0;
         return this._pxCap > 0 ? 2 : 4;
     }
 
-    // Renderer and composer at the current pixel ratio, with a new composer target when the MSAA count changed with
-    // it. reset() disposes the old pair and clones this target for the second buffer; it keeps its stored size, so
-    // the size is set again after it.
+    // The tier's dynamic resolution levels, costliest first, as pixel ratio caps: 0 is full size and full MSAA; the
+    // full ratio itself keeps the size with less MSAA (where that changes the count); then each step below it.
+    _pxLevels() {
+        const low = this._tier === 'low';
+        const full = this._fullPixelRatio();
+        const caps = [0];
+        if (low || full < 2) caps.push(full);
+        for (const s of low ? PX_STEPS_LOW : PX_STEPS) if (s < full - 1e-6) caps.push(s);
+        return caps;
+    }
+
+    _pxLevel() {
+        const i = this._pxLevels().findIndex((c) => Math.abs(c - this._pxCap) < 1e-6);
+        return i < 0 ? 0 : i;
+    }
+
+    _pxKey() {
+        return this._tier === 'low' ? `${DETAIL_PX_KEY}Low` : DETAIL_PX_KEY;
+    }
+
+    // The tier's saved level. One that no longer fits (the screen's pixel ratio changed) starts at full size.
+    _loadPixelCap() {
+        this._pxCap = 0;
+        this._pxSlowIdx = -1;
+        if (!this._resWatch) return;
+        try { this._pxCap = Number(localStorage.getItem(this._pxKey())) || 0; } catch { }
+        if (!this._pxLevels().some((c) => Math.abs(c - this._pxCap) < 1e-6)) this._pxCap = 0;
+    }
+
+    _setPixelCap(cap) {
+        this._pxCap = cap;
+        try {
+            if (cap) localStorage.setItem(this._pxKey(), String(cap));
+            else localStorage.removeItem(this._pxKey());
+        } catch { }
+        this._applyPixelRatio();
+        this._handleResize();
+    }
+
+    // Renderer and composer at the current pixel ratio, with a new composer target, since the MSAA count may change
+    // with it. reset() disposes the old pair and clones this target for the second buffer; it keeps its stored size,
+    // so the size is set again after it.
     _applyPixelRatio() {
         const rect = this.canvas.getBoundingClientRect();
         const width = Math.max(rect.width || this.canvas.clientWidth || 800, 320);
@@ -1000,48 +1054,37 @@ export class LanFlowMap {
         return { width, height };
     }
 
-    // The dynamic resolution step that should bring the window's median gap to about 45 fps, or null when even native
-    // size (a pixel ratio of 1) would be too slow and the tier has to drop instead. The first step may keep the pixel
-    // ratio and only halve MSAA: the one step a screen at a device pixel ratio of 1 has.
-    _nextPixelStep(median) {
-        const pr = this._pixelRatio;
-        const want = pr * Math.sqrt(PERF_TARGET_GAP_MS / median);
-        if (want < 0.85) return null;
-        const msaaOnly = !this._pxCap && pr < 2;
-        return PX_STEPS.find((s) => (s < pr - 1e-6 || (msaaOnly && Math.abs(s - pr) < 1e-6)) && s <= Math.max(want, 1)) ?? null;
+    // The level after a slow window: at least one down, further when the pixel ratio that should reach about 45 fps
+    // lies deeper. Null when there is none, and on high when even native size would be too slow: the tier drops.
+    _downLevel(median) {
+        const low = this._tier === 'low';
+        const levels = this._pxLevels();
+        const i = this._pxLevel();
+        if (i >= levels.length - 1) return null;
+        const want = this._pixelRatio * Math.sqrt(PERF_TARGET_GAP_MS / median);
+        if (!low && want < 0.8) return null;
+        const full = this._fullPixelRatio();
+        let j = levels.findIndex((c, k) => k > i && (c || full) <= Math.max(want, low ? 0 : 1) + 1e-6);
+        if (j < 0) j = low ? levels.length - 1 : i + 1;
+        return Math.max(j, i + 1);
     }
 
-    _setPixelStep(pr) {
-        this._pxCap = pr;
-        try { localStorage.setItem(DETAIL_PX_KEY, String(pr)); } catch { }
-        this._applyPixelRatio();
-        this._handleResize();
-    }
-
-    _clearPixelStep() {
-        this._pxCap = 0;
-        try { localStorage.removeItem(DETAIL_PX_KEY); } catch { }
-    }
-
-    _autoStrikes() {
-        try { return Number(localStorage.getItem(DETAIL_STRIKES_KEY)) || 0; } catch { return DETAIL_MAX_STRIKES; }
-    }
-
-    // The frame monitor's samples start over: after load, a tier switch, or a resize, whose shader compiles and
-    // target reallocations are one-time costs, not the device's pace.
+    // The frame monitor's samples start over: after load, a tier or level switch, or a resize, whose shader compiles
+    // and target reallocations are one-time costs, not the device's pace.
     _perfReset() {
         this._perfGaps = [];
         this._perfSum = 0;
         this._perfLast = 0;
         this._perfSlow = 0;
+        this._perfFast = 0;
         this._perfSettleUntil = performance.now() + PERF_SETTLE_MS;
     }
 
     // The frame monitor, run after each drawn frame. It samples only back-to-back drawn frames, so a still or
-    // off-screen map never reads as slow. On a default high start, a 3 s window whose median gap is over 33 ms
-    // (under 30 fps) switches to low and saves 'auto-low'; on a chosen high start, two windows under 15 fps do. On an
-    // auto-low start, three windows in a row near the 60 fps cap clear it, so the next view starts high; a second
-    // downgrade after that makes it stick.
+    // off-screen map never reads as slow. Each 3 s window with a median gap over 33 ms (under 30 fps) first lowers
+    // the resolution level; with none left on high, the tier drops and saves 'auto-low' (a chosen high start only
+    // after two windows under 15 fps). Two windows near the cap climb a level. On an auto-low start at full size,
+    // three windows near the cap clear 'auto-low', so the next view starts high; a second drop makes it stick.
     _watchFrames(now) {
         const last = this._perfLast;
         this._perfLast = now;
@@ -1056,24 +1099,43 @@ export class LanFlowMap {
         this._perfMedian = median;
         this._perfGaps = [];
         this._perfSum = 0;
-        const floor = this._perfWatch === 'floor';
-        if ((this._perfWatch === 'down' || floor) && this._tier === 'high') {
-            this._perfSlow = median > (floor ? PERF_FLOOR_GAP_MS : PERF_LOW_GAP_MS) ? (this._perfSlow || 0) + 1 : 0;
+
+        if (median > PERF_LOW_GAP_MS) {
+            this._perfFast = 0;
+            this._perfPegged = 0;
+            const i = this._pxLevel();
+            const j = this._resWatch ? this._downLevel(median) : null;
+            if (j !== null) {
+                this._pxSlowIdx = Math.max(this._pxSlowIdx, i);
+                this._setPixelCap(this._pxLevels()[j]);
+                return;
+            }
+            const floor = this._perfWatch === 'floor';
+            if (this._tier !== 'high' || !(this._perfWatch === 'down' || floor)) return;
+            this._perfSlow = !floor || median > PERF_FLOOR_GAP_MS ? this._perfSlow + 1 : 0;
             if (this._perfSlow < (floor ? PERF_FLOOR_WINDOWS : 1)) return;
-            this._perfSlow = 0;
-            const step = this._nextPixelStep(median);
-            if (step) { this._setPixelStep(step); return; }
             // The rest of this view stays low: the next view decides whether low runs at the cap.
             this._perfWatch = null;
-            this._clearPixelStep();
+            try { localStorage.removeItem(this._pxKey()); } catch { }
             try {
                 localStorage.setItem(DETAIL_KEY, 'auto-low');
                 localStorage.setItem(DETAIL_STRIKES_KEY, String(this._autoStrikes() + 1));
             } catch { }
             this._autoLowered = true;
             this._applyTier('low');
-        } else if (this._perfWatch === 'up' && this._tier === 'low') {
-            this._perfPegged = mean <= PERF_PEGGED_GAP_MS ? (this._perfPegged || 0) + 1 : 0;
+            return;
+        }
+        this._perfSlow = 0;
+        if (mean > PERF_PEGGED_GAP_MS) { this._perfFast = 0; this._perfPegged = 0; return; }
+
+        const i = this._pxLevel();
+        if (this._resWatch && i > 0 && i - 1 > this._pxSlowIdx) {
+            if (++this._perfFast < PERF_UP_WINDOWS) return;
+            this._setPixelCap(this._pxLevels()[i - 1]);
+            return;
+        }
+        if (this._perfWatch === 'up' && this._tier === 'low' && i === 0) {
+            this._perfPegged = (this._perfPegged || 0) + 1;
             if (this._perfPegged < PERF_PEGGED_WINDOWS) return;
             this._perfWatch = null;
             try { localStorage.removeItem(DETAIL_KEY); } catch { }
@@ -1151,12 +1213,13 @@ export class LanFlowMap {
             this._perfWatch = low ? null : 'floor';
             this._perfSlow = 0;
             this._autoLowered = false;
-            // A choice starts at full resolution again; the floor steps it down if it has to.
-            this._clearPixelStep();
             try { localStorage.setItem(DETAIL_KEY, this._tier); } catch { }
             // Choosing high again on a touch device re-arms the crash guard.
             if (!low && this._isTouch) { try { localStorage.setItem(DETAIL_BOOT_KEY, '1'); this._guardFrames = 120; } catch { } }
         }
+        // The new tier's saved resolution level; a choice on the toggle starts it at full size.
+        this._loadPixelCap();
+        if (fromToggle && this._pxCap) { this._pxCap = 0; try { localStorage.removeItem(this._pxKey()); } catch { } }
         const { width, height } = this._applyPixelRatio();
         if (low && this.aoPass) {
             // A disabled GTAO pass still holds its full-resolution targets: take it out.
@@ -1417,6 +1480,8 @@ export class LanFlowMap {
             this._lastPx = px;
         }
         this._perfReset();
+        // A new canvas size changes every level's cost: the levels found slow at the old size may fit now.
+        if (width !== this._cssW || height !== this._cssH) { this._cssW = width; this._cssH = height; this._pxSlowIdx = -1; }
         this.renderer.setSize(width, height, false);
         this.composer?.setSize(width, height);
         // After the composer (it resizes every pass): bloom at half size on the low tier.
