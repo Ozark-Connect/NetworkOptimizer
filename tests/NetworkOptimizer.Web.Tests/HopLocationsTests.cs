@@ -733,6 +733,37 @@ public class HopLocationsTests
     }
 
     [Fact]
+    public void Resolve_ACitySetByHandRulesOutAGeoLite2CityOutOfItsReach_EvenPastTheNeighborGap()
+    {
+        // The Dallas set is bounded at 63.1 ms, the San Diego hops at 72.7: 9.6 ms cannot cover the 1,800 km between.
+        GeoInfo Geo(string address) => address switch
+        {
+            "198.51.100.14" or "198.51.100.87" or "203.0.113.42" or "203.0.113.183" =>
+                new GeoInfo { City = "San Diego", CountryCode = "US", Latitude = 32.72, Longitude = -117.16, AccuracyRadiusKm = 20 },
+            _ => new GeoInfo { CountryCode = "US", Latitude = 37.75, Longitude = -97.82, AccuracyRadiusKm = 1000 },
+        };
+        var overrides = new Dictionary<string, HopLocationSetting>
+        {
+            ["203.0.113.85"] = new("203.0.113.85", "Dallas", "Texas", "US", 32.78, -96.80, "Admin"),
+        };
+        var found = HopLocations.Resolve(
+        [
+            ("100.64.0.1", null, 0.6),
+            ("172.16.96.169", null, 48.6),
+            ("203.0.113.85", null, 71.1),
+            ("203.0.113.218", null, 63.1),
+            ("198.51.100.14", null, 75.9),
+            ("198.51.100.87", null, 74.8),
+            ("203.0.113.42", null, 80.8),
+            ("203.0.113.183", null, 72.9),
+            ("8.8.8.8", "dns.google", 72.7),
+        ], Geo, overrides);
+
+        found.Values.Should().NotContain(v => v.City == "San Diego");
+        found["203.0.113.85"].City.Should().Be("Dallas");
+    }
+
+    [Fact]
     public void Resolve_AnycastAtTheEnd_DoesNotRuleOutTheHostnameCityBeforeIt()
     {
         var found = HopLocations.Resolve(

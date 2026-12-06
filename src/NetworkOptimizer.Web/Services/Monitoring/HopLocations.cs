@@ -381,9 +381,10 @@ public static class HopLocations
                 var (a, b) = (places[i], places[j]);
                 // Floor to floor, as every other reach check here: a reply slower than a later hop's is the router
                 // answering late, not distance (a cellular core swings 57 to 66 ms with 8.8.8.8 at 44 beyond it).
-                // Only neighbors judge each other: a far hop out of reach of the start is the reach check's to rule out.
+                // Two GeoLite2 cities judge each other only as neighbors: a far hop out of reach of the start is the reach
+                // check's to rule out. A city set by hand is known, so it rules out any GeoLite2 city it cannot reach.
                 var gap = Math.Abs(a.Bounded - b.Bounded);
-                if ((a.Set && b.Set) || gap > NeighborGapMs) continue;
+                if ((a.Set && b.Set) || (!a.Set && !b.Set && gap > NeighborGapMs)) continue;
                 var km = GeoDistance.Kilometers(a.Lat, a.Lon, b.Lat, b.Lon) - a.AccuracyKm - b.AccuracyKm;
                 if (km <= gap * RouterHostnameLocator.KmPerMsRtt + RouterHostnameLocator.VantageSlackKm) continue;
                 // A set city stands; so does the destination network's own GeoLite2 city against a transit hop's,
