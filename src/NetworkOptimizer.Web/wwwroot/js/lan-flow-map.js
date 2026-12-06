@@ -18,7 +18,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // Ambient occlusion that leaves out what should not darken anything: walls cut away on the camera side, label
 // sprites, halos and anything near invisible (GTAOPass alone hides only points and lines), and the groups in
-// `skip`: cables, particles, labels and ISPs, whose AO blurred into a light sheath round every pipe (TJ).
+// `skip`: cables, particles, labels and ISPs, whose AO blurred into a light sheath round every pipe.
 
 // A bundle strand's path, moved by s along the wall it runs on: across the path and parallel to the nearest wall's
 // face (wall normal x direction), so a strand never moves toward or into the wall. Off any wall, sideways and level.
@@ -416,7 +416,7 @@ const LINK_KIND = {
 // The emissive sits far below the primitives' 0.45: the icon is mostly white and bloom washes it out.
 const ICON_BODY_SIZE = 2.6;
 const ICON_BODY_EMISSIVE = 0.1;
-// At closest zoom a network device body is this many times its real size (TJ, 2026-11-17).
+// At closest zoom a network device body is this many times its real size.
 const ICON_BODY_REAL_FACTOR = 2;
 
 // A cluster shares a trunk only when its split point is this far from its switch (meters).
@@ -479,7 +479,7 @@ const TOUCH_TILT = 0.75;
 const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
 // Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
 const HEAD_TURN_M = 8;
-// A centimeter more between an on-wall cable and the wall's face (TJ: cables sat partly in the wall).
+// A centimeter more between an on-wall cable and the wall's face, so no cable sits partly in the wall.
 const WALL_CLEAR_M = 0.01;
 const CABLE_LANE_STEP = 0.65;
 // One radius for every bend, tight enough for the desk lanes (about 0.33 apart): a long run with the old
@@ -751,7 +751,7 @@ export class LanFlowMap {
             0.45,   // strength (0.85 was too intense, 0.21 was too tame, this is the middle)
             0.45,   // radius
             // Only the truly bright glows (particles, a hovered pipe): at 0.45 a white AP and pale walls in the lit
-            // scene glowed too and washed out the AP's logo (TJ).
+            // scene glowed too and washed out the AP's logo.
             0.85,   // threshold
         );
         this.composer.addPass(this.bloomPass);
@@ -866,15 +866,15 @@ export class LanFlowMap {
         // Skip saves during the fly-in animation so we don't overwrite
         // the saved position with intermediate fly-in frames.
         // Only a view the viewer chose is saved: one they moved to (pointer, wheel, a key on the map) or asked for
-        // (Fit). A view the map took by itself never overwrites theirs (TJ: after a server restart the default
-        // overview replaced a fitted view).
+        // (Fit). A view the map took by itself never overwrites theirs, not even the default
+        // overview after a server restart.
         this._camUser = false;
         const userMoved = () => { this._camUser = true; };
         for (const ev of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
             this.stage.addEventListener(ev, userMoved, { capture: true, passive: true });
         }
         // Saved the moment the viewer lets go, again once the camera stops gliding, and when the page is left. The
-        // glide alone held the save off for a second or more after release, so a quick reload lost the move (TJ).
+        // glide alone held the save off for a second or more after release, so a quick reload lost the move.
         const saveCamera = () => {
             if (!this._camUser || this._destroyed) return;
             if (this._flyInUntil && performance.now() < this._flyInUntil) return;
@@ -1436,7 +1436,7 @@ export class LanFlowMap {
     /// without a full page reload.
     async _reloadSnapshot() {
         // The new snapshot arrives before the old scene goes: torn down first, the map stood blank for the
-        // whole fetch (TJ, on Reset Position).
+        // whole fetch (Reset Position).
         let raw;
         try { raw = await this._fetchSnapshot(); } catch (err) { this.onError(err); return; }
         this._disposeScene();
@@ -1539,7 +1539,7 @@ export class LanFlowMap {
         const sun = this._sun;
         if (!sun) return;
         // Framed on the walls and the devices only: the ground plane (three times the buildings) and the ISPs far
-        // out stretched one shadow map so thin that a device's shadow was a texel or two and blurred away (TJ).
+        // out stretched one shadow map so thin that a device's shadow was a texel or two and blurred away.
         const box = new THREE.Box3();
         for (const wall of this.buildingGroup?.userData.walls || []) box.expandByObject(wall);
         // Opaque builds (guardrails, stairs) too: a deck railing outside the walls keeps its shadow.
@@ -1995,7 +1995,7 @@ export class LanFlowMap {
                 { round: !!spec.shape.round, stand: isStandMountModel(node.model) }));
         }
         // A big flat panel (a TV) hangs on or stands against a wall: turn it parallel to the nearest one. A
-        // network device close to a wall (a rack, a desk switch, a wall AP) locks to it too (TJ), its back to
+        // network device close to a wall (a rack, a desk switch, a wall AP) locks to it too, its back to
         // the wall; out in a room it keeps turning to face the camera.
         const net = node.kind === NODE_KIND.Switch || node.kind === NODE_KIND.Gateway || node.kind === NODE_KIND.AccessPoint;
         const wallReach = node.wallFlat ? undefined : net ? NET_WALL_LOCK_M * this._anchorScale : null;
@@ -2391,12 +2391,12 @@ export class LanFlowMap {
         // both radius (alternating inner/outer ring) and Y so the labels
         // don't pile up.
         const accessRadius = 40;
-        // A satellite ISP's globe sits one storey above the map's highest floor (TJ): over every roof, where
+        // A satellite ISP's globe sits one storey above the map's highest floor: over every roof, where
         // its dish points. Without buildings or a scale, a storey and a half above the other access globes.
         const topZ = Math.max(-Infinity, ...(snap.buildings || []).flatMap((b) => (b.floors || []).map((f) => f.z ?? 0)));
         const s = this._anchorScale;
         const skyY = Number.isFinite(topZ) && Number.isFinite(s) ? (topZ + 2 * STOREY_M) * s : gwY + 8;
-        // A cellular or fixed-wireless ISP's globe sits halfway between that and a wired ISP's (TJ).
+        // A cellular or fixed-wireless ISP's globe sits halfway between that and a wired ISP's.
         const groundY = gwY + 4, sky = Math.max(skyY, groundY);
         const accessY = (cloud) => cloud.accessTechnology === 'Satellite' ? sky
             : cloud.cellularKind || cloud.accessTechnology === 'Cellular' || cloud.accessTechnology === 'Fixed Wireless' ? (groundY + sky) / 2
@@ -2602,8 +2602,8 @@ export class LanFlowMap {
         }
         // A cable draws at CABLE_GIRTH of a straight pipe's girth inside a building, where it runs beside walls
         // and other cables (at full girth it read as a hose), and at full girth outdoors and underground. A cable
-        // between buildings tapers: thin where it runs within a building, full between them (TJ: beside an in-
-        // building cable of the same speed it looked far thicker).
+        // between buildings tapers: thin where it runs within a building, full between them, so it does not look far
+        // thicker than an in-building cable of the same speed.
         if (route && route.points.length > 2) {
             return this._makeRoutedPipe(route.points, link, baseRadius * (route.inside ? CABLE_GIRTH : 1), route.mid, route.drawFrom, !route.inside);
         }
@@ -2617,7 +2617,7 @@ export class LanFlowMap {
             metalness: 0.0,
             transparent: true,
             opacity: restOpacity,
-            // No depth: a device label drawn after the links stays in front of them, and only walls and devices hide it (TJ).
+            // No depth: a device label drawn after the links stays in front of them, and only walls and devices hide it.
             depthWrite: false,
         });
         const mesh = new THREE.Mesh(geo, mat);
@@ -2639,7 +2639,7 @@ export class LanFlowMap {
     // `taper`: thin (CABLE_GIRTH) within a building's footprint, widening to full over CABLE_TAPER_M outside it.
     // A branch of a shared strand (`drawFrom` at the split) starts where the split's bend leaves the shared straight run,
     // so every branch curves away from the same point on the strand at the standard radius. Never from the corner point
-    // itself: a rounded bend misses it, and the branches started apart from the strand (TJ: gaps).
+    // itself: a rounded bend misses it, and the branches started apart from the strand.
     _makeRoutedPipe(points, link, baseRadius, mid = null, drawFrom = 0, taper = false) {
         const v = points.map(p => new THREE.Vector3(p.x, p.y, p.z));
         const path = new THREE.CurvePath();
@@ -2650,7 +2650,7 @@ export class LanFlowMap {
             const p2 = p.clone().add(v[i + 1].clone().sub(p).setLength(r));
             // The furthest back any member's bend can start, so it lies on the straight run of every member alike. The run
             // is split there, so the tube has a ring exactly at it: the branch otherwise snapped to its own bend's start,
-            // off the strand wherever its bend was tighter (TJ: a gap and a loose ring).
+            // off the strand wherever its bend was tighter, leaving a gap and a loose ring.
             if (i === drawFrom) {
                 bendStart = p.clone().add(v[i - 1].clone().sub(p).setLength(Math.min(CABLE_BEND_RADIUS, v[i - 1].distanceTo(p) / 2)));
                 if (prev.distanceTo(bendStart) > 1e-4 && bendStart.distanceTo(p1) > 1e-4) { path.add(new THREE.LineCurve3(prev, bendStart)); prev = bendStart; }
@@ -2678,8 +2678,8 @@ export class LanFlowMap {
             if (k < along.length - 1) drawn = along.slice(k);
         }
         const outlines = taper ? (this._cableRouter?.graphs || []).map((g) => g.outline).filter(Boolean) : [];
-        // Thin within a building, widening smoothly to full over CABLE_TAPER_M outside it (TJ: a step at the
-        // wall was too abrupt). Runs near a building get extra rings so the widening is smooth.
+        // Thin within a building, widening smoothly to full over CABLE_TAPER_M outside it (a step at the
+        // wall is too abrupt). Runs near a building get extra rings so the widening is smooth.
         const reach = CABLE_TAPER_M * (this._cableRouter?.planMetre ?? 1);
         const outside = (p) => {
             if (outlines.some((o) => insideOutline(o, p.x, p.z))) return 0;
@@ -2729,7 +2729,7 @@ export class LanFlowMap {
             metalness: 0.0,
             transparent: true,
             opacity: restOpacity,
-            // No depth: a device label drawn after the links stays in front of them, and only walls and devices hide it (TJ).
+            // No depth: a device label drawn after the links stays in front of them, and only walls and devices hide it.
             depthWrite: false,
         });
         mat.onBeforeCompile = (shader) => {
@@ -2742,7 +2742,7 @@ export class LanFlowMap {
         const mesh = new THREE.Mesh(geo, mat);
         mesh.userData = { link, baseRadius, cool, restOpacity, routed: true, path: along, mid: mid ?? routeMidpoint(points), grow, swell: 1 };
         // Sorted as one object, a cable mostly behind a wall drew before it whole, and the wall dimmed even its run on
-        // the near side (TJ). Every cable draws before the walls, then leaves its depth for them, so a wall dims only
+        // the near side. Every cable draws before the walls, then leaves its depth for them, so a wall dims only
         // the part behind it; the depth is taken back before the labels, which stay in front of cables.
         mesh.renderOrder = PIPE_ORDER.color;
         mesh.add(this._pipeDepthMesh(geo, grow, false), this._pipeDepthMesh(geo, grow, true));
@@ -3359,7 +3359,7 @@ export class LanFlowMap {
     _startAnimation() {
         // Schedule a one-shot camera fly-in. If the user has a saved camera
         // position, fly to that instead of the default overview. Its clock starts once the map draws smoothly
-        // (_flyInWait): started at once, the slow first frames of a heavy scene used most of it up (TJ).
+        // (_flyInWait): started at once, the slow first frames of a heavy scene used most of it up.
         this._flyInUntil = Infinity;
         this._flyInWait = { since: performance.now(), smooth: 0, last: 0 };
         let sc = this._savedCamera;
@@ -3439,8 +3439,8 @@ export class LanFlowMap {
                 else if (w.smooth >= 2 || now - w.since > 3000) { this._flyInWait = null; this._flyInUntil = now + 1300; }
             }
             // The fly-in ends where it was headed, whatever frames were drawn on the way: it runs on the clock, and when
-            // the first frames are slow it ran out of time partway and left the camera there (TJ: the saved view did
-            // not restore; the camera stopped 75% of the way to it).
+            // the first frames are slow it ran out of time partway and left the camera short of the
+            // saved view.
             if (this._flyInUntil && now >= this._flyInUntil && this._flyInDone !== this._flyInUntil) {
                 this._flyInDone = this._flyInUntil;
                 if (this._flyInTargetCam) this.camera.position.copy(this._flyInTargetCam);
@@ -3613,7 +3613,7 @@ export class LanFlowMap {
             // dots visibly stop with the polling; otherwise they keep flowing
             // off whatever the last rate snapshot was.
             if (!this._paused) {
-                // A dot flowing into or out of a device is hidden while inside that device's body (TJ): its drawn bounds,
+                // A dot flowing into or out of a device is hidden while inside that device's body: its drawn bounds,
                 // worked out once per device per frame.
                 const bounds = new Map();
                 const boundsOf = (id) => {
@@ -4050,10 +4050,10 @@ export class LanFlowMap {
         // straight to the member. The trunks are the same route, so they draw as one tube.
         const split = c.bundle ? this._bundleSplits?.get(c.bundle) : null;
         if (split) {
-            // A real bundle (TJ): every member runs the shared trunk as its own cable, packed beside the others
+            // A real bundle: every member runs the shared trunk as its own cable, packed beside the others
             // (its place in _bundleOffsets), then branches off at the split. Side by side they never overlap, so the
             // see-through tubes do not stack up opaque as they did when every member drew the same trunk.
-            // A hidden hub's members are one physical cable to the split (TJ): one pipe, drawn by one member, the
+            // A hidden hub's members are one physical cable to the split: one pipe, drawn by one member, the
             // rest drawing only their branch.
             if (link.radio) return { radioFrom: split };
             const off = this._bundleOffsets?.get(c.id);
@@ -4080,7 +4080,7 @@ export class LanFlowMap {
         return wl ? new THREE.Vector3(wl.n.x, 0, wl.n.z) : null;
     }
 
-    // Where a bundle's cables split off: out of the wall nearest the cluster's heart (TJ: like a wall
+    // Where a bundle's cables split off: out of the wall nearest the cluster's heart (like a wall
     // plate), at the cluster's height, so the trunk runs inside the wall and the branches leave it there. VMs have
     // no placement of their own and the layout can scatter some outside, so only members on the upstream
     // device's floor count: their center when it is inside that floor, else the member nearest the
@@ -4151,7 +4151,7 @@ export class LanFlowMap {
     }
 
     // Slots for every wired cable at once: the cables leaving one device side by side along its wall.
-    // Cables from one device whose ends sit together (TJ: a media center, a rack, a hypervisor's VMs)
+    // Cables from one device whose ends sit together (a media center, a rack, a hypervisor's VMs)
     // share one trunk to that spot and branch off there: a hidden hub's members always, and any ends on
     // one floor chained within CABLE_CLUSTER_M of each other, unless they sit beside the device itself.
     // Ceiling-mounted ends never join one.
@@ -4216,7 +4216,7 @@ export class LanFlowMap {
                     continue;
                 }
                 // A cluster bundles only where it can leave a wall: split in the middle of a room, its trunk floated
-                // across the room at the devices' average height (TJ). Each member then takes its own cable. A hidden
+                // across the room at the devices' average height. Each member then takes its own cable. A hidden
                 // hub's members are one physical cable, so they keep their split wherever it is.
                 if (!hub && !split.onWall) {
                     for (const c of members) { c.bundle = undefined; this._cableBundle.set(c.id, null); }
@@ -4241,8 +4241,8 @@ export class LanFlowMap {
         for (const [id, members] of bundles) {
             const split = this._bundleSplit(members);
             this._bundleSplits.set(id, split);
-            // The fastest member draws the trunk, so it is as thick as the fastest link in it (TJ: a media center's
-            // trunk drew 100 Mbps thin with a 1 Gbps Apple TV in it).
+            // The fastest member draws the trunk, so it is as thick as the fastest link in it: a 1 Gbps
+            // member never rides a trunk drawn 100 Mbps thin.
             const fastest = members.reduce((a, m) => ((m.cap || 0) > (a.cap || 0) ? m : a), members[0]);
             this._bundlePrimary.set(id, fastest.id);
             // The pack, one place per strand (a hidden hub's members are one strand: one cable): the fastest strand at
@@ -4262,18 +4262,18 @@ export class LanFlowMap {
             planned.push(this._trunkFor(fastest, split));
         }
         this._cableRouter.planStraight(planned);
-        // Where a bundle leaves the wall, its branches fan out like a desk group (TJ): nested lanes on the wall to
+        // Where a bundle leaves the wall, its branches fan out like a desk group: nested lanes on the wall to
         // the members near it, each met from the wall side. Members further off keep a straight branch.
         this._bundleFans = new Map();
         for (const [id, members] of bundles) {
             const split = this._bundleSplits.get(id);
-            // Only from a wall: from a split in the middle of a room, the lanes went to the nearest wall and back (TJ).
+            // Only from a wall: from a split in the middle of a room, the lanes went to the nearest wall and back.
             if (!split?.onWall) continue;
             for (const [mid, pts] of this._cableRouter.fanFromWall(`fan:${id}`, split, members)) this._bundleFans.set(mid, pts);
         }
-        // Side by side flat against the wall, never toward it (TJ: a round pack put strands inside the wall), in the
+        // Side by side flat against the wall, never toward it (a round pack puts strands inside the wall), in the
         // order of the ports they plug into where the bundle leaves the wall (a member drawn straight: where its device
-        // lies), so each strand peels off straight to its port (TJ: the fastest-in-the-middle order crossed them there). The side is the one the strands are
+        // lies), so each strand peels off straight to its port (a fastest-in-the-middle order crosses them there). The side is the one the strands are
         // offset along at the split (wallSides).
         for (const { id, members, reps, fastest, rad } of packs) {
             const split = this._bundleSplits.get(id);
@@ -5473,7 +5473,7 @@ export class LanFlowMap {
         if (gone.size === 0) return raw;
 
         // Only the hidden group's own uplink reads the switch port; each member's link has UniFi's per-client counters,
-        // which see only traffic through the gateway (TJ: a hypervisor showed its WAN traffic alone). The physical host
+        // which see only traffic through the gateway (a hypervisor would show only its WAN traffic). The physical host
         // takes the port's counters: the one member with a vendor NIC MAC, else the member the group stands in for.
         for (const hubId of gone) {
             const hub = raw.nodes.find((n) => n.id === hubId);
@@ -6723,7 +6723,7 @@ export class LanFlowMap {
         const MAX_SCALE = 1.2;
         // A device label's name tracks the client labels' on-screen size, NET_LABEL_TO_CLIENT times theirs: its own
         // rule (full size at 36 units, capped by the square root of the property scale) left it far larger than
-        // the client labels beside it on a large property (TJ). Client label text: 0.635 units tall at full scale.
+        // the client labels beside it on a large property. Client label text: 0.635 units tall at full scale.
         const pxAtUnit = (rect.height || 1) / 2 / Math.tan(this.camera.fov * Math.PI / 360);
         const labelRef = LABEL_ZOOM_REF_DIST / this._deviceScale;
         const clientFontPx = (dist) => 0.635 * Math.max(LABEL_ZOOM_MIN, Math.min(1.0, dist / labelRef)) * CLIENT_LABEL_SCALE * pxAtUnit / Math.max(dist, 1);
@@ -6832,7 +6832,7 @@ export class LanFlowMap {
         const midB = new THREE.Vector3();
         const nearScale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(labelRef) / 11.2);
         // A WAN link is often short on screen (its globe sits near the gateway, or right above a wired WAN), and a site
-        // has one or two that never crowd: its pill matches the largest and most opaque of the other pills (TJ).
+        // has one or two that never crowd: its pill matches the largest and most opaque of the other pills.
         const wanPills = [];
         let topScale = 0, topFade = 0;
         for (const [linkId, { el }] of this._linkLabels) {
@@ -6873,7 +6873,7 @@ export class LanFlowMap {
             const fadeEnd = kind === LINK_KIND.Wan ? WAN_LINK_LABEL_FADE_END_DIST : LINK_LABEL_FADE_END_DIST;
             let fade = 1 - Math.min(1, Math.max(0, (dist - fadeStart) / (fadeEnd - fadeStart)));
             // A rate pill's text matches a device label's (0.7rem, 11.2 px at scale 1), crowd shrink included: the device
-            // labels at its ends shrink where crowded when zoomed out, and a pill at full size beside them read far larger (TJ).
+            // labels at its ends shrink where crowded when zoomed out, and a pill at full size beside them read far larger.
             const ends = [link.link.fromNodeId, this._linkDrawnToId(link.link)].map((id) => this._floatingLabels.get(id)?.crowdScale ?? 1);
             const crowdF = 1 - (1 - Math.min(...ends)) * Math.min(1, Math.max(0, (dist - 25) / 35));
             let scale = Math.min(MAX_SCALE, NET_LABEL_TO_CLIENT * clientFontPx(dist) / 11.2) * crowdF;
@@ -7956,7 +7956,7 @@ class ParticleStream {
                 uniform float zoom;
                 void main() {
                     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                    // 1.5x: the halo and glow sit round the core, which keeps its earlier size (1.8x drew the glow too wide, TJ).
+                    // 1.5x: the halo and glow sit round the core, which keeps its earlier size (1.8x draws the glow too wide).
                     gl_PointSize = 1.5 * size * zoom * (scale / max(-mv.z, 1.0));
                     gl_Position = projectionMatrix * mv;
                 }
@@ -7964,7 +7964,7 @@ class ParticleStream {
             fragmentShader: `
                 uniform vec3 color;
                 void main() {
-                    // A soft colored core, a soft dark halo, and a faint glow of the dot's color beyond it (TJ): the halo
+                    // A soft colored core, a soft dark halo, and a faint glow of the dot's color beyond it: the halo
                     // gives contrast on a pale wall or floor, the glow keeps the sense of traffic. A hard rim lost both.
                     float r = length(gl_PointCoord - 0.5) * 2.0;
                     if (r > 1.0) discard;
@@ -7982,18 +7982,18 @@ class ParticleStream {
             `,
             transparent: true,
             depthWrite: false,
-            // Dots draw in front of everything, devices included (TJ). A dot inside one of its own link's end devices is
+            // Dots draw in front of everything, devices included. A dot inside one of its own link's end devices is
             // hidden by advance() instead (`skip`).
             depthTest: false,
             // Normal blending: a dot paints its own color. Additive, it only added light, which cannot show over a pale
-            // wall or floor, and a Wi-Fi link (16% opaque) leaves that wall behind its dots (TJ: barely visible).
+            // wall or floor, and a Wi-Fi link (16% opaque) leaves that wall behind its dots, so they barely show.
             blending: THREE.NormalBlending,
         });
         this._material = material;
         this._sizes = sizes;
         this.mesh = new THREE.Points(geometry, material);
         // After every pipe: sorted by object position, a Wi-Fi link's pipe (placed at its midpoint) often drew after
-        // its dots (placed at the origin) and laid its faded tint over them (TJ: Wi-Fi traffic barely visible).
+        // its dots (placed at the origin) and laid its faded tint over them, leaving Wi-Fi traffic barely visible.
         this.mesh.renderOrder = 1;
         // Disable frustum culling: parking inactive particles outside the camera
         // far plane (above) means the auto-computed bounding sphere centers at the
