@@ -33,9 +33,9 @@ public class IspHealthScorer
 
     // Only blackout outages mask their loss from the other factors; partial-loss disruptions are
     // deliberately left in the Packet Loss factor (their loss IS the degradation signal) - unless
-    // the user marked one "that was me", where the whole span is their own doing and must not
-    // leak into the loss factors either.
-    private bool InOutage(DateTime time) => _outages.Any(o => (!o.IsPartial || o.Acknowledged) && time >= o.Start && time < o.End);
+    // the user marked one "that was me" or the WAN's modem was restarting, where the whole span
+    // is local and must not leak into the loss factors either.
+    private bool InOutage(DateTime time) => _outages.Any(o => (!o.IsPartial || o.Excused) && time >= o.Start && time < o.End);
 
     public IspHealthScorer(IspHealthOptions options, ILogger? logger = null)
     {
@@ -239,9 +239,9 @@ public class IspHealthScorer
         // Both components are scaled by the event's time-of-day usage weight (1.0 unless the service
         // set it): an outage during the user's heavy-usage hours counts in full, one during typically
         // idle hours dings less.
-        // Acknowledged ("that was me") outages are the user's own maintenance, not the ISP:
+        // Acknowledged ("that was me") outages and modem restarts are local, not the ISP:
         // excluded from the penalty like Local ones, while their dark windows still mask loss.
-        var wanOutages = inputs.Outages.Where(o => o.Scope != OutageScope.Local && !o.Acknowledged).ToList();
+        var wanOutages = inputs.Outages.Where(o => o.Scope != OutageScope.Local && !o.Excused).ToList();
         // Severity factor 0..1 = breadth (fraction of monitored targets that dropped) x depth (peak
         // loss fraction), with a partial-loss disruption additionally scaled by its tunable weight.
         // BOTH fall back to 1.0 rather than 0 when the event carries no census or no recorded peak
@@ -2534,9 +2534,9 @@ public class IspHealthScorer
         // shouldn't read as the same event as a multi-minute outage. Both ride the same duration and
         // occurrence terms (a brief disruption costs about a point on its own), so the per-event score
         // share is taken from the already-attributed ScorePenaltyPoints rather than re-deriving it here.
-        // Acknowledged ("that was me") outages were the user's own doing and are left out of the
-        // findings entirely, same as the penalty.
-        var wanOutages = inputs.Outages.Where(o => o.Scope != OutageScope.Local && !o.Acknowledged).ToList();
+        // Acknowledged ("that was me") outages and modem restarts are left out of the findings
+        // entirely, same as the penalty.
+        var wanOutages = inputs.Outages.Where(o => o.Scope != OutageScope.Local && !o.Excused).ToList();
         var fullOutages = wanOutages.Where(o => !o.IsPartial && !o.IsBrief).ToList();
         var briefDisruptions = wanOutages.Where(o => !o.IsPartial && o.IsBrief).ToList();
         var partialDisruptions = wanOutages.Where(o => o.IsPartial).ToList();

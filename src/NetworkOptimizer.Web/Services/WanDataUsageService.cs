@@ -248,20 +248,12 @@ public class WanDataUsageService : BackgroundService
             return cellular.Count == 1 ? cellular[0] : null;
         }
 
-        var h = host?.Trim() ?? "";
-        var modem = h.Length == 0 ? null : devices.FirstOrDefault(d =>
-            d.DeviceType == DeviceType.CellularModem && string.Equals(d.Ip, h, StringComparison.OrdinalIgnoreCase));
+        var modem = CellularModemCarriers.FindModemByHost(devices, host);
         if (modem == null) return null;
 
-        var modemMac = Norm(modem.Mac);
-        foreach (var gw in gateways)
-        {
-            foreach (var group in tunnelByGroup.Keys)
-            {
-                if (Carrier(gw, group) == modemMac) return group;
-            }
-        }
-        return null;
+        var modemMac = CellularModemCarriers.NormalizeMac(modem.Mac);
+        return CellularModemCarriers.ModemMacByWanGroup(devices, tunnelByGroup.Select(kv => ((string?)kv.Key, kv.Value)))
+            .FirstOrDefault(kv => kv.Value == modemMac).Key;
     }
 
     /// <summary>

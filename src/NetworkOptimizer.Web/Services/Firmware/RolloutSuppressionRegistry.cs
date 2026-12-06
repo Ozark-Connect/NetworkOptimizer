@@ -30,6 +30,7 @@ public class RolloutSuppressionRegistry
     private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _windowRefreshedAt = new();
     private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _darkRefreshedAt = new();
     private readonly ConcurrentDictionary<(string Site, string Vantage), DateTime> _wanDarkAt = new();
+    private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _carrierAt = new();
     private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _agentHoldAt = new();
     private readonly ConcurrentDictionary<string, DateTime> _consoleCyclingAt = new();
     private readonly ConcurrentDictionary<string, DateTime> _osCyclingAt = new();
@@ -141,6 +142,44 @@ public class RolloutSuppressionRegistry
     {
         if (string.IsNullOrWhiteSpace(deviceMac)) return;
         _darkRefreshedAt[(NormalizeSite(siteSlug), Normalize(deviceMac))] = observedAt.ToUniversalTime();
+    }
+
+    /// <summary>
+    /// Marks a device as cycling in an in-flight step, for the WAN it may carry: a cellular modem's
+    /// WAN is down while it flashes and boots, and for a carrier attach after it reports back. Lapses
+    /// like <see cref="RefreshDark"/> rather than ending when the step settles, because that attach
+    /// outlasts the device's return; <see cref="ClearCarrier"/> ends it for a step that never went down.
+    /// </summary>
+    /// <param name="siteSlug">Site the device belongs to.</param>
+    /// <param name="deviceMac">Device MAC in any format.</param>
+    /// <param name="observedAt">When the window was last confirmed open.</param>
+    public void RefreshCarrier(string siteSlug, string? deviceMac, DateTime observedAt)
+    {
+        if (string.IsNullOrWhiteSpace(deviceMac)) return;
+        _carrierAt[(NormalizeSite(siteSlug), Normalize(deviceMac))] = observedAt.ToUniversalTime();
+    }
+
+    /// <summary>Ends a device's carrier window at once (its step was refused or never took it down).</summary>
+    public void ClearCarrier(string siteSlug, string? deviceMac)
+    {
+        if (string.IsNullOrWhiteSpace(deviceMac)) return;
+        _carrierAt.TryRemove((NormalizeSite(siteSlug), Normalize(deviceMac)), out _);
+    }
+
+    /// <summary>
+    /// Whether the WAN a device carries is expected down: the device is cycling in a rollout step,
+    /// or inside a Device Restart's planned outage.
+    /// </summary>
+    /// <param name="siteSlug">Site the device belongs to.</param>
+    /// <param name="deviceMac">Device MAC in any format.</param>
+    /// <param name="now">Current time.</param>
+    public bool IsCarrierCycling(string siteSlug, string? deviceMac, DateTime now)
+    {
+        if (string.IsNullOrWhiteSpace(deviceMac)) return false;
+        var key = (NormalizeSite(siteSlug), Normalize(deviceMac));
+        var utcNow = now.ToUniversalTime();
+        return (_carrierAt.TryGetValue(key, out var at) && utcNow - at <= WindowFreshness)
+            || (_restartWindowAt.TryGetValue(key, out var restartAt) && utcNow - restartAt <= WindowFreshness);
     }
 
     /// <summary>

@@ -421,6 +421,31 @@ public class IspHealthScorerTests
     }
 
     [Fact]
+    public void Partial_outage_during_a_modem_restart_is_excluded_from_penalty_and_findings_and_masks_loss()
+    {
+        var outage = new OutageEvent
+        {
+            Start = TestSeries.Start.AddHours(2),
+            End = TestSeries.Start.AddHours(2).AddMinutes(2),
+            IsPartial = true,
+            PeakLossPct = 100,
+            DegradedTargetCount = 8,
+            PathTargetCount = 8,
+            ModemRestart = new OutageModemRestart("Modem", ModemRestartKind.FirmwareUpgrade, "1.0.0", "1.1.0")
+        };
+        var inputs = BuildInputs(outages: new List<OutageEvent> { outage });
+        inputs.LossPoolSeries[0] = inputs.LossPoolSeries[0]
+            .Select(s => s.Time >= outage.Start && s.Time < outage.End ? s with { LossPercent = 100 } : s)
+            .ToList();
+
+        var report = new IspHealthScorer(Options).Score(inputs, Gpon);
+
+        report.OverallScore.Should().Be(100);
+        report.Issues.Should().NotContain(i => i.OutageStarts.Count > 0);
+        report.Outages.Should().ContainSingle(o => o.Excused && o.ScorePenaltyPoints == 0);
+    }
+
+    [Fact]
     public void Outage_penalty_scales_with_breadth_and_depth()
     {
         int Drop(OutageEvent o) => 100 - new IspHealthScorer(Options)

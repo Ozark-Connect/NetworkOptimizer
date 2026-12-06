@@ -853,6 +853,10 @@ else
                                         </SiteOperatorOnly>
                                     </span>
                                 }
+                                else if (outage.ModemRestart is { } restart)
+                                {
+                                    <span class="isp-outage-ack isp-outage-ack-done" data-tooltip="@ModemRestartTooltip(restart)">@ModemRestartLabel(restart) &middot; not scored</span>
+                                }
                                 else if (outage.Scope != OutageScope.Local)
                                 {
                                     <SiteOperatorOnly>

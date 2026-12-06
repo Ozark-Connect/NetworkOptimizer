@@ -211,6 +211,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Physical Link reads ONT optics, DOCSIS RF, cellular signal, or the Starlink dish
 - **Uptime** and outages, with where the path broke and a per-hop recovery timeline
   - LAN outages kept apart from WAN; **that was me** excludes a self-caused outage
+  - On cellular, an outage during a firmware upgrade, restart, power loss, or crash of the scored UniFi modem is not scored
 - **Findings** with links into the charts; Smart Queues and Adaptive SQM recommendations
 - Per-hop detail: RTT, P90 jitter, loss, address, and reverse DNS
 - **Access floor**: idle latency from the lowest RTT across all access hops at each moment
@@ -527,7 +528,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - A dark console or dropped agent pauses the rollout instead of failing it
 - Canaries are online devices; a device offline at its turn is skipped, not failed
 - Tries SSH when a device ignores the upgrade command
-- Optional mute of offline, restart, and WAN outage alerts for each device as it flashes
+- Optional mute of offline, restart, and WAN outage alerts for each device as it flashes, including the WAN a cellular modem carries while it upgrades and re-attaches
 - Re-scans mesh backhaul once both halves of a mesh pair are upgraded
 - Firmware any site's console offers is pooled for every site
   - UniFi Network builds only for consoles of the same platform, with a known download

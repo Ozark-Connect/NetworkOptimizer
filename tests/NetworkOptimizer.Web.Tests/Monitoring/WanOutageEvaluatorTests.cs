@@ -584,6 +584,93 @@ public class WanOutageEvaluatorTests
         _bus.Published.Should().BeEmpty();
     }
 
+    private const string Wan2ModemMac = "aa:bb:cc:dd:ee:ff";
+
+    private static WanOutageContext ContextWithWan2Modem() =>
+        BuildContext() with
+        {
+            CarrierModemMacByWan = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["wan2"] = Wan2ModemMac }
+        };
+
+    /// <summary>
+    /// The cellular modem carrying a WAN is upgrading in a rollout step: that WAN's outage is
+    /// expected and stays quiet, while the other WAN still alerts.
+    /// </summary>
+    [Fact]
+    public async Task WanOutageWhileItsModemCycles_IsSuppressedOnThatWanOnly()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        var evaluator = BuildEvaluator(ContextWithWan2Modem(), registry);
+
+        for (var round = 0; round < RoundsToConfirm; round++)
+        {
+            registry.RefreshCarrier("main", "AA-BB-CC-DD-EE-FF", _time.GetUtcNow().UtcDateTime);
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: true));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+        _bus.Published.Should().BeEmpty();
+
+        for (var round = 0; round < RoundsToConfirm; round++)
+        {
+            registry.RefreshCarrier("main", Wan2ModemMac, _time.GetUtcNow().UtcDateTime);
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+        _bus.Published.Should().NotContain(e => e.DeviceId == "wan2");
+    }
+
+    /// <summary>
+    /// The modem's window lapses once the step stops refreshing it. An outage still running after
+    /// that is the carrier's, and opens.
+    /// </summary>
+    [Fact]
+    public async Task WanOutageOutlastingTheModemWindow_Opens()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        var evaluator = BuildEvaluator(ContextWithWan2Modem(), registry);
+        registry.RefreshCarrier("main", Wan2ModemMac, _time.GetUtcNow().UtcDateTime);
+
+        var rounds = (int)(RolloutSuppressionRegistry.WindowFreshness.TotalSeconds / SecondsPerPass) + RoundsToConfirm;
+        for (var round = 0; round < rounds; round++)
+        {
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: true));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+
+        _bus.Published.Should().ContainSingle()
+            .Which.DeviceId.Should().Be("wan2");
+    }
+
+    /// <summary>A modem with no window says nothing: its WAN's outage alerts as usual.</summary>
+    [Fact]
+    public async Task WanOutageWithItsModemIdle_Opens()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        var evaluator = BuildEvaluator(ContextWithWan2Modem(), registry);
+        registry.RefreshCarrier("main", "00:11:22:33:44:55", _time.GetUtcNow().UtcDateTime);
+
+        for (var round = 0; round < RoundsToConfirm; round++)
+        {
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: true));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+
+        _bus.Published.Should().ContainSingle()
+            .Which.DeviceId.Should().Be("wan2");
+    }
+
     /// <summary>
     /// A rollout step between the server and the gateway cuts the server's probes off from the
     /// WAN, so their failures say nothing. They sit out the verdict rather than muting it.

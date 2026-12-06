@@ -230,6 +230,83 @@ public class IspHealthService
         await GetReportAsync(forceRefresh: true, ct);
     }
 
+    // Last UniFi MAC seen for each modem host, so attribution survives a console that is briefly unreachable.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _modemMacByHost = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Marks the outages that began while the scored WAN's modem was down for a local cause. Uses
+    /// the modem Physical Link already resolved for scoring, joined to its UniFi device by IP; a
+    /// modem that is not a UniFi device has no rollout steps or reboot records, so nothing is marked.
+    /// </summary>
+    private async Task AttributeModemRestartsAsync(
+        List<OutageEvent> outages, string? physicalKey, DateTime windowStart, DateTime windowEnd, CancellationToken ct)
+    {
+        if (physicalKey is null || !physicalKey.StartsWith("modem:", StringComparison.Ordinal)
+            || !int.TryParse(physicalKey.AsSpan("modem:".Length), out var modemId))
+            return;
+        try
+        {
+            ModemConfiguration? modem;
+            await using (var db = await CreateSiteDbAsync(ct))
+                modem = await db.ModemConfigurations.AsNoTracking().FirstOrDefaultAsync(m => m.Id == modemId, ct);
+            if (modem == null || string.IsNullOrWhiteSpace(modem.Host)) return;
+
+            var mac = await ResolveModemMacAsync(modem.Host, ct);
+            if (mac == null)
+            {
+                _logger.LogDebug("ISP Health: modem {Modem} at {Host} matches no UniFi cellular modem; restarts not attributed",
+                    modem.Name, modem.Host);
+                return;
+            }
+
+            var stepsFrom = windowStart - ModemRestartAttribution.UnfinishedStepLimit - ModemRestartAttribution.AttachGrace;
+            List<ModemRolloutStep> steps;
+            await using (var db = await CreateSiteDbAsync(ct))
+            {
+                steps = (await db.FirmwareRolloutSteps.AsNoTracking()
+                        .Where(s => s.CommandedAt != null && s.CommandedAt >= stepsFrom && s.CommandedAt <= windowEnd)
+                        .ToListAsync(ct))
+                    .Where(s => CellularModemCarriers.NormalizeMac(s.DeviceMac) == mac)
+                    .Select(s => new ModemRolloutStep(s.CommandedAt!.Value, s.WentDownAt, s.BackAt, s.FromVersion, s.ToVersion))
+                    .ToList();
+            }
+
+            var bareMac = mac.Replace(":", "");
+            var reboots = (await _influx.QueryDeviceRebootsInRangeAsync(
+                    windowStart - ModemRestartAttribution.AttachGrace, windowEnd + ModemRestartAttribution.BeforeBoot, ct))
+                .Where(r => string.Equals(r.DeviceMac.Replace(":", ""), bareMac, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var attributed = ModemRestartAttribution.Apply(outages, modem.Name, steps, reboots);
+            _logger.LogDebug("ISP Health: modem {Modem} ({Mac}) has {Steps} rollout step(s) and {Reboots} reboot(s) in the window; {Count} outage(s) attributed to it",
+                modem.Name, mac, steps.Count, reboots.Count, attributed);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Attribution only ever removes a penalty; without it the outages score as detected.
+            _logger.LogDebug(ex, "ISP Health: modem restart attribution failed; outages score as detected");
+        }
+    }
+
+    /// <summary>The UniFi MAC of the cellular modem at a host, from the console, else the last one seen.</summary>
+    private async Task<string?> ResolveModemMacAsync(string host, CancellationToken ct)
+    {
+        if (_connectionService.IsConnected && _connectionService.Client is { } client)
+        {
+            try
+            {
+                var device = CellularModemCarriers.FindModemByHost(await client.GetDevicesAsync(ct), host);
+                if (device != null)
+                    return _modemMacByHost[host] = CellularModemCarriers.NormalizeMac(device.Mac);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "ISP Health: device list unavailable for modem MAC lookup");
+            }
+        }
+        return _modemMacByHost.TryGetValue(host, out var cached) ? cached : null;
+    }
+
     /// <summary>Removes a "that was me" acknowledgement (tolerance-matched) and recomputes.</summary>
     public async Task UnacknowledgeOutageAsync(DateTime outageStartUtc, CancellationToken ct = default)
     {
@@ -1429,6 +1506,8 @@ public class IspHealthService
         // Match the WAN's access technology to one monitored physical device (ONT/SFP, cable
         // modem, or cellular modem) and aggregate its window metrics for the Physical Link factor.
         var physical = await _physicalLinkResolver.ResolveAsync(technology, windowStart, windowEnd, aggregate, ct);
+        if (physical.Input?.Medium == PhysicalMedium.Cellular && outages.Count > 0)
+            await AttributeModemRestartsAsync(outages, physical.SelectedKey, windowStart, windowEnd, ct);
 
         var inputs = new IspHealthInputs
         {

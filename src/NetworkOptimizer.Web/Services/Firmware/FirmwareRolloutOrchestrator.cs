@@ -4243,6 +4243,8 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             return;
         }
 
+        // Read only for a cellular modem that carries a WAN; cheap for every other device.
+        _suppression.RefreshCarrier(_siteSlug, step.DeviceMac, Now);
         await RefreshDarkWindowsAsync(step, byMac, cancellationToken);
     }
 
@@ -4382,6 +4384,10 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     private void CloseStepWindows(FirmwareRolloutStep step)
     {
         _suppression.Clear(_siteSlug, step.DeviceMac);
+        // A step that went down leaves its WAN to lapse (the carrier attach outlasts the return);
+        // one that never went down took no WAN with it.
+        if (step.WentDownAt == null)
+            _suppression.ClearCarrier(_siteSlug, step.DeviceMac);
         _darkOfStep.Remove(step.DeviceMac);
     }
 

@@ -575,7 +575,29 @@ public class OutageEvent
     /// acknowledgements, matched to the onset time by tolerance.
     /// </summary>
     public bool Acknowledged { get; set; }
+
+    /// <summary>
+    /// The modem carrying the scored WAN was down for a local cause (firmware upgrade, restart,
+    /// power loss, crash) when this event began, so the event is the modem's, not the ISP's.
+    /// Null when no such restart lines up. Set by the service; scored like <see cref="Acknowledged"/>.
+    /// </summary>
+    public OutageModemRestart? ModemRestart { get; set; }
+
+    /// <summary>Left out of the score penalty and the findings: acknowledged, or a modem restart.</summary>
+    public bool Excused => Acknowledged || ModemRestart != null;
 }
+
+/// <summary>Why the scored WAN's modem was down during an outage.</summary>
+public enum ModemRestartKind
+{
+    FirmwareUpgrade,
+    Restart,
+    PowerLoss,
+    Crash
+}
+
+/// <summary>The modem restart an outage is attributed to, for the timeline row.</summary>
+public sealed record OutageModemRestart(string ModemName, ModemRestartKind Kind, string? FromVersion = null, string? ToVersion = null);
 
 /// <summary>
 /// A Path Localization episode the score counts: congestion on routes into two or more destination
