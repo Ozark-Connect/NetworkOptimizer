@@ -5056,6 +5056,10 @@
         {
             _wanOptions.Any(o => o.Key.Equals(wanKey, StringComparison.OrdinalIgnoreCase)) ? wanKey : _primaryWanKey
         };
+        // Takes over from an earlier link's narrowing: left set, the chart mount released it and
+        // read the saved filter back over this pick.
+        _linkNarrowedWanSelection = false;
+        _wanSelectionRestored = true;
         await ApplyWanSelectionAsync(persist: false);
         _pendingLatencyJumpId = target.Id;
         SetActiveTab("performance");
