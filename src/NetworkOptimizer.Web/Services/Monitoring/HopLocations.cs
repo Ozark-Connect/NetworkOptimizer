@@ -347,23 +347,29 @@ public static class HopLocations
 
     /// <summary>
     /// For each hop GeoLite2 places in a city, the hops whose city rules it out: within <see cref="NeighborGapMs"/> of
-    /// each other on their own replies, yet farther apart than that gap and both accuracy radii allow. Between two
-    /// GeoLite2 cities nothing tells which is right; a city set by hand is the one that stands. Hops named by a
-    /// hostname or anycast are not judged.
+    /// each other on their round trips (each bounded by the hops after it), yet farther apart than that gap and both
+    /// accuracy radii allow. A city set by hand stands,
+    /// and so does the destination network's against a transit hop's; between two others nothing tells which is
+    /// right. Hops named by a hostname or anycast are not judged.
     /// </summary>
     private static Dictionary<string, List<(string Address, string City, double GapMs, bool Set)>> Contradictions(
         List<(string? Address, string? Hostname, double? MinRttMs)> list, Dictionary<string, GeoInfo> geo,
         IReadOnlyDictionary<string, HopLocationSetting>? overrides)
     {
-        var places = new List<(string Address, double Rtt, string City, double Lat, double Lon, int AccuracyKm, bool Set)>();
-        foreach (var h in list.DistinctBy(h => h.Address, StringComparer.OrdinalIgnoreCase))
+        var bounded = BoundedByLaterHops(list);
+        var destinationAsn = list.Count > 0 ? geo[list[^1].Address!].Asn : null;
+        var places = new List<(string Address, double Bounded, string City, double Lat, double Lon, int AccuracyKm, bool Set, bool Destination)>();
+        for (var i = 0; i < list.Count; i++)
         {
-            if (h.MinRttMs is not double rtt || AnycastAddresses.Contains(h.Address)) continue;
+            var h = list[i];
+            if (h.MinRttMs is null || bounded[i].MinRttMs is not double low || AnycastAddresses.Contains(h.Address)
+                || places.Any(p => string.Equals(p.Address, h.Address, StringComparison.OrdinalIgnoreCase))) continue;
             if (overrides != null && overrides.TryGetValue(h.Address!, out var s))
-                places.Add((h.Address!, rtt, s.City, s.Latitude, s.Longitude, 0, true));
+                places.Add((h.Address!, low, s.City, s.Latitude, s.Longitude, 0, true, false));
             else if (RouterHostnameLocator.Locate(h.Hostname, h.MinRttMs, null) == null
                      && geo[h.Address!] is { City.Length: > 0, Latitude: double lat, Longitude: double lon } g)
-                places.Add((h.Address!, rtt, g.City!, lat, lon, g.AccuracyRadiusKm ?? 0, false));
+                places.Add((h.Address!, low, g.City!, lat, lon, g.AccuracyRadiusKm ?? 0, false,
+                    destinationAsn != null && g.Asn == destinationAsn));
         }
         var found = new Dictionary<string, List<(string, string, double, bool)>>(StringComparer.OrdinalIgnoreCase);
         void Add(string address, (string, string, double, bool) against) =>
@@ -373,12 +379,19 @@ public static class HopLocations
             for (var j = i + 1; j < places.Count; j++)
             {
                 var (a, b) = (places[i], places[j]);
-                var gap = Math.Abs(a.Rtt - b.Rtt);
+                // Floor to floor, as every other reach check here: a reply slower than a later hop's is the router
+                // answering late, not distance (a cellular core swings 57 to 66 ms with 8.8.8.8 at 44 beyond it).
+                // Only neighbors judge each other: a far hop out of reach of the start is the reach check's to rule out.
+                var gap = Math.Abs(a.Bounded - b.Bounded);
                 if ((a.Set && b.Set) || gap > NeighborGapMs) continue;
                 var km = GeoDistance.Kilometers(a.Lat, a.Lon, b.Lat, b.Lon) - a.AccuracyKm - b.AccuracyKm;
                 if (km <= gap * RouterHostnameLocator.KmPerMsRtt + RouterHostnameLocator.VantageSlackKm) continue;
-                if (!a.Set) Add(a.Address, (b.Address, b.City, gap, b.Set));
-                if (!b.Set) Add(b.Address, (a.Address, a.City, gap, a.Set));
+                // A set city stands; so does the destination network's own GeoLite2 city against a transit hop's,
+                // as it anchors the end of the trace (a cellular carrier's Quail Valley beside Cloudflare's Dallas).
+                var aStands = a.Set || (a.Destination && !b.Destination && !b.Set);
+                var bStands = b.Set || (b.Destination && !a.Destination && !a.Set);
+                if (!aStands) Add(a.Address, (b.Address, b.City, gap, bStands));
+                if (!bStands) Add(b.Address, (a.Address, a.City, gap, aStands));
             }
         }
         return found;

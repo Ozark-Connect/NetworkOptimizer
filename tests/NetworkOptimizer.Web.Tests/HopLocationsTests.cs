@@ -669,7 +669,7 @@ public class HopLocationsTests
 
         found.Values.Should().NotContain(v => v.City == "San Diego" || v.City == "Miami");
         found["198.51.100.14"].Text.Should().Be("United States");
-        found["198.51.100.14"].Tooltip.Should().Be("GeoLite2 says San Diego: too far from Miami for 1.2 ms.");
+        found["198.51.100.14"].Tooltip.Should().Be("GeoLite2 says San Diego: too far from Miami for 0.0 ms.");
         found["203.0.113.87"].Source.Should().Be(HopLocationSource.Country);
     }
 
@@ -697,7 +697,39 @@ public class HopLocationsTests
 
         found.Values.Should().NotContain(v => v.City == "San Diego");
         found["203.0.113.85"].City.Should().Be("Dallas");
-        found["198.51.100.14"].Tooltip.Should().Be("GeoLite2 says San Diego: too far from Dallas for 0.2 ms.");
+        found["198.51.100.14"].Tooltip.Should().Be("GeoLite2 says San Diego: too far from Dallas for 0.0 ms.");
+    }
+
+    [Fact]
+    public void Resolve_ClashesAreJudgedFloorToFloor_NotOnJitteryOwnReplies()
+    {
+        // Own replies 57.3 (San Diego), 63.4 (Miami), 65.7 (Dallas set): 6 to 8 ms apart, enough reach for nothing
+        // either way, but the destination answers at 43.8 ms, so every one of them is bounded there.
+        GeoInfo Geo(string address) => address switch
+        {
+            "198.51.100.13" => new GeoInfo { City = "Miami", CountryCode = "US", Latitude = 25.77, Longitude = -80.19, AccuracyRadiusKm = 20 },
+            "198.51.100.14" => new GeoInfo { City = "San Diego", CountryCode = "US", Latitude = 32.72, Longitude = -117.16, AccuracyRadiusKm = 20 },
+            _ => new GeoInfo { CountryCode = "US", Latitude = 37.75, Longitude = -97.82, AccuracyRadiusKm = 1000 },
+        };
+        var overrides = new Dictionary<string, HopLocationSetting>
+        {
+            ["203.0.113.85"] = new("203.0.113.85", "Dallas", "Texas", "US", 32.78, -96.80, "Admin"),
+        };
+        var found = HopLocations.Resolve(
+        [
+            ("100.64.0.1", null, 0.6),
+            ("203.0.113.92", null, 51.6),
+            ("203.0.113.85", null, 65.7),
+            ("203.0.113.218", null, 63.5),
+            ("198.51.100.13", null, 63.4),
+            ("198.51.100.14", null, 57.3),
+            ("203.0.113.87", null, 62.5),
+            ("203.0.113.42", null, 46.0),
+            ("8.8.8.8", "dns.google", 43.8),
+        ], Geo, overrides);
+
+        found.Values.Should().NotContain(v => v.City == "San Diego" || v.City == "Miami");
+        found["203.0.113.85"].City.Should().Be("Dallas");
     }
 
     [Fact]
