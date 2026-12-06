@@ -1169,15 +1169,23 @@ export class LanFlowMap {
             return;
         }
         this._perfSlow = 0;
-        // Climb a level when its pixel count should still hold the target (about 35 fps), not only at the cap: a
-        // device that runs 25 fps at full size would otherwise never leave a level taken in Fullscreen.
+        // Climb to the costliest level whose pixel count should still hold the target (about 35 fps), not only at the
+        // cap: a device that runs 25 fps at full size would otherwise never leave a level taken in Fullscreen. At the
+        // cap the frame time hides the headroom, so one window there climbs straight to the highest level not found
+        // slow since the last resize; if that is too much, the next slow window marks it and steps back.
         const levels = this._pxLevels();
         const i = this._pxLevel();
         if (this._resWatch && i > 0 && i - 1 > this._pxSlowIdx) {
-            const up = levels[i - 1] || this._fullPixelRatio();
-            if (mean * (up / this._pixelRatio) ** 2 <= PERF_TARGET_GAP_MS) {
-                if (++this._perfFast < PERF_UP_WINDOWS) return;
-                this._setPixelCap(levels[i - 1]);
+            const pegged = mean <= PERF_PEGGED_GAP_MS;
+            const full = this._fullPixelRatio();
+            let k = i;
+            for (let m = i - 1; m > this._pxSlowIdx; m--) {
+                if (pegged || mean * ((levels[m] || full) / this._pixelRatio) ** 2 <= PERF_TARGET_GAP_MS) k = m;
+                else break;
+            }
+            if (k < i) {
+                if (++this._perfFast < (pegged ? 1 : PERF_UP_WINDOWS)) return;
+                this._setPixelCap(levels[k]);
                 return;
             }
             this._perfFast = 0;
