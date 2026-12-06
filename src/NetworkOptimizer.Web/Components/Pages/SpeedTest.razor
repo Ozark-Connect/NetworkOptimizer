@@ -1471,6 +1471,15 @@
         opacity: 1;
     }
 
+    /* Never reveal on hover on touch: iOS Safari spends the first tap on a hover that shows hidden
+       content, so the row took two taps to expand. */
+    @@media (hover: none) {
+        .client-dashboard-link,
+        .device-filter-btn {
+            opacity: 1;
+        }
+    }
+
     .client-dashboard-link:hover,
     .device-filter-btn:hover {
         color: var(--primary-color);
