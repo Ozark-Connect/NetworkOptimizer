@@ -315,6 +315,15 @@ public class SshProbeExecutor : IProbeExecutor
             };
         }
 
+        var first = await RunTraceAsync(target, cap, maxHops, perHopTimeout, totalDeadline, probesPerHop, ipv4Only: false, ct);
+        return TracerouteOutputParser.NoIpv6RouteOnBind(first, target)
+            ? await RunTraceAsync(target, cap, maxHops, perHopTimeout, totalDeadline, probesPerHop, ipv4Only: true, ct)
+            : first;
+    }
+
+    private async Task<TracerouteResult> RunTraceAsync(ProbeTarget target, ProbeCapability cap, int maxHops,
+        TimeSpan? perHopTimeout, TimeSpan? totalDeadline, int? probesPerHop, bool ipv4Only, CancellationToken ct)
+    {
         var waitSec = Math.Max(1, (int)(perHopTimeout?.TotalSeconds ?? 2));
         string modeFlag = target.Mode switch
         {
@@ -324,6 +333,7 @@ public class SshProbeExecutor : IProbeExecutor
         };
 
         var parts = new List<string> { "traceroute", $"-m {maxHops}", $"-w {waitSec}" };
+        if (ipv4Only) parts.Insert(1, "-4");
         // Omitted unless asked for, so every existing caller runs the command it always has. A
         // UniFi device's busybox traceroute sends no more than 3 a hop; a caller that wants more
         // samples takes more rounds instead.

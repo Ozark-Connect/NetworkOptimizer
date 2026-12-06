@@ -67,6 +67,37 @@ public class TracerouteOutputParserTests
     }
 
     [Fact]
+    public void Parse_NoHopLines_ReportsWhatTheBinarySaid()
+    {
+        var target = new ProbeTarget("dns.example", ProbeMode.Icmp, SourceInterface: "eth9");
+        var r = TracerouteOutputParser.Parse("connect: Network is unreachable\n", target, Vantage, ProbeMode.Icmp);
+
+        r.Hops.Should().BeEmpty();
+        r.ErrorMessage.Should().Be("connect: Network is unreachable");
+        TracerouteOutputParser.NoIpv6RouteOnBind(r, target).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("dns.example", null)]         // not bound: the default route was tried, nothing to retry
+    [InlineData("203.0.113.10", "eth9")]       // an address picks its own family
+    public void NoIpv6RouteOnBind_OnlyABoundName(string address, string? bind)
+    {
+        var target = new ProbeTarget(address, ProbeMode.Icmp, SourceInterface: bind);
+        var r = TracerouteOutputParser.Parse("connect: Network is unreachable\n", target, Vantage, ProbeMode.Icmp);
+
+        TracerouteOutputParser.NoIpv6RouteOnBind(r, target).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Parse_HopsAnswered_HasNoErrorMessage()
+    {
+        var r = TracerouteOutputParser.Parse(
+            "traceroute to 203.0.113.10 (203.0.113.10), 30 hops max\n 1  203.0.113.10  1.0 ms\n", Target, Vantage, ProbeMode.Icmp);
+
+        r.ErrorMessage.Should().BeNull();
+    }
+
+    [Fact]
     public void Parse_Ipv6NumericOutput_ExtractsAddressesWithoutParens()
     {
         var target = new ProbeTarget("2001:db8:ffff::8888", ProbeMode.Icmp);

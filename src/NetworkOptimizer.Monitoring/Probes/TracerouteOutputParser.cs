@@ -153,6 +153,8 @@ public static class TracerouteOutputParser
             Hops = hops,
             ResolvedAddress = resolved,
             Reached = reached,
+            // No hop lines at all: say what the binary said ("connect: Network is unreachable"), never an empty table.
+            ErrorMessage = hops.Count == 0 ? FirstMessageLine(output) : null,
             RawOutput = output,
             Timestamp = timestamp ?? DateTime.UtcNow
         };
@@ -175,6 +177,20 @@ public static class TracerouteOutputParser
         var votes = printed.Concat(Enumerable.Repeat(hopNum, Math.Max(0, responses - printed.Count)));
         return votes.GroupBy(n => n).OrderByDescending(g => g.Count()).ThenBy(g => Math.Abs(g.Key - hopNum)).First().Key;
     }
+
+    /// <summary>
+    /// A trace bound to a source that never left: a name resolved to IPv6 on a box with IPv6, but the bound WAN has no
+    /// IPv6 route. The caller runs it again over IPv4 (<c>-4</c>), which every WAN vantage carries.
+    /// </summary>
+    public static bool NoIpv6RouteOnBind(TracerouteResult result, ProbeTarget target) =>
+        result.Hops.Count == 0
+        && !string.IsNullOrEmpty(target.SourceInterface)
+        && !System.Net.IPAddress.TryParse(target.Address, out _)
+        && (result.RawOutput ?? string.Empty).Contains("unreachable", StringComparison.OrdinalIgnoreCase);
+
+    private static string? FirstMessageLine(string output) =>
+        output.Split('\n').Select(l => l.Trim())
+            .FirstOrDefault(l => l.Length > 0 && !l.StartsWith("traceroute to", StringComparison.OrdinalIgnoreCase));
 
     // IPv6 has several spellings of one address (leading zeros, case): compare parsed, text only when either is a name.
     private static bool SameAddress(string? a, string? b) =>
