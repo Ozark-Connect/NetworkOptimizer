@@ -1059,6 +1059,23 @@ export class LanFlowMap {
         return { width, height };
     }
 
+    // After a canvas resize by areaRatio (old over new area): the costliest level that draws no more pixels than the
+    // current level did. Full size (level 0) needs a tenth to spare, for the MSAA it adds back. The caller resizes.
+    _refitPixelLevel(areaRatio) {
+        const levels = this._pxLevels();
+        const full = this._fullPixelRatio();
+        const target = this._pixelRatio * Math.sqrt(areaRatio) + 1e-6;
+        let j = levels.findIndex((c, k) => (k === 0 ? full * 1.1 : (c || full)) <= target);
+        if (j < 0) j = levels.length - 1;
+        if (j === this._pxLevel()) return;
+        this._pxCap = levels[j];
+        try {
+            if (this._pxCap) localStorage.setItem(this._pxKey(), String(this._pxCap));
+            else localStorage.removeItem(this._pxKey());
+        } catch { }
+        this._applyPixelRatio();
+    }
+
     // The level after a slow window: at least one down, further when the pixel ratio that should reach about 35 fps
     // lies deeper. Null when there is none, and on high when even native size would be too slow: the tier drops.
     _downLevel(median) {
@@ -1135,14 +1152,20 @@ export class LanFlowMap {
             return;
         }
         this._perfSlow = 0;
-        if (mean > PERF_PEGGED_GAP_MS) { this._perfFast = 0; this._perfPegged = 0; return; }
-
+        // Climb a level when its pixel count should still hold the target (about 35 fps), not only at the cap: a
+        // device that runs 25 fps at full size would otherwise never leave a level taken in Fullscreen.
+        const levels = this._pxLevels();
         const i = this._pxLevel();
         if (this._resWatch && i > 0 && i - 1 > this._pxSlowIdx) {
-            if (++this._perfFast < PERF_UP_WINDOWS) return;
-            this._setPixelCap(this._pxLevels()[i - 1]);
-            return;
+            const up = levels[i - 1] || this._fullPixelRatio();
+            if (mean * (up / this._pixelRatio) ** 2 <= PERF_TARGET_GAP_MS) {
+                if (++this._perfFast < PERF_UP_WINDOWS) return;
+                this._setPixelCap(levels[i - 1]);
+                return;
+            }
+            this._perfFast = 0;
         }
+        if (mean > PERF_PEGGED_GAP_MS) { this._perfPegged = 0; return; }
         if (this._perfWatch === 'up' && this._tier === 'low' && i === 0) {
             this._perfPegged = (this._perfPegged || 0) + 1;
             if (this._perfPegged < PERF_PEGGED_WINDOWS) return;
@@ -1493,8 +1516,15 @@ export class LanFlowMap {
             this._lastPx = px;
         }
         this._perfReset();
-        // A new canvas size changes every level's cost: the levels found slow at the old size may fit now.
-        if (width !== this._cssW || height !== this._cssH) { this._cssW = width; this._cssH = height; this._pxSlowIdx = -1; }
+        // A new canvas size changes every level's cost: the levels found slow at the old size may fit now, and a
+        // lowered level is re-picked at once to keep about the same pixel count (leaving Fullscreen climbs at once).
+        if (width !== this._cssW || height !== this._cssH) {
+            const before = (this._cssW || 0) * (this._cssH || 0);
+            this._cssW = width;
+            this._cssH = height;
+            this._pxSlowIdx = -1;
+            if (before && this._resWatch && this._pxCap > 0 && this.composer) this._refitPixelLevel(before / (width * height));
+        }
         this.renderer.setSize(width, height, false);
         this.composer?.setSize(width, height);
         // After the composer (it resizes every pass): bloom at half size on the low tier.
