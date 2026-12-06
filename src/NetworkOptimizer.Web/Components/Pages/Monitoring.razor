@@ -2461,6 +2461,8 @@
         _selectedWanKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { wan };
         _lanScope = false;
         _allScope = false;
+        // The charts are already mounted, so the next mount (back on the tab) releases it to the saved scope.
+        _linkNarrowedWanSelection = true;
         await ApplyWanSelectionAsync(persist: false);
     }
 
@@ -5043,6 +5045,9 @@
     // card mounts (handled in OnAfterRenderAsync via _pendingLatencyJumpId).
     private int? _pendingLatencyJumpId;
 
+    // The Not on path jump's WAN pick, until the chart mount it starts turns it into a link narrowing.
+    private bool _jumpNarrowPending;
+
     private async Task ReviewIspHopInLatencyTargets(string targetId)
     {
         var target = _targets.FirstOrDefault(t => t.TargetId == targetId);
@@ -5056,9 +5061,11 @@
         {
             _wanOptions.Any(o => o.Key.Equals(wanKey, StringComparison.OrdinalIgnoreCase)) ? wanKey : _primaryWanKey
         };
-        // Takes over from an earlier link's narrowing: left set, the chart mount released it and
-        // read the saved filter back over this pick.
+        // A narrowing like a link's, released by the chart mount after the one this jump starts, so
+        // leaving the tab and coming back restores the saved filter. Released by its own mount, the
+        // saved filter was read back over the pick on arrival.
         _linkNarrowedWanSelection = false;
+        _jumpNarrowPending = true;
         _wanSelectionRestored = true;
         await ApplyWanSelectionAsync(persist: false);
         _pendingLatencyJumpId = target.Id;
@@ -6548,7 +6555,12 @@
                 // renders exactly as it always has. The stored selection is read BEFORE the
                 // link's, because the link only narrows to a WAN the saved filter does not already
                 // show - and it cannot know that until the saved one is in hand.
-                ReleaseLinkWanSelection();
+                if (_jumpNarrowPending)
+                {
+                    _jumpNarrowPending = false;
+                    _linkNarrowedWanSelection = true;
+                }
+                else ReleaseLinkWanSelection();
                 await RestoreWanSelectionAsync();
                 await ApplyLinkWanSelectionAsync();
                 var postMount = "";
