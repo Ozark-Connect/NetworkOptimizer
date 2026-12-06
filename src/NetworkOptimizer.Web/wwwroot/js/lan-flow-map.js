@@ -143,6 +143,9 @@ const DETAIL_MAX_STRIKES = 2;
 const PERF_SETTLE_MS = 3000;
 const PERF_WINDOW_MS = 3000;
 const PERF_LOW_GAP_MS = 1000 / 30;
+// The floor holds even over a choice on the toggle: two windows in a row under 15 fps is not a usable map.
+const PERF_FLOOR_GAP_MS = 1000 / 15;
+const PERF_FLOOR_WINDOWS = 2;
 const PERF_PEGGED_GAP_MS = 1000 / 55;
 const PERF_PEGGED_WINDOWS = 3;
 const AUTO_LOW_TIP = 'Turned off for optimal FPS on this device';
@@ -698,6 +701,7 @@ export class LanFlowMap {
         this._isTouch = !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
         this._tier = this._pickTier();
         this._perfReset();
+        this._fpsOn = new URLSearchParams(window.location.search).has('fps');
         const low = this._tier === 'low';
         this._pixelRatio = Math.min(window.devicePixelRatio || 1, low ? 1.5 : 2);
         this._frameMs = 1000 / (low ? 60 : 120);
@@ -936,7 +940,8 @@ export class LanFlowMap {
     // The tier at load: ?detail=high|low in the page URL, else the one saved in this browser (the right tier belongs
     // to the device, not the user), else high. A touch device tries high behind a crash guard: a high start that
     // never finished (the tab killed for memory) falls back to low, and stays there. Also sets what the frame
-    // monitor watches: a default high start for slow frames, an auto-low start for frames at the cap.
+    // monitor watches: a default high start for slow frames, a chosen high start for frames under the floor, an
+    // auto-low start for frames at the cap. ?detail= turns the monitor off, so a slow device can still test high.
     _pickTier() {
         this._perfWatch = null;
         this._autoLowered = false;
@@ -951,7 +956,7 @@ export class LanFlowMap {
             return 'low';
         }
         const tier = this._isTouch ? this._bootGuard() : 'high';
-        if (saved === null && tier === 'high') this._perfWatch = 'down';
+        if (tier === 'high') this._perfWatch = saved === null ? 'down' : 'floor';
         return tier;
     }
 
@@ -965,13 +970,15 @@ export class LanFlowMap {
         this._perfGaps = [];
         this._perfSum = 0;
         this._perfLast = 0;
+        this._perfSlow = 0;
         this._perfSettleUntil = performance.now() + PERF_SETTLE_MS;
     }
 
     // The frame monitor, run after each drawn frame. It samples only back-to-back drawn frames, so a still or
     // off-screen map never reads as slow. On a default high start, a 3 s window whose median gap is over 33 ms
-    // (under 30 fps) switches to low and saves 'auto-low'. On an auto-low start, three windows in a row near the
-    // 60 fps cap clear it, so the next view starts high; a second downgrade after that makes it stick.
+    // (under 30 fps) switches to low and saves 'auto-low'; on a chosen high start, two windows under 15 fps do. On an
+    // auto-low start, three windows in a row near the 60 fps cap clear it, so the next view starts high; a second
+    // downgrade after that makes it stick.
     _watchFrames(now) {
         const last = this._perfLast;
         this._perfLast = now;
@@ -983,10 +990,14 @@ export class LanFlowMap {
         const gaps = this._perfGaps.sort((a, b) => a - b);
         const median = gaps[gaps.length >> 1];
         const mean = this._perfSum / gaps.length;
+        this._perfMedian = median;
         this._perfGaps = [];
         this._perfSum = 0;
-        if (this._perfWatch === 'down' && this._tier === 'high') {
-            if (median <= PERF_LOW_GAP_MS) return;
+        const floor = this._perfWatch === 'floor';
+        if ((this._perfWatch === 'down' || floor) && this._tier === 'high') {
+            this._perfSlow = median > (floor ? PERF_FLOOR_GAP_MS : PERF_LOW_GAP_MS) ? (this._perfSlow || 0) + 1 : 0;
+            if (this._perfSlow < (floor ? PERF_FLOOR_WINDOWS : 1)) return;
+            this._perfSlow = 0;
             // The rest of this view stays low: the next view decides whether low runs at the cap.
             this._perfWatch = null;
             try {
@@ -1001,6 +1012,28 @@ export class LanFlowMap {
             this._perfWatch = null;
             try { localStorage.removeItem(DETAIL_KEY); } catch { }
         }
+    }
+
+    // ?fps in the page URL: a debug readout of drawn frames per second, the tier, the frame monitor's mode, and the
+    // median gap of its last window. Drawn frames only, so a still, paused map reads about 1 fps.
+    _tickFps(now) {
+        if (!this._fpsEl) {
+            if (!this.stage) return;
+            const el = document.createElement('div');
+            el.style.cssText = 'position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:20;pointer-events:none;'
+                + 'padding:2px 8px;border-radius:4px;background:rgba(0,0,0,0.6);color:#ededef;font:12px monospace;white-space:nowrap;';
+            this.stage.appendChild(el);
+            this._fpsEl = el;
+            this._fpsSince = now;
+            this._fpsCount = 0;
+        }
+        this._fpsCount++;
+        if (now - this._fpsSince < 500) return;
+        const fps = Math.round(this._fpsCount * 1000 / (now - this._fpsSince));
+        const median = this._perfMedian ? `${this._perfMedian.toFixed(1)} ms` : '-';
+        this._fpsEl.textContent = `${fps} fps · ${this._tier} · monitor ${this._perfWatch || 'off'} · median ${median}`;
+        this._fpsSince = now;
+        this._fpsCount = 0;
     }
 
     // A touch device starting high: the boot flag, set until 120 frames have rendered. Found set, the last high
@@ -1048,8 +1081,9 @@ export class LanFlowMap {
         this._tier = tier === 'low' ? 'low' : 'high';
         const low = this._tier === 'low';
         if (fromToggle) {
-            // A choice on the toggle ends the frame monitor for this browser: it saves 'high' or 'low', never 'auto-low'.
-            this._perfWatch = null;
+            // A choice on the toggle saves 'high' or 'low', never 'auto-low'. Chosen high, only the floor still applies.
+            this._perfWatch = low ? null : 'floor';
+            this._perfSlow = 0;
             this._autoLowered = false;
             try { localStorage.setItem(DETAIL_KEY, this._tier); } catch { }
             // Choosing high again on a touch device re-arms the crash guard.
@@ -3660,6 +3694,7 @@ export class LanFlowMap {
             // ticks skipped off screen or while still).
             if (this._guardFrames > 0 && --this._guardFrames === 0) { try { localStorage.removeItem(DETAIL_BOOT_KEY); } catch { } }
             if (this._perfWatch) this._watchFrames(now);
+            if (this._fpsOn) this._tickFps(now);
             // After the render we have up-to-date matrixWorld for every node group;
             // project them to screen space for the floating DOM labels and WAN pills.
             this._updateFloatingLabels();
