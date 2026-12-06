@@ -1593,10 +1593,14 @@ public class AgentProbeResultSink
             // A read with counters jumped far above their last values waits for the next read, which shows whether
             // the device answered a glitch. KEEP IN SYNC with MonitoringCollectionAgent.WriteInterfaceCounters.
             var spikes = _spikeGuards.GetOrAdd($"{connection.SiteSlug}/{incoming.DeviceMac}/{incoming.IfName}", _ => new());
-            foreach (var released in spikes.Offer(incoming, CounterStepGuard.Reading.Of(
-                         incoming.InOctets, incoming.OutOctets, incoming.UcastPktsIn, incoming.UcastPktsOut,
-                         incoming.McastPktsIn, incoming.McastPktsOut, incoming.BcastPktsIn, incoming.BcastPktsOut), incomingAt))
+            var releasedReads = spikes.Offer(incoming, CounterStepGuard.Reading.Of(
+                incoming.InOctets, incoming.OutOctets, incoming.UcastPktsIn, incoming.UcastPktsOut,
+                incoming.McastPktsIn, incoming.McastPktsOut, incoming.BcastPktsIn, incoming.BcastPktsOut), incomingAt);
+            for (var ri = 0; ri < releasedReads.Count; ri++)
             {
+                var released = releasedReads[ri];
+                // Held reads release together; only the newest feeds the per-batch sums, or one interface counts twice.
+                var newestRead = ri == releasedReads.Count - 1;
                 var sample = released.Sample;
                 var timestamp = released.At;
                 var key = $"{connection.SiteSlug}/{sample.DeviceMac}/{sample.IfName}";
@@ -1651,7 +1655,7 @@ public class AgentProbeResultSink
                 // Feed the shared fabric aggregator, mirroring the fast tier: SNMP
                 // per-interface rate -> port_table PortIdx (the primary port rate), fabric-sum
                 // accumulation (physical ports only), and mesh-AP (vwiresta) backhaul.
-                if (calc.RateInBps.HasValue && calc.RateOutBps.HasValue
+                if (newestRead && calc.RateInBps.HasValue && calc.RateOutBps.HasValue
                     && deviceByMac.TryGetValue(NormalizeMac(sample.DeviceMac), out var aggDevice))
                 {
                     var pIdx = InterfacePortCorrelation
