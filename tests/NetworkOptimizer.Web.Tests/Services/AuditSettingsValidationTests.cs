@@ -87,6 +87,27 @@ public class AuditSettingsValidationTests
         (AuditSettingsValidation.ErrorFor(key, value) is null).Should().Be(valid);
 
     [Fact]
+    public void ReportRetentionDays_AcceptsEveryOfferedChoice() =>
+        AuditSettingsValidation.ReportRetentionDayOptions
+            .Should().AllSatisfy(d => AuditSettingsValidation.ErrorFor(AuditSettingsValidation.ReportRetentionDaysKey, d.ToString()).Should().BeNull());
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("366")]
+    [InlineData("forever")]
+    public void ReportRetentionDays_RejectsOutOfRange(string value) =>
+        AuditSettingsValidation.ErrorFor(AuditSettingsValidation.ReportRetentionDaysKey, value).Should().NotBeNull();
+
+    [Theory]
+    [InlineData(null, AuditSettingsValidation.DefaultReportRetentionDays)]
+    [InlineData("", AuditSettingsValidation.DefaultReportRetentionDays)]
+    [InlineData("0", AuditSettingsValidation.DefaultReportRetentionDays)]
+    [InlineData("30", 30)]
+    [InlineData("365", 365)]
+    public void ReportRetentionDays_FallsBackToDefault(string? stored, int expected) =>
+        AuditSettingsValidation.ReportRetentionDays(stored).Should().Be(expected);
+
+    [Fact]
     public void ErrorFor_IgnoresKeysItDoesNotValidate() =>
         AuditSettingsValidation.ErrorFor("audit:allowPrintersOnMainNetwork", "anything").Should().BeNull();
 

@@ -47,6 +47,15 @@ public static class TemplatePlacer
         return JsonSerializer.Serialize(walls, JsonOpts);
     }
 
+    /// <summary>The floor's cabinets in the editor's <c>CabinetsJson</c> shape; null when it has none.</summary>
+    public static string? CabinetsJson(ImportFloor floor, Placement p)
+    {
+        var cabinets = floor.Cabinets.Where(c => c.Corners.Count == 4).Select(c => new CabinetDto(
+            c.Corners.Select(pt => { var (lat, lng) = ToLatLng(pt, p); return new PointDto(lat, lng); }).ToList(),
+            c.Kind)).ToList();
+        return cabinets.Count == 0 ? null : JsonSerializer.Serialize(cabinets, JsonOpts);
+    }
+
     /// <summary>Image overlay bounds (unrotated) and its clockwise rotation, as the editor stores them.</summary>
     public static (double SwLat, double SwLng, double NeLat, double NeLng, double RotationDeg) ImageBounds(ImportImage img, Placement p)
     {
@@ -128,5 +137,6 @@ public static class TemplatePlacer
 
     private sealed record PointDto(double Lat, double Lng);
     private sealed record SpanDto(double? Bottom, double? Top);
+    private sealed record CabinetDto(List<PointDto> Points, string Kind);
     private sealed record WallDto(List<PointDto> Points, string Material, List<string>? Materials, List<SpanDto?>? Spans);
 }

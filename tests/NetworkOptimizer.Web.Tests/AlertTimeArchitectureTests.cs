@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using FluentAssertions;
 using NetworkOptimizer.Alerts.Events;
 using NetworkOptimizer.Core.Helpers;
+using NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 using Xunit;
 
 namespace NetworkOptimizer.Web.Tests;
@@ -80,14 +81,17 @@ public class AlertTimeArchitectureTests
     }
 
     [Fact]
-    public void A_labeled_time_names_its_zone()
+    public void LanHealth_alert_text_names_the_zone_and_the_page_does_not()
     {
         var eastern = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
         var at = new DateTime(2026, 11, 24, 13, 47, 0, DateTimeKind.Utc);
 
-        var labeled = NetworkOptimizer.Web.Services.TimeFormatHelper.FormatLabeledDateTime(at, eastern, DisplayFormat.Fallback);
-        labeled.Should().EndWith(" EST");
-        AlertTextGuard.FirstUnlabeledTime($"Started {labeled}.").Should().BeNull();
+        var alert = LanHealthEngine.Text(eastern, DisplayFormat.Fallback, 48, labelZone: true).Time(at);
+        alert.Should().EndWith(" EST");
+        AlertTextGuard.FirstUnlabeledTime($"Started {alert}.").Should().BeNull();
+
+        LanHealthEngine.Text(eastern, DisplayFormat.Fallback, 48, labelZone: false).Time(at).Should().NotContain("EST",
+            "the page is on the viewer's own clock and says so once, not per time");
     }
 
     /// <summary>Whether the match sits inside a $"..." literal opened earlier on the line.</summary>

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace NetworkOptimizer.UniFi.Models;
 
 /// <summary>
@@ -35,6 +37,21 @@ public class NetworkPath
 
     /// <summary>Whether traffic must traverse the gateway for L3 routing (inter-VLAN)</summary>
     public bool RequiresRouting { get; set; }
+
+    /// <summary>
+    /// Whether the test was routed through the gateway. Read this, not <see cref="RequiresRouting"/>:
+    /// results stored before the analyzer learned about gateway-resident servers set the flag there too.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsRouted => RequiresRouting && !ServerIsGateway;
+
+    /// <summary>
+    /// Whether the iperf3 server is the gateway itself (an agent-on-gateway install): the source is the
+    /// gateway hop's own device, so the traffic ends there instead of being routed through it.
+    /// </summary>
+    [JsonIgnore]
+    public bool ServerIsGateway => !string.IsNullOrEmpty(SourceMac) &&
+        Hops.Any(h => h.Type == HopType.Gateway && string.Equals(h.DeviceMac, SourceMac, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Gateway device name if routing is required</summary>
     public string? GatewayDevice { get; set; }

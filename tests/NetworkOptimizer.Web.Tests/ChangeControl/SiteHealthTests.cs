@@ -27,6 +27,28 @@ public class SiteHealthTests
     }
 
     [Fact]
+    public void LanFactor_OneSmallErrorBurst_CostsALittle()
+    {
+        // A fabric link's 26-error burst under the error floor, carrying every client here: its open Link Errors finding
+        // costs 0.05 x 3.8/20 (the Info rate), about a point, where the old flat cost took over 7 and the rate alone took none.
+        var sw = new NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkRecord
+        {
+            Id = "gw|5-sw|1", Kind = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkKind.FabricWired, ClientsBehind = 30, DevicesBehind = 3,
+            Upstream = new() { DeviceMac = "gw", DeviceType = DeviceType.Gateway, PortIdx = 5 },
+            Downstream = new() { DeviceMac = "sw", DeviceType = DeviceType.Switch, PortIdx = 1 },
+        };
+        var open = new List<NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkFinding>
+        {
+            new() { Detector = NetworkOptimizer.Web.Services.Monitoring.LanHealth.Detectors.StableLinkErrors, LinkId = sw.Id,
+                Severity = NetworkOptimizer.Web.Services.Monitoring.LanHealth.FindingSeverity.Warning, Points = 3.8 },
+        };
+        var (lan, _) = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthReportBuilder.HourImpairment(
+            [new LanHealthLinkHour { LinkId = sw.Id, UpRxPackets = 9_400_000, DownRxPackets = 9_500_000 }], [sw], [], false, open, T);
+        var h = Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 2, LanHealthImpairment = lan });
+        h.Health.Should().BeInRange(98.5, 99.5);
+    }
+
+    [Fact]
     public void NoData_IsUnknown_NotHundred()
     {
         Score(new HealthHourInputs { Hour = T }).Health.Should().BeNull();
@@ -113,11 +135,44 @@ public class SiteHealthTests
     }
 
     [Fact]
-    public void Latency_IsGradedOnTheProfileFloor_NotJustTheBaseline()
+    public void Latency_IsGradedOnAddedMilliseconds_NotAMultipleOfTheBaseline()
     {
-        // A 1.5 ms baseline would flag 3 ms as 2x normal; GPON's normal-high floor (3 ms) does not.
-        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 3, BaselineRttMs = 1.5 }).Health.Should().Be(100);
-        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 12, BaselineRttMs = 1.5 }).Health.Should().BeLessThan(80);
+        // Doubling a 2.8 ms fiber baseline is +2.8 ms: nobody feels it.
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 5.6, BaselineRttMs = 2.8 }).Health.Should().Be(100);
+        // Within the 10 ms fiber allowance it is still free; well past it, it costs.
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 11, BaselineRttMs = 1.5 }).Health.Should().Be(100);
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 40, BaselineRttMs = 1.5 }).Health.Should().BeLessThan(80);
+    }
+
+    [Fact]
+    public void Latency_AllowanceFollowsTheAccessTechnology()
+    {
+        static double? At(AccessTechnology tech, double rtt, double baseline) => SiteHealthScorer.Score(
+            new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = rtt, BaselineRttMs = baseline },
+            IspHealthProfiles.GetProfile(tech)!, T).Health;
+
+        // +25 ms on Starlink is inside its 30 ms allowance; +70 ms is not, where a 3x floor would forgive it.
+        At(AccessTechnology.Satellite, 55, 30).Should().Be(100);
+        At(AccessTechnology.Satellite, 100, 30).Should().BeLessThan(90);
+        At(AccessTechnology.Cellular, 80, 45).Should().Be(100);
+    }
+
+    [Theory]
+    [InlineData(AccessTechnology.Gpon, 10)]
+    [InlineData(AccessTechnology.XgsPon, 10)]
+    [InlineData(AccessTechnology.Docsis, 12)]
+    [InlineData(AccessTechnology.FixedWireless, 24)]
+    [InlineData(AccessTechnology.Satellite, 30)]
+    [InlineData(AccessTechnology.Cellular, 40)]
+    public void LatencyAllowance_IsTwiceThePoorJitter_FlooredAt10Ms(AccessTechnology tech, double expected) =>
+        SiteHealthScorer.LatencyAllowanceMs(IspHealthProfiles.GetProfile(tech)!).Should().Be(expected);
+
+    [Fact]
+    public void Latency_WithoutABaseline_UsesTheProfileBandsAsBefore()
+    {
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 3 }).Health.Should().Be(100);
+        // GPON poor is 8 ms: half the latency impairment.
+        Score(new HealthHourInputs { Hour = T, LossPct = 0, IdleRttMs = 8 }).Health.Should().Be(50);
     }
 
     [Fact]
@@ -207,7 +262,7 @@ public class SiteHealthTests
             i == 8 ? ("Internet", 0.047, "partial WAN outage, 4 of 27 targets, 19 min (ISP)") : null,
             ("Wi-Fi", 0.0012, "AP1 5 GHz, 1% of client satisfaction under 80"))).ToList();
 
-        var (area, text, _, _) = SiteHealthSeriesBuilder.TopIssue(hours);
+        var (area, text, _, _, _) = SiteHealthSeriesBuilder.TopIssue(hours);
 
         area.Should().Be("Internet");
         text.Should().Be("partial WAN outage, 4 of 27 targets, 19 min (ISP)");
@@ -425,4 +480,96 @@ public class SiteHealthTests
     {
         SiteHealthJob.AccessFloorRows([Row(0, "t", "transit", 0.5)]).Should().BeEmpty();
     }
+
+    [Fact]
+    public void CurrentHours_RedoAnHourScoredBeforeItsLanHealthHour()
+    {
+        var h = new DateTime(2026, 11, 23, 18, 0, 0, DateTimeKind.Utc);
+        var stored = new[]
+        {
+            new NetworkOptimizer.Storage.Models.SiteHealthHour { HourStart = h, Version = SiteHealthScorer.Version, ComputedAt = h.AddMinutes(66) },
+            new NetworkOptimizer.Storage.Models.SiteHealthHour { HourStart = h.AddHours(-1), Version = SiteHealthScorer.Version, ComputedAt = h.AddMinutes(66) },
+            new NetworkOptimizer.Storage.Models.SiteHealthHour { HourStart = h.AddHours(-2), Version = SiteHealthScorer.Version - 1, ComputedAt = h },
+        };
+        // LAN Health stored 18:00 at 19:13, after Site Health scored it at 19:06; 17:00 was stored first.
+        var lan = new Dictionary<DateTime, DateTime> { [h] = h.AddMinutes(73), [h.AddHours(-1)] = h.AddMinutes(-50) };
+        SiteHealthJob.CurrentHours(stored, lan).Should().BeEquivalentTo([h.AddHours(-1)]);
+    }
+
+    [Fact]
+    public void TopIssue_OnALanHealthLink_OpensThatLink()
+    {
+        var h = new DateTime(2026, 11, 23, 18, 0, 0, DateTimeKind.Utc);
+        var contributors = new[] { new HealthContributor("LAN", 0.05, "[Gateway] Gateway A Port 3 to [AP] AP 1", "/monitoring?tab=lan-health&link=abc") };
+        var hour = new NetworkOptimizer.Storage.Models.SiteHealthHour
+        {
+            HourStart = h, Health = 95, Lan = 0.05, Version = SiteHealthScorer.Version,
+            DetailsJson = System.Text.Json.JsonSerializer.Serialize(contributors),
+        };
+        var series = SiteHealthSeriesBuilder.Build([hour], h, h.AddHours(1));
+        series.TopHref.Should().Be("/monitoring?tab=lan-health&link=abc");
+        series.TopHrefLabel.Should().Be("Monitoring - LAN Health");
+        // Without an item link the area's page stays the destination.
+        var plain = new NetworkOptimizer.Storage.Models.SiteHealthHour { HourStart = h, Health = 95, Lan = 0.05, Version = SiteHealthScorer.Version };
+        plain.DetailsJson = System.Text.Json.JsonSerializer.Serialize(new[] { new HealthContributor("LAN", 0.05, "port errors") });
+        SiteHealthSeriesBuilder.Build([plain], h, h.AddHours(1)).TopHref.Should().Be("/monitoring?tab=performance&wan=lan");
+    }
+
+    [Fact]
+    public void Loss_AlongsideLanLoss_UnderLanHealth_ScoresAsLocalLoss()
+    {
+        // LAN Health does not read Fabric target loss, so the window cannot be left to the LAN factor.
+        var h = Score(new HealthHourInputs
+        {
+            Hour = T, IdleRttMs = 2, LossWindows = QuietHour(new LossWindow(8, 0, true)), LanHealthImpairment = 0,
+        });
+
+        h.Health.Should().BeLessThan(100);
+        h.InternetIsp.Should().Be(0);
+        h.Worst.Should().Be("Internet: loss 8% for 5 min (LAN loss too)");
+    }
+
+    [Fact]
+    public void Series_ALatestHourWellBelowTheRange_NamesItsOwnCost()
+    {
+        var series = SiteHealthSeriesBuilder.Build(DayEndingInALatencyHour(), T, T.AddDays(1), nowUtc: T.AddDays(1));
+
+        series.Latest.Should().Be(92.4);
+        series.TopIssue.Should().Be("Now: Internet: latency 5.6 ms vs 2.8 normal (ISP), 7 health points");
+        series.TopShort.Should().Be("Now: Internet: latency 5.6 ms vs 2.8 normal (ISP)");
+        series.TopArea.Should().Be("Internet");
+    }
+
+    [Fact]
+    public void Series_ARangeThatEndedInThePast_KeepsTheRangeIssue()
+    {
+        // Its latest hour is not now, so "now" would be false; the range's own ranking stands.
+        SiteHealthSeriesBuilder.Build(DayEndingInALatencyHour(), T, T.AddDays(1), nowUtc: T.AddDays(3)).TopIssue
+            .Should().Be("LAN: [Switch] A Port 6 to [Switch] B (avg 1 health point)");
+    }
+
+    private static List<SiteHealthHour> DayEndingInALatencyHour() => Enumerable.Range(0, 24).Select(i => i < 23
+        ? HealthAt(98.8, Hour(i, ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B")))
+        : HealthAt(92.4, Hour(i, ("Internet", 0.065, "latency 5.6 ms vs 2.8 normal (ISP)"), ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B"))))
+        .ToList();
+
+    [Fact]
+    public void Series_ALatestHourNearTheRange_KeepsTheRangeIssue()
+    {
+        var hours = Enumerable.Range(0, 24).Select(i => HealthAt(98.8, Hour(i, ("LAN", 0.012, "[Switch] A Port 6 to [Switch] B")))).ToList();
+
+        SiteHealthSeriesBuilder.Build(hours, T, T.AddDays(1), nowUtc: T.AddDays(1)).TopIssue
+            .Should().Be("LAN: [Switch] A Port 6 to [Switch] B (avg 1 health point)");
+    }
+
+    private static SiteHealthHour HealthAt(double health, SiteHealthHour hour)
+    {
+        hour.Health = health;
+        return hour;
+    }
+
+    [Fact]
+    public void FabricTargetWindow_SelectsTheTargetTheWindowAndTheLanScope() =>
+        NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.FabricTargetWindow("t 1", 1_000, 900_000, "lan-health")
+            .Should().Be("/monitoring?tab=performance&category=Fabric&target=t%201&at=1000&span=900000&wan=lan&via=lan-health");
 }

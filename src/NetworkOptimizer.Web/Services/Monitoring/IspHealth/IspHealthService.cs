@@ -1,9 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
+using NetworkOptimizer.Web.Services.Monitoring.PathMap;
 
 namespace NetworkOptimizer.Web.Services.Monitoring.IspHealth;
 
@@ -228,6 +228,83 @@ public class IspHealthService
             }
         }
         await GetReportAsync(forceRefresh: true, ct);
+    }
+
+    // Last UniFi MAC seen for each modem host, so attribution survives a console that is briefly unreachable.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _modemMacByHost = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Marks the outages that began while the scored WAN's modem was down for a local cause. Uses
+    /// the modem Physical Link already resolved for scoring, joined to its UniFi device by IP; a
+    /// modem that is not a UniFi device has no rollout steps or reboot records, so nothing is marked.
+    /// </summary>
+    private async Task AttributeModemRestartsAsync(
+        List<OutageEvent> outages, string? physicalKey, DateTime windowStart, DateTime windowEnd, CancellationToken ct)
+    {
+        if (physicalKey is null || !physicalKey.StartsWith("modem:", StringComparison.Ordinal)
+            || !int.TryParse(physicalKey.AsSpan("modem:".Length), out var modemId))
+            return;
+        try
+        {
+            ModemConfiguration? modem;
+            await using (var db = await CreateSiteDbAsync(ct))
+                modem = await db.ModemConfigurations.AsNoTracking().FirstOrDefaultAsync(m => m.Id == modemId, ct);
+            if (modem == null || string.IsNullOrWhiteSpace(modem.Host)) return;
+
+            var mac = await ResolveModemMacAsync(modem.Host, ct);
+            if (mac == null)
+            {
+                _logger.LogDebug("ISP Health: modem {Modem} at {Host} matches no UniFi cellular modem; restarts not attributed",
+                    modem.Name, modem.Host);
+                return;
+            }
+
+            var stepsFrom = windowStart - ModemRestartAttribution.UnfinishedStepLimit - ModemRestartAttribution.AttachGrace;
+            List<ModemRolloutStep> steps;
+            await using (var db = await CreateSiteDbAsync(ct))
+            {
+                steps = (await db.FirmwareRolloutSteps.AsNoTracking()
+                        .Where(s => s.CommandedAt != null && s.CommandedAt >= stepsFrom && s.CommandedAt <= windowEnd)
+                        .ToListAsync(ct))
+                    .Where(s => CellularModemCarriers.NormalizeMac(s.DeviceMac) == mac)
+                    .Select(s => new ModemRolloutStep(s.CommandedAt!.Value, s.WentDownAt, s.BackAt, s.FromVersion, s.ToVersion))
+                    .ToList();
+            }
+
+            var bareMac = mac.Replace(":", "");
+            var reboots = (await _influx.QueryDeviceRebootsInRangeAsync(
+                    windowStart - ModemRestartAttribution.AttachGrace, windowEnd + ModemRestartAttribution.BeforeBoot, ct))
+                .Where(r => string.Equals(r.DeviceMac.Replace(":", ""), bareMac, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var attributed = ModemRestartAttribution.Apply(outages, modem.Name, steps, reboots);
+            _logger.LogDebug("ISP Health: modem {Modem} ({Mac}) has {Steps} rollout step(s) and {Reboots} reboot(s) in the window; {Count} outage(s) attributed to it",
+                modem.Name, mac, steps.Count, reboots.Count, attributed);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Attribution only ever removes a penalty; without it the outages score as detected.
+            _logger.LogDebug(ex, "ISP Health: modem restart attribution failed; outages score as detected");
+        }
+    }
+
+    /// <summary>The UniFi MAC of the cellular modem at a host, from the console, else the last one seen.</summary>
+    private async Task<string?> ResolveModemMacAsync(string host, CancellationToken ct)
+    {
+        if (_connectionService.IsConnected && _connectionService.Client is { } client)
+        {
+            try
+            {
+                var device = CellularModemCarriers.FindModemByHost(await client.GetDevicesAsync(ct), host);
+                if (device != null)
+                    return _modemMacByHost[host] = CellularModemCarriers.NormalizeMac(device.Mac);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "ISP Health: device list unavailable for modem MAC lookup");
+            }
+        }
+        return _modemMacByHost.TryGetValue(host, out var cached) ? cached : null;
     }
 
     /// <summary>Removes a "that was me" acknowledgement (tolerance-matched) and recomputes.</summary>
@@ -595,6 +672,9 @@ public class IspHealthService
         // Upstream Discovery's traces. ISP Health uses these to confirm one hop routes
         // through another before its jitter absolves the other. No live traceroute here.
         Dictionary<string, List<string>> ancestorIpsByTargetId;
+        // TargetId -> the ASNs its confirmed route crosses (every stored row's, in order). IX Peering
+        // reads it: ancestry names only the monitored hops, so it misses a transit ASN's other routers.
+        Dictionary<string, List<int>> pathAsnsByTargetId;
         // TargetId -> persisted hop distance (lowest TTL seen across traces). The canonical
         // nearest-first ordering for the outage shape; absent for targets never traced
         // (the trace map landed post-launch), where the caller falls back to RTT.
@@ -702,6 +782,16 @@ public class IspHealthService
                     g => g.Key,
                     g => g.SelectMany(d => (d.AncestorHopIps ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries))
                         .Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+            // Each row's confirmed route, read once for the two maps below.
+            var stableRouteByRow = discoveries.ToDictionary(d => d.Id, d => StoredRoutes.ReadState(d.RouteJson)?.Stable);
+            FillTransitAncestryFromRoutes(ancestorIpsByTargetId, targets, stableRouteByRow.Values.Where(r => r != null).Select(r => r!));
+            pathAsnsByTargetId = discoveries
+                .Where(d => targetIdById.ContainsKey(d.MonitoringTargetId!.Value))
+                .GroupBy(d => targetIdById[d.MonitoringTargetId!.Value])
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.SelectMany(d => RouteSignature.Asns(stableRouteByRow[d.Id]?.Signature))
+                        .Distinct().ToList());
             // Ancestor data exists when any row carries the (non-null) column - distinguishes
             // "no discovery yet / pre-ancestor data" from "on-path but no upstream ancestors".
             hopOrderKnown = discoveries.Any(d => d.AncestorHopIps != null);
@@ -1052,6 +1142,7 @@ public class IspHealthService
                 // Hops proven upstream of this destination, so its clean end-to-end jitter
                 // can absolve an ICMP-deprioritized ISP hop it provably routes through.
                 AncestorIps = ancestorIpsByTargetId.TryGetValue(t.TargetId, out var destAnc) ? destAnc : new List<string>(),
+                PathAsns = pathAsnsByTargetId.TryGetValue(t.TargetId, out var destAsns) ? destAsns : new List<int>(),
                 // Internet/CDN endpoint (by TargetType): path-shift correlation prefers an
                 // on-path ISP/transit hop over these as the event label.
                 IsDestination = true
@@ -1415,6 +1506,12 @@ public class IspHealthService
         // Match the WAN's access technology to one monitored physical device (ONT/SFP, cable
         // modem, or cellular modem) and aggregate its window metrics for the Physical Link factor.
         var physical = await _physicalLinkResolver.ResolveAsync(technology, windowStart, windowEnd, aggregate, ct);
+        if (physical.Input?.Medium == PhysicalMedium.Cellular && outages.Count > 0)
+            await AttributeModemRestartsAsync(outages, physical.SelectedKey, windowStart, windowEnd, ct);
+        // An RTT step at an LTE/5G switch is the modem's new radio path, not a route change.
+        if (physical.Input is { Medium: PhysicalMedium.Cellular } cellular)
+            PathShiftEvent.TagModeChanges(pathShifts, cellular.ModeChanges,
+                aggregate > TimeSpan.FromMinutes(2) ? aggregate : TimeSpan.FromMinutes(2));
 
         var inputs = new IspHealthInputs
         {
@@ -1667,7 +1764,10 @@ public class IspHealthService
     /// <summary>
     /// The episodes that point at the ISP's upstream: analyzed, degraded destinations across at
     /// least <paramref name="minAsns"/> networks, and not the access-layer verdict (Packet Loss
-    /// and Uptime already grade the access layer).
+    /// and Uptime already grade the access layer). Two networks degrading together is the ISP's to
+    /// answer for: its return path or the transit it buys (usually ingress capacity), which a forward
+    /// trace cannot see. Never exempt one because a clean control crossed the ISP: that control can
+    /// come home over a different ingress.
     /// </summary>
     internal static List<PathCongestionEpisode> ScorablePathCongestion(IEnumerable<PathEpisode> episodes,
         IReadOnlyDictionary<int, int?> asnByTargetId, IReadOnlySet<int> destinationAsns,
@@ -2749,9 +2849,18 @@ public class IspHealthService
                 .OrderByDescending(r => r.TestTime)
                 .Select(r => new
                 {
-                    r.TestTime, r.DownloadBitsPerSecond, r.UploadBitsPerSecond, r.PingMs, r.DownloadLatencyMs, r.UploadLatencyMs,
-                    r.IdleLossPercent, r.IdleLossProbes, r.DownloadLossPercent, r.DownloadLossProbes,
-                    r.UploadLossPercent, r.UploadLossProbes,
+                    r.TestTime,
+                    r.DownloadBitsPerSecond,
+                    r.UploadBitsPerSecond,
+                    r.PingMs,
+                    r.DownloadLatencyMs,
+                    r.UploadLatencyMs,
+                    r.IdleLossPercent,
+                    r.IdleLossProbes,
+                    r.DownloadLossPercent,
+                    r.DownloadLossProbes,
+                    r.UploadLossPercent,
+                    r.UploadLossProbes,
                 })
                 .ToListAsync(ct);
             return results
@@ -3080,6 +3189,40 @@ public class IspHealthService
             }
         }
         return (grading, allClusters, chartClusters);
+    }
+
+    /// <summary>
+    /// Gives a Transit target with no stored ancestry the monitored hops before it on the confirmed
+    /// routes that cross it. Discovery records ancestry only for a hop that answered in one of its own
+    /// sweep traces, and a router that stayed silent there still answers the hourly route traces. A
+    /// target that has ancestry keeps it.
+    /// </summary>
+    /// <param name="routes">The scored WAN's confirmed routes (<see cref="StoredRouteState.Stable"/>).</param>
+    internal static void FillTransitAncestryFromRoutes(Dictionary<string, List<string>> ancestorIpsByTargetId,
+        IReadOnlyList<MonitoringTarget> targets, IEnumerable<StoredRoute> routes)
+    {
+        var bare = targets.Where(t => t.TargetType == MonitoringTargetType.Transit && !string.IsNullOrEmpty(t.Address)
+            && (!ancestorIpsByTargetId.TryGetValue(t.TargetId, out var have) || have.Count == 0)).ToList();
+        if (bare.Count == 0) return;
+
+        // Ancestry names monitored hops only, as discovery's does.
+        var monitored = targets
+            .Where(t => t.TargetType is MonitoringTargetType.AccessIsp or MonitoringTargetType.Transit && !string.IsNullOrEmpty(t.Address))
+            .Select(t => t.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var paths = routes
+            .Select(r => r.Hops.Where(h => h.Address != null).OrderBy(h => h.Ttl).Select(h => h.Address!).ToList())
+            .ToList();
+        foreach (var target in bare)
+        {
+            var before = new List<string>();
+            foreach (var path in paths)
+            {
+                var at = path.FindIndex(a => string.Equals(a, target.Address, StringComparison.OrdinalIgnoreCase));
+                if (at > 0) before.AddRange(path.Take(at).Where(monitored.Contains));
+            }
+            if (before.Count > 0)
+                ancestorIpsByTargetId[target.TargetId] = before.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
     }
 
     /// <summary>

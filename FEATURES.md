@@ -20,13 +20,22 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 ## Dashboard
 
 - **Edit Layout** - move, show or hide, resize (full or half width), and stack cards
-- **Quick Stats** - Total Devices, Security Score, Adaptive SQM Status, Security Findings, Threat Events (24h), Wi-Fi Health
+- **Quick Stats** - UniFi Devices, Security Score, Adaptive SQM Status, Security Findings, Threat Events (24h), Wi-Fi Health
 - **Active Alerts** - top three open alerts, with Acknowledge and Resolve in place; click one to open it on Alerts & Schedule
 - **Security Posture**, **Adaptive SQM**, **Threat Trends**, and **Recent Security Findings** cards
 - **WAN Speed Test**, **LAN Speed Test**, and **Wi-Fi Optimizer** summary cards
   - Each recent speed test opens its result, expanded, on its page
 - **Device Status** - every device's IP, model, firmware, uptime, clients, and ping
-  - Restart reason on hover: firmware, commanded, power loss, hang, panic, or watchdog (Device SSH)
+  - Filter by name, type (also AP, router, Wi-Fi, and other common words), IP, model, firmware, or MAC; a tab for each device type on the site (desktop)
+  - **Needs Attention** beside the title, with its count: devices offline or in error, whose last restart failed, or that rebooted unexpectedly in the last day
+  - Restart reason on hover: firmware, commanded, power cycle, power loss, hang, panic, or watchdog (Device SSH)
+  - Restart a device now, at a set time, or at its quietest hour in the next 24 hours (Site Admin)
+  - Power-cycle a PoE-powered device's switch port instead, or when it hangs (Site Admin)
+  - Restarts close together run once each, top of the uplink tree first
+  - Restarts wait out firmware upgrades, provisioning, Firmware Rollout, and Change Control
+  - A scheduled restart missed while Network Optimizer or the UniFi Console was down moves to its next quiet hour, or the same time the next day, instead of running off-hours
+  - Its restart reason names who asked, how, and which devices lost power with it
+  - **Device: Restart Failed** alert when a requested restart does not complete
 - **Live View** - the 2D or 3D map embedded on the Dashboard
 - Access network cards, with paging across several devices:
   - **Cable Modem Stats (DOCSIS)** - channels, power, SNR, correctable and uncorrectable errors
@@ -36,6 +45,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
   - Cable modem and ONT error counts cover the last 24 hours, or since reboot (InfluxDB)
   - Last-24-hour sparkline behind the signal reading (downstream SNR, Rx optical power, cellular signal quality), on the gauge's own scale; hover to bring it forward (InfluxDB)
   - Last-24-hour RSRP sparkline in the Cellular **5G NR** and **LTE** boxes, shown on hover with the live reading (InfluxDB)
+  - Data usage of the WAN a UniFi cellular modem (tunneled over the LAN or on a gateway WAN port) or a cellular gateway's built-in modem carries, beside the cell details: used against cap, days remaining, billing cycle; click it for Alerts & Schedule - Data Usage (shown when the WAN is tracked there)
 - Sites overview (multi-site): site, agent, and agents-online counts
 
 ## Multi-Site
@@ -53,6 +63,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - Per site: reach the UniFi Console, devices, modems, and ONTs through the agent tunnel
 - Per agent site: client speed test target override
 - Three sites free for personal use; a lapsed license keeps a site running through a 10-day grace period
+- Personal use keeps its three free sites beside a license key, so a key covers only the sites past the third (assign each site in Licensing **Site Coverage**)
 - License checks never downgrade a license on failure; a restricted site pauses until relicensed
 - Buy a license from the free-tier notices; a subscription key gets **Manage billing** in Licensing and on its grace banner
 - Agent management - rename in place, status, version, **Upgrade** commands, **Run It for Me** gateway upgrade, enrollment tokens
@@ -86,6 +97,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 - Every chart: drag to zoom, synced crosshair across the tab, Ctrl-click a series to isolate it
+- Hover a filter chip or a stats table row to fade every other line on the tab's charts
 - Statistics tables under charts with mean, min, max, and latest
 - Restart and alert markers on chart time axes
 - Saved history stays viewable while the UniFi Console is unreachable
@@ -105,11 +117,26 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Live WAN throughput chart
 - **3D LAN Flow Map** - live 3D topology with animated download and upload flows for all LAN traffic
   - Overlays: Wi-Fi clients, wired clients, WAN globes, buildings and floor plans from the Signal Map
+  - **Wi-Fi heatmap** in **Overlays**: the Signal Map's modeled signal painted across the 3D buildings and the ground, for 2.4, 5, or 6 GHz in the Signal Map's colors; walls show the signal changing with height, each Wi-Fi client glows in its own band's color at the signal its access point hears, and the legend shows the scale
   - UniFi devices and clients drawn as 3D bodies built from their icons; a placed access point sits as it is mounted (ceiling, wall, or desktop) and faces the way its orientation arrow points on the Signal Map
-  - Clients sized and shaped by what they are (phone, laptop, TV, desktop, appliance), relative to each other rather than to scale; a TV sits parallel to the nearest wall
+  - Clients sized and shaped by what they are (phone, laptop, TV, desktop, appliance), relative to each other rather than to scale; a TV, a sound bar, or a big appliance (washer, dryer, range, fridge) sits parallel to the nearest wall
+  - A Wi-Fi client you have not placed sits as far from its access point as its signal on its band puts it, by the Signal Map's model of that access point (walls, floors, mounting), staying in its access point's room when its signal matches there, never in a narrow null of the antenna pattern or on top of a network device, and best effort inside a wall-mounted access point's directional lobe and away from where another access point is much stronger or right beside it; as its signal changes it glides nearer or farther in the same direction, never while its tooltip is open, and holds its distance for a while after a sudden drop (a wall in the way, or a client about to roam); a roam glides it to the new access point from where it was; in playback, by its signal at that time
   - Buildings with wings get a gable roof per wing, joined in valleys, and floors that follow the drawn outline
-  - Search by name or MAC, filter by band, WASD and mouse camera, fullscreen
-  - **Reposition Device**; **Hide Device** takes a client out of your own view of the map, and **Hide Group** removes a multi-client port's group node so its members draw from the device upstream, with **Hidden Devices** in Overlays to bring either back; run Upstream Discovery from a WAN globe
+  - A Wi-Fi client's tooltip names its access point above its SSID (the access point at that time, in playback)
+  - Search by name or MAC (Ctrl+F or Cmd+F focuses it while the 2D or 3D map has focus or is fullscreen), filter by band, WASD (in Map mode W/S move forward and back, in Orbit they zoom), Q/E (height), and mouse camera, fullscreen
+  - Moves like a map: one finger or a left-drag moves across the site, a pinch or the wheel zooms toward your fingers or cursor, two fingers or a right-drag turn and tilt around the view's center
+  - Wired links run like real cabling from your floor plans' walls: down the wall, under the floor or over the ceiling, and up to the other device; underground between buildings, through the soffit to an eave device, up to a satellite dish in the attic; desk switches lay their devices' cables out in nested lanes; cables to devices sitting together run as one bundle off the wall and split there; Sonos speakers sharing one switch port (one on the cable, the rest on their own mesh) draw as Wi-Fi links from where the port's cable splits; tidy right angles where no walls are drawn but devices are placed; straight links on a site with no walls and no placed devices
+  - Rendered look: sun shadows, ambient occlusion, soft room lighting on the floors, plank, concrete (basements and garages) or OSB (sheds) floors, and a see-through ground showing basements and buried runs
+  - Dollhouse walls: walls facing the camera, and the roof seen from above, fade as you orbit, so you see into every room
+  - Doors, windows, and glass walls as real 3D frames, leaves, glass, and hardware: entry double doors, carriage doors, sectional garage doors, sliders, french doors, double-hung windows
+  - Patios, covered decks, carports, sunrooms, and greenhouses: Open (Posts) sides with 4x4 posts and a header, guardrails, and a roof per building (Gable, Lean-to, or Flat, in Shingles, Architectural Shingles, or Glass; Auto leans an attached building against the larger one and roofs an all-glass building in glass); a run of Open (Posts) or guardrail segments drawn out from a building's outline is an attached carport, porch, deck, or balcony, with Roof (Auto, Lean-to, Gable for a porch's own pitched roof, Metal Cover for a standing-seam deck cover, None), Floor (Auto, Concrete Slab, Deck Boards), and Vertical Offset per run, a raised deck on posts above the ground floor, and Open (Posts) pieces as openings in a deck's railing; a straight guardrail across an alcove fills it as a deck, and a closed guardrail loop clear of the building is a freestanding deck; stairs take a Material (Auto, Painted Wood, Wood, Metal, Concrete), and Auto matches the deck or slab a stair meets; shingle roofs show their edges (fascia under the eaves and rakes, caps on ridges and hips), with gutters along the eaves and downspouts at the corners on a residential exterior (a building's Gutters setting turns them on or off); a floor below ground whose outline walls all hang from the ceiling is a crawl space (no floor: its ground is dirt), sloping through those walls' bottom edges, and where only some of them hang, the part the floor's other walls fence off from the rest is one (the slab stops at those walls, a door in them stands on the crawl floor, and the ground round the building follows those walls' slope, rising to bury the basement along full-height walls far from them and leveling to grade well away from them, in the heatmap too); wall pieces in a straight line whose bottoms step one way (a stairwell wall split into rising chunks) draw one even slope; a door in a basement's outline that stands on its floor is a walk-out, the ground outside brought down to the basement floor at the door and rising back to grade, under any ground floor that reaches past the basement too; a floor's rooms past the floor below (the ground floor past the basement, an upper floor's overhang more than 2 ft deep) stand on framing like a raised deck's (a rim, joists, and posts on concrete footings, or on a lower deck), fading with the cutaway as a deck does, wherever the ground falls away under them, and a concrete patio on the ground floor is filled down to the ground; a building's Elevation raises or lowers it against the site's datum, with the devices inside it, on the 3D map and in the heatmap, and the ground is a terrain meeting each building's grade, with decks' footings and downspouts standing on it
+  - Cabinets and countertops: base runs with drawers and a stone, wood, or laminate top, upper and tall cabinets, islands, in Shaker, Flat, Raised Panel, or Glass (uppers), painted any color or stained wood (grain)
+  - Closets found from your walls get louvered bifolds; wide doors into rooms are interior double doors; wood doors in ten styles (Six-panel, Shaker, Two-panel, Flat, Louvered, Glass, Barn, Shed, Shed with Glass, Deck Gate: an open picket gate for a railing); shed buildings default to shed doors
+  - Partial-height walls, ceiling-hung walls, and guardrails (wood, metal, glass) at their set height; stairs with landings and switchbacks, opening the floor above
+  - Wall textures with relief, wall colors per side, Unfinished walls (open studs on OSB), shed walls with exposed framing, and shingled roofs
+  - **High detail** in **Overlays** switches between full and lighter rendering; phones fall back to the lighter one when full detail fails; any device drops to it on its own when frames stay under 30 fps, and tries full detail again next view when the lighter one runs at its 60 fps cap; a paused map redraws only when something changes
+  - **Mode** switch (**Map** / **Orbit**) in **Controls** (atop **Overlays** on a phone), remembered per user on every site: Orbit restores drag-to-rotate; Map turns the view round a point 2 m ahead of the camera (a room's walls from its middle) and has no zoom
+  - **Reposition Device** and **Reset Position** (back to automatic placement; not for APs, whose position is their Signal Map place); **Hide Device** takes a client out of your own view of the map, and **Hide Group** removes a multi-client port's group node so its members draw from the device upstream, with **Hidden Devices** in Overlays to bring either back; run Upstream Discovery from a WAN globe, or move it with **Reposition ISP** (saved per WAN and ISP: a new ISP starts from the automatic spot) and **Reset Position**
   - Double-click a client for Client Performance, an access point for its clients in Wi-Fi Optimizer's Client Stats, a UniFi cellular modem monitored in Cellular Stats for its series there, a switch or gateway for Port Statistics, or a WAN globe for its ISP Health
 - **LAN Topology Flow Map** (2D) - the same live data as a pan-and-zoom flow diagram
   - Each client shows its UniFi Network icon, including custom icons
@@ -170,7 +197,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
     - **Active** and **Ended** flows; **Pause**
     - Per-flow and DNS detail leaves the gateway only while someone is viewing it (and up to a minute after, so a return is live immediately), and is never stored
     - **History** - the flows UniFi Network still holds (its recent window, under an hour), allowed and blocked: a **Timeline** of flows or data per minute (drag to pick a window), the same filters, sorted by time or data, with each flow's duration and the policy that allowed or blocked it. Reads the console's own records, so it needs no agent (UniFi Network 11)
-- **Port Statistics** - rate, bytes, unicast, multicast, broadcast, errors, and discards per port
+- **Port Statistics** - PoE draw, rate, bytes, unicast, multicast, broadcast, errors, and discards per port, and the port's client (its last one while asleep or unlisted, live and when you scrub back), linked to Client Performance
 - **Add to Dashboard** - pin Live View to the top of the Dashboard
 - Advisories: **Flaky Monitoring Targets**, unpolled SNMP devices, Upstream Discovery results ready
 
@@ -184,8 +211,11 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Physical Link reads ONT optics, DOCSIS RF, cellular signal, or the Starlink dish
 - **Uptime** and outages, with where the path broke and a per-hop recovery timeline
   - LAN outages kept apart from WAN; **that was me** excludes a self-caused outage
+  - On cellular, an outage during a firmware upgrade, restart, power loss, or crash of the scored UniFi modem is not scored
 - **Findings** with links into the charts; Smart Queues and Adaptive SQM recommendations
 - Per-hop detail: RTT, P90 jitter, loss, address, and reverse DNS
+  - Hover an **ISP Network** hop for its address to copy and a Trace link to Network Tools, from the vantage that probes its WAN (as on **Latency Targets**, the Network Performance charts, **Upstream Path Discovery**, and the episode hop table)
+  - **Not on path** opens the hop in Network Performance's **Latency Targets**, filtered to its WAN, to review and disable it
 - **Access floor**: idle latency from the lowest RTT across all access hops at each moment
 - **Networks on Your Path** - per-ASN grading, including IX peering
 - **Path & Congestion Events** - congestion events, path shifts, and path changes
@@ -197,6 +227,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - A traced route change shows once, as its path shift with the hop table; it is not congestion and does not score
   - A sustained rise on RTT alone, with no loss and no wider jitter, is a route change too: it shows as a path shift with its hop table even when no step was detected
   - On the Per-Network RTT chart, an episode that is a route change is shaded as a path shift, in the path shift's blue, not as congestion
+  - On a cellular WAN, an RTT step at an LTE/5G mode change shows as that change (**LTE → 5G**, **5G → LTE**), not as a route change, in the events list, on the chart, and in the PDF
   - Episodes across 2 or more destination networks lower Transit Health by impact (length, breadth, depth, and time of day), shown as a **Path Congestion** row
   - Banner at the top of ISP Health while a path is being traced and for 24 hours after; dismissible, and a new episode shows again
   - **Acknowledge** on a recurring finding in one destination network that could not be pinned on a forward hop (Site Admin), on the finding or under its hop table: it moves to **Acknowledged** and stays scored, and its episodes leave the top banner, and leave the events list and the chart for an **Acknowledged** filter. It shows again if another target joins it, its last clean router changes, or it starts costing points
@@ -205,6 +236,28 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Starlink scoring on sky obstruction, dish loss, and outage burden, with hardware-fault caps
 - Per-WAN scores on multi-WAN sites (WAN Vantage)
 - **Export PDF** report for any window
+
+### LAN Health
+
+- Finds the LAN faults UniFi Network does not report, from sources it does not read: the AP's own kernel log and the Gateway's switch chip. An AP uplink that drops for three seconds a few times a day shows as up in UniFi Network; LAN Health counts every drop, says when the run started, and which end it's on
+- **LAN Health Score** for the site, weighted by the clients behind each link; **Score History** hourly
+  - A link that stops dropping or erroring recovers within a day: its finding keeps full weight for 12 hours after the last incident, falls to a tenth at 24, and its alert recovers once nothing is left
+- Scores every fabric link (wired uplinks and mesh backhauls) and every wired access port
+- One incident per event, merged across every source that saw it, with **What Each Source Saw**
+- Sources: UniFi port tables, SNMP, fabric probes, the AP Agent's kernel link log ([AP Telemetry](#ap-telemetry)), the gateway's switch chip ([On-Site Agent](#on-site-agent))
+- **Findings**: Link Flapping, Link Speed Degraded, Link Errors (which end receives them), Broadcast Storm, Network Loop, Discards Under Load, Below Capability, Optics, PoE Power Cycling, Link Speed Keeps Dropping (Config Optimizer's WAN link check, on every wired fabric link)
+- Mesh backhauls and Device Bridges: signal and PHY rate against their own normal, parent changes, MLO links lost or out of balance
+- Mesh backhaul quality UniFi Network does not show: transmit retries and drops in both directions (the child's side through [AP Telemetry](#ap-telemetry)), re-associations, probe loss and latency beyond the parent AP's, signal at both ends and on every MLO link graded for its band, and traffic against what the backhaul can carry
+- Backhaul channel changes (DFS or auto channel) explain the drops they cause, and repeated ones are reported
+- Configuration checks: STP root, versions, Edge ports, BPDU guard, blocked ports; native VLAN, trunk VLAN, Jumbo Frames, Flow Control; LACP; multicast
+- Reboots (including one with no known cause), device upgrades and provisioning, Firmware Rollout waves, Change Control changes, and sleeping clients explain a relink instead of scoring it; a third reboot in a day with no known cause scores again, so a reboot loop still shows
+- An end client that keeps restarting (same speed back, no errors) reads as restarts at a small cost and opens no alert; a mesh backhaul to a lone device or Device Bridge flaps as Info
+- Link page: **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, and the last port change); a drop UniFi Network's own count missed names Link Debounce when it is on
+  - A link no speed test crossed links the test that would: [LAN Speed Test](#lan-speed-test) to the device behind it, preselected, or a [Client Speed Test](#client-speed-test) from the right side
+- Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
+- Alerts: **Link Flapping**, **Link Speed Degraded**, **Link Errors**, **Broadcast Storm**, **Unusual Link Utilization**; **Link Problems After Upgrade** when a clean link starts dropping or erroring after Firmware Rollout upgrades a device on it
+- Feeds Site Health's LAN factor and the Firmware Rollout health gate
+- **LAN Health** tile on Live View
 
 ### Network Performance
 
@@ -230,16 +283,21 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Sets the access technology, saves monitoring targets, and re-runs every 7 days
   - Waits for a quiet WAN (no outage, load, or loss above the access technology's idle level); a manual run on a busy WAN warns first, with **Run Anyway**
   - A target that stops answering is paused only after three automatic runs, and resumes when it answers
+  - A transit target that leaves your path while its network stays on it is paused after three automatic runs, and the same router's interface on your path takes its place; it resumes when it is back on the path
+  - Automatic runs never pause on one run's verdict: off the path and customer premises are counted over three runs too, on every WAN; they never pause a hand-added target, and only resume what they paused themselves
   - Detects hops that left the path and asks whether the ISP changed
   - Metered WANs get fewer targets and a slower cadence
   - Proposes ISP gateways (passthrough or router mode) and far-slower transit routers unchecked
   - Leaves out a transit router reached by a different route than your traffic takes, checked by ping and a direct traceroute
   - Marks a transit target **Far** when its round trip sits well above your other transit hops: the Transit RTT tiles, the WAN chart, ISP Health, and WAN outage alerts leave it out, and it keeps its own chart line and route
   - Keeps your choices: unchecked or paused targets stay that way on re-runs
+  - The review opens with **Pending Changes**: what Save adds, pauses, and resumes, with each changed row highlighted; a scheduled run's review survives an app restart
   - A re-run and commit corrects earlier mistyped targets, keeping their history
 - **Flaky Monitoring Targets** - targets losing more than their peers, with **Disable** and **Disable all**
 - **Latency Targets** - add, rename, pause, remove, and restore targets; a UniFi device's target takes the device's UniFi Console name and follows a rename there
   - ICMP or TCP probes, per-WAN path, interval from 2 seconds to 5 minutes
+  - A paused target shows who paused it and why: a person by name, or Network Optimizer with its reason
+  - Pausing or resuming an Internet host that's also monitored on another WAN asks: **All WANs** or **This WAN only**
 - **Multi-WAN Monitoring - Vantages** - give each WAN an [On-Site Agent](#on-site-agent) or a policy-routed source address
   - Edit, verify, and assign targets per vantage
   - A vantage whose agent is removed, or offline for 15 minutes, moves to the gateway's agent on that WAN's interface, and returns when the agent reconnects
@@ -255,7 +313,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ### SFP Stats
 
 - Every SFP module: RX/TX power, temperature, voltage, and bias current
-- Mark a module as PON, Active Ethernet, or regular SFP; monitor or unmonitor it
+- Mark a module as PON, Active Ethernet, or regular SFP; monitor or unmonitor it (SFP alerts come only from monitored modules)
 - **SFP Diagnostics** charts, including PON errors, host link errors, and GEM frames
 - **Connection Check** for every monitored ONT, from the fiber up: Light, Transmit, Registered, Management, Service, Line Errors, Host Link, and Traffic, each read from the best data the device reports
 - PON views (**All**, **Optical**, **Link**, **Traffic**, **Provider**) for odi-oss sticks, and for a Network Optimizer Custom PON endpoint that serves the fields: **Path Loss** against the ODN class the OLT announces, **Laser Bias Current**, **Link Downtime**, **ONT CPU Load**, **PON Downstream Load** for the whole PON and this ONT, **PON Load by Hour**, **Upstream Grants**, and **Provider Activity**
@@ -321,7 +379,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Traceroute hops show their location (flag, city, country): the city a transit router's hostname names, checked against its round trip, else GeoLite2 City
   - Route Map: the traced path drawn on a map, city to city, with each point marked by what placed it (hostname, nearby hop, learned, or GeoLite2), and a dotted leg where hops in between did not answer
   - Set location: an Admin can set the city of any public hop from a trace table (Network Tools or ISP Health), install-wide, and the hops around it place against it
-  - Learned locations: a transit or peering router one trace placed by its hostname or a nearby hop keeps that city on later traces that only have GeoLite2 for it, install-wide (an address two sites place in different cities stays with each site); never anycast or the destination's own network
+  - Learned locations: a transit or peering router one trace placed by its hostname or a nearby hop keeps that city on later traces that only have GeoLite2 for it, install-wide (an address two sites place in different cities stays with each site); used only where it fits that trace's round trips, with the tooltip saying why when it does not; never anycast, the destination's own network, or a city borrowed from the nearest hop GeoLite2 places, which stands in for where the trace started
   - DNS lookups use the vantage's own resolver, which shows DNS segregation per network
   - **Other Sites** targets: each of your other sites' latest WAN address, for inter-site traces
 - **Inspect a Gateway Interface** - **Addresses and DHCP Lease**, **SFP Module**, and **Neighbors** (Gateway SSH)
@@ -331,6 +389,9 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 ## Client Performance
 
 - Detects your own device, or pick any client from the client selector
+- Opens a client from the maps, LAN Health, Port Statistics, and speed test results, even offline or after its IP moved on
+- **Network Path** pings the client every 5 seconds while you watch, from the site's probe vantage, and records it for later diagnosis
+  - A **No reply** from a phone or tablet says why: an iPhone or iPad answers only while unlocked
 - The client's UniFi Network icon (custom icons included) beside its name
 - Live signal gauge, AP TX and RX rates, and live download and upload
 - Wired clients: switch port, link speed, live throughput, and port errors and drops (SNMP)
@@ -392,7 +453,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Internet (outages, loss, latency, bufferbloat on the primary WAN), device availability, Wi-Fi satisfaction, and LAN errors and loss
   - Separates ISP impairment from local causes (gateway reboot, gateway offline, gateway CPU, LAN loss at the same time)
   - Loss is scored in 5-minute windows, so a short burst costs its share of the hour, and loss while the WAN is busy is judged against the access technology's loaded-loss band
-  - Names the top issue in words, with the points it cost and a trend arrow
+  - Latency costs points only past an allowance over the WAN's normal, sized to its access technology
+  - Names the top issue in words, with the points it cost and a trend arrow; when the current hour falls well below the day, names what is costing points now
   - Backfills 90 days from history at first start
 - **Changes** - multi-site timeline of every config change, firmware step, and Network app upgrade, with who made it
   - Source: the admin from UniFi's audit log, Network Optimizer's own writes, or "No admin recorded"
@@ -419,7 +481,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Edit a saved template the same way
 - **Review Plan** - every write before it runs, with Security Audit impact, lockout checks, and acknowledgements
   - Flags a firewall change that cuts a network off its DNS server or the internet, or devices off the UniFi Console
-  - Flags a WAN change that can take the site offline (VLAN, connection type, PPPoE, zone), and refuses a WAN outside the External zone
+  - Flags a WAN change that can take the site offline (VLAN, connection type, PPPoE, zone, Passthrough VLANs), and refuses a WAN outside the External zone
+  - Leaves objects a Site Manager Fabric manages to Site Manager: locked ones are never edited, and none is deleted only to reappear at the next sync
   - Approvals, scheduled applies, commit-confirmed watch with automatic revert, and a before/after report
   - On agent sites the [On-Site Agent](#on-site-agent) holds the revert if the tunnel drops (On-Site Agent)
 - **Migrate**
@@ -442,6 +505,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
     - Warns when Network Optimizer's host, a management network, or the console moves
     - Devices find the Console at its new address: the Plan moves a UniFi OS Server's Inform Host override with it, and a Device still offline after the move gets set-inform over SSH (Device SSH)
     - **Lower Lease Times** a lease ahead so clients move within minutes (the move puts them back), and **Reconnect Clients** after it: wireless clients rejoin, PoE-powered wired clients optionally power-cycle
+- **Fabrics** badge on objects a Site Manager Fabric's Orchestration Engine manages, in Changes, Drift, Review Plan, and Edit
+- Records Port Automations (Network 11.1) in snapshots and Changes; listed, not written
 - Alerts for security regressions, changes no admin made, management-path changes, drift, and UniFi Console admin and update settings
 - **Settings** - retention, change detection, commit-confirmed window, approvals, **Default schedule time** for applies
 
@@ -466,7 +531,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - A dark console or dropped agent pauses the rollout instead of failing it
 - Canaries are online devices; a device offline at its turn is skipped, not failed
 - Tries SSH when a device ignores the upgrade command
-- Optional mute of offline, restart, and WAN outage alerts for each device as it flashes
+- Optional mute of offline, restart, and WAN outage alerts for each device as it flashes, including the WAN a cellular modem carries while it upgrades and re-attaches
 - Re-scans mesh backhaul once both halves of a mesh pair are upgraded
 - Firmware any site's console offers is pooled for every site
   - UniFi Network builds only for consoles of the same platform, with a known download
@@ -483,6 +548,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Wi-Fi Health**, **Access Points**, **Wireless Clients**, and **Weak Signal** cards open their Overview card, Client Stats, or its weak-signal clients
 - **Client Band Distribution**, **Channel Optimization** summary, and per-AP radio cards
 - Mesh uplink details and **Re-pair Uplink**
+  - Brings back an MLO uplink link that dropped while the other link stayed up
 - **Speed Map** or **Signal Map** below the cards, switched in place
 - **Health Issues** with recommendations; **Acknowledge** hides an issue but keeps it in the score
   - Each affected AP, radio, or client links straight to it
@@ -535,16 +601,35 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Speed Map** - speed test results on a map, with AP placement and GPS-accuracy filter
 - **Signal Map** - RF propagation heatmap on your own floor plan
   - Buildings and floors; floor plan underlays from PNG, JPEG, HEIC, or PDF
+    - Underlay **Position** handles on the visible (cropped) corners and edges: a corner scales proportionally with the opposite corner pinned (Shift stretches freely, Alt scales from the center), an edge stretches one side, Escape cancels a drag
+    - Outline fit: an uploaded plan's own walls (found in the image, so margins, title blocks, and legends do not count) land on the floor's drawn outline, rotation and orientation included, scored by how much of the drawn outline lands on the plan's walls, so a patio or deck drawn beside the house does not stop the fit; only the outline counts, so a plan can be lined up before the rest is drawn, and a garage door on it is not scored (plans draw one as a gap); **Fit to Building** refits a placed underlay; a plan with no clear outline, or one whose score is too low, falls back to fitting the whole image on upload and leaves a placed underlay where it is
+    - **Position** snaps the plan's outline to the drawn walls while moving or resizing (Ctrl or Cmd held places it freely)
+    - **Mirror** flips an underlay left to right for a plan printed or drawn reversed; the outline fit tries the mirrored plan too and picks it only when it fits clearly better
+    - Map toolbox with an underlay selected: **Position Underlay**, then Done (or Escape) steps out one level at a time: **Done Positioning**, **Done with Underlay**, **Done Editing**; a click off the underlay deselects it, and Delete asks to delete it
   - Heatmap adjusted by real client signal measurements
   - Walls and doors from a material list (drywall to metal), drawn with snapping
     - Map toolbox: Pan, Select, Draw Layout, Undo, and AP and planned AP placement, with a Done button at the bottom that finishes one step at a time (Finish Shape, Done Drawing, Done, Done Editing)
     - Draw Layout starts on the building's outline material (any material, so a metal shed counts) until the floor's outline is closed, then on the last interior material used in that building; new floors take the building's outline material
-    - The Select tool (or Shift+drag) draws a box to select several wall segments, and Shift+click adds one; click or right-click a selected segment to change their material or delete them together
+    - The Select tool (or Shift+drag) draws a box to select several wall segments, and Shift+click adds one; click or right-click a selected segment to change their material, style, or colors, or delete them together
+    - Select works during Draw Layout, Draw Stairs, and Draw Cabinets: drawing pauses, and Done Selecting or Esc goes back to it
+    - A wall point placed within 15 cm of another wall's open end, or of its own shape's first point, lands on it exactly at any zoom, so walls join and outlines close (Shift places it freely)
     - Leaving the page while a wall is half drawn asks first
     - Deleting a segment from a closed outline keeps it one wall; redrawing the gap joins it back up and closes the outline, with the new piece facing the right way
     - Selecting segments that run in one straight line in one material offers **Merge**, which makes them one segment
+    - Selecting two segments on one line with a gap between them offers **Join**, which closes the gap: alike pieces merge into one segment, unlike ones keep their own with a fill between; two segments at a corner whose ends stop short (within 0.5 m) meet at the corner, closing an outline left open
+    - A wall's height as a percent from the floor or from the ceiling; partial walls attenuate the heatmap only where a signal passes through them; a floor without a stored height has a standard 8 ft ceiling, floors stack one 9 ft storey apart, and the 3D map draws heights to true scale, as the heatmap models them
+    - The heatmap traces each signal at its true height: from the AP's mounting height down to the client on its own floor (the antenna pattern below a ceiling AP), through a door or window only inside its frame and through the wall around it above and below, over a gate in a railing, with the ground outdoors following a crawl space's sloping grade (earth below the grade blocks), and through a floor slab only inside the floor's outline (an AP placed a floor above a one-storey building is mounted high on it, with no slab); Wi-Fi Optimizer's interference model shares it
+    - Guardrail (Wood), Guardrail (Metal), and Guardrail (Glass) materials, and Exterior (Shed)
+    - Open to below: a guardrail across a floor leaves the side no door leads into open to the floor below (a loft or a balcony over a great room), tinted on the map; the 3D map draws no floor or ceiling there and the heatmap passes through it; a guardrail's Open to Below (Auto, Side A, Side B, Neither) picks the side
+    - A color per side of a wall, from paint and stain presets or any color, or Unfinished
+    - Draw Stairs: straight, L-shaped, or switchback stairs, up or down (down by default on a top floor over a basement), drawn live under the cursor and shown on the floors they join, with handrails or without (a stair enclosed by walls); the heatmap passes through their opening
+    - A door or window's Width, resized about its middle, and **Center** on its wall; a wood door's Style, or Auto (louvered onto a closet, Shed with Glass in a shed over 15 m2, Shed in a smaller one), for one door, a shape, or a selection
+    - A change made from a wall's popup keeps the walls selected
+    - Draw Cabinets: two clicks along the wall and one for the depth (snaps to upper and base depths), or out from the wall and then along it; a run stops at the wall or same-height cabinet it meets, a run drawn over another takes the other height and lines up with its ends, an island squares to the nearest wall (Shift draws free), and a new run takes the last style, countertop, and color; Width, Depth, Kind, Style, Countertop, Color, and Turn Front per run (Width fills the nearer gap first and keeps an end against a wall or cabinet in place; Depth keeps the back on the wall); the heatmap counts a cabinet only at its height
   - Import buildings from UniFi InnerSpace: LiDAR scans, plans drawn in InnerSpace, and Design Center projects brought into InnerSpace
     - Walls with their materials, doors and windows (including the windows a scan measures, with sill and head heights), floor images, floor heights, and APs (adopted APs by MAC, the rest as planned APs)
+    - Custom materials named as railings import as guardrails; a custom material's height band becomes the wall's height (Fill Above & Below keeps it full height)
+    - Cabinets a scan finds (and its sinks and dishwashers) import as cabinet runs: Base, Upper, or Tall by their height
     - Laid down as a template: drag and rotate on the map, or snap onto an existing building's outline as a new or replaced floor
     - Floors aligned in InnerSpace import as one building; each floor can be added as a new floor, mapped over an existing floor, or left out, and APs can be left out
     - Separate outlines on one floor import as separate buildings, or together with Import as one building
@@ -580,15 +665,18 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Missing or bypassed VLAN isolation and internet blocks; missing management access (cloud, firmware, AFC, NTP, 5G/LTE)
   - Networks that can reach the gateway's SSH and web UI; strict once a Management Access network is set
   - Gateway management open to the internet: Direct Remote Connection, or an allow from the External zone
+  - WANs with Passthrough VLANs, which UniFi does not filter with the firewall
 - **VLAN Security** - IoT, printers, cameras, NVRs, and security systems on the wrong VLAN
   - Uses UniFi fingerprints, MAC OUI, port names, and UniFi Protect; checks wired, wireless, and offline clients
   - Covers zone-based firewalls, L3 switch-routed VLANs, and IPv4 and IPv6 separately
   - Networks that should be isolated or have no internet; management devices without fixed IPs
   - **Fix with zones** on isolation findings opens Set Up Zones in [Change Control](#change-control)
 - **Port Security** - MAC restriction, port lock, unused ports, port isolation, excessive tagged VLANs, subnet mismatches
+  - Port Automations that put a device on a trusted network by its vendor or MAC OUI
 - **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS order, DNAT coverage
   - Third-party DNS detection (Pi-hole, AdGuard Home, Technitium, NextDNS, ControlD), IPv6 DNS bypass
   - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included
+  - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
 - **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
 - **Console Access** - API Keys and Local Admin accounts unused for 7+ days (when the UniFi Console Connection can read them)
@@ -599,6 +687,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - **Acknowledge** false positives; override a network's **Purpose**, including marking your Management Access network
 - **Network Reference**, **DNS Security** table, **Hardening Measures in Place**, **Switch & Port Details**, wireless clients by AP
 - **Download PDF** report
+  - Each audit keeps its findings and PDF for the **Data Retention** set in Settings (90 days by default); the latest audit always keeps them
 - Allow-lists in Settings: streaming devices, media players, TVs, printers, grace periods, trusted DNS redirects, **Allow Guest / Hotspot Public DNS**
 
 ## UPnP Inspector
@@ -674,6 +763,7 @@ Requires UniFi OS 6.0 or later on the gateway.
 ### Trusted Sources
 
 - Every site's WAN IPv4 and IPv6 addresses and public IPv6 prefixes, tracked automatically as they change
+  - A replaced address stays trusted for a week; one a WAN held only briefly (while reconnecting) goes as soon as it does
 - Never blocked anywhere, by any site, on any target
 - Published to UniFi Network as Network Lists, kept current through WAN address changes
   - A port forward or firewall policy that admits only your own sites, with no static IPs and no DDNS
@@ -752,7 +842,7 @@ Requires Gateway SSH.
   - Each hop shows its client's UniFi Network icon or its device's product image
 - Runs from the [On-Site Agent](#on-site-agent) at agent sites
 - History with search across any device in the path; firmware versions recorded
-  - Clients carry their UniFi Network icon, UniFi devices their product image, Tailscale devices the Tailscale icon; so does the Dashboard card
+  - Clients carry their UniFi Network icon, UniFi devices their product image, Tailscale devices the Tailscale icon, Teleport clients the Teleport icon; so does the Dashboard card
 - Parallel streams per device type; one test duration
 
 ## Client Speed Test
@@ -761,9 +851,10 @@ Requires Gateway SSH.
 - Browser speed test from any phone, tablet, or laptop, with no SSH
 - iperf3 to the server from the command line, from any device; each run is captured and stored
 - Results identified by device, with path trace, Wi-Fi channel and MLO links, and personal bests
-  - Each device carries its UniFi Network icon, a Tailscale device the Tailscale icon
+  - Each device carries its UniFi Network icon, a Tailscale device the Tailscale icon, a Teleport client the Teleport icon
   - A personal best follows the device across IP address changes
 - Tailscale results carry the device's tailnet name, and whether it connected directly or through a DERP relay, seen just after the test ([Tailscale](#settings))
+- Teleport results carry the name UniFi Network gives the client
 - **Speed / Coverage Map** - results with GPS location, colored by speed (HTTPS)
   - Place APs, filter by LAN or external, GPS accuracy filter, AP popups
 

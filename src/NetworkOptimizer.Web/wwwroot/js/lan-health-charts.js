@@ -1,0 +1,106 @@
+// LAN Health - Score History: hourly site score, with the LAN Health cutover marked.
+// Times on the viewer's clock and format, as every other time chart (display-time.js, window.noTime).
+import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
+
+const charts = new Map();
+
+const axisLabels = () => noTime.timeAxisLabels({ style: { colors: '#9ca3af' } });
+
+/** Draws or redraws the Score History chart in the element with the given id. */
+export function renderHistory(elId, points, cutoverMs) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    const data = (points || []).map(p => ({ x: noTime.toChart(p.t), y: Math.round(p.s * 10) / 10 }));
+    const annotations = cutoverMs ? {
+        xaxis: [{ x: noTime.toChart(cutoverMs), borderColor: '#9ca3af', strokeDashArray: 4, label: { text: 'LAN Health', style: { background: '#232326', color: '#a0a0a8', fontSize: '11px' } } }]
+    } : {};
+    const opts = {
+        chart: { type: 'line', height: 220, background: 'transparent', toolbar: { show: false }, zoom: { enabled: false },
+            animations: { enabled: false }, parentHeightOffset: 0 },
+        theme: { mode: 'dark' },
+        series: [{ name: 'LAN Health', data }],
+        colors: ['#2ba89a'],
+        stroke: { width: 2, curve: 'straight' },
+        markers: { size: data.length === 1 ? 4 : 0 },
+        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        xaxis: { type: 'datetime', labels: axisLabels(), axisBorder: { show: false }, axisTicks: { show: false } },
+        yaxis: { min: 0, max: 100, tickAmount: 4, labels: { style: { colors: '#9ca3af' }, formatter: v => Math.round(v) } },
+        tooltip: { theme: 'dark', x: { formatter: noTime.chartTooltipFormatter(false) } },
+        dataLabels: { enabled: false },
+        legend: { show: false },
+        annotations,
+    };
+    const existing = charts.get(elId);
+    // The link page replaces the element; a chart bound to the old one would update off-screen.
+    if (existing && existing.el === el) {
+        existing.updateOptions(opts, true, false);
+        return;
+    }
+    if (existing) { existing.destroy(); charts.delete(elId); }
+    const chart = new ApexCharts(el, opts);
+    charts.set(elId, chart);
+    chart.render();
+}
+
+/**
+ * Draws a link's Timeline as stacked columns per bucket: unexplained events, then explained ones,
+ * with each Change Control change marked, so a run of drops thinning out or growing shows at a glance.
+ * Errors, when the window has any, are a dot per bucket that had them, on their own logarithmic
+ * right-hand axis: a bucket can hold thousands, which on the drop axis would flatten every column
+ * and on a linear axis would hide a bucket of four.
+ */
+export function renderTimeline(elId, buckets, changesMs) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    const drops = (buckets || []).map(b => ({ x: noTime.toChart(b.t), y: b.drops }));
+    const explained = (buckets || []).map(b => ({ x: noTime.toChart(b.t), y: b.explained }));
+    // A scatter of log10(count) on a linear axis: ApexCharts' own logarithmic axis left every dot on the
+    // baseline, and a line series never drew the marker on its last point.
+    const errors = (buckets || []).filter(b => b.errors > 0).map(b => ({ x: noTime.toChart(b.t), y: Math.log10(b.errors), c: b.errors }));
+    const hasErrors = errors.length > 0;
+    const decades = Math.max(1, Math.ceil(Math.log10(Math.max(10, ...errors.map(p => p.c)))));
+    const compact = n => n >= 1e6 ? `${Math.round(n / 1e6)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n)}`;
+    // Whole-number ticks: a nice scale over 0-1 labeled 0, 1, 1.
+    const maxStack = Math.max(0, ...(buckets || []).map(b => (b.drops || 0) + (b.explained || 0)));
+    const countAxis = { min: 0, ...(maxStack <= 4 ? { max: Math.max(1, maxStack), tickAmount: Math.max(1, maxStack) } : { forceNiceScale: true }),
+        labels: { style: { colors: '#9ca3af' }, formatter: v => Math.round(v) } };
+    const opts = {
+        chart: { type: 'line', stacked: true, stackOnlyBar: true, height: hasErrors ? 190 : 160, background: 'transparent', toolbar: { show: false },
+            zoom: { enabled: false }, animations: { enabled: false }, parentHeightOffset: 0 },
+        theme: { mode: 'dark' },
+        series: [{ name: 'Drops', type: 'column', data: drops }, { name: 'Explained', type: 'column', data: explained },
+            ...(hasErrors ? [{ name: 'Errors', type: 'scatter', data: errors }] : [])],
+        colors: ['#ef5858', '#9ca3af', '#a78bfa'],
+        stroke: { width: 0 },
+        markers: { size: [0, 0, 5], strokeWidth: [0, 0, 1.5], strokeColors: ['#0f0f11', '#0f0f11', '#0f0f11'], hover: { sizeOffset: 2 } },
+        plotOptions: { bar: { columnWidth: '80%' } },
+        grid: { borderColor: '#374151', strokeDashArray: 3 },
+        xaxis: { type: 'datetime', labels: axisLabels(), axisBorder: { show: false }, axisTicks: { show: false } },
+        // One entry per series: Explained rides the Drops scale, Errors has its own.
+        yaxis: hasErrors
+            ? [{ ...countAxis, seriesName: 'Drops' }, { ...countAxis, seriesName: 'Drops', show: false },
+               { seriesName: 'Errors', opposite: true, min: 0, max: decades, tickAmount: decades,
+                 labels: { style: { colors: '#a78bfa' }, formatter: v => compact(Math.pow(10, Math.round(v))) } }]
+            : countAxis,
+        // Not shared: a scatter series cannot join a shared tooltip, so each column or dot gets its own.
+        tooltip: { theme: 'dark', shared: !hasErrors, intersect: hasErrors,
+            x: { formatter: noTime.chartTooltipFormatter(false) },
+            y: { formatter: (v, o) => o && o.seriesIndex === 2 ? `${o.w.config.series[2].data[o.dataPointIndex]?.c ?? 0}` : `${Math.round(v ?? 0)}` } },
+        dataLabels: { enabled: false },
+        legend: { show: true, labels: { colors: '#a0a0a8' }, position: 'top', horizontalAlign: 'left', clusterGroupedSeries: false },
+        annotations: { xaxis: (changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4,
+            label: { text: 'Change', style: { background: '#232326', color: '#a0a0a8', fontSize: '11px' } } })) },
+    };
+    const existing = charts.get(elId);
+    if (existing && existing.el === el) { existing.updateOptions(opts, true, false); return; }
+    if (existing) { existing.destroy(); charts.delete(elId); }
+    const chart = new ApexCharts(el, opts);
+    charts.set(elId, chart);
+    chart.render();
+}
+
+/** Destroys the chart in the element, when the panel leaves the page. */
+export function dispose(elId) {
+    const chart = charts.get(elId);
+    if (chart) { chart.destroy(); charts.delete(elId); }
+}

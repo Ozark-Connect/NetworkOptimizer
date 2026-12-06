@@ -248,6 +248,57 @@ public class SpeedTestRepository : ISpeedTestRepository
         }
     }
 
+    private IQueryable<Iperf3Result> Lan =>
+        _context.Iperf3Results.Where(r => Iperf3ResultQueries.LanDirections.Contains(r.Direction));
+
+    /// <inheritdoc />
+    public async Task<SpeedTestHistoryPage> GetLanHistoryPageAsync(SpeedTestHistoryFilter filter, int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await Lan.PageAsync(_context, filter, page, pageSize, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get LAN speed test history page {Page}", page);
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<int?> GetLanHistoryIndexAsync(SpeedTestHistoryFilter filter, int resultId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await Lan.IndexOfAsync(_context, filter, resultId, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to locate speed test result {Id} in LAN history", resultId);
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<List<Iperf3Result>> GetLanResultsAsync(DateTime? since, SpeedTestDirection? direction = null, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var query = Lan.AsNoTracking();
+            if (since is { } cutoff)
+                query = query.Where(r => r.TestTime >= cutoff);
+            if (direction is { } d)
+                query = query.Where(r => r.Direction == d);
+
+            return await query.NewestFirst().WithoutRawJson(_context).ToListAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get LAN speed test results");
+            throw;
+        }
+    }
+
     /// <summary>
     /// Deletes a single iperf3 test result by ID.
     /// </summary>

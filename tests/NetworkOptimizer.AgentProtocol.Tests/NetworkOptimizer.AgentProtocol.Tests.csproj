@@ -30,6 +30,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\NetworkOptimizer.Agent\ConfigRevertGuard.cs" Link="Agent\ConfigRevertGuard.cs" />
     <Compile Include="..\..\src\NetworkOptimizer.Agent\OutOfMemoryRestart.cs" Link="Agent\OutOfMemoryRestart.cs" />
+    <Compile Include="..\..\src\NetworkOptimizer.Agent\SwitchPortFollower.cs" Link="Agent\SwitchPortFollower.cs" />
   </ItemGroup>
 
 </Project>

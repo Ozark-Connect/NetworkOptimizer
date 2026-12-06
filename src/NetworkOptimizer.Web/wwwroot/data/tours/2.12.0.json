@@ -1,0 +1,88 @@
+{
+  "id": "2.12.0",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.0",
+  "summary": "Find the flaky links UniFi doesn't show you",
+  "steps": [
+    {
+      "id": "lan-health",
+      "level": "major",
+      "url": "/monitoring?tab=lan-health",
+      "selector": "[data-tour=\"lan-health-score\"]",
+      "title": "Monitoring - LAN Health",
+      "listLabel": "Find the flaky links UniFi doesn't show you",
+      "body": "**LAN Health** scores every link between your UniFi devices and every wired port, and catches what UniFi Network never surfaces: links that drop for a few seconds, errors on one end, storms, and flaky mesh backhauls.\n\nClick **View Link** on a finding to see both ends, every source, and when it started.",
+      "placement": "bottom"
+    },
+    {
+      "id": "device-restart",
+      "level": "minor",
+      "url": "/",
+      "selector": "[data-tour=\"device-restart\"]",
+      "title": "Device Restart",
+      "listLabel": "Restart a device now, at a set time, or when your network is quiet",
+      "body": "The **Restart** button in the corner of a **Device Status** card restarts that device now, at a time you choose, or at its next quiet hour, measured from its own traffic and everything below it.\n\nRestarts close together run once each, top of the network first, and wait out firmware upgrades. A device powered from a switch port can be power-cycled instead.",
+      "placement": "top",
+      "optional": true
+    },
+    {
+      "id": "3d-map-realism",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/monitoring?tab=live",
+      "selector": "[data-tour=\"lan-flow-map-3d\"]",
+      "title": "Realistic 3D Buildings",
+      "listLabel": "Doors, windows, stairs, and wall colors on the 3D map",
+      "body": "The **3D LAN Flow Map** now builds your floor plans as they stand: doors, windows, and garage doors with frames and glass, half walls and guardrails at their height, stairs, cabinets, decks, patios and carports, roofs with gutters, and a color on each side of a wall, all on ground that meets each building.\n\nSet a wall's height and color, a building's **Elevation**, or draw stairs and cabinets, on the **Signal Map**. If the map runs slow on a phone, turn off **High detail** in **Overlays**.",
+      "placement": "top"
+    },
+    {
+      "id": "3d-map-heatmap",
+      "level": "minor",
+      "url": "/monitoring?tab=live",
+      "selector": "[data-tour=\"lan-flow-map-heatmap\"]",
+      "title": "Wi-Fi Heatmap in 3D",
+      "listLabel": "See your Wi-Fi coverage in 3D",
+      "body": "Turn on **Wi-Fi heatmap** in **Overlays** to paint the **Signal Map**'s coverage across your 3D buildings and the ground around them, in the same colors.\n\nPick **2.4 GHz**, **5 GHz**, or **6 GHz** below it. Walls show how the signal changes from floor to ceiling. The heatmap needs a floor plan with your APs placed on the **Signal Map**.",
+      "placement": "left",
+      "optional": true
+    },
+    {
+      "id": "underlay-outline-fit",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/wifi-optimizer?tab=floorplan",
+      "selector": "[data-tour=\"signal-map\"]",
+      "title": "Floor Plans Fit Your Walls",
+      "listLabel": "Uploaded floor plans line up with the walls you drew",
+      "body": "An uploaded floor plan now lands with its own outline on the walls you drew, not its margins, title block, or legend. **Fit to Building** does it again for a plan already placed.\n\nIn **Position**, the plan's outline snaps to your walls as you drag. Hold **Ctrl** (**Cmd** on a Mac) to place it freely.",
+      "placement": "top",
+      "optional": true
+    },
+    {
+      "id": "client-path-ping",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/client-dashboard?ip={!wired-client-ip}&tab=connection",
+      "selector": "[data-tour=\"client-path-ping\"]",
+      "title": "Live Ping on Network Path",
+      "listLabel": "Watch a client's RTT live on its Network Path",
+      "body": "On a client's **Connection** tab, **Network Path** now pings the client every 5 seconds while you watch and shows the round trip beside **max**.\n\nHover it to see where the ping came from: the Network Optimizer server, or the site's On-Site Agent.",
+      "placement": "left",
+      "optional": true
+    },
+    {
+      "id": "sfp-alerts-monitor",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/monitoring?tab=sfp",
+      "selector": "[data-tour=\"sfp-modules\"]",
+      "requires": ["sfp-unmonitored"],
+      "title": "SFP Alerts Follow Monitor",
+      "listLabel": "SFP alerts now come only from the modules you monitor",
+      "body": "SFP alerts now come only from modules marked to monitor in **Optical (SFP / ONT)**. PON modules are monitored automatically, and **Set AE** monitors an Active Ethernet module.\n\nIf you relied on temperature alerts from another module, press **Monitor** on it.",
+      "placement": "bottom",
+      "optional": true
+    }
+  ]
+}

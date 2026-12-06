@@ -42,6 +42,18 @@ public class FloorPlan
     /// <summary>JSON array of wall segments: [{ points: [{lat,lng}...], material: "drywall" }]</summary>
     public string? WallsJson { get; set; }
 
+    /// <summary>
+    /// JSON array of stairs drawn on this floor: [{ points: [{lat,lng}...], widthM, floorEnd, to, shape, turn }].
+    /// Kept apart from WallsJson: a stair is not a wall, and an import that replaces the walls leaves it alone.
+    /// </summary>
+    public string? StairsJson { get; set; }
+
+    /// <summary>
+    /// JSON array of cabinets drawn on this floor: [{ points: [4 x {lat,lng}], kind, style, color, counter, front }].
+    /// Kept apart from WallsJson like stairs: a cabinet is not a wall.
+    /// </summary>
+    public string? CabinetsJson { get; set; }
+
     /// <summary>Material type for this floor (e.g. "floor_wood", "floor_concrete")</summary>
     [MaxLength(50)]
     public string FloorMaterial { get; set; } = "floor_wood";

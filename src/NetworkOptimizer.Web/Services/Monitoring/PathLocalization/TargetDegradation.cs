@@ -166,13 +166,34 @@ public sealed class TargetDegradation
     public bool IsClean(DateTime now) =>
         IsFresh(now) && !Degraded && LastWindow is { Judged: true, Signal: DegradationSignal.None };
 
-    /// <summary>Whether any window starting at or after <paramref name="from"/> was over baseline. The dense
-    /// evidence a monitored hop's series gives a trace (spec 5.3), at window granularity.</summary>
+    /// <summary>Whether any window starting at or after <paramref name="from"/> was over baseline. For a short
+    /// recent span; over an episode use <see cref="SustainedSince"/>.</summary>
     public bool? ElevatedSince(DateTime from)
     {
         var judged = _windows.Where(w => w.Start + _windowLength > from && w.Judged).ToList();
         if (judged.Count == 0) return null;
         return judged.Any(w => w.Signal != DegradationSignal.None);
+    }
+
+    /// <summary>
+    /// The dense evidence a monitored hop's series gives a trace (spec 5.3): whether, from <paramref name="from"/>
+    /// on, it ran over baseline for as many windows in a row as degrade a target (fewer while the span holds
+    /// fewer). Never any single window: over a long episode one stray lost probe would mark every hop elevated.
+    /// Null when no window was judged.
+    /// </summary>
+    public bool? SustainedSince(DateTime from)
+    {
+        var span = _windows.Where(w => w.Start + _windowLength > from).ToList();
+        var judgedCount = span.Count(w => w.Judged);
+        if (judgedCount == 0) return null;
+        var need = Math.Min(Math.Max(1, _options.PathDegradationConsecutiveWindows), judgedCount);
+        var run = 0;
+        foreach (var w in span)
+        {
+            run = w.Judged && w.Signal != DegradationSignal.None ? run + 1 : 0;
+            if (run >= need) return true;
+        }
+        return false;
     }
 
     /// <summary>

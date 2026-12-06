@@ -27,7 +27,7 @@ namespace NetworkOptimizer.Storage.Services;
 /// buffered and flushed on a 5 s timer or when the buffer hits the size cap, matching the
 /// STM batching pattern.
 /// </summary>
-public class MonitoringInfluxClient : IAsyncDisposable
+public partial class MonitoringInfluxClient : IAsyncDisposable
 {
     private readonly IDbContextFactory<NetworkOptimizerDbContext> _dbFactory;
     private readonly ICredentialProtectionService _credentialProtection;
@@ -905,10 +905,10 @@ public class MonitoringInfluxClient : IAsyncDisposable
         double? rateOutBps,
         long? speedBps,
         int operStatus,
-        long errorsIn,
-        long errorsOut,
-        long discardsIn,
-        long discardsOut,
+        long? errorsIn,
+        long? errorsOut,
+        long? discardsIn,
+        long? discardsOut,
         bool hcCounters,
         long? ucastPktsIn,
         long? ucastPktsOut,
@@ -916,7 +916,8 @@ public class MonitoringInfluxClient : IAsyncDisposable
         long? mcastPktsOut,
         long? bcastPktsIn,
         long? bcastPktsOut,
-        DateTime timestamp)
+        DateTime timestamp,
+        long? lastChange = null)
     {
         if (!IsConfigured) return Task.CompletedTask;
         var point = PointData.Measurement("interface_counters")
@@ -927,22 +928,25 @@ public class MonitoringInfluxClient : IAsyncDisposable
             .Field("bytes_in", bytesIn)
             .Field("bytes_out", bytesOut)
             .Field("oper_status", operStatus)
-            .Field("errors_in", errorsIn)
-            .Field("errors_out", errorsOut)
-            .Field("discards_in", discardsIn)
-            .Field("discards_out", discardsOut)
             .Field("hc_counters", hcCounters)
             .Timestamp(timestamp.ToUniversalTime(), WritePrecision.Ns);
 
         if (rateInBps.HasValue) point = point.Field("rate_in_bps", rateInBps.Value);
         if (rateOutBps.HasValue) point = point.Field("rate_out_bps", rateOutBps.Value);
         if (speedBps.HasValue) point = point.Field("speed_bps", speedBps.Value);
+        // A counter the device does not keep stays absent, so LAN Health reads "not reported", never 0 errors.
+        if (errorsIn.HasValue) point = point.Field("errors_in", errorsIn.Value);
+        if (errorsOut.HasValue) point = point.Field("errors_out", errorsOut.Value);
+        if (discardsIn.HasValue) point = point.Field("discards_in", discardsIn.Value);
+        if (discardsOut.HasValue) point = point.Field("discards_out", discardsOut.Value);
         if (ucastPktsIn is > 0) point = point.Field("ucast_pkts_in", ucastPktsIn.Value);
         if (ucastPktsOut is > 0) point = point.Field("ucast_pkts_out", ucastPktsOut.Value);
         if (mcastPktsIn is > 0) point = point.Field("mcast_pkts_in", mcastPktsIn.Value);
         if (mcastPktsOut is > 0) point = point.Field("mcast_pkts_out", mcastPktsOut.Value);
         if (bcastPktsIn is > 0) point = point.Field("bcast_pkts_in", bcastPktsIn.Value);
         if (bcastPktsOut is > 0) point = point.Field("bcast_pkts_out", bcastPktsOut.Value);
+        // ifLastChange (hundredths since boot): a change between two polls is a relink in that window.
+        if (lastChange is > 0) point = point.Field(InfluxFieldNames.LastChange, lastChange.Value);
 
         Enqueue(point, longterm: false);
         return Task.CompletedTask;
@@ -977,6 +981,62 @@ public class MonitoringInfluxClient : IAsyncDisposable
 
         Enqueue(point, longterm: false);
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Writes a console port_table snapshot for one port as additive fields on
+    /// <c>interface_counters</c>. The series is the port's console series (<paramref name="portId"/>
+    /// distinct from the SNMP one), so no field here ever shares a series with an SNMP counter.
+    /// </summary>
+    public Task WritePortSnapshotAsync(
+        string deviceMac, string ifName, string portId,
+        IReadOnlyList<KeyValuePair<string, object>> fields, DateTime timestamp)
+    {
+        if (!IsConfigured || fields.Count == 0) return Task.CompletedTask;
+        var point = PointData.Measurement("interface_counters")
+            .Tag("device_mac", NormalizeMac(deviceMac))
+            .Tag("if_name", ifName)
+            .Tag("port_id", portId)
+            .Tag("direction", "unknown")
+            .Timestamp(timestamp.ToUniversalTime(), WritePrecision.Ns);
+        point = AddFields(point, fields);
+        Enqueue(point, longterm: false);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Writes additive device-level fields on <c>device_health</c>. <paramref name="deviceType"/> must be
+    /// the same spelling the health writer uses, or the fields land on a second series.
+    /// </summary>
+    public Task WriteDeviceFieldsAsync(
+        string deviceMac, string deviceType,
+        IReadOnlyList<KeyValuePair<string, object>> fields, DateTime timestamp)
+    {
+        if (!IsConfigured || fields.Count == 0) return Task.CompletedTask;
+        var point = PointData.Measurement("device_health")
+            .Tag("device_mac", NormalizeMac(deviceMac))
+            .Tag("device_type", deviceType.ToLowerInvariant())
+            .Timestamp(timestamp.ToUniversalTime(), WritePrecision.Ns);
+        point = AddFields(point, fields);
+        Enqueue(point, longterm: false);
+        return Task.CompletedTask;
+    }
+
+    private static PointData AddFields(PointData point, IReadOnlyList<KeyValuePair<string, object>> fields)
+    {
+        foreach (var (name, value) in fields)
+        {
+            point = value switch
+            {
+                long l => point.Field(name, l),
+                int i => point.Field(name, (long)i),
+                double d when double.IsFinite(d) => point.Field(name, d),
+                bool b => point.Field(name, b),
+                string s => point.Field(name, s),
+                _ => point,
+            };
+        }
+        return point;
     }
 
     public Task WriteDeviceHealthAsync(
@@ -1223,6 +1283,56 @@ public class MonitoringInfluxClient : IAsyncDisposable
 
         Enqueue(point, longterm: false);
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// One live ping of a client, written as added fields on <c>wifi_client</c> under its access point and band, or
+    /// <c>wired_client</c> under its switch and port, tagged <c>client_mac</c>. Read it with <c>r._field =~ /^ping_/</c>
+    /// and <c>r.client_mac</c>. <c>ping_received</c> is 1 or 0,
+    /// <c>ping_rtt_ms</c> is present only with a reply, and <c>ping_vantage</c> names where it came from. Written
+    /// only while someone has the client's Client Performance open, so the samples have gaps by design.
+    /// </summary>
+    public Task WriteClientPingAsync(
+        string clientMac,
+        bool wired,
+        string parentMac,
+        string? band,
+        int? port,
+        double? rttMs,
+        string vantage,
+        DateTime timestamp)
+    {
+        if (!IsConfigured) return Task.CompletedTask;
+        if (BuildClientPingPoint(clientMac, wired, parentMac, band, port, rttMs, vantage, timestamp) is { } point)
+            Enqueue(point, longterm: false);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The point <see cref="WriteClientPingAsync"/> writes, or null without a client, a parent, or a Wi-Fi band.</summary>
+    internal static PointData? BuildClientPingPoint(
+        string clientMac, bool wired, string parentMac, string? band, int? port, double? rttMs, string vantage, DateTime timestamp)
+    {
+        if (string.IsNullOrEmpty(clientMac) || string.IsNullOrEmpty(parentMac)) return null;
+        if (!wired && string.IsNullOrEmpty(band)) return null;
+        var point = PointData.Measurement(wired ? "wired_client" : "wifi_client")
+            .Tag("device_mac", NormalizeMac(parentMac));
+        if (wired)
+        {
+            if (port is > 0) point = point.Tag("port", port.Value.ToString());
+        }
+        else
+        {
+            point = point.Tag("band", band!.ToLowerInvariant());
+        }
+        // The client is a TAG here, never the client_mac field: readers of these measurements pivot on that field
+        // and would take a ping point for a sample with no throughput or signal. The usage rollup tags it the same way.
+        point = point
+            .Tag("client_mac", NormalizeMac(clientMac))
+            .Field("ping_received", rttMs.HasValue ? 1L : 0L)
+            .Field("ping_vantage", vantage)
+            .Timestamp(timestamp.ToUniversalTime(), WritePrecision.Ns);
+        if (rttMs is double ms) point = point.Field("ping_rtt_ms", ms);
+        return point;
     }
 
     public Task WriteWiredClientAsync(
@@ -1664,9 +1774,20 @@ public class MonitoringInfluxClient : IAsyncDisposable
     public async Task<IReadOnlyList<WiredPortClientPoint>> QueryWiredPortClientsAsync(
         IReadOnlyList<string>? deviceMacs,
         DateTime at,
+        CancellationToken ct = default) =>
+        (await QueryWiredPortClientsWindowAsync(deviceMacs, at, ct)).Clients;
+
+    /// <summary>The clients around a historic instant, and how many clients shared each port that had more than one.</summary>
+    public sealed record WiredPortClientWindow(IReadOnlyList<WiredPortClientPoint> Clients, IReadOnlyDictionary<(string DeviceMac, int Port), int> SharedPorts);
+
+    /// <summary><see cref="QueryWiredPortClientsAsync"/>, with the shared ports it leaves out.</summary>
+    public async Task<WiredPortClientWindow> QueryWiredPortClientsWindowAsync(
+        IReadOnlyList<string>? deviceMacs,
+        DateTime at,
         CancellationToken ct = default)
     {
-        if (!IsConfigured) return Array.Empty<WiredPortClientPoint>();
+        var shared = new Dictionary<(string, int), int>();
+        if (!IsConfigured) return new WiredPortClientWindow(Array.Empty<WiredPortClientPoint>(), shared);
 
         // Same snapshot window as QueryPortStatsAsync so the Client column lines up
         // with the counters shown at the same scrub point.
@@ -1708,8 +1829,12 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         var result = new List<WiredPortClientPoint>();
         foreach (var group in rows.GroupBy(r => (r.DeviceMac, r.Port)))
         {
-            if (group.Select(r => r.ClientMac).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 1)
-                continue; // multiple clients in the window - trunk/uplink, never label
+            var distinct = group.Select(r => r.ClientMac).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            if (distinct != 1)
+            {
+                shared[group.Key] = distinct; // multiple clients in the window - never one client's label
+                continue;
+            }
             // Nearest to the scrub instant, matching the counter selection in
             // QueryPortStatsAsync (name/IP can change across the window).
             var nearest = group.OrderBy(r => Math.Abs((r.Time - center).Ticks)).First();
@@ -1722,7 +1847,121 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
                 ClientName = nearest.Name,
             });
         }
+        return new WiredPortClientWindow(result, shared);
+    }
+
+    /// <summary>
+    /// The last wired client recorded on each of <paramref name="ports"/> before a historic instant, within
+    /// <paramref name="lookback"/>: the playback counterpart of a port's last connection, for a port whose
+    /// client was asleep or unlisted at the instant. A port that carried more than one client in the pass
+    /// it was last written in (a hypervisor's VMs) is omitted, as <see cref="QueryWiredPortClientsAsync"/> omits it.
+    /// </summary>
+    public async Task<IReadOnlyList<WiredPortClientPoint>> QueryLastWiredPortClientsAsync(
+        IReadOnlyCollection<(string DeviceMac, int Port)> ports,
+        DateTime at,
+        TimeSpan lookback,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || ports.Count == 0) return Array.Empty<WiredPortClientPoint>();
+        var wanted = ports.Select(p => (NormalizeMac(p.DeviceMac), p.Port)).ToHashSet();
+        var macFilter = string.Join(" or ", wanted.Select(p => p.Item1).Distinct().Select(m => $"r.device_mac == {FluxLiteral.Quote(m)}"));
+        var portFilter = string.Join(" or ", wanted.Select(p => p.Port).Distinct().Select(p => $"r.port == {FluxLiteral.Quote(p.ToString())}"));
+        var stop = at.ToUniversalTime();
+
+        // One series per (device, port), so last() is pushed down: the newest point on each port.
+        var lastFlux = $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(stop - lookback)}, stop: {ToFluxInstant(stop)})
+  |> filter(fn: (r) => r._measurement == ""wired_client"" and r._field == ""client_mac"")
+  |> filter(fn: (r) => {macFilter})
+  |> filter(fn: (r) => {portFilter})
+  |> last()
+";
+        var lastSeen = new Dictionary<(string, int), DateTime>();
+        await foreach (var record in QueryFluxAsync(lastFlux, ct))
+        {
+            var deviceMac = NormalizeMac(record.GetValueByKey("device_mac") as string ?? "");
+            if (!int.TryParse(record.GetValueByKey("port") as string, out var port) || !wanted.Contains((deviceMac, port))) continue;
+            if (record.GetTimeInDateTime() is { } t) lastSeen[(deviceMac, port)] = ToUtc(t);
+        }
+        if (lastSeen.Count == 0) return Array.Empty<WiredPortClientPoint>();
+
+        // That last pass on each port: every client written in it, so a shared port names no one. A pass writes
+        // its clients nanoseconds apart, and passes are tens of seconds apart, so a few seconds holds exactly one.
+        // One small range per port, unioned into a single round trip.
+        var streams = lastSeen.Select(kv => $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(kv.Value - TimeSpan.FromSeconds(5))}, stop: {ToFluxInstant(kv.Value.AddSeconds(1))})
+  |> filter(fn: (r) => r._measurement == ""wired_client"" and r.device_mac == {FluxLiteral.Quote(kv.Key.Item1)} and r.port == {FluxLiteral.Quote(kv.Key.Item2.ToString())})
+  |> filter(fn: (r) => r._field == ""client_mac"" or r._field == ""client_ip"" or r._field == ""client_name"")").ToList();
+        var passFlux = streams.Count == 1
+            ? streams[0] + "\n  |> pivot(rowKey:[\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")"
+            : $"union(tables: [\n{string.Join(",\n", streams)}\n])\n  |> pivot(rowKey:[\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")";
+        var rows = new List<(string DeviceMac, int Port, DateTime Time, string ClientMac, string? Ip, string? Name)>();
+        await foreach (var record in QueryFluxAsync(passFlux, ct))
+        {
+            var deviceMac = NormalizeMac(record.GetValueByKey("device_mac") as string ?? "");
+            var clientMac = record.GetValueByKey("client_mac") as string ?? "";
+            if (clientMac.Length == 0 || !int.TryParse(record.GetValueByKey("port") as string, out var port)) continue;
+            if (!lastSeen.TryGetValue((deviceMac, port), out var last)) continue;
+            rows.Add((deviceMac, port, ToUtc(record.GetTimeInDateTime() ?? last), clientMac,
+                record.GetValueByKey("client_ip") as string, record.GetValueByKey("client_name") as string));
+        }
+
+        var result = new List<WiredPortClientPoint>();
+        foreach (var group in rows.GroupBy(r => (r.DeviceMac, r.Port)))
+        {
+            if (group.Select(r => r.ClientMac).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 1) continue;
+            var newest = group.OrderByDescending(r => r.Time).First();
+            result.Add(new WiredPortClientPoint
+            {
+                DeviceMac = newest.DeviceMac,
+                Port = newest.Port,
+                ClientMac = newest.ClientMac,
+                ClientIp = newest.Ip,
+                ClientName = newest.Name,
+            });
+        }
         return result;
+    }
+
+    /// <summary>
+    /// Whether a switch port linked faster than <paramref name="mbps"/> in any hour a wired client was on it, within
+    /// <paramref name="lookback"/>: evidence that a slow link to that client is a fault rather than the device's own
+    /// speed. Reads the console's negotiated speed on the port's console series (<c>pt:N</c>) and the client's
+    /// port-tagged <c>wired_client</c> points, each as one series reduced per hour (about 50 ms each for 30 days).
+    /// Null when InfluxDB is not configured.
+    /// </summary>
+    public async Task<bool?> PortRanFasterWithClientAsync(
+        string switchMac, int port, string clientMac, int mbps, TimeSpan lookback, CancellationToken ct = default)
+    {
+        if (!IsConfigured) return null;
+        var device = FluxLiteral.Quote(NormalizeMac(switchMac));
+        var range = $"range(start: {ToFluxInstant(DateTime.UtcNow - lookback)})";
+
+        var fasterFlux = $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> {range}
+  |> filter(fn: (r) => r._measurement == ""interface_counters"" and r.device_mac == {device} and r.port_id == {FluxLiteral.Quote($"pt:{port}")} and r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})
+  |> aggregateWindow(every: 1h, fn: max, createEmpty: false)
+  |> filter(fn: (r) => r._value > {mbps})
+  |> keep(columns: [""_time""])
+";
+        var fasterHours = new HashSet<DateTime>();
+        await foreach (var record in QueryFluxAsync(fasterFlux, ct))
+            if (record.GetTimeInDateTime() is { } t) fasterHours.Add(ToUtc(t));
+        if (fasterHours.Count == 0) return false;
+
+        var clientFlux = $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> {range}
+  |> filter(fn: (r) => r._measurement == ""wired_client"" and r.device_mac == {device} and r.port == {FluxLiteral.Quote(port.ToString())} and r._field == ""client_mac"")
+  |> filter(fn: (r) => r._value == {FluxLiteral.Quote(NormalizeMac(clientMac))})
+  |> aggregateWindow(every: 1h, fn: count, createEmpty: false)
+  |> keep(columns: [""_time""])
+";
+        await foreach (var record in QueryFluxAsync(clientFlux, ct))
+            if (record.GetTimeInDateTime() is { } t && fasterHours.Contains(ToUtc(t))) return true;
+        return false;
     }
 
     /// <summary>The latest persisted DDM reading of one SFP port (see <see cref="QueryLatestSfpAsync"/>).</summary>
@@ -2522,7 +2761,7 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
     /// against it even if the server restarted in between, which is what lets an upgrade be
     /// recognised from the UniFi device data alone.
     /// </param>
-    public Task WriteDeviceRebootAsync(
+    public virtual Task WriteDeviceRebootAsync(
         string deviceMac,
         string deviceType,
         string category,
@@ -2639,7 +2878,7 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
     /// <param name="from">Window start.</param>
     /// <param name="to">Window end.</param>
     /// <param name="ct">Cancellation token.</param>
-    public async Task<IReadOnlyList<DeviceRebootPoint>> QueryDeviceRebootsInRangeAsync(
+    public virtual async Task<IReadOnlyList<DeviceRebootPoint>> QueryDeviceRebootsInRangeAsync(
         DateTime from,
         DateTime to,
         CancellationToken ct = default)
@@ -2856,15 +3095,8 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     /// was recorded. Negotiated speed cannot read higher than the link really reached, so the
     /// maximum is what the port is capable of with its current partner.
     /// </summary>
-    public async Task<int?> QueryMaxLinkSpeedAsync(
-        string deviceMac,
-        string ifName,
-        DateTime from,
-        DateTime to,
-        CancellationToken ct = default)
-    {
-        if (!IsConfigured) return null;
-        var flux = $@"
+    internal static string MaxLinkSpeedFlux(string? _bucket, string deviceMac, string ifName, DateTime from, DateTime to) =>
+        $@"
 from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
   |> filter(fn: (r) => r._measurement == ""interface_counters"")
@@ -2873,6 +3105,16 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
   |> filter(fn: (r) => r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})
   |> max()
 ";
+
+    public async Task<int?> QueryMaxLinkSpeedAsync(
+        string deviceMac,
+        string ifName,
+        DateTime from,
+        DateTime to,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured) return null;
+        var flux = MaxLinkSpeedFlux(_bucket, deviceMac, ifName, from, to);
         int? max = null;
         await foreach (var record in QueryFluxAsync(flux, ct))
         {
@@ -2880,6 +3122,17 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         }
         return max;
     }
+
+    internal static string LinkSpeedWindowsFlux(string? _bucket, string deviceMac, string ifName, DateTime from, DateTime to, TimeSpan window) =>
+        $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""interface_counters"")
+  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
+  |> filter(fn: (r) => r.if_name == {FluxLiteral.Quote(ifName)})
+  |> filter(fn: (r) => r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})
+  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: min, createEmpty: false)
+";
 
     /// <summary>
     /// One port's console-reported link speed over a window, as the slowest speed in each
@@ -2895,15 +3148,7 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         CancellationToken ct = default)
     {
         if (!IsConfigured) return Array.Empty<(DateTime, int)>();
-        var flux = $@"
-from(bucket: {FluxLiteral.Quote(_bucket)})
-  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
-  |> filter(fn: (r) => r._measurement == ""interface_counters"")
-  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
-  |> filter(fn: (r) => r.if_name == {FluxLiteral.Quote(ifName)})
-  |> filter(fn: (r) => r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})
-  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: min, createEmpty: false)
-";
+        var flux = LinkSpeedWindowsFlux(_bucket, deviceMac, ifName, from, to, window);
         var results = new List<(DateTime Time, int MinMbps)>();
         await foreach (var record in QueryFluxAsync(flux, ct))
         {
@@ -2913,6 +3158,15 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         results.Sort((a, b) => a.Time.CompareTo(b.Time));
         return results;
     }
+
+    internal static string InterfaceRatesRawFlux(string? _bucket, string mac, DateTime from, DateTime to) =>
+        $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""interface_counters"")
+  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(mac)})
+  |> filter(fn: (r) => r._field == ""rate_in_bps"" or r._field == ""rate_out_bps"" or r._field == ""speed_bps"" or r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})
+";
 
     /// <summary>
     /// Raw interface rate query for a single device - no aggregateWindow, no pivot.
@@ -2928,13 +3182,7 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     {
         if (!IsConfigured) return Array.Empty<InterfaceRatePoint>();
         var mac = NormalizeMac(deviceMac);
-        var flux = $@"
-from(bucket: {FluxLiteral.Quote(_bucket)})
-  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
-  |> filter(fn: (r) => r._measurement == ""interface_counters"")
-  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(mac)})
-  |> filter(fn: (r) => r._field == ""rate_in_bps"" or r._field == ""rate_out_bps"" or r._field == ""speed_bps"" or r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})
-";
+        var flux = InterfaceRatesRawFlux(_bucket, mac, from, to);
         var rateIn = new Dictionary<(string ifName, long ticks), double>();
         var rateOut = new Dictionary<(string ifName, long ticks), double>();
         var speeds = new Dictionary<(string ifName, long ticks), long>();

@@ -222,6 +222,54 @@ public class DnsFixesTests
             .Select(p => p["source"]!["zone_id"]!.ToString()).Should().Contain("z-int", "Home has no DoH block, the game block aside");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Doh_ABlockOnADynamicNetworkList_CoversItsZone_OnceTheListIsResolved(bool resolved)
+    {
+        const string url = "https://example.com/lists/doh.txt";
+        var site = PerZoneSite();
+        site.Collections["firewallgroup"].Add(new JsonObject
+        {
+            ["_id"] = "g-doh", ["name"] = "DoH List", ["group_type"] = "address-group", ["source"] = "dynamic", ["url"] = url,
+        });
+        var block = Block("p-doh-ip", "[DNS] Block DoH from IoT", "z-untr", "z-ext", "443");
+        block["destination"] = new JsonObject
+        {
+            ["zone_id"] = "z-ext", ["matching_target"] = "IP", ["matching_target_type"] = "OBJECT", ["ip_group_id"] = "g-doh",
+            ["port_matching_type"] = "SPECIFIC", ["port"] = "443",
+        };
+        site.Collections["firewall_policy"].Add(block);
+        if (resolved)
+            site.DynamicListMembers[ConfigState.DynamicListKey("address-group", url)] =
+                ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220"];
+
+        var fix = DnsFixes.Build(site, IssueTypes.DnsNoDohBlock, ["dns.google", "cloudflare-dns.com"])!;
+
+        var zones = fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Select(p => p["source"]!["zone_id"]!.ToString()).ToList();
+        if (resolved) zones.Should().NotContain("z-untr", "the dynamic list already blocks DoH for IoT");
+        else zones.Should().Contain("z-untr");
+        fix.Desired.Get("firewallgroup").Single()["group_members"].Should().BeNull("resolved members are never written back");
+    }
+
+    [Fact]
+    public void DynamicListMembers_AreKeptByType_AndUrl_AndCarriedByClone()
+    {
+        var site = PerZoneSite();
+        site.Collections["firewallgroup"].Add(new JsonObject
+        {
+            ["_id"] = "g1", ["name"] = "List", ["group_type"] = "address-group", ["source"] = "dynamic", ["url"] = "https://example.com/new.txt",
+        });
+        site.DynamicListMembers[ConfigState.DynamicListKey("address-group", "https://example.com/old.txt")] = ["192.0.2.1"];
+        site.DynamicListMembers[ConfigState.DynamicListKey("ipv6-address-group", "https://example.com/new.txt")] = ["2001:db8::1"];
+
+        ZonePaths.FirewallGroups(site.Clone())["g1"].GroupMembers.Should().BeEmpty("neither the URL nor the type matches");
+
+        site.DynamicListMembers[ConfigState.DynamicListKey("address-group", "https://example.com/new.txt")] = ["192.0.2.9"];
+        ZonePaths.FirewallGroups(site.Clone())["g1"].GroupMembers.Should().Equal("192.0.2.9");
+    }
+
     [Fact]
     public void Doh_SkipsAZoneWhoseNetworksHaveInternetAccessOff()
     {

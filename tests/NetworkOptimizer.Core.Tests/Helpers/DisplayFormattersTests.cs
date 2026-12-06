@@ -7,6 +7,21 @@ namespace NetworkOptimizer.Core.Tests.Helpers;
 public class DisplayFormattersTests
 {
     [Theory]
+    [InlineData(0.0, "0")]
+    [InlineData(0.03, "<0.1")]
+    [InlineData(0.05, "0.1")]
+    [InlineData(0.4, "0.4")]
+    [InlineData(0.8, "0.8")]
+    [InlineData(0.96, "1.0")]
+    [InlineData(2.54, "2.5")]
+    [InlineData(9.94, "9.9")]
+    [InlineData(9.96, "10")]
+    [InlineData(12.4, "12")]
+    [InlineData(941.7, "942")]
+    public void FormatMbpsCompact_ShowsAtLeastTwoDigits(double mbps, string expected) =>
+        DisplayFormatters.FormatMbpsCompact(mbps).Should().Be(expected);
+
+    [Theory]
     [InlineData(0.0, "<0.1 ms")]
     [InlineData(0.04, "<0.1 ms")]
     [InlineData(0.5, "0.5 ms")]
@@ -825,6 +840,29 @@ public class DisplayFormattersTests
     public void NormalizeWanDisplay_NormalizesCorrectly(string input, string expected)
     {
         DisplayFormatters.NormalizeWanDisplay(input).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("WAN", 1)]
+    [InlineData("wan", 1)]
+    [InlineData("WAN1", 1)]
+    [InlineData("WAN2", 2)]
+    [InlineData("WAN10", 10)]
+    [InlineData("WANX", int.MaxValue)]
+    [InlineData("LTE", int.MaxValue)]
+    [InlineData("", int.MaxValue)]
+    [InlineData(null, int.MaxValue)]
+    public void WanOrder_ReturnsWanNumber(string? input, int expected)
+    {
+        DisplayFormatters.WanOrder(input).Should().Be(expected);
+    }
+
+    [Fact]
+    public void WanOrder_SortsWan10AfterWan2()
+    {
+        new[] { "WAN10", "WAN2", "WAN", "WAN3" }
+            .OrderBy(DisplayFormatters.WanOrder)
+            .Should().Equal("WAN", "WAN2", "WAN3", "WAN10");
     }
 
     #endregion

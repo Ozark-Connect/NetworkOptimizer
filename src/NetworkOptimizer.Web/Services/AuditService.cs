@@ -699,6 +699,21 @@ public partial class AuditService : IAuditScanService
         }
     }
 
+    private async Task TrimOldAuditsAsync()
+    {
+        try
+        {
+            var days = AuditSettingsValidation.ReportRetentionDays(
+                await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.ReportRetentionDaysKey));
+            var keptIds = await _auditRepository.TrimOldAuditsAsync(DateTime.UtcNow.AddDays(-days));
+            _pdfStorageService.CleanupOldPdfs(keptIds);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to trim old audit reports");
+        }
+    }
+
     /// <param name="alertedKeys">Findings a Change Control alert already reported; left out of these alerts.</param>
     /// <param name="incidentKey">The change's incident, which these alerts join. What they add beyond the change alert is
     /// delivered (<see cref="AlertEvent.AlwaysDeliver"/>); the completed event is recorded there without a delivery of its own.</param>
@@ -1507,6 +1522,7 @@ public partial class AuditService : IAuditScanService
             try
             {
                 firewallGroups = await _connectionService.Client.GetFirewallGroupsAsync();
+                await _connectionService.Client.ResolveDynamicFirewallGroupsAsync(firewallGroups);
                 if (firewallGroups.Count > 0)
                 {
                     _logger.LogInformation("Fetched {Count} firewall groups for rule flattening", firewallGroups.Count);
@@ -1730,6 +1746,17 @@ public partial class AuditService : IAuditScanService
                 _logger.LogWarning(ex, "Failed to fetch firewall zones for zone validation");
             }
 
+            // Port Automations (Network 11.1+): which port profiles a vendor or MAC OUI can claim.
+            List<NetworkOptimizer.UniFi.Models.UniFiPortAutomation>? portAutomations = null;
+            try
+            {
+                portAutomations = await _connectionService.Client.GetPortAutomationsAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to fetch Port Automations");
+            }
+
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
             List<Audit.Models.GatewayWanPath>? gatewayWans = null;
@@ -1827,6 +1854,7 @@ public partial class AuditService : IAuditScanService
                 ConsoleApiKeys = consoleApiKeys,
                 ConnectedUsername = _connectionService.Client?.SignInUsername,
                 FirewallZones = firewallZones,
+                PortAutomations = portAutomations,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
                 ThreatContext = threatContext,
                 GatewayFirewall = gatewayFirewall,
@@ -1863,6 +1891,9 @@ public partial class AuditService : IAuditScanService
 
             // Publish alert events for audit results
             await PublishAuditAlertsAsync(webResult, options.IsScheduled, options.AlertedFindingKeys, options.IncidentKey);
+
+            // After the alerts: they compare against the previous audit's findings.
+            await TrimOldAuditsAsync();
 
             return webResult;
         }
@@ -2221,7 +2252,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.AllowSubvertsDeny or Audit.IssueTypes.AllowExceptionPattern or Audit.IssueTypes.DenyShadowsAllow or
         Audit.IssueTypes.PermissiveRule or Audit.IssueTypes.BroadRule or Audit.IssueTypes.OrphanedRule or
         Audit.IssueTypes.MissingIsolation or Audit.IssueTypes.IsolationBypassed or
-        Audit.IssueTypes.GatewayManagementExposed or Audit.IssueTypes.GatewayWanManagementExposed => "Firewall Rules",
+        Audit.IssueTypes.GatewayManagementExposed or Audit.IssueTypes.GatewayWanManagementExposed or
+        Audit.IssueTypes.WanPassthroughVlan => "Firewall Rules",
         var t when t.StartsWith("FW-") => "Firewall Rules",
 
         // VLAN security issues (includes device placement - putting devices on correct VLAN)
@@ -2236,7 +2268,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.InfraNotOnMgmt => "VLAN Security",
 
         // Port security issues
-        Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" => "Port Security",
+        Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" or
+        Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Security",
 
         // DNS security issues
         Audit.IssueTypes.DnsLeakage or Audit.IssueTypes.DnsSharedServers or Audit.IssueTypes.DnsNoDoh or Audit.IssueTypes.DnsDohAuto or Audit.IssueTypes.DnsNo53Block or
@@ -2370,6 +2403,8 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.UpnpPortsExposed => "UPnP: Ports Exposed",
             Audit.IssueTypes.StaticPortForward => "Port Forwards: Static Rules",
             Audit.IssueTypes.StaticPrivilegedPort => "Port Forwards: Privileged Ports",
+            Audit.IssueTypes.WanPassthroughVlan => "WAN: Passthrough VLANs Bypass the Firewall",
+            Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Automation: Trusted Network by Vendor or MAC OUI",
 
             // Threat Intelligence
             Audit.IssueTypes.ThreatExposedPortForward => "Threat: Actively Targeted Port Forward",
@@ -2541,6 +2576,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.UpnpPortsExposed => "Review UPnP mappings periodically in the UPnP Inspector.",
         Audit.IssueTypes.StaticPortForward => "Review static port forwards periodically to ensure they are still needed.",
         Audit.IssueTypes.StaticPrivilegedPort => "Ensure these privileged ports are intentionally exposed and properly secured.",
+        Audit.IssueTypes.WanPassthroughVlan => "Keep each passthrough VLAN to the ISP service it carries, tagged only on that equipment's ports.",
+        Audit.IssueTypes.PortAutomationTrustedNetwork => "Point the automation at a restricted network, and set ports on trusted networks by hand.",
         _ => "Review the configuration and apply security best practices."
     };
 }

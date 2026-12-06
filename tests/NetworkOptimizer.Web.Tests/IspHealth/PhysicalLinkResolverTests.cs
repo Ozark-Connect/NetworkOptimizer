@@ -163,4 +163,50 @@ public class PhysicalLinkResolverTests
         mode.Should().Be("5G NSA");
         downgraded.Should().BeFalse();
     }
+
+    // ---------------------------------------------------------------------------
+    // Cellular mode changes, and the RTT steps they explain
+    // ---------------------------------------------------------------------------
+
+    [Fact]
+    public void ModeChanges_reads_an_nsa_instant_as_5g_and_records_each_switch()
+    {
+        // LTE alone, then NSA (with its LTE twin), then LTE alone again.
+        var pts = new List<MonitoringInfluxClient.CellularPoint>();
+        for (var i = 0; i < 3; i++) pts.Add(Cell(ModeStart.AddMinutes(2 * i), "LTE"));
+        foreach (var p in NsaSeries(3)) pts.Add(Cell(p.Time.AddMinutes(10), p.NetworkMode!));
+        pts.Add(Cell(ModeStart.AddMinutes(30), "LTE"));
+
+        var changes = PhysicalLinkResolver.ModeChanges(pts);
+
+        changes.Should().HaveCount(2);
+        changes[0].Should().Be(new CellularModeChange(ModeStart.AddMinutes(4), ModeStart.AddMinutes(10), "LTE", "5G NSA"));
+        changes[0].Badge.Should().Be("LTE → 5G");
+        changes[1].From.Should().Be("5G NSA");
+        changes[1].To.Should().Be("LTE");
+        changes[1].Badge.Should().Be("5G → LTE");
+    }
+
+    [Fact]
+    public void ModeChanges_is_empty_on_one_mode()
+    {
+        PhysicalLinkResolver.ModeChanges(NsaSeries(6)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TagModeChanges_tags_a_step_at_the_switch_and_leaves_others()
+    {
+        var change = new CellularModeChange(ModeStart.AddMinutes(28), ModeStart.AddMinutes(30), "LTE", "5G NSA");
+        var atSwitch = new PathShiftEvent { Time = ModeStart.AddMinutes(30), BeforeMedianMs = 56.1, AfterMedianMs = 47.9 };
+        var hourLater = new PathShiftEvent { Time = ModeStart.AddMinutes(90), BeforeMedianMs = 48, AfterMedianMs = 60 };
+        var unreachable = new PathShiftEvent { Time = ModeStart.AddMinutes(29), IsUnreachable = true };
+
+        PathShiftEvent.TagModeChanges(new[] { atSwitch, hourLater, unreachable }, new[] { change }, TimeSpan.FromMinutes(2));
+
+        atSwitch.ModeChange.Should().Be(change);
+        hourLater.ModeChange.Should().BeNull();
+        unreachable.ModeChange.Should().BeNull();
+        IspHealthPresentation.ShiftBadge(atSwitch).Should().Be("LTE → 5G");
+        IspHealthPresentation.ShiftBadge(hourLater).Should().Be("Path shift");
+    }
 }

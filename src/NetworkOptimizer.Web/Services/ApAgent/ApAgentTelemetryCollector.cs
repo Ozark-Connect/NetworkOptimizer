@@ -15,6 +15,7 @@ namespace NetworkOptimizer.Web.Services.ApAgent;
 /// <param name="Deltas">The same counters' movement over the agent's own window.</param>
 /// <param name="DeltaSeconds">Seconds the deltas span.</param>
 /// <param name="At">When the server read them.</param>
+/// <param name="CountersAt">When the agent read the counters; null from agents that do not say.</param>
 public sealed record ApAgentRadioAirtime(
     string Radio,
     string? Band,
@@ -25,7 +26,8 @@ public sealed record ApAgentRadioAirtime(
     IReadOnlyDictionary<string, long> Counters,
     IReadOnlyDictionary<string, long> Deltas,
     double DeltaSeconds,
-    DateTime At);
+    DateTime At,
+    DateTime? CountersAt = null);
 
 /// <summary>
 /// Reads Wi-Fi telemetry from one site's AP Agents and writes it to the <c>wifi_client</c>
@@ -777,7 +779,8 @@ public sealed class ApAgentTelemetryCollector
                     Retain(r.Counters),
                     Retain(r.Deltas),
                     r.DeltaSeconds,
-                    at))
+                    at,
+                    r.CountersAt?.UtcDateTime))
                 .ToList();
 
             _radios[target.Mac] = radios;

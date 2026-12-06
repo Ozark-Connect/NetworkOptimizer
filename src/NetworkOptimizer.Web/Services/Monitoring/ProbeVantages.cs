@@ -45,6 +45,16 @@ public static class ProbeVantages
     public const string ServerKey = "server";
 
     /// <summary>
+    /// The picker key for the origin that probes a WAN context's targets: its agent's vantage (a vantage
+    /// id IS the context id), or the server when no agent holds it. Naming the server beats sending
+    /// nothing, which leaves whatever origin was last used.
+    /// </summary>
+    public static string KeyFor(int? agentId, int? contextId) =>
+        agentId is int agent
+            ? contextId is int context ? $"agent:{agent}:{context}" : $"agent:{agent}"
+            : ServerKey;
+
+    /// <summary>
     /// The probe origins worth offering a choice between. Returns an EMPTY list when the site has
     /// at most one, which is every site with a single probe origin: the page then shows the single
     /// origin it always has, with no picker chrome and nothing new to read.

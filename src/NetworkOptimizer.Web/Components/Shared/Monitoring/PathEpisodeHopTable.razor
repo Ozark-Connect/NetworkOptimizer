@@ -124,11 +124,11 @@
                                     }
                                     else if (!string.IsNullOrEmpty(hop.Hostname))
                                     {
-                                        <span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, hop.Hostname, threatsLink: false)">@hop.Hostname (@hop.Address)</span>
+                                        <span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, hop.Hostname, threatsLink: false, traceFrom: PathEpisodePresentation.VantageKey(table.Vantage, _detail.Episode.WanContextId))">@hop.Hostname (@hop.Address)</span>
                                     }
                                     else
                                     {
-                                        <span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, threatsLink: false)">@hop.Address</span>
+                                        <span @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(hop.Address, threatsLink: false, traceFrom: PathEpisodePresentation.VantageKey(table.Vantage, _detail.Episode.WanContextId))">@hop.Address</span>
                                     }
                                     @if (tag != null)
                                     {
@@ -304,7 +304,8 @@
         if (!_locations.TryGetValue(table, out var found))
         {
             var hops = table.Hops.Where(h => h.Responses > 0).Select(h => (h.Address, h.Hostname, h.MinRttMs)).ToList();
-            found = NetworkOptimizer.Web.Services.Monitoring.HopLocations.Resolve(hops, Geo.Enrich, _locationSets, _learned);
+            found = NetworkOptimizer.Web.Services.Monitoring.HopLocations.Resolve(hops, Geo.Enrich, _locationSets, _learned,
+                destination: table.TracedAddress ?? table.Address);
             _locations[table] = found;
             // Rendering cannot wait on it, and it never throws.
             _ = LearnedLocations.LearnAsync(SiteContext.Slug, hops, found, Geo.Enrich, _detail?.Episode.ClosedAt ?? _detail?.Episode.OpenedAt);

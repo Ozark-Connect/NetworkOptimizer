@@ -1,14 +1,15 @@
 using System.Text.Json;
 using NetworkOptimizer.Web.Services;
-using NetworkOptimizer.Web.Services.LanFlowMap;
 using NetworkOptimizer.Web.Services.Authorization;
 using NetworkOptimizer.Web.Services.ClientIcons;
+using NetworkOptimizer.Web.Services.LanFlowMap;
 
 namespace NetworkOptimizer.Web.Endpoints;
 
 public static class LanFlowMapEndpoints
 {
-    private record DevicePlacementRequest(string Mac, double Latitude, double Longitude, int? Floor, double? HeightM);
+    private record WanGlobePlacementRequest(double Latitude, double Longitude, int? Floor, double? HeightM);
+    private record ControlModeBody(string? Mode);
 
     public static void Map(WebApplication app)
     {
@@ -32,6 +33,30 @@ public static class LanFlowMapEndpoints
                 {
                     return ConsoleUnavailable(logger, "snapshot", ex);
                 }
+            });
+
+        // LAN Health per link, keyed by the map's own link id: a fabric link's "uplink-{child mac}", for the
+        // health badge beside its throughput label, and a wired access port's "cli-link-{client mac}", for the
+        // double-click through to its link page (fabric: false, so it draws no badge).
+        read.MapGet("/api/monitoring/lan-flow-map/link-health",
+            async (NetworkOptimizer.Web.Services.Monitoring.LanHealth.ILanHealthService lanHealth, CancellationToken ct) =>
+            {
+                var report = await lanHealth.GetReportAsync(48, TimeZoneInfo.Utc, NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback, ct);
+                return Results.Ok(report.Links
+                    .Select(l => (Health: l, MapId: l.Link.IsFabric
+                        ? (l.Link.Downstream.DeviceMac.Length > 0 ? $"uplink-{l.Link.Downstream.DeviceMac}" : null)
+                        : (string.IsNullOrEmpty(l.Link.ClientMac) ? null : $"cli-link-{l.Link.ClientMac}")))
+                    .Where(x => x.MapId != null)
+                    .Select(x => new
+                    {
+                        mapLinkId = x.MapId,
+                        fabric = x.Health.Link.IsFabric,
+                        linkId = x.Health.Link.Id,
+                        score = Math.Round(x.Health.Score),
+                        status = NetworkOptimizer.Web.Components.Shared.Monitoring.LanHealthPanel.StatusLabel(x.Health.Status),
+                        healthy = x.Health.Score >= NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthScorer.HealthyScore,
+                        href = NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(x.Health.Link.Id),
+                    }));
             });
 
         read.MapGet("/api/monitoring/lan-flow-map/live",
@@ -90,18 +115,35 @@ public static class LanFlowMapEndpoints
         read.MapPut("/api/monitoring/lan-flow-map/hidden-devices",
             async (string[] macs, ILanMapView view) => Results.Ok(await view.SetHiddenDevicesAsync(macs)));
 
-        // Placing a device is the same act as placing an AP, and IApMapAdminService already says
-        // who may: Site Operator on the site in context. Going through the interface rather than
-        // the class puts this endpoint on that gate instead of demanding install-wide Admin, which
-        // no Site Admin or Operator could satisfy.
-        read.MapPost("/api/monitoring/lan-flow-map/device-placement",
-            async (DevicePlacementRequest req, IApMapAdminService apMap, LanFlowMapService svc) =>
+        // The caller's control mode (Map or Orbit), one choice for every site.
+        read.MapGet("/api/monitoring/lan-flow-map/control-mode",
+            async (ILanMapView view) => Results.Ok(new ControlModeBody(await view.GetControlModeAsync())));
+
+        read.MapPut("/api/monitoring/lan-flow-map/control-mode",
+            async (ControlModeBody body, ILanMapView view) => Results.Ok(new ControlModeBody(await view.SetControlModeAsync(body.Mode))));
+
+        // WAN globe positions, by LanFlowMapService.WanGlobeKey (`wan2@7922`, or `wan2@` before the ASN is known),
+        // which the snapshot hands each globe. Same gate as a device's position.
+        read.MapPut("/api/monitoring/lan-flow-map/wan-globe-placements/{key}",
+            async (string key, WanGlobePlacementRequest req, IApMapAdminService apMap, LanFlowMapService svc) =>
             {
-                if (string.IsNullOrWhiteSpace(req.Mac))
-                    return Results.BadRequest("mac is required");
-                await apMap.SaveApLocationAsync(req.Mac, req.Latitude, req.Longitude, req.Floor, req.HeightM);
+                if (!LanFlowMapService.TryParseWanGlobeKey(key, out var wan, out var asn))
+                    return Results.BadRequest("not a WAN globe key");
+                await apMap.SaveApLocationAsync(LanFlowMapService.WanGlobeKey(wan, asn), req.Latitude, req.Longitude, req.Floor, req.HeightM);
                 svc.InvalidateCache();
-                return Results.Ok();
+                return Results.NoContent();
+            });
+
+        // Reset Position on a globe: its ISP's spot, and any saved for the WAN before the ASN was known.
+        read.MapDelete("/api/monitoring/lan-flow-map/wan-globe-placements/{key}",
+            async (string key, IApMapAdminService apMap, LanFlowMapService svc) =>
+            {
+                if (!LanFlowMapService.TryParseWanGlobeKey(key, out var wan, out var asn))
+                    return Results.BadRequest("not a WAN globe key");
+                var removed = await apMap.DeleteApLocationAsync(LanFlowMapService.WanGlobeKey(wan, asn));
+                if (asn.HasValue) removed |= await apMap.DeleteApLocationAsync(LanFlowMapService.WanGlobeKey(wan, null));
+                svc.InvalidateCache();
+                return removed ? Results.NoContent() : Results.NotFound();
             });
     }
 

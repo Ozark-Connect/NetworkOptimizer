@@ -47,4 +47,51 @@ public class TourUrlTokenResolverTests
         Assert.Equal("192.0.2.10", first);
         Assert.Null(PickWifiClient(Array.Empty<WifiClientCandidate>()));
     }
+
+    [Fact]
+    public void WiredPick_PrefersAServerOrNasThenADesktop()
+    {
+        // A camera with more tests and a longer uptime still loses to a box that is always on and answers ping.
+        var pick = PickWiredClient(new[]
+        {
+            new WiredClientCandidate("192.0.2.10", Core.Enums.ClientDeviceCategory.Camera, 9, 900_000),
+            new WiredClientCandidate("192.0.2.11", Core.Enums.ClientDeviceCategory.Desktop, 0, 1_000),
+            new WiredClientCandidate("192.0.2.12", Core.Enums.ClientDeviceCategory.NAS, 0, 500),
+        });
+        Assert.Equal("192.0.2.12", pick);
+
+        var desktop = PickWiredClient(new[]
+        {
+            new WiredClientCandidate("192.0.2.10", Core.Enums.ClientDeviceCategory.SmartTV, 3, 900_000),
+            new WiredClientCandidate("192.0.2.11", Core.Enums.ClientDeviceCategory.Desktop, 0, 1_000),
+        });
+        Assert.Equal("192.0.2.11", desktop);
+    }
+
+    [Fact]
+    public void WiredPick_WithinARank_TakesSpeedTestHistoryThenTheLongestConnected()
+    {
+        var tested = PickWiredClient(new[]
+        {
+            new WiredClientCandidate("192.0.2.10", Core.Enums.ClientDeviceCategory.Unknown, 0, 900_000),
+            new WiredClientCandidate("192.0.2.11", Core.Enums.ClientDeviceCategory.Printer, 2, 10),
+        });
+        Assert.Equal("192.0.2.11", tested);
+
+        var longest = PickWiredClient(new[]
+        {
+            new WiredClientCandidate("192.0.2.10", Core.Enums.ClientDeviceCategory.Unknown, 0, 60),
+            new WiredClientCandidate("192.0.2.11", Core.Enums.ClientDeviceCategory.Printer, 0, 86_400),
+        });
+        Assert.Equal("192.0.2.11", longest);
+        Assert.Null(PickWiredClient(Array.Empty<WiredClientCandidate>()));
+    }
+
+    [Fact]
+    public void WiredToken_IsFoundRequiredInAUrl()
+    {
+        var use = Assert.Single(TourUrlTokens.Used("/client-dashboard?ip={!wired-client-ip}&tab=connection"));
+        Assert.Equal(TourUrlTokens.WiredClientIp, use.Name);
+        Assert.True(use.Required);
+    }
 }

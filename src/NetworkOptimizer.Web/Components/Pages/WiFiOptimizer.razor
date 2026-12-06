@@ -5,6 +5,7 @@
 @using NetworkOptimizer.WiFi
 @using NetworkOptimizer.WiFi.Helpers
 @using NetworkOptimizer.WiFi.Models
+@using NetworkOptimizer.Web.Components.Shared.WiFi
 @using NetworkOptimizer.Storage.Models
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
@@ -16,7 +17,7 @@
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JS
 @inject ApMapService ApMapService
-@inject IMeshOptimizationService MeshService
+@inject MeshRepairSession MeshRepairs
 @inject NetworkOptimizer.Web.Services.Licensing.LicenseStateService LicenseState
 @inject SiteContextService SiteContext
 @inject PullToRefreshState PtrState
@@ -60,17 +61,6 @@
             </div>
             <a href="/settings?tab=connection#console-connection" class="btn btn-primary">@(!string.IsNullOrEmpty(ConnectionService.LastError) ? "Check Settings" : "Connect Now")</a>
         </div>
-    </div>
-}
-
-@if (!string.IsNullOrEmpty(_toastMessage))
-{
-    <div class="wifi-toast alert @_toastClass">
-        <div>@_toastMessage</div>
-        @if (!string.IsNullOrEmpty(_toastNote))
-        {
-            <div class="wifi-toast-note">@_toastNote</div>
-        }
     </div>
 }
 
@@ -164,7 +154,7 @@
 
     <!-- View Tabs -->
     <div class="wifi-view-tabs-wrapper">
-        <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-left" onclick="this.parentElement.querySelector('.wifi-view-tabs').scrollBy({left: -200, behavior: 'smooth'})"><AppIcon Name="chevron-left" /></button>
+        <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-left" onclick="scrollTabStrip(this, -1)"><AppIcon Name="chevron-left" /></button>
         <div class="wifi-view-tabs">
             <button class="wifi-view-tab @(_activeTab == "overview" ? "active" : "")"
                     @onclick="@(() => SetActiveTab("overview"))">
@@ -227,7 +217,7 @@
                 AP Telemetry
             </button>
         </div>
-        <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-right" onclick="this.parentElement.querySelector('.wifi-view-tabs').scrollBy({left: 200, behavior: 'smooth'})"><AppIcon Name="chevron-right" /></button>
+        <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-right" onclick="scrollTabStrip(this, 1)"><AppIcon Name="chevron-right" /></button>
     </div>
 
     @if (_activeTab == "metrics")
@@ -658,10 +648,10 @@
                                         <div class="ap-mesh-info @(_canOperate ? "ap-mesh-info-with-action" : "")">
                                             <SiteOperatorOnly>
                                                 <button class="btn btn-sm btn-primary optimize-mesh-btn"
-                                                        @onclick="@(() => OptimizeMeshAsync(ap))"
-                                                        disabled="@(!ap.IsOnline || _optimizingMacs.Contains(ap.Mac) || IsLicenseRestricted)"
+                                                        @onclick="@(() => MeshRepairs.Start(ap.Ip, ap.MeshUplinkInterface, ap.Name, ap.Mac))"
+                                                        disabled="@(!ap.IsOnline || MeshRepairs.IsRunning(ap.Mac) || IsLicenseRestricted)"
                                                         data-tooltip="Re-scans the mesh uplink so this AP reconnects to its highest Uplink Priority parent when it's stuck on a weaker one. Safe to re-run.">
-                                                    @if (_optimizingMacs.Contains(ap.Mac))
+                                                    @if (MeshRepairs.IsRunning(ap.Mac))
                                                     {
                                                         <span class="spinner-sm"></span>
                                                         <span>Re-pairing...</span>
@@ -683,7 +673,7 @@
                                                     @foreach (var link in ap.MeshUplinkLinks.OrderByDescending(l => l.Band))
                                                     {
                                                         <div class="mesh-mlo-link">
-                                                            <span class="band-badge @GetBandCssClass(link.Band ?? RadioBand.Band5GHz)">@((link.Band ?? RadioBand.Band5GHz).ToDisplayString())</span>
+                                                            <span class="band-badge @BandBadge.CssClass(link.Band ?? RadioBand.Band5GHz)">@((link.Band ?? RadioBand.Band5GHz).ToDisplayString())</span>
                                                             <span class="mesh-signal-value mesh-mlo-signal">
                                                                 @if (link.SignalDbm.HasValue)
                                                                 {
@@ -750,7 +740,7 @@
                                                         @foreach (var link in child.Links.OrderByDescending(l => l.Band))
                                                         {
                                                             <div class="mesh-mlo-link">
-                                                                <span class="band-badge @GetBandCssClass(link.Band ?? RadioBand.Band5GHz)">@((link.Band ?? RadioBand.Band5GHz).ToDisplayString())</span>
+                                                                <span class="band-badge @BandBadge.CssClass(link.Band ?? RadioBand.Band5GHz)">@((link.Band ?? RadioBand.Band5GHz).ToDisplayString())</span>
                                                                 <span class="mesh-signal-value mesh-mlo-signal">
                                                                     @if (link.SignalDbm.HasValue)
                                                                     {
@@ -816,7 +806,7 @@
                                         @if (radio.Channel.HasValue)
                                         {
                                             <div class="ap-radio">
-                                                <span class="radio-band clickable @GetBandCssClass(radio.Band)"
+                                                <span class="radio-band clickable @BandBadge.CssClass(radio.Band)"
                                                       @onclick="@(() => NavigateToTab("metrics", ap.Mac, radio.Band))"
                                                       @onclick:stopPropagation="true">@radio.Band.ToDisplayString()</span>
                                                 <span class="radio-channel clickable"
@@ -842,7 +832,7 @@
                                         else
                                         {
                                             <div class="ap-radio radio-disabled">
-                                                <span class="radio-band @GetBandCssClass(radio.Band)">@radio.Band.ToDisplayString()</span>
+                                                <span class="radio-band @BandBadge.CssClass(radio.Band)">@radio.Band.ToDisplayString()</span>
                                                 @if (radio.Band == RadioBand.Band6GHz && ap.IsAfcEnabled)
                                                 {
                                                     <span class="radio-channel">AFC</span>
@@ -856,6 +846,28 @@
                                     }
                                 </div>
                             </div>
+                            @* A re-pair takes one to three minutes, so its result stays below the card
+                               until dismissed: a toast is gone before anyone looks back. *@
+                            @if (MeshRepairs.ResultFor(ap.Mac) is { } repair)
+                            {
+                                <div class="ap-repair-result alert @(repair.Clean ? "alert-success" : "alert-warning")" role="status">
+                                    <div class="ap-repair-result-text">
+                                        @if (!repair.Message.StartsWith(ap.Name, StringComparison.Ordinal))
+                                        {
+                                            <strong>@ap.Name</strong>
+                                        }
+                                        <span>@repair.Message</span>
+                                        @if (!string.IsNullOrEmpty(repair.Note))
+                                        {
+                                            <div class="wifi-toast-note">@repair.Note</div>
+                                        }
+                                    </div>
+                                    <button type="button" class="ap-repair-result-close" aria-label="Dismiss"
+                                            @onclick="@(() => MeshRepairs.Dismiss(ap.Mac))">
+                                        <AppIcon Name="close" />
+                                    </button>
+                                </div>
+                            }
                         }
                     </div>
                 }
@@ -1184,7 +1196,6 @@
     private System.Threading.Timer? _mapPollTimer;
 
     // MACs of mesh children with an in-flight Optimize Mesh action (drives the per-card spinner).
-    private readonly HashSet<string> _optimizingMacs = new();
 
     /// <summary>Current mesh-child page per parent AP MAC, and where a swipe on it started.</summary>
     private readonly Dictionary<string, int> _meshChildPage = new();
@@ -1241,9 +1252,6 @@
         var current = _meshChildPage.GetValueOrDefault(parentMac);
         SetMeshChildPage(parentMac, dx < 0 ? current + 1 : current - 1, pageCount);
     }
-    private string? _toastMessage;
-    private string? _toastNote;
-    private string _toastClass = "alert-info";
 
     // Auto-refresh the Overview tab once the health score has aged past this, so a parked
     // tab doesn't show indefinitely stale data. Checked on each map-poll tick.
@@ -1269,6 +1277,8 @@
 
     protected override void OnInitialized()
     {
+        MeshRepairs.Changed += OnMeshRepairChanged;
+
         // Deep link: auto-open Client Stats tab with specific client
         if (!string.IsNullOrEmpty(ClientQueryParam))
         {
@@ -1460,42 +1470,26 @@
         _ = LoadChannelRecommendationsAsync();
     }
 
-    private async Task OptimizeMeshAsync(AccessPointSnapshot ap)
+    /// <summary>A run started, finished, or was dismissed, here or while the user was on another page.</summary>
+    private void OnMeshRepairChanged(bool finished) => _ = InvokeAsync(async () =>
     {
-        if (_optimizingMacs.Contains(ap.Mac)) return;
-
-        _optimizingMacs.Add(ap.Mac);
-        StateHasChanged();
-
         try
         {
-            var result = await MeshService.OptimizeAsync(ap.Ip, ap.MeshUplinkInterface, ap.Name, ap.Mac);
-            // Only warn about the data lag when it actually roamed - there's nothing to wait for
-            // on a noop or a failure.
-            var note = result.Action == "moved"
-                ? "It may take a minute for the AP data to update."
-                : null;
-            ShowToast(result.Message, result.Ok ? "alert-success" : "alert-warning", note);
-
-            // Pull once now in case the controller already caught up, then again after delays:
-            // the UniFi controller's device list lags the actual roam by ~30s, so the immediate
-            // pull usually still shows the old parent. The +5s catches a fast update and the +30s
-            // catches the typical controller lag.
-            _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
-            _ = RefreshAccessPointsLater(TimeSpan.FromSeconds(5));
-            _ = RefreshAccessPointsLater(TimeSpan.FromSeconds(30));
+            if (finished)
+            {
+                // The UniFi Console's device list lags the roam by about 30 s: pull now in case it
+                // already caught up, then at +5 s for a fast update and +30 s for the usual lag.
+                _accessPoints = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
+                _ = RefreshAccessPointsLater(TimeSpan.FromSeconds(5));
+                _ = RefreshAccessPointsLater(TimeSpan.FromSeconds(30));
+            }
         }
         catch
         {
-            // The service logs the detail; surface a friendly message to the user.
-            ShowToast("Couldn't optimize the mesh uplink. Check the AP's SSH connection.", "alert-warning");
+            // The card keeps its last data; the next poll or Refresh pulls again.
         }
-        finally
-        {
-            _optimizingMacs.Remove(ap.Mac);
-            StateHasChanged();
-        }
-    }
+        StateHasChanged();
+    });
 
     private async Task RefreshAccessPointsLater(TimeSpan delay)
     {
@@ -1513,26 +1507,6 @@
         {
             // Best-effort follow-up refresh; ignore failures (e.g., the circuit went away).
         }
-    }
-
-    private void ShowToast(string message, string cssClass, string? note = null)
-    {
-        _toastMessage = message;
-        _toastNote = note;
-        _toastClass = cssClass;
-        StateHasChanged();
-
-        // Auto-dismiss after a few seconds without blocking.
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(TimeSpan.FromSeconds(6));
-            await InvokeAsync(() =>
-            {
-                _toastMessage = null;
-                _toastNote = null;
-                StateHasChanged();
-            });
-        });
     }
 
     private async Task RefreshData()
@@ -1669,6 +1643,7 @@
 
     public void Dispose()
     {
+        MeshRepairs.Changed -= OnMeshRepairChanged;
         _mapPollTimer?.Dispose();
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
     }
@@ -1724,14 +1699,6 @@
         <= 30 => "util-low",
         <= 60 => "util-medium",
         _ => "util-high"
-    };
-
-    private string GetBandCssClass(RadioBand band) => band switch
-    {
-        RadioBand.Band2_4GHz => "band-2ghz",
-        RadioBand.Band5GHz => "band-5ghz",
-        RadioBand.Band6GHz => "band-6ghz",
-        _ => ""
     };
 
     private int GetBandPercentage(int count)

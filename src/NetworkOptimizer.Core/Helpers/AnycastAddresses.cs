@@ -3,7 +3,8 @@ using System.Net;
 namespace NetworkOptimizer.Core.Helpers;
 
 /// <summary>
-/// Well-known anycast service addresses: public DNS resolvers announced from many sites at once.
+/// Well-known anycast service addresses announced from many sites at once: public DNS resolvers, and
+/// the anycast hosts discovery uses as Path-end Internet hosts.
 /// GeoLite2 gives each one place (often where the operator registered it), but the instance that
 /// answers a trace is whichever site is nearest, so that place says nothing about the hop.
 /// </summary>
@@ -25,6 +26,12 @@ public static class AnycastAddresses
         "45.90.28", "45.90.30",         // NextDNS
     };
 
+    // Single IPv4 addresses, where the rest of the /24 is not known to be anycast.
+    private static readonly HashSet<string> Ipv4Addresses = new(StringComparer.Ordinal)
+    {
+        "23.0.0.1",                     // Akamai netarch loopback, a Path-end Internet host
+    };
+
     private static readonly string[] Ipv6Prefixes =
     {
         "2606:4700:4700:", "2001:4860:4860:", "2620:fe::", "2620:119:35:", "2620:119:53:", "2a07:a8c0:", "2a07:a8c1:",
@@ -36,8 +43,9 @@ public static class AnycastAddresses
         if (string.IsNullOrWhiteSpace(address) || !IPAddress.TryParse(address.Trim(), out var ip)) return false;
         if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
         {
-            var octets = ip.ToString().Split('.');
-            return Ipv4Slash24.Contains($"{octets[0]}.{octets[1]}.{octets[2]}");
+            var text4 = ip.ToString();
+            var octets = text4.Split('.');
+            return Ipv4Addresses.Contains(text4) || Ipv4Slash24.Contains($"{octets[0]}.{octets[1]}.{octets[2]}");
         }
         var text = ip.ToString().ToLowerInvariant();
         return Ipv6Prefixes.Any(p => text.StartsWith(p, StringComparison.Ordinal));

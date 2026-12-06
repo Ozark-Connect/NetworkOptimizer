@@ -793,6 +793,34 @@ h1:focus {
     }
 }
 
+/* A Monitoring chart card's loading overlay, up until its module marks it data-charts-ready (chart-reveal.js).
+   It covers the charts rather than hiding them: ApexCharts and the visibility observer need the layout. The
+   animation is a fail-safe that lets the charts through after 12 s whatever the module reports. */
+[data-charts-loading] {
+    position: relative;
+}
+
+.charts-loading-overlay {
+    display: none;
+}
+
+[data-charts-loading]:not([data-charts-ready]) > .charts-loading-overlay {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    z-index: 1000;
+    justify-content: center;
+    align-items: flex-start;
+    /* About a third down the screen: centred on a tall card it would sit below the fold. */
+    padding-top: clamp(8rem, 35vh, 18rem);
+    background: var(--bg-card);
+    animation: charts-loading-failsafe 0s linear 12s forwards;
+}
+
+@keyframes charts-loading-failsafe {
+    to { visibility: hidden; }
+}
+
 .monitoring-chart-header .chart-header-controls {
     display: flex;
     align-items: center;
@@ -1073,7 +1101,8 @@ h1:focus {
     }
 }
 
-.wan-selector .wan-filter-reset {
+.wan-selector .wan-filter-reset,
+.device-attention-toggle .wan-filter-reset {
     position: static;
     margin-left: 0.15rem;
 }
@@ -1412,6 +1441,16 @@ a.speed-test-row-link:hover {
 }
 
 /* The Tailscale mark in a speed test result row: padded to the 22px width of a client icon so names line up. */
+/* The Teleport mark before a client name: centred, since its glyph is, and its glyph's own side bearing (about 2.5 px at
+   16 px) taken off the margin, so the gap to the name reads like Tailscale's edge-to-edge dots. */
+.client-teleport-icon {
+    vertical-align: middle;
+}
+
+.client-teleport-icon.result-tailscale-icon {
+    margin-right: calc(0.4rem - 2.5px);
+}
+
 .result-tailscale-icon {
     box-sizing: content-box;
     padding: 0 3px;
@@ -1525,8 +1564,9 @@ a.stat-card-link:active {
     flex-shrink: 0;
 }
 
+/* A small icon draws smaller in the full-width slot, so every stat card's text starts in the same place. */
 .stat-icon-img.stat-icon-sm {
-    width: 2.5rem;
+    width: 3rem;
     height: 2.5rem;
 }
 
@@ -2256,6 +2296,77 @@ a.stat-card-link:active {
     gap: 12px;
 }
 
+/* Device Status: the search and type tabs share the title row, and wrap under it on a half-width card. */
+.device-status-header {
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+}
+
+/* One row on a wide card: the search shrinks first, then the tabs wrap inside their own bar. */
+.device-status-filters {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem 0.75rem;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* Fills what the tabs leave and gives way first, so the tabs only wrap in their own bar as a last resort. */
+.lt-search.device-status-search {
+    flex: 1 100 240px;
+    min-width: 200px;
+    max-width: none;
+}
+
+.device-type-tabs {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+/* Level with the tabs beside it. */
+.device-status-search .form-control {
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+}
+
+.device-status-title {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+/* Needs Attention is a .time-btn; its count reads as a problem until it is the filter in force. */
+.device-attention-count {
+    margin-left: 0.3rem;
+    font-weight: 600;
+    color: var(--danger-color);
+}
+
+.time-btn.active .device-attention-count {
+    color: inherit;
+}
+
+/* Too narrow for one row (a half-width card, a phone): the search spans the card under the title, the tabs under it. */
+#device-status {
+    container-type: inline-size;
+}
+
+@container (max-width: 960px) {
+    .device-status-filters {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+    }
+
+    .lt-search.device-status-search {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+}
+
 /* Device Card */
 .device-card {
     background: var(--bg-inset);
@@ -2279,6 +2390,125 @@ a.stat-card-link:active {
 
 .device-card.device-error {
     border-left-color: var(--danger-color);
+}
+
+/* A Device Status card is a div holding its link and its restart button side by side, so the link
+   carries the padding: the whole card stays clickable. */
+.device-card:has(> .device-card-link) {
+    padding: 0;
+}
+
+.device-card > .device-card-link {
+    display: block;
+    padding: 12px;
+    color: inherit;
+    text-decoration: none;
+}
+
+.device-card:has(> .device-card-link:hover) {
+    border-left-color: var(--primary-color);
+}
+
+/* The restart button takes the bottom-right corner. A card ending in a value row gives it a strip of
+   its own; one ending in the left-aligned live stats keeps them clear of it instead. */
+.device-card:has(> .device-restart-btn) {
+    position: relative;
+}
+
+.device-card:has(> .device-restart-btn) > .device-card-link {
+    padding-bottom: 38px;
+}
+
+.device-card:has(> .device-restart-btn) > .device-card-link:has(> .device-body > .device-live-stats:last-child):not(:has(> .device-upgrade-bar)) {
+    padding-bottom: 12px;
+}
+
+.device-card:has(> .device-restart-btn) .device-body > .device-live-stats:last-child {
+    padding-right: 34px;
+}
+
+.device-card > .device-restart-btn {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+}
+
+.device-restart-btn {
+    position: relative;
+    flex: none;
+    width: 26px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--border-radius);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.device-restart-btn .line-icon {
+    width: 16px;
+    height: 16px;
+}
+
+.device-restart-btn:hover,
+.device-restart-btn:focus-visible,
+.device-restart-btn.is-open {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border-color: var(--border-strong);
+}
+
+.device-restart-btn.is-open {
+    color: var(--primary-light);
+}
+
+/* A Viewer sees the badge, not a control. */
+.device-restart-btn.is-readonly,
+.device-restart-btn.is-readonly:hover {
+    cursor: default;
+    color: var(--text-muted);
+    background: transparent;
+    border-color: transparent;
+}
+
+/* Ring, tone disc, and glyph are one SVG (DeviceRestartButton), so they stay concentric at any zoom. */
+.device-restart-badge {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 12px;
+    height: 12px;
+    display: block;
+}
+
+.device-restart-badge > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.device-restart-badge-ring {
+    fill: var(--bg-inset);
+}
+
+.device-restart-badge-glyph {
+    stroke: var(--bg-inset);
+}
+
+.device-restart-badge.is-scheduled {
+    color: var(--info-color);
+}
+
+.device-restart-badge.is-waiting {
+    color: var(--warning-color);
+}
+
+.device-restart-badge.is-failed {
+    color: var(--danger-color);
 }
 
 .device-header,
@@ -5294,6 +5524,11 @@ input.form-control::-webkit-date-and-time-value {
     color: var(--text-secondary);
 }
 
+/* A per-item recommendation (the group's items differ) sits inside the item's own padding. */
+.issue-type-item .issue-type-recommendation {
+    padding: 0.5rem 0 0;
+}
+
 /* Footer */
 .app-footer {
     padding: 1.5rem 2rem;
@@ -5559,6 +5794,11 @@ input.form-control::-webkit-date-and-time-value {
     .identity-bar.identity-collapsed:has(.signal-gauge) {
         padding-top: 0;
     }
+    /* Collapsed with page or the nav bar above it: a touch of padding so the row is not flush with its edge.
+       Only pinned at the very top of the app (nav bar hidden) does it go. */
+    .identity-bar.identity-collapsed:is(:not(.identity-stuck), .below-topbar):has(.signal-gauge) {
+        padding-top: 6px;
+    }
 
     .identity-bar.identity-collapsed:has(.signal-gauge) .identity-name,
     .identity-bar.identity-collapsed:has(.signal-gauge) .identity-name-cell,
@@ -5579,6 +5819,12 @@ input.form-control::-webkit-date-and-time-value {
     .identity-bar.identity-collapsed:has(.signal-gauge) .identity-info-icon {
         flex-shrink: 0;
         align-self: center;
+    }
+    /* Back to its 40 px collapsed: at the header's 52 px it no longer fits beside the signal row, and wraps. */
+    .identity-bar.identity-collapsed:has(.signal-gauge) .identity-client-icon {
+        width: 40px;
+        height: 40px;
+        margin: 0;
     }
     .identity-bar.identity-collapsed:has(.signal-gauge) .identity-info-icon .identity-text {
         display: none;
@@ -6737,6 +6983,11 @@ tr:hover .snmp-row-chevron {
    on specificity rather than on source order. */
 .empty-state.empty-state-small {
     padding: 1.5rem;
+}
+
+/* The last line sits on the padding, so the message is centered in its card. */
+.empty-state.empty-state-small p:last-child {
+    margin-bottom: 0;
 }
 
 .empty-state.empty-state-small .empty-icon {
@@ -8116,6 +8367,32 @@ tr:hover .snmp-row-chevron {
     font-weight: 500;
 }
 
+/* A path link's jump to its LAN Health page: the bottleneck line's separator, in a muted color, and
+   no separator when it is the tooltip's only line. */
+.wifi-tooltip-hint {
+    margin-top: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+.wifi-tooltip-hint:first-child {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+}
+.path-connector.has-lan-health,
+.bottleneck-warning.has-lan-health,
+.path-max-speed.has-lan-health {
+    cursor: pointer;
+}
+.path-max-speed.has-lan-health:hover .speed-value {
+    color: var(--primary-hover);
+}
+.path-connector.has-lan-health:hover .connector-line {
+    filter: brightness(1.4);
+}
+
 .wifi-band-badge {
     display: inline-block;
     padding: 0.1rem 0.35rem;
@@ -8284,6 +8561,16 @@ a.path-hop.hop-clickable:hover {
     margin-bottom: 0.75rem;
 }
 
+/* A trace that is not drawn by design: the error box's shape, neutral. */
+.path-analysis .path-notice {
+    padding: 0.75rem;
+    background: var(--bg-tertiary);
+    border-radius: var(--border-radius);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    margin-bottom: 0.75rem;
+}
+
 /* Notes section */
 .path-analysis .path-notes {
     border-top: 1px solid var(--border-color);
@@ -8394,8 +8681,7 @@ a.path-hop.hop-clickable:hover {
     margin-top: 1rem;
 }
 
-.pagination-info,
-.page-indicator {
+.pagination-info {
     font-family: var(--font-display);
     font-variant-numeric: tabular-nums;
     word-spacing: var(--display-word-spacing);
@@ -8418,37 +8704,6 @@ a.path-hop.hop-clickable:hover {
     width: 1.1em;
     height: 1.1em;
     margin: 0 -0.2em;
-}
-
-/* First, previous, next, last as icon buttons (the Wi-Fi tables). */
-.page-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-color);
-    border-radius: var(--border-radius);
-    color: var(--text-primary);
-    cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.page-btn .line-icon {
-    width: 16px;
-    height: 16px;
-}
-
-.page-btn:hover:not(:disabled) {
-    background: var(--bg-elevated);
-    border-color: var(--border-strong);
-}
-
-.page-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
 }
 
 /* Sits inside the history card rather than between sections, so it needs the room underneath. */
@@ -9133,9 +9388,10 @@ a.path-hop.hop-clickable:hover {
     margin-left: auto;
 }
 
-.threat-header-bar .wifi-tabs-scroll-btn {
-    border-bottom: none;
-    margin-top: 0.35rem;
+/* These strips drop their bottom padding and line, so the arrows run to the bottom to stay centered. */
+.threat-header-bar .wifi-tabs-scroll-btn,
+.alerts-header-bar .wifi-tabs-scroll-btn {
+    bottom: 0;
 }
 
 .threat-controls {
@@ -10423,6 +10679,16 @@ h3 > .tooltip-icon-sm {
 
 /* Country flags (lib/twemoji-country-flags, Twemoji art, CC-BY 4.0). Windows has no flag glyphs and
    draws the two letters instead; the unicode-range keeps the font off every other character. */
+/* Barlow at 400, self-hosted under its own family name. Never add 400 to the Google Fonts Barlow load: display-face
+   rules with no weight of their own (chart text, readouts) ask for 400 and render the loaded 500 today. */
+@font-face {
+    font-family: 'Barlow Regular';
+    src: url('../lib/barlow/Barlow-Regular-latin.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+
 @font-face {
     font-family: 'Twemoji Country Flags';
     src: url('../lib/twemoji-country-flags/TwemojiCountryFlags.woff2') format('woff2');
@@ -11393,8 +11659,9 @@ h3 > .tooltip-icon-sm {
     flex-shrink: 0;
 }
 
+/* Same slot width as .stat-icon-img.stat-icon-sm: smaller drawing, aligned text. */
 .stat-icon-svg.stat-icon-sm {
-    width: 2.5rem;
+    width: 3rem;
     height: 2.5rem;
 }
 
@@ -11874,6 +12141,38 @@ h3 > .tooltip-icon-sm {
     margin-top: 0.35rem;
     font-size: 0.75rem;
     color: var(--text-secondary);
+}
+
+/* A Re-pair Uplink result: a full-width row of the AP grid, directly below the AP's own row. */
+.ap-repair-result {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin: 0;
+}
+
+.ap-repair-result-text strong {
+    margin-right: 0.4rem;
+}
+
+.ap-repair-result-close {
+    flex-shrink: 0;
+    display: inline-flex;
+    padding: 0.15rem;
+    background: none;
+    border: none;
+    border-radius: var(--border-radius);
+    color: inherit;
+    opacity: 0.7;
+    cursor: pointer;
+}
+
+.ap-repair-result-close:hover,
+.ap-repair-result-close:focus-visible {
+    opacity: 1;
+    background: var(--bg-hover);
 }
 
 @media (max-width: 768px) {
@@ -12836,6 +13135,11 @@ h3 > .tooltip-icon-sm {
     font-variant-numeric: tabular-nums;
 }
 
+/* ApexCharts' built-in legend sets its marker 1px from the series name; give the name room. */
+.apexcharts-legend-marker {
+    margin-right: 6px !important;
+}
+
 .apexcharts-gridline {
     stroke: var(--border-color) !important;
 }
@@ -13240,33 +13544,6 @@ h3 > .tooltip-icon-sm {
     background: rgba(59, 130, 246, 0.1);
 }
 
-/* Pagination (shared with SpectrumAnalysis) */
-.client-list-section .pagination-controls {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 1rem 0 0;
-    border-top: 1px solid var(--border-color);
-    margin-top: 1rem;
-}
-
-.client-list-section .pagination-info {
-    font-size: 0.85rem;
-    color: var(--text-secondary);
-}
-
-.client-list-section .pagination-buttons {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-}
-
-.client-list-section .page-indicator {
-    font-size: 0.85rem;
-    color: var(--text-secondary);
-    padding: 0 0.5rem;
-}
-
 .client-list-section .data-table td:first-child {
     text-align: center;
 }
@@ -13403,6 +13680,32 @@ h3 > .tooltip-icon-sm {
     font-weight: 500;
     color: var(--text-primary);
 }
+
+/* A row holding the bars aligns on the text baseline: the bars have no text, so their baseline is
+   their bottom edge, which puts the bar bottoms on the dBm text's baseline. */
+.info-item:has(> .signal-bars-inline) {
+    align-items: baseline;
+}
+
+/* SignalBarsInline: five bars beside a dBm reading. Not .signal-bars, which is taken three times over. */
+.signal-bars-inline {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+}
+
+.signal-bars-inline > span {
+    width: 3px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.signal-bars-inline > span:nth-child(1) { height: 20%; }
+.signal-bars-inline > span:nth-child(2) { height: 40%; }
+.signal-bars-inline > span:nth-child(3) { height: 60%; }
+.signal-bars-inline > span:nth-child(4) { height: 80%; }
+.signal-bars-inline > span:nth-child(5) { height: 100%; }
 
 .band-badge {
     padding: 0.125rem 0.5rem;
@@ -13769,6 +14072,8 @@ h3 > .tooltip-icon-sm {
     margin-top: 0.5rem;
     padding-bottom: 0.5rem;
     overflow-x: auto;
+    /* No rubber-band at the ends: the arrow beside it collapses there, and a bounce caught by that left a gap. */
+    overscroll-behavior-x: none;
     flex: 1;
     min-width: 0;
     -webkit-overflow-scrolling: touch;
@@ -13780,20 +14085,37 @@ h3 > .tooltip-icon-sm {
     display: none; /* Chrome/Safari */
 }
 
+/* The arrows float over the strip's ends and fade out there. Never give them layout width: one that
+   collapsed at an end widened the strip mid-scroll, and the tabs jumped back a frame. */
 .wifi-tabs-scroll-btn {
     display: none;
+    position: absolute;
+    /* The tab row only: clear of the strip's top margin and its bottom padding and border line. */
+    top: 0.5rem;
+    bottom: calc(0.5rem + 1px);
     align-items: center;
-    justify-content: center;
     background: transparent;
     border: none;
-    border-bottom: 1px solid var(--border-color);
     color: var(--text-secondary);
     cursor: pointer;
     padding: 0 0.4rem;
     font-size: 1.2rem;
-    flex-shrink: 0;
     z-index: 1;
-    transition: color 0.15s ease;
+    transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.wifi-tabs-scroll-left {
+    left: 0;
+    padding-right: 1.25rem;
+    justify-content: flex-start;
+    background: linear-gradient(to right, var(--bg-primary) 55%, transparent);
+}
+
+.wifi-tabs-scroll-right {
+    right: 0;
+    padding-left: 1.25rem;
+    justify-content: flex-end;
+    background: linear-gradient(to left, var(--bg-primary) 55%, transparent);
 }
 
 .wifi-tabs-scroll-btn:hover {
@@ -13805,12 +14127,10 @@ h3 > .tooltip-icon-sm {
     display: flex;
 }
 
-/* Collapse button when scrolled to start/end */
+/* Fade the button out when scrolled to its end */
 .wifi-view-tabs-wrapper.at-start .wifi-tabs-scroll-left,
 .wifi-view-tabs-wrapper.at-end .wifi-tabs-scroll-right {
-    width: 0;
-    padding: 0;
-    overflow: hidden;
+    opacity: 0;
     pointer-events: none;
 }
 
@@ -19393,6 +19713,29 @@ tr.stats-row-filtered {
     border-radius: 0 0 8px 8px;
     overflow: hidden;
 }
+/* A map armed by touch (wheel-gate.js): one finger moves it, not the page. Above Leaflet's controls, never in the way of a touch.
+   The armed host isolates its stacking, so the ring's z-index stays inside the map and never tops the mobile top bar. */
+.map-touch-armed {
+    isolation: isolate;
+}
+.map-touch-ring {
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--primary-color);
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 1001;
+}
+/* Fullscreen is always armed, so the ring says nothing there. */
+.lan-flow-map-fullscreen .map-touch-ring,
+.fp-fullscreen .map-touch-ring {
+    display: none;
+}
+/* A press held on a map arms it: iOS must not open its Save Image callout on a tile instead. */
+.leaflet-tile,
+.leaflet-marker-icon {
+    -webkit-touch-callout: none;
+}
 .lan-flow-map-canvas {
     display: block;
     width: 100%;
@@ -19461,7 +19804,7 @@ tr.stats-row-filtered {
     gap: 0.35rem;
 }
 .lan-flow-map-help .lan-flow-map-panel-body:not(.is-collapsed) {
-    max-height: 320px;
+    max-height: 360px;
     min-width: 180px;
 }
 .lan-flow-map-help .lan-flow-map-panel-body {
@@ -19472,6 +19815,10 @@ tr.stats-row-filtered {
     justify-content: space-between;
     gap: 0.6rem;
     white-space: nowrap;
+}
+/* The Map / Orbit switch: centered on its chips, in Controls or (phone) atop Overlays. */
+.lan-flow-map-help-row.lan-flow-map-mode-row {
+    align-items: center;
 }
 .lan-flow-map-help-row .kbd {
     background: var(--bg-tertiary);
@@ -19532,6 +19879,14 @@ tr.stats-row-filtered {
 .lan-flow-map-toggle.is-on .lan-flow-map-toggle-pill::after {
     transform: translateX(12px);
 }
+/* An overlay with nothing to show yet (the Wi-Fi heatmap without a floor plan and placed APs): its tooltip says why. */
+.lan-flow-map-toggle.is-disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+.lan-flow-map-toggle.is-disabled:hover {
+    background: none;
+}
 
 /* Hide Device: the Overlays row that counts hidden clients, and the list it opens. */
 .lan-flow-map-hidden-row {
@@ -19564,6 +19919,39 @@ tr.stats-row-filtered {
 }
 .lan-flow-map-search::placeholder {
     color: var(--text-muted);
+}
+/* The filter box's own clear button (mobile browsers draw no native one); the native one is hidden so desktop shows one X. */
+.lan-flow-map-search-wrap {
+    position: relative;
+}
+.lan-flow-map-search-wrap .lan-flow-map-search {
+    padding-right: 1.9rem;
+}
+.lan-flow-map-search::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    display: none;
+}
+.lan-flow-map-search-clear {
+    position: absolute;
+    top: 50%;
+    right: 0.25rem;
+    transform: translateY(-50%);
+    width: 1.6rem;
+    height: 1.6rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.lan-flow-map-search-clear:hover {
+    color: var(--text-primary);
+}
+.lan-flow-map-search-clear[hidden] {
+    display: none;
 }
 .lan-flow-map-search:focus {
     outline: none;
@@ -19892,6 +20280,14 @@ tr.stats-row-filtered {
     border-color: var(--primary-hover);
     color: #fff;
 }
+/* On a touch screen one finger pans only once the map is armed (wheel-gate.js), so Pan reads as off until then. */
+@media (pointer: coarse) {
+    .floor-plan-editor:not(.fp-fullscreen) .leaflet-container:not(.map-touch-armed) .fp-tool-control a[data-tool="pan"].active {
+        background: rgba(26, 29, 35, 0.9);
+        border-color: rgba(255, 255, 255, 0.1);
+        color: var(--text-secondary);
+    }
+}
 .fp-map-container .fp-tool-control a.disabled,
 .fp-map-container .fp-tool-control a.disabled:hover,
 .fp-map-container .fp-tool-control a.disabled:focus {
@@ -19947,17 +20343,48 @@ tr.stats-row-filtered {
     background: rgba(51, 133, 214, 0.15);
 }
 /* WiFi band pills use the canonical band palette (matches WiFi Optimizer). */
-.lan-flow-map-chip[data-band="2.4"].is-on {
+.lan-flow-map-chip[data-band="2.4"].is-on,
+.lan-flow-map-chip[data-heat-band="2.4"].is-on {
     border-color: var(--band-24-color);
     background: color-mix(in srgb, var(--band-24-color) 18%, transparent);
 }
-.lan-flow-map-chip[data-band="5"].is-on {
+.lan-flow-map-chip[data-band="5"].is-on,
+.lan-flow-map-chip[data-heat-band="5"].is-on {
     border-color: var(--band-5-color);
     background: color-mix(in srgb, var(--band-5-color) 18%, transparent);
 }
-.lan-flow-map-chip[data-band="6"].is-on {
+.lan-flow-map-chip[data-band="6"].is-on,
+.lan-flow-map-chip[data-heat-band="6"].is-on {
     border-color: var(--band-6-color);
     background: color-mix(in srgb, var(--band-6-color) 18%, transparent);
+}
+/* The legend's two faces: Download / Upload, or the Wi-Fi heatmap's signal ramp while that overlay is on. */
+.lan-flow-map-legend-flow {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+.lan-flow-map-legend-flow[hidden],
+.lan-flow-map-legend-heat[hidden],
+.lan-flow-map-heat-bands[hidden] {
+    display: none;
+}
+.lan-flow-map-legend-heat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 160px;
+}
+.lan-flow-map-heat-bar {
+    display: block;
+    height: 8px;
+    border-radius: 4px;
+}
+.lan-flow-map-heat-scale {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    font-size: 0.7rem;
 }
 .lan-flow-map-legend-dot {
     width: 10px;
@@ -20178,6 +20605,16 @@ tr.stats-row-filtered {
 .sfp-port-cell .text-muted {
     font-size: 0.85rem;
 }
+/* The whole cell links to the port's LAN Health link, with the link-out mark after the port label. */
+.sfp-port-cell.sfp-port-link { display: inline-flex; color: inherit; text-decoration: none; }
+/* The mark stays on the port label's line when a narrow column wraps the cell. */
+.sfp-port-label { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.sfp-port-label > svg { flex: none; color: var(--text-muted); }
+.sfp-port-link:hover, .sfp-port-link:hover .text-muted, .sfp-port-link:hover .sfp-port-label > svg { color: var(--primary-hover); }
+/* A statistics table row's link out, beside a name that is itself a filter. */
+.stats-name-linked { display: inline-flex; align-items: center; gap: 0.35rem; }
+.stats-row-link { display: inline-flex; color: var(--text-muted); }
+.stats-row-link:hover { color: var(--primary-hover); }
 .cadence-select {
     background: var(--bg-secondary);
     color: var(--text-primary);
@@ -20258,6 +20695,60 @@ tr.stats-row-filtered {
         top: 3rem;
     }
 }
+/* Height buttons: stacked above the Download / Upload legend, in Map mode only (lan-flow-map.js). */
+.lan-flow-map-height {
+    display: none;
+    position: absolute;
+    z-index: 6;
+    right: 0.75rem;
+    bottom: 3.75rem;
+    flex-direction: column;
+    gap: 0.35rem;
+    pointer-events: auto;
+}
+.lan-flow-map-mode-map .lan-flow-map-height {
+    display: flex;
+}
+.lan-flow-map-height-btn {
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: rgba(16, 24, 32, 0.78);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: var(--border-radius-lg);
+    color: var(--text-secondary);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+.lan-flow-map-height-btn:hover,
+.lan-flow-map-height-btn.is-held {
+    color: var(--text-primary);
+    background: rgba(16, 24, 32, 0.92);
+}
+@media (max-width: 768px) {
+    .lan-flow-map-height {
+        right: 0.5rem;
+        bottom: 2.9rem;
+    }
+}
+/* Open Signal Map: left of Fit all in the 3D map's top row; third in the column on a phone. */
+.lan-flow-map-fit-btn.lan-flow-map-signal-btn {
+    right: 5.25rem;
+}
+@media (max-width: 768px) {
+    .lan-flow-map-fit-btn.lan-flow-map-signal-btn {
+        right: 0.75rem;
+        top: 5.25rem;
+    }
+}
 
 .lan-flow-map-labels {
     position: absolute;
@@ -20318,6 +20809,12 @@ tr.stats-row-filtered {
     pointer-events: auto;
     cursor: help;
     user-select: none;
+}
+/* An idle link's pill holding only its LAN Health badge: the badge alone, no pill around it. */
+.lan-flow-map-link-label.is-badge-only {
+    background: none;
+    border-color: transparent;
+    padding: 0;
 }
 .lan-flow-map-link-label .down {
     color: var(--speed-download-color);
@@ -20397,11 +20894,26 @@ tr.stats-row-filtered {
 .lan-flow-map-tooltip-row .v {
     color: var(--text-primary);
 }
+.lan-flow-map-tooltip-hint {
+    margin-top: 0.25rem;
+    color: var(--text-secondary);
+}
 .lan-flow-map-panel-body {
     overflow: hidden;
     max-height: 190px;
     opacity: 1;
     transition: max-height 0.2s ease-out, opacity 0.2s ease, width 0.2s ease;
+}
+/* Overlays holds the Mode row too on a phone, every toggle, the heatmap bands, and Hidden Devices. Never a fixed
+   pixel cap: each new row pushed the last one out of view. A short screen scrolls the body instead. */
+.lan-flow-map-controls .lan-flow-map-panel-body:not(.is-collapsed) {
+    max-height: 60vh;
+    overflow-y: auto;
+}
+/* While the panel box animates its own size (lan-flow-map.js _togglePanelBody), the body must not run its
+   transitions too, or the sizes it measures are a transition's first frame. */
+.lan-flow-map-panel.is-animating .lan-flow-map-panel-body {
+    transition: none;
 }
 .lan-flow-map-panel-body.is-collapsed {
     max-height: 0;
@@ -20444,6 +20956,11 @@ tr.stats-row-filtered {
     .lan-flow-map-filter {
         left: 0.5rem;
         top: 0.5rem;
+    }
+    /* Open, the filter reaches the closed Overlays header (stretchFilterToControls sets the width). */
+    .lan-flow-map-filter:has(> .lan-flow-map-panel-body:not(.is-collapsed)) {
+        max-width: none;
+        width: var(--lfm-filter-open-w, auto);
     }
     .lan-flow-map-controls {
         right: 3.1rem;
@@ -20566,6 +21083,35 @@ tr.stats-row-filtered {
     background: rgba(51,56,68,0.9);
     color: var(--text-primary);
 }
+/* A Leaflet map's buttons under its address search (Signal Map, Speed Map), in the 2D LAN map's column:
+   4px apart, 4px under the search (not Leaflet's 10px), centered under the 36px search box. */
+.fp-view-controls {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+}
+.fp-view-controls .lan-flow-map-fullscreen-btn {
+    position: static;
+}
+.leaflet-top .leaflet-control.fp-view-controls {
+    margin-top: 4px;
+    margin-right: 12px;
+}
+.fp-view-controls a.lfm2d-btn {
+    text-decoration: none;
+    color: var(--text-secondary);
+}
+.fp-view-controls a.lfm2d-btn:hover {
+    color: var(--text-primary);
+}
+.lfm2d-btn.disabled,
+.lfm2d-btn.disabled:hover {
+    opacity: 0.4;
+    cursor: not-allowed;
+    background: rgba(26,29,35,0.9);
+    color: var(--text-secondary);
+}
 @media (max-width: 768px) {
     .lan-flow-map-2d-stage {
         height: auto;
@@ -20653,7 +21199,7 @@ tr.stats-row-filtered {
 .monitoring-stat-card .stat-value.isp-score-poor { color: var(--danger-color); }
 .monitoring-stat-card .stat-value.isp-score-none { color: var(--text-muted); }
 
-.isp-health-tile {
+.health-tile {
     position: relative;
     overflow: hidden;
     --tile-accent: var(--text-muted);
@@ -20662,13 +21208,13 @@ tr.stats-row-filtered {
         linear-gradient(160deg, rgba(43, 168, 154, 0.07), transparent 55%);
 }
 
-.isp-health-tile.isp-score-excellent { --tile-accent: var(--success-color); }
-.isp-health-tile.isp-score-good { --tile-accent: var(--good-color); }
-.isp-health-tile.isp-score-fair { --tile-accent: var(--warning-color); }
-.isp-health-tile.isp-score-poor { --tile-accent: var(--danger-color); }
-.isp-health-tile.isp-score-none { --tile-accent: var(--text-muted); }
+.health-tile.isp-score-excellent { --tile-accent: var(--success-color); }
+.health-tile.isp-score-good { --tile-accent: var(--good-color); }
+.health-tile.isp-score-fair { --tile-accent: var(--warning-color); }
+.health-tile.isp-score-poor { --tile-accent: var(--danger-color); }
+.health-tile.isp-score-none { --tile-accent: var(--text-muted); }
 
-.isp-health-tile .stat-value.isp-tile-score {
+.health-tile .stat-value.health-tile-score {
     font-weight: 700;
     letter-spacing: -0.5px;
     -webkit-background-clip: text;
@@ -20677,17 +21223,17 @@ tr.stats-row-filtered {
     color: transparent;
 }
 
-.isp-health-tile.isp-score-excellent .stat-value.isp-tile-score { background-image: linear-gradient(120deg, #34d399, #24bc70); }
-.isp-health-tile.isp-score-good .stat-value.isp-tile-score { background-image: linear-gradient(120deg, #60a5fa, #3b82f6); }
-.isp-health-tile.isp-score-fair .stat-value.isp-tile-score { background-image: linear-gradient(120deg, #fbbf24, #f59e0b); }
-.isp-health-tile.isp-score-poor .stat-value.isp-tile-score { background-image: linear-gradient(120deg, #f87171, #ef4444); }
+.health-tile.isp-score-excellent .stat-value.health-tile-score { background-image: linear-gradient(120deg, #34d399, #24bc70); }
+.health-tile.isp-score-good .stat-value.health-tile-score { background-image: linear-gradient(120deg, #60a5fa, #3b82f6); }
+.health-tile.isp-score-fair .stat-value.health-tile-score { background-image: linear-gradient(120deg, #fbbf24, #f59e0b); }
+.health-tile.isp-score-poor .stat-value.health-tile-score { background-image: linear-gradient(120deg, #f87171, #ef4444); }
 
-.isp-health-tile.isp-score-none .stat-value.isp-tile-score {
+.health-tile.isp-score-none .stat-value.health-tile-score {
     -webkit-text-fill-color: var(--text-muted);
     color: var(--text-muted);
 }
 
-.isp-tile-bar {
+.health-tile-bar {
     position: absolute;
     left: 0;
     right: 0;
@@ -20696,12 +21242,182 @@ tr.stats-row-filtered {
     background: var(--bg-tertiary);
 }
 
-.isp-tile-bar-fill {
+.health-tile-bar-fill {
     height: 100%;
     background: var(--tile-accent);
     transition: width 0.4s ease;
 }
 
+/* The ISP Health and LAN Health tiles share these: .health-tile carries the gradient and the grade accent. */
+
+/* LAN Health badges on the LAN maps: beside a link's rate pill (3D) or over the canvas (2D). */
+.lan-health-map-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+.lan-health-map-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 4px;
+    padding: 1px 5px;
+    border-radius: var(--border-radius);
+    background: var(--bg-tertiary);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+    pointer-events: auto;
+}
+.lan-health-map-layer .lan-health-map-badge {
+    position: absolute;
+    margin-left: 0;
+    transform: translateY(-50%);
+}
+.lan-flow-map-link-label .lan-health-map-badge.is-healthy { display: none; }
+.lan-flow-map-link-label:hover .lan-health-map-badge.is-healthy,
+.lan-flow-map-link-label.is-pressed .lan-health-map-badge.is-healthy { display: inline-flex; }
+/* ---- Monitoring - LAN Health (scoped to .lan-health) ---- */
+.lan-health .lan-health-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+}
+.lan-health .lan-health-site-line { color: var(--text-secondary); font-size: 0.875rem; }
+.lan-health .lan-health-top {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) 2fr;
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+.lan-health .lan-health-top > .card { margin-bottom: 0; }
+.lan-health .lan-health-score-body {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+}
+.lan-health .lan-health-score-rows { flex: 1 1 160px; display: flex; flex-direction: column; gap: 0.5rem; }
+.lan-health .lan-health-score-row { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.875rem; }@media (max-width: 768px) {
+    /* The Device Status cards' label and value size. */
+    .lan-health .lan-health-score-row { font-size: 0.8125rem; }
+}
+.lan-health .lan-health-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+.lan-health .lan-health-chip {
+    padding: 0.125rem 0.5rem;
+    border-radius: var(--border-radius);
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+.lan-health .lan-health-pts { color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
+.lan-health .lan-health-view { margin-left: auto; }
+.lan-health .lan-health-links .card-header { flex-wrap: wrap; gap: 0.5rem; }
+.lan-health .lan-health-row { cursor: pointer; }
+.lan-health .lan-health-row:hover { background: var(--bg-hover); }
+.lan-health .lan-health-excluded { opacity: 0.55; }
+.lan-health .lan-health-explained { color: var(--text-muted); }
+.lan-health .lan-health-sub { color: var(--text-muted); font-size: 0.75rem; }
+/* A card's lead line above its table (Speed Tests, What Each Source Saw): room before the table. */
+.lan-health .card-body > p.lan-health-sub { margin: 0 0 0.75rem; }
+/* The Speed Tests card's call to action: body size, so it reads as the thing to do, not a footnote. */
+.lan-health .lan-health-test-suggestion { color: var(--text-secondary); font-size: 0.875rem; margin: 0; }
+.lan-health .lan-health-footer { color: var(--text-secondary); font-size: 0.8125rem; margin: 0.75rem 0 0; }
+.lan-health .lan-health-cards { display: none; flex-direction: column; gap: 0.75rem; }
+.lan-health .lan-health-coverage { min-width: 0; }
+.lan-health .lan-health-explained-toggle { background: none; border: none; padding: 0; color: var(--primary-hover); cursor: pointer; text-decoration: underline; font: inherit; }
+.lan-health .lan-health-explained { margin-bottom: 1rem; }
+.lan-health .lan-health-row-link { cursor: pointer; }
+.lan-health .lan-health-more { display: flex; justify-content: center; margin-top: 0.75rem; }
+.lan-health .lan-health-coverage td:last-child { text-align: right; }
+.wifi-view-tab .tab-label-short { display: none; }
+@media (max-width: 768px) {
+    .wifi-view-tab .tab-label-long { display: none; }
+    .wifi-view-tab .tab-label-short { display: inline; }
+}
+.lan-health .lan-health-link-card {
+    padding: 0.75rem;
+    border-radius: var(--border-radius);
+    background: var(--bg-tertiary);
+    min-height: 44px;
+    cursor: pointer;
+}
+.lan-health .lan-health-link-card-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.lan-health .lan-health-link-name { font-weight: 600; }
+.lan-health .lan-health-link-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.5rem; }
+.lan-health .lan-health-link-grid > div { display: flex; flex-direction: column; }
+/* Back button over the title on the left, the range on the title's row at the right, and the two ends
+   spanning both rows between them. */
+.lan-health .lan-health-link-head {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content;
+    grid-template-areas: "back ends ." "name ends right";
+    column-gap: 1.5rem;
+    row-gap: 1.5rem;
+    margin-bottom: 1rem;
+}
+.lan-health .lan-health-link-head > .lan-health-back { grid-area: back; margin-bottom: 0; }
+.lan-health .lan-health-link-name { grid-area: name; min-width: 0; }
+.lan-health .lan-health-link-head-right { grid-area: right; align-self: start; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+/* Each device's icon with its restart button, its name under it, and its port. */
+.lan-health .lan-health-link-ends { grid-area: ends; align-self: center; display: flex; align-items: flex-start; justify-content: center; gap: 0.75rem; min-width: 0; }
+.lan-health .lan-health-end { flex: 0 1 auto; display: flex; flex-direction: column; align-items: center; gap: 0.25rem; max-width: 18rem; min-width: 0; text-align: center; }
+.lan-health .lan-health-end-icon { position: relative; display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; color: var(--text-muted); }
+.lan-health .lan-health-end-icon > .line-icon { width: 36px; height: 36px; }
+.lan-health .lan-health-end { position: relative; }
+.lan-health .lan-health-end-link { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; min-width: 0; color: inherit; text-decoration: none; }
+.lan-health a.lan-health-end-link:hover .lan-health-end-name, .lan-health .lan-health-device-link:hover { color: var(--primary-hover); }
+/* A dBm reading and its bars, spaced and aligned as Client Stats' client detail sets them (.info-item). */
+.lan-health .lan-health-signal { display: inline-flex; align-items: baseline; gap: 0.5rem; }
+.lan-health .lan-health-dbm { font-weight: 600; }
+.lan-health .lan-health-device-link { display: inline-flex; align-items: center; gap: 0.3rem; color: inherit; text-decoration: none; }
+.lan-health .lan-health-device-link > svg { flex: none; color: var(--text-muted); }
+.lan-health .lan-health-device-link:hover > svg { color: inherit; }
+/* Beside the 48px icon, bottom-aligned with it: outside the link so a restart never navigates. */
+.lan-health .lan-health-end > .device-restart-btn { position: absolute; left: calc(50% + 24px + 0.35rem); top: 48px; transform: translateY(-100%); }
+.lan-health .lan-health-end-name { font-size: 0.875rem; font-weight: 600; color: var(--text-primary); overflow-wrap: break-word; }
+.lan-health .lan-health-end-line { flex: 1 1 2rem; min-width: 2rem; max-width: 8rem; margin-top: 24px; border-top: 2px solid var(--border-strong); }
+.lan-health .lan-health-end-line.is-mesh { border-top-style: dashed; }
+@media (max-width: 768px) {
+    .lan-health .lan-health-link-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "back" "name" "right" "ends"; row-gap: 1rem; }
+}
+.lan-health .lan-health-link-title { margin: 0 0 0.25rem; font-size: 1.25rem; }
+.lan-health .lan-health-tiles { margin-bottom: 1rem; }
+.lan-health .lan-health-tile-text { font-size: 1rem; }
+.lan-health .lan-health-tile-label-first .stat-label { margin-top: 0; margin-bottom: 0.25rem; }
+.lan-health .lan-health-back { display: flex; align-items: center; gap: 1.25rem; margin-bottom: 1rem; scroll-margin-top: 1rem; }
+.lan-health .lan-health-back .btn { display: inline-flex; align-items: center; gap: 0.35rem; }
+.lan-health .lan-health-timeline-chart { margin-bottom: 1rem; }
+.lan-health .lan-health-steps { display: flex; flex-direction: column; gap: 1rem; font-size: 0.875rem; }
+.lan-health .lan-health-step { display: flex; flex-direction: column; gap: 0.25rem; }
+.lan-health .lan-health-step-action { color: var(--text-primary); font-weight: 600; }
+.lan-health .lan-health-step ul { margin: 0.25rem 0 0; padding-left: 1.25rem; color: var(--text-secondary); }
+.lan-health .lan-health-ends td:first-child { color: var(--text-secondary); }
+/* Both Ends header: the port after the device name, in regular weight. */
+.lan-health .lan-health-end-port { font-family: 'Barlow Regular', var(--font-display); font-weight: 400; margin-left: 0.3rem; }
+/* A link to another tab inside a cell: link color, the link-out mark beside it. */
+.lan-health .lan-health-out-link { display: inline-flex; align-items: center; gap: 0.3rem; }
+.lan-health .lan-health-out-link > svg { flex: none; }
+/* A Links row: each end's device or client icon before its name. */
+.lan-health .lan-health-row-end { display: flex; align-items: center; gap: 0.5rem; }
+.lan-health .lan-health-row-end > .device-icon, .lan-health .lan-health-row-end > .client-icon { width: 22px; height: 22px; }
+.lan-health .lan-health-row-icon-gap { flex: none; width: 22px; }
+
+@media (max-width: 900px) {
+    .lan-health .lan-health-top { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 768px) {
+    .lan-health .lan-health-cards { display: flex; }
+    .lan-health .lan-health-view { margin-left: 0; min-height: 44px; }
+    .lan-health .lan-health-chips { grid-column: 1 / -1; }
+    .lan-health .lan-health-link-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .isp-health-card {
     margin-bottom: 1rem;
 }
@@ -21283,15 +21999,16 @@ a.isp-health-hero-speed:hover {
     overflow: hidden;
 }
 
-/* A deduction (Transit Health's Path Congestion) below the graded rows: no bar, a divider above. */
+/* A deduction (Transit Health's Path Congestion) below the graded rows, a divider above. Its red bar
+   grows from the right end of the 0-100 track: the points it takes off the top. */
 .isp-factor-row.isp-factor-deduction {
     margin-top: 0.9rem;
     padding-top: 0.75rem;
     border-top: 1px solid var(--border-color);
 }
 
-.isp-factor-bar-track.isp-factor-bar-track-empty {
-    background: transparent;
+.isp-factor-bar.isp-factor-bar-deduction {
+    margin-left: auto;
 }
 
 .isp-factor-bar {
@@ -21518,10 +22235,6 @@ a.isp-health-hero-speed:hover {
     border-radius: 0;
     -webkit-mask: var(--meter-face);
     mask: var(--meter-face);
-}
-
-.isp-factor-bar-track.isp-factor-bar-track-empty {
-    background: transparent;
 }
 
 .isp-event-timeline {
@@ -22574,6 +23287,19 @@ body.kiosk-mode .status-indicators {
 
 .port-label {
     color: var(--text-primary);
+}
+
+.port-lan-health {
+    color: var(--text-muted);
+    text-decoration: none;
+    border-radius: var(--border-radius);
+    margin: -2px -4px;
+    padding: 2px 4px;
+}
+
+.port-lan-health:hover {
+    color: var(--primary-hover);
+    background: var(--bg-hover);
 }
 
 .port-client-link,
@@ -24058,6 +24784,14 @@ a.shp-issue {
     margin-bottom: 0.5rem;
 }
 
+.license-use-question {
+    margin-top: 1rem;
+}
+
+.license-use-question-actions {
+    margin-top: 0.75rem;
+}
+
 .license-refresh-actions {
     margin-top: 1rem;
     margin-bottom: 0.5rem;
@@ -25391,6 +26125,10 @@ a.firmware-rollout-version-badge:hover {
 .ap-agent-table th:nth-child(3) { width: 27%; }
 .ap-agent-table th:nth-child(4) { width: 12%; }
 .ap-agent-table th:nth-child(5) { width: 26%; }
+
+/* An opted-out AP dims its details but not its actions: a dimmed Include reads as disabled. */
+.ap-agent-table > tbody > tr.row-disabled { opacity: 1; }
+.ap-agent-table > tbody > tr.row-disabled > td:not(:last-child) { opacity: 0.5; }
 
 /* Inset panel for the expanded capability report row; data-table cells have their own padding. */
 .ap-agent-cap-panel {
@@ -26951,6 +27689,18 @@ body:has(.top-bar-hidden) .btn-fit {
 .lt-fmenu {
     width: 190px;
     padding: 6px;
+    transform-origin: top left;
+    animation: lt-fmenu-in 0.14s ease-out;
+}
+
+@keyframes lt-fmenu-in {
+    from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .lt-fmenu {
+        animation: none;
+    }
 }
 
 .lt-fmenu button {
@@ -27038,6 +27788,163 @@ body:has(.top-bar-hidden) .btn-fit {
     .lt-fpop-item {
         padding: 9px 4px;
         font-size: 0.9rem;
+    }
+}
+
+/* The Device Status restart sheet: an lt-fpop popover over its button on desktop (placed by
+   fixed-popover.js), the bottom sheet above on a phone. */
+.device-restart-pop,
+.device-restart-pop > form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.device-restart-pop .lt-fpop-head {
+    margin-bottom: 0;
+}
+
+/* It renders inside its button's host (a card, LAN Health's centered link end): inherit nothing from it. */
+.device-restart-pop {
+    text-align: left;
+    color: var(--text-primary);
+}
+
+/* An animated lt-fpop (the restart sheet, Live Traffic's filter editor): a desktop popover fades in, a
+   phone's bottom sheet slides up. Height changes animate in fixed-popover.js (watch). */
+@media (min-width: 769px) {
+    .lt-fpop-animated {
+        animation: lt-fpop-in 0.1s ease-out;
+    }
+
+    /* Hidden until fixed-popover.js pins it, so it never flashes at its host's corner first; it fades in once pinned. */
+    .device-restart-pop:not([style*="fixed"]) {
+        visibility: hidden;
+        animation: none;
+    }
+}
+
+@media (max-width: 768px) {
+    .lt-fpop-animated {
+        animation: lt-fpop-sheet-up 0.22s ease-out;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .lt-fpop-animated {
+        animation: none !important;
+    }
+}
+
+/* Starts partly visible and short: from transparent, the first frames show nothing and read as a delay. */
+@keyframes lt-fpop-in {
+    from { opacity: 0.4; transform: translateY(4px); }
+}
+
+@keyframes lt-fpop-sheet-up {
+    from { transform: translateY(100%); }
+}
+
+/* Custom Apps' close button, in the header's flow rather than pinned to a corner. */
+.device-restart-close {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: -4px -4px -4px 0;
+    padding: 0;
+    border: none;
+    border-radius: var(--border-radius-lg);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.device-restart-close:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.device-restart-close svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* A phone's bottom sheet closes by swipe or the backdrop. */
+@media (max-width: 768px) {
+    .device-restart-close {
+        display: none;
+    }
+}
+
+.device-restart-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.device-restart-pop .alert {
+    margin: 0;
+    padding: 8px 10px;
+    font-size: 0.8rem;
+    line-height: 1.4;
+}
+
+.device-restart-pop .form-help {
+    margin-top: 0;
+}
+
+.device-restart-pop .radio-group {
+    gap: 8px;
+}
+
+/* A time or a quiet-hour proposal sits under its own option. */
+.device-restart-pop .radio-group > .form-help,
+.device-restart-pop .radio-group > .form-group {
+    margin: -4px 0 0 1.5rem;
+}
+
+.device-restart-pop .checkbox-label + .form-help {
+    margin: -6px 0 0 1.5rem;
+}
+
+/* The PoE option is a long, secondary line: a step under the restart options above it. */
+.device-restart-pop .checkbox-label {
+    font-size: 0.8rem;
+}
+
+.device-restart-hc {
+    display: block;
+    padding-top: 9px;
+    border-top: 1px solid var(--border-color);
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    text-decoration: none;
+}
+
+.device-restart-hc:hover,
+.device-restart-hc.is-recurring {
+    color: var(--primary-light);
+}
+
+@media (min-width: 769px) {
+    .device-restart-pop {
+        width: 320px;
+    }
+}
+
+/* The sheet's last line, clear of the phone's bottom edge. */
+@media (max-width: 768px) {
+    .device-restart-hc {
+        padding-bottom: 6px;
     }
 }
 
@@ -28462,6 +29369,14 @@ body:has(.top-bar-hidden) .btn-fit {
 }
 
 /* Hover target for a band's tooltip only; the row layer (.cc-row-band) draws it across the full row. */
+.change-control .cc-cutover {
+    position: absolute;
+    top: 0;
+    bottom: 4%;
+    width: 0;
+    border-left: 1px dashed var(--text-muted);
+}
+
 .change-control .cc-band {
     position: absolute;
     top: 0;
@@ -28684,6 +29599,7 @@ body:has(.top-bar-hidden) .btn-fit {
 .change-control .cc-field-table .old { color: var(--danger-color); }
 .change-control .cc-field-table .new { color: var(--success-color); }
 .change-control .cc-field-table .label { color: var(--text-secondary); width: 50%; }
+.change-control .cc-field-table .btn-link { font-size: inherit; }
 
 .change-control .cc-inset {
     background: var(--bg-inset);
@@ -29876,6 +30792,11 @@ body:has(.top-bar-hidden) .btn-fit {
     gap: 0.5rem;
 }
 
+/* The Fabrics badge after an object's name, spaced like the other name badges. */
+.cc-fabric-badge {
+    margin-left: 0.4rem;
+}
+
 /* The edited badge goes to the next edit: a status badge that is a button. */
 .change-control .cc-edited-badge {
     border: none;
@@ -30635,6 +31556,12 @@ tr:hover .hop-loc-edit,
    street layer, not the tile pane, so satellite imagery keeps its own colors. */
 .leaflet-layer.map-tiles-dark {
     filter: invert(1) hue-rotate(180deg) brightness(0.8) contrast(0.92) saturate(0.45);
+}
+/* leaflet.css blends tiles with plus-lighter to close the gaps between scaled tiles, but where two
+   tiles both cover a boundary pixel the light land doubles to white, which the invert above turns
+   into a black seam line at fractional zooms. Normal blending leaves the boundary at the ground color. */
+.leaflet-container .map-tiles-dark img.leaflet-tile {
+    mix-blend-mode: normal;
 }
 
 .trace-map.leaflet-container {

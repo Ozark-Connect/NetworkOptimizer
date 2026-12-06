@@ -57,6 +57,70 @@ public class AgentReleasePinTests
         AppVersionInfo.AgentVersionForDisplay(version, previewInstall).Should().Be(expected);
     }
 
+    [Theory]
+    // A stable server at or past the stable a prerelease Latest became names that stable.
+    [InlineData("2.12.0", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    [InlineData("2.12.0+abc1234", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    [InlineData("2.12.1", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    [InlineData("2.13.0", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    // Any build of a later X.Y.Z proves the stable published: later previews and height builds.
+    [InlineData("2.12.1-preview1", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    [InlineData("2.13.0-preview2+abc1234", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    [InlineData("2.12.1-alpha.0.3+abc1234", "2.12.0-preview17", "2.12.0", "2.12.0-preview17")]
+    // A later stable whose own preview changed the agent: its preview's stable.
+    [InlineData("2.13.0", "2.13.0-preview3", "2.13.0", "2.13.0-preview3")]
+    // Before that stable publishes, the prerelease stands.
+    [InlineData("2.11.7", "2.12.0-preview17", "2.12.0-preview17", null)]
+    [InlineData("2.12.0-preview17", "2.12.0-preview17", "2.12.0-preview17", null)]
+    [InlineData("2.12.0-preview18", "2.12.0-preview17", "2.12.0-preview17", null)]
+    [InlineData("2.12.0-preview17.4+abc1234", "2.12.0-preview17", "2.12.0-preview17", null)]
+    [InlineData("2.13.0-preview1", "2.13.0-preview1", "2.13.0-preview1", null)]
+    [InlineData("0.0.0-alpha.0.12", "2.12.0-preview17", "2.12.0-preview17", null)]
+    [InlineData(null, "2.12.0-preview17", "2.12.0-preview17", null)]
+    // A stable Latest needs nothing.
+    [InlineData("2.12.0", "2.12.0", "2.12.0", null)]
+    public void LatestAgent_OnAStableServer_IsTheStableItsPreviewBecame(string? server, string constant, string latest, string? sameAs)
+    {
+        AppVersionInfo.ResolveLatestAgent(server, constant).Should().Be((latest, sameAs));
+    }
+
+    /// <summary>
+    /// What Settings - Multi-Site / Agents and the agent update banner show for one server build and
+    /// one agent: the version the banner and tooltips name, the release its notes link opens, whether
+    /// the agent is flagged, and the release Upgrade installs (null: GitHub's latest stable).
+    /// </summary>
+    [Theory]
+    // GA server: names v2.12.0, and leaves the byte-identical preview17 agent alone.
+    [InlineData("2.12.0", "2.12.0-preview17", "2.12.0", "v2.12.0", false, null)]
+    [InlineData("2.12.0", "2.12.0", "2.12.0", "v2.12.0", false, null)]
+    [InlineData("2.12.0", "2.12.0-preview16", "2.12.0", "v2.12.0", true, null)]
+    [InlineData("2.12.0", "2.11.7", "2.12.0", "v2.12.0", true, null)]
+    // release/2.12 source build before GA: as today, the preview.
+    [InlineData("2.12.0-preview17.4+abc1234", "2.11.7", "2.12.0-preview17", "v2.12.0-preview17", true, "v2.12.0-preview17")]
+    // A patch preview after GA, no agent change: names v2.12.0, installs its own release.
+    [InlineData("2.12.1-preview1", "2.11.7", "2.12.0", "v2.12.0", true, "v2.12.1-preview1")]
+    [InlineData("2.12.1-preview1", "2.12.0-preview17", "2.12.0", "v2.12.0", false, "v2.12.1-preview1")]
+    // A later stable, no agent change: names v2.12.0, installs GitHub's latest.
+    [InlineData("2.12.1", "2.12.0", "2.12.0", "v2.12.0", false, null)]
+    [InlineData("2.12.1", "2.11.7", "2.12.0", "v2.12.0", true, null)]
+    // release/2.12 height build after GA: names v2.12.0, installs GitHub's latest.
+    [InlineData("2.12.1-alpha.0.3+abc1234", "2.11.7", "2.12.0", "v2.12.0", true, null)]
+    // The preview17 server: as today.
+    [InlineData("2.12.0-preview17", "2.12.0-preview16", "2.12.0-preview17", "v2.12.0-preview17", true, "v2.12.0-preview17")]
+    [InlineData("2.12.0-preview17", "2.12.0-preview17", "2.12.0-preview17", "v2.12.0-preview17", false, "v2.12.0-preview17")]
+    public void AgentsTab_NamesFlagsAndInstallsTheRightAgent(
+        string server, string agent, string shown, string notesTag, bool flagged, string? installs)
+    {
+        const string constant = "2.12.0-preview17";
+        var (latest, sameAs) = AppVersionInfo.ResolveLatestAgent(server, constant);
+        var pin = AppVersionInfo.PrereleaseTagOf(server) ?? AppVersionInfo.SourceBuildTagOf(server, constant);
+
+        AppVersionInfo.AgentVersionForDisplay(latest, previewInstall: pin != null).Should().Be(shown);
+        ("v" + latest).Should().Be(notesTag);
+        AppVersionInfo.IsBehindLatestAgent(agent, latest, sameAs).Should().Be(flagged);
+        pin.Should().Be(installs);
+    }
+
     [Fact]
     public void GatewayCommands_CarryTheTagOnAPreviewServer()
     {

@@ -28,8 +28,23 @@ public class UniFiFirewallGroup
     [JsonPropertyName("description")]
     public string? Description { get; set; }
 
+    /// <summary>"static" (members stored on the group) or "dynamic" (a Network List the console fetches from <see cref="Url"/>).</summary>
     [JsonPropertyName("source")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
     public string? Source { get; set; }
+
+    /// <summary>The list a dynamic group is fetched from; null on a static group.</summary>
+    [JsonPropertyName("url")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? Url { get; set; }
+
+    /// <summary>
+    /// A dynamic Network List: the console stores no members on it and fills the gateway's set from <see cref="Url"/>,
+    /// so a reader that needs its addresses resolves them with <see cref="NetworkOptimizer.UniFi.DynamicFirewallGroups"/>.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsDynamic =>
+        string.Equals(Source, "dynamic", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(Url);
 }
 
 /// <summary>

@@ -15,6 +15,7 @@
 @using NetworkOptimizer.Storage.Models
 @inject IAuthorizationService Authz
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 @inject NetworkOptimizer.Storage.Services.SiteDbContextFactory SiteDb
 @inject IDbContextFactory<NetworkOptimizerDbContext> MainDbFactory
 @inject AgentTunnelRegistry TunnelRegistry
@@ -1238,6 +1239,7 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
         try
         {
             var connections = TunnelRegistry.GetForSite(SiteContext.Slug);
+            _vantageTunnels = TunnelSignature(connections);
             if (connections.Count == 0)
             {
                 _probeVantages = new();
@@ -1293,6 +1295,12 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
         }
     }
 
+    // The agent tunnels the vantage list was built from; the poll rebuilds the list when the live set differs.
+    private string _vantageTunnels = string.Empty;
+
+    private static string TunnelSignature(IEnumerable<AgentTunnelConnection> connections) =>
+        string.Join(',', connections.Select(c => c.AgentId).Distinct().Order());
+
     /// <summary>The site's WANs for labeling, or none when the console can't answer.</summary>
     private async Task<IReadOnlyList<WanSummary>> LoadWanSummariesAsync()
     {
@@ -1325,11 +1333,11 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
     /// <summary>
     /// Polls the site's agent tunnel so probes re-enable on their own once the agent
     /// reconnects, and loads the console-dependent device list the moment the console
-    /// (which follows the agent) comes back. Only agent-backed secondary sites poll.
+    /// (which follows the agent) comes back. Every site polls: the From list follows the agents connected now,
+    /// including those that reconnect after the page opened (a server restart opens it before they are back).
     /// </summary>
     private void StartAgentStatusPolling()
     {
-        if (SiteContext.IsDefault) return;
         _agentStatusTimer = new System.Threading.Timer(async _ =>
         {
             try
@@ -1340,10 +1348,10 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
                     await RefreshAgentAvailabilityAsync();
                     var changed = before != _siteAgentOffline;
 
-                    // The vantage list is built from live tunnels, so an agent that was down when
-                    // the page opened would otherwise never appear in it.
-                    if (changed)
+                    // The vantage list is built from live tunnels: rebuild it when an agent connects or drops.
+                    if (changed || TunnelSignature(TunnelRegistry.GetForSite(SiteContext.Slug)) != _vantageTunnels)
                     {
+                        changed = true;
                         await LoadProbeVantagesAsync();
                         EnsureDefaultVantage();
                     }
@@ -1587,12 +1595,32 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
     // The target list's pick. An address from anywhere else (typed, or a link's ?target=) is a custom address.
     private string _targetPreset = string.Empty;
 
-    private void ClearTargetPreset() => _targetPreset = string.Empty;
+    private void ClearTargetPreset()
+    {
+        _targetPreset = string.Empty;
+        ConsumeLinkedTarget();
+    }
+
+    /// <summary>
+    /// The user picked their own target: drop the link's ?target= and ?run= from the address bar, so a reload or a
+    /// copied URL carries what is in the box, not the link's target. ?from= stays: the vantage is still the link's.
+    /// </summary>
+    private void ConsumeLinkedTarget()
+    {
+        if (string.IsNullOrEmpty(TargetParam) && string.IsNullOrEmpty(RunParam)) return;
+        // Marked applied first, so the navigation's parameter pass does not re-apply ?from= over the user's vantage.
+        if (_appliedLink != null) _appliedLink = (null, FromParam, null);
+        var uri = Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["target"] = null, ["run"] = null });
+        // No fragment: navigating to #run-a-probe again would scroll the page while the user types.
+        var hash = uri.IndexOf('#');
+        Navigation.NavigateTo(hash < 0 ? uri : uri[..hash], forceLoad: false, replace: true);
+    }
 
     private void OnTargetPresetChange(ChangeEventArgs e)
     {
         var v = e.Value?.ToString() ?? string.Empty;
         _targetPreset = v;
+        if (!string.IsNullOrEmpty(v)) ConsumeLinkedTarget();
         if (string.IsNullOrEmpty(v)) return;
         if (v.StartsWith("ext:"))
         {
@@ -1798,7 +1826,8 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
         catch (Exception ex) { Logger.LogWarning(ex, "Could not read the hop locations set by hand"); }
         var learned = await LearnedLocations.GetAsync(SiteContext.Slug);
         var hops = trace.Hops.Where(h => h.Responded).Select(h => (h.Address, TraceHostname(h), h.RttMinMs)).ToList();
-        _traceLocations = NetworkOptimizer.Web.Services.Monitoring.HopLocations.Resolve(hops, Geo.Enrich, overrides, learned);
+        _traceLocations = NetworkOptimizer.Web.Services.Monitoring.HopLocations.Resolve(hops, Geo.Enrich, overrides, learned,
+            destination: trace.Reached ? hops.LastOrDefault().Address : trace.Target.Address);
         await LearnedLocations.LearnAsync(SiteContext.Slug, hops, _traceLocations, Geo.Enrich);
         _tracePath = NetworkOptimizer.Web.Services.Monitoring.TraceMapPath.Build(
             trace.Hops.Where(h => h.Responded).Select(h => (h.HopNumber, h.Address, TraceHostname(h), h.RttMinMs)),
@@ -1830,7 +1859,11 @@ else if (_diagResult != null && !string.IsNullOrEmpty(_diagResult.InterfaceError
         var wan = string.IsNullOrEmpty(sourceBind)
             ? wans.FirstOrDefault(w => w.IsPrimary)
             : wans.FirstOrDefault(w => Same(w.UplinkIfName, sourceBind) || Same(w.PhysicalIfName, sourceBind) || Same(w.IpAddress, sourceBind));
-        if (wan?.IpAddress is not { Length: > 0 } ip || wan.IpClass != PublicAddressClass.PublicIPv4) return null;
+        // A WAN behind CGNAT (cellular, Starlink) has no address to place: the site is where its public WAN is.
+        static bool Placeable(WanSummary? w) => w?.IpAddress is { Length: > 0 } && w.IpClass == PublicAddressClass.PublicIPv4;
+        if (!Placeable(wan))
+            wan = wans.Where(Placeable).OrderByDescending(w => w.IsPrimary).FirstOrDefault();
+        if (wan?.IpAddress is not { Length: > 0 } ip) return null;
 
         return NetworkOptimizer.Web.Services.Monitoring.HopLocations.Start(ip, Geo.Enrich, overrides) is { } at
             ? (ip, at.City, at.CountryCode, at.Latitude, at.Longitude)

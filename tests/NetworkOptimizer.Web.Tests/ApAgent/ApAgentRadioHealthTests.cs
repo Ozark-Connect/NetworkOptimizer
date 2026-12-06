@@ -75,6 +75,56 @@ public class ApAgentRadioHealthTests
     }
 
     [Fact]
+    public void A_repeated_agent_reading_makes_no_window_and_the_next_spans_from_the_last_real_one()
+    {
+        var tracker = new ApAgentRadioHealthTracker();
+        var first = Reading(1_000_000_000, 20_000_000, 20_000_000, 0, 0);
+        tracker.Observe([first with { CountersAt = T0 }]);
+
+        // The server polled again before the agent's next counter pass: same reading, later read.
+        var repeat = first with { At = T0.AddSeconds(30), CountersAt = T0 };
+        tracker.Observe([repeat]).Should().BeEmpty("a repeat would store a window of zero movement");
+
+        var next = Reading(1_060_000_000, 21_200_000, 21_200_000, 0, 62) with { CountersAt = T0.AddSeconds(60) };
+        var windows = tracker.Observe([next]);
+
+        windows.Should().ContainSingle();
+        windows[0].CycleDelta.Should().Be(60_000_000);
+        windows[0].WindowSeconds.Should().Be(60, "the window runs between the agent's readings, not the server's polls");
+        windows[0].At.Should().Be(T0.AddSeconds(60));
+    }
+
+    [Fact]
+    public void An_agent_upgrade_that_starts_dating_its_counters_reseeds_rather_than_mixing_clocks()
+    {
+        var tracker = new ApAgentRadioHealthTracker();
+        tracker.Observe([Reading(1_000_000_000, 20_000_000, 20_000_000, 100, 0)]);
+
+        // Polled at 30 s, counters read at 5 s: a window from the poll at 0 would be 5 s long for
+        // 30 s of movement, a six-fold reset rate.
+        var upgraded = Reading(1_030_000_000, 20_600_000, 20_600_000, 103, 30) with { CountersAt = T0.AddSeconds(5) };
+        tracker.Observe([upgraded]).Should().BeEmpty();
+
+        var next = Reading(1_060_000_000, 21_200_000, 21_200_000, 106, 60) with { CountersAt = T0.AddSeconds(35) };
+        var windows = tracker.Observe([next]);
+        windows.Should().ContainSingle();
+        windows[0].WindowSeconds.Should().Be(30);
+        windows[0].PdevResetDelta.Should().Be(3);
+    }
+
+    [Fact]
+    public void Readings_from_an_agent_that_does_not_date_its_counters_use_the_poll_time()
+    {
+        var tracker = new ApAgentRadioHealthTracker();
+        tracker.Observe([Reading(1_000_000_000, 20_000_000, 20_000_000, 0, 0)]);
+
+        var windows = tracker.Observe([Reading(1_000_000_000, 20_000_000, 20_000_000, 0, 30)]);
+
+        windows.Should().ContainSingle();
+        windows[0].WindowSeconds.Should().Be(30);
+    }
+
+    [Fact]
     public void Healthy_idle_moves_rx_clear_with_tx_frame_and_does_not_read_as_a_wedge()
     {
         var tracker = new ApAgentRadioHealthTracker();

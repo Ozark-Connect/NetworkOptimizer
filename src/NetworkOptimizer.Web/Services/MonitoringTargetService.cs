@@ -22,6 +22,7 @@ public class MonitoringTargetService : IMonitoringTargetService
     private readonly IAuditContext _audit;
     private readonly ILogger<MonitoringTargetService> _logger;
     private readonly SiteVantageDnsResolver? _dnsResolver;
+    private readonly Identity.ICallerContext? _caller;
 
     public MonitoringTargetService(
         SiteDbContextFactory siteDb,
@@ -30,8 +31,10 @@ public class MonitoringTargetService : IMonitoringTargetService
         Monitoring.PathMap.PathRouteRecorder routes,
         IAuditContext audit,
         ILogger<MonitoringTargetService> logger,
-        SiteVantageDnsResolver? dnsResolver = null)
+        SiteVantageDnsResolver? dnsResolver = null,
+        Identity.ICallerContext? caller = null)
     {
+        _caller = caller;
         _siteDb = siteDb;
         _siteContext = siteContext;
         _asnResolution = asnResolution;
@@ -177,8 +180,10 @@ public class MonitoringTargetService : IMonitoringTargetService
             row.HiddenAt = hidden ? DateTime.UtcNow : null;
             // Probing follows the listing, in both directions: removing a target stopped it, so
             // putting it back starts it again rather than leaving a restored row silently paused.
-            // A retired one stays dark regardless - the probe paths gate on RetiredAt.
-            row.Enabled = !hidden;
+            // A retired one stays dark regardless - the probe paths gate on RetiredAt. Recorded as the
+            // user's, so no counter resumes a removed row or reads a stale origin off a restored one.
+            if (hidden) row.MarkPaused(TargetPauseOrigin.User, CallerName(_caller), null, DateTime.UtcNow);
+            else row.MarkResumed(byUser: true);
             return new { field = "HiddenAt", hidden };
         });
 
@@ -210,9 +215,58 @@ public class MonitoringTargetService : IMonitoringTargetService
         {
             if (row.Enabled == enabled) return null;
             var before = row.Enabled;
-            row.Enabled = enabled;
-            return new { field = "Enabled", from = before, to = enabled };
+            var overridden = row.PauseOrigin;
+            // A person's pause or resume, recorded on the row so automatic runs never undo it.
+            if (enabled) row.MarkResumed(byUser: true);
+            else row.MarkPaused(TargetPauseOrigin.User, CallerName(_caller), reason: null, DateTime.UtcNow);
+            return new { field = "Enabled", from = before, to = enabled, resumedOver = enabled ? overridden?.ToString() : null };
         });
+
+    /// <inheritdoc />
+    public async Task<bool> SetEnabledOnAllWansAsync(int id, bool enabled, CancellationToken ct = default)
+    {
+        await using var db = CreateDb();
+        var row = await db.MonitoringTargets.FindAsync(new object?[] { id }, ct);
+        if (row == null)
+        {
+            _audit.SuppressNoChange();
+            return false;
+        }
+
+        var sameHost = PathEndTwins.IsPathEnd(row)
+            ? await db.MonitoringTargets.Where(t => t.Address == row.Address).ToListAsync(ct)
+            : new List<MonitoringTarget>();
+        var rows = SetEnabledOnAllWans(row, sameHost, enabled, CallerName(_caller), DateTime.UtcNow);
+        if (rows.Count == 0)
+        {
+            _audit.SuppressNoChange();
+            return true;
+        }
+        await db.SaveChangesAsync(ct);
+        _audit.SetTarget(row.TargetId, row.Name);
+        _audit.SetDetails(new { field = "Enabled", to = enabled, allWans = true, wans = rows.Select(r => r.WanInterface).ToList() });
+        return true;
+    }
+
+    /// <summary>
+    /// Pauses or resumes the row and the same path-end host's rows on the other WANs, each recorded as
+    /// the person's (so automatic runs never undo it). Returns the rows it changed.
+    /// </summary>
+    internal static List<MonitoringTarget> SetEnabledOnAllWans(MonitoringTarget row, IEnumerable<MonitoringTarget> sameHost,
+        bool enabled, string by, DateTime nowUtc)
+    {
+        var rows = new[] { row }.Concat(PathEndTwins.Of(row, sameHost)).Where(r => r.Enabled != enabled).ToList();
+        foreach (var r in rows)
+        {
+            if (enabled) r.MarkResumed(byUser: true);
+            else r.MarkPaused(TargetPauseOrigin.User, by, reason: null, nowUtc);
+        }
+        return rows;
+    }
+
+    /// <summary>The person a pause is recorded against: the caller's name ("local" with auth off), else "a user".</summary>
+    internal static string CallerName(Identity.ICallerContext? caller) =>
+        caller?.Current is { IsSystem: false, ActorName: { Length: > 0 } name } ? name : "a user";
 
     /// <inheritdoc />
     public Task<bool> SetPollIntervalAsync(int id, int seconds, CancellationToken ct = default) =>

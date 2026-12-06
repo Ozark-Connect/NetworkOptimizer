@@ -154,7 +154,10 @@ type RadioState struct {
 	Deltas         map[string]int64 `json:"counter_deltas,omitempty"`
 	DeltaSeconds   float64          `json:"delta_seconds,omitempty"`
 	CounterSources []string         `json:"counter_sources,omitempty"`
-	CollectedAt    time.Time        `json:"collected_at"`
+	// CountersAt dates the radio-stats tool pass Counters and Deltas come from. It lags
+	// CollectedAt, which is the mca-dump pass, and lets a reader skip a sample it already has.
+	CountersAt  *time.Time `json:"counters_at,omitempty"`
+	CollectedAt time.Time  `json:"collected_at"`
 }
 
 // ScanEntry is one neighbor a radio hears, from mca-dump's scan_table: the list the AP itself

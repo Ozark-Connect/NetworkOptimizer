@@ -21,7 +21,6 @@ public class ComponentDatabaseWriteTests
     /// </summary>
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
     {
-        "FlakyTargetsCard.razor",
         "InfluxSetupWizard.razor",
         "Settings.razor",
         "SfpModulesCard.razor",

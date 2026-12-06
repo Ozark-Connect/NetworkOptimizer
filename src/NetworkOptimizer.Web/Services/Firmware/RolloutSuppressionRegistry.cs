@@ -30,11 +30,39 @@ public class RolloutSuppressionRegistry
     private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _windowRefreshedAt = new();
     private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _darkRefreshedAt = new();
     private readonly ConcurrentDictionary<(string Site, string Vantage), DateTime> _wanDarkAt = new();
+    private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _carrierAt = new();
     private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _agentHoldAt = new();
     private readonly ConcurrentDictionary<string, DateTime> _consoleCyclingAt = new();
     private readonly ConcurrentDictionary<string, DateTime> _osCyclingAt = new();
     private readonly ConcurrentDictionary<string, DateTime> _siteActiveAt = new();
     private readonly ConcurrentDictionary<string, DateTime> _devicesQuietAt = new();
+    private readonly ConcurrentDictionary<string, DateTime> _restartActiveAt = new();
+    private readonly ConcurrentDictionary<(string Site, string Mac), DateTime> _restartWindowAt = new();
+    private readonly ConcurrentDictionary<string, DateTime> _restartSiteAt = new();
+
+    /// <summary>
+    /// Marks a device as inside a Device Restart's planned outage (the restarted device or one below it). Kept apart from
+    /// the rollout's own windows: the rollout orchestrator's <see cref="Clear"/> and <see cref="ClearSite"/> run on every
+    /// pass and would end a restart's window seconds after it opened. Only lapses, like <see cref="RefreshDark"/>.
+    /// </summary>
+    /// <param name="siteSlug">Site the device belongs to.</param>
+    /// <param name="deviceMac">Device MAC in any format.</param>
+    /// <param name="observedAt">When the window was last confirmed open.</param>
+    public void RefreshRestart(string siteSlug, string? deviceMac, DateTime observedAt)
+    {
+        var site = NormalizeSite(siteSlug);
+        var at = observedAt.ToUniversalTime();
+        _restartSiteAt[site] = at;
+        if (!string.IsNullOrWhiteSpace(deviceMac))
+            _restartWindowAt[(site, Normalize(deviceMac))] = at;
+    }
+
+    /// <summary>
+    /// Whether a Device Restart's planned outage is open anywhere on the site. For targets that name no device (a local
+    /// Custom target): which device they sit behind is unknown, so the whole site's restart window covers them.
+    /// </summary>
+    public bool IsInRestartWindow(string siteSlug, DateTime now) =>
+        _restartSiteAt.TryGetValue(NormalizeSite(siteSlug), out var at) && now.ToUniversalTime() - at <= WindowFreshness;
 
     /// <summary>
     /// Mutes every device's offline and reboot alerts on a site for <see cref="WindowFreshness"/> from now: a Change Control
@@ -78,6 +106,20 @@ public class RolloutSuppressionRegistry
     public void RefreshSiteActive(string siteSlug, DateTime observedAt) =>
         _siteActiveAt[NormalizeSite(siteSlug)] = observedAt.ToUniversalTime();
 
+    /// <summary>
+    /// Marks the site as having a device restart in flight (Dashboard Device Status). The rollout
+    /// holds its next wave while this is fresh.
+    /// </summary>
+    public void RefreshRestartActive(string siteSlug, DateTime observedAt) =>
+        _restartActiveAt[NormalizeSite(siteSlug)] = observedAt.ToUniversalTime();
+
+    /// <summary>Ends the site's restart window once the restart settles.</summary>
+    public void ClearRestartActive(string siteSlug) => _restartActiveAt.TryRemove(NormalizeSite(siteSlug), out _);
+
+    /// <summary>Whether a device restart is in flight on this site.</summary>
+    public bool IsRestartActive(string siteSlug, DateTime now) =>
+        _restartActiveAt.TryGetValue(NormalizeSite(siteSlug), out var at) && now.ToUniversalTime() - at <= WindowFreshness;
+
     /// <summary>Whether any rollout activity is happening on this site.</summary>
     public bool IsSiteActiveRollout(string siteSlug, DateTime now)
     {
@@ -100,6 +142,44 @@ public class RolloutSuppressionRegistry
     {
         if (string.IsNullOrWhiteSpace(deviceMac)) return;
         _darkRefreshedAt[(NormalizeSite(siteSlug), Normalize(deviceMac))] = observedAt.ToUniversalTime();
+    }
+
+    /// <summary>
+    /// Marks a device as cycling in an in-flight step, for the WAN it may carry: a cellular modem's
+    /// WAN is down while it flashes and boots, and for a carrier attach after it reports back. Lapses
+    /// like <see cref="RefreshDark"/> rather than ending when the step settles, because that attach
+    /// outlasts the device's return; <see cref="ClearCarrier"/> ends it for a step that never went down.
+    /// </summary>
+    /// <param name="siteSlug">Site the device belongs to.</param>
+    /// <param name="deviceMac">Device MAC in any format.</param>
+    /// <param name="observedAt">When the window was last confirmed open.</param>
+    public void RefreshCarrier(string siteSlug, string? deviceMac, DateTime observedAt)
+    {
+        if (string.IsNullOrWhiteSpace(deviceMac)) return;
+        _carrierAt[(NormalizeSite(siteSlug), Normalize(deviceMac))] = observedAt.ToUniversalTime();
+    }
+
+    /// <summary>Ends a device's carrier window at once (its step was refused or never took it down).</summary>
+    public void ClearCarrier(string siteSlug, string? deviceMac)
+    {
+        if (string.IsNullOrWhiteSpace(deviceMac)) return;
+        _carrierAt.TryRemove((NormalizeSite(siteSlug), Normalize(deviceMac)), out _);
+    }
+
+    /// <summary>
+    /// Whether the WAN a device carries is expected down: the device is cycling in a rollout step,
+    /// or inside a Device Restart's planned outage.
+    /// </summary>
+    /// <param name="siteSlug">Site the device belongs to.</param>
+    /// <param name="deviceMac">Device MAC in any format.</param>
+    /// <param name="now">Current time.</param>
+    public bool IsCarrierCycling(string siteSlug, string? deviceMac, DateTime now)
+    {
+        if (string.IsNullOrWhiteSpace(deviceMac)) return false;
+        var key = (NormalizeSite(siteSlug), Normalize(deviceMac));
+        var utcNow = now.ToUniversalTime();
+        return (_carrierAt.TryGetValue(key, out var at) && utcNow - at <= WindowFreshness)
+            || (_restartWindowAt.TryGetValue(key, out var restartAt) && utcNow - restartAt <= WindowFreshness);
     }
 
     /// <summary>
@@ -193,7 +273,8 @@ public class RolloutSuppressionRegistry
 
         var key = (site, Normalize(deviceMac));
         return (_windowRefreshedAt.TryGetValue(key, out var at) && utcNow - at <= WindowFreshness)
-            || (_darkRefreshedAt.TryGetValue(key, out var darkAt) && utcNow - darkAt <= WindowFreshness);
+            || (_darkRefreshedAt.TryGetValue(key, out var darkAt) && utcNow - darkAt <= WindowFreshness)
+            || (_restartWindowAt.TryGetValue(key, out var restartAt) && utcNow - restartAt <= WindowFreshness);
     }
 
     /// <summary>Drops every window a site holds (rollout finished, aborted, or the site went away).</summary>
@@ -205,7 +286,7 @@ public class RolloutSuppressionRegistry
         // The console and OS cycle windows are deliberately NOT cleared: they lapse on their own.
         // A console restart takes devices dark for a minute or two AFTER the plan completes, and
         // clearing here let four devices alert 87 s past a rollout that had already finished.
-        // The dark-set and WAN-dark windows lapse for the same reason.
+        // The dark-set and WAN-dark windows lapse for the same reason. Device Restart windows are not the rollout's to end.
         foreach (var key in _windowRefreshedAt.Keys.Where(k => k.Site == site).ToList())
             _windowRefreshedAt.TryRemove(key, out _);
         foreach (var key in _agentHoldAt.Keys.Where(k => k.Site == site).ToList())

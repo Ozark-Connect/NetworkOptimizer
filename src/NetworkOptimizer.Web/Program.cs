@@ -1,3 +1,4 @@
+using NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 using NetworkOptimizer.Web.Services.ChangeControl;
 using NetworkOptimizer.Web.Services.Monitoring;
 using NetworkOptimizer.Web.Services.Monitoring.IspHealth;
@@ -20,6 +21,7 @@ using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.Authorization;
 using NetworkOptimizer.Web.Services.CableModemProviders;
 using NetworkOptimizer.Web.Services.CellularModemProviders;
+using NetworkOptimizer.Web.Services.DeviceRestart;
 using NetworkOptimizer.Web.Services.Gates;
 using NetworkOptimizer.Web.Services.Identity;
 using NetworkOptimizer.Web.Services.Licensing;
@@ -761,6 +763,7 @@ builder.Services.AddScoped<MonitoringReadinessService>();
 // default site's included. Scoped resolution forwards to the current site's
 // client so chart endpoints and pages read that site's buckets; singleton
 // consumers inject the registry and pin GetDefault().
+builder.Services.AddSiteScopedRegistry<NetworkOptimizer.Web.Services.Monitoring.CounterStepGuardRegistry>();
 builder.Services.AddSiteScopedRegistry<MonitoringInfluxRegistry>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<MonitoringInfluxRegistry>()
     .GetFor(sp.GetRequiredService<SiteContextService>().Slug));
@@ -787,6 +790,10 @@ builder.Services.AddScoped(sp => sp.GetRequiredService<NetworkOptimizer.Web.Serv
 // PhysicalLinkResolver, report cache, and compute state) per site; scoped
 // resolution forwards to the current site's instance.
 builder.Services.AddSiteScopedRegistry<NetworkOptimizer.Web.Services.Monitoring.IspHealth.IspHealthRegistry>();
+// LAN Health: one engine per site, ticked from the site's Change Control engine loop.
+builder.Services.AddSiteScopedRegistry<NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthRegistry>();
+builder.Services.AddMutatingService<ILanHealthService, LanHealthService>();
+builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.LanHealth.SwitchPortLinkSink>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<NetworkOptimizer.Web.Services.Monitoring.IspHealth.IspHealthRegistry>()
     .GetFor(sp.GetRequiredService<SiteContextService>().Slug));
 // Scoped - forwards to the current site's Influx client and database.
@@ -839,6 +846,8 @@ builder.Services.AddSingleton<NetworkOptimizer.Monitoring.Probes.IProbeExecutor>
 // analysis at a hostname override the way the site's clients resolve it.
 builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.SiteVantageDnsResolver>();
 builder.Services.AddScoped<NetworkOptimizer.Web.Services.Monitoring.ProbeExecutorFactory>();
+builder.Services.AddMutatingService<IClientPingService, ClientPingService>();
+builder.Services.AddMutatingService<ILinkSpeedHistory, LinkSpeedHistory>();
 // Data-plane check behind device offline alerts: tells an outage from a device that only stopped
 // reporting to UniFi Network. Resolved by the per-site DeviceStateAlertEvaluator.
 builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.IDeviceReachabilityProbe,
@@ -864,6 +873,7 @@ builder.Services.AddMutatingService<ISfpModulePollService, SfpModulePollService>
 // terms as monitoring collection (default always runs; non-default sites start/stop on site
 // enable/disable), and its reconcile tick also starts plans whose scheduled time has come.
 builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Firmware.RolloutSuppressionRegistry>();
+builder.Services.AddSingleton<NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanLinkFaults>();
 builder.Services.AddSiteScopedRegistry<NetworkOptimizer.Web.Services.Firmware.FirmwareRolloutRegistry>();
 builder.Services.AddHostedService(sp =>
     sp.GetRequiredService<NetworkOptimizer.Web.Services.Firmware.FirmwareRolloutRegistry>());
@@ -882,6 +892,12 @@ builder.Services.AddMutatingService<NetworkOptimizer.Web.Services.Firmware.IFirm
         sp.GetRequiredService<NetworkOptimizer.Web.Services.Firmware.FirmwareRolloutRegistry>().GetFor(slug),
         ActivatorUtilities.CreateInstance<NetworkOptimizer.Web.Services.Firmware.FirmwareCommandClient>(sp, slug));
 });
+// Device restart (Dashboard Device Status): one executor runs every site's requests, root first,
+// and the page-facing service writes them through the gate.
+builder.Services.AddSingleton<PoeDrawMemory>();
+builder.Services.AddSiteScopedRegistry<DeviceRestartExecutor>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DeviceRestartExecutor>());
+builder.Services.AddMutatingService<IDeviceRestartService, DeviceRestartService>();
 // Change Control: config snapshots, change detection, plans. One engine per site.
 builder.Services.AddChangeControl();
 builder.Services.AddMutatingService<IChangeControlService, ChangeControlService>();
@@ -1004,6 +1020,7 @@ builder.Services.AddMutatingService<IWiFiScanService>(sp => sp.GetRequiredServic
 // Mesh backhaul re-scan (Optimize Mesh button); scoped - forwards to the current
 // site's UniFiSshService.
 builder.Services.AddMutatingService<IMeshOptimizationService, MeshOptimizationService>();
+builder.Services.AddScoped<MeshRepairSession>();
 builder.Services.AddScoped<ApMapService>();
 // GetApMapMarkersAsync stays ungated - every map draws AP markers from it, including a Viewer's.
 builder.Services.AddMutatingService<IApMapAdminService>(sp => sp.GetRequiredService<ApMapService>());
@@ -1347,6 +1364,19 @@ using (var scope = app.Services.CreateScope())
             using var siteDb = new NetworkOptimizerDbContext(siteOptions);
             NetworkOptimizer.Storage.MigrationSafety.MigrateWithFriendlyErrors(siteDb);
 
+            // The same journal mode as the main database: an imported site database arrives in DELETE mode.
+            // Its own try: a busy file must not stop the sites after it from migrating.
+            try
+            {
+                var (siteModeBefore, siteMode, _, _) = StartupHelpers.ApplyJournalMode(siteDb, siteDbPath);
+                if (siteModeBefore != siteMode)
+                    app.Logger.LogInformation("Site {Slug} database journal mode: {Before} -> {After}", site.Slug, siteModeBefore, siteMode);
+            }
+            catch (Exception ex)
+            {
+                app.Logger.LogWarning(ex, "Could not set the journal mode of site {Slug}'s database", site.Slug);
+            }
+
             // The CrowdSec CTI cache is instance-wide now: carry this site's unexpired answers over.
             try
             {
@@ -1411,10 +1441,9 @@ using (var scope = app.Services.CreateScope())
 
     // FUSE/network filesystems (Unraid shfs, mergerfs, NFS, SMB) don't support the shared-memory
     // mmap that WAL mode requires, causing silent database corruption. Use DELETE mode instead.
-    var (isFuseFs, detectedFsType) = StartupHelpers.DetectFilesystem(dbPath);
+    var (_, _, isFuseFs, detectedFsType) = StartupHelpers.ApplyJournalMode(db, dbPath);
     if (isFuseFs)
     {
-        db.Database.ExecuteSqlRaw("PRAGMA journal_mode=DELETE;");
         app.Logger.LogWarning(
             "FUSE/network filesystem detected ({FilesystemType}) - using DELETE journal mode to prevent database corruption. " +
             "To use WAL mode (better performance), store the database on a direct filesystem " +
@@ -1422,8 +1451,6 @@ using (var scope = app.Services.CreateScope())
     }
     else
     {
-        // Ensure WAL mode - config imports replace the DB with a DELETE-mode copy
-        db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
         app.Logger.LogInformation("Database journal mode: WAL (filesystem: {FilesystemType})", detectedFsType);
     }
 
@@ -1844,17 +1871,17 @@ static Dictionary<string, string?> LoadWindowsRegistrySettings()
 record UpnpNoteRequest(string HostIp, string Port, string Protocol, string? Note);
 
 // Request DTO for AP location upsert
-record ApLocationRequest(double Latitude, double Longitude, int? Floor = 1);
+record ApLocationRequest(double Latitude, double Longitude, int? Floor = 1, double? HeightM = null);
 
 // Request DTOs for building/floor plan API
 record BuildingRequest(string Name, double CenterLatitude, double CenterLongitude);
 record FloorRequest(int FloorNumber, string Label, double SwLatitude, double SwLongitude, double NeLatitude, double NeLongitude);
 record FloorUpdateRequest(double? SwLatitude = null, double? SwLongitude = null, double? NeLatitude = null,
     double? NeLongitude = null, double? Opacity = null, string? WallsJson = null, string? Label = null,
-    string? FloorMaterial = null);
+    string? FloorMaterial = null, string? StairsJson = null, string? CabinetsJson = null);
 record FloorImageUpdateRequest(double? SwLatitude = null, double? SwLongitude = null, double? NeLatitude = null,
     double? NeLongitude = null, double? Opacity = null, double? RotationDeg = null, string? CropJson = null,
-    string? Label = null);
+    string? Label = null, bool? Mirrored = null);
 
 // Adapter to bridge ISecretDecryptor (Alerts project) to ICredentialProtectionService (Storage project)
 class SecretDecryptorAdapter(NetworkOptimizer.Storage.Services.ICredentialProtectionService inner) : NetworkOptimizer.Alerts.Delivery.ISecretDecryptor
@@ -1885,6 +1912,36 @@ class DigestStateStoreAdapter(NetworkOptimizer.Storage.Interfaces.ISettingsRepos
 
 static partial class StartupHelpers
 {
+    /// <summary>
+    /// Puts a database in WAL mode, or DELETE mode on a FUSE or network filesystem where WAL's shared memory
+    /// corrupts it. Run on every start for every database: SQLite keeps the mode in the file, and a config
+    /// import replaces each database with a DELETE-mode copy, where any reader blocks the writers.
+    /// </summary>
+    /// <returns>The mode before, the mode after, whether the filesystem rules out WAL, and its type.</returns>
+    internal static (string Before, string After, bool IsFuse, string FilesystemType) ApplyJournalMode(DbContext db, string dbPath)
+    {
+        var (isFuse, fsType) = DetectFilesystem(dbPath);
+        var conn = db.Database.GetDbConnection();
+        var opened = conn.State != System.Data.ConnectionState.Open;
+        if (opened) conn.Open();
+        try
+        {
+            string Pragma(string sql)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = sql;
+                return (cmd.ExecuteScalar() as string ?? "").ToLowerInvariant();
+            }
+            var before = Pragma("PRAGMA journal_mode;");
+            var after = Pragma(isFuse ? "PRAGMA journal_mode=DELETE;" : "PRAGMA journal_mode=WAL;");
+            return (before, after, isFuse, fsType);
+        }
+        finally
+        {
+            if (opened) conn.Close();
+        }
+    }
+
     /// <summary>
     /// Resolves the plain-HTTP bindings the app would use today from
     /// ASPNETCORE_URLS / ASPNETCORE_HTTP_PORTS (default http://*:8042), so the

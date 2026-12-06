@@ -89,8 +89,11 @@
     <p class="page-description">Configure Network Optimizer connections and preferences</p>
 </div>
 
-<div class="wifi-view-tabs-wrapper settings-tabs-wrapper">
-    <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-left" onclick="this.parentElement.querySelector('.wifi-view-tabs').scrollBy({left: -200, behavior: 'smooth'})"><AppIcon Name="chevron-left" /></button>
+@* The search box sits beside the strip, not inside its wrapper: the scroll arrows are positioned over
+   the wrapper, so on mobile, where the search wraps to a second row, they would span both rows. *@
+<div class="settings-tabs-bar">
+<div class="wifi-view-tabs-wrapper">
+    <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-left" onclick="scrollTabStrip(this, -1)"><AppIcon Name="chevron-left" /></button>
     <div class="wifi-view-tabs">
         <button class="wifi-view-tab @(_activeTab == "connection" ? "active" : "")"
                 @onclick="@(() => SetActiveTab("connection"))">
@@ -163,7 +166,8 @@
             </NotAuthorized>
         </AuthorizeView>
     </div>
-    <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-right" onclick="this.parentElement.querySelector('.wifi-view-tabs').scrollBy({left: 200, behavior: 'smooth'})"><AppIcon Name="chevron-right" /></button>
+    <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-right" onclick="scrollTabStrip(this, 1)"><AppIcon Name="chevron-right" /></button>
+</div>
     @* Every tab renders at once and is shown by class, so a hit is already on the page - selection
        switches tab and rings the card rather than navigating. *@
     <AppSearchBox Area="Settings" Placeholder="Search settings" OnSelect="GoToSearchHitAsync"
@@ -919,7 +923,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">Monitoring</h2>
                 <a href="/monitoring" class="settings-title-link" data-tooltip="Open Monitoring">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
             @if (_monitoringSettings?.SnmpDetectionState == SnmpDetectionState.EnabledV2c || _monitoringSettings?.SnmpDetectionState == SnmpDetectionState.EnabledV3Only || _monitoringSettings?.SnmpDetectionState == SnmpDetectionState.Working)
@@ -1156,7 +1160,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">Adaptive SQM Monitor (Optional)</h2>
                 <a href="/sqm" class="settings-title-link" data-tooltip="Open Adaptive SQM">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
             <span class="status-badge status-@tcMonitorStatus.ToLower()">@tcMonitorStatus</span>
@@ -1213,7 +1217,7 @@
                 @if (_monitoringSettings?.ShowCellularTab == true)
                 {
                     <a href="/monitoring?tab=cellular" class="settings-title-link" data-tooltip="Open Cellular Stats">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                        <LinkOutIcon Size="14" />
                     </a>
                 }
             </div>
@@ -1642,7 +1646,7 @@
                 @if (_monitoringSettings?.ShowCmTab == true)
                 {
                     <a href="/monitoring?tab=cm" class="settings-title-link" data-tooltip="Open CM Stats">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                        <LinkOutIcon Size="14" />
                     </a>
                 }
             </div>
@@ -1924,7 +1928,7 @@
                 @if (_monitoringSettings?.ShowOntTab == true)
                 {
                     <a href="/monitoring?tab=ont" class="settings-title-link" data-tooltip="Open ONT Stats">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                        <LinkOutIcon Size="14" />
                     </a>
                 }
             </div>
@@ -2191,7 +2195,7 @@
                 @if (_monitoringSettings?.ShowStarlinkTab == true)
                 {
                     <a href="/monitoring?tab=starlink" class="settings-title-link" data-tooltip="Open Starlink Stats">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                        <LinkOutIcon Size="14" />
                     </a>
                 }
             </div>
@@ -2378,7 +2382,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">Live Traffic</h2>
                 <a href="/monitoring/live-traffic" class="settings-title-link" data-tooltip="Open Live Traffic">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
         </div>
@@ -2422,7 +2426,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">Custom Apps</h2>
                 <a href="/monitoring/live-traffic" class="settings-title-link" data-tooltip="Open Live Traffic">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
         </div>
@@ -2450,7 +2454,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">LAN Speed Test Settings</h2>
                 <a href="/speedtest" class="settings-title-link" data-tooltip="Open LAN Speed Test">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
             @if (_multiSiteEnabled)
@@ -2520,7 +2524,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">External Speed Test Servers</h2>
                 <a href="/client-wan-speedtest" class="settings-title-link" data-tooltip="Open Client WAN Test">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
             @if (_multiSiteEnabled)
@@ -2728,7 +2732,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">Security Audit</h2>
                 <a href="/audit" class="settings-title-link" data-tooltip="Open Security Audit">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
         </div>
@@ -2818,6 +2822,17 @@
             </div>
 
             <div class="form-group" style="margin-top: 1.5rem;">
+                <label class="form-label">Data Retention</label>
+                <select class="form-control" @bind="auditReportRetentionDays" style="width: 160px;">
+                    @foreach (var days in AuditSettingsValidation.ReportRetentionDayOptions)
+                    {
+                        <option value="@days">@(days == 365 ? "1 year" : $"{days} days")</option>
+                    }
+                </select>
+                <small class="form-help">How long each audit keeps its findings and PDF report. The latest audit always keeps them. Default: @AuditSettingsValidation.DefaultReportRetentionDays days.</small>
+            </div>
+
+            <div class="form-group" style="margin-top: 1.5rem;">
                 <label class="checkbox-label">
                     <input type="checkbox" @bind="allowGuestPublicDns" />
                     <span>Allow Guest / Hotspot Public DNS</span>
@@ -2887,7 +2902,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">@(SiteContext.IsDefault ? "Alert Channels" : "Site-Specific Alert Channels")</h2>
                 <a href="/alerts" class="settings-title-link" data-tooltip="Open Alerts &amp; Schedule">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
             <div class="card-header-badges">
@@ -3212,7 +3227,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">Threat Intelligence</h2>
                 <a href="/threats" class="settings-title-link" data-tooltip="Open Threat Intelligence">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
             @if (_multiSiteEnabled && SiteContext.IsDefault)
@@ -3304,7 +3319,7 @@
             <div class="card-header-left">
                 <h2 class="card-title">MaxMind GeoIP</h2>
                 <a href="/threats?tab=geographic" class="settings-title-link" data-tooltip="Open Threat Intelligence - Geographic">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                    <LinkOutIcon Size="14" />
                 </a>
             </div>
             @if (_multiSiteEnabled)
@@ -4027,7 +4042,7 @@
                                                                             }
                                                                             @if (AgentVersionOutdated(agent))
                                                                             {
-                                                                                <span class="status-warning" data-tooltip="A newer agent release (v@(AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgentVersion))) is available. Update agents whenever a release calls for it.">
+                                                                                <span class="status-warning" data-tooltip="A newer agent release (v@(AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgent))) is available. Update agents whenever a release calls for it.">
                                                                                     Agent needs update
                                                                                 </span>
                                                                                 <button class="btn btn-sm btn-secondary"
@@ -4037,7 +4052,7 @@
                                                                             }
                                                                             else if (AgentUpdateAvailable(agent))
                                                                             {
-                                                                                <span class="text-muted" data-tooltip="Agent v@(AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgentVersion)) is available. Updating is optional unless you want what it adds.">
+                                                                                <span class="text-muted" data-tooltip="Agent v@(AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgent)) is available. Updating is optional unless you want what it adds.">
                                                                                     Update available
                                                                                 </span>
                                                                                 <button class="btn btn-sm btn-secondary"
@@ -4320,9 +4335,26 @@
 <SponsorshipBanner AlwaysShow="true" />
 
 <style>
+    .settings-tabs-bar {
+        display: flex;
+        align-items: stretch;
+        margin-bottom: 1.5rem;
+    }
+
+    .settings-tabs-bar > .wifi-view-tabs-wrapper {
+        flex: 1 1 auto;
+        min-width: 0;
+        margin-bottom: 0;
+    }
+
     @@media (max-width: 768px) {
-        .settings-tabs-wrapper {
+        .settings-tabs-bar {
             flex-wrap: wrap;
+            margin-bottom: 0.75rem;
+        }
+
+        .settings-tabs-bar > .wifi-view-tabs-wrapper {
+            flex-basis: 100%;
         }
     }
 
@@ -5330,7 +5362,7 @@
         NetworkOptimizer.Core.Helpers.VersionUtilities.IsOlderThan(agent.LastVersion, AppVersionInfo.RequiredAgentVersion);
 
     private static bool AgentUpdateAvailable(SiteAgent agent) =>
-        NetworkOptimizer.Core.Helpers.VersionUtilities.IsOlderThan(agent.LastVersion, AppVersionInfo.LatestAgentVersion);
+        AppVersionInfo.IsBehindLatestAgent(agent.LastVersion);
 
     // Which agent row is showing its upgrade one-liner. The install script
     // preserves an enrolled agent.json, so the upgrade command is the install
@@ -5781,6 +5813,7 @@
     private readonly Dictionary<string, string> auditFieldErrors = new();
     private bool allowGuestPublicDns = false;
     private int unusedPortInactivityDays = 15;
+    private int auditReportRetentionDays = AuditSettingsValidation.DefaultReportRetentionDays;
     private int namedPortInactivityDays = 45;
     private int pdfTopSourcesRows = NetworkOptimizer.Reports.ThreatSummaryData.DefaultTopSourcesRows;
     private int pdfCategoryRows = NetworkOptimizer.Reports.ThreatSummaryData.DefaultCategoryRows;
@@ -8940,6 +8973,7 @@
             var namedPortDays = await SystemSettings.GetAsync(SiteContext.Slug, "audit:namedPortInactivityDays");
             var topSourcesRows = await SystemSettings.GetAsync(SiteContext.Slug, ThreatReportRows.TopSourcesSettingKey);
             var categoryRows = await SystemSettings.GetAsync(SiteContext.Slug, ThreatReportRows.CategoryRowsSettingKey);
+            var reportRetention = await SystemSettings.GetAsync(SiteContext.Slug, AuditSettingsValidation.ReportRetentionDaysKey);
 
             allowAppleStreamingOnMainNetwork = appleStreaming?.ToLower() == "true";
             allowAllStreamingOnMainNetwork = allStreaming?.ToLower() == "true";
@@ -8963,6 +8997,7 @@
                 ? topRows : NetworkOptimizer.Reports.ThreatSummaryData.DefaultTopSourcesRows;
             pdfCategoryRows = int.TryParse(categoryRows, out var catRows) && catRows > 0
                 ? catRows : NetworkOptimizer.Reports.ThreatSummaryData.DefaultCategoryRows;
+            auditReportRetentionDays = AuditSettingsValidation.ReportRetentionDays(reportRetention);
         }
         catch (Exception ex)
         {
@@ -9002,6 +9037,7 @@
                 ["audit:namedPortInactivityDays"] = namedPortInactivityDays.ToString(),
                 [ThreatReportRows.TopSourcesSettingKey] = pdfTopSourcesRows.ToString(),
                 [ThreatReportRows.CategoryRowsSettingKey] = pdfCategoryRows.ToString(),
+                [AuditSettingsValidation.ReportRetentionDaysKey] = auditReportRetentionDays.ToString(),
             };
 
             // Each error shows under its field; the line by the button says why nothing saved.

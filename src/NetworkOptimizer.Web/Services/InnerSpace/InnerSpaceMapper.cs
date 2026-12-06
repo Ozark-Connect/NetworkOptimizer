@@ -1,7 +1,7 @@
 namespace NetworkOptimizer.Web.Services.InnerSpace;
 
 /// <summary>What the scan of one plan adds beyond InnerSpace's shapes.</summary>
-public sealed record ScanInfo(List<ScannedOpening> Openings, int? Story);
+public sealed record ScanInfo(List<ScannedOpening> Openings, int? Story, List<ScannedCabinet>? Cabinets = null);
 
 /// <summary>
 /// Turns an InnerSpace project into building templates in local meters. Pure: the caller fetches
@@ -173,6 +173,14 @@ public static class InnerSpaceMapper
             && m.Model.Equals(a.Model, StringComparison.OrdinalIgnoreCase)
             && (m.Position - a.Position).Length < 0.5)));
 
+        // 5b. Cabinets the scan found.
+        foreach (var c in scan?.Cabinets ?? new List<ScannedCabinet>())
+        {
+            var cab = new ImportCabinet { Kind = c.Kind };
+            cab.Corners.AddRange(c.Corners);
+            floor.Cabinets.Add(cab);
+        }
+
         // 6. The floor image: InnerSpace centers it on the shape origin.
         if (map?.UrlImage != null && imageSizes.TryGetValue(plan.Id, out var size) && size.Width > 0 && size.Height > 0)
         {
@@ -259,6 +267,8 @@ public static class InnerSpaceMapper
             for (var i = 0; i < w.Points.Count; i++) w.Points[i] = T(w.Points[i]);
         foreach (var f in floor.Footprints)
             for (var i = 0; i < f.Count; i++) f[i] = T(f[i]);
+        foreach (var c in floor.Cabinets)
+            for (var i = 0; i < c.Corners.Count; i++) c.Corners[i] = T(c.Corners[i]);
         var deg = rotationRad * 180 / Math.PI;
         foreach (var a in floor.Aps)
         {
@@ -579,7 +589,7 @@ public static class InnerSpaceMapper
                 if (floor.Footprints.Count == 0)
                 {
                     // An image-only floor has nothing to split by: it stays whole with the largest building.
-                    if (cluster == biggest) t.Floors.Add(Copy(floor, floor.Walls, floor.Aps, floor.Footprints, floor.Image));
+                    if (cluster == biggest) t.Floors.Add(Copy(floor, floor.Walls, floor.Aps, floor.Footprints, floor.Image, floor.Cabinets));
                     continue;
                 }
                 var mine = cluster.Parts.Where(p => p.Floor == floor).Select(p => p.Footprint).ToList();
@@ -588,7 +598,8 @@ public static class InnerSpaceMapper
                 bool Mine(Vec2 p) => Owner(p, mine, others);
                 t.Floors.Add(Copy(floor,
                     floor.Walls.Where(w => Mine(PlanGeometry.Centroid(w.Points))),
-                    floor.Aps.Where(a => Mine(a.Position)), mine, image: null));
+                    floor.Aps.Where(a => Mine(a.Position)), mine, image: null,
+                    floor.Cabinets.Where(c => Mine(PlanGeometry.Centroid(c.Corners)))));
             }
             parts.Add(t);
         }
@@ -616,7 +627,7 @@ public static class InnerSpaceMapper
     }
 
     private static ImportFloor Copy(ImportFloor floor, IEnumerable<ImportPolyline> walls, IEnumerable<ImportAp> aps,
-        IEnumerable<List<Vec2>> footprints, ImportImage? image)
+        IEnumerable<List<Vec2>> footprints, ImportImage? image, IEnumerable<ImportCabinet> cabinets)
     {
         var copy = new ImportFloor
         {
@@ -638,6 +649,12 @@ public static class InnerSpaceMapper
                 Position = a.Position, HeightM = a.HeightM, OrientationDeg = a.OrientationDeg,
             });
         foreach (var f in footprints) copy.Footprints.Add(f.ToList());
+        foreach (var c in cabinets)
+        {
+            var cab = new ImportCabinet { Kind = c.Kind };
+            cab.Corners.AddRange(c.Corners);
+            copy.Cabinets.Add(cab);
+        }
         if (image != null)
             copy.Image = new ImportImage
             {
@@ -672,6 +689,7 @@ public static class InnerSpaceMapper
         {
             foreach (var w in f.Walls) for (var i = 0; i < w.Points.Count; i++) w.Points[i] -= c;
             foreach (var fp in f.Footprints) for (var i = 0; i < fp.Count; i++) fp[i] -= c;
+            foreach (var cab in f.Cabinets) for (var i = 0; i < cab.Corners.Count; i++) cab.Corners[i] -= c;
             foreach (var a in f.Aps) a.Position -= c;
             if (f.Image != null) f.Image.Center -= c;
         }

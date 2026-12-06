@@ -288,7 +288,11 @@ public sealed class ChangeEvaluator : IChangeEvaluator
             if (!string.Equals(before.NetworkAppVersion, after.NetworkAppVersion, StringComparison.OrdinalIgnoreCase))
                 before = ConfigDiffEngine.InAfterIds(before, after);
             List<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup>? liveGroups = null;
-            try { liveGroups = await connection.Client!.GetFirewallGroupsAsync(ct); }
+            try
+            {
+                liveGroups = await connection.Client!.GetFirewallGroupsAsync(ct);
+                await connection.Client.ResolveDynamicFirewallGroupsAsync(liveGroups, ct);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogDebug(ex, "Change Control impact diff: live firewall groups unavailable");

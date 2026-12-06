@@ -4,7 +4,7 @@
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
-import { renderFilterReset, isFiltered } from './chart-filter.js?v=6';
+import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 
 const PALETTE = ['#2ba89a', '#3b82f6', '#a78bfa', '#ef5858', '#f59e0b', '#10b981'];
 const POLL_MS = 60000;
@@ -381,6 +381,12 @@ export async function mount(elId, fromISO = null, toISO = null, hidden = null) {
     badgesEl = document.createElement('div');
     badgesEl.className = 'wan-filter-badges isp-chart-badges';
     el.parentElement.insertBefore(badgesEl, el.nextSibling);
+    attachSeriesFocus(el.parentElement, {
+        chips: () => badgesEl, chipKey: 'asn', stats: () => null,
+        ids: () => asnMeta.map(m => m.name),
+        seriesOf: name => [name],
+        isShown: name => seriesVisibility[name] !== false,
+    });
 
     chart = new ApexCharts(el, buildOpts());
     await chart.render();

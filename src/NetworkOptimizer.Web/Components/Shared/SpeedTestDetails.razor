@@ -15,6 +15,9 @@
 @inject ITailscaleDirectory Tailscale
 @inject IClientIcons ClientIcons
 @inject IJSRuntime JS
+@inject NavigationManager Nav
+@inject NetworkOptimizer.Web.Services.Monitoring.LanHealth.ILanHealthService LanHealth
+@inject NetworkOptimizer.Web.Services.Monitoring.ILinkSpeedHistory LinkSpeedHistory
 
 @if (!PathOnly)
 {
@@ -63,11 +66,9 @@
                 }
                 @if (_isLanDevice && !HideClientDashboardLink)
                 {
-                    <a href="/client-dashboard?ip=@Result.DeviceHost&tab=speed&range=30d" class="btn-action-icon"
+                    <a href="@ClientPerformanceLink.Href(Result.ClientMac, Result.DeviceHost, "tab=speed&range=30d")" class="btn-action-icon"
                        data-tooltip="View full speed and signal history" data-tooltip-hover-only>
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                        </svg>
+                        <LinkOutIcon Size="14" />
                     </a>
                 }
                 @if (_canOperate && AvailableWans.Count >= 2 && OnWanReassigned.HasDelegate)
@@ -135,7 +136,7 @@
                @onclick:stopPropagation data-tooltip="Go to Live View at this time" data-tooltip-hover-only>
                 <span class="hide-mobile">@TestTime.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture)</span>
                 <span class="show-mobile">@TimeFormatHelper.FormatRelativeTimeShort(TestTime)</span>
-                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+                <LinkOutIcon Size="13" />
             </a>
         }
         else
@@ -198,7 +199,10 @@
         @if (PathAnalysis.Path.IsValid)
         {
             <div class="path-summary">
-                <div class="path-max-speed">
+                @* The max is the bottleneck's speed: with one bottleneck, it opens that link's LAN Health page. *@
+                @{ var maxLink = PathAnalysis.Path.HasRealBottleneck ? BottleneckLanLink() : null; }
+                <div class="path-max-speed @(maxLink != null ? "has-lan-health" : "")" @onclick="() => OpenLanLink(maxLink)"
+                     data-tooltip="@(maxLink != null ? "The slowest link in the path sets this. Click for LAN Health." : null)">
                     <span class="speed-value">@FormatPathMaxSpeed()</span>
                     <span class="speed-label">max</span>
                 </div>
@@ -242,6 +246,7 @@
                         }
                     </div>
                 }
+                @SummaryEnd
             </div>
 
             @if (PathAnalysis.Path.Hops.Count > 0)
@@ -278,9 +283,9 @@
                                     var linkSpeed = GetLinkSpeed(lastHop, nextHopGlobal);
                                     var isWirelessLink = lastHop.IsWirelessEgress || nextHopGlobal.IsWirelessIngress;
                                     var isBottleneckLink = IsBottleneckLink(lastHop, nextHopGlobal, isWirelessLink, linkSpeed);
-                                    var turnTooltip = GetConnectorTooltip(lastHop, nextHopGlobal, isWirelessLink, isBottleneckLink);
+                                    var turnTooltip = ConnectorTip(lastHop, nextHopGlobal, isWirelessLink, isBottleneckLink);
 
-                                    <div class="path-connector path-turn turn-left @(isBottleneckLink ? "bottleneck" : "") @(isWirelessLink ? "wireless" : "")" data-link="@lastGlobalIdx" data-tooltip="@turnTooltip" data-tooltip-html data-tooltip-interactive="@(isWirelessLink ? "" : null)">
+                                    <div class="path-connector path-turn turn-left @(isBottleneckLink ? "bottleneck" : "") @(isWirelessLink ? "wireless" : "") @LanLinkClass(lastHop, nextHopGlobal)" data-link="@lastGlobalIdx" @onclick="() => OpenLanLink(lastHop, nextHopGlobal)" data-tooltip="@turnTooltip" data-tooltip-html data-tooltip-interactive="@(isWirelessLink ? "" : null)">
                                         @if (isWirelessLink)
                                         {
                                             @RenderSignalBars(lastHop, nextHopGlobal)
@@ -309,9 +314,9 @@
                                     var linkSpeed = GetLinkSpeed(hop, nextHopGlobal);
                                     var isWirelessLink = hop.IsWirelessEgress || nextHopGlobal.IsWirelessIngress;
                                     var isBottleneckLink = IsBottleneckLink(hop, nextHopGlobal, isWirelessLink, linkSpeed);
-                                    var connectorTooltip1 = GetConnectorTooltip(hop, nextHopGlobal, isWirelessLink, isBottleneckLink);
+                                    var connectorTooltip1 = ConnectorTip(hop, nextHopGlobal, isWirelessLink, isBottleneckLink);
 
-                                    <div class="path-connector arrow-left @(isBottleneckLink ? "bottleneck" : "") @(isWirelessLink ? "wireless" : "")" data-link="@globalIdx" data-tooltip="@connectorTooltip1" data-tooltip-html data-tooltip-interactive="@(isWirelessLink ? "" : null)">
+                                    <div class="path-connector arrow-left @(isBottleneckLink ? "bottleneck" : "") @(isWirelessLink ? "wireless" : "") @LanLinkClass(hop, nextHopGlobal)" data-link="@globalIdx" @onclick="() => OpenLanLink(hop, nextHopGlobal)" data-tooltip="@connectorTooltip1" data-tooltip-html data-tooltip-interactive="@(isWirelessLink ? "" : null)">
                                         @if (isWirelessLink)
                                         {
                                             @RenderSignalBars(hop, nextHopGlobal)
@@ -364,9 +369,9 @@
                                     var isWirelessLink = hop.IsWirelessEgress || nextHopGlobal.IsWirelessIngress;
                                     var isBottleneckLink = IsBottleneckLink(hop, nextHopGlobal, isWirelessLink, linkSpeed);
                                     var needsTurn = isLastHopInRow && !isLastRow;
-                                    var connectorTooltip2 = GetConnectorTooltip(hop, nextHopGlobal, isWirelessLink, isBottleneckLink);
+                                    var connectorTooltip2 = ConnectorTip(hop, nextHopGlobal, isWirelessLink, isBottleneckLink);
 
-                                    <div class="path-connector @(needsTurn ? "path-turn" : "") @(isBottleneckLink ? "bottleneck" : "") @(isWirelessLink ? "wireless" : "")" data-link="@globalIdx" data-tooltip="@connectorTooltip2" data-tooltip-html data-tooltip-interactive="@(isWirelessLink ? "" : null)">
+                                    <div class="path-connector @(needsTurn ? "path-turn" : "") @(isBottleneckLink ? "bottleneck" : "") @(isWirelessLink ? "wireless" : "") @LanLinkClass(hop, nextHopGlobal)" data-link="@globalIdx" @onclick="() => OpenLanLink(hop, nextHopGlobal)" data-tooltip="@connectorTooltip2" data-tooltip-html data-tooltip-interactive="@(isWirelessLink ? "" : null)">
                                         @if (isWirelessLink)
                                         {
                                             @RenderSignalBars(hop, nextHopGlobal)
@@ -389,17 +394,24 @@
 
             @if (PathAnalysis.Path.HasRealBottleneck && (PathAnalysis.Path.Hops?.Count ?? 0) > 2)
             {
-                <div class="bottleneck-warning" data-tooltip="This is the slowest link in the path, limiting overall throughput">
+                var bottleneckLink = BottleneckLanLink();
+                <div class="bottleneck-warning @(bottleneckLink != null ? "has-lan-health" : "")" @onclick="() => OpenLanLink(bottleneckLink)"
+                     data-tooltip="@(bottleneckLink != null ? "This is the slowest link in the path, limiting overall throughput. Click for LAN Health." : "This is the slowest link in the path, limiting overall throughput")">
                     @FormatBottleneckDescription()
                 </div>
             }
 
-            @if (PathAnalysis.Path.RequiresRouting && !PathAnalysis.Path.IsExternalPath)
+            @if (PathAnalysis.Path.IsRouted && !PathAnalysis.Path.IsExternalPath)
             {
                 <div class="routing-badge">
                     <AppIcon Name="routed" /> Inter-VLAN via @(PathAnalysis.Path.GatewayDevice ?? "gateway")
                 </div>
             }
+        }
+        else if (IsTailscaleWanResult)
+        {
+            @* Not a failure: whether a tailnet client's WAN test crossed this site is not recorded, so it is never traced. *@
+            <div class="path-notice">WAN speed test traces unavailable for Tailscale clients.</div>
         }
         else
         {
@@ -414,9 +426,15 @@
             var filteredInsights = hasZeroDirection
                 ? PathAnalysis.Insights.Where(i => !i.Contains("Performance below expected", StringComparison.OrdinalIgnoreCase))
                 : PathAnalysis.Insights;
+            // A path drawn without a test (Client Performance) has no speed for the wireless note to qualify.
+            if (PathOnly)
+                filteredInsights = filteredInsights.Where(i => i != NetworkOptimizer.UniFi.Models.PathAnalysisResult.WirelessSegmentInsight);
             var filteredRecs = hasZeroDirection
                 ? PathAnalysis.Recommendations.Where(r => !r.Contains("asymmetry", StringComparison.OrdinalIgnoreCase))
                 : PathAnalysis.Recommendations;
+            // A client's own 10/100 port is noted only when it has linked faster with that client: else it is the device's speed.
+            if (_slowClientPort != null && !_slowLinkRanFaster)
+                filteredRecs = filteredRecs.Where(r => r != NetworkOptimizer.UniFi.Models.PathAnalysisResult.SlowLinkRecommendation);
         }
         @if (filteredInsights.Any() || filteredRecs.Any())
         {
@@ -449,19 +467,50 @@
     /// <summary>The site's client icons and device images, for the hop icons. Empty until loaded.</summary>
     private ClientIconMap _clientIcons = ClientIconMap.Empty;
 
-    /// <summary>The hop's label: a Tailscale hop takes the device's tailnet name; its path is in the tooltip.</summary>
-    private string HopName(NetworkHop hop) =>
-        hop.Type == HopType.Tailscale ? _tailnet.NameFor(hop.DeviceIp) ?? hop.DeviceName : hop.DeviceName;
+    /// <summary>
+    /// The hop's label: a Tailscale hop takes the device's tailnet name (its path is in the tooltip), a Teleport hop the
+    /// name UniFi Network gave the client, else its IP, as the results tables show it.
+    /// </summary>
+    private bool IsTailscaleWanResult =>
+        Result is { Direction: SpeedTestDirection.OpenSpeedTestWan } r && SpeedTestClientSource.IsTailscale(r.DeviceHost, _tailnet.IsPeer);
+
+    private string HopName(NetworkHop hop) => hop.Type switch
+    {
+        HopType.Tailscale => _tailnet.NameFor(hop.DeviceIp) ?? hop.DeviceName,
+        HopType.Teleport => (Result != null ? SpeedTestClientSource.DisplayName(Result, _tailnet) : null)
+            ?? (string.IsNullOrEmpty(hop.DeviceIp) ? hop.DeviceName : hop.DeviceIp),
+        _ => hop.DeviceName,
+    };
+
+    // The client access port behind a 10/100 note, and whether it has linked faster with that client.
+    private (string ClientMac, string SwitchMac, int Port, int Mbps)? _slowClientPort;
+    private bool _slowLinkRanFaster;
+
+    private async Task CheckSlowLinkAsync()
+    {
+        var slow = PathAnalysis?.SlowClientPort();
+        if (slow == _slowClientPort) return;
+        _slowClientPort = slow;
+        _slowLinkRanFaster = false;
+        if (slow is not { } s) return;
+        try { _slowLinkRanFaster = await LinkSpeedHistory.RanFasterWithClientAsync(s.SwitchMac, s.Port, s.ClientMac, s.Mbps); }
+        catch (Exception) { /* Refused (no session, as on a public result page): no evidence, so no note. */ }
+    }
 
     protected override async Task OnParametersSetAsync()
     {
+        await CheckSlowLinkAsync();
         if (!_tailnetRead)
         {
             _tailnetRead = true;
             // Refused on a public result page too: the hops keep their bundled images and emoji.
             _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _clientIcons = map; StateHasChanged(); }));
+            _ = LoadLanLinksAsync();
             try { _tailnet = await Tailscale.GetPeersAsync(); }
             catch (Exception) { /* Refused (no session, as on a public result page): the hop keeps its generic label. */ }
+            // OnParametersSet named the device before the tailnet loaded
+            if (Result != null)
+                DeviceName = SpeedTestClientSource.DisplayName(Result, _tailnet) ?? "";
         }
 
         if (AuthState is null)
@@ -635,6 +684,9 @@
     /// </summary>
     [Parameter] public bool PathOnly { get; set; }
 
+    /// <summary>Shown at the right end of the path's summary row, after the grades (Client Performance's live ping).</summary>
+    [Parameter] public RenderFragment? SummaryEnd { get; set; }
+
     /// <summary>
     /// Hide the device name in test details (useful when already shown in context)
     /// </summary>
@@ -761,7 +813,7 @@
             UploadBytes = Result.UploadBytes;
             DownloadRetransmits = Result.DownloadRetransmits;
             UploadRetransmits = Result.UploadRetransmits;
-            DeviceName = Result.DeviceName ?? "";
+            DeviceName = SpeedTestClientSource.DisplayName(Result, _tailnet) ?? "";
             DeviceHost = Result.DeviceHost;
             _isMultiServerWan = Result.Direction is SpeedTestDirection.UwnWan or SpeedTestDirection.UwnWanGateway;
             _isLanDevice = Result.IsLocalLanClient();
@@ -1203,6 +1255,53 @@
             nextHop.Type == HopType.Wan || nextHop.Type == HopType.Vpn;
 
         return !isAsymmetricLink && linkSpeed > 0 && linkSpeed == PathAnalysis.Path.TheoreticalMaxMbps;
+    }
+
+    /// <summary>LAN Health's links now, for the jump from a path link to its page. Empty when refused (a public result page).</summary>
+    private IReadOnlyList<NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth> _lanLinks = [];
+
+    private async Task LoadLanLinksAsync()
+    {
+        try
+        {
+            var report = await LanHealth.GetReportAsync(48, TimeZoneInfo.Utc, NetworkOptimizer.Core.Helpers.DisplayFormat.Fallback);
+            await InvokeAsync(() => { _lanLinks = report.Links; StateHasChanged(); });
+        }
+        catch (Exception) { /* No session or no LAN Health yet: the links stay plain. */ }
+    }
+
+    /// <summary>The LAN Health link between two neighbors on the path, if LAN Health has one.</summary>
+    private NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth? LanLinkFor(NetworkHop hop, NetworkHop nextHop) =>
+        _lanLinks.Count == 0 ? null : NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinkMatch.Between(_lanLinks, hop.DeviceMac, nextHop.DeviceMac);
+
+    private string? LanLinkClass(NetworkHop hop, NetworkHop nextHop) => LanLinkFor(hop, nextHop) != null ? "has-lan-health" : null;
+
+    private void OpenLanLink(NetworkHop hop, NetworkHop nextHop) => OpenLanLink(LanLinkFor(hop, nextHop));
+
+    private void OpenLanLink(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth? link)
+    {
+        if (link != null) Nav.NavigateTo(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(link.Link.Id));
+    }
+
+    /// <summary>The first bottleneck link on the path that LAN Health has, for the bottleneck note's jump.</summary>
+    private NetworkOptimizer.Web.Services.Monitoring.LanHealth.LinkHealth? BottleneckLanLink()
+    {
+        var hops = PathAnalysis?.Path?.Hops;
+        if (hops == null || _lanLinks.Count == 0) return null;
+        for (var i = 0; i + 1 < hops.Count; i++)
+        {
+            var wireless = hops[i].IsWirelessEgress || hops[i + 1].IsWirelessIngress;
+            if (IsBottleneckLink(hops[i], hops[i + 1], wireless, GetLinkSpeed(hops[i], hops[i + 1])) && LanLinkFor(hops[i], hops[i + 1]) is { } link)
+                return link;
+        }
+        return null;
+    }
+
+    /// <summary>A link's tooltip, with the jump to its LAN Health page as the last line when LAN Health has the link.</summary>
+    private string? ConnectorTip(NetworkHop hop, NetworkHop nextHop, bool isWirelessLink, bool isBottleneckLink)
+    {
+        var tip = GetConnectorTooltip(hop, nextHop, isWirelessLink, isBottleneckLink);
+        return LanLinkFor(hop, nextHop) == null ? tip : tip + "<div class='wifi-tooltip-hint'>Click for LAN Health</div>";
     }
 
     private string? GetConnectorTooltip(NetworkHop hop, NetworkHop nextHop, bool isWirelessLink, bool isBottleneckLink)
@@ -1935,6 +2034,30 @@
     }
 
     /// <summary>
+    /// Whether the bottleneck is the client's own Wi-Fi link and both of its rates are known.
+    /// That link always shows both rates, even when they round to the same figure.
+    /// </summary>
+    private bool IsClientWifiBottleneck()
+    {
+        if (_wifi is not { RxRateKbps: > 0, TxRateKbps: > 0 } || PathAnalysis == null || !PathAnalysis.Path.HasRealBottleneck)
+            return false;
+
+        var hops = PathAnalysis.Path.Hops;
+        var index = hops.FindIndex(h => h.IsBottleneck);
+        if (index < 0)
+            return false;
+
+        var hop = hops[index];
+        if (hop.Type == HopType.WirelessClient)
+            return true;
+
+        // The flag can sit on the AP side of the client's link; a mesh hop has no client beside it.
+        var besideClient = (index > 0 && hops[index - 1].Type == HopType.WirelessClient)
+            || (index < hops.Count - 1 && hops[index + 1].Type == HopType.WirelessClient);
+        return (besideClient && (hop.IsWirelessIngress || hop.IsWirelessEgress)) || IsClientWifiLinkBottleneck();
+    }
+
+    /// <summary>
     /// Format the path max speed display, showing directional speeds if asymmetric.
     /// Returns MarkupString for colored arrows.
     /// Only shows asymmetric rates when the bottleneck is a wireless link.
@@ -1946,7 +2069,7 @@
 
         // Only use asymmetric display when the bottleneck IS the wireless link
         // If bottleneck is wired (e.g., 1 GbE backhaul), show the wired bottleneck speed
-        if (!IsLinkAsymmetric() || (!IsBottleneckAsymmetric() && !IsClientWifiLinkBottleneck()))
+        if (!IsClientWifiBottleneck() && (!IsLinkAsymmetric() || (!IsBottleneckAsymmetric() && !IsClientWifiLinkBottleneck())))
         {
             // Use the path's theoretical max (which is the actual bottleneck speed)
             return new MarkupString(FormatSpeed(PathAnalysis.Path.TheoreticalMaxMbps));
@@ -2003,10 +2126,10 @@
 
         var (rxKbps, txKbps) = GetDirectionalRates();
 
-        // If we have directional rates and they differ significantly, show both
+        // Show both rates when they differ significantly, and always for the client's own Wi-Fi link
         if (rxKbps.HasValue && txKbps.HasValue &&
             rxKbps.Value > 0 && txKbps.Value > 0 &&
-            PathAnalysisResult.IsAsymmetric(rxKbps, txKbps))
+            (PathAnalysisResult.IsAsymmetric(rxKbps, txKbps) || IsClientWifiBottleneck()))
         {
             var rxMbps = rxKbps.Value / 1000.0;
             var txMbps = txKbps.Value / 1000.0;

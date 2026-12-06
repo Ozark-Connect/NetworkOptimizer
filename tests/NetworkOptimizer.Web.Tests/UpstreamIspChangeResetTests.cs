@@ -304,7 +304,7 @@ public class UpstreamIspChangeResetTests : IDisposable
             });
         await _db.SaveChangesAsync();
 
-        var paused = await UpstreamRediscoveryService.ApplyIspChangeResetAsync(_db, "wan", CancellationToken.None);
+        var paused = await UpstreamRediscoveryService.ApplyIspChangeResetAsync(_db, "wan", CancellationToken.None, TargetPauseRecord.SystemActor);
         await _db.SaveChangesAsync();
 
         paused.Should().Be(4);

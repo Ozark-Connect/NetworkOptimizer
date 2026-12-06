@@ -25,9 +25,11 @@ public sealed class SiteHealthSeries
     /// <summary>"Wi-Fi: Back Yard 5 GHz": the issue up to its first comma, for tiles.</summary>
     public string? TopShort { get; init; }
     /// <summary>Where to investigate <see cref="TopIssue"/>, as a site-relative URL; null when there is none.</summary>
-    public string? TopHref => SiteHealthSeriesBuilder.IssueHref(TopArea);
+    public string? TopHref => TopItemHref ?? SiteHealthSeriesBuilder.IssueHref(TopArea);
     /// <summary>The page <see cref="TopHref"/> opens, for its tooltip.</summary>
-    public string? TopHrefLabel => SiteHealthSeriesBuilder.IssueHrefLabel(TopArea);
+    public string? TopHrefLabel => TopItemHref != null && TopArea == "LAN" ? "Monitoring - LAN Health" : SiteHealthSeriesBuilder.IssueHrefLabel(TopArea);
+    /// <summary>The issue's own page (a LAN Health link), from the hour <see cref="TopIssue"/>'s text came from.</summary>
+    public string? TopItemHref { get; init; }
 
     /// <summary>
     /// <see cref="TopIssue"/> with its latest-hour measure, for hovers: "Wi-Fi: Back Yard 5 GHz (avg 9 health
@@ -69,7 +71,9 @@ public static class SiteHealthSeriesBuilder
     public const double HealthyFloor = 95;
     public const double DegradedFloor = 85;
 
-    public static SiteHealthSeries Build(IReadOnlyList<SiteHealthHour> hours, DateTime from, DateTime to, IReadOnlyList<SiteHealthHour>? previous = null)
+    /// <param name="nowUtc">The present, for naming the current hour's cost; without it, or for a range that ends in the past, the range's top issue stands.</param>
+    public static SiteHealthSeries Build(IReadOnlyList<SiteHealthHour> hours, DateTime from, DateTime to, IReadOnlyList<SiteHealthHour>? previous = null,
+        DateTime? nowUtc = null)
     {
         var inRange = hours.Where(h => h.HourStart >= from && h.HourStart < to).OrderBy(h => h.HourStart).ToList();
         var span = Math.Max(1, (int)Math.Ceiling((to - from).TotalHours / MaxPoints));
@@ -88,22 +92,36 @@ public static class SiteHealthSeriesBuilder
                 Mean(list.Select(h => h.Lan)) ?? 0, worst == null ? null : Tip(worst)));
         }
 
-        var (area, text, cost, at) = TopIssue(inRange);
+        var average = Mean(inRange.Select(h => h.Health));
+        var latest = inRange.LastOrDefault(h => h.Health != null);
+        // The card shows the latest hour's health beside the top issue, so when that hour is clearly worse than the
+        // range, its own top cost is the issue: a range leader averaging under a point cannot explain a score of 93.
+        var current = nowUtc is { } n && to >= n.AddMinutes(-5) && latest != null && latest.HourStart >= n.AddHours(-2);
+        var now = current && latest!.Health is { } lh && average is { } avg && avg - lh >= NowGapPoints
+            ? SiteHealthScorer.Contributors(latest).OrderByDescending(c => c.Impairment).FirstOrDefault()
+            : null;
+        var (area, text, cost, at, href) = now != null
+            ? (now.Area, now.Text, now.Impairment * 100, latest!.HourStart, now.Href)
+            : TopIssue(inRange);
         // Wi-Fi text is "radio, measure": the card names the radio, the hover gives the measure. Other areas'
         // text is one phrase ("WAN outage, 12 min (ISP)") and is not split.
         var comma = area == "Wi-Fi" && text != null ? text.IndexOf(',') : -1;
         var subject = comma > 0 ? text![..comma] : text;
+        // "Now:" leads, so a long name the row ellipsizes cannot cut off what ties the issue to the score beside it.
+        var lead = now != null ? "Now: " : "";
+        var issue = now != null ? $"{area}: {subject}, {Points("", cost).Trim()}" : $"{area}: {subject} ({Points("avg", cost)})";
         return new SiteHealthSeries
         {
             Points = points,
-            Average = Round(Mean(inRange.Select(h => h.Health))),
+            Average = Round(average),
             PreviousAverage = previous == null ? null : Round(Mean(previous.Select(h => h.Health))),
-            Latest = inRange.LastOrDefault(h => h.Health != null)?.Health,
-            TopIssue = text == null ? null : $"{area}: {subject} ({Points("avg", cost)})",
+            Latest = latest?.Health,
+            TopIssue = text == null ? null : lead + issue,
             TopDetail = comma > 0 ? text![(comma + 1)..].Trim() : null,
             TopDetailAt = comma > 0 ? at : null,
             TopArea = area,
-            TopShort = text == null ? null : $"{area}: {text.Split(',')[0]}",
+            TopItemHref = href,
+            TopShort = text == null ? null : $"{lead}{area}: {text.Split(',')[0]}",
         };
     }
 
@@ -143,26 +161,30 @@ public static class SiteHealthSeriesBuilder
     /// <summary>...or costs this many in any one hour, so a short sharp event (a WAN outage) is not averaged away.</summary>
     private const double IssuePeakHourPoints = 2;
 
+    /// <summary>The latest hour this many points under the range average names its own top cost as the issue.</summary>
+    internal const double NowGapPoints = 2;
+
     /// <summary>
     /// Of the areas that qualify as an issue, the one that cost the most over the range: its latest
     /// description, the average points it cost, and the hour of that description.
     /// </summary>
-    internal static (string? Area, string? Text, double Points, DateTime At) TopIssue(IReadOnlyList<SiteHealthHour> hours)
+    internal static (string? Area, string? Text, double Points, DateTime At, string? Href) TopIssue(IReadOnlyList<SiteHealthHour> hours)
     {
-        var byArea = new Dictionary<string, (double Sum, double Peak, string Text, DateTime At)>();
+        var byArea = new Dictionary<string, (double Sum, double Peak, string Text, DateTime At, string? Href)>();
         foreach (var h in hours)
             foreach (var c in SiteHealthScorer.Contributors(h))
             {
                 var cur = byArea.GetValueOrDefault(c.Area);
+                var newer = h.HourStart >= cur.At;
                 byArea[c.Area] = (cur.Sum + c.Impairment, Math.Max(cur.Peak, c.Impairment),
-                    h.HourStart >= cur.At ? c.Text : cur.Text, h.HourStart >= cur.At ? h.HourStart : cur.At);
+                    newer ? c.Text : cur.Text, newer ? h.HourStart : cur.At, newer ? c.Href : cur.Href);
             }
-        if (byArea.Count == 0 || hours.Count == 0) return (null, null, 0, default);
+        if (byArea.Count == 0 || hours.Count == 0) return (null, null, 0, default, null);
         var top = byArea
             .Where(kv => kv.Value.Sum / hours.Count * 100 >= IssueAveragePoints || kv.Value.Peak * 100 >= IssuePeakHourPoints)
             .OrderByDescending(kv => kv.Value.Sum)
             .FirstOrDefault();
-        return top.Key == null ? (null, null, 0, default) : (top.Key, top.Value.Text, top.Value.Sum / hours.Count * 100, top.Value.At);
+        return top.Key == null ? (null, null, 0, default, null) : (top.Key, top.Value.Text, top.Value.Sum / hours.Count * 100, top.Value.At, top.Value.Href);
     }
 
     /// <summary>"Health 86. Wi-Fi: Back Yard 5 GHz, 18% of client satisfaction under 80 (costs 9 health points)" for one hour.</summary>

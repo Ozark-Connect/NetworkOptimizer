@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
 using NetworkOptimizer.Core.Helpers;
+using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.UniFi;
+using NetworkOptimizer.Web.Services.Tailscale;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -19,8 +21,20 @@ public static class SpeedTestClientSource
     /// <param name="clientMac">The device the result was tied to, if any. An IPv6 source tied to a device
     /// is on the LAN even when its prefix is not a configured subnet (a delegated prefix usually is not).</param>
     /// <param name="tailnetPeer">Whether the site's tailnet device list holds an address, for a custom IP pool.</param>
+    /// <param name="pathHops">The hop types of the trace stored with the result, when it has one. A Teleport label
+    /// needs a Teleport hop there: the address guess reads today's networks, so a test from a 192.168.x.x LAN
+    /// the site has since renumbered away from would otherwise read as Teleport.</param>
     public static string? Detect(string? clientIp, IReadOnlyCollection<NetworkInfo>? networks, string? clientMac = null,
-        Func<string, bool>? tailnetPeer = null)
+        Func<string, bool>? tailnetPeer = null, IReadOnlyCollection<NetworkOptimizer.UniFi.Models.HopType>? pathHops = null)
+    {
+        var label = DetectByAddress(clientIp, networks, clientMac, tailnetPeer);
+        if (label == "Teleport" && pathHops is { Count: > 0 } && !pathHops.Contains(NetworkOptimizer.UniFi.Models.HopType.Teleport))
+            return null;
+        return label;
+    }
+
+    private static string? DetectByAddress(string? clientIp, IReadOnlyCollection<NetworkInfo>? networks, string? clientMac,
+        Func<string, bool>? tailnetPeer)
     {
         if (string.IsNullOrEmpty(clientIp) || !IPAddress.TryParse(clientIp, out var address))
             return null;
@@ -63,6 +77,77 @@ public static class SpeedTestClientSource
     /// <param name="tailnetPeer">Whether the site's tailnet device list holds an address, for a custom IP pool.</param>
     public static bool IsTailscale(string? clientIp, Func<string, bool>? tailnetPeer = null) =>
         Detect(clientIp, networks: null, tailnetPeer: tailnetPeer) == "Tailscale";
+
+    /// <summary>
+    /// The name to show for a speed test result in its tables and cards. Null when there is no name:
+    /// the caller shows the IP. A client test from a remote client (Tailscale, VPN, WAN) never shows its
+    /// stored name: an older build stored the gateway name there. A Teleport client shows the name UniFi
+    /// Network gave it, stored at test time, unless that is the gateway's own name. Anything else shows its
+    /// stored name, and a Tailscale address with no stored name shows its tailnet name.
+    /// </summary>
+    /// <param name="result">The result to name.</param>
+    /// <param name="tailnet">The site's tailnet, which names Tailscale devices.</param>
+    /// <param name="networks">The site's networks for the Teleport address guess; null skips that guess.</param>
+    public static string? DisplayName(Iperf3Result result, TailnetSnapshot tailnet, IReadOnlyCollection<NetworkInfo>? networks = null)
+    {
+        var hops = result.PathAnalysis?.Path?.Hops;
+
+        var remoteHop = RemoteHop(result);
+        if (remoteHop != null)
+            return remoteHop.Type == NetworkOptimizer.UniFi.Models.HopType.Teleport
+                ? TrustedStoredName(result)
+                : tailnet.NameFor(result.DeviceHost);
+
+        if (!string.IsNullOrEmpty(result.DeviceName))
+            return result.DeviceName;
+
+        // The address alone is a guess (a LAN can use 100.64.0.0/10), so it only fills in a missing name
+        return Detect(result.DeviceHost, networks, result.ClientMac, tailnet.IsPeer, hops?.Select(h => h.Type).ToList()) == "Teleport"
+            ? null
+            : tailnet.NameFor(result.DeviceHost);
+    }
+
+    /// <summary>
+    /// Whether a result came from a Teleport client: its stored trace says so, or, with no trace, its address does.
+    /// </summary>
+    /// <param name="result">The result.</param>
+    /// <param name="networks">The site's networks for the address guess; null skips it.</param>
+    public static bool IsTeleport(Iperf3Result result, IReadOnlyCollection<NetworkInfo>? networks = null)
+    {
+        if (RemoteHop(result) is { } hop)
+            return hop.Type == NetworkOptimizer.UniFi.Models.HopType.Teleport;
+        var hops = result.PathAnalysis?.Path?.Hops;
+        return Detect(result.DeviceHost, networks, result.ClientMac, pathHops: hops?.Select(h => h.Type).ToList()) == "Teleport";
+    }
+
+    /// <summary>
+    /// The hop that proves a client is remote, from its stored trace. A client LAN test prepends it at order -1 (a LAN
+    /// test that transits a tunnel carries that hop at a later order); a Client WAN Test ends at it. Server-initiated
+    /// tests keep the name the user gave the device, whatever its path, so they have none.
+    /// </summary>
+    private static NetworkOptimizer.UniFi.Models.NetworkHop? RemoteHop(Iperf3Result result)
+    {
+        var hops = result.PathAnalysis?.Path?.Hops;
+        if (hops == null || hops.Count == 0)
+            return null;
+        return result.Direction switch
+        {
+            SpeedTestDirection.ClientToServer or SpeedTestDirection.BrowserToServer => hops.FirstOrDefault(h => h.Order == -1),
+            SpeedTestDirection.OpenSpeedTestWan => hops.MaxBy(h => h.Order) is { Type: NetworkOptimizer.UniFi.Models.HopType.Teleport
+                or NetworkOptimizer.UniFi.Models.HopType.Tailscale or NetworkOptimizer.UniFi.Models.HopType.Vpn } last ? last : null,
+            _ => null,
+        };
+    }
+
+    /// <summary>A remote result's stored name, unless it is the gateway's own: an older build stored that there.</summary>
+    private static string? TrustedStoredName(Iperf3Result result)
+    {
+        if (string.IsNullOrEmpty(result.DeviceName))
+            return null;
+        var gatewayName = result.PathAnalysis?.Path?.Hops?
+            .FirstOrDefault(h => h.Type == NetworkOptimizer.UniFi.Models.HopType.Gateway)?.DeviceName;
+        return string.Equals(result.DeviceName, gatewayName, StringComparison.Ordinal) ? null : result.DeviceName;
+    }
 
     /// <summary>
     /// RFC 1918 or CGNAT for IPv4; unique-local, link-local, or loopback for IPv6.

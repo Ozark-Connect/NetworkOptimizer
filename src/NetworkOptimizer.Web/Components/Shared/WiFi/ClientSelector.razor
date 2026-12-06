@@ -16,7 +16,7 @@
                  role="combobox" aria-expanded="false" aria-haspopup="listbox"
                  @onclick="OpenForEdit" @onkeydown="OnDisplayKeyDown">
                 <span class="status-dot @(_selected.IsOnline ? "online" : "offline")"></span>
-                <span class="option-text">@_selected.Name</span>
+                <span class="option-text">@if (_selected.Tailscale) { <VpnIcon Type="NetworkOptimizer.UniFi.Models.HopType.Tailscale" Size="16" Class="client-tailscale-icon result-tailscale-icon" /> }@_selected.Name</span>
                 <span class="option-mac">@(_selected.Mac ?? _selected.Detail)</span>
             </div>
         }
@@ -55,7 +55,7 @@
                          @onmousedown="() => Pick(item)"
                          @onmousedown:preventDefault>
                         <span class="status-dot @(item.IsOnline ? "online" : "offline")"></span>
-                        <span class="option-text">@item.Name</span>
+                        <span class="option-text">@if (item.Tailscale) { <VpnIcon Type="NetworkOptimizer.UniFi.Models.HopType.Tailscale" Size="16" Class="client-tailscale-icon result-tailscale-icon" /> }@item.Name</span>
                         <span class="option-mac">@(item.Mac ?? item.Detail)</span>
                     </div>
                 }
@@ -71,9 +71,11 @@
 @code {
     /// <summary>
     /// One choice. Key is whatever the host page identifies a client by - MAC or IP. Detail is the
-    /// secondary text for a choice with no MAC (a Tailscale device): "Tailscale · 100.64.0.5".
+    /// secondary text for a choice with no MAC (a Tailscale device): "Tailscale · 100.64.0.5". Tailscale puts the Tailscale
+    /// icon before the name, as the speed test tables do.
     /// </summary>
-    public sealed record Item(string Key, string Name, string? Mac, bool IsOnline, string? Ip = null, bool IsWired = false, string? Detail = null);
+    public sealed record Item(string Key, string Name, string? Mac, bool IsOnline, string? Ip = null, bool IsWired = false, string? Detail = null,
+        bool Tailscale = false);
 
     [Parameter] public IReadOnlyList<Item> Items { get; set; } = Array.Empty<Item>();
     [Parameter] public string? SelectedKey { get; set; }

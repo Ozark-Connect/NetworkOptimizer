@@ -18,8 +18,14 @@ window.noTour = (function () {
         const found = [];
         for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
             if (node.classList.contains('expand-wrapper') && !node.classList.contains('expanded')) found.push(node);
+            // A map panel (Overlays, Filter on a phone) folds its body to zero; its title opens it.
+            else if (node.classList.contains('lan-flow-map-panel-body') && node.classList.contains('is-collapsed')) found.push(node);
         }
         return found;
+    }
+
+    function isSectionToggle(el) {
+        return !!el && (el.classList.contains('card-header-collapsible') || el.classList.contains('lan-flow-map-panel-title-toggle'));
     }
 
     // Open any collapsed section the target sits in, by clicking the header that owns it so the
@@ -42,7 +48,7 @@ window.noTour = (function () {
             if (opened.has(node)) continue;
             opened.add(node);
             const toggle = node.previousElementSibling;
-            if (toggle && toggle.classList.contains('card-header-collapsible')) {
+            if (isSectionToggle(toggle)) {
                 toggle.click();
                 clicked = true;
             } else {

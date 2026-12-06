@@ -41,6 +41,34 @@ public class LicenseKeyUtilitiesTests
         normalized.Should().Be(key);
     }
 
+    [Theory]
+    [InlineData(" ")] // non-breaking space
+    [InlineData("​")] // zero-width space
+    [InlineData("﻿")] // byte order mark
+    [InlineData("­")] // soft hyphen
+    [InlineData("\r\n")]
+    public void TryNormalize_IgnoresInvisibleCharactersFromPastedText(string junk)
+    {
+        var key = LicenseKeyUtilities.GenerateKey();
+        var pasted = junk + key.Replace("-", "-" + junk) + junk;
+
+        LicenseKeyUtilities.TryNormalize(pasted, out var normalized).Should().BeTrue();
+        normalized.Should().Be(key);
+    }
+
+    [Theory]
+    [InlineData('‐')] // hyphen
+    [InlineData('‑')] // non-breaking hyphen
+    [InlineData('–')] // en dash
+    [InlineData('—')] // em dash
+    public void TryNormalize_AcceptsUnicodeDashesAsSeparators(char dash)
+    {
+        var key = LicenseKeyUtilities.GenerateKey();
+
+        LicenseKeyUtilities.TryNormalize(key.Replace('-', dash), out var normalized).Should().BeTrue();
+        normalized.Should().Be(key);
+    }
+
     [Fact]
     public void TryNormalize_AcceptsMissingPrefix()
     {

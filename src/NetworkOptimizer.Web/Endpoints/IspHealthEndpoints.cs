@@ -174,7 +174,7 @@ public static class IspHealthEndpoints
                         type = "path-shift",
                         start = e.Time.ToString("o"),
                         end = (string?)null,
-                        label = $"Path shift {(e.DeltaMs >= 0 ? "+" : "")}{e.DeltaMs:0.#} ms",
+                        label = $"{IspHealthPresentation.ShiftBadge(e)} {(e.DeltaMs >= 0 ? "+" : "")}{e.DeltaMs:0.#} ms",
                         shared = false,
                         targets = e.TargetIds
                     })));

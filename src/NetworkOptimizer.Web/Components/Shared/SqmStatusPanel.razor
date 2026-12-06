@@ -124,10 +124,14 @@
 
     // Auto-refresh timer (60 seconds)
     private System.Threading.Timer? _refreshTimer;
+    private bool _disposed;
 
     protected override async Task OnInitializedAsync()
     {
         await LoadStatus();
+
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
 
         // Start auto-refresh timer
         _refreshTimer = new System.Threading.Timer(
@@ -291,6 +295,7 @@
 
     public void Dispose()
     {
+        _disposed = true;
         _refreshTimer?.Dispose();
     }
 }

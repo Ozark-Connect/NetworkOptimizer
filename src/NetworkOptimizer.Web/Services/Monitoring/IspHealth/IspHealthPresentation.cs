@@ -175,13 +175,19 @@ public static class IspHealthPresentation
             var shiftMembers = shift.Members.Count > 1
                 ? shift.Members.Select(m => $"{m.Name} - {m.BeforeMedianMs:0.#} to {m.AfterMedianMs:0.#} ms").ToList()
                 : null;
-            entries.Add(new TimelineEntry(shift.Time, "Path shift", "isp-event-badge-shift",
-                $"RTT stepped {direction} {Math.Abs(shift.DeltaMs):0.#} ms on {where}{lasted} ({shift.BeforeMedianMs:0.#} to {shift.AfterMedianMs:0.#} ms){correlated}. BGP or transport fabric change.",
+            var step = $"RTT stepped {direction} {Math.Abs(shift.DeltaMs):0.#} ms on {where}{lasted} ({shift.BeforeMedianMs:0.#} to {shift.AfterMedianMs:0.#} ms){correlated}";
+            entries.Add(new TimelineEntry(shift.Time, ShiftBadge(shift), "isp-event-badge-shift",
+                shift.ModeChange is { } mode
+                    ? $"{step}, as the modem moved from {mode.From} to {mode.To}. A radio change, not a route change."
+                    : $"{step}. BGP or transport fabric change.",
                 Category: EventCategory.Shift, Members: shiftMembers, MemberNoun: "path", TargetIds: shift.TargetIds,
                 EpisodeId: traceByShift != null && traceByShift.TryGetValue(shift, out var traced) ? traced : null));
         }
         return entries.OrderBy(e => e.Time);
     }
+
+    /// <summary>An RTT step's badge: its mode change ("LTE → 5G") when it falls on one, else Path shift.</summary>
+    public static string ShiftBadge(PathShiftEvent shift) => shift.ModeChange?.Badge ?? "Path shift";
 
     /// <summary>
     /// Congestion events that describe ONE incident, as groups ordered nearest hop first.
@@ -351,8 +357,38 @@ public static class IspHealthPresentation
         _ => "Whole-WAN outage"
     };
 
+    /// <summary>Row label for an outage attributed to a modem restart, beside "not scored".</summary>
+    public static string ModemRestartLabel(OutageModemRestart r) => r.Kind switch
+    {
+        ModemRestartKind.FirmwareUpgrade => "modem upgrade",
+        ModemRestartKind.PowerLoss => "modem lost power",
+        ModemRestartKind.Crash => "modem crash",
+        _ => "modem restart"
+    };
+
+    /// <summary>Why a modem-restart outage is not scored, naming the modem.</summary>
+    public static string ModemRestartTooltip(OutageModemRestart r)
+    {
+        var what = r.Kind switch
+        {
+            ModemRestartKind.FirmwareUpgrade when !string.IsNullOrEmpty(r.FromVersion) && !string.IsNullOrEmpty(r.ToVersion)
+                => $"was upgrading its firmware ({ShortVersion(r.FromVersion)} to {ShortVersion(r.ToVersion)})",
+            ModemRestartKind.FirmwareUpgrade => "was upgrading its firmware",
+            ModemRestartKind.PowerLoss => "lost power",
+            ModemRestartKind.Crash => "crashed and restarted",
+            _ => "was restarting"
+        };
+        return $"Not scored; {r.ModemName} {what}, so this was the modem, not the ISP.";
+    }
+
+    // UniFi firmware carries a build number ("8.1.0.20927"); the release is the first three parts.
+    private static string ShortVersion(string? version) =>
+        string.Join('.', (version ?? "").Split('.').Take(3));
+
     public static string OutageScoreTooltip(OutageEvent o) =>
-        o.Acknowledged
+        o.ModemRestart is { } restart
+            ? ModemRestartTooltip(restart)
+            : o.Acknowledged
             ? "Not scored; you marked this as caused by your own work."
             : o.Scope == OutageScope.Local
                 ? "Not scored; a LAN/gateway outage is your own network, not the ISP."

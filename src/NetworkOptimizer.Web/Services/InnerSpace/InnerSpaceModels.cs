@@ -175,6 +175,8 @@ public sealed class InnerSpaceWallType
     [JsonPropertyName("isDeleted")] public bool IsDeleted { get; set; }
     [JsonPropertyName("bottomHeight")] public double? BottomHeight { get; set; }
     [JsonPropertyName("topHeight")] public double? TopHeight { get; set; }
+    /// <summary>"Fill Above &amp; Below": outside the band, the adjacent wall's material fills the wall.</summary>
+    [JsonPropertyName("autoFillEnabled")] public bool? AutoFillEnabled { get; set; }
 }
 
 /// <summary>The shapes of one project, split by type.</summary>
@@ -227,7 +229,28 @@ public sealed class RoomPlanCapture
     [JsonPropertyName("windows")] public List<RoomPlanSurface> Windows { get; set; } = new();
     [JsonPropertyName("doors")] public List<RoomPlanSurface> Doors { get; set; } = new();
     [JsonPropertyName("floors")] public List<RoomPlanSurface> Floors { get; set; } = new();
+    [JsonPropertyName("objects")] public List<RoomPlanObject> Objects { get; set; } = new();
     [JsonPropertyName("story")] public int? Story { get; set; }
+}
+
+/// <summary>
+/// A RoomPlan object: a box (width, height, depth along its local x, y, z) with a column-major 4x4 pose. The category
+/// is a single-key object (<c>{"storage":{}}</c>); attributes refine it (<c>{"StorageType":"cabinet"}</c>).
+/// </summary>
+[VendorSpecific("Apple", "RoomPlan CapturedRoom object: category keys and attribute values read raw")]
+public sealed class RoomPlanObject
+{
+    [JsonPropertyName("dimensions")] public List<double> Dimensions { get; set; } = new();
+    [JsonPropertyName("transform")] public List<double> Transform { get; set; } = new();
+    [JsonPropertyName("category")] public Dictionary<string, JsonElement>? Category { get; set; }
+    [JsonPropertyName("attributes")] public Dictionary<string, JsonElement>? Attributes { get; set; }
+
+    /// <summary>The category key, lowercase ("storage", "sink"); empty when absent.</summary>
+    public string Kind => Category?.Keys.FirstOrDefault()?.ToLowerInvariant() ?? "";
+
+    /// <summary>An attribute's string value, or null.</summary>
+    public string? Attribute(string name) =>
+        Attributes != null && Attributes.TryGetValue(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 }
 
 /// <summary>A RoomPlan wall, window, door or floor: size in meters and a column-major 4x4 pose.</summary>

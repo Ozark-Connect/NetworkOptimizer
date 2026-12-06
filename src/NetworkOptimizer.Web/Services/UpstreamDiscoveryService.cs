@@ -9,12 +9,15 @@ public class UpstreamDiscoveryService : IUpstreamDiscoveryService
     private readonly UpstreamTracerService _tracer;
     private readonly IAuditContext _audit;
     private readonly UpstreamDiscoveryGate? _healthGate;
+    private readonly Identity.ICallerContext? _caller;
 
-    public UpstreamDiscoveryService(UpstreamTracerService tracer, IAuditContext audit, UpstreamDiscoveryGate? healthGate = null)
+    public UpstreamDiscoveryService(UpstreamTracerService tracer, IAuditContext audit, UpstreamDiscoveryGate? healthGate = null,
+        Identity.ICallerContext? caller = null)
     {
         _tracer = tracer;
         _audit = audit;
         _healthGate = healthGate;
+        _caller = caller;
     }
 
     /// <inheritdoc />
@@ -61,15 +64,23 @@ public class UpstreamDiscoveryService : IUpstreamDiscoveryService
         // Counted before the commit: committing clears the review lists, so reading them
         // afterwards would report every run as having applied nothing.
         var s = t.State;
-        var detail = new
-        {
-            accessHops = s.AccessHops.Count,
-            transitAsns = s.TransitAsns.Count,
-            removals = s.PendingRemovalTransitAsns.Count,
-            addedAsns = s.DiscoveryAddedAsns.Count
-        };
+        var accessHops = s.AccessHops.Count;
+        var transitAsns = s.TransitAsns.Count;
+        // The ASNs this Save pauses: confirmed off the path and left unchecked under Keep Active.
+        // PendingRemovalTransitAsns is the read-only "Tracking possible removals" list, which pauses nothing.
+        var removals = s.RemovedTransitAsns.Count(r => !r.Keep);
+        var addedAsns = s.DiscoveryAddedAsns.Count;
 
-        await t.CommitResultsAsync(ct);
-        _audit.SetDetails(detail);
+        var changes = await t.CommitResultsAsync(automatic: false, ct, MonitoringTargetService.CallerName(_caller));
+        _audit.SetDetails(new
+        {
+            accessHops,
+            transitAsns,
+            removals,
+            addedAsns,
+            added = changes.Added.Count,
+            paused = changes.Paused.Count,
+            resumed = changes.Resumed.Count,
+        });
     }
 }

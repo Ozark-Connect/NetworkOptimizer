@@ -16,6 +16,7 @@ public interface IAuditRepository
     Task<int> GetManualAuditCountAsync(CancellationToken cancellationToken = default);
     Task<int> GetScheduledAuditCountAsync(CancellationToken cancellationToken = default);
     Task DeleteOldAuditsAsync(DateTime olderThan, CancellationToken cancellationToken = default);
+    Task<List<int>> TrimOldAuditsAsync(DateTime olderThan, CancellationToken cancellationToken = default);
     Task ClearAllAuditsAsync(CancellationToken cancellationToken = default);
 
     // Dismissed Issues
