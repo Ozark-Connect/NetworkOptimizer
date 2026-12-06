@@ -336,6 +336,7 @@ public class NetworkPathAnalyzer : INetworkPathAnalyzer
                         NetworkName = gatewayNetwork?.Name,
                         VlanId = gatewayNetwork?.VlanId,
                         IsWired = true,
+                        IsGateway = true,
                         DiscoveredAt = DateTime.UtcNow
                     };
                     _logger.LogInformation("Server position: the gateway itself ({Name}, {Ip}) - gateway-resident server",
@@ -543,17 +544,7 @@ public class NetworkPathAnalyzer : INetworkPathAnalyzer
                 path.DestinationNetworkName = clientNetwork?.Name ?? targetClient.Network;
             }
 
-            // Detect inter-VLAN routing
-            // Check by VLAN ID if both are set, or by network name if different,
-            // or by IP subnet if source and destination are on different subnets
-            bool differentVlans = path.SourceVlanId.HasValue && path.DestinationVlanId.HasValue &&
-                                  path.SourceVlanId != path.DestinationVlanId;
-            bool differentNetworks = !string.IsNullOrEmpty(path.SourceNetworkName) &&
-                                     !string.IsNullOrEmpty(path.DestinationNetworkName) &&
-                                     !path.SourceNetworkName.Equals(path.DestinationNetworkName, StringComparison.OrdinalIgnoreCase);
-            bool differentSubnets = AreDifferentSubnets(path.SourceHost, path.DestinationHost);
-
-            if (differentVlans || differentNetworks || differentSubnets)
+            if (RequiresRouting(path, serverPosition.IsGateway))
             {
                 path.RequiresRouting = true;
                 var gateway = topology.Devices.FirstOrDefault(d => d.Type == DeviceType.Gateway);
@@ -2000,6 +1991,24 @@ public class NetworkPathAnalyzer : INetworkPathAnalyzer
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Whether the path crosses the gateway for L3 routing: the endpoints differ by VLAN ID,
+    /// network name, or /24 subnet. A gateway-resident server terminates the traffic itself,
+    /// so the gateway address it answers on can sit in another VLAN without any routing.
+    /// </summary>
+    internal static bool RequiresRouting(NetworkPath path, bool serverIsGateway)
+    {
+        if (serverIsGateway)
+            return false;
+
+        bool differentVlans = path.SourceVlanId.HasValue && path.DestinationVlanId.HasValue &&
+                              path.SourceVlanId != path.DestinationVlanId;
+        bool differentNetworks = !string.IsNullOrEmpty(path.SourceNetworkName) &&
+                                 !string.IsNullOrEmpty(path.DestinationNetworkName) &&
+                                 !path.SourceNetworkName.Equals(path.DestinationNetworkName, StringComparison.OrdinalIgnoreCase);
+        return differentVlans || differentNetworks || AreDifferentSubnets(path.SourceHost, path.DestinationHost);
     }
 
     /// <summary>
@@ -3478,5 +3487,9 @@ public class ServerPosition
     public string? NetworkName { get; set; }
     public int? VlanId { get; set; }
     public bool IsWired { get; set; }
+    /// <summary>
+    /// True when the iperf3 endpoint is the gateway itself (an agent-on-gateway install).
+    /// </summary>
+    public bool IsGateway { get; set; }
     public DateTime DiscoveredAt { get; set; }
 }
