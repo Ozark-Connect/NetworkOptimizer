@@ -12,11 +12,13 @@ public class DisplayFormattersTests
     [InlineData(0.05, "0.1")]
     [InlineData(0.4, "0.4")]
     [InlineData(0.8, "0.8")]
-    [InlineData(0.94, "0.9")]
-    [InlineData(0.96, "1")]
-    [InlineData(1.4, "1")]
+    [InlineData(0.96, "1.0")]
+    [InlineData(2.54, "2.5")]
+    [InlineData(9.94, "9.9")]
+    [InlineData(9.96, "10")]
+    [InlineData(12.4, "12")]
     [InlineData(941.7, "942")]
-    public void FormatMbpsCompact_NeverRoundsASlowResultToZero(double mbps, string expected) =>
+    public void FormatMbpsCompact_ShowsAtLeastTwoDigits(double mbps, string expected) =>
         DisplayFormatters.FormatMbpsCompact(mbps).Should().Be(expected);
 
     [Theory]

@@ -14,14 +14,14 @@ public static class DisplayFormatters
 
     /// <summary>
     /// A measured throughput as a bare number for compact spots (table cells, cards, map tooltips):
-    /// whole Mbps from 1 up ("942"), one decimal below ("0.4"), "&lt;0.1" for a nonzero value that
-    /// would round to zero, and "0" only for a true zero. A slow result never reads as 0 Mbps.
+    /// at least two digits: whole Mbps from 10 up ("942", "12"), one decimal below ("2.5", "0.4"),
+    /// "&lt;0.1" for a nonzero value that would round to zero, and "0" only for a true zero.
     /// </summary>
     public static string FormatMbpsCompact(double mbps) => mbps switch
     {
         <= 0 => "0",
         < 0.05 => "<0.1",
-        < 0.95 => mbps.ToString("F1"),
+        < 9.95 => mbps.ToString("F1"),
         _ => mbps.ToString("F0")
     };
 

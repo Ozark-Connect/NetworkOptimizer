@@ -4560,7 +4560,7 @@
     private static string FormatSpeed(double mbps, string format) =>
         mbps > 0 ? mbps.ToString(format) : "-";
 
-    /// <summary>The compact form of <see cref="FormatSpeed"/>: whole Mbps, one decimal below 1.</summary>
+    /// <summary>The compact form of <see cref="FormatSpeed"/>: whole Mbps from 10, one decimal below.</summary>
     private static string FormatSpeedCompact(double mbps) =>
         mbps > 0 ? DisplayFormatters.FormatMbpsCompact(mbps) : "-";
 
