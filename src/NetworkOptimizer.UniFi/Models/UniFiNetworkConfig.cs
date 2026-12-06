@@ -353,6 +353,18 @@ public class UniFiNetworkConfig
     [JsonPropertyName("networkgroup")]
     public string? Networkgroup { get; set; }
 
+    /// <summary>
+    /// Controller-reported gateway type, such as "default" or "switch".
+    /// </summary>
+    [JsonPropertyName("gateway_type")]
+    public string? GatewayType { get; set; }
+
+    /// <summary>
+    /// MAC address of the Layer 3 switch assigned to route this network, when reported.
+    /// </summary>
+    [JsonPropertyName("gateway_device")]
+    public string? GatewayDeviceMac { get; set; }
+
     // Internet access
     [JsonPropertyName("internet_access_enabled")]
     [JsonConverter(typeof(FlexibleBoolConverter))]
