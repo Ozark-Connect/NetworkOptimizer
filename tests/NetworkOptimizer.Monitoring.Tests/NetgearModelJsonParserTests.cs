@@ -527,6 +527,75 @@ public class NetgearModelJsonParserTests
         stats.ServingCell.Should().BeNull();
     }
 
+    [Fact]
+    public void Parse_Nr5gWithoutPcc_StillUsesWwanCurBandFallback()
+    {
+        // Existing 5G models (MR5200/M6) without a PCC entry must still fall back to wwan.curBand,
+        // while ignoring wwanadv.curBand.
+        var json = """
+        {
+          "wwan": {
+            "connection": "Connected",
+            "curBand": "NR5G n77",
+            "diagInfo": [
+              {
+                "nr5gAttached": true,
+                "nr5gsigRsrp": "-85 dBm",
+                "nr5gsigRsrq": "-10 dB",
+                "nr5gsigSnr": "12 dB"
+              }
+            ]
+          },
+          "wwanadv": {
+            "curBand": "LTE B2",
+            "cellId": 801567,
+            "chanId": 1100
+          }
+        }
+        """;
+
+        var stats = ParseFromJson(json);
+
+        stats.Nr5g.Should().NotBeNull();
+        stats.ActiveBand.Should().NotBeNull();
+        stats.ActiveBand!.RadioInterface.Should().Be("nr5g");
+        stats.ActiveBand.BandClass.Should().Be("n77");
+        stats.ServingCell.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_Lm1200_ZeroSignalStrengthFields_SkippedAsNull()
+    {
+        // Matches real LM1200 capture where unavailable signalStrength fields (rssi, rscp, ecio, sinr)
+        // are reported as 0 alongside real rsrp/rsrq readings.
+        var json = """
+        {
+          "general": { "deviceName": "LM1200" },
+          "wwan": {
+            "connection": "Connected",
+            "connectionText": "4G",
+            "signalStrength": {
+              "rssi": 0,
+              "rscp": 0,
+              "ecio": 0,
+              "rsrp": -101,
+              "rsrq": -10,
+              "bars": 4,
+              "sinr": 0
+            }
+          }
+        }
+        """;
+
+        var stats = ParseFromJson(json);
+
+        stats.Lte.Should().NotBeNull();
+        stats.Lte!.Rsrp.Should().Be(-101);
+        stats.Lte.Rsrq.Should().Be(-10);
+        stats.Lte.Rssi.Should().BeNull();
+        stats.Lte.Snr.Should().BeNull();
+    }
+
     private static CellularModemStats ParseFromJson(string json)
     {
         using var doc = JsonDocument.Parse(json);
