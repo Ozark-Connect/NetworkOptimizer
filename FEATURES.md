@@ -182,7 +182,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
     - **ISP cache** badge on a destination served from a content cache inside your ISP's network (Google Global Cache, Netflix Open Connect, Meta FNA, Akamai): the owner's hostname (or UniFi Network's DPI name for the flow) on an address your ISP announces, named with the ISP and its ASN (GeoLite2 ASN). A cache node the device resolved out of view takes the app its neighbors in the same /24 were named with
     - Destinations named by DNS, else by reverse DNS (PTR) or the address's owner
       - Badges: one of your sites carries its site name, an Extra Trusted Address (Trusted Sources) reads **Trusted**, and a client or UniFi device on another VLAN carries its UniFi name and Network (hover for its switch port)
-      - Hover a destination for its address, its Threat Intelligence drill-down, and Trace; your own clients and devices link to Client Performance or Device Stats instead
+      - Hover a destination for its address, its Threat Intelligence drill-down, and Trace (from the vantage that probes the flow's WAN); your own clients and devices link to Client Performance or Device Stats instead
       - Every address and domain on a hover card copies with one click; Live DNS queries and outside resolvers get the same card
     - Parallel streams from one client to one destination shown as one row with a stream count
     - **Round trip** in a flow's detail: timed by the Gateway as each connection opens, to the destination and to the client
