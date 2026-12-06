@@ -1022,6 +1022,10 @@
     public async Task ExpandAndHighlightAsync(int targetId)
     {
         _collapsed = false;
+        // A type filter or a removed row would leave nothing to land on.
+        var target = Targets.FirstOrDefault(t => t.Id == targetId);
+        if (target != null && _typeFilter is MonitoringTargetType wanted && wanted != target.TargetType) _typeFilter = null;
+        if (target is { IsHidden: true }) _showHidden = true;
         StateHasChanged();
         // Let the expand animation start and the row render before scrolling to it.
         await Task.Delay(350);

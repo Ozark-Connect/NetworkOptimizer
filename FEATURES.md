@@ -214,6 +214,8 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - On cellular, an outage during a firmware upgrade, restart, power loss, or crash of the scored UniFi modem is not scored
 - **Findings** with links into the charts; Smart Queues and Adaptive SQM recommendations
 - Per-hop detail: RTT, P90 jitter, loss, address, and reverse DNS
+  - Hover an **ISP Network** hop for its address to copy and a Trace link to Network Tools
+  - **Not on path** opens the hop in Network Performance's **Latency Targets**, filtered to its WAN, to review and disable it
 - **Access floor**: idle latency from the lowest RTT across all access hops at each moment
 - **Networks on Your Path** - per-ASN grading, including IX peering
 - **Path & Congestion Events** - congestion events, path shifts, and path changes

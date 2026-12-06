@@ -544,9 +544,8 @@ else
                                         <div class="isp-hop-name">
                                             @if (!string.IsNullOrWhiteSpace(target.Address))
                                             {
-                                                @* No hover-only: the address is worth reading at leisure, and clicking to pin it is the only
-                                                   way on touch. The name is not a link, so a click has nothing else to do. *@
-                                                <span class="isp-hop-name-text" data-tooltip="@target.Address">@target.Name</span>
+                                                @* The destination card, as Latency Targets shows it: the address to copy and a Trace link. *@
+                                                <span class="isp-hop-name-text" @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(target.Address, target.Name, threatsLink: false)">@target.Name</span>
                                             }
                                             else
                                             {
@@ -555,7 +554,7 @@ else
                                             @if (target.SuggestDisable)
                                             {
                                                 <button type="button" class="isp-target-badge isp-target-disable-hint"
-                                                        data-tooltip="Not on your traced path but adding jitter - review in Latency Targets to disable"
+                                                        data-tooltip="Not on your traced path but adding jitter - click to review and disable it in Latency Targets"
                                                         @onclick="() => OnReviewTarget.InvokeAsync(target.TargetId)">Not on path &#9888;</button>
                                             }
                                         </div>

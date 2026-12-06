@@ -5043,11 +5043,21 @@
     // card mounts (handled in OnAfterRenderAsync via _pendingLatencyJumpId).
     private int? _pendingLatencyJumpId;
 
-    private void ReviewIspHopInLatencyTargets(string targetId)
+    private async Task ReviewIspHopInLatencyTargets(string targetId)
     {
-        var id = _targets.FirstOrDefault(t => t.TargetId == targetId)?.Id;
-        if (id == null) return;
-        _pendingLatencyJumpId = id;
+        var target = _targets.FirstOrDefault(t => t.TargetId == targetId);
+        if (target == null) return;
+        // Solo the target's own WAN for this visit: a LAN or All scope left from before hid the row
+        // or listed every WAN. Never persisted, so the saved filter is what the next visit restores.
+        var wanKey = NetworkOptimizer.Web.Services.Monitoring.PathMap.PathMapScope.WanKey(target, _primaryWanKey);
+        _lanScope = false;
+        _allScope = false;
+        _selectedWanKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            _wanOptions.Any(o => o.Key.Equals(wanKey, StringComparison.OrdinalIgnoreCase)) ? wanKey : _primaryWanKey
+        };
+        await ApplyWanSelectionAsync(persist: false);
+        _pendingLatencyJumpId = target.Id;
         SetActiveTab("performance");
     }
 
