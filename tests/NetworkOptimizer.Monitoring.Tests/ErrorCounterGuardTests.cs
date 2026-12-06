@@ -89,6 +89,52 @@ public class ErrorCounterGuardTests
         g.Check(5, 5, 0, 0, 0, 0, T0.AddSeconds(10)).DiscardsIn.Should().BeNull("no reset is pending any more");
     }
 
+    /// <summary>
+    /// The collectors' glue: the calculator first, the guard told of a confirmed reset, untrusted reads not checked.
+    /// Returns the discards_in stored, or null when nothing (or no discards value) is stored.
+    /// </summary>
+    private sealed class Collector
+    {
+        private InterfaceRateCalculator.State? _state;
+        public readonly ErrorCounterGuard Guard = new();
+
+        public long? Read(long octets, long discardsIn, double seconds)
+        {
+            var now = T0.AddSeconds(seconds);
+            var calc = InterfaceRateCalculator.Compute(_state, octets, octets, now, useHcCounters: true, linkSpeedBps: 2_500_000_000);
+            if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed && _state is { } before)
+                Guard.OctetsReset(before.InOctets, before.OutOctets);
+            _state = calc.NewState;
+            return calc.IsUntrusted ? null : Guard.Check(octets, octets, 0, 0, discardsIn, 0, now).DiscardsIn;
+        }
+    }
+
+    [Fact]
+    public void ThroughTheRateCalculator_AConfigApplyGap_StoresNoZero()
+    {
+        var c = new Collector();
+        c.Read(Octets, 100, 0);
+        c.Read(Octets + 500, 100, 5).Should().Be(100);
+        c.Read(1_000, 0, 21).Should().BeNull("low octets in the gap: reset pending");
+        c.Read(1_000, 0, 31).Should().BeNull("second low read: reset confirmed, not stored");
+        c.Read(Octets + 7_000, 0, 40).Should().BeNull("the first read after the confirmation decides: octets came back, so its 0 is held");
+        foreach (var s in new[] { 45, 51, 56, 61 })
+            c.Read(Octets + 10_000 + s, 0, s).Should().BeNull($"octets came back, so the 0 at +{s} s is held");
+        c.Read(Octets + 20_000, 100, 66).Should().Be(100);
+    }
+
+    [Fact]
+    public void ThroughTheRateCalculator_AReboot_RebasesTheCounters()
+    {
+        var c = new Collector();
+        c.Read(Octets, 100, 0);
+        c.Read(Octets + 500, 100, 5);
+        c.Read(1_000, 0, 120).Should().BeNull();
+        c.Read(2_000, 0, 125).Should().BeNull();
+        c.Read(3_000, 0, 130).Should().Be(0, "octets restarted, so the low discards are the new baseline");
+        c.Read(4_000, 2, 135).Should().Be(2);
+    }
+
     [Fact]
     public void EachCounter_IsGuardedOnItsOwn()
     {
