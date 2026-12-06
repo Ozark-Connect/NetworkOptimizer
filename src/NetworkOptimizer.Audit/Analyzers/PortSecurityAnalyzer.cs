@@ -624,6 +624,7 @@ public class PortSecurityAnalyzer
         var caps = device.GetPropertyOrNull("switch_caps");
         return new SwitchCapabilities
         {
+            HasReportedCapabilities = caps is { ValueKind: JsonValueKind.Object },
             ReportedCustomMacAclCapacity = ReadCapacity("max_custom_mac_acls"),
             MaxCustomIpAcls = ReadCapacity("max_custom_ip_acls"),
             MaxGlobalAcls = ReadCapacity("max_global_acls"),

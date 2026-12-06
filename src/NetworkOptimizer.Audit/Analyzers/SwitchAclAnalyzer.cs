@@ -265,9 +265,12 @@ internal static class SwitchAclAnalyzer
 
             foreach (var (source, destination) in BridgedPairs(endpoints[network]))
             {
+                if (source.Port.IsolationEnabled || destination.Port.IsolationEnabled)
+                    continue;
+
                 if (topology.BridgePath(source.Switch, destination.Switch, network.Id) is not { } path)
                     continue;
-                if (isolationEnabled && path.Any(s => s.Type == "usw" && !s.IsGateway) && path.All(s => Supports(s, Isolation) == false) &&
+                if (isolationEnabled && path.All(s => Supports(s, Isolation) == false) &&
                     !IsAllowedAcrossPath(orderedMac, source, destination, path, AllowsMacTraffic))
                     yield return new PathGap(source, destination, path, Isolation, Isolation);
                 foreach (var policy in MissingBlocks(orderedMac, MacAcl, source, destination, path, [], logger)
@@ -450,8 +453,11 @@ internal static class SwitchAclAnalyzer
         if (sw.IsGateway)
             return false;
         var caps = sw.Capabilities;
-        // UniFi can omit unsupported counters. Treat absence as zero, but keep conflicting
-        // counters for built-in isolation unknown.
+        if (!caps.HasReportedCapabilities)
+            return null;
+
+        // An omitted counter in a reported object can mean unsupported. An absent object
+        // is missing telemetry, not evidence of zero capacity.
         var mac = caps.ReportedCustomMacAclCapacity ?? 0;
         var ip = caps.MaxCustomIpAcls ?? 0;
         var global = caps.MaxGlobalAcls ?? 0;
@@ -515,7 +521,7 @@ internal static class SwitchAclAnalyzer
 
     private static bool IsEndpointPort(PortInfo port) =>
         port is { IsEnabled: true, IsUp: true, IsWan: false, IsUplink: false, IsLagChild: false,
-            IsMirrorDestination: false, IsolationEnabled: false, ForwardMode: "native",
+            IsMirrorDestination: false, HasReportedForwardMode: true, ForwardMode: "native" or "all" or "custom",
             StpState: null or "forwarding" } &&
         string.IsNullOrEmpty(port.ConnectedDeviceType) &&
         (string.IsNullOrEmpty(port.PortProfileId) || port.AssignedPortProfile != null);

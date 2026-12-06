@@ -13,7 +13,7 @@ Comprehensive security audit engine for UniFi network configurations. Analyzes s
 - **Switch ACL Coverage**: Flags hardware limits and likely enforcement gaps for Device Isolation, L3 Network Isolation, and custom MAC and IPv4 ACLs on wired paths
 - **Switch ACL Shadowing**: Flags custom ACLs fully covered by one earlier rule on all configured switches
 
-The isolation checks account for custom ACL Allows that cover both directions across the modeled path without protocol or port restrictions.
+The isolation checks account for custom ACL Allows that cover both directions across the modeled path without protocol or port restrictions. UniFi gateway LAN ports do not count as switch ACL enforcement points.
 
 ### Firewall Rule Analysis
 - **Shadowed Rules**: Detects rules that will never be hit due to earlier rules
