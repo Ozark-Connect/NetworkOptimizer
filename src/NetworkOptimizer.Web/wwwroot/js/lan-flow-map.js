@@ -1021,25 +1021,45 @@ export class LanFlowMap {
         return i < 0 ? 0 : i;
     }
 
-    _pxKey() {
-        return this._tier === 'low' ? `${DETAIL_PX_KEY}Low` : DETAIL_PX_KEY;
+    _isFullscreen() {
+        return !!this.stage?.classList.contains('lan-flow-map-fullscreen');
     }
 
-    // The tier's saved level. One that no longer fits (the screen's pixel ratio changed) starts at full size.
+    // The saved level's key: one per tier and per view (the card, Fullscreen), each the last level that view settled
+    // on, so switching views starts from a known level instead of stepping to it on screen.
+    _pxKey(fullscreen = this._isFullscreen()) {
+        return `${DETAIL_PX_KEY}${this._tier === 'low' ? 'Low' : ''}${fullscreen ? 'Fs' : ''}`;
+    }
+
+    // The saved level for the tier and the current view, or null when that view has none yet (or it no longer fits:
+    // the screen's pixel ratio changed). A saved '0' is full size, learned.
+    _savedPixelCap() {
+        if (!this._resWatch) return null;
+        let raw = null;
+        try { raw = localStorage.getItem(this._pxKey()); } catch { }
+        if (raw === null) return null;
+        const cap = Number(raw) || 0;
+        return this._pxLevels().some((c) => Math.abs(c - cap) < 1e-6) ? cap : null;
+    }
+
+    _savePixelCap() {
+        try { localStorage.setItem(this._pxKey(), String(this._pxCap)); } catch { }
+    }
+
+    // Both views' saved levels for the tier: a choice on the toggle, or a drop from it, starts it over.
+    _clearPixelCaps() {
+        try { localStorage.removeItem(this._pxKey(false)); localStorage.removeItem(this._pxKey(true)); } catch { }
+    }
+
     _loadPixelCap() {
-        this._pxCap = 0;
         this._pxSlowIdx = -1;
-        if (!this._resWatch) return;
-        try { this._pxCap = Number(localStorage.getItem(this._pxKey())) || 0; } catch { }
-        if (!this._pxLevels().some((c) => Math.abs(c - this._pxCap) < 1e-6)) this._pxCap = 0;
+        this._pxView = this._isFullscreen();
+        this._pxCap = this._savedPixelCap() ?? 0;
     }
 
     _setPixelCap(cap) {
         this._pxCap = cap;
-        try {
-            if (cap) localStorage.setItem(this._pxKey(), String(cap));
-            else localStorage.removeItem(this._pxKey());
-        } catch { }
+        this._savePixelCap();
         this._applyPixelRatio();
         this._handleResize();
     }
@@ -1069,10 +1089,7 @@ export class LanFlowMap {
         if (j < 0) j = levels.length - 1;
         if (j === this._pxLevel()) return;
         this._pxCap = levels[j];
-        try {
-            if (this._pxCap) localStorage.setItem(this._pxKey(), String(this._pxCap));
-            else localStorage.removeItem(this._pxKey());
-        } catch { }
+        this._savePixelCap();
         this._applyPixelRatio();
     }
 
@@ -1142,7 +1159,7 @@ export class LanFlowMap {
             if (this._perfSlow < (floor ? PERF_FLOOR_WINDOWS : 1)) return;
             // The rest of this view stays low: the next view decides whether low runs at the cap.
             this._perfWatch = null;
-            try { localStorage.removeItem(this._pxKey()); } catch { }
+            this._clearPixelCaps();
             try {
                 localStorage.setItem(DETAIL_KEY, 'auto-low');
                 localStorage.setItem(DETAIL_STRIKES_KEY, String(this._autoStrikes() + 1));
@@ -1255,7 +1272,7 @@ export class LanFlowMap {
         }
         // The new tier's saved resolution level; a choice on the toggle starts it at full size.
         this._loadPixelCap();
-        if (fromToggle && this._pxCap) { this._pxCap = 0; try { localStorage.removeItem(this._pxKey()); } catch { } }
+        if (fromToggle) { this._clearPixelCaps(); this._pxCap = 0; }
         const { width, height } = this._applyPixelRatio();
         if (low && this.aoPass) {
             // A disabled GTAO pass still holds its full-resolution targets: take it out.
@@ -1516,14 +1533,24 @@ export class LanFlowMap {
             this._lastPx = px;
         }
         this._perfReset();
-        // A new canvas size changes every level's cost: the levels found slow at the old size may fit now, and a
-        // lowered level is re-picked at once to keep about the same pixel count (leaving Fullscreen climbs at once).
+        // A new canvas size changes every level's cost: the levels found slow at the old size may fit now. Entering or
+        // leaving Fullscreen starts from that view's saved level; a view with none yet, or a window resize, re-picks
+        // a lowered level to keep about the same pixel count.
         if (width !== this._cssW || height !== this._cssH) {
             const before = (this._cssW || 0) * (this._cssH || 0);
             this._cssW = width;
             this._cssH = height;
             this._pxSlowIdx = -1;
-            if (before && this._resWatch && this._pxCap > 0 && this.composer) this._refitPixelLevel(before / (width * height));
+            if (this._resWatch && this.composer) {
+                const view = this._isFullscreen();
+                const saved = view !== this._pxView ? this._savedPixelCap() : null;
+                this._pxView = view;
+                if (saved !== null) {
+                    if (Math.abs(saved - this._pxCap) > 1e-6) { this._pxCap = saved; this._applyPixelRatio(); }
+                } else if (before && this._pxCap > 0) {
+                    this._refitPixelLevel(before / (width * height));
+                }
+            }
         }
         this.renderer.setSize(width, height, false);
         this.composer?.setSize(width, height);
