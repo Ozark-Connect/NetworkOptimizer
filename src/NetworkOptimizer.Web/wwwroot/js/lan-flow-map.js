@@ -525,7 +525,9 @@ const SIGNAL_INSIDE_SLACK_DB = 10;
 // How far outside an exterior wall the grid's interpolation ramp reaches: a match beyond it is real.
 const SIGNAL_RAMP_M = 1.0;
 const SIGNAL_OTHER_AP_PENALTY_DB = 20;
-const SIGNAL_FIT_MIN_M = 0.6;
+// Also the nearest a client is drawn to its own AP, in plan: the model predicts a strong signal within a meter, but a
+// client is rarely held that close, and one drawn on the AP reads as a placement error.
+const SIGNAL_FIT_MIN_M = 1.0;
 const SIGNAL_FIT_STEP_M = 0.25;
 const SIGNAL_FIT_MISS_DB = 3;
 // A placed-by-signal client moves once its signal, smoothed with a TAU_MS time constant, is DB from the signal it was
@@ -4694,6 +4696,7 @@ export class LanFlowMap {
         // A fit's match may not sit on a network device (SIGNAL_DEVICE_CLEAR_M) or overlap another client
         // (SIGNAL_CLIENT_CLEAR_M). One clearance for both pushed a strong client out of the crowd by its AP, well away from it.
         const devClear2 = (SIGNAL_DEVICE_CLEAR_M * scale) ** 2, cliClear2 = (SIGNAL_CLIENT_CLEAR_M * scale) ** 2;
+        const apClear = SIGNAL_FIT_MIN_M * scale;
         const devices = fit ? [...this._nodeMeshes].filter(([, g]) => { const k = g.userData?.node?.kind; return k !== NODE_KIND.WifiClient && k !== NODE_KIND.WiredClient; })
             .map(([id]) => this._positions.get(id)).filter((q) => q && q !== parentPos) : [];
         for (let ring = 0; ring < 6; ring++) {
@@ -4703,13 +4706,15 @@ export class LanFlowMap {
                 // client's distance in every direction.
                 const angle = baseAngle + (attempt === 0 && ring === 0 ? 0 : (rnd() - 0.5) * Math.PI * (fit ? 2 : 1));
                 let r = reach ? reach(angle) * (1 + (rnd() - 0.5) * 0.08 * (ring + 1)) : ringRadius * (0.9 + rnd() * 0.2);
+                r = Math.max(r, apClear);
                 if (outline) {
                     let tries = 0;
                     while (tries < 8 && !this._insideOutline(outline,
                         parentPos.x + Math.cos(angle) * r, parentPos.z + Math.sin(angle) * r, wallMargin)) {
                         r *= 0.75; tries += 1;
                     }
-                    if (tries === 8) continue;
+                    // Pulled back inside past the AP clearance: this direction has no room.
+                    if (tries === 8 || r < apClear) continue;
                 }
                 // Staggered through the room's height rather than strung at one level: each
                 // client takes the next of five bands between floor and ceiling with jitter
@@ -6247,6 +6252,8 @@ export class LanFlowMap {
             // small building was drawn out in the yard.
             else if (r !== ri) return { refit: true };
         }
+        // Never closer to its AP than the placement search allows; the miss check below refits it if that spot misses.
+        r = Math.max(r, SIGNAL_FIT_MIN_M * scale);
         const to = { x: apPos.x + c * r, y: pos.y, z: apPos.z + s * r };
         // Its direction no longer fits (behind the AP's face, another AP's zone): place it afresh instead.
         const at = fit.at(to.x, to.z);
