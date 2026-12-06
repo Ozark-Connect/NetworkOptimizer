@@ -21,20 +21,21 @@ public static class TracerouteOutputParser
         @"^\s*(?<hop>\d+)\s+(?<rest>.+)$",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
+    // An IPv4 dotted quad, or an IPv6 address (hex groups with at least two colons); either is checked by IPAddress.TryParse.
     private static readonly Regex IpAddressRegex = new(
-        @"\b(?:\d{1,3}\.){3}\d{1,3}\b",
+        @"\b(?:\d{1,3}\.){3}\d{1,3}\b|(?<![0-9A-Fa-f:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![0-9A-Fa-f:])",
         RegexOptions.Compiled);
 
     // Hostname here is "whatever the resolver returned before the (ip)". Be permissive:
     // Linux can label the gateway as `_gateway`; DHCP-issued PTRs sometimes start with a
     // digit; vendor PTRs contain hyphens and dots. We anchor only on the trailing `(ip)`.
     private static readonly Regex HostnameRegex = new(
-        @"(?<host>[A-Za-z0-9_][A-Za-z0-9\-\._]{0,253})\s*\((?<ip>(?:\d{1,3}\.){3}\d{1,3})\)",
+        @"(?<host>[A-Za-z0-9_][A-Za-z0-9\-\._:]{0,253})\s*\((?<ip>(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)\)",
         RegexOptions.Compiled);
 
     // "traceroute to host.example (203.0.113.10), 30 hops max": what a hostname resolved to.
     private static readonly Regex HeaderRegex = new(
-        @"^traceroute to \S+ \((?<ip>(?:\d{1,3}\.){3}\d{1,3})\)",
+        @"^traceroute to \S+ \((?<ip>(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)\)",
         RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.IgnoreCase);
 
     // Linux traceroute --back: a probe whose reply came home by a different number of hops than
@@ -74,7 +75,7 @@ public static class TracerouteOutputParser
         bool reached = false;
         var targetAddress = target.Address;
         var header = HeaderRegex.Match(output);
-        var resolved = header.Success && !string.Equals(header.Groups["ip"].Value, targetAddress, StringComparison.OrdinalIgnoreCase)
+        var resolved = header.Success && !SameAddress(header.Groups["ip"].Value, targetAddress)
             ? header.Groups["ip"].Value
             : null;
 
@@ -88,15 +89,15 @@ public static class TracerouteOutputParser
             string? address = null;
 
             var hostMatch = HostnameRegex.Match(rest);
-            if (hostMatch.Success)
+            if (hostMatch.Success && System.Net.IPAddress.TryParse(hostMatch.Groups["ip"].Value, out _))
             {
                 hostname = hostMatch.Groups["host"].Value;
                 address = hostMatch.Groups["ip"].Value;
             }
             else
             {
-                var ipMatch = IpAddressRegex.Match(rest);
-                if (ipMatch.Success)
+                var ipMatch = IpAddressRegex.Matches(rest).FirstOrDefault(x => System.Net.IPAddress.TryParse(x.Value, out _));
+                if (ipMatch != null)
                 {
                     address = ipMatch.Value;
                 }
@@ -140,8 +141,7 @@ public static class TracerouteOutputParser
             });
 
             if (!string.IsNullOrEmpty(address)
-                && (string.Equals(address, targetAddress, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(address, resolved, StringComparison.OrdinalIgnoreCase)))
+                && (SameAddress(address, targetAddress) || SameAddress(address, resolved)))
                 reached = true;
         }
 
@@ -175,6 +175,13 @@ public static class TracerouteOutputParser
         var votes = printed.Concat(Enumerable.Repeat(hopNum, Math.Max(0, responses - printed.Count)));
         return votes.GroupBy(n => n).OrderByDescending(g => g.Count()).ThenBy(g => Math.Abs(g.Key - hopNum)).First().Key;
     }
+
+    // IPv6 has several spellings of one address (leading zeros, case): compare parsed, text only when either is a name.
+    private static bool SameAddress(string? a, string? b) =>
+        !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b)
+        && (System.Net.IPAddress.TryParse(a, out var x) && System.Net.IPAddress.TryParse(b, out var y)
+            ? x.Equals(y)
+            : string.Equals(a, b, StringComparison.OrdinalIgnoreCase));
 
     private static int CountStars(string rest)
     {
