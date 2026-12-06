@@ -26,6 +26,7 @@ public class AgentProbeResultSink
     private readonly SiteDbContextFactory _siteDbFactory;
     private readonly MonitoringInfluxRegistry _influxRegistry;
     private readonly MonitoringLiveStatsRegistry _liveStatsRegistry;
+    private readonly CounterStepGuardRegistry _counterStepRegistry;
     private readonly Monitoring.RebootReason.DeviceRebootRegistry _rebootRegistry;
     private readonly SiteConnectionRegistry _siteConnections;
     private readonly Monitoring.DeviceTransitionTracker _deviceTransitions;
@@ -136,8 +137,10 @@ public class AgentProbeResultSink
         Monitoring.PathLocalization.PathEpisodeRegistry pathEpisodeRegistry,
         Monitoring.LiveTraffic.LiveTrafficRegistry liveTraffic,
         ISystemSettingsService settings,
+        CounterStepGuardRegistry counterStepRegistry,
         ILogger<AgentProbeResultSink> logger)
     {
+        _counterStepRegistry = counterStepRegistry;
         _liveTraffic = liveTraffic;
         _settings = settings;
         _pathEpisodeRegistry = pathEpisodeRegistry;
@@ -1498,6 +1501,8 @@ public class AgentProbeResultSink
         var liveStats = _liveStatsRegistry.GetFor(connection.SiteSlug);
         var rebootTracker = _rebootRegistry.GetFor(connection.SiteSlug);
         await rebootTracker.SeedFromHistoryAsync(ct);
+        var counterSteps = _counterStepRegistry.GetFor(connection.SiteSlug);
+        if (batch.Interfaces.Count > 0) await counterSteps.EnsureLoadedAsync(ct);
 
         // Temperature thresholds for health alerting come from the site's own
         // MonitoringSettings, same as the local medium tier.
@@ -1584,14 +1589,28 @@ public class AgentProbeResultSink
             // as Polling (the server's own SNMP tracker is empty on agent-covered sites).
             liveStats.RecordSnmpSeen(sample.DeviceMac, timestamp);
             var key = $"{connection.SiteSlug}/{sample.DeviceMac}/{sample.IfName}";
+
+            // Every reader below takes the counters with any false whole-step jump from the device's SNMP agent
+            // removed. KEEP IN SYNC with MonitoringCollectionAgent.WriteInterfaceCounters.
+            var (c, stepRemoved) = counterSteps.Correct(sample.DeviceMac, sample.IfName, CounterStepGuard.Reading.Of(
+                sample.InOctets, sample.OutOctets, sample.UcastPktsIn, sample.UcastPktsOut,
+                sample.McastPktsIn, sample.McastPktsOut, sample.BcastPktsIn, sample.BcastPktsOut), timestamp, sample.SpeedBps);
+            long inOctets = c[CounterStepGuard.Counter.BytesIn], outOctets = c[CounterStepGuard.Counter.BytesOut];
+            long ucastIn = c[CounterStepGuard.Counter.UcastIn], ucastOut = c[CounterStepGuard.Counter.UcastOut];
+            long mcastIn = c[CounterStepGuard.Counter.McastIn], mcastOut = c[CounterStepGuard.Counter.McastOut];
+            long bcastIn = c[CounterStepGuard.Counter.BcastIn], bcastOut = c[CounterStepGuard.Counter.BcastOut];
+
             InterfaceRateCalculator.State? prevState =
-                _counterCache.TryGetValue(key, out var cached) ? cached : null;
+                !stepRemoved && _counterCache.TryGetValue(key, out var cached) ? cached : null;
             var calc = InterfaceRateCalculator.Compute(
-                prevState, sample.InOctets, sample.OutOctets, timestamp, sample.HcCounters, sample.SpeedBps);
+                prevState, inOctets, outOctets, timestamp, sample.HcCounters, sample.SpeedBps);
             _counterCache[key] = calc.NewState;
             var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
             if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed && prevState is { } before)
+            {
                 guard.OctetsReset(before.InOctets, before.OutOctets);
+                counterSteps.CountersReset(sample.DeviceMac, sample.IfName);
+            }
 
             switch (calc.Outcome)
             {
@@ -1682,14 +1701,14 @@ public class AgentProbeResultSink
                 SpeedBps = sample.SpeedBps > 0 ? sample.SpeedBps : null,
                 RateInBps = calc.RateInBps,
                 RateOutBps = calc.RateOutBps,
-                BytesIn = sample.InOctets,
-                BytesOut = sample.OutOctets,
-                UcastPktsIn = sample.UcastPktsIn,
-                UcastPktsOut = sample.UcastPktsOut,
-                McastPktsIn = sample.McastPktsIn,
-                McastPktsOut = sample.McastPktsOut,
-                BcastPktsIn = sample.BcastPktsIn,
-                BcastPktsOut = sample.BcastPktsOut,
+                BytesIn = inOctets,
+                BytesOut = outOctets,
+                UcastPktsIn = ucastIn,
+                UcastPktsOut = ucastOut,
+                McastPktsIn = mcastIn,
+                McastPktsOut = mcastOut,
+                BcastPktsIn = bcastIn,
+                BcastPktsOut = bcastOut,
                 ErrorsIn = sample.ErrorsIn,
                 ErrorsOut = sample.ErrorsOut,
                 DiscardsIn = sample.DiscardsIn,
@@ -1702,14 +1721,14 @@ public class AgentProbeResultSink
             if (calc.IsUntrusted)
                 continue;
 
-            var counters = guard.Check(sample.InOctets, sample.OutOctets, sample.ErrorsIn, sample.ErrorsOut, sample.DiscardsIn, sample.DiscardsOut, timestamp);
+            var counters = guard.Check(inOctets, outOctets, sample.ErrorsIn, sample.ErrorsOut, sample.DiscardsIn, sample.DiscardsOut, timestamp);
             await influx.WriteInterfaceCountersAsync(
                 deviceMac: sample.DeviceMac,
                 ifName: sample.IfName,
                 portId: sample.PortId,
                 direction: InterfaceDirection.Unknown,
-                bytesIn: sample.InOctets,
-                bytesOut: sample.OutOctets,
+                bytesIn: inOctets,
+                bytesOut: outOctets,
                 rateInBps: calc.RateInBps,
                 rateOutBps: calc.RateOutBps,
                 speedBps: sample.SpeedBps > 0 ? sample.SpeedBps : null,
@@ -1719,12 +1738,12 @@ public class AgentProbeResultSink
                 discardsIn: counters.DiscardsIn,
                 discardsOut: counters.DiscardsOut,
                 hcCounters: sample.HcCounters,
-                ucastPktsIn: sample.UcastPktsIn > 0 ? sample.UcastPktsIn : null,
-                ucastPktsOut: sample.UcastPktsOut > 0 ? sample.UcastPktsOut : null,
-                mcastPktsIn: sample.McastPktsIn > 0 ? sample.McastPktsIn : null,
-                mcastPktsOut: sample.McastPktsOut > 0 ? sample.McastPktsOut : null,
-                bcastPktsIn: sample.BcastPktsIn > 0 ? sample.BcastPktsIn : null,
-                bcastPktsOut: sample.BcastPktsOut > 0 ? sample.BcastPktsOut : null,
+                ucastPktsIn: ucastIn > 0 ? ucastIn : null,
+                ucastPktsOut: ucastOut > 0 ? ucastOut : null,
+                mcastPktsIn: mcastIn > 0 ? mcastIn : null,
+                mcastPktsOut: mcastOut > 0 ? mcastOut : null,
+                bcastPktsIn: bcastIn > 0 ? bcastIn : null,
+                bcastPktsOut: bcastOut > 0 ? bcastOut : null,
                 timestamp: timestamp,
                 lastChange: sample.LastChange > 0 ? sample.LastChange : null);
         }

@@ -76,6 +76,7 @@ public class MonitoringCollectionAgent : BackgroundService
     // Counter delta cache for server-side rate computation. Key = "deviceMac/ifName".
     private readonly ConcurrentDictionary<string, InterfaceRateCalculator.State> _counterCache = new();
     private readonly ConcurrentDictionary<string, ErrorCounterGuard> _errorGuards = new();
+    private readonly Monitoring.SiteCounterStepGuards _counterSteps;
     private readonly FanSpeedGuard _fanGuard = new();
     private bool _fabricSeeded;
     // Per-target last-probed time, for per-target poll intervals on a shared loop.
@@ -176,6 +177,7 @@ public class MonitoringCollectionAgent : BackgroundService
         ApAgent.ApAgentTelemetryRegistry apAgentTelemetryRegistry,
         Monitoring.PathLocalization.PathEpisodeRegistry pathEpisodeRegistry,
         Auditing.IAuditLogger audit,
+        Monitoring.CounterStepGuardRegistry counterStepRegistry,
         ILoggerFactory loggerFactory,
         ILogger<MonitoringCollectionAgent> logger,
         string siteSlug = SiteManagementService.DefaultSiteSlug)
@@ -208,6 +210,7 @@ public class MonitoringCollectionAgent : BackgroundService
         _tunnelRouting = tunnelRouting;
         _apAgentTelemetry = apAgentTelemetryRegistry.GetFor(_siteSlug);
         _pathEpisodes = pathEpisodeRegistry.GetFor(_siteSlug);
+        _counterSteps = counterStepRegistry.GetFor(_siteSlug);
         _loggerFactory = loggerFactory;
         _logger = logger;
     }
@@ -498,6 +501,7 @@ public class MonitoringCollectionAgent : BackgroundService
         // Configure InfluxDB client (no-op if already configured)
         if (!_influx.IsConfigured)
             await _influx.ReconfigureAsync(ct);
+        await _counterSteps.EnsureLoadedAsync(ct);
 
         // Update the per-port rate cache from the UniFi API port_table for every
         // switch / gateway. Used below to compute AP backhaul rates from the upstream
@@ -2233,14 +2237,27 @@ public class MonitoringCollectionAgent : BackgroundService
         bool hcCounters = iface.UsesHcCounters;
         long speedBps = iface.ResolvedSpeedBps;
 
+        // Every reader below (rates, error guard, live cache, the stored series) takes the counters with any false
+        // whole-step jump from the device's SNMP agent removed.
+        var (c, stepRemoved) = _counterSteps.Correct(mac, ifName, Monitoring.CounterStepGuard.Reading.Of(
+            iface.InOctets, iface.OutOctets, iface.InUcastPkts, iface.OutUcastPkts,
+            iface.InMulticastPkts, iface.OutMulticastPkts, iface.InBroadcastPkts, iface.OutBroadcastPkts), now, speedBps);
+        long inOctets = c[Monitoring.CounterStepGuard.Counter.BytesIn], outOctets = c[Monitoring.CounterStepGuard.Counter.BytesOut];
+        long ucastIn = c[Monitoring.CounterStepGuard.Counter.UcastIn], ucastOut = c[Monitoring.CounterStepGuard.Counter.UcastOut];
+        long mcastIn = c[Monitoring.CounterStepGuard.Counter.McastIn], mcastOut = c[Monitoring.CounterStepGuard.Counter.McastOut];
+        long bcastIn = c[Monitoring.CounterStepGuard.Counter.BcastIn], bcastOut = c[Monitoring.CounterStepGuard.Counter.BcastOut];
+
         InterfaceRateCalculator.State? prevState =
-            _counterCache.TryGetValue(key, out var cached) ? cached : null;
+            !stepRemoved && _counterCache.TryGetValue(key, out var cached) ? cached : null;
         var calc = InterfaceRateCalculator.Compute(
-            prevState, iface.InOctets, iface.OutOctets, now, hcCounters, speedBps);
+            prevState, inOctets, outOctets, now, hcCounters, speedBps);
         _counterCache[key] = calc.NewState;
         var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
         if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed && prevState is { } before)
+        {
             guard.OctetsReset(before.InOctets, before.OutOctets);
+            _counterSteps.CountersReset(mac, ifName);
+        }
 
         double? rateInBps = calc.RateInBps;
         double? rateOutBps = calc.RateOutBps;
@@ -2280,14 +2297,14 @@ public class MonitoringCollectionAgent : BackgroundService
         if (calc.IsUntrusted)
             return (rateInBps, rateOutBps);
 
-        var counters = guard.Check(iface.InOctets, iface.OutOctets, iface.InErrors, iface.OutErrors, iface.InDiscards, iface.OutDiscards, now);
+        var counters = guard.Check(inOctets, outOctets, iface.InErrors, iface.OutErrors, iface.InDiscards, iface.OutDiscards, now);
         _ = _influx.WriteInterfaceCountersAsync(
             deviceMac: mac,
             ifName: ifName,
             portId: iface.PortId,
             direction: InterfaceDirection.Unknown, // topology-driven direction set in a later build
-            bytesIn: iface.InOctets,
-            bytesOut: iface.OutOctets,
+            bytesIn: inOctets,
+            bytesOut: outOctets,
             rateInBps: rateInBps,
             rateOutBps: rateOutBps,
             speedBps: speedBps > 0 ? speedBps : null,
@@ -2297,12 +2314,12 @@ public class MonitoringCollectionAgent : BackgroundService
             discardsIn: counters.DiscardsIn,
             discardsOut: counters.DiscardsOut,
             hcCounters: hcCounters,
-            ucastPktsIn: iface.InUcastPkts > 0 ? iface.InUcastPkts : null,
-            ucastPktsOut: iface.OutUcastPkts > 0 ? iface.OutUcastPkts : null,
-            mcastPktsIn: iface.InMulticastPkts > 0 ? iface.InMulticastPkts : null,
-            mcastPktsOut: iface.OutMulticastPkts > 0 ? iface.OutMulticastPkts : null,
-            bcastPktsIn: iface.InBroadcastPkts > 0 ? iface.InBroadcastPkts : null,
-            bcastPktsOut: iface.OutBroadcastPkts > 0 ? iface.OutBroadcastPkts : null,
+            ucastPktsIn: ucastIn > 0 ? ucastIn : null,
+            ucastPktsOut: ucastOut > 0 ? ucastOut : null,
+            mcastPktsIn: mcastIn > 0 ? mcastIn : null,
+            mcastPktsOut: mcastOut > 0 ? mcastOut : null,
+            bcastPktsIn: bcastIn > 0 ? bcastIn : null,
+            bcastPktsOut: bcastOut > 0 ? bcastOut : null,
             timestamp: now,
             lastChange: iface.LastChange > 0 ? iface.LastChange : null);
 
@@ -2334,14 +2351,14 @@ public class MonitoringCollectionAgent : BackgroundService
             SpeedBps = speedBps > 0 ? speedBps : (long?)null,
             RateInBps = rateInBps,
             RateOutBps = rateOutBps,
-            BytesIn = iface.InOctets,
-            BytesOut = iface.OutOctets,
-            UcastPktsIn = iface.InUcastPkts,
-            UcastPktsOut = iface.OutUcastPkts,
-            McastPktsIn = iface.InMulticastPkts,
-            McastPktsOut = iface.OutMulticastPkts,
-            BcastPktsIn = iface.InBroadcastPkts,
-            BcastPktsOut = iface.OutBroadcastPkts,
+            BytesIn = inOctets,
+            BytesOut = outOctets,
+            UcastPktsIn = ucastIn,
+            UcastPktsOut = ucastOut,
+            McastPktsIn = mcastIn,
+            McastPktsOut = mcastOut,
+            BcastPktsIn = bcastIn,
+            BcastPktsOut = bcastOut,
             ErrorsIn = iface.InErrors,
             ErrorsOut = iface.OutErrors,
             DiscardsIn = iface.InDiscards,

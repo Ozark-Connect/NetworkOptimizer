@@ -28,6 +28,9 @@ public static class SystemSettingKeys
     public const string Iperf3Port = "iperf3.port";
     public const string SpeedTestInfluxBackfillPrefix = "speedtest.influx_backfill.v1.";
 
+    /// <summary>One row per interface whose SNMP counters carry a step offset: prefix + "{mac}/{ifName}".</summary>
+    public const string CounterStepOffsetsPrefix = "snmp.counter_step.v1.";
+
     // Per-device-type parallel stream settings
     public const string Iperf3GatewayParallelStreams = "iperf3.gateway_parallel_streams";
     public const string Iperf3UniFiParallelStreams = "iperf3.unifi_parallel_streams";

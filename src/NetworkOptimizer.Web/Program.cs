@@ -763,6 +763,7 @@ builder.Services.AddScoped<MonitoringReadinessService>();
 // default site's included. Scoped resolution forwards to the current site's
 // client so chart endpoints and pages read that site's buckets; singleton
 // consumers inject the registry and pin GetDefault().
+builder.Services.AddSiteScopedRegistry<NetworkOptimizer.Web.Services.Monitoring.CounterStepGuardRegistry>();
 builder.Services.AddSiteScopedRegistry<MonitoringInfluxRegistry>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<MonitoringInfluxRegistry>()
     .GetFor(sp.GetRequiredService<SiteContextService>().Slug));
