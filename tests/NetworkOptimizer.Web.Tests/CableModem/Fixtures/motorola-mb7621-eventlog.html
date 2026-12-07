@@ -1,0 +1,182 @@
+
+
+<html>
+
+
+
+<head>
+
+<link rel="stylesheet" type="text/css" href="moto.css" />
+
+<meta name="GENERATOR" content="Microsoft FrontPage 5.0">
+
+<meta name="ProgId" content="FrontPage.Editor.Document">
+
+<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">
+
+<title>Motorola Cable Modem : Status -> Snmp Event Log</title>
+
+<script language="javascript">
+
+<!-- hide me
+
+
+
+function checkForwarding(){return false;}function menuClick(value){    if(checkForwarding())    {        return false;    }    if(value == 'status')    {        window.location.href='MotoSwInfo.asp';    }}function menuMouseMove(value){    document.getElementById('tdStatus').style.backgroundColor = '#52555a';    document.getElementById('divStatus').style.display = 'none';    if(value == 'status')    {        document.getElementById('tdStatus').style.backgroundColor = '#868a8d';        document.getElementById('divStatus').style.display = 'block';    }}function gotoHome(){    if(checkForwarding())    {        return false;    }    window.location.href='MotoHome.asp';}function gotoPage(value){	if(checkForwarding())	{		return false;	}	window.location.href=value;}
+
+
+
+/* Fill your java script code here */
+
+function ClearLog()
+{
+	window.document.RgEventLog.Sn: SERIAL_de0e2625.value = 1;
+}
+// show me -->
+
+
+
+</script>
+
+</head>
+
+
+
+<body>
+
+
+
+<div class="moto-global">
+
+<div class='moto-icon'><table class='table-icon' cellspacing='0' cellpadding='0'><tr><td class='td-icon' onmousemove="" valign='middle'><table cellspacing='0' cellpadding='0'><tr><td onClick='gotoHome()'><a href='javascript:void(0);' class='loginfo'><img src='motolog.jpg' width='112px' height='82px'><span>Back</span></a></td><td class='td-menu' width='90px' id='tdBack' onclick="gotoHome()">Back to<br>Basic Page</td></tr></table></td><td width='100px' class='td-menu' id='tdStatus' onmousemove="menuMouseMove('status')" onclick="menuClick('status')" style='background:#868a8d'>&nbsp;<br>Status</td><td width='20px'></td></tr></table></div><div id='divStatus' class='moto-menu' style='display:block'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='300px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoSwInfo.asp")'>Software</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoConnection.asp")'>Connection</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoSecurity.asp")'>Security</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu-active' onClick='gotoPage("MotoSnmpLog.asp")'>Event&nbsp;Log<br><img src='motoactive.jpg' /></td><td width='30px' class='td-menu'></td></tr></table></div><div id='divBasic' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='150px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoRgSetup.asp")'>Setup</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoRgDhcp.asp")'>DHCP</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoRgDhcpV6.asp")'>DHCPv6</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoRgIPv6.asp")'>LAN&nbsp;IPv6</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoDdns.asp")'>DDNS</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoBackup.asp")'>Backup/Restore</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divAdvanced' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='40px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoOption.asp")'>Options</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoIpFilter.asp")'>IP&nbsp;Filtering</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoMacFilter.asp")'>MAC&nbsp;Filtering</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoPortFilter.asp")'>Port&nbsp;Filtering</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoForwarding.asp")'>Forwarding</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoPortTrigger.asp")'>Port&nbsp;Triggers</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoRipSetup.asp")'>RIP</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoDmzHost.asp")'>DMZ</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divWireless' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='200px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoWlanBasic.asp")'>Basic</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanRadio.asp")'>Radio</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanSecurity.asp")'>WPS&nbsp;RADIUS&nbsp;WEP</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanAccess.asp")'>Access</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanAdvanced.asp")'>Advanced</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanWmm.asp")'>WMM</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanScanBridge.asp")'>Scan/Bridge</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divProtection' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='400px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoFirewallBasic.asp")'>Firewall&nbsp;Basic</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoFirewallLog.asp")'>Firewall&nbsp;EventLog</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoParentControl.asp")'>Parental&nbsp;Control</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divVPN' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='650px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoVpnIpsec.asp")'>IPsec</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoVpnL2tpPptp.asp")'>L2TP/PPTP</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoVpnLog.asp")'>Event&nbsp;Log</td><td width='30px' class='td-menu'></td></tr></table></div>
+
+
+
+
+
+<div id="moto-content">
+
+
+
+
+
+<div class="moto-first-title">Event Log</div>
+
+
+
+<form action=/goform/MotoSnmpLog method=POST name="MotoSnmpLog">
+
+<table class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;Log</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-value'>&nbsp;</td>
+
+<td class="moto-param-help"><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg" /><span>Log:<br />The Event Log displays information about your cable modem's connection to your service provider. This information may be particularly helpful if you experience problems with your connection.</span></a>&nbsp;&nbsp;</td> 
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td>
+
+<table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+<tr><td class='moto-param-header' width='180px'>&nbsp;Time&nbsp;</td><td class='moto-param-header' width='120px'>&nbsp;Priority&nbsp;</td><td class='moto-param-header'>&nbsp;Description&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Feb 23 06:35:36 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:40:56 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:41:42 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:41:42 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;Received Response to Broadcast Maintenance Request, But no Unicast Maintenance opportunities received - T4 time out;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:42:02 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:42:02 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;Received Response to Broadcast Maintenance Request, But no Unicast Maintenance opportunities received - T4 time out;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:42:23 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:42:23 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;Received Response to Broadcast Maintenance Request, But no Unicast Maintenance opportunities received - T4 time out;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:42:43 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:42:43 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;Received Response to Broadcast Maintenance Request, But no Unicast Maintenance opportunities received - T4 time out;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:42:44 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire FEC framing;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:45:24 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:45:24 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire FEC framing;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:45:31 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Mar 16 21:45:32 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire FEC framing;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire FEC framing;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire FEC framing;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire FEC framing;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire FEC framing;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire FEC framing;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Critical (3)&nbsp;</td><td class='moto-param-value'>&nbsp;SYNC Timing Synchronization failure - Failed to acquire QAM/QPSK symbol timing;;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Time Not Established&nbsp;</td><td class='moto-param-value'>&nbsp;Notice (6)&nbsp;</td><td class='moto-param-value'>&nbsp;Honoring MDD; IP provisioning mode = IPv4&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 16 17:47:08 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Warning (5)&nbsp;</td><td class='moto-param-value'>&nbsp;DHCP WARNING - Non-critical field invalid in response ;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.0;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Mon Mar 16 17:47:09 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Notice (6)&nbsp;</td><td class='moto-param-value'>&nbsp;TLV-11 - unrecognized OID;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Thu Mar 19 21:06:47 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Error (4)&nbsp;</td><td class='moto-param-value'>&nbsp;DHCP RENEW WARNING - Field invalid in response v4 option;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;Fri Mar 20 04:34:07 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Warning (5)&nbsp;</td><td class='moto-param-value'>&nbsp;MDD message timeout;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#FFFFFF'><td class='moto-param-value'>&nbsp;Mon Mar 23 20:32:40 2026
+&nbsp;</td><td class='moto-param-value'>&nbsp;Error (4)&nbsp;</td><td class='moto-param-value'>&nbsp;DHCP RENEW WARNING - Field invalid in response v4 option;CM-MAC=00:11:22:33:44:55;CMTS-MAC=00:11:22:33:44:66;CM-QOS=1.1;CM-VER=3.0;&nbsp;</td></tr><tr bgcolor='#DDDDDD'><td class='moto-param-value'>&nbsp;</td><td class='moto-param-value'>&nbsp;</td><td class='moto-param-value'>&nbsp;</td></tr>
+
+<tr>
+
+<td>&nbsp;</td>
+
+<td>&nbsp;</td>
+
+<td>&nbsp;</td>
+
+</tr>
+
+<tr>
+
+<td>
+
+&nbsp;&nbsp;&nbsp;<input type="submit" class='moto-change-button' value="Clear" OnClick="ClearLog();" ><input type="hidden" name="Sn: SERIAL_de0e2625" value=0>
+
+</td>
+
+<td>&nbsp;</td>
+
+<td>&nbsp;</td>
+
+</tr>
+
+<tr>
+
+<td>&nbsp;</td>
+
+<td>&nbsp;</td>
+
+<td>&nbsp;</td>
+
+</tr>
+
+</table>
+
+</td>
+
+</tr>
+
+</table>
+
+
+
+</form>
+
+
+
+<!-- Show Copyright info here-->
+
+</div>
+
+</div>
+
+</body>
+
+</html>
+
+
+

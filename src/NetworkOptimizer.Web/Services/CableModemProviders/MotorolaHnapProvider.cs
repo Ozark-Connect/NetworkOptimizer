@@ -10,7 +10,7 @@ namespace NetworkOptimizer.Web.Services.CableModemProviders;
 
 /// <summary>
 /// Cable modem provider for Motorola DOCSIS modems that use the HNAP protocol
-/// (MB8611, MB8600, MB7621, etc.). Communicates via JSON to the /HNAP1/ endpoint
+/// (MB8611, MB8600; the MB7621 web UI is <see cref="MotorolaHttpProvider"/>). Communicates via JSON to the /HNAP1/ endpoint
 /// with HMAC-MD5 authentication. The transport scheme is detected on first contact
 /// and cached per configuration: HTTPS is tried first so modems already working over
 /// TLS are unaffected, with HTTP as a fallback for modems whose HTTPS handshake .NET

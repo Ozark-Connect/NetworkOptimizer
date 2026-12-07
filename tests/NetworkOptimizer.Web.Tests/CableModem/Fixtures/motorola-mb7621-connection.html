@@ -1,0 +1,1246 @@
+
+
+<html>
+
+
+
+<head>
+
+<link rel="stylesheet" type="text/css" href="moto.css" />
+
+<meta name="GENERATOR" content="Microsoft FrontPage 5.0">
+
+<meta name="ProgId" content="FrontPage.Editor.Document">
+
+<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">
+
+<title>Motorola Cable Modem : Status -> Connection</title>
+
+<script language="javascript">
+
+<!-- hide me
+
+
+
+function checkForwarding(){return false;}function menuClick(value){    if(checkForwarding())    {        return false;    }    if(value == 'status')    {        window.location.href='MotoSwInfo.asp';    }}function menuMouseMove(value){    document.getElementById('tdStatus').style.backgroundColor = '#52555a';    document.getElementById('divStatus').style.display = 'none';    if(value == 'status')    {        document.getElementById('tdStatus').style.backgroundColor = '#868a8d';        document.getElementById('divStatus').style.display = 'block';    }}function gotoHome(){    if(checkForwarding())    {        return false;    }    window.location.href='MotoHome.asp';}function gotoPage(value){	if(checkForwarding())	{		return false;	}	window.location.href=value;}
+
+var isBridgeMode = 99;
+
+var isIPv6Only = 0;
+
+
+
+/* Fill your java script code here */
+
+function RenewWanLease()
+
+{
+	window.document.MotoConnection.motoWanLeaseAction.value = 1;
+
+}
+
+function ReleaseWanLease()
+{
+	window.document.MotoConnection.motoWanLeaseAction.value = 2;
+
+}
+
+
+function do_checkstr(string)
+{
+	var detect = navigator.userAgent.toLowerCase();
+	place = detect.indexOf(string) + 1;
+	thestring = string;
+	return place;
+}
+
+
+function GetBrowserOS()
+{
+
+	var detect = navigator.userAgent.toLowerCase();
+	var OS,browser,version,total,thestring, browseVer;
+
+	if (do_checkstr('konqueror'))
+	{
+		browser = "Konqueror";
+		OS = "Linux";
+	}
+	else if (do_checkstr('safari')) browser = "safa";
+	else if (do_checkstr('omniweb')) browser = "omni";
+	else if (do_checkstr('opera')) browser = "oper";
+	else if (do_checkstr('webtv')) browser = "webt";
+	else if (do_checkstr('icab')) browser = "icab";
+	else if (do_checkstr('msie')) browser = "msie"; 
+  
+	//	Add firefox detection
+	else if(navigator.userAgent.indexOf("Firefox")!=-1){
+		var versionindex=navigator.userAgent.indexOf("Firefox")+8
+		if (parseInt(navigator.userAgent.charAt(versionindex))>=1)
+		browser = "fire";
+	}
+	else if (!do_checkstr('compatible'))
+	{
+		browser = "nets"
+	}
+		else browser = "unknown";
+
+	if (browser != "unknown")
+		if (!OS)
+		{
+			if (do_checkstr('linux')) OS = "lin";
+			else if (do_checkstr('x11')) OS = "uni";
+			else if (do_checkstr('mac')) OS = "mac"
+			else if (do_checkstr('win')) OS = "win"
+			else OS = "unknown";
+		}
+
+	browseVer = browser + OS;
+
+	return browseVer;
+}
+
+
+
+function showhideWan(sh)
+
+{
+
+	var status;
+
+	if (sh == 1) 
+
+	{        
+
+		status = "";   
+
+	}    
+
+	else 
+
+	{   
+
+		status = "none"  
+
+	}   
+
+
+
+	if (window.document.getElementById)	
+
+	{		
+
+		// standard		
+
+		window.document.getElementById('wanInfo').style.display = status;	
+
+		if (isIPv6Only == 1)
+
+		    window.document.getElementById('wanDnsInfo').style.display = "none";
+
+		else
+
+		    window.document.getElementById('wanDnsInfo').style.display = status;	
+
+	}	
+
+	else if (document.all)	
+
+	{		
+
+		// old IE		
+
+		window.document.all['wanInfo'].style.display = status;	
+
+		if (isIPv6Only == 1)
+
+		    window.document.all['wanDnsInfo'].style.display = "none";
+
+             else
+
+		    window.document.all['wanDnsInfo'].style.display = status;	
+
+	}	
+
+	else if (document.layers)	
+
+	{		
+
+		// Netscape 4		
+
+		window.document.layers['wanInfo'].display = status;	
+
+		if (isIPv6Only == 1)
+
+		    window.document.layers['wanDnsInfo'].display = "none";
+
+             else
+
+		    window.document.layers['wanDnsInfo'].display = status;	
+
+	}
+
+}
+
+
+
+function showhideIpProv(sh)
+
+{
+
+	var status;
+
+	if (sh == 1) 
+
+	{        
+
+		status = "";   
+
+	}    
+
+	else 
+
+	{   
+
+		status = "none"  
+
+	}   
+
+
+
+	if (window.document.getElementById)	
+
+	{		
+
+		// standard		
+
+		window.document.getElementById('ipProvConfig').style.display = status;	
+
+	}	
+
+	else if (document.all)	
+
+	{		
+
+		// old IE		
+
+		window.document.all['ipProvConfig'].style.display = status;	
+
+	}	
+
+	else if (document.layers)	
+
+	{		
+
+		// Netscape 4		
+
+		window.document.layers['ipProvConfig'].display = status;	
+
+	}
+
+}
+
+function showHidenWanInfo()
+
+{
+
+    if (isBridgeMode == 0)
+
+    {
+
+        showhideWan(0);
+
+    }
+
+    else
+
+    {
+
+        if (isBridgeMode == 99)
+
+        {
+
+            showhideIpProv(0);
+
+            showhideWan(0);
+
+        }
+
+        else
+
+        {
+
+            showhideWan(1);
+
+            //setAutoDNS();
+
+        }
+
+    }
+
+}
+
+
+
+function setAutoDNS()
+
+{
+
+    var i,currentcolor;
+
+    var OS = GetBrowserOS();
+
+    var tempelems = window.document.getElementById('dnsConfig').getElementsByTagName("*");
+
+    var value = window.document.MotoConnection.motoAutoDNS.value;
+
+    var status = false;
+
+
+
+    if (value == 1)
+
+       status = true;
+
+    else
+
+       status = false;
+
+	
+
+    if (status == false)
+
+        currentcolor = "";
+
+    else
+
+        currentcolor = "#aca899";
+
+
+
+    for (i = 0; i < tempelems.length;i++){
+
+	    if (tempelems[i].disabled != undefined)
+
+                 tempelems[i].disabled = status;
+
+
+
+	    if (OS.indexOf("msie")!= -1){      //ie returns null, firefox uses undefined.....@#@%@^#@^
+
+                if (tempelems[i].style.color)
+
+	                tempelems[i].style.color = currentcolor;
+
+	    }
+
+	    else{
+
+                if (tempelems[i].style.color != undefined)
+
+	                tempelems[i].style.color = currentcolor;
+
+	    }
+
+    }
+
+    // disable the element itself
+
+    var tempelems = window.document.getElementById('dnsConfig');
+
+    if (tempelems.disabled != undefined)
+
+         tempelems.disabled = status;
+
+
+
+    if (OS.indexOf("msie")!= -1){      //ie returns null, firefox uses undefined.....@#@%@^#@^
+
+         if (tempelems.style.color)
+
+              tempelems.style.color = currentcolor;
+
+    }
+
+    else
+
+    {
+
+         if (tempelems.style.color != undefined)
+
+             tempelems.style.color = currentcolor;
+
+    }
+
+}
+
+
+
+function Apply(value)
+
+{
+
+    if((isBridgeMode != 0) && (isBridgeMode != 99) && (isIPv6Only != 1))
+
+    {
+
+       if(window.document.MotoConnection.motoAutoDNS.value == 0)
+
+       {
+
+           if((window.document.MotoConnection.motoPrimaryDnsIpAddressIP0.value == '' ||
+
+		   window.document.MotoConnection.motoPrimaryDnsIpAddressIP1.value == '' ||
+
+		   window.document.MotoConnection.motoPrimaryDnsIpAddressIP2.value == '' ||
+
+		   window.document.MotoConnection.motoPrimaryDnsIpAddressIP3.value == '') &&
+
+		  (window.document.MotoConnection.motoSecondaryDnsIpAddressIP0.value == '' ||
+
+		   window.document.MotoConnection.motoSecondaryDnsIpAddressIP1.value == '' ||
+
+		   window.document.MotoConnection.motoSecondaryDnsIpAddressIP2.value == '' ||
+
+		   window.document.MotoConnection.motoSecondaryDnsIpAddressIP3.value == ''))
+
+           {
+
+               alert("Please enter at least one DNS Server Address.");
+
+               return false;
+
+           }
+
+       }
+
+    }
+
+	window.document.MotoConnection.motoAutoDNSAction.value = value;
+
+	window.document.MotoConnection.submit();
+
+}
+
+
+
+
+
+function dnsEnableChanged()
+
+{
+
+    if(window.document.MotoConnection.motoAutoDNS.value == 0)
+
+    {
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP0.disabled = false;
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP1.disabled = false;
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP2.disabled = false;
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP3.disabled = false;
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP0.disabled = false;
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP1.disabled = false;
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP2.disabled = false;
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP3.disabled = false;
+
+			
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP0.value = MotoConnPriDns[0];
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP1.value = MotoConnPriDns[1];
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP2.value = MotoConnPriDns[2];
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP3.value = MotoConnPriDns[3];
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP0.value = MotoConnSecDns[0];
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP1.value = MotoConnSecDns[1];
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP2.value = MotoConnSecDns[2];
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP3.value = MotoConnSecDns[3];
+
+    }
+
+    else
+
+    {
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP0.disabled = true;
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP1.disabled = true;
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP2.disabled = true;
+
+        window.document.MotoConnection.motoPrimaryDnsIpAddressIP3.disabled = true;
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP0.disabled = true;
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP1.disabled = true;
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP2.disabled = true;
+
+        window.document.MotoConnection.motoSecondaryDnsIpAddressIP3.disabled = true;
+
+    }
+
+}
+
+
+
+function ipProvModeChanged()
+
+{
+
+    if(window.document.MotoConnection.motoIpProvMode.value == 10)
+
+    {
+
+        showhideWan(0);
+
+    }
+
+    else
+
+    {
+
+        showhideWan(1);
+
+    }
+
+}
+
+
+
+// show me -->
+
+
+
+</script>
+
+</head>
+
+
+
+<body onLoad="showHidenWanInfo();">
+
+
+
+<div class="moto-global">
+
+<div class='moto-icon'><table class='table-icon' cellspacing='0' cellpadding='0'><tr><td class='td-icon' onmousemove="" valign='middle'><table cellspacing='0' cellpadding='0'><tr><td onClick='gotoHome()'><a href='javascript:void(0);' class='loginfo'><img src='motolog.jpg' width='112px' height='82px'><span>Back</span></a></td><td class='td-menu' width='90px' id='tdBack' onclick="gotoHome()">Back to<br>Basic Page</td></tr></table></td><td width='100px' class='td-menu' id='tdStatus' onmousemove="menuMouseMove('status')" onclick="menuClick('status')" style='background:#868a8d'>&nbsp;<br>Status</td><td width='20px'></td></tr></table></div><div id='divStatus' class='moto-menu' style='display:block'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='300px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoSwInfo.asp")'>Software</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu-active' onClick='gotoPage("MotoConnection.asp")'>Connection<br><img src='motoactive.jpg' /></td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoSecurity.asp")'>Security</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoSnmpLog.asp")'>Event&nbsp;Log</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divBasic' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='150px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoRgSetup.asp")'>Setup</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoRgDhcp.asp")'>DHCP</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoRgDhcpV6.asp")'>DHCPv6</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoRgIPv6.asp")'>LAN&nbsp;IPv6</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoDdns.asp")'>DDNS</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoBackup.asp")'>Backup/Restore</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divAdvanced' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='40px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoOption.asp")'>Options</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoIpFilter.asp")'>IP&nbsp;Filtering</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoMacFilter.asp")'>MAC&nbsp;Filtering</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoPortFilter.asp")'>Port&nbsp;Filtering</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoForwarding.asp")'>Forwarding</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoPortTrigger.asp")'>Port&nbsp;Triggers</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoRipSetup.asp")'>RIP</td><td width='30px' class='td-menu' ><img src='motovline.jpg'/></td><td class='td-menu'  onClick='gotoPage("MotoDmzHost.asp")'>DMZ</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divWireless' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='200px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoWlanBasic.asp")'>Basic</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanRadio.asp")'>Radio</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanSecurity.asp")'>WPS&nbsp;RADIUS&nbsp;WEP</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanAccess.asp")'>Access</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanAdvanced.asp")'>Advanced</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanWmm.asp")'>WMM</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoWlanScanBridge.asp")'>Scan/Bridge</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divProtection' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='400px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoFirewallBasic.asp")'>Firewall&nbsp;Basic</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoFirewallLog.asp")'>Firewall&nbsp;EventLog</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoParentControl.asp")'>Parental&nbsp;Control</td><td width='30px' class='td-menu'></td></tr></table></div><div id='divVPN' class='moto-menu' style='display:none'><table height='46' cellspacing='0' cellpadding='0'><tr><td width='650px' class='td-menu'></td><td class='td-menu' onClick='gotoPage("MotoVpnIpsec.asp")'>IPsec</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoVpnL2tpPptp.asp")'>L2TP/PPTP</td><td width='30px' class='td-menu'><img src='motovline.jpg'/></td><td class='td-menu' onClick='gotoPage("MotoVpnLog.asp")'>Event&nbsp;Log</td><td width='30px' class='td-menu'></td></tr></table></div>
+
+
+
+
+
+<div id="moto-content">
+
+
+
+<div class="moto-first-title">
+
+
+
+Connection
+
+</div>
+
+<form action=/goform/MotoConnection method=POST name="MotoConnection">
+
+
+
+
+
+<table id="ipProvConfig" class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;eRouter</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-value'>&nbsp;</td>
+
+<td class='moto-param-help'>&nbsp;</td>
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td>
+
+  <table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+
+
+  </table>
+
+</td>
+
+</tr>
+
+</table>
+
+
+
+<br><br>
+
+<table class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;Startup Sequence</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-value'>&nbsp;</td>
+
+<td class='moto-param-help'>&nbsp;</td>
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td>
+
+  <table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+  <td class='moto-param-header'>&nbsp;&nbsp;&nbsp;Startup Step</td>
+
+  <td class='moto-param-header'>Status</td>
+
+  <td class='moto-param-header'>Comment</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Startup Step:<br>The Startup Sequence shows steps in your Cable Modem's registration process. <br>
+
+If your modem doesn't come online, you can often tell which step is causing a problem by noting the first step that remains <b style="font-family:Moto Sans Semibold,verdana,helvetica">In Progress</b>.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  <tr>
+
+  <td>&nbsp;&nbsp;&nbsp;Acquire Downstream Channel</td>
+
+  <td class='moto-content-value'>759000000 Hz</td>
+
+  <td class='moto-content-value'>Locked</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Acquire Downstream Channel:<br>The first step your cable modem takes is to lock on a downstream channel. If this step fails, it could be because there is no live coax cable connected to your modem, or because the signal is too weak or noisy to connect successfully.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  <tr>
+
+  <td>&nbsp;&nbsp;&nbsp;Upstream Connection</td>
+
+  <td class='moto-content-value'>OK</td>
+
+  <td class='moto-content-value'>Operational</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Upstream Connection:<br>The next step is to establish an upstream connection. If this step fails, it could be because the quality of the cable connection is marginal. (This step is sometimes referred to as the Connectivity State. This reflects negotiation of upstream frequency, time slot, synchronization for Forward Error Correction framing, and similar items.)</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  <tr>
+
+  <td>&nbsp;&nbsp;&nbsp;Boot State</td>
+
+  <td class='moto-content-value'>OK</td>
+
+  <td class='moto-content-value'>Operational</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Boot State:<br>
+
+<script language="javascript">
+
+<!-- hide me
+
+if ((isBridgeMode == 0)||(isBridgeMode == 99))
+
+  document.writeln("In this step, your cable modem receives an IP Address and time of day information from the network. <br>If this step fails, it may be because of a network issue, or a problem with your account.");
+
+else
+
+  document.writeln("In this step, your cable modem receives an IP Address and time of day information from the network. <br>If this step fails, it could be because your cable modem's eRouter setting is incompatible with your service provider. (See eRouter Provisioning Mode).");
+
+// show me -->
+
+</script>
+
+  </span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  <tr>
+
+  <td>&nbsp;&nbsp;&nbsp;Configuration File</td>
+
+  <td class='moto-content-value'>OK</td>
+
+  <td class='moto-content-value'>^1/0D0CC7F7/506/001</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Configuration File:<br>In the next step, your cable modem receives a configuration file from the network. This file configures your cable modem for the service level that you subscribe to. If this step fails, it could be because there is a problem with your account.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  <tr>
+
+  <td>&nbsp;&nbsp;&nbsp;Security</td>
+
+  <td class='moto-content-value'>Enabled</td>
+
+  <td class='moto-content-value'>BPI+</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Security:<br>Finally, your cable modem exchanges tokens with your service provider to protect your Internet traffic. It is rare for this step to fail.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+</table>
+
+
+
+<br>
+
+<br>
+
+<table class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;Connection Status</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-value'>&nbsp;</td>
+
+<td class='moto-param-help'>&nbsp;</td>
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td>
+
+  <table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+  <td>&nbsp;&nbsp;&nbsp;System Up Time</td>
+
+  <td class='moto-content-value'>9 days 19h:29m:48s</td>
+
+  <td>&nbsp;</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>System Up Time:<br>How long your cable modem has been connected to the Internet.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  <tr>
+
+  <td>&nbsp;&nbsp;&nbsp;Network Access</td>
+
+  <td class='moto-content-value'>Allowed</td>
+
+  <td>&nbsp;</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Network Access:<br>Network Access indicates whether your cable company lets you access the Internet. If you are connected but do not have access to the Internet, there may be a problem with your account.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+</table>
+
+
+
+<br><br>
+
+<table class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;Downstream Bonded Channels</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-value'>&nbsp;</td>
+
+<td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Downstream Bonded Channels:<br>Your cable modem is capable of connecting over multiple channels at the same time. When at least two channels are connected, this is called channel bonding. The Downstream Channel List shows the connection status of each channel, including indicators of connection quality. Channel bonding enables faster download speeds, and it also helps to smooth out spikes in traffic by spreading them across multiple channels.</span></a>&nbsp;&nbsp;</td>
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td colspan=4>
+
+  <table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+  <tr align='center'>
+
+  <td class='moto-param-header-s'>&nbsp;&nbsp;&nbsp;Channel</td>
+
+  <td class='moto-param-header-s'>Lock Status</td>
+
+  <td class='moto-param-header-s'>Modulation</td>
+
+  <td class='moto-param-header-s'>Channel ID</td>
+
+  <td class='moto-param-header-s'>Freq. (MHz)</td>
+
+  <td class='moto-param-header-s'>Pwr (dBmV)</td>
+
+  <td class='moto-param-header-s'>SNR (dB)</td>
+
+  <td class='moto-param-header-s'>Corrected</td>
+
+  <td class='moto-param-header-s'>Uncorrected</td>
+
+  </tr>
+
+<tr align='center'><td class='moto-content-value'>1</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>29</td><td class='moto-content-value'>759.0</td><td class='moto-content-value'>-1.9</td><td class='moto-content-value'>41.6</td><td class='moto-content-value'>13</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>2</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>25</td><td class='moto-content-value'>735.0</td><td class='moto-content-value'>-2.3</td><td class='moto-content-value'>41.3</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>3</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>26</td><td class='moto-content-value'>741.0</td><td class='moto-content-value'>-2.4</td><td class='moto-content-value'>41.2</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>4</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>27</td><td class='moto-content-value'>747.0</td><td class='moto-content-value'>-2.2</td><td class='moto-content-value'>41.4</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>5</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>28</td><td class='moto-content-value'>753.0</td><td class='moto-content-value'>-1.9</td><td class='moto-content-value'>41.7</td><td class='moto-content-value'>11</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>6</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>45</td><td class='moto-content-value'>855.0</td><td class='moto-content-value'>-1.9</td><td class='moto-content-value'>41.8</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>7</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>30</td><td class='moto-content-value'>765.0</td><td class='moto-content-value'>-1.9</td><td class='moto-content-value'>41.8</td><td class='moto-content-value'>8</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>8</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>31</td><td class='moto-content-value'>771.0</td><td class='moto-content-value'>-1.9</td><td class='moto-content-value'>41.8</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>9</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>32</td><td class='moto-content-value'>777.0</td><td class='moto-content-value'>-1.9</td><td class='moto-content-value'>41.8</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>10</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>33</td><td class='moto-content-value'>783.0</td><td class='moto-content-value'>-2.0</td><td class='moto-content-value'>41.8</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>11</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>34</td><td class='moto-content-value'>789.0</td><td class='moto-content-value'>-2.0</td><td class='moto-content-value'>41.9</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>12</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>35</td><td class='moto-content-value'>795.0</td><td class='moto-content-value'>-2.0</td><td class='moto-content-value'>41.9</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>13</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>36</td><td class='moto-content-value'>801.0</td><td class='moto-content-value'>-2.0</td><td class='moto-content-value'>41.9</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>14</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>37</td><td class='moto-content-value'>807.0</td><td class='moto-content-value'>-2.2</td><td class='moto-content-value'>41.6</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>15</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>38</td><td class='moto-content-value'>813.0</td><td class='moto-content-value'>-2.1</td><td class='moto-content-value'>41.7</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>16</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>39</td><td class='moto-content-value'>819.0</td><td class='moto-content-value'>-2.0</td><td class='moto-content-value'>41.7</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>17</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>40</td><td class='moto-content-value'>825.0</td><td class='moto-content-value'>-2.3</td><td class='moto-content-value'>43.6</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>18</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>41</td><td class='moto-content-value'>831.0</td><td class='moto-content-value'>-2.5</td><td class='moto-content-value'>43.3</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>19</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>42</td><td class='moto-content-value'>837.0</td><td class='moto-content-value'>-2.4</td><td class='moto-content-value'>43.5</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>20</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>43</td><td class='moto-content-value'>843.0</td><td class='moto-content-value'>-2.3</td><td class='moto-content-value'>43.6</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>21</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>44</td><td class='moto-content-value'>849.0</td><td class='moto-content-value'>-2.3</td><td class='moto-content-value'>43.4</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>22</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>46</td><td class='moto-content-value'>861.0</td><td class='moto-content-value'>-2.3</td><td class='moto-content-value'>43.6</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>23</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>47</td><td class='moto-content-value'>867.0</td><td class='moto-content-value'>-2.2</td><td class='moto-content-value'>43.4</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+<tr align='center'><td class='moto-content-value'>24</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>QAM256</td><td class='moto-content-value'>48</td><td class='moto-content-value'>873.0</td><td class='moto-content-value'>-2.2</td><td class='moto-content-value'>43.2</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td></tr>
+
+<tr align='center'><td class='moto-content-value'>Total</td><td class='moto-content-value'>&nbsp;</td><td class='moto-content-value'>&nbsp;</td><td class='moto-content-value'>&nbsp;</td><td class='moto-content-value'>&nbsp;</td><td class='moto-content-value'>&nbsp;</td><td class='moto-content-value'>&nbsp;</td><td class='moto-content-value'>32</td><td class='moto-content-value'>0</td></tr>
+
+
+  </table>
+
+</td>
+
+</tr>
+
+</table>
+
+
+
+<br><br>
+
+<table class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;Upstream Bonded Channels</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-value'>&nbsp;</td>
+
+<td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Upstream Bonded Channels:<br>Similar to downstream channel bonding, upstream channel bonding enables faster speeds. Upstream channel bonding also helps to smooth out spikes in traffic by spreading them across multiple channels. The Upstream Channel List shows the connection status of each bonded channel, including indicators of connection quality.</span></a>&nbsp;&nbsp;</td>
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td colspan=4>
+
+  <table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+  <tr align='center'>
+
+  <td class='moto-param-header-s'>&nbsp;&nbsp;&nbsp;Channel</td>
+
+  <td class='moto-param-header-s'>Lock Status</td>
+
+  <td class='moto-param-header-s'>Channel Type</td>
+
+  <td class='moto-param-header-s'>Channel ID</td>
+
+  <td class='moto-param-header-s'>Symb. Rate (Ksym/sec)</td>
+
+  <td class='moto-param-header-s'>Freq. (MHz)</td>
+
+  <td class='moto-param-header-s'>Pwr (dBmV)</td>
+
+  </tr>
+
+<tr align='center'><td class='moto-content-value'>1</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>ATDMA</td><td class='moto-content-value'>1</td><td class='moto-content-value'>5120</td><td class='moto-content-value'>17.6</td><td class='moto-content-value'>36.2</td></tr>
+<tr align='center'><td class='moto-content-value'>2</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>ATDMA</td><td class='moto-content-value'>2</td><td class='moto-content-value'>5120</td><td class='moto-content-value'>24.0</td><td class='moto-content-value'>36.2</td></tr>
+<tr align='center'><td class='moto-content-value'>3</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>ATDMA</td><td class='moto-content-value'>3</td><td class='moto-content-value'>5120</td><td class='moto-content-value'>30.4</td><td class='moto-content-value'>36.7</td></tr>
+<tr align='center'><td class='moto-content-value'>4</td><td class='moto-content-value'>Locked</td><td class='moto-content-value'>ATDMA</td><td class='moto-content-value'>4</td><td class='moto-content-value'>5120</td><td class='moto-content-value'>36.8</td><td class='moto-content-value'>36.7</td></tr>
+<tr align='center'><td class='moto-content-value'>5</td><td class='moto-content-value'>Not Locked</td><td class='moto-content-value'>Unknown</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td><td class='moto-content-value'> 0.0</td></tr>
+<tr align='center'><td class='moto-content-value'>6</td><td class='moto-content-value'>Not Locked</td><td class='moto-content-value'>Unknown</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td><td class='moto-content-value'> 0.0</td></tr>
+<tr align='center'><td class='moto-content-value'>7</td><td class='moto-content-value'>Not Locked</td><td class='moto-content-value'>Unknown</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td><td class='moto-content-value'> 0.0</td></tr>
+<tr align='center'><td class='moto-content-value'>8</td><td class='moto-content-value'>Not Locked</td><td class='moto-content-value'>Unknown</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td><td class='moto-content-value'>0</td><td class='moto-content-value'> 0.0</td></tr>
+
+
+
+  </table>
+
+</td>
+
+</tr>
+
+</table>
+
+
+
+<br><br>
+
+<table class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;Downstream Frequency Setting</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-value'>&nbsp;</td>
+
+<td class='moto-param-help'>&nbsp;</td>
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td>
+
+  <table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>&nbsp;&nbsp;&nbsp;Downstream Frequency Select</td>
+
+<td class='moto-content-value'><input name="motoCmDownstream" size="15" maxlength="15" value=></td>
+
+  <td class='moto-param-action'>
+
+  <input type='Submit' class='moto-change-button' name='' value='Save' onClick='Apply(5)'>&nbsp;&nbsp;
+
+  </td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Downstream Frequency Setting:<br>If your service provider tells you to do so, enter a Downstream Frequency value here, in Hz.</span></a>&nbsp;&nbsp;</td>
+
+</tr>
+
+</table>
+
+</td>
+
+</tr>
+
+</table>
+
+
+
+<script language="javascript">
+
+<!-- hide me
+
+if ((isBridgeMode == 0)||(isBridgeMode == 99))
+
+  document.writeln("");
+
+else
+
+  document.writeln("<br><br>");
+
+// show me -->
+
+</script>
+
+
+
+<table  id="wanInfo" class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;Network WAN Connection</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-value'>&nbsp;</td>
+
+<td class='moto-param-help'>&nbsp;</td>
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td>
+
+  <table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+
+
+  </table>
+
+</td>
+
+</tr>
+
+</table>
+
+
+
+<script language="javascript">
+
+<!-- hide me
+
+if ((isBridgeMode == 0)||(isBridgeMode == 99))
+
+  document.writeln("");
+
+else
+
+  document.writeln("<br><br>");
+
+// show me -->
+
+</script>
+
+<table  id="wanDnsInfo" class="moto-table-title" cellspacing='0' cellpadding='0'>
+
+<tr>
+
+<td>
+
+  <table class='moto-table-content-title' cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+<td class='moto-param-title'>&nbsp;&nbsp;&nbsp;IPv4 DNS Servers</td>
+
+<td class='moto-param-value'><img src="mototitle.jpg"/></td>
+
+<td class='moto-param-action'><input type='button' class='moto-change-button' name='' value='Save' onClick='Apply(1)'>&nbsp;&nbsp;</td>
+
+<td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>IPv4 DNS Servers:<br>Domain Name Servers (DNS Servers) translate web addresses such as www.motorola.com into IP Addresses such as 192.0.2.105. Most cable service providers will supply your cable modem with a list of DNS servers. If you prefer, you can supply your own, below.</span></a>&nbsp;&nbsp;</td>
+
+</tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+<tr>
+
+<td colspan=4>
+
+  <table class="moto-table-content" cellspacing='0' cellpadding='0'>
+
+  <tr>
+
+  <td class='moto-param-name'>&nbsp;&nbsp;&nbsp;Obtain Automatically from MSO</td>
+
+  <td class='moto-param-value'></td>
+
+  <td class='moto-param-action'>&nbsp;</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Obtain Automatically from MSO:<br>This selection is Enabled by default. When Enabled, the DNS Servers assigned by your cable service provider are displayed grayed out below.<br>
+
+  If you want to enter your own choice of DNS Servers, first disconnect your coax connection. Next, reboot your cable modem. Wait a minute for your cable modem to reboot, then log in again and disable this selection. You can now enter your preferred DNS server addresses in the fields below. When you have entered these, click Save. Your cable modem will reboot. Reconnect your coax connection, and your cable  modem will come online using the DNS server addresses you entered.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+<tbody id="dnsConfig">
+
+  <tr>
+
+  <td class='moto-param-name' id='primarydns'>&nbsp;&nbsp;&nbsp;Primary DNS</td>
+
+  <td class='moto-param-value'></td>
+
+  <td class='moto-param-action'>&nbsp;</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);'  class="tooltip"><img src="motohelp.jpg"/><span>Primary DNS:<br>Address to which Domain Name queries are sent.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+  <tr>
+
+  <td class='moto-param-name' id='secondarydns'>&nbsp;&nbsp;&nbsp;Secondary DNS</td>
+
+  <td class='moto-param-value'></td>
+
+  <td class='moto-param-action'>&nbsp;</td>
+
+  <td class='moto-param-help'><a href='javascript:void(0);' class="tooltip"><img src="motohelp.jpg"/><span>Secondary DNS:<br>Address to which Domain Name queries are sent if the Primary DNS server doesn't respond.</span></a>&nbsp;&nbsp;</td>
+
+  </tr>
+
+</tbody>
+
+<!-- TRW - need to list all possible controls to generate the enums.
+      <input name="motoPrimaryDnsIpAddressIP0" type="text" size=3 maxlength=3 value=>
+
+      <input name="motoPrimaryDnsIpAddressIP1" type="text" size=3 maxlength=3 value=>
+
+      <input name="motoPrimaryDnsIpAddressIP2" type="text" size=3 maxlength=3 value=>
+
+      <input name="motoPrimaryDnsIpAddressIP3" type="text" size=3 maxlength=3 value=>
+
+      <input name="motoSecondaryDnsIpAddressIP0" type="text" size=3 maxlength=3 value=>
+
+      <input name="motoSecondaryDnsIpAddressIP1" type="text" size=3 maxlength=3 value=>
+
+      <input name="motoSecondaryDnsIpAddressIP2" type="text" size=3 maxlength=3 value=>
+
+      <input name="motoSecondaryDnsIpAddressIP3" type="text" size=3 maxlength=3 value=>
+
+      <input type="hidden" name="motoWanLeaseAction" value=>
+
+-->  
+
+  <tr>
+
+  <td class='moto-wlan-Note' colspan='4'>
+
+  <input type='hidden' name='motoAutoDNSAction' value=''>
+
+  </td>
+
+  </tr>
+
+  </table>
+
+</td>
+
+</tr>
+
+</table>
+
+</form>
+
+
+
+<!-- Show Copyright info here-->
+
+</div>
+
+</div>
+
+</body>
+
+</html>
+
+
+
