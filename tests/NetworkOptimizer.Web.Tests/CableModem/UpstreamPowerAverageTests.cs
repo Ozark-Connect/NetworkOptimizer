@@ -20,6 +20,26 @@ public class UpstreamPowerAverageTests
         return stats;
     }
 
+    [Theory]
+    [InlineData("OFDMA", true)]
+    [InlineData("OFDM Upstream", true)]
+    [InlineData("ofdma", true)]
+    [InlineData("ATDMA", false)]
+    [InlineData("SC-QAM Upstream", false)]
+    [InlineData("TDMA", false)]
+    [InlineData("", false)]
+    public void IsOfdma_ReadsEveryVendorLabel(string type, bool expected)
+    {
+        Channel(type, 40).IsOfdma().Should().Be(expected);
+    }
+
+    [Fact]
+    public void LockedScQam_LeavesOfdmUpstreamOut()
+    {
+        Stats(Channel("SC-QAM Upstream", 47), Channel("OFDM Upstream", 41))
+            .UpstreamPowerAvgDbmv.Should().Be(47);
+    }
+
     [Fact]
     public void LockedScQam_LeavesOfdmaOut()
     {

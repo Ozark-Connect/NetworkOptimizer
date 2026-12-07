@@ -287,6 +287,67 @@ public class NetgearCmProviderTests
         stats.TotalUncorrectables.Should().Be(22 + 1004);
     }
 
+    // ----- Captured status pages -----
+    // Fixtures derive from captures published by solentlabs/cable_modem_monitor (MIT).
+
+    private static string CapturedPage(string name) =>
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CableModem", "Fixtures", name));
+
+    [Fact]
+    public void ParseDocsisStatus_Cm1200ScriptOfdmSkipsTheCommentedSample()
+    {
+        // Each OFDM Init function holds a single-quoted sample inside /* */ ahead of the live list.
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1200-docsis-status.html"), Context);
+
+        stats.DownstreamChannels.Where(c => c.Modulation == "OFDM" && c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.Frequency, c.Power, c.Snr))
+            .Should().Equal((1, 380_000_000L, (double?)7.7, (double?)44.6));
+        stats.UpstreamChannels.Where(c => c.ChannelType == "OFDMA" && c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.Frequency, c.Power))
+            .Should().Equal((1, 19_725_000L, (double?)44.5));
+        stats.DownstreamChannels.Count(c => c.LockStatus == "Locked").Should().Be(32);
+        stats.TotalCorrectables.Should().Be(292189);
+        stats.TotalUncorrectables.Should().Be(164583);
+    }
+
+    [Fact]
+    public void ParseDocsisStatus_Cm1100ReadsCodewordColumns()
+    {
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1100-docsis-status.html"), Context);
+
+        var first = stats.DownstreamChannels[0];
+        (first.ChannelId, first.Frequency, first.Correctables, first.Uncorrectables)
+            .Should().Be((4, 447_000_000L, 13L, 0L));
+        stats.DownstreamChannels.Single(c => c.ChannelId == 5).Uncorrectables.Should().Be(2728);
+    }
+
+    [Fact]
+    public void ParseDocsisStatus_Cm1100ReadsServerRenderedOfdmTables()
+    {
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1100-docsis-status.html"), Context);
+
+        var ofdm = stats.DownstreamChannels.Single(c => c.Modulation == "OFDM" && c.LockStatus == "Locked");
+        (ofdm.ChannelId, ofdm.Frequency, ofdm.Power, ofdm.Snr).Should().Be((193, 957_000_000L, (double?)-5.5, (double?)40.3));
+        // OFDM codewords stay out of the totals, as on the script path.
+        (ofdm.Correctables, ofdm.Uncorrectables).Should().Be((0L, 0L));
+
+        stats.UpstreamChannels.Where(c => c.ChannelType == "OFDMA").Should().OnlyContain(c => c.LockStatus == "Not Locked");
+    }
+
+    [Fact]
+    public void ParseDocsisStatus_Cm1100UpstreamTypeComesFromTheModulationColumn()
+    {
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1100-docsis-status.html"), Context);
+
+        stats.UpstreamChannels.Where(c => c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.ChannelType, c.Frequency, c.Power))
+            .Should().Equal(
+                (17, "ATDMA", 16_400_000L, (double?)55.0),
+                (18, "ATDMA", 22_800_000L, 56.0),
+                (19, "ATDMA", 29_200_000L, 55.8),
+                (20, "ATDMA", 35_600_000L, 55.5));
+    }
+
     // ----- Raw-socket fallback (FetchViaRawSocketAsync) -----
     // These drive the lenient raw fetch end to end against a loopback "fake NET-DK modem" so the
     // two-step Basic + anti-CSRF cookie handshake, the broadened retry gate, and the header-scoped

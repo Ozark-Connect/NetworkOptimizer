@@ -74,8 +74,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
     // CM700 (and similar) serve DocsisStatus.htm with empty channel tables that the browser
     // fills client-side from a JavaScript tagValueList: a leading channel count followed by
     // pipe-delimited per-channel fields. Capture the live single-quoted assignment for each
-    // table (the placeholder/example assignment in the function is double-quoted and inside a
-    // /* */ comment, so the single-quote match skips it).
+    // table; ParseTagValueTables strips the /* */ sample assignments first.
+    private static readonly Regex BlockCommentRx = new(@"/\*.*?\*/", RegexOptions.Singleline | RegexOptions.Compiled);
     private static readonly Regex DsTagValueListRx =
         new(@"InitDsTableTagValue\s*\(\s*\)\s*\{.*?var\s+tagValueList\s*=\s*'([^']*)'",
             RegexOptions.Singleline | RegexOptions.Compiled);
@@ -872,76 +872,28 @@ public sealed class NetgearCmProvider : ICableModemProvider
             DeviceModel = "Netgear",
         };
 
-        // Parse downstream table using header-based column mapping
-        var dsTable = doc.DocumentNode.SelectSingleNode("//table[@id='dsTable']");
-        if (dsTable != null)
+        foreach (var row in ReadHeaderTable(doc, "dsTable"))
+            stats.DownstreamChannels.Add(ReadDownstreamRow(row));
+        foreach (var row in ReadHeaderTable(doc, "usTable"))
+            stats.UpstreamChannels.Add(ReadUpstreamRow(row));
+
+        // DOCSIS 3.1 tables: the .asp firmware renders them as d31dsTable/d31usTable, the .htm
+        // firmware as dsOfdmTable/usOfdmaTable (usually empty there, filled by script below).
+        // OFDM codeword counts run to the billions and would swamp the SC-QAM totals, so they
+        // are left out, as on the script path.
+        foreach (var row in ReadHeaderTable(doc, "d31dsTable").Concat(ReadHeaderTable(doc, "dsOfdmTable")))
         {
-            var rows = dsTable.SelectNodes(".//tr");
-            if (rows is { Count: >= 2 })
-            {
-                var headerCells = rows[0].SelectNodes(".//td | .//th");
-                var headers = headerCells?.Select(c => NormalizeHeader(c.InnerText)).ToList() ?? new();
-
-                for (int i = 1; i < rows.Count; i++)
-                {
-                    var cells = rows[i].SelectNodes(".//td");
-                    if (cells == null || cells.Count != headers.Count) continue;
-
-                    var channel = new DsChannel();
-                    for (int j = 0; j < headers.Count; j++)
-                    {
-                        var val = cells[j].InnerText.Trim();
-                        switch (headers[j])
-                        {
-                            case "channel": channel.ChannelId = CmValues.ParseInt(val); break;
-                            case "channelid": channel.ChannelId = CmValues.ParseInt(val); break;
-                            case "lockstatus": channel.LockStatus = val; break;
-                            case "modulation": channel.Modulation = val; break;
-                            case "frequency": channel.Frequency = CmValues.ParseFrequencyHz(val); break;
-                            case "power": channel.Power = CmValues.ParseDouble(val); break;
-                            case "snr": case "snr/mer": channel.Snr = CmValues.ParseDouble(val); break;
-                            case "correctables": case "corrected": channel.Correctables = CmValues.ParseLong(val); break;
-                            case "uncorrectables": channel.Uncorrectables = CmValues.ParseLong(val); break;
-                        }
-                    }
-                    stats.DownstreamChannels.Add(channel);
-                }
-            }
+            var channel = ReadDownstreamRow(row);
+            channel.Modulation = "OFDM";
+            channel.Correctables = 0;
+            channel.Uncorrectables = 0;
+            stats.DownstreamChannels.Add(channel);
         }
-
-        // Parse upstream table using header-based column mapping
-        var usTable = doc.DocumentNode.SelectSingleNode("//table[@id='usTable']");
-        if (usTable != null)
+        foreach (var row in ReadHeaderTable(doc, "d31usTable").Concat(ReadHeaderTable(doc, "usOfdmaTable")))
         {
-            var rows = usTable.SelectNodes(".//tr");
-            if (rows is { Count: >= 2 })
-            {
-                var headerCells = rows[0].SelectNodes(".//td | .//th");
-                var headers = headerCells?.Select(c => NormalizeHeader(c.InnerText)).ToList() ?? new();
-
-                for (int i = 1; i < rows.Count; i++)
-                {
-                    var cells = rows[i].SelectNodes(".//td");
-                    if (cells == null || cells.Count != headers.Count) continue;
-
-                    var channel = new UsChannel();
-                    for (int j = 0; j < headers.Count; j++)
-                    {
-                        var val = cells[j].InnerText.Trim();
-                        switch (headers[j])
-                        {
-                            case "channel": channel.ChannelId = CmValues.ParseInt(val); break;
-                            case "channelid": channel.ChannelId = CmValues.ParseInt(val); break;
-                            case "lockstatus": channel.LockStatus = val; break;
-                            case "uschanneltype": case "channeltype": channel.ChannelType = val; break;
-                            case "frequency": channel.Frequency = CmValues.ParseFrequencyHz(val); break;
-                            case "power": channel.Power = CmValues.ParseDouble(val); break;
-                            case "symbolrate": channel.SymbolRate = ParseSymbolRate(val); break;
-                        }
-                    }
-                    stats.UpstreamChannels.Add(channel);
-                }
-            }
+            var channel = ReadUpstreamRow(row);
+            channel.ChannelType = "OFDMA";
+            stats.UpstreamChannels.Add(channel);
         }
 
         // Models that build the tables client-side (e.g. CM700 on DocsisStatus.htm) leave the
@@ -952,12 +904,83 @@ public sealed class NetgearCmProvider : ICableModemProvider
     }
 
     /// <summary>
+    /// Read a table whose first row holds the column headers into one header-to-value map per
+    /// data row. Rows whose cell count differs from the header row are skipped.
+    /// </summary>
+    private static List<Dictionary<string, string>> ReadHeaderTable(HtmlDocument doc, string id)
+    {
+        var result = new List<Dictionary<string, string>>();
+        var rows = doc.DocumentNode.SelectSingleNode($"//table[@id='{id}']")?.SelectNodes(".//tr");
+        if (rows is not { Count: >= 2 })
+            return result;
+
+        var headers = rows[0].SelectNodes(".//td | .//th")?.Select(c => NormalizeHeader(c.InnerText)).ToList() ?? new();
+        for (int i = 1; i < rows.Count; i++)
+        {
+            var cells = rows[i].SelectNodes(".//td");
+            if (cells == null || cells.Count != headers.Count)
+                continue;
+
+            var row = new Dictionary<string, string>();
+            for (int j = 0; j < headers.Count; j++)
+                row.TryAdd(headers[j], cells[j].InnerText.Trim());
+            result.Add(row);
+        }
+        return result;
+    }
+
+    private static DsChannel ReadDownstreamRow(Dictionary<string, string> row)
+    {
+        var channel = new DsChannel();
+        foreach (var (header, val) in row)
+        {
+            switch (header)
+            {
+                case "channel": if (channel.ChannelId == 0) channel.ChannelId = CmValues.ParseInt(val); break;
+                case "channelid": channel.ChannelId = CmValues.ParseInt(val); break;
+                case "lockstatus": channel.LockStatus = val; break;
+                case "modulation": channel.Modulation = val; break;
+                case "frequency": channel.Frequency = CmValues.ParseFrequencyHz(val); break;
+                case "power": channel.Power = CmValues.ParseDouble(val); break;
+                case "snr": case "snr/mer": channel.Snr = CmValues.ParseDouble(val); break;
+                case "correctables": case "corrected": case "correctablecodewords": channel.Correctables = CmValues.ParseLong(val); break;
+                case "uncorrectables": case "uncorrectablecodewords": channel.Uncorrectables = CmValues.ParseLong(val); break;
+            }
+        }
+        return channel;
+    }
+
+    private static UsChannel ReadUpstreamRow(Dictionary<string, string> row)
+    {
+        var channel = new UsChannel();
+        foreach (var (header, val) in row)
+        {
+            switch (header)
+            {
+                case "channel": if (channel.ChannelId == 0) channel.ChannelId = CmValues.ParseInt(val); break;
+                case "channelid": channel.ChannelId = CmValues.ParseInt(val); break;
+                case "lockstatus": channel.LockStatus = val; break;
+                case "uschanneltype": case "channeltype": channel.ChannelType = val; break;
+                // The .asp firmware heads the type column (ATDMA, TDMA) "Modulation".
+                case "modulation": if (channel.ChannelType.Length == 0) channel.ChannelType = val; break;
+                case "frequency": channel.Frequency = CmValues.ParseFrequencyHz(val); break;
+                case "power": channel.Power = CmValues.ParseDouble(val); break;
+                case "symbolrate": channel.SymbolRate = ParseSymbolRate(val); break;
+            }
+        }
+        return channel;
+    }
+
+    /// <summary>
     /// Parse channel data from the JavaScript tagValueList assignments used by models that
     /// render the DOCSIS tables client-side (e.g. CM700). Only runs for tables the
     /// HtmlAgilityPack pass left empty, so it never overrides server-rendered data.
     /// </summary>
     private static void ParseTagValueTables(string html, CableModemStats stats)
     {
+        // Each Init function keeps a sample assignment in a /* */ block ahead of the live one.
+        html = BlockCommentRx.Replace(html, "");
+
         if (stats.DownstreamChannels.Count == 0)
         {
             var match = DsTagValueListRx.Match(html);
@@ -1008,7 +1031,7 @@ public sealed class NetgearCmProvider : ICableModemProvider
         // in their own Init functions. These are separate channels, so they're always appended
         // (a modem with these has its SC-QAM/ATDMA channels populated above already).
         var dsOfdm = DsOfdmTagValueListRx.Match(html);
-        if (dsOfdm.Success)
+        if (dsOfdm.Success && !stats.DownstreamChannels.Any(c => c.Modulation == "OFDM"))
         {
             // Per channel: Channel, Lock Status, Profile IDs, Channel ID, Frequency, Power, SNR/MER,
             // Active Subcarrier Range, Unerrored, Correctable, Uncorrectable codewords. The OFDM
@@ -1029,7 +1052,7 @@ public sealed class NetgearCmProvider : ICableModemProvider
         }
 
         var usOfdma = UsOfdmaTagValueListRx.Match(html);
-        if (usOfdma.Success)
+        if (usOfdma.Success && !stats.UpstreamChannels.Any(c => c.ChannelType == "OFDMA"))
         {
             // Per channel: Channel, Lock Status, Profile IDs, Channel ID, Frequency, Power. OFDMA
             // has no fixed symbol rate.
