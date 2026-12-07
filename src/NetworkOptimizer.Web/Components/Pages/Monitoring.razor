@@ -765,6 +765,18 @@
             <div class="charts-loading-overlay" aria-hidden="true"><div class="spinner"></div></div>
             <div class="card-header monitoring-chart-header">
                 <h2 class="card-title">Device Health</h2>
+                @* The Dashboard Device Status filters, driven by device-health-charts.js: it shows them
+                   once there are two devices, and the type tabs once there are two types. Hidden tabs on
+                   mobile, where a type word ("AP", "switch") in the search does the same job. *@
+                <div class="device-status-filters health-device-filters" style="display:none">
+                    <div class="lt-search device-status-search">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                        <input class="form-control" placeholder="Filter by name, type, IP, model, or firmware" aria-label="Filter devices" />
+                        <span class="lt-search-hint" aria-hidden="true">Name, type, IP, model, or firmware</span>
+                        <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" style="display:none">×</button>
+                    </div>
+                    <div class="time-range-selector device-type-tabs hide-mobile" style="display:none"></div>
+                </div>
                 <div class="chart-header-controls">
                     <div class="time-window-controls">
                         <button class="time-btn" data-shift="back" data-tooltip="Shift window back">&#x25C0;</button>

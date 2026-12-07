@@ -5,7 +5,8 @@ namespace NetworkOptimizer.Web.Services;
 
 /// <summary>
 /// The Dashboard Device Status card's type tabs and search: which types the site has, and whether
-/// a device matches what was typed.
+/// a device matches what was typed. Monitoring - Device Stats sends <see cref="TypeWordsFor"/> and
+/// <see cref="PresentTypes(IEnumerable{DeviceType})"/> to its chart module, which matches the same way.
 /// </summary>
 public static class DeviceStatusFilter
 {
@@ -71,7 +72,11 @@ public static class DeviceStatusFilter
 
     /// <summary>The types present in <paramref name="devices"/>, in tab order, each with its count.</summary>
     public static IReadOnlyList<(DeviceType Type, int Count)> PresentTypes(IEnumerable<DeviceInfo> devices) =>
-        devices.GroupBy(d => d.Type)
+        PresentTypes(devices.Select(d => d.Type));
+
+    /// <summary>The types in <paramref name="types"/>, in tab order, each with its count.</summary>
+    public static IReadOnlyList<(DeviceType Type, int Count)> PresentTypes(IEnumerable<DeviceType> types) =>
+        types.GroupBy(t => t)
             .Select(g => (Type: g.Key, Count: g.Count()))
             .OrderBy(t => Array.IndexOf(LeadingTypes, t.Type) is var i && i >= 0 ? i : LeadingTypes.Length)
             .ThenBy(t => t.Type.ToDisplayName(), StringComparer.OrdinalIgnoreCase)
@@ -114,7 +119,11 @@ public static class DeviceStatusFilter
         return false;
     }
 
-    private static IEnumerable<string> TypeWordsFor(DeviceType type)
+    /// <summary>
+    /// Every word a search token may start to match <paramref name="type"/>: its display name's
+    /// words, the name run together, and the aliases people use.
+    /// </summary>
+    public static IEnumerable<string> TypeWordsFor(DeviceType type)
     {
         var name = type.ToDisplayName();
         // "Access Point" answers to "access", "point", and "accesspoint".

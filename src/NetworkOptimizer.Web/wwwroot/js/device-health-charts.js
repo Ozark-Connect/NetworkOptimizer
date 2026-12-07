@@ -79,6 +79,11 @@ let containerId = null;
 let fetchController = null;
 let deviceMeta = [];
 let visibility = {};
+// The type tab and search beside the time controls (the Dashboard Device Status filters). They select
+// devices on the chips rather than filter separately, so every chart, mark, and the stats table follow
+// one visibility map. Touching a chip hands the selection back to the chips and clears them.
+let filterType = null;
+let filterQuery = '';
 let visibilityObserver = null;
 let isInViewport = true;
 let lastData = null;
@@ -324,6 +329,7 @@ function renderBadges(container) {
             const btn = e.target.closest('button[data-mac]');
             if (!btn) return;
             const mac = btn.dataset.mac;
+            clearDeviceFilter(container);
 
             if (e.ctrlKey || e.metaKey) {
                 visibility[mac] = visibility[mac] === false ? undefined : false;
@@ -342,7 +348,7 @@ function renderBadges(container) {
     }
 
     // Last: the chip rebuild above wipes the row, so the reset is re-added after it.
-    renderFilterReset(el, isFiltered(visibility), () => { visibility = {}; updateVisibility(); renderBadges(container); renderStatsTable(container, false); });
+    renderFilterReset(el, isFiltered(visibility), () => { clearDeviceFilter(container); visibility = {}; updateVisibility(); renderBadges(container); renderStatsTable(container, false); });
 }
 
 // Draws exactly the devices that should be on screen, in one update per chart.
@@ -462,6 +468,85 @@ export function armReveal() { reveal.arm(); }
 /** Overlay back up for framing the page runs after the first reveal; armReveal() ends it. */
 export function holdReveal() { reveal.hold(); }
 
+function effectiveFilterType() {
+    return filterType && (lastData?.types || []).some(t => t.type === filterType) ? filterType : null;
+}
+
+function filterTokens() {
+    return filterQuery.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function filterActive() {
+    return effectiveFilterType() != null || filterTokens().length > 0;
+}
+
+// The Dashboard's match (DeviceStatusFilter.Matches): the type, then every word either inside a
+// field or starting one of the type's words, so "AP" finds access points and "usw" switches.
+function matchesDeviceFilter(d, type, tokens) {
+    if (type && d.type !== type) return false;
+    return tokens.every(tok => (d.terms || []).some(s => s.toLowerCase().includes(tok))
+        || (d.typeWords || []).some(w => w.toLowerCase().startsWith(tok)));
+}
+
+function filteredVisibility() {
+    const type = effectiveFilterType();
+    const tokens = filterTokens();
+    const byMac = new Map((lastData?.devices || []).map(d => [d.mac, d]));
+    const vis = {};
+    for (const m of deviceMeta) vis[m.mac] = matchesDeviceFilter(byMac.get(m.mac) || {}, type, tokens);
+    return vis;
+}
+
+function applyDeviceFilter(container) {
+    visibility = filterActive() ? filteredVisibility() : {};
+    updateVisibility();
+    renderBadges(container);
+    renderStatsTable(container, false);
+    renderDeviceFilters(container);
+}
+
+function clearDeviceFilter(container) {
+    filterType = null;
+    filterQuery = '';
+    renderDeviceFilters(container, true);
+}
+
+function renderDeviceFilters(container, resetInput = false) {
+    const el = container?.querySelector('.health-device-filters');
+    if (!el) return;
+    el.style.display = deviceMeta.length > 1 ? '' : 'none';
+    const search = el.querySelector('.device-status-search');
+    const input = search.querySelector('input');
+    const clear = search.querySelector('.lt-search-clear');
+    if (resetInput) input.value = filterQuery;
+    const typed = filterQuery.trim() !== '';
+    search.classList.toggle('is-active', typed);
+    clear.style.display = typed ? '' : 'none';
+
+    const tabs = el.querySelector('.device-type-tabs');
+    const types = lastData?.types || [];
+    const active = effectiveFilterType();
+    tabs.style.display = types.length > 1 ? '' : 'none';
+    tabs.innerHTML = types.length > 1
+        ? types.map(t => `<button type="button" class="time-btn ${active === t.type ? 'active' : ''}" data-type="${escapeHtml(t.type)}">`
+            + `${escapeHtml(t.label)}<span class="wan-pill-token">${t.count}</span></button>`).join('')
+            + `<button type="button" class="time-btn ${active == null ? 'active' : ''}" data-type="">All</button>`
+        : '';
+
+    if (el._wired) return;
+    el._wired = true;
+    const reset = () => { filterQuery = ''; input.value = ''; applyDeviceFilter(container); };
+    input.addEventListener('input', () => { filterQuery = input.value; applyDeviceFilter(container); });
+    input.addEventListener('keydown', e => { if (e.key === 'Escape' && filterQuery) { e.preventDefault(); reset(); } });
+    clear.addEventListener('click', () => { reset(); input.focus(); });
+    tabs.addEventListener('click', e => {
+        const btn = e.target.closest('button[data-type]');
+        if (!btn) return;
+        filterType = btn.dataset.type || null;
+        applyDeviceFilter(container);
+    });
+}
+
 async function loadAndUpdateCore() {
     const data = await fetchData();
     if (!data?.devices) return;
@@ -475,6 +560,8 @@ async function loadAndUpdateCore() {
     const container = document.getElementById(containerId);
     // Before updateVisibility, which draws from it.
     lastData = data;
+    // A device that appears while a filter is in force is matched like the rest, not shown by default.
+    if (filterActive()) visibility = filteredVisibility();
     const hasFan = data.devices.some(d => (d.data || []).some(p => p.fan != null));
     const fanCard = container?.querySelector('.health-fan-card');
     if (fanCard) fanCard.style.display = hasFan ? '' : 'none';
@@ -487,6 +574,7 @@ async function loadAndUpdateCore() {
     if (container) {
         renderBadges(container);
         renderStatsTable(container);
+        renderDeviceFilters(container);
     }
 }
 
@@ -658,7 +746,7 @@ function renderStatsTable(container, showAll) {
         ],
         filter: { meta: () => deviceMeta, key: 'mac', visibility: () => visibility,
             resetVisibility: () => { visibility = {}; },
-            onChanged: (c) => { updateVisibility(); renderBadges(c); renderStatsTable(c, true); } },
+            onChanged: (c) => { clearDeviceFilter(c); updateVisibility(); renderBadges(c); renderStatsTable(c, true); } },
     });
 }
 
@@ -983,10 +1071,12 @@ export function soloDevice(mac) {
     if (!deviceMeta.length) return;
     const match = deviceMeta.find(d => d.mac === mac);
     if (!match) return;
+    filterType = null;
+    filterQuery = '';
     deviceMeta.forEach(d => { visibility[d.mac] = d.mac === mac; });
     updateVisibility();
     const container = document.getElementById(containerId);
-    if (container) { renderBadges(container); renderStatsTable(container, false); }
+    if (container) { renderBadges(container); renderStatsTable(container, false); renderDeviceFilters(container, true); }
 }
 
 export function unmount() {
@@ -1015,6 +1105,8 @@ export function unmount() {
     containerId = null;
     deviceMeta = [];
     visibility = {};
+    filterType = null;
+    filterQuery = '';
     lastData = null;
     lastEvents = [];
     markLayer.reset();

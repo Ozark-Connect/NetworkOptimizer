@@ -109,9 +109,14 @@ public static class DeviceHealthChartEndpoints
             // Temperatures shows only while every device on screen is one, and only then are its
             // fields queried.
             var radioKeys = new HashSet<string>(StringComparer.Ordinal);
+            // Type and searchable fields for the filters beside the time controls, which match the way
+            // the Dashboard's Device Status card does (DeviceStatusFilter).
+            var discoveredByMac = new Dictionary<string, NetworkOptimizer.UniFi.DiscoveredDevice>(StringComparer.Ordinal);
             try
             {
                 var discovered = await connectionService.GetDiscoveredDevicesAsync(ct);
+                foreach (var d in discovered)
+                    if (!string.IsNullOrEmpty(d.Mac)) discoveredByMac.TryAdd(NormalizeMac(d.Mac), d);
                 var gw = NetworkOptimizer.UniFi.UniFiDiscovery.SiteGateway(discovered);
                 if (!string.IsNullOrEmpty(gw?.Mac)) gatewayKey = NormalizeMac(gw.Mac);
                 foreach (var d in discovered)
@@ -139,6 +144,7 @@ public static class DeviceHealthChartEndpoints
             }
 
             var result = new List<object>();
+            var deviceTypes = new List<DeviceType>();
             foreach (var t in targets)
             {
                 if (string.IsNullOrEmpty(t.DeviceMac)) continue;
@@ -165,6 +171,9 @@ public static class DeviceHealthChartEndpoints
                         t.DeviceMac, deviceCheckFields, queryFrom, queryTo, ct: ct);
 
                 var hasRadios = radioKeys.Contains(NormalizeMac(t.DeviceMac));
+                discoveredByMac.TryGetValue(NormalizeMac(t.DeviceMac), out var known);
+                var type = known?.Type ?? DeviceType.Unknown;
+                deviceTypes.Add(type);
                 Dictionary<string, List<(DateTime Time, double Value)>>? radioData = null;
                 if (radioTemps == true && hasRadios)
                     radioData = await influx.QueryCustomOidFieldsAsync(
@@ -176,6 +185,10 @@ public static class DeviceHealthChartEndpoints
                     mac = t.DeviceMac,
                     isGateway = gatewayKey != null && NormalizeMac(t.DeviceMac) == gatewayKey,
                     hasRadios,
+                    type = type.ToString(),
+                    terms = new[] { t.Name, known?.Name, known?.DisplayIpAddress, known?.FriendlyModelName, known?.Model, known?.Firmware, t.DeviceMac }
+                        .Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.OrdinalIgnoreCase),
+                    typeWords = DeviceStatusFilter.TypeWordsFor(type),
                     radios = radioData?.ToDictionary(
                         kvp => kvp.Key[ApAgentThermalReader.RadioTempFieldPrefix.Length..],
                         kvp => kvp.Value.Select(v => new { time = v.Time.ToString("o"), value = v.Value })),
@@ -206,7 +219,10 @@ public static class DeviceHealthChartEndpoints
 
             var events = await BuildAnnotationsAsync(influx, db, macsByNormalized, queryFrom, queryTo, ct);
 
-            return Results.Ok(new { devices = result, customFields = customFieldDefs, healthChecks = healthCheckDefs, events, wanThroughput = wanRates, radioTemps = radioTemps == true });
+            return Results.Ok(new { devices = result, customFields = customFieldDefs, healthChecks = healthCheckDefs, events, wanThroughput = wanRates, radioTemps = radioTemps == true,
+                types = DeviceStatusFilter.PresentTypes(deviceTypes)
+                    // A monitored device the console does not list (a third-party SNMP device) has no type.
+                    .Select(x => new { type = x.Type.ToString(), label = x.Type == DeviceType.Unknown ? "Other" : x.Type.ToDisplayName(), count = x.Count }) });
         });
     }
 

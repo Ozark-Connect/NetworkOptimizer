@@ -2349,8 +2349,10 @@ a.stat-card-link:active {
     color: inherit;
 }
 
-/* Too narrow for one row (a half-width card, a phone): the search spans the card under the title, the tabs under it. */
-#device-status {
+/* Too narrow for one row (a half-width card, a phone): the search spans the card under the title, the tabs under it.
+   Monitoring - Device Stats reuses these filters in its Device Health header. */
+#device-status,
+#device-health-charts-container > .card-header {
     container-type: inline-size;
 }
 

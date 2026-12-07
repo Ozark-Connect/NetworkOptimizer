@@ -259,4 +259,18 @@ public class DeviceStatusFilterTests
             (DeviceType.Gateway, 1), (DeviceType.Switch, 1), (DeviceType.AccessPoint, 2),
             (DeviceType.CellularModem, 1), (DeviceType.SmartPower, 1));
     }
+    [Fact]
+    public void PresentTypes_FromBareTypes_OrdersLikeTheDeviceOverload()
+    {
+        DeviceType[] types = [DeviceType.AccessPoint, DeviceType.Unknown, DeviceType.Switch, DeviceType.AccessPoint, DeviceType.Gateway];
+
+        DeviceStatusFilter.PresentTypes(types).Should().Equal(
+            (DeviceType.Gateway, 1), (DeviceType.Switch, 1), (DeviceType.AccessPoint, 2), (DeviceType.Unknown, 1));
+    }
+
+    [Fact]
+    public void TypeWordsFor_CarriesTheAliasesTheSearchMatches()
+    {
+        DeviceStatusFilter.TypeWordsFor(DeviceType.AccessPoint).Should().Contain(["Access", "Point", "AccessPoint", "ap", "wifi"]);
+    }
 }
