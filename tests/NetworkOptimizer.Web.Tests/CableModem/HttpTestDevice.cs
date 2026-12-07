@@ -1,6 +1,10 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using NetworkOptimizer.Monitoring.Providers;
 
@@ -30,8 +34,20 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
     public ConcurrentQueue<Request> Requests { get; } = new();
     public Func<Request, Reply> Respond { get; set; } = _ => new Reply("", 404);
 
-    public HttpTestDevice()
+    private readonly bool _tls;
+
+    private static readonly Lazy<X509Certificate2> TlsCertificate = new(() =>
     {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        return X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
+    });
+
+    /// <param name="tls">Serve HTTPS with a self-signed certificate, as modems do.</param>
+    public HttpTestDevice(bool tls = false)
+    {
+        _tls = tls;
         _listener.Start();
         _accept = AcceptAsync();
     }
@@ -65,13 +81,24 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
         {
             using (client)
             {
-                var stream = client.GetStream();
+                Stream stream = client.GetStream();
+                if (_tls)
+                {
+                    var ssl = new SslStream(stream);
+                    await ssl.AuthenticateAsServerAsync(TlsCertificate.Value);
+                    stream = ssl;
+                }
+                await using var owned = stream;
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
-                var line = (await reader.ReadLineAsync(_stop.Token))!.Split(' ');
+                var line = (await reader.ReadLineAsync(_stop.Token) ?? "").Split(' ');
+                if (line.Length < 3)
+                    return;
                 var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 while (await reader.ReadLineAsync(_stop.Token) is { Length: > 0 } header)
                 {
                     var separator = header.IndexOf(':');
+                    if (separator < 0)
+                        return; // Not HTTP (a TLS handshake on a plain device): drop the connection.
                     headers[header[..separator]] = header[(separator + 1)..].Trim();
                 }
                 var length = headers.TryGetValue("Content-Length", out var raw) ? int.Parse(raw) : 0;
@@ -98,7 +125,7 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
                 await stream.WriteAsync(bytes, _stop.Token);
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException) { }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException or AuthenticationException) { }
     }
 
     public async ValueTask DisposeAsync()

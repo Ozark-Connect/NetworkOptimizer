@@ -47,10 +47,23 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     private readonly ILogger<ArrisSurfboardHttpProvider> _logger;
 
     /// <summary>
-    /// Cached auth tokens keyed by CmConfiguration.Id.
-    /// SB8200 requires token-based auth; tokens are cached until they expire.
+    /// SB8200 sign-in styles, as each firmware's own login script does it. Every poll logs out, so
+    /// a session never outlives its poll; only the style that worked is remembered.
     /// </summary>
-    private readonly ConcurrentDictionary<string, string> _tokenCache = new();
+    internal enum Sb8200SignIn
+    {
+        /// <summary>No sign-in: the status page is served as is.</summary>
+        None,
+
+        /// <summary>GET <c>?login_{base64}</c>; the body is a token sent back as <c>?ct_{token}</c>.</summary>
+        UrlToken,
+
+        /// <summary>GET <c>?{base64}</c>; the body is a token sent back as the <c>credential</c> cookie.</summary>
+        CredentialCookie,
+    }
+
+    /// <summary>The sign-in style that last worked, keyed by <see cref="CmPollContext.CacheKey"/>.</summary>
+    private readonly ConcurrentDictionary<string, Sb8200SignIn> _sb8200Styles = new();
 
     /// <summary>
     /// Configs whose modem served the SB6141 signal page, keyed by <see cref="CmPollContext.CacheKey"/>.
@@ -87,22 +100,22 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
             }
 
             // Try SB8200 (HTTPS with token auth) first
-            var html = await TrySb8200Async(context, cancellationToken);
-            if (html != null)
+            if (await TrySb8200Async(context, cancellationToken) is { } sb8200)
             {
-                var stats = ParseSb8200(html, context);
+                var stats = ParseSb8200(sb8200.Html, context);
                 _logger.LogDebug(
                     "ARRIS SB8200 {Name} polled: {DsCount} DS channels, {UsCount} US channels",
                     context.Name, stats.DownstreamChannels.Count, stats.UpstreamChannels.Count);
 
                 // Logout to free the session
-                await LogoutAsync(context, cancellationToken);
+                if (sb8200.Style != Sb8200SignIn.None)
+                    await LogoutAsync(context, cancellationToken);
                 return PollResult<CableModemStats>.Ok(stats);
             }
 
             // Fall back to SB6183 (HTTP, no auth)
             CableModemStats? sb6183Stats = null;
-            html = await TrySb6183Async(context, cancellationToken);
+            var html = await TrySb6183Async(context, cancellationToken);
             if (html != null)
             {
                 // A Status Page Path set to the SB6141 signal page lands here; parse it by content.
@@ -149,15 +162,16 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         try
         {
             // Try SB8200 first
-            var html = await TrySb8200Async(context, cancellationToken);
-            if (html != null)
+            if (await TrySb8200Async(context, cancellationToken) is { } sb8200)
             {
+                if (sb8200.Style == Sb8200SignIn.None)
+                    return (true, "Connected to ARRIS SB8200 (HTTPS)");
                 await LogoutAsync(context, cancellationToken);
                 return (true, "Connected to ARRIS SB8200 (HTTPS with token auth)");
             }
 
             // Try SB6183
-            html = await TrySb6183Async(context, cancellationToken);
+            var html = await TrySb6183Async(context, cancellationToken);
             if (html != null)
             {
                 if (IsSb6141SignalPage(html))
@@ -181,10 +195,11 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     }
 
     /// <summary>
-    /// Attempt SB8200 fetch via HTTPS with token-based authentication.
-    /// Returns HTML on success, null if this model/auth method doesn't work.
+    /// Attempt the SB8200 over HTTPS. The style that worked last goes first; otherwise the page is
+    /// tried without sign-in, then with each token style. Returns the status page and the style that
+    /// served it, or null when none does.
     /// </summary>
-    private async Task<string?> TrySb8200Async(CmPollContext context, CancellationToken cancellationToken)
+    private async Task<(string Html, Sb8200SignIn Style)?> TrySb8200Async(CmPollContext context, CancellationToken cancellationToken)
     {
         var statusPath = string.IsNullOrWhiteSpace(context.StatusPagePath)
             ? Sb8200StatusPath
@@ -192,38 +207,85 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
 
         var port = context.Port > 0 ? context.Port : 443;
         var portSuffix = port == 443 ? "" : $":{port}";
-        var baseUrl = $"https://{context.Host}{portSuffix}";
-        var statusUrl = $"{baseUrl}{statusPath}";
+        var statusUrl = $"https://{context.Host}{portSuffix}{statusPath}";
 
-        using var client = CreateHttpClient(context.Dialer, ignoreSslErrors: true);
-
-        // Try with cached token first
-        if (_tokenCache.TryGetValue(context.CacheKey, out var cachedToken))
+        var styles = new List<Sb8200SignIn> { Sb8200SignIn.None, Sb8200SignIn.UrlToken, Sb8200SignIn.CredentialCookie };
+        if (_sb8200Styles.TryGetValue(context.CacheKey, out var known))
         {
-            var html = await FetchWithTokenAsync(client, statusUrl, cachedToken, cancellationToken);
-            if (html != null && !IsAuthPage(html))
-                return html;
-
-            // Cached token expired
-            _tokenCache.TryRemove(context.CacheKey, out _);
-            _logger.LogDebug("ARRIS SB8200 cached token expired for {Name}, re-authenticating", context.Name);
+            styles.Remove(known);
+            styles.Insert(0, known);
         }
 
-        // Authenticate to get a new token
-        var token = await AuthenticateAsync(client, statusUrl, context, cancellationToken);
-        if (token == null)
+        foreach (var style in styles)
+        {
+            // A fresh cookie jar per style, so one style's cookies never reach the next.
+            var cookies = new CookieContainer();
+            using var client = CreateHttpClient(context.Dialer, ignoreSslErrors: true, cookies);
+            string? html;
+            try
+            {
+                html = await FetchSb8200Async(client, cookies, statusUrl, style, context, cancellationToken);
+            }
+            catch (HttpRequestException ex)
+            {
+                // No HTTPS here (an SB6183 or SB6141): the other styles would fail the same way.
+                _logger.LogDebug(ex, "ARRIS SB8200 request failed for {Host}", context.Host);
+                return null;
+            }
+
+            if (html == null)
+                continue;
+
+            // Without sign-in, an auth firmware may serve the page shell with no channel rows.
+            if (style == Sb8200SignIn.None && !HasChannels(ParseSb8200(html, context)))
+                continue;
+
+            if (context.Id > 0)
+                _sb8200Styles[context.CacheKey] = style;
+            return (html, style);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Sign in with <paramref name="style"/> and fetch the status page. Returns the page, or null when
+    /// the sign-in or the fetch fails or the modem answers with its login page.
+    /// </summary>
+    private async Task<string?> FetchSb8200Async(
+        HttpClient client, CookieContainer cookies, string statusUrl, Sb8200SignIn style,
+        CmPollContext context, CancellationToken cancellationToken)
+    {
+        var url = statusUrl;
+        if (style != Sb8200SignIn.None)
+        {
+            var token = await AuthenticateAsync(client, statusUrl, style, context, cancellationToken);
+            if (token == null)
+                return null;
+
+            if (style == Sb8200SignIn.UrlToken)
+            {
+                url = $"{statusUrl}?ct_{token}";
+            }
+            else
+            {
+                try
+                {
+                    cookies.Add(new Uri(statusUrl), new Cookie("credential", token));
+                }
+                catch (CookieException)
+                {
+                    return null;
+                }
+            }
+        }
+
+        using var response = await client.GetAsync(url, cancellationToken);
+        if (!response.IsSuccessStatusCode)
             return null;
 
-        _tokenCache[context.CacheKey] = token;
-
-        // Fetch with new token
-        var result = await FetchWithTokenAsync(client, statusUrl, token, cancellationToken);
-        if (result != null && !IsAuthPage(result))
-            return result;
-
-        // Auth failed completely
-        _tokenCache.TryRemove(context.CacheKey, out _);
-        return null;
+        var html = await response.Content.ReadAsStringAsync(cancellationToken);
+        return string.IsNullOrWhiteSpace(html) || IsAuthPage(html) ? null : html;
     }
 
     /// <summary>
@@ -388,14 +450,14 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         && html.Contains("Signal Stats (Codewords)", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// SB8200 token auth flow:
-    /// 1. Base64 encode credentials
-    /// 2. GET statusUrl?login_{base64Creds} with Basic auth header
-    /// 3. Response body contains the session token
+    /// SB8200 sign-in: GET the status URL with base64 <c>user:password</c> as the query (after
+    /// <c>login_</c> for <see cref="Sb8200SignIn.UrlToken"/>) and as a Basic auth header. The body is
+    /// the session token; anything that is not a bare token (empty, or a page) is a failed sign-in.
     /// </summary>
     private async Task<string?> AuthenticateAsync(
         HttpClient client,
         string statusUrl,
+        Sb8200SignIn style,
         CmPollContext context,
         CancellationToken cancellationToken)
     {
@@ -403,61 +465,27 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         var password = context.Password ?? "";
         var base64Creds = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}"));
 
-        var loginUrl = $"{statusUrl}?login_{base64Creds}";
+        var loginUrl = style == Sb8200SignIn.UrlToken ? $"{statusUrl}?login_{base64Creds}" : $"{statusUrl}?{base64Creds}";
 
         using var request = new HttpRequestMessage(HttpMethod.Get, loginUrl);
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", base64Creds);
 
-        try
+        using var response = await client.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
         {
-            var response = await client.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogDebug("ARRIS SB8200 auth returned {Status} for {Host}",
-                    response.StatusCode, context.Host);
-                return null;
-            }
-
-            var token = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                _logger.LogDebug("ARRIS SB8200 auth returned empty token for {Host}", context.Host);
-                return null;
-            }
-
-            return token.Trim();
-        }
-        catch (HttpRequestException ex)
-        {
-            _logger.LogDebug(ex, "ARRIS SB8200 auth request failed for {Host}", context.Host);
+            _logger.LogDebug("ARRIS SB8200 sign-in ({Style}) returned {Status} for {Host}",
+                style, response.StatusCode, context.Host);
             return null;
         }
-    }
 
-    /// <summary>
-    /// Fetch the status page using an authenticated session token.
-    /// GET statusUrl?ct_{token}
-    /// </summary>
-    private async Task<string?> FetchWithTokenAsync(
-        HttpClient client,
-        string statusUrl,
-        string token,
-        CancellationToken cancellationToken)
-    {
-        var url = $"{statusUrl}?ct_{token}";
-
-        try
+        var token = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
+        if (token.Length == 0 || token.Length > 256 || token.Any(c => char.IsWhiteSpace(c) || c == '<'))
         {
-            var response = await client.GetAsync(url, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-                return null;
-
-            return await response.Content.ReadAsStringAsync(cancellationToken);
-        }
-        catch (HttpRequestException)
-        {
+            _logger.LogDebug("ARRIS SB8200 sign-in ({Style}) returned no token for {Host}", style, context.Host);
             return null;
         }
+
+        return token;
     }
 
     /// <summary>
@@ -895,12 +923,13 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
                    .Replace("Bonded Channels</td>\n</tr>\n</tr>", "Bonded Channels</td>\n</tr>");
     }
 
-    private HttpClient CreateHttpClient(IDeviceDialer dialer, bool ignoreSslErrors)
+    private HttpClient CreateHttpClient(IDeviceDialer dialer, bool ignoreSslErrors, CookieContainer? cookies = null)
     {
         var handler = new SocketsHttpHandler
         {
             ConnectCallback = DeviceHttp.Via(dialer),
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+            CookieContainer = cookies ?? new CookieContainer(),
         };
 
         if (ignoreSslErrors)
@@ -916,7 +945,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
 
     public void Dispose()
     {
-        _tokenCache.Clear();
+        _sb8200Styles.Clear();
         _sb6141Configs.Clear();
     }
 }
