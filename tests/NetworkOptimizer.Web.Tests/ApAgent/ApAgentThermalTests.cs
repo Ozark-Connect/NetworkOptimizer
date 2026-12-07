@@ -36,6 +36,18 @@ public class ApAgentThermalTests
     }
 
     [Fact]
+    public void Ipq5018_cpu_temperature_is_tsens_sensor_2()
+    {
+        var thermal = new ApAgentThermal
+        {
+            Soc = ApAgentThermalReader.Ipq5018,
+            Zones = [Zone(1, 75_000), Zone(2, 62_400), Zone(3, 64_000), Zone(4, 58_000)],
+        };
+
+        ApAgentThermalReader.CpuTempC(thermal).Should().Be(62.4);
+    }
+
+    [Fact]
     public void Unknown_soc_averages_the_plausible_zones_and_drops_broken_ones()
     {
         var thermal = new ApAgentThermal

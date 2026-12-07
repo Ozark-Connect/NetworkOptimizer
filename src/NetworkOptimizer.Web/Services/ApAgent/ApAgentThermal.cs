@@ -15,6 +15,22 @@ public static class ApAgentThermalReader
     /// </summary>
     public const int Ipq5332CpuSensor = 14;
 
+    /// <summary>The SoC of the U6 Pro (and the rest of the ipq50xx firmware line).</summary>
+    public const string Ipq5018 = "qcom,ipq5018";
+
+    /// <summary>
+    /// TSENS sensor 2 is <c>cpu-thermal</c> in the upstream ipq5018.dtsi; 1, 3, and 4 are the NSS
+    /// core, the top glue, and the Ethernet PHY.
+    /// </summary>
+    public const int Ipq5018CpuSensor = 2;
+
+    // The CPU sensor of each SoC whose device tree names one; any other SoC averages its zones.
+    private static readonly Dictionary<string, int> CpuSensorBySoc = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [Ipq5332] = Ipq5332CpuSensor,
+        [Ipq5018] = Ipq5018CpuSensor,
+    };
+
     /// <summary>Field name prefix for the per-band radio temperatures on <c>device_health</c>.</summary>
     public const string RadioTempFieldPrefix = "radio_temp_c_";
 
@@ -27,8 +43,9 @@ public static class ApAgentThermalReader
     private const double MaxPlausibleC = 150;
 
     /// <summary>
-    /// The CPU temperature: the cpu-top zone on an IPQ5332, otherwise the mean of every zone,
-    /// since an unknown SoC's zone names do not say which block each one measures.
+    /// The CPU temperature: the CPU zone on a SoC whose device tree names one (IPQ5332, IPQ5018),
+    /// otherwise the mean of every zone, since an unknown SoC's zone names do not say which block
+    /// each one measures.
     /// </summary>
     public static double? CpuTempC(ApAgentThermal? thermal)
     {
@@ -37,9 +54,9 @@ public static class ApAgentThermalReader
             .ToList();
         if (zones.Count == 0) return null;
 
-        if (string.Equals(thermal!.Soc, Ipq5332, StringComparison.OrdinalIgnoreCase))
+        if (thermal!.Soc is { } soc && CpuSensorBySoc.TryGetValue(soc, out var cpuSensor))
         {
-            var cpu = zones.FirstOrDefault(z => z.Sensor == Ipq5332CpuSensor);
+            var cpu = zones.FirstOrDefault(z => z.Sensor == cpuSensor);
             if (cpu != null) return Math.Round(cpu.MilliC!.Value / 1000.0, 1);
         }
         return Math.Round(zones.Average(z => z.MilliC!.Value / 1000.0), 1);
