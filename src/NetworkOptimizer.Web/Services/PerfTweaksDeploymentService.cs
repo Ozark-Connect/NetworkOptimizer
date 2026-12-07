@@ -61,6 +61,50 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         ["sfp-sgmiiplus"] = "20-sfp-sgmiiplus.sh"
     };
 
+    /// <summary>One SFP+ cage the SGMII+ patch can switch. <paramref name="Prefix"/> keys its status sections.</summary>
+    internal sealed record SfpPort(string TweakId, string Iface, string ModuleName, string Uniphy, string LogName, string Prefix)
+    {
+        public string ScriptName => BootScriptFiles[TweakId];
+        public string LockFile => $"/run/{ModuleName}.loader.lock";
+    }
+
+    internal static readonly SfpPort[] SfpPorts =
+    {
+        new("sfp-sgmiiplus-port6", "eth5", "force_uniphy2_sgmiiplus", "uniphy2", "sfp-sgmiiplus-eth5", "SFP_PORT6_"),
+        new("sfp-sgmiiplus", "eth6", "force_uniphy1_sgmiiplus", "uniphy1", "sfp-sgmiiplus", "SFP_")
+    };
+
+    private static SfpPort OtherSfpPort(SfpPort port) => SfpPorts.First(p => p != port);
+
+    /// <summary>
+    /// SGMIIPLUS_VERSION of the embedded modules (unifi-perf-tweaks modules/sfp-sgmiiplus/sfp_sgmiiplus.h).
+    /// The vendor kernel strips modinfo, so a loaded v5+ module reports its build only through
+    /// /sys/module/&lt;module&gt;/parameters/version; older modules have no such parameter.
+    /// </summary>
+    internal const int EmbeddedSfpModuleVersion = 5;
+
+    /// <summary>The leading build number of a module's version parameter ("5", "5-udr7.2"); null when absent.</summary>
+    internal static int? ParseSfpModuleVersion(string raw)
+    {
+        var digits = new string(raw.Trim().TakeWhile(char.IsDigit).ToArray());
+        return int.TryParse(digits, out var v) ? v : null;
+    }
+
+    internal static readonly Lazy<Dictionary<string, string>> ExpectedModuleHashes = new(() =>
+        SfpPorts.Select(p => (p.ModuleName, bytes: ReadEmbeddedResourceBytes($"{p.ModuleName}.ko")))
+            .Where(x => x.bytes != null)
+            .ToDictionary(x => x.ModuleName, x => Convert.ToHexStringLower(MD5.HashData(x.bytes!))));
+
+    /// <summary>
+    /// Stops every running loader of a port: the background boot run, a retry, or a hold watcher.
+    /// Matches argv[1] exactly against the script path, so the SSH shell running this (argv[1] "-c")
+    /// never matches itself, which a pkill -f on the script name would.
+    /// </summary>
+    internal static string StopSfpLoaderCommand(SfpPort port) =>
+        "for p in /proc/[0-9]*; do " +
+        $"[ \"$(tr '\\0' '\\n' < $p/cmdline 2>/dev/null | sed -n 2p)\" = \"{OnBootDir}/{port.ScriptName}\" ] && kill \"${{p#/proc/}}\" 2>/dev/null; " +
+        "done; ";
+
     // Additional boot scripts a tweak deploys beyond its primary, for out-of-date
     // detection. mongodb-ssd deploys 07 as a backup companion (see DeployTweakAsync),
     // so a 07-only change must also flag the tweak as outdated.
@@ -299,6 +343,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 "echo '---SFP_CLOCK_RATE---'; cat /sys/kernel/debug/clk/uniphy1_gcc_tx_clk/clk_rate 2>/dev/null || echo 'N/A'; " +
                 $"echo '---SFP_SERDES_REG---'; if [ -f {OnBootDir}/20-sfp-sgmiiplus.sh ] || lsmod | grep -q force_uniphy1_sgmiiplus; then busybox devmem 0x07A10218 32 2>/dev/null || echo 'N/A'; else echo 'N/A'; fi; " +
                 "echo '---SFP_ETH6_SPEED---'; ethtool eth6 2>/dev/null | grep Speed | awk '{print $2}' || echo 'N/A'; " +
+                // SGMII+ v5: module build and mode (plain sysfs reads), the on-disk .ko, flags set by hand
+                SfpModuleStatusCommand() +
                 "echo '---SFP_LOG---'; tail -3 /var/log/sfp-sgmiiplus.log 2>/dev/null || echo 'no log'";
 
             var result = await RunCommandAsync(combinedCommand, TimeSpan.FromSeconds(25));
@@ -318,6 +364,110 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         }
 
         return status;
+    }
+
+    /// <summary>
+    /// Status reads for the SGMII+ v5 modules. Each port: on-disk .ko md5, the loaded module's
+    /// version / hold / pcs_link parameters (absent on older modules), and its hand-set flags. Then
+    /// the global flags and the PPPoE peers, with the loader's own peer match (rp-pppoe plugin line).
+    /// Every piece ends in a command that exits 0.
+    /// </summary>
+    private static string SfpModuleStatusCommand()
+    {
+        var sb = new StringBuilder();
+        foreach (var p in SfpPorts)
+        {
+            var param = $"/sys/module/{p.ModuleName}/parameters";
+            sb.Append($"echo '---{p.Prefix}MODULE_MD5---'; md5sum {SfpModuleDir}/{p.ModuleName}.ko 2>/dev/null | cut -d' ' -f1; ");
+            sb.Append($"echo '---{p.Prefix}PARAM_VERSION---'; cat {param}/version 2>/dev/null; echo; ");
+            sb.Append($"echo '---{p.Prefix}PARAM_HOLD---'; cat {param}/hold 2>/dev/null; echo; ");
+            sb.Append($"echo '---{p.Prefix}PARAM_PCS_LINK---'; cat {param}/pcs_link 2>/dev/null; echo; ");
+            sb.Append($"echo '---{p.Prefix}FLAGS---'; for f in hold-{p.Iface} no-pppd-hup-{p.Iface}; do [ -e {SfpModuleDir}/$f ] && echo $f; done; true; ");
+        }
+        sb.Append($"echo '---SFP_GLOBAL_FLAGS---'; for f in hold no-pppd-hup; do [ -e {SfpModuleDir}/$f ] && echo $f; done; true; ");
+        sb.Append(PppoePeersCommand);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// "pppN dev" for each pppd peer whose rp-pppoe plugin line names a device: the loader's own
+    /// match (peer files ppp0..ppp99, udapi writes "plugin rp-pppoe.so eth6.7"). Ends in "true; ".
+    /// </summary>
+    private const string PppoePeersCommand =
+        "echo '---SFP_PPPOE_PEERS---'; for f in /etc/ppp/peers/ppp[0-9] /etc/ppp/peers/ppp[0-9][0-9]; do " +
+        "[ -f \"$f\" ] && awk '$1 == \"plugin\" && $2 ~ /pppoe/ { print FILENAME, $3; exit }' \"$f\" 2>/dev/null; done; true; ";
+
+    /// <summary>"pppN dev" lines from SFP_PPPOE_PEERS whose device is the port or a VLAN on it.</summary>
+    internal static List<(string Peer, string Device)> PppoePeersOnPort(string peersSection, string iface) =>
+        peersSection.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Where(f => f.Length == 2 && (f[1] == iface || f[1].StartsWith(iface + ".", StringComparison.Ordinal)))
+            .Select(f => (Peer: f[0][(f[0].LastIndexOf('/') + 1)..], Device: f[1]))
+            .ToList();
+
+    /// <summary>
+    /// SGMII+ v5 health rows and module out-of-date detection for one port. The tweak counts as
+    /// outdated when the on-disk .ko differs from the embedded one, or the loaded module predates
+    /// <see cref="EmbeddedSfpModuleVersion"/> (an older module has no version parameter).
+    /// </summary>
+    private static void ApplySfpModuleStatus(Dictionary<string, string> sections, SfpPort port,
+        TweakDeploymentStatus tweak, bool moduleLoaded, bool moduleExists, PerfTweaksStatus status)
+    {
+        var rawVersion = GetSection(sections, $"{port.Prefix}PARAM_VERSION").Trim();
+        var loadedVersion = ParseSfpModuleVersion(rawVersion);
+        var legacyLoaded = moduleLoaded && (loadedVersion ?? 0) < EmbeddedSfpModuleVersion;
+        if (moduleLoaded && loadedVersion == null)
+            status.SfpLegacyModuleLoaded.Add(port.TweakId);
+
+        var peers = PppoePeersOnPort(GetSection(sections, "SFP_PPPOE_PEERS"), port.Iface);
+        if (peers.Count > 0)
+            status.SfpPppoeTweakIds.Add(port.TweakId);
+
+        if (!tweak.BootScriptDeployed && !moduleLoaded)
+            return;
+
+        var diskMd5 = GetSection(sections, $"{port.Prefix}MODULE_MD5").Trim();
+        var fileOutdated = moduleExists && diskMd5.Length > 0
+            && ExpectedModuleHashes.Value.TryGetValue(port.ModuleName, out var expected) && diskMd5 != expected;
+        // Only our own deploy gets the Update button; a hand-loaded module is left to its owner.
+        if (tweak.BootScriptDeployed && (fileOutdated || legacyLoaded))
+            tweak.ScriptOutdated = true;
+
+        if (moduleLoaded)
+        {
+            var outdated = fileOutdated || legacyLoaded;
+            var shown = loadedVersion != null ? rawVersion : "Older";
+            tweak.HealthChecks.Add(new("Module Version",
+                outdated ? $"{shown}, update available" : shown,
+                outdated ? HealthCheckStatus.Warning : HealthCheckStatus.Ok));
+        }
+
+        var portFlags = GetSection(sections, $"{port.Prefix}FLAGS").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var globalFlags = GetSection(sections, "SFP_GLOBAL_FLAGS").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var holdActive = moduleLoaded && GetSection(sections, $"{port.Prefix}PARAM_HOLD").Trim() is "Y" or "1";
+        var holdFlag = portFlags.Contains($"hold-{port.Iface}") || globalFlags.Contains("hold");
+        if (holdActive)
+        {
+            tweak.HealthChecks.Add(new("Hold Mode", "On", HealthCheckStatus.Ok));
+            var pcs = GetSection(sections, $"{port.Prefix}PARAM_PCS_LINK").Trim();
+            tweak.HealthChecks.Add(pcs switch
+            {
+                "1" => new("SerDes Link", "Up", HealthCheckStatus.Ok),
+                "0" => new("SerDes Link", "Down", HealthCheckStatus.Error),
+                _ => new("SerDes Link", "Unreadable", HealthCheckStatus.Warning)
+            });
+        }
+        else if (holdFlag)
+        {
+            tweak.HealthChecks.Add(new("Hold Mode", "Flag set, applies at next boot", HealthCheckStatus.Warning));
+        }
+        if (globalFlags.Contains("hold"))
+            tweak.HealthChecks.Add(new("Hold Flag", $"{SfpModuleDir}/hold set by hand (both ports)", HealthCheckStatus.Warning));
+
+        if (peers.Count > 0)
+            tweak.HealthChecks.Add(new("PPPoE WAN", string.Join(", ", peers.Select(p => $"{p.Peer} on {p.Device}")), HealthCheckStatus.Ok));
+        if (portFlags.Contains($"no-pppd-hup-{port.Iface}") || globalFlags.Contains("no-pppd-hup"))
+            tweak.HealthChecks.Add(new("pppd Hangup", "Off (no-pppd-hup flag set by hand)", HealthCheckStatus.Warning));
     }
 
     /// <summary>
@@ -558,6 +708,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 sfpPort6Status.IssueDescription = "Module loaded but clock/register mismatch - link may not be running at 2.5 Gbps.";
             }
         }
+        ApplySfpModuleStatus(sections, SfpPorts[0], sfpPort6Status, sfpPort6ModuleLoaded, sfpPort6ModuleExists, status);
         status.Tweaks["sfp-sgmiiplus-port6"] = sfpPort6Status;
 
         // SFP SGMII+ Port 7 (eth6 / uniphy1)
@@ -605,6 +756,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 sfpStatus.IssueDescription = "Module loaded but clock/register mismatch - link may not be running at 2.5 Gbps.";
             }
         }
+        ApplySfpModuleStatus(sections, SfpPorts[1], sfpStatus, sfpModuleLoaded, sfpModuleExists, status);
         status.Tweaks["sfp-sgmiiplus"] = sfpStatus;
 
         // Check boot script versions against our embedded copies
@@ -694,20 +846,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
 
         try
         {
-            if (tweakId is "sfp-sgmiiplus-port6" or "sfp-sgmiiplus")
-            {
-                var otherTweakId = tweakId == "sfp-sgmiiplus-port6" ? "sfp-sgmiiplus" : "sfp-sgmiiplus-port6";
-                var otherModuleName = tweakId == "sfp-sgmiiplus-port6" ? "force_uniphy1_sgmiiplus" : "force_uniphy2_sgmiiplus";
-                var checkOther = await RunCommandAsync($"echo '---OTHER---'; lsmod | grep -q {otherModuleName} && echo 'loaded' || echo 'not-loaded'");
-                var otherSections = ParseDelimitedOutput(checkOther.output);
-                if (GetSection(otherSections, "OTHER").Trim() == "loaded")
-                    return (false, $"Cannot deploy: the other SFP+ SGMII+ patch ({otherTweakId}) is currently loaded. Only one can be active at a time. Remove it first.", steps);
-
-                var (moduleName, uniphyName) = tweakId == "sfp-sgmiiplus-port6"
-                    ? ("force_uniphy2_sgmiiplus", "uniphy2")
-                    : ("force_uniphy1_sgmiiplus", "uniphy1");
-                return await DeploySfpTweakAsync(tweakId, moduleName, uniphyName, progress);
-            }
+            if (SfpPorts.FirstOrDefault(p => p.TweakId == tweakId) is { } sfpPort)
+                return await DeploySfpTweakAsync(sfpPort, progress);
 
             if (tweakId == "postgresql-ssd")
                 return await DeployPostgresSsdAsync(progress);
@@ -884,38 +1024,96 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         }
     }
 
+    /// <summary>Time between loader log polls after an SFP deploy. Tests set zero.</summary>
+    internal TimeSpan SfpPollInterval { get; init; } = TimeSpan.FromSeconds(10);
+
+    // The loader backgrounds itself at once. 90 s carrier wait + up to 10 s pppd hangup + 45 s
+    // clock hold = 145 s, so poll its log for up to 180 s. On a PPPoE port the WAN redials after the
+    // switch, which takes over a minute, and an agent tunnel riding it is gone as long: 240 s.
+    private const int SfpVerifySeconds = 180;
+    private const int SfpVerifySecondsPppoe = 240;
+    private const int SfpPollStepSeconds = 10;
+
+    internal enum SfpLoaderOutcome { Running, Verified, Failed, AlreadyLoaded }
+
+    /// <summary>
+    /// Reads the loader's new log lines ("date time - message"). Default mode ends in "Done", hold
+    /// mode in "Done; watching"; any ERROR ends the run; "Nothing to do" means a module or another
+    /// run was already there.
+    /// </summary>
+    internal static (SfpLoaderOutcome Outcome, string? Line) ClassifySfpLoaderLog(string newLines)
+    {
+        foreach (var raw in newLines.Split('\n'))
+        {
+            var line = raw.Trim();
+            var sep = line.IndexOf(" - ", StringComparison.Ordinal);
+            var msg = sep >= 0 ? line[(sep + 3)..] : line;
+            if (msg.StartsWith("ERROR", StringComparison.Ordinal))
+                return (SfpLoaderOutcome.Failed, msg);
+            if (msg == "Done" || msg.StartsWith("Done; watching", StringComparison.Ordinal))
+                return (SfpLoaderOutcome.Verified, msg);
+            if (msg.EndsWith("Nothing to do.", StringComparison.Ordinal))
+                return (SfpLoaderOutcome.AlreadyLoaded, msg);
+        }
+        return (SfpLoaderOutcome.Running, null);
+    }
+
+    /// <summary>
+    /// Fresh deploy, Update, and Redeploy of one SFP port, all live. With our boot script in
+    /// place and the module loaded this is an Update: write the new .ko and script, stop the running
+    /// loader, rmmod, run the loader, and poll its log. Without our boot script a loaded module
+    /// belongs to someone else and is left alone.
+    /// </summary>
     private async Task<(bool success, string message, List<string> steps)> DeploySfpTweakAsync(
-        string tweakId, string moduleName, string uniphyName, IProgress<string>? progress = null)
+        SfpPort port, IProgress<string>? progress = null)
     {
         var steps = new List<string>();
         void Report(string step) { steps.Add(step); progress?.Report(step); }
+        var other = OtherSfpPort(port);
+        var scriptName = port.ScriptName;
+        var logFile = $"/var/log/{port.LogName}.log";
 
         try
         {
             Report("Checking prerequisites...");
             var checkResult = await RunCommandAsync(
-                $"echo '---MODULE---'; lsmod | grep -q {moduleName} && echo 'loaded' || echo 'not-loaded'; " +
-                "echo '---SSDK---'; lsmod | grep -q qca_ssdk && echo 'loaded' || echo 'not-loaded'");
+                $"echo '---MODULE---'; lsmod | grep -q {port.ModuleName} && echo 'loaded' || echo 'not-loaded'; " +
+                $"echo '---SCRIPT---'; test -f {OnBootDir}/{scriptName} && echo 'exists' || echo 'missing'; " +
+                "echo '---SSDK---'; lsmod | grep -q qca_ssdk && echo 'loaded' || echo 'not-loaded'; " +
+                $"echo '---OTHER---'; lsmod | grep -q {other.ModuleName} && echo 'loaded' || echo 'not-loaded'; " +
+                $"echo '---OTHER_VERSION---'; cat /sys/module/{other.ModuleName}/parameters/version 2>/dev/null; echo; " +
+                PppoePeersCommand + "true");
             var checkSections = ParseDelimitedOutput(checkResult.output);
 
-            if (GetSection(checkSections, "MODULE").Trim() == "loaded")
+            var loaded = GetSection(checkSections, "MODULE").Trim() == "loaded";
+            var ourScript = GetSection(checkSections, "SCRIPT").Trim() == "exists";
+            if (loaded && !ourScript)
                 return (false, "SFP module is already loaded. Use 'Mark as Manually Deployed' for monitoring.", steps);
 
             if (GetSection(checkSections, "SSDK").Trim() != "loaded")
                 return (false, "qca-ssdk kernel module is not loaded. This is a required dependency for the SFP SGMII+ patch.", steps);
 
+            // An older module's unload restores the port bitmap it saw at load, which drops this
+            // port out of the exclusion and back to 1G. Both ports may run v5 together.
+            if (GetSection(checkSections, "OTHER").Trim() == "loaded"
+                && ParseSfpModuleVersion(GetSection(checkSections, "OTHER_VERSION")) == null)
+                return (false, $"The SGMII+ patch on {other.Iface} runs an older kernel module. Update it on {other.Iface} first, then deploy this port.", steps);
+
+            var pppoe = PppoePeersOnPort(GetSection(checkSections, "SFP_PPPOE_PEERS"), port.Iface).Count > 0;
+
             Report("Deploying kernel module to /data/sfp-sgmiiplus/...");
-            var koBytes = ReadEmbeddedResourceBytes($"{moduleName}.ko");
+            var koBytes = ReadEmbeddedResourceBytes($"{port.ModuleName}.ko");
             if (koBytes == null)
                 return (false, "Kernel module not found in embedded resources", steps);
 
+            // Written beside the old one and renamed, so a failed write never leaves half a .ko for the next boot.
+            var koPath = $"{SfpModuleDir}/{port.ModuleName}.ko";
             var b64Ko = Convert.ToBase64String(koBytes);
-            var koCmd = $"mkdir -p {SfpModuleDir} && echo '{b64Ko}' | base64 -d > {SfpModuleDir}/{moduleName}.ko && echo 'deployed'";
+            var koCmd = $"mkdir -p {SfpModuleDir} && echo '{b64Ko}' | base64 -d > {koPath}.new && mv -f {koPath}.new {koPath} && echo 'deployed'";
             var koResult = await RunCommandAsync(koCmd);
             if (!koResult.success || !koResult.output.Contains("deployed"))
                 return (false, $"Failed to deploy kernel module: {koResult.output}", steps);
 
-            var scriptName = BootScriptFiles[tweakId];
             var scriptContent = ReadEmbeddedResource(scriptName);
             if (scriptContent == null)
                 return (false, $"Boot script not found: {scriptName}", steps);
@@ -927,34 +1125,97 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             if (!scriptResult.success || !scriptResult.output.Contains("deployed"))
                 return (false, $"Failed to deploy boot script: {scriptResult.output}", steps);
 
-            Report("Loading kernel module...");
-            var loadResult = await RunCommandAsync($"{OnBootDir}/{scriptName} 2>&1", TimeSpan.FromSeconds(30));
-
-            Report("Verifying...");
-            var verifyResult = await RunCommandAsync(
-                $"echo '---MOD---'; lsmod | grep -q {moduleName} && echo 'loaded' || echo 'not-loaded'; " +
-                $"echo '---CLK---'; cat /sys/kernel/debug/clk/{uniphyName}_gcc_tx_clk/clk_rate 2>/dev/null || echo 'N/A'");
-            var verifySections = ParseDelimitedOutput(verifyResult.output);
-            var modLoaded = GetSection(verifySections, "MOD").Trim() == "loaded";
-            var clkOk = GetSection(verifySections, "CLK").Trim() == "312500000";
-
-            if (modLoaded && clkOk)
-                Report($"Verified: Module loaded, {uniphyName} at 312.5 MHz (2.5 Gbps).");
-            else if (modLoaded)
-                Report("Module loaded but clock rate not at expected value. Check logs.");
+            // A loader still running (boot carrier wait, retries, a hold watcher) would race the new
+            // one. In hold mode it also holds the lock the new run needs; it is released on exit.
+            var stopCmd = StopSfpLoaderCommand(port);
+            if (loaded)
+            {
+                Report($"Unloading the running {port.ModuleName} module...");
+                var unload = await RunCommandAsync(
+                    stopCmd + $"rmmod {port.ModuleName} 2>&1 && echo 'unloaded'", TimeSpan.FromSeconds(30));
+                if (!unload.success || !unload.output.Contains("unloaded"))
+                    return (false, $"rmmod {port.ModuleName} failed: {Tail(unload.output, 3)} The new module and boot script are in place and load at the next boot.", steps);
+            }
             else
             {
-                var logName = tweakId == "sfp-sgmiiplus-port6" ? "sfp-sgmiiplus-eth5" : "sfp-sgmiiplus";
-                Report($"Warning: Module may not have loaded correctly. Check /var/log/{logName}.log");
+                await RunCommandAsync(stopCmd + "true");
             }
 
-            Report("Done.");
-            await PersistDeployedStateAsync(tweakId);
-            return (true, "SFP SGMII+ patch deployed", steps);
+            var baseline = await RunCommandAsync($"[ -f {logFile} ] && wc -l < {logFile} || echo 0");
+            int.TryParse(baseline.output.Trim(), out var logLines);
+
+            Report("Loading kernel module...");
+            // Wait for the lock a stopped hold watcher held, then start; the loader backgrounds itself.
+            await RunCommandAsync(
+                $"i=0; while [ $i -lt 10 ] && ! flock -n {port.LockFile} true 2>/dev/null; do sleep 1; i=$((i+1)); done; " +
+                $"{OnBootDir}/{scriptName} 2>&1", TimeSpan.FromSeconds(30));
+            await PersistDeployedStateAsync(port.TweakId);
+
+            Report(pppoe
+                ? "Verifying (up to 4 minutes; the PPPoE WAN redials)..."
+                : "Verifying (up to 3 minutes)...");
+            var outcome = SfpLoaderOutcome.Running;
+            string? outcomeLine = null;
+            var modLoaded = false;
+            var clkOk = false;
+            var lostConnection = false;
+            var reachedAfterLoss = false;
+            var polls = (pppoe ? SfpVerifySecondsPppoe : SfpVerifySeconds) / SfpPollStepSeconds;
+            for (var i = 0; i < polls && outcome == SfpLoaderOutcome.Running; i++)
+            {
+                await Task.Delay(SfpPollInterval);
+                (bool success, string output) poll;
+                try
+                {
+                    poll = await RunCommandAsync(
+                        $"echo '---LOG---'; tail -n +{logLines + 1} {logFile} 2>/dev/null; " +
+                        $"echo '---MOD---'; lsmod | grep -q {port.ModuleName} && echo 'loaded' || echo 'not-loaded'; " +
+                        $"echo '---CLK---'; cat /sys/kernel/debug/clk/{port.Uniphy}_gcc_tx_clk/clk_rate 2>/dev/null || echo 'N/A'",
+                        TimeSpan.FromSeconds(15));
+                }
+                catch (Exception ex)
+                {
+                    // An offline On-Site Agent can throw instead of failing the command.
+                    _logger.LogDebug(ex, "SFP verify poll failed for {TweakId}", port.TweakId);
+                    poll = (false, ex.Message);
+                }
+                if (!poll.success)
+                {
+                    // The switch bounces the SFP link; a WAN or agent tunnel on it drops with it.
+                    if (!lostConnection)
+                        Report("Lost the connection to the gateway while the port switches. Reconnecting...");
+                    lostConnection = true;
+                    continue;
+                }
+                if (lostConnection)
+                    reachedAfterLoss = true;
+                var sections = ParseDelimitedOutput(poll.output);
+                (outcome, outcomeLine) = ClassifySfpLoaderLog(GetSection(sections, "LOG"));
+                modLoaded = GetSection(sections, "MOD").Trim() == "loaded";
+                clkOk = GetSection(sections, "CLK").Trim() == "312500000";
+            }
+
+            switch (outcome)
+            {
+                case SfpLoaderOutcome.Verified or SfpLoaderOutcome.AlreadyLoaded when modLoaded && clkOk:
+                    Report($"Verified: Module loaded, {port.Uniphy} at 312.5 MHz (2.5 Gbps).");
+                    Report("Done.");
+                    return (true, "SFP SGMII+ patch deployed", steps);
+                case SfpLoaderOutcome.Verified or SfpLoaderOutcome.AlreadyLoaded when modLoaded:
+                    Report("Module loaded but clock rate not at expected value. Check logs.");
+                    return (true, "SFP SGMII+ patch deployed", steps);
+                case SfpLoaderOutcome.Failed:
+                    Report($"Warning: Module may not have loaded correctly. Check {logFile}");
+                    return (true, $"SFP SGMII+ patch deployed, but the loader reported: {outcomeLine}", steps);
+                default:
+                    if (lostConnection && !reachedAfterLoss)
+                        return (true, "SFP SGMII+ patch deployed. The gateway is not reachable yet; Check Status once it is back.", steps);
+                    return (true, $"SFP SGMII+ patch deployed. The loader is still running; Check Status in a few minutes, or see {logFile}.", steps);
+            }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to deploy SFP tweak {TweakId}", tweakId);
+            _logger.LogError(ex, "Failed to deploy SFP tweak {TweakId}", port.TweakId);
             return (false, ex.Message, steps);
         }
     }
@@ -1053,23 +1314,9 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                     "systemctl restart syslog-ng 2>/dev/null; " +
                     "echo 'removed'";
             }
-            else if (tweakId == "sfp-sgmiiplus-port6")
+            else if (SfpPorts.FirstOrDefault(p => p.TweakId == tweakId) is { } sfpPort)
             {
-                removeCmd =
-                    $"rm -f {OnBootDir}/{scriptName} && " +
-                    "rmmod force_uniphy2_sgmiiplus 2>/dev/null; " +
-                    $"rm -f {SfpModuleDir}/force_uniphy2_sgmiiplus.ko; " +
-                    "rm -f /var/log/sfp-sgmiiplus-eth5.log; " +
-                    "echo 'removed'";
-            }
-            else if (tweakId == "sfp-sgmiiplus")
-            {
-                removeCmd =
-                    $"rm -f {OnBootDir}/{scriptName} && " +
-                    "rmmod force_uniphy1_sgmiiplus 2>/dev/null; " +
-                    $"rm -f {SfpModuleDir}/force_uniphy1_sgmiiplus.ko; " +
-                    "rm -f /var/log/sfp-sgmiiplus.log; " +
-                    "echo 'removed'";
+                removeCmd = SfpRemoveCommand(sfpPort);
             }
             else
             {
@@ -1097,6 +1344,25 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             _logger.LogError(ex, "Failed to remove tweak {TweakId}", tweakId);
             return (false, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Removes one SFP port's patch, live. Boot script first, so a loader re-exec fails; then the
+    /// port's hand-set flags (NO never writes them: without the pppd hangup, failover waits on pppd's
+    /// LCP timeout), and the global ones only once no SFP boot script is left. Then the running
+    /// loader and rmmod, then the .ko and the log.
+    /// </summary>
+    internal static string SfpRemoveCommand(SfpPort port)
+    {
+        var other = OtherSfpPort(port);
+        return $"rm -f {OnBootDir}/{port.ScriptName} && " +
+            $"rm -f {SfpModuleDir}/hold-{port.Iface} {SfpModuleDir}/no-pppd-hup-{port.Iface}; " +
+            $"[ -f {OnBootDir}/{other.ScriptName} ] || rm -f {SfpModuleDir}/hold {SfpModuleDir}/no-pppd-hup; " +
+            StopSfpLoaderCommand(port) +
+            $"rmmod {port.ModuleName} 2>/dev/null; " +
+            $"rm -f {SfpModuleDir}/{port.ModuleName}.ko; " +
+            $"rm -f /var/log/{port.LogName}.log; " +
+            "echo 'removed'";
     }
 
     public async Task SetManuallyDeployedAsync(string tweakId, bool isManual)
@@ -1329,6 +1595,15 @@ public class PerfTweaksStatus
     public bool SfpModuleAlreadyLoaded { get; set; }
     public bool SfpPort6ModuleAlreadyLoaded { get; set; }
     public bool SfpQcaSsdkMissing { get; set; }
+
+    /// <summary>SFP tweak ids whose port carries a pppd PPPoE peer (the port or a VLAN on it).</summary>
+    public HashSet<string> SfpPppoeTweakIds { get; } = new();
+
+    /// <summary>
+    /// SFP tweak ids whose loaded module predates v5 (no version parameter). Its unload restores a
+    /// stale port bitmap and would drop the other port out of 2.5G, so the other port waits for it.
+    /// </summary>
+    public HashSet<string> SfpLegacyModuleLoaded { get; } = new();
 
     /// <summary>Which database the UniFi Network app runs on; picks the MongoDB or PostgreSQL SSD card.</summary>
     public DatabaseBackend DatabaseBackend { get; set; } = DatabaseBackend.Indeterminate;

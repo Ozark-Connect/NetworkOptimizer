@@ -259,11 +259,8 @@
         {
             var tweakStatus = _status?.Tweaks.GetValueOrDefault(def.Id);
             var effectiveStatus = GetEffectiveStatus(tweakStatus, def.Id);
-            var exclusiveOtherActive = def.MutuallyExclusiveWith != null
-                && _status?.Tweaks.TryGetValue(def.MutuallyExclusiveWith, out var otherTweak) == true
-                && (otherTweak.IsActive || otherTweak.IsManuallyDeployed);
 
-            <div class="card pt-tweak-card">
+            <div class="card pt-tweak-card" data-tour="@(def.Id == "sfp-sgmiiplus-port6" ? "sfp-sgmiiplus" : null)">
                 <div class="card-header">
                     <div class="pt-tweak-header">
                         <h2 class="card-title">@def.Title</h2>
@@ -395,21 +392,13 @@
                         </div>
                     }
 
-                    @if (exclusiveOtherActive && effectiveStatus == TweakDisplayStatus.NotDeployed)
-                    {
-                        var otherDef = _tweakDefs.FirstOrDefault(d => d.Id == def.MutuallyExclusiveWith);
-                        <div class="alert alert-danger" style="margin-top: 0.75rem;">
-                            <strong>Cannot deploy:</strong> @(otherDef?.Title ?? def.MutuallyExclusiveWith) is currently active. Only one SFP+ SGMII+ patch can be loaded at a time - each module saves and restores the MAC sync polling loop's port bitmap independently, so loading both would corrupt the restore state. Remove the other patch first.
-                        </div>
-                    }
-
                     <!-- Action Buttons -->
                     <div class="pt-actions">
                         @if (effectiveStatus == TweakDisplayStatus.NotDeployed)
                         {
                             <SiteAdminOnly>
                                 <button class="btn btn-primary btn-sm"
-                                    disabled="@(!_canDeploy || _deployingTweakId == def.Id || exclusiveOtherActive || (def.Id == "sfp-sgmiiplus" && _status?.SfpModuleAlreadyLoaded == true) || (def.Id == "sfp-sgmiiplus-port6" && _status?.SfpPort6ModuleAlreadyLoaded == true) || ((def.Id == "sfp-sgmiiplus" || def.Id == "sfp-sgmiiplus-port6") && _status?.SfpQcaSsdkMissing == true) || (def.Id is "mongodb-ssd" or "postgresql-ssd" && _status?.SsdAvailable != true) || (def.Id == "postgresql-ssd" && _status?.PgOtherDatabases > 0) || IsLicenseRestricted)"
+                                    disabled="@(!_canDeploy || _deployingTweakId == def.Id || (def.Id == "sfp-sgmiiplus" && _status?.SfpModuleAlreadyLoaded == true) || (def.Id == "sfp-sgmiiplus-port6" && _status?.SfpPort6ModuleAlreadyLoaded == true) || ((def.Id == "sfp-sgmiiplus" || def.Id == "sfp-sgmiiplus-port6") && _status?.SfpQcaSsdkMissing == true) || (def.Id is "mongodb-ssd" or "postgresql-ssd" && _status?.SsdAvailable != true) || (def.Id == "postgresql-ssd" && _status?.PgOtherDatabases > 0) || IsLicenseRestricted)"
                                     @onclick="() => ShowDeployConfirmation(def.Id)"
                                     data-tooltip="@(!_canDeploy ? (_status?.FirmwareSupported != true ? "Unsupported firmware" : "Install UDM Boot first") : def.Id == "postgresql-ssd" && _status?.PgOtherDatabases > 0 ? "Shared PostgreSQL cluster: not supported" : null)">
                                 @if (_deployingTweakId == def.Id)
@@ -581,6 +570,13 @@
                     <input type="checkbox" @bind="_confirmRisk" />
                     <span>I understand that while these tweaks have been tested across multiple gateways and sites, <strong>some risk remains</strong>, particularly with newer firmware versions</span>
                 </label>
+
+                @if (_pendingDeployTweakId != null && _status?.SfpPppoeTweakIds.Contains(_pendingDeployTweakId) == true)
+                {
+                    <div class="alert alert-warning" style="margin-top: 0.75rem;">
+                        <strong>PPPoE WAN on this port:</strong> The WAN redials during the switch and usually gets a new IPv4 address and IPv6 prefix.
+                    </div>
+                }
             </div>
             <div class="pt-modal-footer">
                 <button class="btn btn-secondary btn-sm" @onclick="CancelDeploy">Cancel</button>
@@ -1110,38 +1106,11 @@ ls -la /var/config/run-syslog.sh</code></pre>
     private bool BackendIndeterminate => _status is { Error: null, IsSupportedGateway: true, DatabaseBackend: DatabaseBackend.Indeterminate }
         && _tweakDefs.Any(d => d.Id is "mongodb-ssd" or "postgresql-ssd" && d.IsCompatibleWith(_status.GatewayModel));
 
-    // TODO: Remove deduplication when simultaneous SFP port support is working -
-    // at that point each SFP tweak should count independently.
-    private int _compatibleTweakSlotCount => _compatibleTweaks
-        .Where(d => d.MutuallyExclusiveWith == null
-            || string.Compare(d.Id, d.MutuallyExclusiveWith, StringComparison.Ordinal) < 0)
-        .Count();
+    // Both SFP ports may run the SGMII+ patch at once (v5), so each tweak counts on its own.
+    private int _compatibleTweakSlotCount => _compatibleTweaks.Count;
 
-    private int _activeTweakCount
-    {
-        get
-        {
-            if (_status == null) return 0;
-            var activeIds = _status.Tweaks.Values
-                .Where(t => (t.IsActive || t.IsManuallyDeployed)
-                    && _compatibleTweaks.Any(d => d.Id == t.Id))
-                .Select(t => t.Id)
-                .ToHashSet();
-
-            // TODO: Remove deduplication when simultaneous SFP port support is working
-            var counted = new HashSet<string>();
-            var count = 0;
-            foreach (var id in activeIds)
-            {
-                var def = _compatibleTweaks.FirstOrDefault(d => d.Id == id);
-                if (def?.MutuallyExclusiveWith != null && counted.Contains(def.MutuallyExclusiveWith))
-                    continue;
-                counted.Add(id);
-                count++;
-            }
-            return count;
-        }
-    }
+    private int _activeTweakCount => _status == null ? 0 : _status.Tweaks.Values
+        .Count(t => (t.IsActive || t.IsManuallyDeployed) && _compatibleTweaks.Any(d => d.Id == t.Id));
 
     private static readonly List<TweakDefinition> _tweakDefs = new()
     {
@@ -1160,11 +1129,9 @@ ls -la /var/config/run-syslog.sh</code></pre>
             CompatibleModels: new[] { "ucg-fiber", "ucgf", "ucgfiber", "uxg-fiber", "uxgfiber", "ucg-max", "ucgmax", "uxg-max", "uxgmax" }),
         new("sfp-sgmiiplus-port6", "SFP+ 2.5 G SGMII+ Patch (Port 6)",
             "Loads a kernel module that forces the 1st SFP+ port (Port 6 / eth5) from SGMII 1 G to SGMII+ (HSGMII) 2.5 G for GPON ONT SFP modules. Sets uniphy2 clock to 312.5 MHz, updates SerDes registers, and excludes the port from MAC sync polling to prevent speed reversion.",
-            MutuallyExclusiveWith: "sfp-sgmiiplus",
             CompatibleModels: new[] { "ucg-fiber", "ucgf", "ucgfiber", "uxg-fiber", "uxgfiber" }),
         new("sfp-sgmiiplus", "SFP+ 2.5 G SGMII+ Patch (Port 7)",
             "Loads a kernel module that forces the 2nd SFP+ port (Port 7 / eth6) from SGMII 1 G to SGMII+ (HSGMII) 2.5 G for GPON ONT SFP modules. Sets uniphy1 clock to 312.5 MHz, updates SerDes registers, and excludes the port from MAC sync polling to prevent speed reversion.",
-            MutuallyExclusiveWith: "sfp-sgmiiplus-port6",
             CompatibleModels: new[] { "ucg-fiber", "ucgf", "ucgfiber", "uxg-fiber", "uxgfiber" })
     };
 
@@ -1443,7 +1410,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
     private enum TweakDisplayStatus { NotDeployed, Active, Manual, Detected, Issue }
 
-    private record TweakDefinition(string Id, string Title, string Description, string? ExtraNote = null, string? MutuallyExclusiveWith = null, string[]? CompatibleModels = null)
+    private record TweakDefinition(string Id, string Title, string Description, string? ExtraNote = null, string[]? CompatibleModels = null)
     {
         public bool IsCompatibleWith(string? model)
         {
