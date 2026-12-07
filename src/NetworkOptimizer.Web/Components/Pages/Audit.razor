@@ -575,7 +575,7 @@
                                                     <input type="checkbox"
                                                            checked="@(guestPublicDns || _dnsExclusions.For(check).Contains(network.VlanId))"
                                                            disabled="@(guestPublicDns || !_canAdmin)"
-                                                           @onchange="e => OnDnsExclusionChanged(network.Id, network.VlanId, check, e.Value is true)" />
+                                                           @onchange="e => OnDnsExclusionChanged(network.Id, network.Name, network.VlanId, check, e.Value is true)" />
                                                     <span>@label</span>
                                                 </label>
                                             }
@@ -1662,12 +1662,12 @@
     private bool IsGuestPublicDns(string networkName) =>
         lastResult?.DnsSecurity?.GuestPublicDnsNetworks.Contains(networkName, StringComparer.OrdinalIgnoreCase) == true;
 
-    private async Task OnDnsExclusionChanged(string networkId, int vlanId, DnsCheck check, bool excluded)
+    private async Task OnDnsExclusionChanged(string networkId, string networkName, int vlanId, DnsCheck check, bool excluded)
     {
         _dnsExclusionError = null;
         try
         {
-            await AuditScan.SaveDnsCheckExclusionAsync(vlanId, check, excluded);
+            await AuditScan.SaveDnsCheckExclusionAsync(vlanId, check, excluded, networkName);
             _dnsExclusions = await AuditService.GetDnsCheckExclusionsAsync();
         }
         catch (Exception ex)

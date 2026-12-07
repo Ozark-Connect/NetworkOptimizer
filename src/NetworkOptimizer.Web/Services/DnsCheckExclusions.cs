@@ -20,6 +20,14 @@ public sealed record DnsCheckExclusions(IReadOnlySet<int> Dnat, IReadOnlySet<int
     /// <summary>No network excluded from any check.</summary>
     public static readonly DnsCheckExclusions None = new(new HashSet<int>(), new HashSet<int>(), new HashSet<int>());
 
+    /// <summary>The check as the DNS Exclusions column labels it.</summary>
+    public static string LabelOf(DnsCheck check) => check switch
+    {
+        DnsCheck.Dnat => "DNAT",
+        DnsCheck.Doh => "DoH",
+        _ => "DoT / DoQ",
+    };
+
     /// <summary>The setting that holds a check's excluded VLANs.</summary>
     public static string KeyOf(DnsCheck check) => check switch
     {

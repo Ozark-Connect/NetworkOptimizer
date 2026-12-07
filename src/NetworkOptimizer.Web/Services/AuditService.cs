@@ -61,6 +61,7 @@ public partial class AuditService : IAuditScanService
     private readonly SiteTunnelRouting? _tunnelRouting;
     private readonly Ssh.IGatewaySshService? _gatewaySsh;
     private readonly NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist? _gatewayBlocklist;
+    private readonly Gates.IAuditContext? _auditContext;
 
     public AuditService(
         ILogger<AuditService> logger,
@@ -79,8 +80,10 @@ public partial class AuditService : IAuditScanService
         SiteTunnelRouting? tunnelRouting = null,
         Alerts.Interfaces.INotificationTimeZoneResolver? timeZones = null,
         Ssh.IGatewaySshService? gatewaySsh = null,
-        NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist? gatewayBlocklist = null)
+        NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist? gatewayBlocklist = null,
+        Gates.IAuditContext? auditContext = null)
     {
+        _auditContext = auditContext;
         _gatewaySsh = gatewaySsh;
         _gatewayBlocklist = gatewayBlocklist;
         _timeZones = timeZones;
@@ -485,13 +488,20 @@ public partial class AuditService : IAuditScanService
         DnsCheckExclusions.LoadAsync(key => _settingsRepository.GetSystemSettingAsync(key));
 
     /// <inheritdoc />
-    public async Task SaveDnsCheckExclusionAsync(int vlanId, DnsCheck check, bool excluded)
+    public async Task SaveDnsCheckExclusionAsync(int vlanId, DnsCheck check, bool excluded, string? networkName = null)
     {
         if (!AuditSettingsValidation.TryParseVlanId(vlanId.ToString(), out _))
             throw new ArgumentOutOfRangeException(nameof(vlanId), "VLAN ID must be between 1 and 4094.");
         var key = DnsCheckExclusions.KeyOf(check);
-        var list = DnsCheckExclusions.With(await _settingsRepository.GetSystemSettingAsync(key), vlanId, excluded);
-        await _settingsRepository.SaveSystemSettingAsync(key, list);
+        var current = await _settingsRepository.GetSystemSettingAsync(key);
+        if (DnsCheckExclusions.Parse(current).Contains(vlanId) == excluded)
+        {
+            _auditContext?.SuppressNoChange();
+            return;
+        }
+        await _settingsRepository.SaveSystemSettingAsync(key, DnsCheckExclusions.With(current, vlanId, excluded));
+        _auditContext?.SetTarget(vlanId.ToString(), networkName is { Length: > 0 } ? $"{networkName} (VLAN {vlanId})" : $"VLAN {vlanId}");
+        _auditContext?.SetDetails(new { vlan = vlanId, check = DnsCheckExclusions.LabelOf(check), excluded });
         _logger.LogInformation("DNS check exclusion: VLAN {VlanId} {Action} {Check}", vlanId, excluded ? "excluded from" : "checked for", check);
     }
 

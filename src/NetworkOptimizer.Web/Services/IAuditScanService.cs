@@ -56,5 +56,5 @@ public interface IAuditScanService
     /// </summary>
     [RequireRole(Roles.Admin)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "dns_check_exclusion")]
-    Task SaveDnsCheckExclusionAsync(int vlanId, DnsCheck check, bool excluded);
+    Task SaveDnsCheckExclusionAsync(int vlanId, DnsCheck check, bool excluded, string? networkName = null);
 }
