@@ -182,12 +182,15 @@ public static class ZonePaths
     /// DNS coverage per network (port 53, DoT, DoQ, DoH, DNAT) for a config, by the Audit's DNS analysis
     /// (<see cref="DnsSecurityAnalyzer.AnalyzeCoverage"/>): what its DNS findings count, without its probes.
     /// </summary>
-    public static DnsSecurityResult DnsCoverage(ConfigState state, bool allowGuestPublicDns)
+    public static DnsSecurityResult DnsCoverage(ConfigState state, bool allowGuestPublicDns, DnsCheckExclusions? exclusions = null)
     {
         var external = state.Get("firewall_zone").FirstOrDefault(z => Str(z["zone_key"]) == "external") is { } e ? ConfigState.IdOf(e) : null;
         using var nat = JsonDocument.Parse(new JsonArray(state.Get("nat").Select(n => (JsonNode?)n.DeepClone()).ToArray()).ToJsonString());
+        exclusions ??= DnsCheckExclusions.None;
+        static List<int>? Ids(IReadOnlySet<int> set) => set.Count > 0 ? set.ToList() : null;
         return DnsSecurityAnalyzer.AnalyzeCoverage(Parse(state, state.Get("firewall_policy")).Keys.ToList(), Networks(state), nat.RootElement,
-            external, ZoneLookup(state), FirewallGroups(state), allowGuestPublicDns: allowGuestPublicDns);
+            external, ZoneLookup(state), FirewallGroups(state), dnatExcludedVlanIds: Ids(exclusions.Dnat), allowGuestPublicDns: allowGuestPublicDns,
+            dohExcludedVlanIds: Ids(exclusions.Doh), dotDoqExcludedVlanIds: Ids(exclusions.DotDoq));
     }
 
     /// <summary>One network as the Audit reads it (<see cref="VlanAnalyzer.NetworkInfoFromConfig"/>), in the zone given.</summary>

@@ -110,8 +110,9 @@ public class DnsGuestCoverageTests : IDisposable
     {
         var result = await Analyze(HomeBlocks().Concat(HotspotBuiltIns()).ToList(), allowGuestPublicDns: false);
 
+        // After the finding's own Excluded VLANs hint.
         foreach (var type in new[] { IssueTypes.DnsNoDotBlock, IssueTypes.DnsNoDoqBlock, IssueTypes.DnsNoDohBlock })
-            result.Issues.Single(i => i.Type == type).Metadata!["configurable_setting"].Should().Be(DnsSecurityAnalyzer.GuestSettingHint);
+            result.Issues.Single(i => i.Type == type).Metadata!["configurable_setting"].ToString().Should().EndWith(DnsSecurityAnalyzer.GuestSettingHint);
     }
 
     [Fact]
@@ -128,7 +129,7 @@ public class DnsGuestCoverageTests : IDisposable
 
         var dot = result.Issues.Single(i => i.Type == IssueTypes.DnsNoDotBlock);
         dot.Message.Should().EndWith("Uncovered networks: Home");
-        (dot.Metadata?.ContainsKey("configurable_setting") ?? false).Should().BeFalse();
+        dot.Metadata!["configurable_setting"].ToString().Should().NotContain("Allow Guest / Hotspot Public DNS");
     }
 
     [Fact]

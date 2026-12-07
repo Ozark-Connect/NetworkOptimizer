@@ -890,7 +890,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             var verdict = await _health.EvaluateAsync(automatic ? plan.CreatedAt : null, cancellationToken);
             if (!verdict.Healthy)
             {
-                await PostponeAsync(plan, verdict.Reason ?? "the site is not healthy", cancellationToken);
+                await PostponeAsync(plan, verdict.Reason ?? "the site is not healthy", verdict.Source, cancellationToken);
                 return false;
             }
         }
@@ -1212,12 +1212,18 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         return true;
     }
 
-    private async Task PostponeAsync(FirmwareRolloutPlan plan, string reason, CancellationToken cancellationToken)
+    private async Task PostponeAsync(
+        FirmwareRolloutPlan plan, string reason, RolloutHealthSource? source, CancellationToken cancellationToken)
     {
         var previous = plan.ScheduledStartAt ?? Now;
         var start = previous + HealthPostponeWindow;
         plan.ScheduledStartAt = start;
         plan.Status = FirmwareRolloutStatus.Scheduled;
+        var document = ParseDocument(plan);
+        document.HealthPostponeReason = reason;
+        document.HealthPostponeSource = source;
+        document.HealthPostponedStartAt = start;
+        plan.PlanJson = JsonSerializer.Serialize(document);
         await PersistPlanAsync(plan, cancellationToken);
         RolloutAudit.LogSystem(_audit, NetworkOptimizer.Storage.Models.Identity.AuditActions.FirmwareRolloutPostponed, _siteSlug, plan.Id,
             new { planId = plan.Id, reason, startAt = plan.ScheduledStartAt });
@@ -1231,7 +1237,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             AlertSeverity.Info,
             $"Firmware Rollout Postponed{_siteSuffix}",
             $"The rollout did not start because {reason}. It will try again at "
-                + $"{RolloutScopeCopy.AlertStartLabel(start, ParseDocument(plan).TimeZoneId, zone, format)}.",
+                + $"{RolloutScopeCopy.AlertStartLabel(start, document.TimeZoneId, zone, format)}.",
             null, null, cancellationToken);
 
         _logger.LogInformation(

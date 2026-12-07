@@ -147,6 +147,8 @@ public partial class AuditService
                 UniFiDeviceClientMacs = unifiDeviceMacs,
                 ClientName = "Change Control",
                 DnatExcludedVlanIds = options.DnatExcludedVlanIds,
+                DohExcludedVlanIds = options.DohExcludedVlanIds,
+                DotDoqExcludedVlanIds = options.DotDoqExcludedVlanIds,
                 PiholeManagementPort = options.PiholeManagementPort,
                 PiholeManagementUrl = options.PiholeManagementUrl,
                 TrustedDnsRedirectTargets = options.TrustedDnsRedirectTargets,

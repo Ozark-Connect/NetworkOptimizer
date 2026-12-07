@@ -49,4 +49,12 @@ public interface IAuditScanService
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "network_purpose")]
     Task SaveNetworkPurposeOverrideAsync(string networkId, string? purpose);
+
+    /// <summary>
+    /// Excludes a VLAN from one DNS check, or checks it again: the same settings Settings - Security & Alerts edits as
+    /// excluded-VLAN lists. Admin, as there: an exclusion quiets findings, like dismissing one.
+    /// </summary>
+    [RequireRole(Roles.Admin)]
+    [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "dns_check_exclusion")]
+    Task SaveDnsCheckExclusionAsync(int vlanId, DnsCheck check, bool excluded, string? networkName = null);
 }

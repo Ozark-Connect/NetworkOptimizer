@@ -278,6 +278,11 @@ public class DnsSecurityInfo
     public List<string> DnatUncoveredNetworks { get; set; } = new();
 
     /// <summary>
+    /// Guest and Hotspot networks left out of every DNS coverage check (Settings: Allow Guest / Hotspot Public DNS)
+    /// </summary>
+    public List<string> GuestPublicDnsNetworks { get; set; } = new();
+
+    /// <summary>
     /// Whether full DNS protection is in place
     /// </summary>
     public bool FullyProtected => DohEnabled && DnsLeakProtection && DotBlocked && DotProvidesFullCoverage && DoqBlocked && DoqProvidesFullCoverage && DohBypassBlocked && DohProvidesFullCoverage && WanDnsMatchesDoH && DeviceDnsPointsToGateway;

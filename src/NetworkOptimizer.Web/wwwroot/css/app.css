@@ -6191,6 +6191,19 @@ input.form-control::-webkit-date-and-time-value {
     left: calc(140px + 0.5rem);
 }
 
+/* Security Audit - Network Reference: DNS Exclusions checkboxes, one row per network */
+.dns-exclusions-cell {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    white-space: nowrap;
+}
+
+/* The Purpose column's Saved label, in the flow here rather than past a fixed-width select */
+.dns-exclusions-cell .purpose-saved {
+    position: static;
+}
+
 @keyframes purposeFadeIn {
     from { opacity: 0; transform: translateX(-4px); }
     to { opacity: 1; transform: translateX(0); }

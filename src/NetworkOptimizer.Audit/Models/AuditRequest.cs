@@ -92,6 +92,16 @@ public class AuditRequest
     public List<int>? DnatExcludedVlanIds { get; init; }
 
     /// <summary>
+    /// Optional: VLAN IDs to exclude from the DoH blocking check
+    /// </summary>
+    public List<int>? DohExcludedVlanIds { get; init; }
+
+    /// <summary>
+    /// Optional: VLAN IDs to exclude from the DoT and DoQ blocking checks
+    /// </summary>
+    public List<int>? DotDoqExcludedVlanIds { get; init; }
+
+    /// <summary>
     /// Optional: Additional IPs to accept as valid DNAT DNS redirect targets.
     /// Use for DNS VIPs (keepalived, HAProxy, anycast) or DNS servers not in
     /// LAN DNS configuration. IPs are added to the valid-target set used by
