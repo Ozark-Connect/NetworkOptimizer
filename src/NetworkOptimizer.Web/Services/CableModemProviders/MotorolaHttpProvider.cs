@@ -95,6 +95,8 @@ public sealed partial class MotorolaHttpProvider : ICableModemProvider, IDisposa
         if (!_encodesPassword.TryGetValue(context.CacheKey, out var encode))
         {
             var loginPage = await GetStringAsync(client, baseUrl + "/", cancellationToken);
+            if (loginPage == SignInRedirect)
+                loginPage = await GetStringAsync(client, baseUrl + "/login.asp", cancellationToken);
             encode = ReadEncodesPassword(loginPage);
             if (loginPage != null && EncryptFlagRx().IsMatch(loginPage))
                 _encodesPassword[context.CacheKey] = encode;
@@ -178,11 +180,17 @@ public sealed partial class MotorolaHttpProvider : ICableModemProvider, IDisposa
         }
     }
 
+    /// <summary>The page body; a redirect to the sign-in page reads as that page.</summary>
     private static async Task<string?> GetStringAsync(HttpClient client, string url, CancellationToken cancellationToken)
     {
         using var response = await client.GetAsync(url, cancellationToken);
+        if (response.Headers.Location is { } location
+            && location.OriginalString.Contains("login", StringComparison.OrdinalIgnoreCase))
+            return SignInRedirect;
         return response.IsSuccessStatusCode ? await response.Content.ReadAsStringAsync(cancellationToken) : null;
     }
+
+    private const string SignInRedirect = "<!-- redirected to the sign-in page -->";
 
     /// <summary>
     /// The password as the sign-in page's script sends it: JavaScript <c>escape()</c>, then Base64.
@@ -208,7 +216,8 @@ public sealed partial class MotorolaHttpProvider : ICableModemProvider, IDisposa
         loginPage == null || EncryptFlagRx().Match(loginPage) is not { Success: true } match || match.Groups[1].Value != "0";
 
     internal static bool IsLoginPage(string html) =>
-        html.Contains("name=\"loginUsername\"", StringComparison.OrdinalIgnoreCase)
+        html == SignInRedirect
+        || html.Contains("name=\"loginUsername\"", StringComparison.OrdinalIgnoreCase)
         || html.Contains("action=/goform/login", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

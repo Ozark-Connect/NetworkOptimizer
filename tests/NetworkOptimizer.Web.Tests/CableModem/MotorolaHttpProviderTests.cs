@@ -103,6 +103,10 @@ public class MotorolaHttpProviderTests
     private sealed class Modem
     {
         public string Password { get; init; } = "motorola";
+
+        /// <summary>Answer signed-out requests with a 302 to the sign-in page instead of serving it.</summary>
+        public bool RedirectsSignedOut { get; init; }
+
         public bool SignedIn { get; private set; }
 
         public HttpTestDevice.Reply Answer(HttpTestDevice.Request request)
@@ -110,24 +114,31 @@ public class MotorolaHttpProviderTests
             switch (request.Method, request.Path)
             {
                 case ("GET", "/"):
+                    return RedirectsSignedOut ? new("", 302, Location: "/login.asp") : new(Fixture("motorola-mb7621-login.html"));
+                case ("GET", "/login.asp"):
                     return new(Fixture("motorola-mb7621-login.html"));
                 case ("POST", "/goform/login"):
                     SignedIn = request.Form.GetValueOrDefault("loginUsername") == "admin"
                         && request.Form.GetValueOrDefault("loginPassword") == MotorolaHttpProvider.EncodePassword(Password);
-                    return new("", 302);
+                    return new("", 302, Location: "/login.asp");
                 case ("GET", "/logout.asp"):
                     SignedIn = false;
                     return new("<html>logged out</html>");
                 case ("GET", "/MotoConnection.asp"):
-                    return new(SignedIn ? Fixture("motorola-mb7621-connection.html") : Fixture("motorola-mb7621-login.html"));
+                    return Page("motorola-mb7621-connection.html");
                 case ("GET", "/MotoSwInfo.asp"):
-                    return new(SignedIn ? Fixture("motorola-mb7621-swinfo.html") : Fixture("motorola-mb7621-login.html"));
+                    return Page("motorola-mb7621-swinfo.html");
                 case ("GET", "/MotoSnmpLog.asp"):
-                    return new(SignedIn ? Fixture("motorola-mb7621-eventlog.html") : Fixture("motorola-mb7621-login.html"));
+                    return Page("motorola-mb7621-eventlog.html");
                 default:
                     return new("", 404);
             }
         }
+
+        private HttpTestDevice.Reply Page(string fixture) =>
+            SignedIn ? new(Fixture(fixture))
+            : RedirectsSignedOut ? new("", 302, Location: "/login.asp")
+            : new(Fixture("motorola-mb7621-login.html"));
     }
 
     private static MotorolaHttpProvider Provider() =>
@@ -169,6 +180,22 @@ public class MotorolaHttpProviderTests
         result.FailureReason.Should().Be("The Motorola modem rejected the sign-in. Check the username and password.");
         device.Requests.Select(r => $"{r.Method} {r.Path}").Should().Equal(
             "GET /", "POST /goform/login", "GET /MotoConnection.asp", "GET /logout.asp");
+    }
+
+    [Theory]
+    [InlineData("motorola", true)]
+    [InlineData("other", false)]
+    public async Task Poll_ModemThatRedirectsSignedOutRequests_ReadsTheSignInPageAndReportsARejection(string modemPassword, bool succeeds)
+    {
+        var modem = new Modem { Password = modemPassword, RedirectsSignedOut = true };
+        await using var device = new HttpTestDevice { Respond = modem.Answer };
+
+        var result = await Provider().PollAsync(Context with { Dialer = device, Port = 80, Username = "admin", Password = "motorola" });
+
+        result.Success.Should().Be(succeeds, result.FailureReason);
+        if (!succeeds)
+            result.FailureReason.Should().Be("The Motorola modem rejected the sign-in. Check the username and password.");
+        device.Requests.Select(r => $"{r.Method} {r.Path}").Take(3).Should().Equal("GET /", "GET /login.asp", "POST /goform/login");
     }
 
     [Fact]

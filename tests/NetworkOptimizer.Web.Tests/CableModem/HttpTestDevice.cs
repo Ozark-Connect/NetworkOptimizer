@@ -20,7 +20,7 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
         public string? Header(string name) => Headers.TryGetValue(name, out var value) ? value : null;
     }
 
-    internal sealed record Reply(string Body, int Status = 200, IReadOnlyList<string>? SetCookies = null);
+    internal sealed record Reply(string Body, int Status = 200, IReadOnlyList<string>? SetCookies = null, string? Location = null);
 
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
@@ -91,6 +91,8 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
                 var head = new StringBuilder($"HTTP/1.1 {reply.Status} Test\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n");
                 foreach (var cookie in reply.SetCookies ?? [])
                     head.Append($"Set-Cookie: {cookie}\r\n");
+                if (reply.Location != null)
+                    head.Append($"Location: {reply.Location}\r\n");
                 head.Append("\r\n");
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(head.ToString()), _stop.Token);
                 await stream.WriteAsync(bytes, _stop.Token);
