@@ -487,6 +487,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
     {
         var value = raw.Trim();
         if (value.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase) ||
+            value.Equals("OPERATE", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("Locked", StringComparison.OrdinalIgnoreCase))
         {
             return "Locked";

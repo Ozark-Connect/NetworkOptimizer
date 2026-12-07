@@ -53,7 +53,8 @@ public class FritzBoxCableProviderTests
         // but only SC-QAM counters, as independently summed from the captured payload.
         stats.DownstreamPowerAvgDbmv.Should().BeApproximately(4.9923076923, 0.000001);
         stats.DownstreamSnrAvgDb.Should().BeApproximately(37.8, 0.000001);
-        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(42.275, 0.000001);
+        // OFDMA power is left out while an SC-QAM upstream is locked.
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(43.366666667, 0.000001);
         stats.TotalCorrectables.Should().Be(985);
         stats.TotalUncorrectables.Should().Be(4106);
         stats.ChannelsWithUncorrectables.Should().Be(2);

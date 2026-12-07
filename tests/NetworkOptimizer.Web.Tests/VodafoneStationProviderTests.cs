@@ -90,11 +90,13 @@ public class VodafoneStationProviderTests
         stats.LockedUsChannels.Should().Be(2);
         stats.DownstreamPowerAvgDbmv.Should().BeApproximately(0.667, 0.001);
         stats.DownstreamSnrAvgDb.Should().BeApproximately(41.667, 0.001);
-        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(43.65, 0.001);
+        // OFDMA power is left out while an SC-QAM upstream is locked.
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(43.3, 0.001);
     }
 
     [Theory]
     [InlineData("ACTIVE", "Locked")]
+    [InlineData("OPERATE", "Locked")]
     [InlineData("Locked", "Locked")]
     [InlineData("locked", "Locked")]
     [InlineData("NOT_LOCKED", "NOT_LOCKED")]
@@ -346,7 +348,10 @@ public class VodafoneStationProviderTests
             Snr = 39.0,
         });
         stats.UpstreamChannels.Should().HaveCount(6);
-        stats.UpstreamChannels[0].Should().BeEquivalentTo(new { ChannelId = 7, ChannelType = "OFDMA", Frequency = 155_500_000L, Power = 54.7 });
+        stats.UpstreamChannels[0].Should().BeEquivalentTo(new { ChannelId = 7, LockStatus = "Locked", ChannelType = "OFDMA", Frequency = 155_500_000L, Power = 54.7 });
+        stats.LockedUsChannels.Should().Be(6, "the OFDMA upstreams report OPERATE");
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately((37.3 + 37 + 36.8 + 36.5) / 4, 0.0001,
+            "the OFDMA total power (54.7, 44.6 dBmV) stays out while SC-QAM upstreams are locked");
         stats.UpstreamChannels[^1].Should().BeEquivalentTo(new
         {
             ChannelId = 1,

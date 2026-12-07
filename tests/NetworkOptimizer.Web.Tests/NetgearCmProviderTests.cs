@@ -279,7 +279,8 @@ public class NetgearCmProviderTests
         // Averages span SC-QAM + OFDM downstream and ATDMA + OFDMA upstream, locked only.
         stats.DownstreamPowerAvgDbmv.Should().BeApproximately((8.7 + 8 + 8.98) / 3, 0.0001);
         stats.DownstreamSnrAvgDb.Should().BeApproximately((44.1 + 43.9 + 43.4) / 3, 0.0001);
-        stats.UpstreamPowerAvgDbmv.Should().BeApproximately((39.5 + 37.5) / 2, 0.0001);
+        // OFDMA power is left out while an SC-QAM upstream is locked.
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(39.5, 0.0001);
 
         // FEC totals come from the SC-QAM channels only (OFDM counts excluded).
         stats.TotalCorrectables.Should().Be(336 + 445);
