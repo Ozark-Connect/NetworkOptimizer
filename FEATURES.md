@@ -529,7 +529,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - Live map and step table; pause, resume, abort, postpone, deploy now, re-plan
 - **Clear to Deploy?** before a scheduled start: who is using the WAN right now, to decide whether to deploy now
 - Health gate postpones a scheduled start while critical alerts opened since it was booked are open
-  - A **Firmware Rollout Postponed** banner on the page says why and when it retries, with a link to the Active Alerts or LAN Health it waited on
+  - A **Firmware Rollout Postponed** banner on the page says why and when it retries, with a link to the Active Alerts or LAN Health it waited on; the Dashboard Sites panel chip reads **Rollout postponed**, with the reason on hover
 - Postponing or rescheduling updates the open **Firmware Rollout Scheduled** alert with the new start
 - A dark console or dropped agent pauses the rollout instead of failing it
 - Canaries are online devices; a device offline at its turn is skipped, not failed

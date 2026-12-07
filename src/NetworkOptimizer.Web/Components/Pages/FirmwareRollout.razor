@@ -2274,8 +2274,7 @@ else
     /// <summary>The health hold behind the current start, while the plan still waits for the start it set.</summary>
     private (string Reason, RolloutHealthSource? Source)? HealthHold =>
         _active is { Status: FirmwareRolloutStatus.Scheduled or FirmwareRolloutStatus.Announced } a && !Starting
-            && a.Plan.HealthPostponeReason is { } reason && a.Plan.HealthPostponedStartAt is { } heldTo
-            && a.ScheduledStartAt == heldTo
+            && a.Plan.HealthHoldReasonFor(a.ScheduledStartAt) is { } reason
             ? (reason, a.Plan.HealthPostponeSource)
             : null;
 

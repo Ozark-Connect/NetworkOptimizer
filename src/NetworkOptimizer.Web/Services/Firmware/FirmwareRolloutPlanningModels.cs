@@ -349,6 +349,27 @@ public static class MacNormalizer
 /// </summary>
 public class RolloutPlanDocument
 {
+    /// <summary>Reads a stored plan document; an empty or unreadable one reads as a new, empty document.</summary>
+    public static RolloutPlanDocument Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return new RolloutPlanDocument();
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<RolloutPlanDocument>(json) ?? new RolloutPlanDocument();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return new RolloutPlanDocument();
+        }
+    }
+
+    /// <summary>
+    /// Why the health check holds the plan's current start, or null. Read from
+    /// <see cref="HealthPostponeReason"/> only while the plan still waits for the start the hold set.
+    /// </summary>
+    public string? HealthHoldReasonFor(DateTime? scheduledStartAt) =>
+        HealthPostponeReason is { } reason && HealthPostponedStartAt is { } heldTo && scheduledStartAt == heldTo ? reason : null;
+
     public List<PlanChannelGroup> ChannelGroups { get; set; } = [];
     public List<PlanWave> Waves { get; set; } = [];
     public List<PlanMeshRepair> MeshRepairs { get; set; } = [];

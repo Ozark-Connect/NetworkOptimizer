@@ -44,6 +44,39 @@ public class SiteRolloutStatusTests
         result.Href.Should().Be("/firmware-rollout");
     }
 
+    private static FirmwareRolloutPlan Held(DateTime start, DateTime heldTo)
+    {
+        var plan = Plan(7, FirmwareRolloutStatus.Scheduled, start);
+        plan.PlanJson = JsonSerializer.Serialize(new RolloutPlanDocument
+        {
+            HealthPostponeReason = "a critical alert is open (WAN Outage)",
+            HealthPostponeSource = RolloutHealthSource.CriticalAlert,
+            HealthPostponedStartAt = heldTo,
+        });
+        return plan;
+    }
+
+    [Fact]
+    public void AHealthHold_ReadsPostponed_AndSaysWhyOnlyInTheTooltip()
+    {
+        var result = SiteRolloutStatus.From(Held(Now.AddHours(23), Now.AddHours(23)), [], Now)!;
+
+        result.Stage.Should().Be(SiteRolloutStage.Scheduled, "every rule, Device Restart's lockout included, still reads a scheduled rollout");
+        result.Label.Should().Be("Rollout postponed");
+        result.Tone.Should().Be("warning");
+        result.Describe(Now).Should().Be("Rollout postponed because a critical alert is open (WAN Outage), retries in 23 hours");
+    }
+
+    [Fact]
+    public void AStartMovedAfterTheHold_ReadsScheduledAgain()
+    {
+        var result = SiteRolloutStatus.From(Held(Now.AddHours(30), Now.AddHours(23)), [], Now)!;
+
+        result.HeldReason.Should().BeNull();
+        result.Label.Should().Be("Rollout scheduled");
+        result.Tone.Should().Be("muted");
+    }
+
     [Fact]
     public void DraftPlan_IsNotSurfaced()
     {

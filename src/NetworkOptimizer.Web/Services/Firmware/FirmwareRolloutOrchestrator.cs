@@ -4512,17 +4512,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     private static bool VersionsMatch(string? left, string? right) =>
         NetworkOptimizer.Core.Helpers.FirmwareVersionFormat.SameBuild(left, right);
 
-    private static RolloutPlanDocument ParseDocument(FirmwareRolloutPlan plan)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<RolloutPlanDocument>(plan.PlanJson) ?? new RolloutPlanDocument();
-        }
-        catch (JsonException)
-        {
-            return new RolloutPlanDocument();
-        }
-    }
+    private static RolloutPlanDocument ParseDocument(FirmwareRolloutPlan plan) => RolloutPlanDocument.Parse(plan.PlanJson);
 
     private static RolloutResourceStats? ParseStats(string? json)
     {

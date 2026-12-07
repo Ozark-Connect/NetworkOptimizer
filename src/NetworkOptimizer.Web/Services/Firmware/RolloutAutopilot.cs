@@ -495,17 +495,7 @@ public class RolloutAutopilot : IRolloutAutopilot
         return targets;
     }
 
-    private static RolloutPlanDocument ParseDocument(FirmwareRolloutPlan plan)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<RolloutPlanDocument>(plan.PlanJson) ?? new RolloutPlanDocument();
-        }
-        catch (JsonException)
-        {
-            return new RolloutPlanDocument();
-        }
-    }
+    private static RolloutPlanDocument ParseDocument(FirmwareRolloutPlan plan) => RolloutPlanDocument.Parse(plan.PlanJson);
 
 
     /// <summary>Groups devices by the exact build they are heading to, model included.</summary>

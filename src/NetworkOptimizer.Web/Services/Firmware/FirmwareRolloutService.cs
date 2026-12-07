@@ -857,17 +857,7 @@ public class FirmwareRolloutService : IFirmwareRolloutService
         };
     }
 
-    private static RolloutPlanDocument ParseDocument(FirmwareRolloutPlan plan)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<RolloutPlanDocument>(plan.PlanJson) ?? new RolloutPlanDocument();
-        }
-        catch (JsonException)
-        {
-            return new RolloutPlanDocument();
-        }
-    }
+    private static RolloutPlanDocument ParseDocument(FirmwareRolloutPlan plan) => RolloutPlanDocument.Parse(plan.PlanJson);
 
     private string ActorName()
     {
