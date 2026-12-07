@@ -79,11 +79,34 @@ let containerId = null;
 let fetchController = null;
 let deviceMeta = [];
 let visibility = {};
-// The type tab and search beside the time controls (the Dashboard Device Status filters). They select
-// devices on the chips rather than filter separately, so every chart, mark, and the stats table follow
-// one visibility map. Touching a chip hands the selection back to the chips and clears them.
+// The type tab and search beside the time controls (the Dashboard Device Status filters) pick the
+// category; the chips and the stats table list only its devices, and select among them. filterMatch
+// is null with no filter in force, else each device's mac mapped to whether it is in the category.
 let filterType = null;
 let filterQuery = '';
+let filterMatch = null;
+
+// In the category the filters picked (every device with none in force).
+function inFilter(mac) {
+    return !filterMatch || filterMatch[mac] === true;
+}
+
+// On screen: in the category and not switched off on its chip.
+function isShown(mac) {
+    return inFilter(mac) && visibility[mac] !== false;
+}
+
+// The devices the chips and the stats table list.
+function candidateMeta() {
+    return deviceMeta.filter(d => inFilter(d.mac));
+}
+
+// The visibility map with the category applied, for the consumers that take a map.
+function effectiveVisibility() {
+    const vis = {};
+    for (const d of deviceMeta) if (!isShown(d.mac)) vis[d.mac] = false;
+    return vis;
+}
 let visibilityObserver = null;
 let isInViewport = true;
 let lastData = null;
@@ -157,7 +180,7 @@ function buildQueryParams() {
 // True when every device on screen has Wi-Fi radios (an access point, or a gateway with built-in
 // Wi-Fi), which is when Radio Temperatures shows.
 function radiosOnly() {
-    const shown = deviceMeta.filter(d => visibility[d.mac] !== false);
+    const shown = deviceMeta.filter(d => isShown(d.mac));
     return shown.length > 0 && shown.every(d => d.hasRadios);
 }
 
@@ -166,7 +189,7 @@ const RADIO_BANDS = [['2g', '2.4 GHz'], ['5g', '5 GHz'], ['6g', '6 GHz']];
 const RADIO_DASH = { '2g': 2, '5g': 0, '6g': 6 };
 
 function radioSeries() {
-    const devices = (lastData?.devices || []).filter(d => d.hasRadios && visibility[d.mac] !== false);
+    const devices = (lastData?.devices || []).filter(d => d.hasRadios && isShown(d.mac));
     const solo = devices.length === 1;
     const series = [];
     for (const d of devices) {
@@ -186,7 +209,7 @@ function radioSeries() {
 
 // Dashes follow the series order, so they are rebuilt with every series update.
 function radioStroke(series) {
-    const solo = (lastData?.devices || []).filter(d => d.hasRadios && visibility[d.mac] !== false).length === 1;
+    const solo = (lastData?.devices || []).filter(d => d.hasRadios && isShown(d.mac)).length === 1;
     return { curve: 'smooth', width: 2, dashArray: series.map(s => (solo ? 0 : RADIO_DASH[s.band] ?? 0)) };
 }
 
@@ -236,7 +259,7 @@ async function syncRadioChart() {
 
 // True when the gateway is the only device on screen, which is when its WAN traffic belongs here.
 function gatewaySolo() {
-    const shown = deviceMeta.filter(d => visibility[d.mac] !== false);
+    const shown = deviceMeta.filter(d => isShown(d.mac));
     return shown.length === 1 && shown[0].isGateway;
 }
 
@@ -311,12 +334,13 @@ function renderBadges(container) {
     if (!el) return;
     attachSeriesFocus(container, {
         chips: el, chipKey: 'mac', stats: () => container.querySelector('.health-stats-table'),
-        ids: () => deviceMeta.map(m => m.mac),
+        ids: () => candidateMeta().map(m => m.mac),
         seriesOf: id => { const m = deviceMeta.find(x => String(x.mac) === String(id)); return m ? [m.name] : []; },
-        isShown: id => visibility[id] !== false,
+        isShown: id => isShown(id),
     });
-    if (deviceMeta.length <= 1) { el.innerHTML = ''; return; }
-    el.innerHTML = deviceMeta.map(d => {
+    const listed = candidateMeta();
+    if (listed.length <= 1) { el.innerHTML = ''; return; }
+    el.innerHTML = listed.map(d => {
         const vis = visibility[d.mac] !== false;
         return `<button class="wan-filter-badge ${vis ? 'active' : 'inactive'}" data-mac="${d.mac}">
             <span class="wan-badge-dot" style="background-color: ${d.color}"></span>
@@ -329,16 +353,17 @@ function renderBadges(container) {
             const btn = e.target.closest('button[data-mac]');
             if (!btn) return;
             const mac = btn.dataset.mac;
-            clearDeviceFilter(container);
+            // Solo and select-all work within the category the filters picked.
+            const listed = candidateMeta();
 
             if (e.ctrlKey || e.metaKey) {
                 visibility[mac] = visibility[mac] === false ? undefined : false;
             } else {
-                const allVis = deviceMeta.every(d => visibility[d.mac] !== false);
+                const allVis = listed.every(d => visibility[d.mac] !== false);
                 const onlyThis = visibility[mac] !== false
-                    && deviceMeta.filter(d => d.mac !== mac).every(d => visibility[d.mac] === false);
+                    && listed.filter(d => d.mac !== mac).every(d => visibility[d.mac] === false);
                 if (onlyThis) { visibility = {}; }
-                else if (allVis) { deviceMeta.forEach(d => visibility[d.mac] = d.mac === mac); }
+                else if (allVis) { listed.forEach(d => visibility[d.mac] = d.mac === mac); }
                 else { visibility[mac] = visibility[mac] === false; }
             }
             updateVisibility();
@@ -348,7 +373,7 @@ function renderBadges(container) {
     }
 
     // Last: the chip rebuild above wipes the row, so the reset is re-added after it.
-    renderFilterReset(el, isFiltered(visibility), () => { clearDeviceFilter(container); visibility = {}; updateVisibility(); renderBadges(container); renderStatsTable(container, false); });
+    renderFilterReset(el, isFiltered(visibility), () => { visibility = {}; updateVisibility(); renderBadges(container); renderStatsTable(container, false); });
 }
 
 // Draws exactly the devices that should be on screen, in one update per chart.
@@ -357,7 +382,7 @@ function renderBadges(container) {
 // redraw - so one chip click cost a redraw per device it changed, on each of temp, CPU, memory and
 // every custom chart. Colors are hashed off the device name, so filtering never re-colors a line.
 function drawSeries() {
-    const devices = (lastData?.devices || []).filter(d => visibility[d.mac] !== false);
+    const devices = (lastData?.devices || []).filter(d => isShown(d.mac));
     const makeSeries = (field) => devices.map(d => ({
         name: d.name,
         color: hashColor(d.name),
@@ -445,7 +470,7 @@ const markLayer = createMarkLayer({ charts: chartEntries });
 const axisDate = createAxisDateCaption({ charts: chartEntries, window: effectiveWindow });
 
 function applyAnnotations() {
-    markLayer.apply(lastEvents, visibility);
+    markLayer.apply(lastEvents, effectiveVisibility());
 }
 
 
@@ -488,7 +513,7 @@ function matchesDeviceFilter(d, type, tokens) {
         || (d.typeWords || []).some(w => w.toLowerCase().startsWith(tok)));
 }
 
-function filteredVisibility() {
+function computeFilterMatch() {
     const type = effectiveFilterType();
     const tokens = filterTokens();
     const byMac = new Map((lastData?.devices || []).map(d => [d.mac, d]));
@@ -497,18 +522,14 @@ function filteredVisibility() {
     return vis;
 }
 
+// A new category starts with all of its devices selected.
 function applyDeviceFilter(container) {
-    visibility = filterActive() ? filteredVisibility() : {};
+    filterMatch = filterActive() ? computeFilterMatch() : null;
+    visibility = {};
     updateVisibility();
     renderBadges(container);
     renderStatsTable(container, false);
     renderDeviceFilters(container);
-}
-
-function clearDeviceFilter(container) {
-    filterType = null;
-    filterQuery = '';
-    renderDeviceFilters(container, true);
 }
 
 function renderDeviceFilters(container, resetInput = false) {
@@ -560,8 +581,8 @@ async function loadAndUpdateCore() {
     const container = document.getElementById(containerId);
     // Before updateVisibility, which draws from it.
     lastData = data;
-    // A device that appears while a filter is in force is matched like the rest, not shown by default.
-    if (filterActive()) visibility = filteredVisibility();
+    // A device that appears while a filter is in force is matched like the rest.
+    filterMatch = filterActive() ? computeFilterMatch() : null;
     const hasFan = data.devices.some(d => (d.data || []).some(p => p.fan != null));
     const fanCard = container?.querySelector('.health-fan-card');
     if (fanCard) fanCard.style.display = hasFan ? '' : 'none';
@@ -639,7 +660,7 @@ async function syncCheckCharts(container, devices, defs) {
     }
 
     for (const def of defs) {
-        const series = checkSeries(def, devices.filter(d => visibility[d.mac] !== false));
+        const series = checkSeries(def, devices.filter(d => isShown(d.mac)));
         const fmt = v => v != null ? `${fmtCustom(v)}${def.unit || ''}` : '-';
 
         if (checkCharts[def.fieldName]) {
@@ -703,7 +724,10 @@ function renderStatsTable(container, showAll) {
         { header: 'Fan Mean', format: fmtRpm }, { header: 'Fan Min', format: fmtRpm }, { header: 'Fan Max', format: fmtRpm },
     ] : [];
 
-    const rows = lastData.devices.map(d => {
+    const listed = lastData.devices.filter(d => inFilter(d.mac));
+    // A search that matches nothing leaves no rows; the charts already say there is no data.
+    if (!listed.length) { el.innerHTML = ''; return; }
+    const rows = listed.map(d => {
         const pts = d.data || [];
         const temp = computeStats(pts.map(p => p.temp).filter(v => v != null));
         const cpu = computeStats(pts.map(p => p.cpu).filter(v => v != null));
@@ -730,7 +754,7 @@ function renderStatsTable(container, showAll) {
         }
 
         return { id: d.mac, label: d.name, color: hashColor(d.name),
-            visible: deviceMeta.some(dm => dm.mac === d.mac) && visibility[d.mac] !== false,
+            visible: deviceMeta.some(dm => dm.mac === d.mac) && isShown(d.mac),
             values: baseValues };
     });
 
@@ -744,9 +768,9 @@ function renderStatsTable(container, showAll) {
             ...customCols,
             ...checkCols,
         ],
-        filter: { meta: () => deviceMeta, key: 'mac', visibility: () => visibility,
+        filter: { meta: () => candidateMeta(), key: 'mac', visibility: () => visibility,
             resetVisibility: () => { visibility = {}; },
-            onChanged: (c) => { clearDeviceFilter(c); updateVisibility(); renderBadges(c); renderStatsTable(c, true); } },
+            onChanged: (c) => { updateVisibility(); renderBadges(c); renderStatsTable(c, true); } },
     });
 }
 
@@ -1073,6 +1097,7 @@ export function soloDevice(mac) {
     if (!match) return;
     filterType = null;
     filterQuery = '';
+    filterMatch = null;
     deviceMeta.forEach(d => { visibility[d.mac] = d.mac === mac; });
     updateVisibility();
     const container = document.getElementById(containerId);
@@ -1107,6 +1132,7 @@ export function unmount() {
     visibility = {};
     filterType = null;
     filterQuery = '';
+    filterMatch = null;
     lastData = null;
     lastEvents = [];
     markLayer.reset();
