@@ -213,10 +213,41 @@ public class XfinityGatewayProviderTests
         ofdm.Uncorrectables.Should().Be(4183);
     }
 
+    [Fact]
+    public void ParseNetworkSetup_Xb8_ReadsTheRealCgm4981Page()
+    {
+        var stats = CreateProvider()
+            .ParseNetworkSetup(Fixture("xfinity-cgm4981-network-setup.html"), Context());
+
+        stats.DownstreamChannels.Should().HaveCount(34);
+        stats.DownstreamChannels[0].Should().BeEquivalentTo(new
+        {
+            ChannelId = 37,
+            LockStatus = "Locked",
+            Frequency = 189_000_000L,
+            Snr = 41.0,
+            Power = 2.1,
+            Modulation = "256 QAM",
+        });
+        stats.DownstreamChannels.Where(ch => ch.Modulation == "OFDM")
+            .Select(ch => (ch.ChannelId, ch.Frequency))
+            .Should().Equal((159, 300_000_000L), (160, 950_000_000L));
+
+        // Channel 37 is the primary; its codeword column repeats OFDM channel 160's.
+        stats.DownstreamChannels[0].Correctables.Should().Be(0);
+        stats.DownstreamChannels.Single(ch => ch.ChannelId == 160).Correctables.Should().Be(2_268_980_538);
+        stats.DownstreamChannels.Single(ch => ch.ChannelId == 26).Should().BeEquivalentTo(new { Correctables = 50L, Uncorrectables = 36L });
+
+        stats.UpstreamChannels.Should().HaveCount(5);
+        stats.UpstreamChannels[0].Should().BeEquivalentTo(new { ChannelId = 1, Frequency = 17_000_000L, Power = 39.3, SymbolRate = 5120L });
+        stats.UpstreamChannels[^1].Should().BeEquivalentTo(new { ChannelId = 6, ChannelType = "OFDMA", Power = 36.5 });
+    }
+
     [Theory]
     [InlineData("comcast-business-cga4332.html", "CBR (CGA4332COM)")]
     [InlineData("xfinity-xb10-network-setup.html", "XB10 (SG417DBCT)")]
     [InlineData("xfinity-xb7-cgm4331-network-setup.html", "XB7 (CGM4331COM)")]
+    [InlineData("xfinity-cgm4981-network-setup.html", "XB8 (CGM4981COM)")]
     public void ParseNetworkSetup_PairsProductTypeWithTheModelNumber(string fixture, string expected)
     {
         var stats = CreateProvider().ParseNetworkSetup(Fixture(fixture), Context());
