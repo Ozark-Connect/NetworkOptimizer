@@ -497,6 +497,9 @@ const WHEEL_WALK = 0.0005;
 // A finger's tilt (up and down) as a share of its sideways turn: a vertical swipe tipped the view too far.
 const TOUCH_TILT = 0.75;
 const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
+// A Map mode pinch stops this many meters short of the point it zooms toward (_pinchDolly).
+const PINCH_NEAREST_M = 1;
+const PINCH_GROUND = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 // Map mode's turning radius in meters: a fixed pivot this far ahead of the camera (_holdHeadTurn).
 const HEAD_TURN_M = 8;
 // A centimeter more between an on-wall cable and the wall's face, so no cable sits partly in the wall.
@@ -820,10 +823,11 @@ export class LanFlowMap {
         // closed 8% from where they started. Each finger's move is its own event, so the span is read only once both
         // have moved: one finger's step alone narrows or widens it for an event.
         const span = new Map(), moved = new Set();
-        let startSpan = 0;
+        let startSpan = 0, pinch = null;
+        const endPinch = () => { if (pinch) { pinch = null; this.controls.enableRotate = true; } };
         this.stage.addEventListener('pointerdown', (e) => {
             this.controls.zoomToCursor = false;
-            if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; moved.clear(); }
+            if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; moved.clear(); endPinch(); }
         }, true);
         this.stage.addEventListener('pointermove', (e) => {
             if (!span.has(e.pointerId)) return;
@@ -834,11 +838,19 @@ export class LanFlowMap {
             const [a, b] = [...span.values()];
             const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
             if (!startSpan) startSpan = d;
-            // Map mode has no zoom, and a pinch does not walk either (never smooth enough): two fingers only turn there.
-            if (this._controlMode === 'map') return;
+            if (this._controlMode === 'map') {
+                // Once the fingers have spread or closed 8%, the gesture is a pinch until they lift: no turn or tilt,
+                // and the camera and pivot close on the point under the fingers as the span grows (_pinchDolly).
+                if (!pinch && this._mapArmed() && Math.abs(d / startSpan - 1) > 0.08) {
+                    pinch = { anchor: this._pinchAnchor((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2), last: d };
+                    this.controls.enableRotate = false;
+                }
+                if (pinch) { this._pinchDolly(pinch.anchor, pinch.last / d); pinch.last = d; }
+                return;
+            }
             if (!this.controls.zoomToCursor && Math.abs(d / startSpan - 1) > 0.08) this.controls.zoomToCursor = true;
         }, true);
-        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; moved.clear(); } };
+        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; moved.clear(); endPinch(); } };
         document.addEventListener('pointerup', spanLift, true);
         document.addEventListener('pointercancel', spanLift, true);
         this._spanLift = spanLift;
@@ -5591,9 +5603,9 @@ export class LanFlowMap {
 
     // ---- Control mode: how the mouse and fingers move the camera, per user, every site ----
 
-    // Map (Google Maps 3D, MapControls): one finger or a left-drag slides the view across the ground; a pinch or
-    // the wheel zooms toward the fingers or cursor; two fingers or a right-drag turn and tilt around the ground
-    // point at the view's center. Orbit: the OrbitControls defaults this map shipped with before Map: one finger
+    // Map (Google Maps 3D, MapControls): one finger or a left-drag slides the view across the ground; a pinch zooms
+    // toward the fingers and the wheel walks forward and back; two fingers or a right-drag turn and tilt round a
+    // pivot ahead of the camera. Orbit: the OrbitControls defaults this map shipped with before Map: one finger
     // or a left-drag rotates, two fingers or a right-drag pan in screen space, zoom heads for the pivot.
     _applyControlMode(mode) {
         this._controlMode = mode === 'orbit' ? 'orbit' : 'map';
@@ -5673,6 +5685,42 @@ export class LanFlowMap {
         this.controls.dispatchEvent({ type: 'change' });
     }
 
+    // The point a Map mode pinch zooms toward: the nearest shown building surface under the fingers, else the ground,
+    // else a point a few turning radii out along that line (fingers on the sky).
+    _pinchAnchor(x, y) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const ndc = new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+        this._raycaster.setFromCamera(ndc, this.camera);
+        const ray = this._raycaster.ray;
+        let dist = Infinity;
+        const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+        if (this.buildingGroup) {
+            const hit = this._raycaster.intersectObject(this.buildingGroup, true).find((h) => shown(h.object));
+            if (hit) dist = hit.distance;
+        }
+        const ground = ray.intersectPlane(PINCH_GROUND, new THREE.Vector3());
+        if (ground) dist = Math.min(dist, ground.distanceTo(ray.origin));
+        if (!Number.isFinite(dist)) dist = this._headTurnR() * 3;
+        return ray.at(Math.min(dist, this.controls.maxDistance), new THREE.Vector3());
+    }
+
+    // Moves the camera and its pivot along the line to anchor, so the distance scales by ratio (under 1: closer) and
+    // the anchor stays under the fingers. Never nearer than PINCH_NEAREST_M, nor farther than the zoom limit.
+    _pinchDolly(anchor, ratio) {
+        const cam = this.camera.position, toward = anchor.clone().sub(cam), d = toward.length();
+        if (d < 1e-6 || !Number.isFinite(ratio)) return;
+        const near = Math.min(d, PINCH_NEAREST_M * (this._anchorScale || 1));
+        const far = Math.max(d, this.controls.maxDistance);
+        const next = Math.min(far, Math.max(near, d * ratio));
+        if (Math.abs(next - d) < 1e-6) return;
+        toward.multiplyScalar((d - next) / d);
+        cam.add(toward);
+        this.controls.target.add(toward);
+        this._camUser = true;
+        this.controls.update();
+        this.controls.dispatchEvent({ type: 'change' });
+    }
+
     // Map mode's pace for every move (keys move 0.3 of it a second; the wheel and a drag scale by it), in scene units.
     // MAP_SPEED_LOW up to the highest roof, easing to MAP_SPEED_HIGH over MAP_SPEED_BAND_M above it. Never scale it with
     // height over the floor or the view's tilt: a camera in a basement crawled while one above the roof raced.
@@ -5689,8 +5737,8 @@ export class LanFlowMap {
     }
 
     // Map mode keeps the camera's distance: a turn circles the view's center at a fixed radius, and W/S and Q/E move
-    // the camera and that center together. Neither the wheel nor a pinch zooms there. Orbit zooms once the wheel gate
-    // arms it (wheel-gate.js).
+    // the camera and that center together. OrbitControls never zooms there: the wheel walks, and a pinch moves camera and
+    // pivot together (_pinchDolly). Orbit zooms once the wheel gate arms it (wheel-gate.js).
     _syncZoom() {
         if (this.controls) this.controls.enableZoom = (this._zoomArmed ?? true) && this._controlMode !== 'map';
     }
