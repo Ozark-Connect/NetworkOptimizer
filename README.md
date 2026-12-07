@@ -5,7 +5,7 @@
 # Network Optimizer for UniFi
 
 [![GitHub Release](https://img.shields.io/github/v/release/Ozark-Connect/NetworkOptimizer)](https://github.com/Ozark-Connect/NetworkOptimizer/releases)
-[![Docker Pulls](https://img.shields.io/badge/docker_pulls-923k-blue?logo=docker)](https://github.com/orgs/Ozark-Connect/packages?repo_name=NetworkOptimizer)
+[![Docker Pulls](https://img.shields.io/badge/docker_pulls-960k-blue?logo=docker)](https://github.com/orgs/Ozark-Connect/packages?repo_name=NetworkOptimizer)
 [![Windows Downloads](https://img.shields.io/github/downloads/Ozark-Connect/NetworkOptimizer/total?label=windows%20downloads)](https://github.com/Ozark-Connect/NetworkOptimizer/releases)
 [![GitHub last commit](https://img.shields.io/github/last-commit/Ozark-Connect/NetworkOptimizer)](https://github.com/Ozark-Connect/NetworkOptimizer/commits)
 [![GitHub Stars](https://img.shields.io/github/stars/Ozark-Connect/NetworkOptimizer)](https://github.com/Ozark-Connect/NetworkOptimizer/stargazers)
@@ -14,9 +14,25 @@
 
 **[Website](https://ozarkconnect.net/network-optimizer)** • **[Everything It Can Do](FEATURES.md)** • **[Quick Start](#quick-start-linux-docker)** • **[Deployment Guide](docker/DEPLOYMENT.md)** • **[Releases](https://github.com/Ozark-Connect/NetworkOptimizer/releases)** • **[Discord](https://discord.gg/pHrmzbBCY3)**
 
-## THANK YOU to all of my Sponsors
+## Thank you to all of my sponsors, contributors, and the whole Network Optimizer user base!
 
-Genuinely, thank you so much to everybody for taking the time to use Network Optimizer and have it find a place on your network(s). It really means a lot to receive all of the bug reports, feature requests, feedback, support, and donations from everybody. Totally a whole new experience from writing code in a dayjob, and it greatly motivates me to keep on going!
+We're coming on a year now, wow... over 1400 stars, nearly 1M Docker image pulls. I'm floored by the amount of involvement, support, interest, and just overwhelmingly positive feedback and love this community has given. Thank you, genuinely. I don't plan on stopping or slowing down any time soon, so keep those feature requests and bug reports coming. Here are some of the latest features in NO (sorry in advance for the long readme, but trust me it's worth it):
+
+## Coming Soon: LAN Health, a 3D Wi-Fi Propagation Simulator, and Device Restart
+
+v2.12.0 is in preview right now. Grab the newest `v2.12.0-preview` from the [Releases page](https://github.com/Ozark-Connect/NetworkOptimizer/releases), or point Docker at the rolling `:preview` tag once and every new build arrives on pull. Something broke, or need a hand switching over? Tell me in `#previews` on the [Discord](https://discord.gg/pHrmzbBCY3).
+
+LAN Health is the headliner. UniFi Network counts port anomalies, but it misses the short drops (an AP uplink down for three seconds, a few times a day) and never ties what it counts to anything else. LAN Health scores every wired and mesh link between your UniFi Devices, plus every wired port, and lines up both ends so you can see when the trouble started and which end it's on. Flapping links, errors on one end only, speed downshifts, loops and broadcast storms, weak SFP optics, PoE power loss, a flaky mesh backhaul... it catches all of it, and checks your STP, VLAN, and LACP setup while it's at it. It also knows what else happened on the Site, so a reboot, a Firmware Rollout, a Change Control Change, or a PC asleep on its port gets explained instead of scored. Each link's Next Steps tell you what to try, down to a port swap that tells a bad port from a bad Device. And it doesn't start from zero: on first start it builds 14 days of history from what Network Optimizer has already recorded.
+
+The 3D LAN Flow Map is now a full Wi-Fi RF propagation simulator for your whole property or campus: every building, the terrain between them, and as many APs as you've got. Give each building its Elevation and the ground slopes to match, so an AP in the barn up the hill is modeled from its real height down to the patio of the house below. Every AP is modeled at its actual mounting height, so a ceiling AP looks down at the desk under it the way it does in real life. Turn on Wi-Fi heatmap in Overlays and the coverage paints across your walls, floors, ceilings, and the ground, with each Wi-Fi Client glowing in the color of its own signal.
+
+And it looks the part: roofs and gutters, decks, porches, patios, and balconies, carports, greenhouses (yes, greenhouses), stairs, cabinets, basements and crawl spaces, open floor plans where one floor looks down into the next, and the doors and windows you drew on the Signal Map. Cables run along the walls, under the floor, and underground to other buildings, each one as thick as its speed. The walls between you and a room cut away as you turn. It moves like a map now too: drag to slide, pinch to zoom, two fingers to turn and tilt.
+
+![3D LAN Flow Map with a cutaway house, kitchen cabinets, a deck, and outbuildings](docs/images/lan-flow-map-3d-buildings.jpg)
+
+Device Restart lets you restart a Device from its Dashboard card: now, at a time you choose, or at the quietest hour of the next day. If one is hung and powered from a Switch or Gateway port, you can power-cycle it from that port instead. Restarts wait out firmware upgrades, Firmware Rollouts, and Change Control Plans, and a planned restart raises no offline Alerts.
+
+Plus Access Point CPU and Radio temperatures with AP Telemetry (UniFi Network shows none for an Access Point), floor plans that snap to your walls on the Signal Map, data caps on the Cellular Stats card, and a long list of fixes.
 
 ## New: Live Traffic
 
@@ -26,7 +42,7 @@ Tailscale too: connect your tailnet (Tailscale or Headscale, read-only) and your
 
 ## New: Change Control
 
-Available on the latest release: track all changes to your UniFi Network configuration made from all sources, with all differences recorded with each change. Revert entire change sets if performance didn't improve without having to remember to take backups, save a baseline to return back to before major changes, save a template that can be applied - all or just some configuration pieces - to existing or new sites. See how changes affected performance directly on a visualization of Site Health, WAN stats, Gateway CPU usage, Wi-Fi Client-band split and PHY, and more. Alerts are sent automatically if there are regressions, and if a change takes down your site's WAN, it automatically reverts.
+Available on the latest release: track every change to your UniFi Network configuration from every source, with every difference recorded. Revert a whole change set if performance didn't improve (no remembering to take backups), save a baseline to return to before major changes, and save templates you can apply (all or just some pieces) to existing or new sites. See how each change affected Site Health, WAN stats, Gateway CPU, Wi-Fi band split and PHY, and more. Regressions raise an alert, and a change that takes down your site's WAN reverts itself.
 
 Migrate device configuration to entirely new device models while maintaining Wi-Fi band and full port configurations. Sick of the default 192.168.0.0/24 subnet, or ending up with subnet collisions among your managed sites? Change up your whole IP addressing scheme with a few clicks, with helpful pre-staging steps as well. Create, regroup, or split up Zones for Zone-Based Firewall configuration too. And more to come.
 
@@ -34,11 +50,11 @@ Also bonus feature: edit configurations quickly in a YAML format with an auto-co
 
 ## New: Integrated WAF + Centralized Firewall Blocking + New Security Features
 
-Available on the latest release: the companion Traefik proxy repo is getting a custom wrapper around the Coraza Web Application Firewall (WAF) running the OWASP Core Rule Set, with a management plane implemented in Network Optimizer that pulls in free block lists (Spamhaus DROP by default, plus CINS Army, DShield, blocklist.de, IPsum, and more if you want them), IPS events, establishes an allow list based upon a matrix of your managed sites' public IPs, and more. WAF events land in Threat Intelligence and your alerts right alongside your IPS events, and you can clear a false positive straight from the event (no restart). It starts out in Detection Only, so you can let it run for a week before you flip it to blocking.
+Available on the latest release: the companion Traefik proxy now wraps the Coraza Web Application Firewall (WAF) running the OWASP Core Rule Set, managed from Network Optimizer. It pulls in free block lists (Spamhaus DROP by default, plus CINS Army, DShield, blocklist.de, IPsum, and more if you want them), allow-lists your managed sites' public IPs, and lands WAF events in Threat Intelligence and your alerts right alongside your IPS events. Clear a false positive straight from the event (no restart). It starts out in Detection Only, so you can let it run for a week before you flip it to blocking.
 
 On the UniFi Network side, we are introducing automatically managed Network Lists based upon said lists of site public IPs, Cloudflare's IP set, and IPs of your own choosing. These lists can be used in UniFi Firewall and Port Forwarding rules so you don't have to keep managing them manually, and they follow your sites' WAN IPs as they change.
 
-Your UniFi Gateway also gets optional auto-block functionality based upon both the public block lists (supplements CyberSecure / Suricata) and live WAF attack detections, so blocking for already-identified direct / non-Cloudflare traffic occurs right at the firewall level before it even hits Traefik. Cloudflare-proxied hosts can get the same blocks at Cloudflare's edge. Blocks are shared across your sites: an attacker caught at one site is blocked at all of them. With the On-Site Agent running on your gateway, blocks land in seconds through its own ipsets without reprovisioning the gateway, and the Network Lists in UniFi Network catch up overnight. The public block lists can block outbound too, so an infected device can't reach its botnet's command server, and any device on your network that reaches (or tries to reach) a listed address raises an alert.
+Your UniFi Gateway also gets optional auto-block from both the public block lists (supplementing CyberSecure / Suricata) and live WAF detections, so already-identified direct traffic is dropped at the firewall before it even hits Traefik, and Cloudflare-proxied hosts get the same blocks at Cloudflare's edge. Blocks are shared across your sites: an attacker caught at one is blocked at all of them, in seconds with the On-Site Agent on your gateway. The block lists can block outbound too, so an infected device can't reach its botnet's command server, and any device that tries raises an alert.
 
 Also on the Gateway, we've got WAN flood mitigation support now (for UniFi OS 6.0.x EA), see engineering details here: https://github.com/Ozark-Connect/NetworkOptimizer/pull/1290
 
@@ -50,9 +66,9 @@ For people who don't have a home server or don't want to set up the infrastructu
 
 ## Multi-Site Support
 
-Whether you run an MSP with a book of client networks, a few business locations, or your own place plus a handful you keep an eye on, you can now manage all of them from one Network Optimizer. The recommended way to bring a site online is a [lightweight on-site agent](src/NetworkOptimizer.Agent/README.md) that dials home to your self-hosted server over a single outbound HTTPS tunnel: no inbound access to the site, nothing to port-forward, works fine behind CGNAT, and nothing new to stand up between your locations. It delivers the full feature set - ISP Health scoring and path analysis, security audits, Wi-Fi and channel optimization, Adaptive SQM, performance tweaks, and LAN, WAN, and client speed tests - proxying that site's probing, SNMP, UniFi Console, and device SSH over the tunnel, with each site's data kept its own. Each site can have its own access controls: grant a client Viewer access to only their site, or give a field tech Operator on the three sites they manage.
+Whether you run an MSP with a book of client networks, a few business locations, or your own place plus a handful you keep an eye on, you can manage all of them from one Network Optimizer. The recommended way to bring a site online is a [lightweight on-site agent](src/NetworkOptimizer.Agent/README.md) that dials home to your self-hosted server over a single outbound HTTPS tunnel: no inbound access to the site, nothing to port-forward, and it works fine behind CGNAT. It delivers the full feature set, proxying that site's probing, SNMP, UniFi Console, and device SSH over the tunnel, with each site's data kept its own. Each site can have its own access controls: grant a client Viewer access to only their site, or give a field tech Operator on the three sites they manage.
 
-Already run a site-to-site VPN to a location? Onboard it with no agent at all and still get a solid floor: security audits, Wi-Fi and channel optimization, performance tweaks, Adaptive SQM, WAN steering, and SNMP device health, straight over the VPN. Deploy the agent when you also want that site's monitoring and performance layer - ISP Health, path discovery, latency and loss, and speed tests - or for any site the VPN doesn't reach. It's light enough (~50 MB in practice) to run directly on the site's UniFi gateway, so a site doesn't even need a separate box. The [agent guide](src/NetworkOptimizer.Agent/README.md) walks through installing one.
+Already run a site-to-site VPN to a location? Onboard it with no agent and still get security audits, Wi-Fi and channel optimization, performance tweaks, Adaptive SQM, WAN steering, and SNMP device health, straight over the VPN. Add the agent when you want that site's ISP Health, path discovery, latency and loss, and speed tests. It's light enough (~50 MB in practice) to run on the site's UniFi gateway, so a site doesn't even need a separate box.
 
 **Licensing and firewalls:** Personal, non-commercial use on up to 3 sites is free - no key, nothing phones home. Commercial use or more than 3 sites requires a license key (Settings > Application > Licensing); see [licensing details and pricing](https://ozarkconnect.net/network-optimizer/licensing), then contact tj@ozarkconnect.net for a license or trial key. Activating a key makes an outbound HTTPS request to `licensing.ozarkconnect.net`, so allow HTTPS (443) to that hostname if you run strict egress rules. A license server outage never disables your sites - entitlements are cached and verified locally.
 
@@ -62,9 +78,9 @@ Until now, everything Network Optimizer knew about your Wi-Fi came through the U
 
 Client Performance is the first place you'll notice. Signal and rates update twice a second, and the page follows a device through a roam instead of stalling until the Console catches up. A Roam button moves the client to another access point or band, so on a walk test you can put the phone on the AP you're actually testing. And a laptop copying files to a NAS finally shows its real throughput, where UniFi Network called it idle because nothing crossed the gateway.
 
-The Wi-Fi Optimizer grades its Health Issues on those measurements instead of inferring them from the Console. A raised noise floor is judged against the radio's own history. High utilization says whether the airtime is yours or somebody else's. Sticky clients are the ones parked on a weak AP for hours with a better one in range, and good signal with bad latency points at a congested channel, not a bad link. Set a channel or TX power deliberately and it gets noted instead of flagged, and any issue can be acknowledged the way you would in Security Audit: hidden from the list, still in the score.
+The Wi-Fi Optimizer grades its Health Issues on those measurements instead of inferring them from the Console: the noise floor against the radio's own history, whether high utilization is your airtime or somebody else's, and sticky clients parked on a weak AP for hours with a better one in range. A channel or TX power you set deliberately gets noted instead of flagged, and any issue can be acknowledged the way you would in Security Audit.
 
-Channel Recommendation uses it too. Pin a radio and the plan works around it. Width is part of the recommendation now: narrower when no client has used more than half of it in the past week, wider when they could and the channel is quiet, and worked out on the 320 MHz block the radio is actually on rather than one guessed from the channel number. After a move it keeps measuring, and the card shows interference before and after. RF Environment gets each AP's own neighbor and spectrum scans, seconds old rather than the Console's minutes.
+Channel Recommendation uses it too. Pin a radio and the plan works around it. Width is part of the recommendation now, sized to what your clients actually used in the past week. After a move the card shows interference before and after, and RF Environment gets each AP's own scans, seconds old rather than the Console's minutes.
 
 ## New: Firmware Rollout
 
@@ -72,7 +88,7 @@ Firmware day on a site of any size is the same ritual: click Upgrade, wait, chec
 
 ## New: Starlink Monitoring
 
-Native health monitoring for Starlink dishes, built on what only the dish itself can tell you. Starlink's terminal exposes a local gRPC API (192.168.100.1:9200) that needs no authentication from the LAN side, so Network Optimizer polls it directly - no Starlink account, nothing in the cloud. Latency and throughput are deliberately left out, since Monitoring already measures RTT and WAN speed with better fidelity; this tracks the signals only the dish knows.
+Native health monitoring for Starlink dishes, built on what only the dish itself can tell you. Network Optimizer polls the dish's local API directly (no Starlink account, nothing in the cloud) and leaves latency and throughput to Monitoring, which already measures them better.
 
 A live dashboard card and a dedicated Monitoring tab both center on an obstruction sky map rendered from the dish's own 123x123 SNR grid, so blockages show up exactly where they sit in the sky. Alongside it: sky-obstruction percentage, dish-side packet loss, power draw, negotiated Ethernet speed, uptime, GPS fix, last outage, and any active dish alerts - all charted as time-series with the same InfluxDB history as the rest of your monitoring, and it handles multiple dishes. Set a WAN's access technology to Satellite and ISP Health scores it on sky obstruction, dish-to-ground packet loss, and outage burden, with caps for thermal shutdown, tilt, water intrusion, and persistently low SNR. Like the rest of Monitoring, it works at external sites over the on-site agent tunnel.
 
@@ -80,19 +96,19 @@ A live dashboard card and a dedicated Monitoring tab both center on an obstructi
 
 ## New: ISP Health
 
-All that monitoring data has to add up to something. ISP Health is the part of Monitoring that takes everything Network Optimizer is already collecting - SNMP device health, the latency and packet loss probes, WAN throughput, and the hops your Upstream Path Discovery mapped - and brings it full circle into a single honest score for how well your internet connection is actually performing. No new agents and no extra probes: it's the same data you're already storing, read back over a trailing 48-hour window and graded.
+All that monitoring data has to add up to something. ISP Health takes what Network Optimizer already collects (SNMP device health, latency and packet loss probes, WAN throughput, and the hops Upstream Path Discovery mapped) and turns it into a single honest score for how your internet connection actually performed over the past 48 hours. No new agents, no extra probes.
 
 Here's what makes the score mean something: it's technology-aware. A 9 ms idle latency is perfectly healthy on DOCSIS and a red flag on GPON, so ISP Health anchors its thresholds to the access technology you picked during Upstream Discovery (GPON, XGS-PON, DOCSIS, DSL, fixed wireless, cellular, Starlink, and more). The score splits into equal thirds: your Access Layer (idle and loaded latency, packet loss, and demonstrated speed against the plan you've configured in UniFi Network), your ISP's own network, and the Transit networks your traffic crosses to reach the rest of the internet. Every factor shows its own contribution, so a low score tells you exactly where the problem lives instead of just that one exists.
 
 ![ISP Health score and per-dimension breakdown](docs/images/isp-health-score.png)
 
-The transit grading is where it gets useful. ISP Health grades each ASN in your path on its own - latency stability, jitter, loss, and congestion - and it watches for two things UniFi will never surface. Congestion events are sustained latency and jitter under load, the classic signature of an oversubscribed link choking up in the evenings. Path shifts are a sustained step in your RTT that means your traffic got rerouted onto different infrastructure; those are flagged as informational, since a BGP change isn't necessarily a problem you need to chase. And when loaded latency (AKA bufferbloat) or packet loss crosses the line for your connection type, it'll point you at Smart Queues, or recommend Adaptive SQM when it spots a recurring time-of-day congestion pattern.
+The transit grading is where it gets useful. Each ASN in your path is graded on its own for latency stability, jitter, loss, and congestion, and ISP Health watches for two things UniFi will never surface: congestion events (the classic oversubscribed link choking up in the evenings) and path shifts (your traffic rerouted onto different infrastructure, flagged as informational since a BGP change isn't necessarily your problem). When bufferbloat or packet loss crosses the line for your connection type, it points you at Smart Queues, or at Adaptive SQM when it spots a recurring time-of-day pattern.
 
 ![Networks on your path with congestion events and per-network RTT](docs/images/isp-health-path.png)
 
 Multi-WAN is here. Give each connection a Vantage, which is either an on-site agent or a Policy-Routed source address bound to that WAN, and it gets its own score, its own path discovery, its own latency and loss. Without one, that WAN's probes ride the default route and ISP Health tells you so instead of quietly grading the wrong connection.
 
-## New: Access Network Monitoring
+## Access Network Monitoring
 
 Track signal quality on your cable modem, fiber ONT, and cellular modems over time - the same InfluxDB time-series charting as the rest of your network monitoring data. Instead of logging into each device's admin page to spot-check levels, everything is polled automatically and charted with the same time range controls, filter badges, and dashboard panels as your LAN and WAN metrics.
 
@@ -128,7 +144,7 @@ SFP-based ONT monitoring (modules plugged into your gateway that expose DDM opti
 
 ![ONT Stats card with RX optical power gauge, PON status and link rate, and SFP temperature, voltage and bias readings](docs/images/ont-stats.png)
 
-**Cellular Modems** - RSRP, RSRQ, SNR, and Signal Quality charted over time with per-band, per-device series and filter badges.
+**Cellular Modems** - RSRP, RSRQ, SNR, and Signal Quality charted over time with per-band, per-device series and filter badges, plus cell tower info and connection status on the Dashboard, whether it's your backup WAN or your primary.
 
 - **Ubiquiti** - U-LTE, U5G-Max, U5G-Backup, and the UDR-5G-Max's built-in modem (over Gateway SSH)
 - **Netgear Nighthawk** - modems and hotspots (MR5200, M6)
@@ -139,29 +155,24 @@ SFP-based ONT monitoring (modules plugged into your gateway that expose DDM opti
 
 Dual-connectivity mode tracks LTE and NR5G bands separately for NSA setups.
 
-## New: Self-Hosted Network Monitoring
+![Cellular Stats Demo](docs/images/cellular-stats.gif)
 
-Full time-series network monitoring that runs entirely on your hardware. SNMP polling feeds InfluxDB for interface counters, device health (CPU, memory, temperature, uptime), latency probes, SFP optical levels, and WiFi client stats. Everything is stored locally with configurable retention, and a setup wizard handles InfluxDB bucket and token provisioning so you're not hand-editing config files. And since it's plain InfluxDB under the hood, you can bring your own Grafana for custom dashboards if you want to go further.
+## Self-Hosted Network Monitoring
 
-The Live View gives you two real-time topology maps. The 3D map is a Three.js visualization with bi-directional particle-flow traffic for all LAN traffic (not just WAN-bound traffic like in UniFi Network), WASD camera navigation, and double-click on any client to jump to their performance dashboard. The 2D map is a hierarchical flow diagram that's easier to read at a glance, showing the same live throughput rates, device health badges, and client connections on a canvas you can pan and zoom. Both support historic playback: scrub backward through your monitoring data to see what your network looked like at any point, with full playback controls and adjustable speed.
+Full time-series network monitoring that runs entirely on your hardware. SNMP polling feeds InfluxDB for interface counters, device health, latency probes, SFP optical levels, and Wi-Fi client stats, with configurable retention and a setup wizard that provisions the InfluxDB bucket and token for you. It's plain InfluxDB under the hood, so bring your own Grafana if you want to go further.
 
-Latency and packet loss charting covers four target categories (LAN fabric, ISP access, transit, and internet services) with per-target filter badges, time range presets from 15 minutes to 30 days, and sub-15ms query performance. Device health charts track temperature, CPU, and memory for all your devices on one screen; in UniFi Network those stats only exist in each device's individual Insights view, with no single pane of glass for hardware health. SFP/ONT optical monitoring shows live RX/TX power, temperature, voltage, and bias current for PON modules, with automatic GPON vs XGS-PON detection.
+Live View gives you two real-time maps: a 3D map with particle-flow traffic for all LAN traffic (not just WAN-bound traffic like in UniFi Network), and a 2D flow diagram that's easier to read at a glance. Both play back history, so you can scrub back to what your network looked like at any point. Latency and packet loss are charted across LAN fabric, ISP access, transit, and internet services, and device health puts CPU, memory, and temperature for every device on one screen (UniFi Network only shows those one device at a time). Upstream Path Discovery maps your ISP's access infrastructure and transit networks by automated traceroute, down to your OLT or CMTS.
 
-Upstream Path Discovery uses automated traceroute (ICMP and UDP probes) to map your ISP's access infrastructure, transit networks, and internet service endpoints. It identifies your OLT/CMTS, ISP edge routers, and transit ASNs with full latency and loss charting per hop category. Both maps include a WAN node for each internet connection showing live RTT, current throughput, latest speed test results, and ISP expected speeds.
+![2D LAN Topology Flow Map](docs/images/monitoring-2d-map.png)
 
 ### How readings are measured
 
 Where Network Optimizer and UniFi Network show different numbers, it's because we read the raw sensors and count the standard way:
 
-- **CPU temperature** is the SoC die sensor read directly over SNMP (LM-SENSORS `temp-cpu`). It responds within seconds to load. UniFi Network appears to report a damped board probe used for fan control, which reads several degrees lower and lags behind load changes.
-- **Memory** is real used memory excluding Linux page cache, the same number `htop` shows. Linux deliberately fills idle RAM with cache, so counting cache as "used" (as UniFi Network does on some models) makes a healthy gateway look like it's leaking memory.
+- **CPU temperature** is the SoC die sensor read directly over SNMP, and it follows load within seconds. UniFi Network appears to report a damped board probe used for fan control, which reads several degrees lower.
+- **Memory** is real used memory excluding Linux page cache, the same number `htop` shows. Counting cache as "used" (as UniFi Network does on some models) makes a healthy gateway look like it's leaking memory.
 - **Switch temperatures** fall back to the UniFi API where the SNMP tree exposes no thermal data.
-
-For the full changelog, see the [v1.17.0 release notes](https://github.com/Ozark-Connect/NetworkOptimizer/releases/tag/v1.17.0) and subsequent patch releases.
-
-![3D LAN Flow Map](docs/images/monitoring-3d-map.png)
-
-![2D LAN Topology Flow Map](docs/images/monitoring-2d-map.png)
+- **Access Point temperatures** (coming in v2.12.0) come straight from the AP through AP Telemetry: its CPU and each Radio. UniFi Network shows none for an Access Point.
 
 ---
 
@@ -217,9 +228,7 @@ Also includes a standalone OpenSpeedTest server you can host on a VPS or remote 
 
 Ever wonder if that new switch is actually delivering 10 gigabit speeds? Or whether the cable run to the shop is the bottleneck?
 
-Network Optimizer runs iperf3 tests between your gateway and network devices, auto-discovers UniFi equipment from your controller, supports custom devices with per-device SSH credentials, auto indexes iperf3 results from tests initiated by other devices against the built in server (if enabled), and correlates results with hop count and infrastructure path, with detailed Wi-Fi stats and link speeds recorded along with UniFi firmware versions.
-
-Test history lets you track performance over time with these relevant data in order to identify and characterize any changes to performance.
+Network Optimizer runs iperf3 tests between your gateway and network devices, auto-discovers UniFi equipment, and supports custom devices with their own SSH credentials. It also records tests other devices run against the built-in iperf3 server (if enabled). Every result keeps its hop count, infrastructure path, Wi-Fi stats, link speeds, and UniFi firmware versions, so you can tell what changed when performance does.
 
 ![LAN Speed Test](docs/images/lan-speed-test.png)
 
@@ -232,12 +241,6 @@ Test LAN speeds from any device without SSH access. Open a browser on your phone
 With HTTPS enabled, browser tests can collect location data (with permission) to build a Speed / Coverage Map showing real-world performance across your property or campus.
 
 ![Speed / Coverage Map](docs/images/speed-coverage-map.png)
-
-### Cellular Modem Monitoring
-
-If you're running a U-LTE, U5G-Max, or UDR-5G-Max for backup (or primary) connectivity, you can monitor signal quality from the dashboard: RSRP, RSRQ, SNR, cell tower info, and connection status. Supports multiple modems with easy navigation between them.
-
-![Cellular Stats Demo](docs/images/cellular-stats.gif)
 
 ### UPnP Inspector
 
