@@ -42,6 +42,7 @@ public class AgentProbeResultSink
     private readonly ConcurrentDictionary<string, InterfaceRateCalculator.State> _counterCache = new();
     private readonly ConcurrentDictionary<string, ErrorCounterGuard> _errorGuards = new();
     private readonly ConcurrentDictionary<string, CounterSpikeGuard<SnmpInterfaceSample>> _spikeGuards = new();
+    private readonly ConcurrentDictionary<string, DateTime> _snmpUnheardSince = new();
     private readonly FanSpeedGuard _fanGuard = new();
 
     // Device display names per site (slug -> normalized MAC -> name), captured from
@@ -1482,13 +1483,23 @@ public class AgentProbeResultSink
     /// buckets; health samples map straight to the device_health measurement.
     /// </summary>
     /// <summary>
-    /// Why the agent's SNMP is not reading this device, for the port_table fallback: never heard,
-    /// or not within the hand-over gap. Null while it is being read.
+    /// Why the agent's SNMP is not reading this device, for the port_table fallback: unheard for the
+    /// hand-over gap. Null while it is being read, or might still be. <paramref name="unheardSince"/>
+    /// holds when each never-heard device was first asked about, keyed "{slug}/{mac}".
     /// </summary>
-    private static string? WhySnmpUnheard(MonitoringLiveStats liveStats, UniFiDeviceResponse device, DateTime now)
+    internal static string? WhySnmpUnheard(
+        ConcurrentDictionary<string, DateTime> unheardSince, string siteSlug,
+        MonitoringLiveStats liveStats, UniFiDeviceResponse device, DateTime now)
     {
         var seen = liveStats.GetSnmpLastSeen(device.Mac);
-        if (seen == null) return "the agent has never streamed SNMP for it";
+        if (seen == null)
+        {
+            // After a restart, a late agent connect, or a new adoption, the device may be in the agent's next
+            // batch: it is unheard only once it has gone the hand-over gap without one.
+            var waited = now - unheardSince.GetOrAdd($"{siteSlug}/{NormalizeMac(device.Mac)}", now);
+            return waited < PortTableCounterRecorder.HandoverGap ? null
+                : $"the agent has not streamed SNMP for it in {waited.TotalMinutes:F0} min";
+        }
         var gap = now - seen.Value;
         return gap < PortTableCounterRecorder.HandoverGap ? null : $"the agent last streamed SNMP for it {gap.TotalMinutes:F0} min ago";
     }
@@ -1788,7 +1799,7 @@ public class AgentProbeResultSink
             // counters recorded instead, as the directly-monitored fast tier does for the switches
             // it skips. The agent never streams a switch that does not answer, so unheard is the
             // signal here; the gap keeps a momentary miss from switching sources.
-            PortTableCounterRecorder.Record(console.Devices, d => WhySnmpUnheard(liveStats, d, aggNow),
+            PortTableCounterRecorder.Record(console.Devices, d => WhySnmpUnheard(_snmpUnheardSince, connection.SiteSlug, liveStats, d, aggNow),
                 _counterCache, $"{connection.SiteSlug}/", influx, liveStats, _logger, aggNow);
         }
 
@@ -1888,7 +1899,7 @@ public class AgentProbeResultSink
                     // Name-map rows for the switches the agent is not reading, from their port
                     // tables - the same switches the port_table recorder above writes.
                     var heardAt = DateTime.UtcNow;
-                    foreach (var device in PortTableCounterRecorder.Uncovered(console.Devices, d => WhySnmpUnheard(liveStats, d, heardAt)))
+                    foreach (var device in PortTableCounterRecorder.Uncovered(console.Devices, d => WhySnmpUnheard(_snmpUnheardSince, connection.SiteSlug, liveStats, d, heardAt)))
                         PortTableCounterRecorder.ReconcileNameMaps(device, existingMaps, db);
                     await db.SaveChangesAsync(ct);
                 }
