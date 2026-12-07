@@ -85,6 +85,9 @@ let visibility = {};
 let filterType = null;
 let filterQuery = '';
 let filterMatch = null;
+// Each keystroke would redraw every chart; the search applies once typing pauses.
+const FILTER_DEBOUNCE_MS = 250;
+let filterTimer = null;
 
 // In the category the filters picked (every device with none in force).
 function inFilter(mac) {
@@ -556,14 +559,32 @@ function renderDeviceFilters(container, resetInput = false) {
 
     if (el._wired) return;
     el._wired = true;
-    const reset = () => { filterQuery = ''; input.value = ''; applyDeviceFilter(container); };
-    input.addEventListener('input', () => { filterQuery = input.value; applyDeviceFilter(container); });
-    input.addEventListener('keydown', e => { if (e.key === 'Escape' && filterQuery) { e.preventDefault(); reset(); } });
+    const reset = () => { clearTimeout(filterTimer); filterQuery = ''; input.value = ''; applyDeviceFilter(container); };
+    input.addEventListener('input', () => {
+        // The clear button follows the text at once; the charts wait for the pause.
+        const typed = input.value.trim() !== '';
+        search.classList.toggle('is-active', typed);
+        clear.style.display = typed ? '' : 'none';
+        clearTimeout(filterTimer);
+        filterTimer = setTimeout(() => {
+            filterTimer = null;
+            if (!container.isConnected) return;
+            filterQuery = input.value;
+            applyDeviceFilter(container);
+        }, FILTER_DEBOUNCE_MS);
+    });
+    // Applies what is typed now, without waiting out the pause.
+    const flush = () => { clearTimeout(filterTimer); filterTimer = null; filterQuery = input.value; };
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && input.value) { e.preventDefault(); reset(); }
+        else if (e.key === 'Enter') { e.preventDefault(); flush(); applyDeviceFilter(container); }
+    });
     clear.addEventListener('click', () => { reset(); input.focus(); });
     tabs.addEventListener('click', e => {
         const btn = e.target.closest('button[data-type]');
         if (!btn) return;
         filterType = btn.dataset.type || null;
+        flush();
         applyDeviceFilter(container);
     });
 }
@@ -1133,6 +1154,8 @@ export function unmount() {
     filterType = null;
     filterQuery = '';
     filterMatch = null;
+    clearTimeout(filterTimer);
+    filterTimer = null;
     lastData = null;
     lastEvents = [];
     markLayer.reset();
