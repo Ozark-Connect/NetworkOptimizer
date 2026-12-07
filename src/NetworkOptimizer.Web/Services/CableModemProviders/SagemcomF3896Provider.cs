@@ -95,7 +95,7 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
 
     private async Task<CableModemStats> FetchStatsAsync(CmPollContext context, CancellationToken cancellationToken)
     {
-        var baseUrl = BuildBaseUrl(context);
+        var baseUrl = CmHttp.BaseUrl(context);
         var basePath = string.IsNullOrWhiteSpace(context.StatusPagePath)
             ? DefaultBasePath
             : context.StatusPagePath.TrimEnd('/');
@@ -291,11 +291,4 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
         return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(TimeoutSeconds) };
     }
 
-    private static string BuildBaseUrl(CmPollContext context)
-    {
-        var port = context.Port > 0 ? context.Port : 80;
-        var scheme = port == 443 ? "https" : "http";
-        var suffix = port is 80 or 443 ? "" : $":{port}";
-        return $"{scheme}://{context.Host}{suffix}";
-    }
 }

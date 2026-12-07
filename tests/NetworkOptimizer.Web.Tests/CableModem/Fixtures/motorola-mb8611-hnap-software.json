@@ -1,0 +1,19 @@
+{
+  "GetMultipleHNAPsResponse": {
+    "GetMotoStatusSoftwareResponse": {
+      "StatusSoftwareSpecVer": "DOCSIS 3.1",
+      "StatusSoftwareHdVer": "V1.0",
+      "StatusSoftwareSfVer": "8611-19.2.18",
+      "StatusSoftwareMac": "00:11:22:33:44:55",
+      "StatusSoftwareSerialNum": "SERIAL_ae7adf18",
+      "StatusSoftwareCertificate": "Installed",
+      "StatusSoftwareCustomerVer": "Prod_19.2_d31",
+      "GetMotoStatusSoftwareResult": "OK"
+    },
+    "GetMotoStatusXXXResponse": {
+      "XXX": "XXX",
+      "GetMotoStatusXXXResult": "OK"
+    },
+    "GetMultipleHNAPsResult": "OK"
+  }
+}

@@ -11,11 +11,13 @@ using NetworkOptimizer.Web.Services.Monitoring;
 namespace NetworkOptimizer.Web.Services.CableModemProviders;
 
 /// <summary>
-/// Cable modem provider for Technicolor CGA-series gateways (CGA437A, CGA4233VOO,
-/// CGA4322DE, CGA6444VF and relatives) shipped by cable ISPs including VOO and
-/// Vodafone. Two firmware families exist: one serves DOCSIS data at
+/// Cable modem provider for Technicolor (now Vantiva) CGA-series gateways (CGA437A, CGA437AORB,
+/// CGA4233VOO, CGA4322DE, CGA6444VF and relatives) shipped by cable ISPs including VOO, Vodafone,
+/// and Orange Belgium (Livebox Cable). Two firmware families exist: one serves DOCSIS data at
 /// /api/v1/sta_docsis_status, the other at /api/v1/modem/...; both share the same
-/// double-PBKDF2 login but differ in CSRF token delivery and field naming.
+/// double-PBKDF2 login but differ in CSRF token delivery and field naming. With no password,
+/// the provider reads /api/v1/technician, which some firmware serves without a login (the
+/// sign-in page's "Technical reports" view), and which also carries the DOCSIS event log.
 /// </summary>
 public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
 {
@@ -26,7 +28,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
     public string DisplayName => "Technicolor CGA Series (HTTP)";
 
     /// <inheritdoc/>
-    public CmCredentialRequirement Credentials => CmCredentialRequirement.Required;
+    public CmCredentialRequirement Credentials => CmCredentialRequirement.Optional;
 
     /// <inheritdoc/>
     public bool BlankUsernameMeansAdmin => true;
@@ -37,6 +39,8 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
     private const string MenuPath = "/api/v1/session/menu";
     private const string DeviceInfoPath = "/api/v1/sta_device_info";
     private const string ModelNamePath = "/api/v1/system/ModelName";
+    private const string TechnicianPath = "/api/v1/technician";
+    private const string DefaultUsername = "admin";
 
     private const string SaltRequestPassword = "seeksalthash";
     private const int PbkdfIterations = 1000;
@@ -44,11 +48,21 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
     private const int TimeoutSeconds = 15;
 
     private readonly ILogger<TechnicolorCgaProvider> _logger;
+    private readonly ISiteTimeZones _siteZones;
     private readonly ConcurrentDictionary<string, CgaSession> _sessions = new();
 
-    public TechnicolorCgaProvider(ILogger<TechnicolorCgaProvider> logger)
+    // The account a blank username resolved to, once the default was refused: re-logins go
+    // straight to it rather than adding a failed attempt to the gateway's count each time.
+    private readonly ConcurrentDictionary<string, string> _resolvedUsernames = new();
+
+    // A hash of the password the LAN-account fallback last failed with. The same password never
+    // tries that account again, so a refused default (a lockout, say) costs it one attempt, not one per poll.
+    private readonly ConcurrentDictionary<string, string> _fallbackFailedFor = new();
+
+    public TechnicolorCgaProvider(ILogger<TechnicolorCgaProvider> logger, ISiteTimeZones siteZones)
     {
         _logger = logger;
+        _siteZones = siteZones;
     }
 
     /// <inheritdoc/>
@@ -70,9 +84,9 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
                     $"No stats could be read from {context.Host}.");
 
             _logger.LogDebug(
-                "Technicolor CGA {Name} polled: {Model}, {DsCount} DS channels, {UsCount} US channels",
+                "Technicolor CGA {Name} polled: {Model}, {DsCount} DS channels, {UsCount} US channels, {Events} log entries",
                 context.Name, stats.DeviceModel,
-                stats.DownstreamChannels.Count, stats.UpstreamChannels.Count);
+                stats.DownstreamChannels.Count, stats.UpstreamChannels.Count, stats.Events.Count);
 
             return PollResult<CableModemStats>.Ok(stats);
         }
@@ -96,9 +110,6 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         if (string.IsNullOrWhiteSpace(context.Host))
             return (false, "Host is empty");
 
-        if (string.IsNullOrWhiteSpace(context.Password))
-            return (false, "Password is required for the Technicolor web interface");
-
         try
         {
             var stats = await TryPollAsync(context, cancellationToken);
@@ -107,6 +118,9 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
                 return (true, $"Connected to {stats.DeviceModel} - " +
                     $"{stats.DownstreamChannels.Count} downstream, {stats.UpstreamChannels.Count} upstream channels detected");
             }
+
+            if (string.IsNullOrWhiteSpace(context.Password))
+                return (false, "Password is required for the Technicolor web interface");
 
             return (false, "Could not read DOCSIS data from the Technicolor gateway. Check host, username, and password. " +
                 "Some ISPs use a device-specific account name rather than admin.");
@@ -120,7 +134,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
     private async Task<CableModemStats?> TryPollAsync(CmPollContext context, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(context.Password))
-            return null;
+            return await TryPollWithoutLoginAsync(context, cancellationToken);
 
         var session = await EnsureSessionAsync(context, cancellationToken);
         if (session == null)
@@ -147,6 +161,27 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         }
     }
 
+    /// <summary>
+    /// The no-password poll: one GET of the technician report (or the configured path), with no
+    /// login, CSRF token, or session. Null when the gateway does not serve it without a login.
+    /// </summary>
+    private async Task<CableModemStats?> TryPollWithoutLoginAsync(CmPollContext context, CancellationToken cancellationToken)
+    {
+        var baseUrl = CmHttp.BaseUrl(context);
+        var path = string.IsNullOrWhiteSpace(context.StatusPagePath) ? TechnicianPath : context.StatusPagePath!;
+        var cookies = new CookieContainer();
+        cookies.Add(new Uri(baseUrl), new Cookie("cwd", "No", "/"));
+        using var client = CreateClient(context.Dialer, cookies, baseUrl, token: null);
+
+        using var payload = await FetchJsonAsync(client, baseUrl, path, context.Name, cancellationToken);
+        if (payload == null)
+            return null;
+
+        var stats = ParseDocsis(payload.RootElement, context, "Technicolor CGA");
+        stats.Events = ParseEventLog(payload.RootElement, stats.Timestamp, _siteZones.Cached(context.SiteSlug));
+        return stats;
+    }
+
     private async Task<CgaSession?> EnsureSessionAsync(CmPollContext context, CancellationToken cancellationToken)
     {
         if (_sessions.TryGetValue(context.CacheKey, out var cached))
@@ -157,8 +192,11 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
 
     private async Task<CgaSession?> LoginAsync(CmPollContext context, CancellationToken cancellationToken)
     {
-        var baseUrl = BuildBaseUrl(context);
-        var username = string.IsNullOrWhiteSpace(context.Username) ? "admin" : context.Username;
+        var baseUrl = CmHttp.BaseUrl(context);
+        var blankUsername = string.IsNullOrWhiteSpace(context.Username);
+        var username = blankUsername
+            ? _resolvedUsernames.GetValueOrDefault(context.CacheKey, DefaultUsername)
+            : context.Username!;
         var password = context.Password ?? "";
 
         var cookies = new CookieContainer();
@@ -169,14 +207,35 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
 
         // Requesting the salts with logout=true also clears any session left behind by a
         // previous poll, which the firmware would otherwise refuse to replace.
-        using var saltResponse = await PostFormAsync(
+        var saltResponse = await PostFormAsync(
             client, baseUrl + LoginPath, username, SaltRequestPassword, cancellationToken);
 
+        // A refused default account: the gateway names its LAN account in the unauthenticated
+        // menu (rtConf.User1, "user" on Orange Belgium firmware), which its own sign-in page uses.
+        var passwordHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(password)));
+        var usedFallback = false;
+        if (IsRefused(saltResponse) && (blankUsername || username == DefaultUsername)
+            && !(_fallbackFailedFor.TryGetValue(context.CacheKey, out var failedHash) && failedHash == passwordHash)
+            && await ReadLanAccountAsync(client, baseUrl, context.Name, cancellationToken) is { } lanAccount
+            && lanAccount != username)
+        {
+            saltResponse?.Dispose();
+            _logger.LogDebug("Technicolor CGA {Name}: {Username} refused, trying the gateway's LAN account {LanAccount}",
+                context.Name, username, lanAccount);
+            username = lanAccount;
+            usedFallback = true;
+            // Marked failed until the sign-in below succeeds; every early return keeps the mark.
+            _fallbackFailedFor[context.CacheKey] = passwordHash;
+            saltResponse = await PostFormAsync(
+                client, baseUrl + LoginPath, username, SaltRequestPassword, cancellationToken);
+        }
+
+        using var saltLease = saltResponse;
         if (saltResponse == null)
             return null;
 
-        var salt = GetJsonString(saltResponse.RootElement, "salt");
-        var saltWebUi = GetJsonString(saltResponse.RootElement, "saltwebui");
+        var salt = CmHttp.JsonString(saltResponse.RootElement, "salt");
+        var saltWebUi = CmHttp.JsonString(saltResponse.RootElement, "saltwebui");
 
         if (string.IsNullOrEmpty(salt) || string.IsNullOrEmpty(saltWebUi))
         {
@@ -202,7 +261,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         if (loginResponse == null)
             return null;
 
-        var error = GetJsonString(loginResponse.RootElement, "error");
+        var error = CmHttp.JsonString(loginResponse.RootElement, "error");
         if (!string.IsNullOrEmpty(error) && !error.Equals("ok", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogWarning("Technicolor CGA {Name}: login rejected ({Error})", context.Name, error);
@@ -211,7 +270,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
 
         // CGA437A firmware returns the CSRF token in the JSON body. CGA4233 (VOO) firmware
         // returns it as a Set-Cookie: auth=<value> instead.
-        var token = GetJsonString(loginResponse.RootElement, "token") ?? "";
+        var token = CmHttp.JsonString(loginResponse.RootElement, "token") ?? "";
         if (string.IsNullOrEmpty(token))
         {
             var authCookie = cookies.GetCookies(new Uri(baseUrl))
@@ -221,6 +280,12 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         }
 
         var session = new CgaSession(token, cookies, "Technicolor CGA");
+        if (usedFallback)
+        {
+            _fallbackFailedFor.TryRemove(context.CacheKey, out _);
+            if (blankUsername)
+                _resolvedUsernames[context.CacheKey] = username;
+        }
 
         using var authedClient = CreateClient(context.Dialer, cookies, baseUrl, token);
 
@@ -240,6 +305,33 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
 
         _logger.LogDebug("Technicolor CGA {Name}: authenticated", context.Name);
         return session;
+    }
+
+    /// <summary>A login reply that names an error: the account is unknown or the password wrong.</summary>
+    private static bool IsRefused(JsonDocument? response) =>
+        response != null
+        && CmHttp.JsonString(response.RootElement, "error") is { Length: > 0 } error
+        && !error.Equals("ok", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The LAN account the gateway's sign-in page fills in (rtConf.User1); null when not offered.</summary>
+    private async Task<string?> ReadLanAccountAsync(
+        HttpClient client, string baseUrl, string name, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await client.GetAsync(baseUrl + MenuPath, cancellationToken);
+            using var menu = CmHttp.TryParseJson(await response.Content.ReadAsStringAsync(cancellationToken));
+            if (menu == null || menu.RootElement.ValueKind != JsonValueKind.Object
+                || !menu.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object
+                || !data.TryGetProperty("rtConf", out var rtConf))
+                return null;
+            return CmHttp.JsonString(rtConf, "User1") is { Length: > 0 } user ? user.Trim() : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Technicolor CGA {Name}: menu read for the LAN account failed", name);
+            return null;
+        }
     }
 
     private async Task<JsonDocument?> PostFormAsync(
@@ -266,7 +358,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
             }
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            return TryParseJson(body);
+            return CmHttp.TryParseJson(body);
         }
         catch (HttpRequestException ex)
         {
@@ -284,7 +376,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         CmPollContext context,
         CancellationToken cancellationToken)
     {
-        var baseUrl = BuildBaseUrl(context);
+        var baseUrl = CmHttp.BaseUrl(context);
         var customPath = !string.IsNullOrWhiteSpace(context.StatusPagePath);
         var path = customPath ? context.StatusPagePath! : DefaultDocsisPath;
 
@@ -321,11 +413,11 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
             }
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            var document = TryParseJson(body);
+            var document = CmHttp.TryParseJson(body);
             if (document == null)
                 return null;
 
-            var error = GetJsonString(document.RootElement, "error");
+            var error = CmHttp.JsonString(document.RootElement, "error");
             if (!string.IsNullOrEmpty(error) && !error.Equals("ok", StringComparison.OrdinalIgnoreCase))
             {
                 _logger.LogDebug("Technicolor CGA {Name}: DOCSIS request returned error {Error}", name, error);
@@ -363,13 +455,13 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         try
         {
             var body = await client.GetStringAsync(url, cancellationToken);
-            using var document = TryParseJson(body);
+            using var document = CmHttp.TryParseJson(body);
             if (document == null)
                 return null;
 
             var root = document.RootElement.TryGetProperty("data", out var data) ? data : document.RootElement;
-            return GetJsonString(root, "modelName") ?? GetJsonString(root, "model")
-                ?? GetJsonString(root, "ModelName");
+            return CmHttp.JsonString(root, "modelName") ?? CmHttp.JsonString(root, "model")
+                ?? CmHttp.JsonString(root, "ModelName");
         }
         catch (HttpRequestException)
         {
@@ -436,17 +528,60 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         return stats;
     }
 
+    /// <summary>
+    /// The DOCSIS event log (LogTbl rows: ctime-style "time", priority "level" 1-8, CableLabs
+    /// "text"), oldest first. The gateway writes stamps on its own clock with no zone, so they
+    /// are read in the site's zone (<see cref="CmEventLog.Resolve"/>). Empty when there is no log.
+    /// </summary>
+    internal static List<CmEvent> ParseEventLog(JsonElement root, DateTime capturedAt, TimeZoneInfo? siteZone)
+    {
+        var data = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("data", out var wrapped) ? wrapped : root;
+        var events = new List<CmEvent>();
+        var stamps = new List<CmEventLog.WallClock?>();
+        foreach (var row in EnumerateFirstArray(data, "LogTbl"))
+        {
+            var text = GetString(row, "text").Trim();
+            if (text.Length == 0)
+                continue;
+
+            var time = GetString(row, "time").Trim();
+            var level = GetString(row, "level").Trim();
+            var message = CmEventLog.StripTrailer(text);
+            events.Add(new CmEvent
+            {
+                Level = int.TryParse(level, NumberStyles.Integer, CultureInfo.InvariantCulture, out var priority)
+                    && CmEventLog.PriorityName(priority) is { Length: > 0 } name ? name : level,
+                Text = message,
+                // __id renumbers as the log rolls, so the identity is the time and the text.
+                Raw = $"{time} {text}",
+                Kind = CmEventLog.Classify(message),
+            });
+            stamps.Add(CmEventLog.ParseCtime(time));
+        }
+
+        var (ordered, times) = CmEventLog.OldestFirst(events, CmEventLog.Resolve(stamps, capturedAt, siteZone));
+        CmEventLog.AssignTimes(ordered, times);
+        return ordered;
+    }
+
     private static UsChannel BuildUpstream(JsonElement channel, string? defaultType)
     {
         var type = GetString(channel, "ChannelType");
         if (string.IsNullOrWhiteSpace(type))
             type = defaultType ?? GetString(channel, "FFT", "Modulation");
 
+        // The spectrum shows type and modulation side by side, so a modulation already used as
+        // the type is not repeated.
+        var modulation = GetString(channel, "Modulation", "FFT").Trim();
+
         return new UsChannel
         {
             ChannelId = (int)GetNumber(channel, "channelidup", "channelid", "ChannelID"),
             LockStatus = NormalizeLockStatus(GetString(channel, "locked", "LockStatus")),
             ChannelType = type,
+            Modulation = modulation.Length == 0 || modulation.Equals(type.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? null
+                : modulation,
             Frequency = ParseFrequencyHz(GetString(channel, "CentralFrequency", "Frequency")),
             Power = ParseLevel(GetString(channel, "power", "PowerLevel")),
             SymbolRate = (long)GetNumber(channel, "SymbolRate", "symbolrate"),
@@ -490,17 +625,10 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
     }
 
     /// <summary>
-    /// Parse a frequency to Hz. Values below 1 MHz are taken as MHz, which is how some builds
-    /// report the same field.
+    /// Parse a frequency to Hz. Some builds report the same field in MHz, with or without the unit
+    /// (<see cref="CmValues.ParseFrequencyHz"/>).
     /// </summary>
-    internal static long ParseFrequencyHz(string raw)
-    {
-        var value = ParseLevel(raw);
-        if (value is null or <= 0)
-            return 0;
-
-        return value.Value >= 1_000_000 ? (long)value.Value : (long)(value.Value * 1_000_000);
-    }
+    internal static long ParseFrequencyHz(string raw) => CmValues.ParseFrequencyHz(raw);
 
     /// <summary>
     /// Parse SNR/MER, which some firmware reports as a negative MSE.
@@ -511,23 +639,8 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         return value.HasValue ? Math.Abs(value.Value) : null;
     }
 
-    /// <summary>
-    /// Parse a leading number from a value that may carry a unit suffix ("1.1 dBmV").
-    /// </summary>
-    internal static double? ParseLevel(string raw)
-    {
-        var value = raw.Trim();
-        if (value.Length == 0)
-            return null;
-
-        var end = 0;
-        while (end < value.Length && (char.IsAsciiDigit(value[end]) || value[end] is '-' or '+' or '.'))
-            end++;
-
-        return double.TryParse(value[..end], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
-            ? parsed
-            : null;
-    }
+    /// <summary>A leading number from a value that may carry a unit suffix ("1.1 dBmV").</summary>
+    private static double? ParseLevel(string raw) => CmValues.LeadingNumber(raw);
 
     private static string GetString(JsonElement element, params string[] names)
     {
@@ -585,36 +698,11 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         return client;
     }
 
-    private static string BuildBaseUrl(CmPollContext context)
-    {
-        var port = context.Port > 0 ? context.Port : 80;
-        var scheme = port == 443 ? "https" : "http";
-        var suffix = port is 80 or 443 ? "" : $":{port}";
-        return $"{scheme}://{context.Host}{suffix}";
-    }
-
-    private static JsonDocument? TryParseJson(string json)
-    {
-        try
-        {
-            return JsonDocument.Parse(json);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static string? GetJsonString(JsonElement element, string name)
-        => element.ValueKind == JsonValueKind.Object &&
-           element.TryGetProperty(name, out var value) &&
-           value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-
     public void Dispose()
     {
         _sessions.Clear();
+        _resolvedUsernames.Clear();
+        _fallbackFailedFor.Clear();
     }
 
     private sealed record CgaSession(string Token, CookieContainer Cookies, string DeviceModel);

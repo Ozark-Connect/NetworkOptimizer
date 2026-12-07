@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using NetworkOptimizer.Monitoring.Models;
@@ -32,10 +30,6 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
     /// <inheritdoc/>
     public bool BlankUsernameMeansAdmin => false;
 
-    private const string HnapPath = "/HNAP1/";
-    private const string SoapActionPrefix = "http://purenetworks.com/HNAP1/";
-    private const string RowDelimiter = "|+|";
-    private const char ColumnDelimiter = '^';
     private const int TimeoutSeconds = 15;
 
     /// <summary>
@@ -172,8 +166,8 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
             if (response == null)
                 return (false, "Connected but could not retrieve channel data.");
 
-            var dsCount = CountChannels(response, "GetMotoStatusDownstreamChannelInfoResponse", "MotoConnDownstreamChannel");
-            var usCount = CountChannels(response, "GetMotoStatusUpstreamChannelInfoResponse", "MotoConnUpstreamChannel");
+            var dsCount = CountChannels(response, "GetMotoStatusDownstreamChannelInfo", "MotoConnDownstreamChannel");
+            var usCount = CountChannels(response, "GetMotoStatusUpstreamChannelInfo", "MotoConnUpstreamChannel");
 
             await LogoutAsync(client, baseUrl, cancellationToken);
 
@@ -276,7 +270,7 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
     private async Task<HnapSession?> LoginAsync(
         HttpClient client, string baseUrl, CmPollContext context, CancellationToken cancellationToken)
     {
-        var endpoint = baseUrl + HnapPath;
+        var endpoint = baseUrl + Hnap.Path;
         var username = context.Username ?? "admin";
         var password = context.Password ?? "";
 
@@ -285,29 +279,13 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
         client.DefaultRequestHeaders.Remove("Cookie");
 
         // Phase 1: request challenge
-        var requestPayload = new
-        {
-            Login = new
-            {
-                Action = "request",
-                Username = username,
-                LoginPassword = "",
-                Captcha = "",
-                PrivateLogin = "LoginPassword"
-            }
-        };
-
         using var phase1Response = await PostHnapAsync(
-            client, endpoint, "Login", "withoutloginkey", requestPayload, cancellationToken);
+            client, endpoint, "Login", Hnap.UnauthenticatedKey, Hnap.LoginPayload("request", username, ""), cancellationToken);
 
-        if (phase1Response == null)
+        if (phase1Response == null || Hnap.ReadLogin(phase1Response) is not { } challengeReply)
             return null;
 
-        if (!phase1Response.RootElement.TryGetProperty("LoginResponse", out var loginResp))
-            return null;
-
-        var result = loginResp.GetProperty("LoginResult").GetString();
-        if (result == "FAILED")
+        if (challengeReply.Result == "FAILED")
         {
             _loginBackoffUntil[context.CacheKey] = DateTime.UtcNow + LoginFailureBackoff;
             _logger.LogWarning(
@@ -315,53 +293,27 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
             return null;
         }
 
-        if (!loginResp.TryGetProperty("PublicKey", out var pubKeyEl) ||
-            !loginResp.TryGetProperty("Challenge", out var challengeEl))
+        if (challengeReply.PublicKey == null || challengeReply.ChallengeText == null)
             return null;
 
-        var publicKey = pubKeyEl.GetString() ?? "";
-        var challenge = challengeEl.GetString() ?? "";
+        // Phase 2: authenticate with the derived password; the uid cookie is optional here.
+        var (privateKey, loginPassword) = Hnap.DeriveKeys(
+            Hnap.Digest.Md5, challengeReply.PublicKey, password, challengeReply.ChallengeText);
 
-        // Derive private key: HMAC-MD5(publicKey + password, challenge)
-        var privateKey = HmacMd5Hex(publicKey + password, challenge);
-
-        // Extract uid cookie if provided
-        string? uid = null;
-        if (loginResp.TryGetProperty("Cookie", out var cookieEl))
-            uid = cookieEl.GetString();
-
-        // Phase 2: authenticate with derived password
-        var loginPassword = HmacMd5Hex(privateKey, challenge);
-
-        var authPayload = new
-        {
-            Login = new
-            {
-                Action = "login",
-                Username = username,
-                LoginPassword = loginPassword,
-                Captcha = "",
-                PrivateLogin = "LoginPassword"
-            }
-        };
-
-        var session = new HnapSession(privateKey, uid);
+        var session = new HnapSession(privateKey, challengeReply.Uid);
         ApplySessionCookies(client, session);
 
         using var phase2Response = await PostHnapAsync(
-            client, endpoint, "Login", privateKey, authPayload, cancellationToken);
+            client, endpoint, "Login", privateKey, Hnap.LoginPayload("login", username, loginPassword), cancellationToken);
 
-        if (phase2Response == null)
-            return null;
-
-        if (!phase2Response.RootElement.TryGetProperty("LoginResponse", out var authResp))
+        if (phase2Response == null || Hnap.ReadLogin(phase2Response) is not { } authReply)
             return null;
 
         // Firmware returns OK on success or OK_CHANGED when a password change is being
         // forced; both grant a valid session. FAILED/AUTH_FAIL count toward the modem's
         // 3-strike lockout, so back off before retrying.
-        var authResult = authResp.GetProperty("LoginResult").GetString();
-        if (authResult != "OK" && authResult != "OK_CHANGED")
+        var authResult = authReply.Result;
+        if (!Hnap.IsLoginAccepted(authResult))
         {
             _loginBackoffUntil[context.CacheKey] = DateTime.UtcNow + LoginFailureBackoff;
             _logger.LogWarning(
@@ -384,34 +336,22 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
         HttpClient client, string baseUrl, HnapSession session,
         string[] actions, CancellationToken cancellationToken)
     {
-        var endpoint = baseUrl + HnapPath;
+        var endpoint = baseUrl + Hnap.Path;
 
         // Each poll uses a fresh HttpClient, so re-apply the session cookies here
         // rather than relying on the client that performed the login.
         ApplySessionCookies(client, session);
 
-        var innerDict = new Dictionary<string, string>();
-        foreach (var action in actions)
-            innerDict[action] = "";
-
-        var payload = new Dictionary<string, object>
-        {
-            ["GetMultipleHNAPs"] = innerDict
-        };
-
         var response = await PostHnapAsync(
-            client, endpoint, "GetMultipleHNAPs", session.PrivateKey, payload, cancellationToken);
+            client, endpoint, "GetMultipleHNAPs", session.PrivateKey, Hnap.MultiplePayload(actions), cancellationToken);
 
         if (response == null)
             return null;
 
-        if (response.RootElement.TryGetProperty("GetMultipleHNAPsResponse", out var multiResp) &&
-            multiResp.TryGetProperty("GetMultipleHNAPsResult", out var multiResult) &&
-            multiResult.GetString() == "OK")
-        {
+        if (Hnap.IsMultipleOk(response, actions))
             return response;
-        }
 
+        response.Dispose();
         return null;
     }
 
@@ -419,8 +359,8 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
         HttpClient client, string endpoint, string action, string privateKey,
         object payload, CancellationToken cancellationToken)
     {
-        var hnapAuth = MakeHnapAuth(action, privateKey);
-        var soapAction = $"\"{SoapActionPrefix}{action}\"";
+        var hnapAuth = Hnap.Auth(Hnap.Digest.Md5, action, privateKey);
+        var soapAction = Hnap.SoapAction(action);
 
         var json = JsonSerializer.Serialize(payload);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
@@ -470,7 +410,7 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
         }
     }
 
-    private CableModemStats ParseResponse(JsonDocument response, CmPollContext context)
+    internal static CableModemStats ParseResponse(JsonDocument response, CmPollContext context)
     {
         var stats = new CableModemStats
         {
@@ -480,115 +420,41 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
             DeviceModel = "Motorola",
         };
 
-        var root = response.RootElement;
-        if (!root.TryGetProperty("GetMultipleHNAPsResponse", out var multiResp))
+        if (!response.RootElement.TryGetProperty("GetMultipleHNAPsResponse", out _))
             return stats;
 
-        // Parse downstream channels from pipe-delimited table string
-        if (multiResp.TryGetProperty("GetMotoStatusDownstreamChannelInfoResponse", out var dsResp) &&
-            dsResp.TryGetProperty("MotoConnDownstreamChannel", out var dsData))
-        {
-            var tableStr = dsData.GetString();
-            if (!string.IsNullOrWhiteSpace(tableStr))
-                ParseDownstreamTable(tableStr, stats);
-        }
+        Hnap.ParseDownstreamRows(Hnap.Field(response, "GetMotoStatusDownstreamChannelInfo", "MotoConnDownstreamChannel"), stats);
+        Hnap.ParseUpstreamRows(Hnap.Field(response, "GetMotoStatusUpstreamChannelInfo", "MotoConnUpstreamChannel"), stats);
 
-        // Parse upstream channels
-        if (multiResp.TryGetProperty("GetMotoStatusUpstreamChannelInfoResponse", out var usResp) &&
-            usResp.TryGetProperty("MotoConnUpstreamChannel", out var usData))
-        {
-            var tableStr = usData.GetString();
-            if (!string.IsNullOrWhiteSpace(tableStr))
-                ParseUpstreamTable(tableStr, stats);
-        }
-
-        // Extract software version for model identification
-        if (multiResp.TryGetProperty("GetMotoStatusSoftwareResponse", out var swResp) &&
-            swResp.TryGetProperty("StatusSoftwareCustomerVer", out var verEl))
-        {
-            var version = verEl.GetString();
-            if (!string.IsNullOrWhiteSpace(version))
-            {
-                // Version strings like "8611-19.2.18" contain the model number
-                if (version.StartsWith("8611", StringComparison.Ordinal))
-                    stats.DeviceModel = "Motorola MB8611";
-                else if (version.StartsWith("8600", StringComparison.Ordinal))
-                    stats.DeviceModel = "Motorola MB8600";
-                else
-                    stats.DeviceModel = $"Motorola ({version.Split('-')[0]})";
-            }
-        }
+        if (DeviceModel(
+                Hnap.Field(response, "GetMotoStatusSoftware", "StatusSoftwareSfVer"),
+                Hnap.Field(response, "GetMotoStatusSoftware", "StatusSoftwareCustomerVer")) is { } model)
+            stats.DeviceModel = model;
 
         return stats;
     }
 
     /// <summary>
-    /// Parse downstream table string. Columns: Channel, Lock Status, Modulation,
-    /// Channel ID, Freq. (MHz), Pwr (dBmV), SNR (dB), Corrected, Uncorrected.
-    /// Rows delimited by |+|, columns by ^.
+    /// The model from the software versions, which start with it ("8611-19.2.18"). MB8611 firmware
+    /// puts it in the SfVer field and an ISP label ("Prod_19.2_d31") in CustomerVer; MB8600 has it in
+    /// both. Null when neither version is set.
     /// </summary>
-    private void ParseDownstreamTable(string tableStr, CableModemStats stats)
+    internal static string? DeviceModel(string? sfVer, string? customerVer)
     {
-        foreach (var row in tableStr.Split(RowDelimiter))
+        foreach (var version in new[] { sfVer, customerVer })
         {
-            var cols = row.Split(ColumnDelimiter);
-            if (cols.Length < 9) continue;
-
-            var channel = new DsChannel
-            {
-                ChannelId = ParseInt(cols[3]),
-                LockStatus = cols[1].Trim(),
-                Modulation = cols[2].Trim(),
-                Frequency = ParseFrequency(cols[4]),
-                Power = ParseDouble(cols[5]),
-                Snr = ParseDouble(cols[6]),
-                Correctables = ParseLong(cols[7]),
-                Uncorrectables = ParseLong(cols[8]),
-            };
-
-            if (channel.ChannelId > 0 || !string.IsNullOrWhiteSpace(channel.LockStatus))
-                stats.DownstreamChannels.Add(channel);
+            if (version == null) continue;
+            if (version.StartsWith("8611", StringComparison.Ordinal))
+                return "Motorola MB8611";
+            if (version.StartsWith("8600", StringComparison.Ordinal))
+                return "Motorola MB8600";
         }
+
+        return string.IsNullOrWhiteSpace(customerVer) ? null : $"Motorola ({customerVer.Split('-')[0]})";
     }
 
-    /// <summary>
-    /// Parse upstream table string. Columns: Channel, Lock Status, Channel Type,
-    /// Channel ID, Symb. Rate (Ksym/sec), Freq. (MHz), Pwr (dBmV).
-    /// </summary>
-    private void ParseUpstreamTable(string tableStr, CableModemStats stats)
-    {
-        foreach (var row in tableStr.Split(RowDelimiter))
-        {
-            var cols = row.Split(ColumnDelimiter);
-            if (cols.Length < 7) continue;
-
-            var channel = new UsChannel
-            {
-                ChannelId = ParseInt(cols[3]),
-                LockStatus = cols[1].Trim(),
-                ChannelType = cols[2].Trim(),
-                SymbolRate = ParseLong(cols[4]),
-                Frequency = ParseFrequency(cols[5]),
-                Power = ParseDouble(cols[6]) ?? 0,
-            };
-
-            if (channel.ChannelId > 0 || !string.IsNullOrWhiteSpace(channel.LockStatus))
-                stats.UpstreamChannels.Add(channel);
-        }
-    }
-
-    private int CountChannels(JsonDocument response, string responseKey, string channelKey)
-    {
-        if (response.RootElement.TryGetProperty("GetMultipleHNAPsResponse", out var multiResp) &&
-            multiResp.TryGetProperty(responseKey, out var resp) &&
-            resp.TryGetProperty(channelKey, out var data))
-        {
-            var str = data.GetString();
-            if (!string.IsNullOrWhiteSpace(str))
-                return str.Split(RowDelimiter).Length;
-        }
-        return 0;
-    }
+    internal static int CountChannels(JsonDocument response, string action, string channelKey) =>
+        Hnap.CountRows(Hnap.Field(response, action, channelKey));
 
     /// <summary>
     /// Build the base URL for the given scheme. A user-specified non-default port is
@@ -598,7 +464,7 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
     /// though the modem's TLS is otherwise standard and a browser connects fine). The
     /// HTML web UI redirects HTTP to HTTPS, but the /HNAP1/ endpoint answers over HTTP.
     /// </summary>
-    private static string BuildBaseUrl(CmPollContext context, bool useHttps)
+    internal static string BuildBaseUrl(CmPollContext context, bool useHttps)
     {
         if (useHttps)
         {
@@ -610,29 +476,6 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
         var port = context.Port is > 0 and not 443 ? context.Port : 80;
         var portSuffix = port == 80 ? "" : $":{port}";
         return $"http://{context.Host}{portSuffix}";
-    }
-
-    /// <summary>
-    /// Compute HNAP_AUTH header: HMAC-MD5(privateKey, timestamp + soapActionUri) in hex, space, timestamp.
-    /// </summary>
-    private static string MakeHnapAuth(string action, string privateKey)
-    {
-        var timestamp = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() % 2000000000000).ToString();
-        var soapActionUri = $"\"{SoapActionPrefix}{action}\"";
-        var message = timestamp + soapActionUri;
-
-        var hmac = HmacMd5Hex(privateKey, message);
-        return $"{hmac} {timestamp}";
-    }
-
-    /// <summary>
-    /// HMAC-MD5(key, message) → uppercase hex string.
-    /// </summary>
-    private static string HmacMd5Hex(string key, string message)
-    {
-        using var hmac = new HMACMD5(Encoding.UTF8.GetBytes(key));
-        var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(message));
-        return Convert.ToHexString(hash);
     }
 
     private static void ApplySessionCookies(HttpClient client, HnapSession session)
@@ -673,58 +516,6 @@ public sealed class MotorolaHnapProvider : ICableModemProvider, IDisposable
                 { "Cache-Control", "no-cache" },
             },
         };
-    }
-
-    private static int ParseInt(string text)
-    {
-        var cleaned = StripUnits(text);
-        return int.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    private static long ParseLong(string text)
-    {
-        var cleaned = StripUnits(text);
-        return long.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    private static double? ParseDouble(string text)
-    {
-        var cleaned = StripUnits(text);
-        return double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) ? val : null;
-    }
-
-    /// <summary>
-    /// Parse a channel table frequency into Hz. Motorola tables report frequency in MHz
-    /// with a decimal point (e.g. "711.0"); some firmware reports raw Hz (e.g. "711000000").
-    /// Values below 100,000 are treated as MHz.
-    /// </summary>
-    private static long ParseFrequency(string text)
-    {
-        var cleaned = StripUnits(text);
-        if (!double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
-            return 0;
-
-        return val < 100_000 ? (long)(val * 1_000_000) : (long)val;
-    }
-
-    private static string StripUnits(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return "";
-
-        var cleaned = text.Trim();
-        string[] units = ["Ksym/sec", "Msym/sec", "dBmV", "dB", "MHz", "Hz"];
-        foreach (var unit in units)
-        {
-            var idx = cleaned.IndexOf(unit, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                cleaned = cleaned[..idx];
-                break;
-            }
-        }
-
-        return cleaned.Trim();
     }
 
     public void Dispose()

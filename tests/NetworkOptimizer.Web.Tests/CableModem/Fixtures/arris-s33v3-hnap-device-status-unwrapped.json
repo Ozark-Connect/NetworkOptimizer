@@ -1,0 +1,10 @@
+{
+  "GetArrisDeviceStatusResponse": {
+    "FirmwareVersion": "AT01.01.018.042324_S3.03.735",
+    "InternetConnection": "Connected",
+    "DownstreamFrequency": "525000000 Hz",
+    "StatusSoftwareModelName": "S33v3",
+    "StatusSoftwareModelName2": "S33v3",
+    "GetArrisDeviceStatusResult": "OK"
+  }
+}

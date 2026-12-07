@@ -893,15 +893,15 @@ public sealed class NetgearCmProvider : ICableModemProvider
                         var val = cells[j].InnerText.Trim();
                         switch (headers[j])
                         {
-                            case "channel": channel.ChannelId = ParseInt(val); break;
-                            case "channelid": channel.ChannelId = ParseInt(val); break;
+                            case "channel": channel.ChannelId = CmValues.ParseInt(val); break;
+                            case "channelid": channel.ChannelId = CmValues.ParseInt(val); break;
                             case "lockstatus": channel.LockStatus = val; break;
                             case "modulation": channel.Modulation = val; break;
-                            case "frequency": channel.Frequency = ParseFrequency(val); break;
-                            case "power": channel.Power = ParseDouble(val); break;
-                            case "snr": case "snr/mer": channel.Snr = ParseDouble(val); break;
-                            case "correctables": case "corrected": channel.Correctables = ParseLong(val); break;
-                            case "uncorrectables": channel.Uncorrectables = ParseLong(val); break;
+                            case "frequency": channel.Frequency = CmValues.ParseFrequencyHz(val); break;
+                            case "power": channel.Power = CmValues.ParseDouble(val); break;
+                            case "snr": case "snr/mer": channel.Snr = CmValues.ParseDouble(val); break;
+                            case "correctables": case "corrected": channel.Correctables = CmValues.ParseLong(val); break;
+                            case "uncorrectables": channel.Uncorrectables = CmValues.ParseLong(val); break;
                         }
                     }
                     stats.DownstreamChannels.Add(channel);
@@ -930,12 +930,12 @@ public sealed class NetgearCmProvider : ICableModemProvider
                         var val = cells[j].InnerText.Trim();
                         switch (headers[j])
                         {
-                            case "channel": channel.ChannelId = ParseInt(val); break;
-                            case "channelid": channel.ChannelId = ParseInt(val); break;
+                            case "channel": channel.ChannelId = CmValues.ParseInt(val); break;
+                            case "channelid": channel.ChannelId = CmValues.ParseInt(val); break;
                             case "lockstatus": channel.LockStatus = val; break;
                             case "uschanneltype": case "channeltype": channel.ChannelType = val; break;
-                            case "frequency": channel.Frequency = ParseFrequency(val); break;
-                            case "power": channel.Power = ParseDouble(val); break;
+                            case "frequency": channel.Frequency = CmValues.ParseFrequencyHz(val); break;
+                            case "power": channel.Power = CmValues.ParseDouble(val); break;
                             case "symbolrate": channel.SymbolRate = ParseSymbolRate(val); break;
                         }
                     }
@@ -971,12 +971,12 @@ public sealed class NetgearCmProvider : ICableModemProvider
                     {
                         LockStatus = f[1],
                         Modulation = f[2],
-                        ChannelId = ParseInt(f[3]),
-                        Frequency = ParseFrequency(f[4]),
-                        Power = ParseDouble(f[5]),
-                        Snr = ParseDouble(f[6]),
-                        Correctables = f.Count > 7 ? ParseLong(f[7]) : 0,
-                        Uncorrectables = f.Count > 8 ? ParseLong(f[8]) : 0,
+                        ChannelId = CmValues.ParseInt(f[3]),
+                        Frequency = CmValues.ParseFrequencyHz(f[4]),
+                        Power = CmValues.ParseDouble(f[5]),
+                        Snr = CmValues.ParseDouble(f[6]),
+                        Correctables = f.Count > 7 ? CmValues.ParseLong(f[7]) : 0,
+                        Uncorrectables = f.Count > 8 ? CmValues.ParseLong(f[8]) : 0,
                     });
                 }
             }
@@ -995,10 +995,10 @@ public sealed class NetgearCmProvider : ICableModemProvider
                     {
                         LockStatus = f[1],
                         ChannelType = f[2],
-                        ChannelId = ParseInt(f[3]),
+                        ChannelId = CmValues.ParseInt(f[3]),
                         SymbolRate = ParseSymbolRate(f[4]),
-                        Frequency = ParseFrequency(f[5]),
-                        Power = ParseDouble(f[6]),
+                        Frequency = CmValues.ParseFrequencyHz(f[5]),
+                        Power = CmValues.ParseDouble(f[6]),
                     });
                 }
             }
@@ -1020,10 +1020,10 @@ public sealed class NetgearCmProvider : ICableModemProvider
                 {
                     LockStatus = f[1],
                     Modulation = "OFDM",
-                    ChannelId = ParseInt(f[3]),
-                    Frequency = ParseFrequency(f[4]),
-                    Power = ParseDouble(f[5]),
-                    Snr = ParseDouble(f[6]),
+                    ChannelId = CmValues.ParseInt(f[3]),
+                    Frequency = CmValues.ParseFrequencyHz(f[4]),
+                    Power = CmValues.ParseDouble(f[5]),
+                    Snr = CmValues.ParseDouble(f[6]),
                 });
             }
         }
@@ -1039,9 +1039,9 @@ public sealed class NetgearCmProvider : ICableModemProvider
                 {
                     LockStatus = f[1],
                     ChannelType = "OFDMA",
-                    ChannelId = ParseInt(f[3]),
-                    Frequency = ParseFrequency(f[4]),
-                    Power = ParseDouble(f[5]),
+                    ChannelId = CmValues.ParseInt(f[3]),
+                    Frequency = CmValues.ParseFrequencyHz(f[4]),
+                    Power = CmValues.ParseDouble(f[5]),
                 });
             }
         }
@@ -1090,74 +1090,12 @@ public sealed class NetgearCmProvider : ICableModemProvider
     }
 
     /// <summary>
-    /// Parse integer from text, stripping any non-numeric content.
-    /// </summary>
-    private static int ParseInt(string text)
-    {
-        var cleaned = StripUnits(text);
-        return int.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    /// <summary>
-    /// Parse long from text, stripping any non-numeric content.
-    /// </summary>
-    private static long ParseLong(string text)
-    {
-        var cleaned = StripUnits(text);
-        return long.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    /// <summary>
-    /// Parse double from text, stripping units like dBmV, dB.
-    /// </summary>
-    private static double? ParseDouble(string text)
-    {
-        var cleaned = StripUnits(text);
-        return double.TryParse(cleaned, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var val) ? val : null;
-    }
-
-    /// <summary>
-    /// Parse frequency value, stripping " Hz" suffix and returning as long (Hz).
-    /// </summary>
-    private static long ParseFrequency(string text)
-    {
-        var cleaned = StripUnits(text);
-        return long.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    /// <summary>
     /// Parse symbol rate, stripping " Ksym/sec" suffix.
     /// </summary>
     private static long ParseSymbolRate(string text)
     {
-        var cleaned = StripUnits(text);
+        var cleaned = CmValues.StripUnits(text);
         return long.TryParse(cleaned, out var val) ? val : 0;
     }
 
-    /// <summary>
-    /// Remove common unit suffixes from cable modem values.
-    /// Handles: dBmV, dB, Hz, Ksym/sec, and whitespace.
-    /// </summary>
-    private static string StripUnits(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return "";
-
-        var cleaned = text.Trim();
-
-        // Remove common unit suffixes (order matters - longer first)
-        string[] units = { "Ksym/sec", "dBmV", "dB", "Hz", "Msym/sec" };
-        foreach (var unit in units)
-        {
-            var idx = cleaned.IndexOf(unit, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                cleaned = cleaned[..idx];
-                break;
-            }
-        }
-
-        return cleaned.Trim();
-    }
 }

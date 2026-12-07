@@ -1,0 +1,12 @@
+{
+  "GetArrisDeviceStatusResponse": {
+    "FirmwareVersion": "TB01.03.001.10_012022_212.S3",
+    "InternetConnection": "Connected",
+    "DownstreamFrequency": "567000000 Hz",
+    "DownstreamSignalPower": "3 dBmV",
+    "DownstreamSignalSnr": "41 dB",
+    "StatusSoftwareModelName": "S33v2",
+    "StatusSoftwareModelName2": "S33v2",
+    "GetArrisDeviceStatusResult": "OK"
+  }
+}

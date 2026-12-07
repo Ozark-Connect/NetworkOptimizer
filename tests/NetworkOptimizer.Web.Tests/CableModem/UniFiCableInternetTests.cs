@@ -254,7 +254,7 @@ public class UniFiCableInternetTests
     [InlineData("n/a", 0L)]
     public void ParseFrequencyHz_HandlesMhzHzAndUnits(string? text, long expected)
     {
-        UciStatsMapper.ParseFrequencyHz(text).Should().Be(expected);
+        CmValues.ParseFrequencyHz(text).Should().Be(expected);
     }
 
     // ---- Event log ----
@@ -284,10 +284,12 @@ public class UniFiCableInternetTests
     [InlineData("Ranging Request Retries exhausted;CM-MAC=x;", CmEventKinds.RangingFailure)]
     [InlineData("Unicast Ranging Received Abort Response - Re-initializing MAC", CmEventKinds.RangingFailure)]
     [InlineData("No Ranging Response received - T3 time-out", CmEventKinds.T3Timeout)]
+    [InlineData("Unicast Maintenance Ranging attempted - No response - Retries exhausted;CM-MAC=x;", CmEventKinds.RangingFailure)]
+    [InlineData("16 consecutive T3 timeouts while trying to range on upstream channel 8;CM-MAC=x;", CmEventKinds.T3Timeout)]
     [InlineData("SYNC Timing Synchronization failure - Loss of Sync", null)]
     public void Classify_GoesByStandardText(string text, string? expected)
     {
-        UciStatsMapper.Classify(text).Should().Be(expected);
+        CmEventLog.Classify(text).Should().Be(expected);
     }
 
     [Fact]
@@ -452,7 +454,7 @@ public class UniFiCableInternetTests
     [InlineData(typeof(SagemcomF3896Provider), CmCredentialRequirement.None, false)]
     [InlineData(typeof(FritzBoxCableProvider), CmCredentialRequirement.Required, false)]
     [InlineData(typeof(HitronCodaProvider), CmCredentialRequirement.Required, false)]
-    [InlineData(typeof(TechnicolorCgaProvider), CmCredentialRequirement.Required, true)]
+    [InlineData(typeof(TechnicolorCgaProvider), CmCredentialRequirement.Optional, true)]
     [InlineData(typeof(NetgearCmProvider), CmCredentialRequirement.Optional, false)]
     [InlineData(typeof(VodafoneStationProvider), CmCredentialRequirement.Required, true)]
     [InlineData(typeof(XfinityGatewayProvider), CmCredentialRequirement.Required, false)]

@@ -277,6 +277,6 @@ public class XfinityGatewayProviderTests
     [InlineData(443, "https://192.0.2.10")]
     public void BuildBaseUrl_Port443MeansHttps(int port, string expected)
     {
-        XfinityGatewayProvider.BuildBaseUrl(Context(port: port)).Should().Be(expected);
+        CmHttp.BaseUrl(Context(port: port)).Should().Be(expected);
     }
 }
