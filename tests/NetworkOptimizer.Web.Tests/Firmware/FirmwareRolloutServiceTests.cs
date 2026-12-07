@@ -699,7 +699,7 @@ public class FirmwareRolloutServiceTests
     public async Task StartNowAsync_DefersToTheHealthGateUnlessTheAdminOverridesIt()
     {
         using var harness = HarnessWithTwoAps();
-        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open");
+        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open", RolloutHealthSource.CriticalAlert);
 
         var deferredId = await harness.Service.StartNowAsync(Settings(), overrideHealthGate: false);
         var deferred = await harness.Repository.GetPlanAsync(deferredId);

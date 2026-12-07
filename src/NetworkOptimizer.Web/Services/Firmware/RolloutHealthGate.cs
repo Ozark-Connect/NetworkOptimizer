@@ -4,16 +4,26 @@ using NetworkOptimizer.Core.Enums;
 
 namespace NetworkOptimizer.Web.Services.Firmware;
 
+/// <summary>What held a rollout's start, so the page can link to it.</summary>
+public enum RolloutHealthSource
+{
+    /// <summary>An open critical alert (Alerts &amp; Schedule - Active Alerts).</summary>
+    CriticalAlert,
+    /// <summary>A fabric link well below its usual score (Monitoring - LAN Health).</summary>
+    LanHealth,
+}
+
 /// <summary>Whether the site is in a fit state to start taking devices down.</summary>
 /// <param name="Healthy">True when nothing objects to starting.</param>
 /// <param name="Reason">What is wrong, for the postpone alert.</param>
-public sealed record RolloutHealthVerdict(bool Healthy, string? Reason = null)
+/// <param name="Source">What objected, when something did.</param>
+public sealed record RolloutHealthVerdict(bool Healthy, string? Reason = null, RolloutHealthSource? Source = null)
 {
     /// <summary>Nothing objects.</summary>
     public static RolloutHealthVerdict Ok() => new(true);
 
     /// <summary>Something objects.</summary>
-    public static RolloutHealthVerdict Blocked(string reason) => new(false, reason);
+    public static RolloutHealthVerdict Blocked(string reason, RolloutHealthSource source) => new(false, reason, source);
 }
 
 /// <summary>
@@ -96,7 +106,8 @@ public class RolloutHealthGate : IRolloutHealthGate
         var worst = unhealthy.OrderBy(l => l.Score).First();
         return RolloutHealthVerdict.Blocked(unhealthy.Count == 1
             ? $"LAN Health shows {worst.Name} at {worst.Score:0}, well below its normal score"
-            : $"LAN Health shows {unhealthy.Count} fabric links well below their normal scores (including {worst.Name} at {worst.Score:0})");
+            : $"LAN Health shows {unhealthy.Count} fabric links well below their normal scores (including {worst.Name} at {worst.Score:0})",
+            RolloutHealthSource.LanHealth);
     }
 
     /// <summary>
@@ -122,6 +133,6 @@ public class RolloutHealthGate : IRolloutHealthGate
         var reason = criticals.Count == 1
             ? $"a critical alert is open ({first})"
             : $"{criticals.Count} critical alerts are open (including {first})";
-        return RolloutHealthVerdict.Blocked(reason);
+        return RolloutHealthVerdict.Blocked(reason, RolloutHealthSource.CriticalAlert);
     }
 }

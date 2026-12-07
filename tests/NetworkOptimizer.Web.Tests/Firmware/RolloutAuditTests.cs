@@ -37,7 +37,7 @@ public class RolloutAuditTests
     public async Task HealthGatePostpone_IsAuditedWithTheReason()
     {
         using var harness = new RolloutHarness();
-        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)");
+        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)", RolloutHealthSource.CriticalAlert);
         await harness.SeedScheduledPlanAsync(
             Document(Wave(1, PlanStep(ApMac))), RolloutHarness.Start, Step(ApMac));
 

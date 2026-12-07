@@ -452,6 +452,21 @@ public class RolloutPlanDocument
     public int? WaitingApprovalWave { get; set; }
 
     /// <summary>
+    /// Why the start-time health check last held this plan, for the banner on Firmware Rollout. Null when it
+    /// never held the plan.
+    /// </summary>
+    public string? HealthPostponeReason { get; set; }
+
+    /// <summary>What held the start, alongside <see cref="HealthPostponeReason"/>.</summary>
+    public RolloutHealthSource? HealthPostponeSource { get; set; }
+
+    /// <summary>
+    /// The start the health hold moved the plan to. The banner shows only while the plan still waits for this
+    /// start, so any later reschedule (Set Time, Advance 24h, Postpone) retires it without clearing anything.
+    /// </summary>
+    public DateTime? HealthPostponedStartAt { get; set; }
+
+    /// <summary>
     /// The start the fixed pre-start reminder has already gone out for. Keyed to the start rather
     /// than a boolean so postponing re-arms it, and persisted because the reminder window is
     /// crossed once but the tick that watches for it runs every 30 seconds.

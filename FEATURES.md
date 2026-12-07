@@ -529,6 +529,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - Live map and step table; pause, resume, abort, postpone, deploy now, re-plan
 - **Clear to Deploy?** before a scheduled start: who is using the WAN right now, to decide whether to deploy now
 - Health gate postpones a scheduled start while critical alerts opened since it was booked are open
+  - A **Firmware Rollout Postponed** banner on the page says why and when it retries, with a link to the Active Alerts or LAN Health it waited on
 - Postponing or rescheduling updates the open **Firmware Rollout Scheduled** alert with the new start
 - A dark console or dropped agent pauses the rollout instead of failing it
 - Canaries are online devices; a device offline at its turn is skipped, not failed
@@ -681,8 +682,8 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included
   - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
-- **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
   - Per-network exclusions for each check (DNAT / port 53, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
+- **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
 - **Console Access** - API Keys and Local Admin accounts unused for 7+ days (when the UniFi Console Connection can read them)
 - **Gateway Firewall** - checks the gateway enforces your configuration: WANs and networks in their zones, every enabled policy present, disabled ones gone (Gateway SSH)
   - Automatic Blocking on the gateway's [On-Site Agent](#on-site-agent): rules hooked in once, unchanged, and holding the blocklist

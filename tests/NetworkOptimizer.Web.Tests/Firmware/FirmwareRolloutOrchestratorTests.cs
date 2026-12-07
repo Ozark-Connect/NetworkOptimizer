@@ -1408,7 +1408,7 @@ public class FirmwareRolloutOrchestratorTests
     public async Task ScheduledStartOnAnUnhealthySite_PostponesOneWindowAndSaysWhy()
     {
         using var harness = new RolloutHarness();
-        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)");
+        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)", RolloutHealthSource.CriticalAlert);
         var plan = await harness.SeedScheduledPlanAsync(
             Document(Wave(1, PlanStep(ApMac))),
             RolloutHarness.Start,
@@ -1424,10 +1424,26 @@ public class FirmwareRolloutOrchestratorTests
     }
 
     [Fact]
+    public async Task AHealthPostpone_RecordsWhyAndTheStartItSet_ForTheBanner()
+    {
+        using var harness = new RolloutHarness();
+        harness.Health.Verdict = RolloutHealthVerdict.Blocked("LAN Health shows Core Uplink at 41, well below its normal score", RolloutHealthSource.LanHealth);
+        var plan = await harness.SeedScheduledPlanAsync(Document(Wave(1, PlanStep(ApMac))), RolloutHarness.Start, Step(ApMac));
+
+        await harness.TickAsync();
+
+        var stored = await harness.PlanAsync(plan.Id);
+        var document = JsonSerializer.Deserialize<RolloutPlanDocument>(stored!.PlanJson)!;
+        document.HealthPostponeReason.Should().Contain("Core Uplink");
+        document.HealthPostponeSource.Should().Be(RolloutHealthSource.LanHealth);
+        document.HealthPostponedStartAt.Should().Be(stored.ScheduledStartAt);
+    }
+
+    [Fact]
     public async Task ManualStart_OverridesTheHealthGate()
     {
         using var harness = new RolloutHarness();
-        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)");
+        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)", RolloutHealthSource.CriticalAlert);
         var plan = await harness.SeedScheduledPlanAsync(
             Document(Wave(1, PlanStep(ApMac))),
             RolloutHarness.Start.AddDays(1),
@@ -1541,7 +1557,7 @@ public class FirmwareRolloutOrchestratorTests
     public async Task HealthPostpone_RestatesTheOpenAlertsAndSaysWhenItTriesAgain()
     {
         using var harness = new RolloutHarness();
-        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)");
+        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)", RolloutHealthSource.CriticalAlert);
         var plan = await harness.SeedScheduledPlanAsync(Document(Wave(1, PlanStep(ApMac))), RolloutHarness.Start, Step(ApMac));
 
         await harness.TickAsync();
