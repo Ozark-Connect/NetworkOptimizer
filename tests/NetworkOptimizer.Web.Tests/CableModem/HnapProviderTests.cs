@@ -84,6 +84,7 @@ public class HnapProviderTests
     [InlineData("arris-s33-hnap-channels.json", 32, 740_000_000L, 4)]
     [InlineData("arris-s33v2-hnap-channels.json", 26, 567_000_000L, 5)]
     [InlineData("arris-s33v3-hnap-channels.json", 33, 525_000_000L, 6)]
+    [InlineData("arris-sb8200-hnap-channels.json", 33, 237_000_000L, 4)]
     public void ParseHnap_ReadsRealS33Tables(string fixture, int downstream, long firstFrequency, int upstream)
     {
         using var channels = Fixture(fixture);
@@ -97,6 +98,55 @@ public class HnapProviderTests
     }
 
     [Fact]
+    public void ParseHnap_ReadsTheRealSb8200HnapCapture()
+    {
+        using var device = Fixture("arris-sb8200-hnap-device-status.json");
+        using var channels = Fixture("arris-sb8200-hnap-channels.json");
+
+        var stats = ArrisSurfboardHnapProvider.ParseHnap(device, channels, Context);
+
+        stats.DeviceModel.Should().Be("ARRIS SB8200");
+        stats.DownstreamChannels[0].Should().BeEquivalentTo(new
+        {
+            ChannelId = 21,
+            LockStatus = "Locked",
+            Modulation = "QAM256",
+            Frequency = 237_000_000L,
+            Power = 9.0,
+            Snr = 41.0,
+            Correctables = 12359L,
+            Uncorrectables = 59750L,
+        });
+        stats.DownstreamChannels[^1].Should().BeEquivalentTo(new { ChannelId = 159, Modulation = "OFDM PLC", Frequency = 300_000_000L });
+        stats.UpstreamChannels[^1].Should().BeEquivalentTo(new
+        {
+            ChannelId = 4,
+            ChannelType = "SC-QAM",
+            Frequency = 17_600_000L,
+            Power = 28.3,
+            SymbolRate = 6_400_000L,
+        });
+    }
+
+    [Fact]
+    public void ArrisLog_Sb8200HnapFirmware_ReadsTheSplitFieldLog()
+    {
+        using var log = Fixture("arris-sb8200-hnap-log.json");
+        var list = Hnap.Field(log, "GetCustomerStatusLog", "CustomerStatusLogList");
+        // The capture's modem clock read 14:24:57 on 18 May; read here as UTC.
+        var capturedAt = new DateTime(2026, 5, 18, 14, 25, 0, DateTimeKind.Utc);
+
+        var events = ArrisSurfboardHnapProvider.ParseCustomerStatusLog(list, capturedAt, TimeZoneInfo.Utc);
+
+        events.Should().HaveCount(100).And.OnlyContain(e => e.Time != null);
+        events[0].Time.Should().Be(new DateTime(2026, 5, 18, 13, 58, 0, DateTimeKind.Utc));
+        events[0].Text.Should().Be("Started Unicast Maintenance Ranging - No Response received - T3 time-out");
+        events[^1].Time.Should().Be(new DateTime(2026, 5, 18, 14, 22, 27, DateTimeKind.Utc));
+        events[^1].Level.Should().Be("Warning");
+        events.Select(e => e.Time).Should().BeInAscendingOrder();
+    }
+
+    [Fact]
     public void Motorola_ParseResponse_ReadsTheRealMb8611Capture()
     {
         using var status = Fixture("motorola-mb8611-hnap-status.json");
@@ -106,7 +156,12 @@ public class HnapProviderTests
         stats.DownstreamChannels.Should().NotBeEmpty();
         stats.DownstreamChannels[0].Should().BeEquivalentTo(new
         {
-            ChannelId = 20, LockStatus = "Locked", Modulation = "QAM256", Frequency = 543_000_000L, Power = 1.4, Snr = 45.1,
+            ChannelId = 20,
+            LockStatus = "Locked",
+            Modulation = "QAM256",
+            Frequency = 543_000_000L,
+            Power = 1.4,
+            Snr = 45.1,
         });
         stats.UpstreamChannels.Should().NotBeEmpty();
         MotorolaHnapProvider.CountChannels(status, "GetMotoStatusDownstreamChannelInfo", "MotoConnDownstreamChannel")
