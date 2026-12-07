@@ -15,6 +15,7 @@ const (
 	ProbeUbus        = "ubus"
 	ProbeStahtd      = "stahtd"
 	ProbeAthstats    = "athstats"
+	ProbeThermal     = "thermal"
 )
 
 // ProbeResult is one capability, resolved by behavior. Only the hostapd control socket is fatal;
@@ -109,6 +110,7 @@ func refreshProbes(ctx context.Context, cfg *Config, previous ProbeSet) ProbeSet
 
 	set.Results = append(set.Results, probeStahtd(cfg, now))
 	set.Results = append(set.Results, probeAthstats(ctx, set.Radios, now))
+	set.Results = append(set.Results, thermalProbeResult(collectThermal(ctx, set.Radios, now), now))
 
 	return set
 }

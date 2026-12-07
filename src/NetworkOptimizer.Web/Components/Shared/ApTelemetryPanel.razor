@@ -490,6 +490,7 @@
         ["ubus"] = ("Client lists and control inventory", "ubus"),
         ["stahtd"] = ("Roam events with timing", "stahtd"),
         ["athstats"] = ("Radio airtime counters", "athstats"),
+        ["thermal"] = ("CPU and radio temperatures", "thermaltool"),
     };
 
     private static string ProbeLabel(string name) => ProbeNames.TryGetValue(name, out var p) ? p.Label : name;

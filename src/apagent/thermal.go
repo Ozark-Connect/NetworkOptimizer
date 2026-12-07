@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -143,4 +144,25 @@ func collectThermal(ctx context.Context, radios []string, now time.Time) Thermal
 		}
 	}
 	return state
+}
+
+// thermalProbeResult passes when any SoC zone or radio sensor reads. Zones alone still give the
+// CPU temperature; radio sensors alone still give radio temperatures and throttling.
+func thermalProbeResult(state ThermalState, now time.Time) ProbeResult {
+	r := ProbeResult{Name: ProbeThermal, CheckedAt: now,
+		Degrades: "no CPU or radio temperatures on Device Stats, and no radio thermal throttling alerts"}
+	var sensed []string
+	for _, rt := range state.Radios {
+		if rt.TempC != nil {
+			sensed = append(sensed, rt.Radio)
+		}
+	}
+	zones := fmt.Sprintf("%d thermal zones", len(state.Zones))
+	radios := "no radio sensor from thermaltool"
+	if len(sensed) > 0 {
+		radios = "thermaltool sensors on " + strings.Join(sensed, ", ")
+	}
+	r.Available = len(state.Zones) > 0 || len(sensed) > 0
+	r.Detail = zones + "; " + radios
+	return r
 }

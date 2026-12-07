@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseThermaltoolReadsSensorLevelAndThrottleEntries(t *testing.T) {
@@ -77,5 +78,27 @@ func TestReadSocCompatibleTakesTheSocEntry(t *testing.T) {
 	os.WriteFile(path, []byte("qcom,ipq5332-ap-mi01.6\x00qcom,ipq5332\x00"), 0o644)
 	if got := readSocCompatible(path); got != "qcom,ipq5332" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestThermalProbeResult(t *testing.T) {
+	now := time.Now()
+	hot := 70
+	cases := []struct {
+		name  string
+		state ThermalState
+		want  bool
+	}{
+		{"zones and radios", ThermalState{Zones: []ThermalZone{{Name: "z"}}, Radios: []RadioThermal{{Radio: "wifi0", TempC: &hot}}}, true},
+		{"zones only", ThermalState{Zones: []ThermalZone{{Name: "z"}}}, true},
+		{"radios only", ThermalState{Radios: []RadioThermal{{Radio: "wifi1", TempC: &hot}}}, true},
+		{"scan radio without a sensor", ThermalState{Radios: []RadioThermal{{Radio: "wifi3"}}}, false},
+		{"nothing", ThermalState{}, false},
+	}
+	for _, c := range cases {
+		r := thermalProbeResult(c.state, now)
+		if r.Available != c.want || r.Name != ProbeThermal || r.Detail == "" || r.Fatal {
+			t.Errorf("%s: got %+v", c.name, r)
+		}
 	}
 }
