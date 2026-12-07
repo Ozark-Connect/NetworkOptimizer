@@ -1539,6 +1539,7 @@
     // 0 is Live; any other value mounts the chart in history mode over that many hours.
     private int _throughputHours;
     private int _liveChartHours;
+    private int _liveChartMountSeq;
     private int _throughputGeneration;
     private bool _throughputLoading;
     private DateTime _throughputHistoryAt;
@@ -2778,16 +2779,22 @@
         _liveChartHours = _throughputHours;
         _liveChartPushedAt = null;
         _liveChartAccN = 0;
+        // Each render can start a mount while an earlier one still awaits. A mount that a newer
+        // one or a dispose replaced stops at its next await, so it never draws over the newer chart.
+        var seq = ++_liveChartMountSeq;
+        var hours = _liveChartHours;
         try
         {
             await JS.InvokeVoidAsync("eval",
                 "window.__mountClientLiveChart = async function(elId, opts) {" +
                 $"  const m = await import('{VersionedJs("/js/client-live-chart.js")}');" +
                 "  window.__clientLiveChart = m; return await m.mount(elId, opts); }");
+            if (seq != _liveChartMountSeq) return;
             object opts;
-            if (_liveChartHours == 0)
+            if (hours == 0)
             {
                 var (points, wanPoints) = await LoadLiveHistoryWithWanAsync();
+                if (seq != _liveChartMountSeq) return;
                 opts = new { points, wanPoints, view = _throughputView };
             }
             else
@@ -2795,8 +2802,8 @@
                 var generation = ++_throughputGeneration;
                 _throughputLoading = true;
                 StateHasChanged();
-                var (history, summary) = await LoadThroughputHistoryAsync(_liveChartHours);
-                if (generation != _throughputGeneration) return;
+                var (history, summary) = await LoadThroughputHistoryAsync(hours);
+                if (generation != _throughputGeneration || seq != _liveChartMountSeq) return;
                 _throughputLoading = false;
                 _throughputSummary = summary;
                 _throughputHistoryAt = DateTime.UtcNow;
@@ -2808,13 +2815,16 @@
             }
             // False when the div is not in the DOM yet (a render still on the skeleton); the next
             // render tries again.
-            if (await JS.InvokeAsync<bool>("__mountClientLiveChart", "client-live-chart", opts))
+            var drawn = await JS.InvokeAsync<bool>("__mountClientLiveChart", "client-live-chart", opts);
+            if (seq != _liveChartMountSeq) return;
+            if (drawn)
                 _liveChartReady = true;
             else
                 _liveChartMounted = false;
         }
         catch (Exception ex)
         {
+            if (seq != _liveChartMountSeq) return;
             _liveChartMounted = false;
             _throughputLoading = false;
             Logger.LogDebug(ex, "Live throughput chart mount failed");
@@ -2985,6 +2995,7 @@
     {
         _liveChartMounted = false;
         _liveChartReady = false;
+        _liveChartMountSeq++;
         try { await JS.InvokeVoidAsync("eval", "window.__clientLiveChart?.dispose?.()"); }
         catch { }
     }
