@@ -201,7 +201,7 @@ public sealed class LinkEnd
 }
 
 /// <summary>One member of an MLO mesh backhaul.</summary>
-public sealed record MloMember(string Radio, int? Channel, int? SignalDbm, long TxRateKbps, long RxRateKbps);
+public sealed record MloMember(string Radio, int? Channel, int? SignalDbm, long TxRateKbps, long RxRateKbps, int? WidthMhz = null);
 
 /// <summary>A port's configuration, read for the config checks and shown on drop findings.</summary>
 public sealed class PortConfig
@@ -299,6 +299,8 @@ public sealed class LinkRecord
     public string? MeshRadio { get; init; }
     /// <summary>The mesh uplink's channel, and its rate parent toward child (TX is child toward parent).</summary>
     public int? MeshChannel { get; init; }
+    /// <summary>The mesh uplink's channel width in MHz, off the parent's radio for its band; null when unreported.</summary>
+    public int? MeshChannelWidthMhz { get; init; }
     /// <summary>The parent's end of a mesh backhaul: its signal for the child by radio (ng, na, 6e), from its downlink_table.</summary>
     public Dictionary<string, int> MeshParentSignals { get; init; } = [];
     public long? MeshRxRateKbps { get; init; }

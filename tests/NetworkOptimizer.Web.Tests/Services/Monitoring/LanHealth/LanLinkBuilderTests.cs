@@ -67,6 +67,31 @@ public class LanLinkBuilderTests
     }
 
     [Fact]
+    public void MeshLink_TakesEachBandsWidth_FromTheParentsRadio()
+    {
+        var site = Site();
+        var parent = site.Single(d => d.Mac == Ap);
+        parent.RadioTableStats = [new() { Name = "wifi1", Radio = "na", Channel = 40, Bw = 160 }, new() { Name = "wifi2", Radio = "6e", Channel = 5, Bw = 320 }];
+        site.Single(d => d.Mac == Mesh).Uplink = new UplinkInfo
+        {
+            Type = "wireless", UplinkMac = Ap, RadioBand = "na", Channel = 40, Signal = -45, TxRate = 6_000_000,
+            MloLinks = [new() { Radio = "6e", Channel = 5, Signal = -58 }, new() { Radio = "na", Channel = 40, Signal = -45 }],
+        };
+
+        var mesh = LanLinkBuilder.Build(site, Clients()).Single(l => l.Id == LanLinkBuilder.MeshId(Ap, Mesh));
+
+        mesh.MeshChannelWidthMhz.Should().Be(160);
+        mesh.Mlo.Select(m => (m.Radio, m.WidthMhz)).Should().Equal(("6e", 320), ("na", 160));
+    }
+
+    [Fact]
+    public void MeshLink_NoWidth_WhenTheParentReportsNone()
+    {
+        var mesh = Build().Single(l => l.Id == LanLinkBuilder.MeshId(Ap, Mesh));
+        mesh.MeshChannelWidthMhz.Should().BeNull();
+    }
+
+    [Fact]
     public void AccessPorts_NameTheirClient_OrTheCount_OrTheOfflineName()
     {
         var access = Build().Where(l => l.Kind == LinkKind.Access).ToDictionary(l => l.Id);

@@ -75,7 +75,9 @@ public static class LanLinkBuilder
 
             if (wireless)
             {
-                var mlo = (up.MloLinks ?? []).Select(m => new MloMember(m.Radio ?? "", m.Channel, m.Signal, m.TxRate, m.RxRate)).ToList();
+                // Width off the parent's radio for each band, as the network path reads it.
+                int? Width(string? radio) => UniFiDiscovery.ResolveRadioWidth(upDevice.RadioTableStats, upDevice.RadioTable, radio);
+                var mlo = (up.MloLinks ?? []).Select(m => new MloMember(m.Radio ?? "", m.Channel, m.Signal, m.TxRate, m.RxRate, Width(m.Radio))).ToList();
                 links.Add(new LinkRecord
                 {
                     Id = MeshId(upMac, downMac),
@@ -91,6 +93,7 @@ public static class LanLinkBuilder
                     MeshTxRateKbps = up.TxRate > 0 ? up.TxRate : null,
                     MeshRxRateKbps = up.RxRate > 0 ? up.RxRate : null,
                     MeshChannel = up.Channel,
+                    MeshChannelWidthMhz = Width(up.RadioBand),
                     MeshParentSignals = MeshDownlinks.For(upDevice.DownlinkTable, downMac).Entries
                         .Where(e => e.Active != false && e.Signal != null && !string.IsNullOrEmpty(e.Radio))
                         .GroupBy(e => e.Radio!).ToDictionary(g => g.Key, g => g.First().Signal!.Value),

@@ -374,7 +374,7 @@ public class UniFiDiscovery
 
     /// <summary>A radio's width for a link's band: the operating width (stats bw) when
     /// reported, else the configured width (radio_table ht).</summary>
-    private static int? ResolveRadioWidth(List<RadioTableStats>? stats, List<RadioTableEntry>? table, string? radio)
+    public static int? ResolveRadioWidth(List<RadioTableStats>? stats, List<RadioTableEntry>? table, string? radio)
     {
         if (string.IsNullOrEmpty(radio)) return null;
         var bw = stats?.FirstOrDefault(s => string.Equals(s.Radio, radio, StringComparison.OrdinalIgnoreCase))?.Bw;

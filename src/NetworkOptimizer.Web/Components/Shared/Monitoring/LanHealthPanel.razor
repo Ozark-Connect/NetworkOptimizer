@@ -736,16 +736,20 @@ else
             : $"/client-speedtest?result={t.ResultId}";
 
     /// <summary>One band of a mesh backhaul as the child reads it now: rates in Kbps, down is parent toward child.</summary>
-    private sealed record MeshBand(NetworkOptimizer.WiFi.Models.RadioBand Band, string Radio, int? SignalDbm, long? DownKbps, long? UpKbps, int? Channel);
+    private sealed record MeshBand(NetworkOptimizer.WiFi.Models.RadioBand Band, string Radio, int? SignalDbm, long? DownKbps, long? UpKbps, int? Channel, int? WidthMhz);
 
     /// <summary>A mesh backhaul's bands now, an MLO one link by link and a classic one (a UDB's too) as its one radio.</summary>
     private static List<MeshBand> MeshBands(LinkRecord link) => link.Mlo.Count > 0
         ? link.Mlo.Select(m => new MeshBand(LanHealthDetectors.SignalBand(m.Radio), m.Radio, m.SignalDbm,
-                m.RxRateKbps > 0 ? m.RxRateKbps : null, m.TxRateKbps > 0 ? m.TxRateKbps : null, m.Channel))
+                m.RxRateKbps > 0 ? m.RxRateKbps : null, m.TxRateKbps > 0 ? m.TxRateKbps : null, m.Channel, m.WidthMhz))
             .OrderByDescending(b => b.Band).ToList()
         : link.MeshRadio is { Length: > 0 } || link.MeshSignalDbm != null || link.MeshTxRateKbps != null
-            ? [new MeshBand(MeshBandOf(link.MeshRadio, link.MeshChannel), link.MeshRadio ?? "", link.MeshSignalDbm, link.MeshRxRateKbps, link.MeshTxRateKbps, link.MeshChannel)]
+            ? [new MeshBand(MeshBandOf(link.MeshRadio, link.MeshChannel), link.MeshRadio ?? "", link.MeshSignalDbm, link.MeshRxRateKbps, link.MeshTxRateKbps, link.MeshChannel, link.MeshChannelWidthMhz)]
             : [];
+
+    /// <summary>A band's channel with its width when known, as Wi-Fi Optimizer prints it: "40 (160 MHz)".</summary>
+    private static string ChannelText(MeshBand b) => b.Channel is not int ch ? "-"
+        : b.WidthMhz is int w ? $"{ch} ({w} MHz)" : ch.ToString();
 
     /// <summary>The uplink's band from its radio, else from its channel (a channel up to 14 is 2.4 GHz, 36 to 177 is 5 GHz).</summary>
     private static NetworkOptimizer.WiFi.Models.RadioBand MeshBandOf(string? radio, int? channel) =>
@@ -848,7 +852,7 @@ else
                                 </tr>
                                 <tr>
                                     <td><span data-tooltip="@nowTip">Channel</span></td>
-                                    @foreach (var b in bands) { <td>@(b.Channel?.ToString() ?? "-")</td> }
+                                    @foreach (var b in bands) { <td>@ChannelText(b)</td> }
                                     @if (mlo) { <td>-</td> }
                                 </tr>
                             }
