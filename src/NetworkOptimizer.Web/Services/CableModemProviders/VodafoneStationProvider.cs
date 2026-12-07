@@ -164,7 +164,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
 
     private async Task<TgSession?> LoginAsync(CmPollContext context, CancellationToken cancellationToken)
     {
-        var baseUrl = BuildBaseUrl(context);
+        var baseUrl = CmHttp.BaseUrl(context);
         var username = string.IsNullOrWhiteSpace(context.Username) ? "admin" : context.Username;
         var password = context.Password ?? "";
 
@@ -227,14 +227,14 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
         }
 
         var loginJson = await loginResponse.Content.ReadAsStringAsync(cancellationToken);
-        using var parsed = TryParseJson(loginJson);
+        using var parsed = CmHttp.TryParseJson(loginJson);
         if (parsed == null)
         {
             _logger.LogWarning("Vodafone Station {Name}: login response was not JSON", context.Name);
             return null;
         }
 
-        var status = GetJsonString(parsed.RootElement, "p_status") ?? "";
+        var status = CmHttp.JsonString(parsed.RootElement, "p_status") ?? "";
         if (status.Equals("Lockout", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogWarning(
@@ -249,8 +249,8 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
             return null;
         }
 
-        var encryptedNonce = GetJsonString(parsed.RootElement, "encryptData")
-            ?? GetJsonString(parsed.RootElement, "EncryptData");
+        var encryptedNonce = CmHttp.JsonString(parsed.RootElement, "encryptData")
+            ?? CmHttp.JsonString(parsed.RootElement, "EncryptData");
 
         string csrfNonce;
         if (!string.IsNullOrEmpty(encryptedNonce))
@@ -266,7 +266,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
         }
         else
         {
-            csrfNonce = GetJsonString(parsed.RootElement, "nonce") ?? sessionId;
+            csrfNonce = CmHttp.JsonString(parsed.RootElement, "nonce") ?? sessionId;
         }
 
         var session = new TgSession(csrfNonce, cookies, "ARRIS TG3442DE (Vodafone Station)");
@@ -305,7 +305,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
         CmPollContext context,
         CancellationToken cancellationToken)
     {
-        var baseUrl = BuildBaseUrl(context);
+        var baseUrl = CmHttp.BaseUrl(context);
         var path = string.IsNullOrWhiteSpace(context.StatusPagePath) ? DefaultDocsisPath : context.StatusPagePath;
 
         using var client = CreateClient(context.Dialer, session.Cookies, baseUrl, session.CsrfNonce);
@@ -335,7 +335,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
         if (!_sessions.TryRemove(context.CacheKey, out var session))
             return;
 
-        var baseUrl = BuildBaseUrl(context);
+        var baseUrl = CmHttp.BaseUrl(context);
         using var client = CreateClient(context.Dialer, session.Cookies, baseUrl, session.CsrfNonce);
 
         try
@@ -422,7 +422,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
                 Modulation = modulation,
                 Frequency = ParseFrequencyHz(GetChannelString(channel, "Frequency")),
                 Power = ParsePowerDbmv(GetChannelString(channel, "PowerLevel")),
-                Snr = ParseLevel(GetChannelString(channel, "SNRLevel")),
+                Snr = CmValues.LeadingNumber(GetChannelString(channel, "SNRLevel")),
                 // Codeword counters are absent on the firmware this was built against, so these
                 // stay 0 there; the alternate spellings cover builds that do publish them.
                 Correctables = (long)GetChannelNumber(channel, "CorrectableCodewords", "Correcteds", "CorrErr"),
@@ -497,8 +497,8 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
 
     /// <summary>
     /// Parse the TG frequency field to Hz. OFDM/OFDMA channels report a "start~end" band, which
-    /// becomes its center. Values below 1 MHz are taken as MHz, which is how narrower firmware
-    /// builds report the same field.
+    /// becomes its center. Small bare values are MHz, which is how narrower firmware builds report
+    /// the same field (<see cref="CmValues.ParseFrequencyHz"/>).
     /// </summary>
     internal static long ParseFrequencyHz(string raw)
     {
@@ -509,24 +509,12 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
         var separator = value.IndexOf('~');
         if (separator >= 0)
         {
-            var start = ParseLevel(value[..separator]);
-            var end = ParseLevel(value[(separator + 1)..]);
-            if (start == null || end == null)
-                return 0;
-
-            return ToHz((start.Value + end.Value) / 2);
+            var start = CmValues.ParseFrequencyHz(value[..separator]);
+            var end = CmValues.ParseFrequencyHz(value[(separator + 1)..]);
+            return start > 0 && end > 0 ? (start + end) / 2 : 0;
         }
 
-        var single = ParseLevel(value);
-        return single == null ? 0 : ToHz(single.Value);
-    }
-
-    private static long ToHz(double value)
-    {
-        if (value <= 0)
-            return 0;
-
-        return value >= 1_000_000 ? (long)value : (long)(value * 1_000_000);
+        return CmValues.ParseFrequencyHz(value);
     }
 
     /// <summary>
@@ -542,26 +530,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
         if (separator >= 0)
             value = value[..separator];
 
-        return ParseLevel(value);
-    }
-
-    /// <summary>
-    /// Parse a leading number from a value that may carry a unit suffix ("41.8 dB").
-    /// </summary>
-    internal static double? ParseLevel(string raw)
-    {
-        var value = raw.Trim();
-        if (value.Length == 0)
-            return null;
-
-        var end = 0;
-        while (end < value.Length && (char.IsAsciiDigit(value[end]) || value[end] is '-' or '+' or '.'))
-            end++;
-
-        var numeric = value[..end];
-        return double.TryParse(numeric, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
-            ? parsed
-            : null;
+        return CmValues.LeadingNumber(value);
     }
 
     private static string GetChannelString(JsonElement channel, string name)
@@ -585,7 +554,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
             if (raw.Length == 0)
                 continue;
 
-            var parsed = ParseLevel(raw);
+            var parsed = CmValues.LeadingNumber(raw);
             if (parsed.HasValue)
                 return parsed.Value;
         }
@@ -705,31 +674,6 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
 
         return client;
     }
-
-    private static string BuildBaseUrl(CmPollContext context)
-    {
-        var port = context.Port > 0 ? context.Port : 80;
-        var scheme = port == 443 ? "https" : "http";
-        var suffix = port is 80 or 443 ? "" : $":{port}";
-        return $"{scheme}://{context.Host}{suffix}";
-    }
-
-    private static JsonDocument? TryParseJson(string json)
-    {
-        try
-        {
-            return JsonDocument.Parse(json);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static string? GetJsonString(JsonElement element, string name)
-        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
 
     public void Dispose()
     {

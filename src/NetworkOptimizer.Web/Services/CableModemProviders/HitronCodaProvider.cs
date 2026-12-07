@@ -8,7 +8,6 @@ using System.Text.RegularExpressions;
 using NetworkOptimizer.Core;
 using NetworkOptimizer.Monitoring.Models;
 using NetworkOptimizer.Monitoring.Providers;
-using NetworkOptimizer.Web.Services.CableModemProviders.Uci;
 using NetworkOptimizer.Web.Services.Monitoring;
 
 namespace NetworkOptimizer.Web.Services.CableModemProviders;
@@ -214,7 +213,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadAsStringAsync(ct);
 
-        using var document = ParseJson(body)
+        using var document = CmHttp.TryParseJson(body)
             ?? throw new InvalidDataException("The sign-in response was not JSON.");
         var root = document.RootElement;
         if (Text(root, "result").Equals("success", StringComparison.OrdinalIgnoreCase))
@@ -289,7 +288,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         if (body.Contains("RedirectLoginIdentify", StringComparison.Ordinal))
             throw new SessionExpiredException();
 
-        var document = ParseJson(body) ?? throw new InvalidDataException("Response did not contain DOCSIS channel data");
+        var document = CmHttp.TryParseJson(body) ?? throw new InvalidDataException("Response did not contain DOCSIS channel data");
         var root = document.RootElement;
         if (Text(root, "errMsg").Equals("redirect", StringComparison.OrdinalIgnoreCase))
         {
@@ -317,7 +316,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
             if (!response.IsSuccessStatusCode)
                 return null;
 
-            var document = ParseJson(await response.Content.ReadAsStringAsync(ct));
+            var document = CmHttp.TryParseJson(await response.Content.ReadAsStringAsync(ct));
             if (document == null)
                 return null;
 
@@ -340,18 +339,6 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
     // The web UI appends a timestamp to every API call so nothing in between caches the reply.
     private static string WithCacheBuster(string path) =>
         $"{path}?_={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
-
-    private static JsonDocument? ParseJson(string body)
-    {
-        try
-        {
-            return JsonDocument.Parse(body);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
 
     internal static CableModemStats Parse(
         JsonElement dsInfo,
@@ -485,15 +472,15 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
                 continue;
 
             var time = Text(row, "time").Trim();
-            var message = LogTrailerRx().Replace(text, "").Trim().TrimEnd(';').Trim();
+            var message = CmEventLog.StripTrailer(text);
             var entry = new CmEvent
             {
                 Time = ParseEventTime(time),
-                Level = PriorityName((int)(Number(row, "priority") ?? 0)),
+                Level = CmEventLog.PriorityName((int)(Number(row, "priority") ?? 0)),
                 Text = message,
                 // The index renumbers as the log rolls, so the identity is the time and the text.
                 Raw = $"{time} {text}",
-                Kind = UciStatsMapper.Classify(message),
+                Kind = CmEventLog.Classify(message),
             };
             events.Add(((int)(Number(row, "index") ?? events.Count), entry));
         }
@@ -501,18 +488,6 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         return events.OrderBy(e => e.Index).Select(e => e.Entry).ToList();
     }
 
-    private static string PriorityName(int priority) => priority switch
-    {
-        1 => "Emergency",
-        2 => "Alert",
-        3 => "Critical",
-        4 => "Error",
-        5 => "Warning",
-        6 => "Notice",
-        7 => "Information",
-        8 => "Debug",
-        _ => "",
-    };
 
     /// <summary>"2026-11-01T17:27:27-0500" to UTC. Null before the modem synced its clock.</summary>
     internal static DateTime? ParseEventTime(string text)
@@ -525,7 +500,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces, out var parsed))
             return null;
         var utc = parsed.UtcDateTime;
-        return utc < UciStatsMapper.EarliestPlausible ? null : utc;
+        return utc < CmEventLog.EarliestPlausible ? null : utc;
     }
 
     private static (double StartMhz, double EndMhz)? ParseOccupiedBand(string text)
@@ -618,8 +593,6 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         return client;
     }
 
-    [GeneratedRegex(@";?\s*CM-MAC=.*$", RegexOptions.IgnoreCase)]
-    private static partial Regex LogTrailerRx();
 
     [GeneratedRegex(@"([+-]\d{2})(\d{2})$")]
     private static partial Regex OffsetWithoutColonRx();

@@ -177,7 +177,7 @@ public sealed class XfinityGatewayProvider : ICableModemProvider
     /// </summary>
     private async Task<string?> FetchStatusPageAsync(CmPollContext context, CancellationToken cancellationToken)
     {
-        var baseUrl = BuildBaseUrl(context);
+        var baseUrl = CmHttp.BaseUrl(context);
 
         using var handler = new SocketsHttpHandler
         {
@@ -235,21 +235,6 @@ public sealed class XfinityGatewayProvider : ICableModemProvider
         }
 
         return readableButUnparsed;
-    }
-
-    /// <summary>
-    /// Origin for the configured port: 443 means HTTPS, as in the Technicolor CGA,
-    /// Sagemcom and Vodafone providers; blank means 80; any other port is HTTP.
-    /// </summary>
-    internal static string BuildBaseUrl(CmPollContext context)
-    {
-        var port = context.Port > 0 ? context.Port : 80;
-        return port switch
-        {
-            80 => $"http://{context.Host}",
-            443 => $"https://{context.Host}",
-            _ => $"http://{context.Host}:{port}",
-        };
     }
 
     /// <summary>
@@ -466,11 +451,11 @@ public sealed class XfinityGatewayProvider : ICableModemProvider
         {
             var channel = new DsChannel
             {
-                ChannelId = ParseInt(GetAt(channelIds, i)),
+                ChannelId = CmValues.ParseInt(GetAt(channelIds, i)),
                 LockStatus = GetAt(lockStatuses, i) ?? "",
-                Frequency = ParseFrequencyWithUnits(GetAt(frequencies, i)),
-                Snr = ParseDouble(GetAt(snrs, i)),
-                Power = ParseDouble(GetAt(powers, i)),
+                Frequency = CmValues.ParseFrequencyHz(GetAt(frequencies, i)),
+                Snr = CmValues.ParseDouble(GetAt(snrs, i)),
+                Power = CmValues.ParseDouble(GetAt(powers, i)),
                 Modulation = GetAt(modulations, i) ?? "",
             };
 
@@ -505,11 +490,11 @@ public sealed class XfinityGatewayProvider : ICableModemProvider
 
             var channel = new UsChannel
             {
-                ChannelId = ParseInt(GetAt(channelIds, i)),
+                ChannelId = CmValues.ParseInt(GetAt(channelIds, i)),
                 LockStatus = GetAt(lockStatuses, i) ?? "",
-                Frequency = ParseFrequencyWithUnits(GetAt(frequencies, i)),
-                SymbolRate = ParseLong(GetAt(symbolRates, i)),
-                Power = ParseDouble(GetAt(powers, i)),
+                Frequency = CmValues.ParseFrequencyHz(GetAt(frequencies, i)),
+                SymbolRate = CmValues.ParseLong(GetAt(symbolRates, i)),
+                Power = CmValues.ParseDouble(GetAt(powers, i)),
                 ChannelType = isOfdma ? "OFDMA" : GetAt(channelTypes, i) ?? modulation ?? "",
             };
 
@@ -540,11 +525,11 @@ public sealed class XfinityGatewayProvider : ICableModemProvider
 
             for (int i = 0; i < channelIds.Count; i++)
             {
-                var chId = ParseInt(GetAt(channelIds, i));
+                var chId = CmValues.ParseInt(GetAt(channelIds, i));
                 if (chId > 0 && dsLookup.TryGetValue(chId, out var channel))
                 {
-                    channel.Correctables = ParseLong(GetAt(correctables, i));
-                    channel.Uncorrectables = ParseLong(GetAt(uncorrectables, i));
+                    channel.Correctables = CmValues.ParseLong(GetAt(correctables, i));
+                    channel.Uncorrectables = CmValues.ParseLong(GetAt(uncorrectables, i));
                 }
             }
 
@@ -562,8 +547,8 @@ public sealed class XfinityGatewayProvider : ICableModemProvider
 
         for (int i = 0; i < stats.DownstreamChannels.Count; i++)
         {
-            stats.DownstreamChannels[i].Correctables = ParseLong(GetAt(correctables, i));
-            stats.DownstreamChannels[i].Uncorrectables = ParseLong(GetAt(uncorrectables, i));
+            stats.DownstreamChannels[i].Correctables = CmValues.ParseLong(GetAt(correctables, i));
+            stats.DownstreamChannels[i].Uncorrectables = CmValues.ParseLong(GetAt(uncorrectables, i));
         }
     }
 
@@ -684,91 +669,5 @@ public sealed class XfinityGatewayProvider : ICableModemProvider
     private static string NormalizeHeader(string text)
     {
         return text.Trim().Replace(" ", "").Replace("\n", "").Replace("\r", "").ToLowerInvariant();
-    }
-
-    private static int ParseInt(string? text)
-    {
-        var cleaned = StripUnits(text);
-        return int.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    private static long ParseLong(string? text)
-    {
-        var cleaned = StripUnits(text);
-        return long.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    private static double? ParseDouble(string? text)
-    {
-        var cleaned = StripUnits(text);
-        return double.TryParse(cleaned, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var val) ? val : null;
-    }
-
-    /// <summary>
-    /// Parse frequency that may be in "957 MHz" format or raw Hz ("774000000").
-    /// SC-QAM channels use "957 MHz", OFDM/OFDMA channels may use raw Hz.
-    /// </summary>
-    private static long ParseFrequencyWithUnits(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return 0;
-
-        var trimmed = text.Trim();
-
-        if (trimmed.EndsWith("MHz", StringComparison.OrdinalIgnoreCase))
-        {
-            var numPart = trimmed[..^3].Trim();
-            if (double.TryParse(numPart, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out var mhz))
-                return (long)(mhz * 1_000_000);
-            return 0;
-        }
-
-        if (trimmed.EndsWith("GHz", StringComparison.OrdinalIgnoreCase))
-        {
-            var numPart = trimmed[..^3].Trim();
-            if (double.TryParse(numPart, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out var ghz))
-                return (long)(ghz * 1_000_000_000);
-            return 0;
-        }
-
-        if (trimmed.EndsWith("Hz", StringComparison.OrdinalIgnoreCase))
-        {
-            var numPart = trimmed[..^2].Trim();
-            if (long.TryParse(numPart, out var hz))
-                return hz;
-            return 0;
-        }
-
-        if (long.TryParse(trimmed, out var raw))
-            return raw;
-
-        return 0;
-    }
-
-    /// <summary>
-    /// Remove common unit suffixes from cable modem values.
-    /// </summary>
-    private static string StripUnits(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return "";
-
-        var cleaned = text.Trim();
-
-        string[] units = { "Ksym/sec", "Msym/sec", "dBmV", "dB", "MHz", "GHz", "Hz" };
-        foreach (var unit in units)
-        {
-            var idx = cleaned.IndexOf(unit, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                cleaned = cleaned[..idx];
-                break;
-            }
-        }
-
-        return cleaned.Trim();
     }
 }

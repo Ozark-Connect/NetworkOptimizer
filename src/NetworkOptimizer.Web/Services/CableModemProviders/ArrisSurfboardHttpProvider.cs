@@ -41,8 +41,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
 
     private static readonly Regex Sb6141ModelRx = new(@"Model Name:\s*([^<\r\n]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Sb6141FirmwareRx = new(@"Firmware Name:\s*([^<\r\n]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex Sb6141UptimeRx = new(
-        @"^(?:(\d+)\s*days?\s*)?(\d+)\s*h\s*:\s*(\d+)\s*m\s*:\s*(\d+)\s*s$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly Regex UpstreamModulationRx = new(@"(\d+)\s*-?\s*QAM|QPSK|BPSK", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly ILogger<ArrisSurfboardHttpProvider> _logger;
@@ -582,11 +581,11 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
             var ids = Row(ds, "Channel ID");
             for (int i = 0; i < ids.Count; i++)
             {
-                var frequency = ParseFrequency(Cell(ds, "Frequency", i));
+                var frequency = CmValues.ParseFrequencyHz(Cell(ds, "Frequency", i));
                 if (frequency == 0)
                     continue;
 
-                var channelId = ParseInt(ids[i]);
+                var channelId = CmValues.ParseInt(ids[i]);
                 codewords.TryGetValue(channelId, out var counts);
                 stats.DownstreamChannels.Add(new DsChannel
                 {
@@ -594,8 +593,8 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
                     LockStatus = "Locked",
                     Modulation = Cell(ds, "Downstream Modulation", i),
                     Frequency = frequency,
-                    Power = ParseDouble(Cell(ds, "Power Level", i)),
-                    Snr = ParseDouble(Cell(ds, "Signal to Noise Ratio", i)),
+                    Power = CmValues.ParseDouble(Cell(ds, "Power Level", i)),
+                    Snr = CmValues.ParseDouble(Cell(ds, "Signal to Noise Ratio", i)),
                     Correctables = counts.Correctables,
                     Uncorrectables = counts.Uncorrectables,
                 });
@@ -607,17 +606,17 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
             var ids = Row(us, "Channel ID");
             for (int i = 0; i < ids.Count; i++)
             {
-                var frequency = ParseFrequency(Cell(us, "Frequency", i));
+                var frequency = CmValues.ParseFrequencyHz(Cell(us, "Frequency", i));
                 if (frequency == 0)
                     continue;
 
                 var ranging = Cell(us, "Ranging Status", i);
                 stats.UpstreamChannels.Add(new UsChannel
                 {
-                    ChannelId = ParseInt(ids[i]),
+                    ChannelId = CmValues.ParseInt(ids[i]),
                     LockStatus = ranging.Equals("Success", StringComparison.OrdinalIgnoreCase) ? "Locked" : ranging,
                     Frequency = frequency,
-                    Power = ParseDouble(Cell(us, "Power Level", i)),
+                    Power = CmValues.ParseDouble(Cell(us, "Power Level", i)),
                     SymbolRate = ParseSymbolRatePerSecond(Cell(us, "Symbol Rate", i)),
                     Modulation = HighestOrderModulation(Cell(us, "Upstream Modulation", i)),
                 });
@@ -697,12 +696,12 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         var ids = Row(table, "Channel ID");
         for (int i = 0; i < ids.Count; i++)
         {
-            var id = ParseInt(ids[i]);
+            var id = CmValues.ParseInt(ids[i]);
             if (id > 0)
             {
                 result.TryAdd(id, (
-                    ParseLong(Cell(table, "Total Correctable Codewords", i)),
-                    ParseLong(Cell(table, "Total Uncorrectable Codewords", i))));
+                    CmValues.ParseLong(Cell(table, "Total Correctable Codewords", i)),
+                    CmValues.ParseLong(Cell(table, "Total Uncorrectable Codewords", i))));
             }
         }
         return result;
@@ -731,18 +730,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     /// <summary>
     /// The SB6141's uptime ("38 days 23h:34m:40s") in seconds; null for any other shape.
     /// </summary>
-    internal static long? ParseSb6141Uptime(string text)
-    {
-        var match = Sb6141UptimeRx.Match(CleanText(text));
-        if (!match.Success)
-            return null;
-
-        var days = match.Groups[1].Success ? long.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
-        return days * 86400
-            + long.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture) * 3600
-            + long.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture) * 60
-            + long.Parse(match.Groups[4].Value, CultureInfo.InvariantCulture);
-    }
+    internal static long? ParseSb6141Uptime(string text) => CmValues.ParseUptimeSeconds(CleanText(text));
 
     /// <summary>
     /// The SB6141 lists every burst profile's modulation ("[3] QPSK [1] 16QAM [2] 64QAM"). Keep the
@@ -772,7 +760,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     /// </summary>
     private static long ParseSymbolRatePerSecond(string text)
     {
-        var value = ParseDouble(text);
+        var value = CmValues.ParseDouble(text);
         if (value is not { } rate)
             return 0;
 
@@ -809,14 +797,14 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
 
             var channel = new DsChannel
             {
-                ChannelId = ParseInt(cells[0].InnerText),
+                ChannelId = CmValues.ParseInt(cells[0].InnerText),
                 LockStatus = cells[1].InnerText.Trim(),
                 Modulation = cells[2].InnerText.Trim(),
-                Frequency = ParseFrequency(cells[3].InnerText),
-                Power = ParseDouble(cells[4].InnerText),
-                Snr = ParseDouble(cells[5].InnerText),
-                Correctables = ParseLong(cells[6].InnerText),
-                Uncorrectables = ParseLong(cells[7].InnerText),
+                Frequency = CmValues.ParseFrequencyHz(cells[3].InnerText),
+                Power = CmValues.ParseDouble(cells[4].InnerText),
+                Snr = CmValues.ParseDouble(cells[5].InnerText),
+                Correctables = CmValues.ParseLong(cells[6].InnerText),
+                Uncorrectables = CmValues.ParseLong(cells[7].InnerText),
             };
 
             if (channel.ChannelId > 0 || !string.IsNullOrWhiteSpace(channel.LockStatus))
@@ -842,11 +830,11 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
 
             var channel = new UsChannel
             {
-                ChannelId = ParseInt(cells[0].InnerText),
+                ChannelId = CmValues.ParseInt(cells[0].InnerText),
                 LockStatus = cells[1].InnerText.Trim(),
                 ChannelType = cells[2].InnerText.Trim(),
-                Frequency = ParseFrequency(cells[3].InnerText),
-                Power = ParseDouble(cells[4].InnerText) ?? 0,
+                Frequency = CmValues.ParseFrequencyHz(cells[3].InnerText),
+                Power = CmValues.ParseDouble(cells[4].InnerText) ?? 0,
             };
 
             if (channel.ChannelId > 0 || !string.IsNullOrWhiteSpace(channel.LockStatus))
@@ -882,55 +870,6 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         {
             Timeout = TimeSpan.FromSeconds(TimeoutSeconds),
         };
-    }
-
-    private static int ParseInt(string text)
-    {
-        var cleaned = StripUnits(text);
-        return int.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    private static long ParseLong(string text)
-    {
-        var cleaned = StripUnits(text);
-        return long.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    private static double? ParseDouble(string text)
-    {
-        var cleaned = StripUnits(text);
-        return double.TryParse(cleaned, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var val) ? val : null;
-    }
-
-    private static long ParseFrequency(string text)
-    {
-        var cleaned = StripUnits(text);
-        return long.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    /// <summary>
-    /// Remove common unit suffixes from cable modem values.
-    /// </summary>
-    private static string StripUnits(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return "";
-
-        var cleaned = text.Trim();
-
-        string[] units = { "Ksym/sec", "Msym/sec", "dBmV", "dB", "Hz" };
-        foreach (var unit in units)
-        {
-            var idx = cleaned.IndexOf(unit, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                cleaned = cleaned[..idx];
-                break;
-            }
-        }
-
-        return cleaned.Trim();
     }
 
     public void Dispose()
