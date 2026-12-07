@@ -554,11 +554,11 @@
             {
                 @* ===== SPEED TAB ===== *@
                 <div class="tab-pane">
-                    @if (ShowLiveChart)
+                    @if (ShowThroughputCard)
                     {
                         <div class="card chart-card live-chart-card" data-tour="client-live-throughput">
                             <div class="chart-card-header throughput-header">
-                                <h3>@(_throughputHours == 0 ? "Live Throughput" : "Throughput")</h3>
+                                <h3>@(ThroughputIsLive ? "Live Throughput" : "Throughput")</h3>
                                 <div class="time-range-selector throughput-view">
                                     <button class="time-btn @(_throughputView == "wan" ? "active" : "")" @onclick='() => SetThroughputViewAsync("wan")'>WAN</button>
                                     <button class="time-btn @(_throughputView == "lan" ? "active" : "")" @onclick='() => SetThroughputViewAsync("lan")'>LAN + WAN</button>
@@ -567,6 +567,7 @@
                                     <div class="time-range-selector">
                                         @foreach (var tr in _throughputRanges)
                                         {
+                                            if (tr.hours == 0 && _client?.IsOffline == true) continue;
                                             <button class="time-btn @(_throughputHours == tr.hours ? "active" : "")"
                                                     @onclick="() => SetThroughputRange(tr.hours)">@tr.label</button>
                                         }
@@ -586,7 +587,7 @@
                                     <div class="usage-card-spinner"><span class="spinner"></span></div>
                                 }
                             </div>
-                            @if (_throughputHours == 0 && LiveFeed is { } noteFeed)
+                            @if (ThroughputIsLive && LiveFeed is { } noteFeed)
                             {
                                 <ClientLiveTrafficNote Feed="noteFeed" OnOpen='() => SetActiveTab("data")' />
                             }
@@ -1480,7 +1481,7 @@
 
     /// <summary>Data / Apps is open, or Live Throughput is live on the Speed tab: the two share one feed.</summary>
     private bool LiveFeedWanted => !_disposed && _client is { IsVpn: false } c && !string.IsNullOrEmpty(c.Mac)
-        && (_activeTab == "data" || (ShowLiveChart && _throughputHours == 0));
+        && (_activeTab == "data" || (ShowThroughputCard && ThroughputIsLive));
 
     /// <summary>The client's feed while <see cref="LiveFeedWanted"/>, started on first ask.</summary>
     private ClientLiveFeed? LiveFeed
@@ -1531,7 +1532,9 @@
     // covered average must not be diluted by the samples that had no measurement.
     private double _liveChartAccWanDown, _liveChartAccWanUp;
     private int _liveChartAccWanN;
-    private bool ShowLiveChart => _activeTab == "speed" && _client is { IsVpn: false, IsOffline: false };
+    // Offline, the card still shows the stored history; only Live needs the client on the network.
+    private bool ShowThroughputCard => _activeTab == "speed" && _client is { IsVpn: false };
+    private bool ThroughputIsLive => _throughputHours == 0 && _client?.IsOffline != true;
     // The Throughput card's own range, apart from the page filter that scopes speed test results.
     // 0 is Live; any other value mounts the chart in history mode over that many hours.
     private int _throughputHours;
@@ -2756,7 +2759,15 @@
     /// </summary>
     private async Task EnsureLiveChartAsync()
     {
-        var want = ShowLiveChart;
+        var want = ShowThroughputCard;
+        // An offline client has no Live: the card falls back to the speed tests' range. It stays
+        // there when the client returns, so the chart does not jump under the reader.
+        if (want && _throughputHours == 0 && _client!.IsOffline)
+        {
+            _throughputHours = ThroughputRangeFor(_selectedTimeFilter);
+            _throughputGeneration++;
+            _throughputSummary = null;
+        }
         if (_liveChartMounted && (!want || _liveChartMac != _client!.Mac || _liveChartHours != _throughputHours))
             await DisposeLiveChartAsync();
         if (!want || _liveChartMounted) return;
