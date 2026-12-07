@@ -145,14 +145,15 @@ function buildQueryParams() {
     }
     // Asked for only when it will be drawn, so the other selections cost no WAN query.
     if (gatewaySolo()) params += '&wanThroughput=true';
-    if (apsOnly()) params += '&radioTemps=true';
+    if (radiosOnly()) params += '&radioTemps=true';
     return params;
 }
 
-// True when every device on screen is an access point, which is when Radio Temperatures shows.
-function apsOnly() {
+// True when every device on screen has Wi-Fi radios (an access point, or a gateway with built-in
+// Wi-Fi), which is when Radio Temperatures shows.
+function radiosOnly() {
     const shown = deviceMeta.filter(d => visibility[d.mac] !== false);
-    return shown.length > 0 && shown.every(d => d.isAp);
+    return shown.length > 0 && shown.every(d => d.hasRadios);
 }
 
 const RADIO_BANDS = [['2g', '2.4 GHz'], ['5g', '5 GHz'], ['6g', '6 GHz']];
@@ -160,7 +161,7 @@ const RADIO_BANDS = [['2g', '2.4 GHz'], ['5g', '5 GHz'], ['6g', '6 GHz']];
 const RADIO_DASH = { '2g': 2, '5g': 0, '6g': 6 };
 
 function radioSeries() {
-    const devices = (lastData?.devices || []).filter(d => d.isAp && visibility[d.mac] !== false);
+    const devices = (lastData?.devices || []).filter(d => d.hasRadios && visibility[d.mac] !== false);
     const solo = devices.length === 1;
     const series = [];
     for (const d of devices) {
@@ -180,7 +181,7 @@ function radioSeries() {
 
 // Dashes follow the series order, so they are rebuilt with every series update.
 function radioStroke(series) {
-    const solo = (lastData?.devices || []).filter(d => d.isAp && visibility[d.mac] !== false).length === 1;
+    const solo = (lastData?.devices || []).filter(d => d.hasRadios && visibility[d.mac] !== false).length === 1;
     return { curve: 'smooth', width: 2, dashArray: series.map(s => (solo ? 0 : RADIO_DASH[s.band] ?? 0)) };
 }
 
@@ -194,7 +195,7 @@ async function syncRadioChart() {
         return;
     }
 
-    const series = apsOnly() && lastData?.radioTemps ? radioSeries() : [];
+    const series = radiosOnly() && lastData?.radioTemps ? radioSeries() : [];
     if (series.length === 0) {
         card.style.display = 'none';
         if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
@@ -416,7 +417,7 @@ function updateVisibility() {
     // rather than leave the card waiting for the next poll.
     if (gatewaySolo() && lastData && !lastData.wanAsked) loadAndUpdate();
     // Same for the radio temperatures once the selection narrows to access points.
-    else if (apsOnly() && lastData && !lastData.radioAsked) loadAndUpdate();
+    else if (radiosOnly() && lastData && !lastData.radioAsked) loadAndUpdate();
 }
 
 // Every chart on the tab paired with the element it rendered into, which is what the mark
@@ -465,7 +466,7 @@ async function loadAndUpdateCore() {
     const data = await fetchData();
     if (!data?.devices) return;
     deviceMeta = data.devices.map(d => ({
-        name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway, isAp: !!d.isAp,
+        name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway, hasRadios: !!d.hasRadios,
     }));
     groupExtents = extentsOf((data.devices || []).map(d => d.data || []));
     // Set before updateVisibility below, which is what draws the marks.

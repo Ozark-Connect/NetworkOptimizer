@@ -105,16 +105,18 @@ public static class DeviceHealthChartEndpoints
             // knows when it is the only device selected. Its summed WAN rates are read only when the
             // chart asks: it shows them only then.
             string? gatewayKey = null;
-            // Access points by role, so the chart knows when every device on screen is one: that is
-            // when Radio Temperatures shows, and the only time its fields are queried.
-            var apKeys = new HashSet<string>(StringComparer.Ordinal);
+            // Devices with Wi-Fi radios: access points, and gateways with built-in Wi-Fi. Radio
+            // Temperatures shows only while every device on screen is one, and only then are its
+            // fields queried.
+            var radioKeys = new HashSet<string>(StringComparer.Ordinal);
             try
             {
                 var discovered = await connectionService.GetDiscoveredDevicesAsync(ct);
                 var gw = NetworkOptimizer.UniFi.UniFiDiscovery.SiteGateway(discovered);
                 if (!string.IsNullOrEmpty(gw?.Mac)) gatewayKey = NormalizeMac(gw.Mac);
                 foreach (var d in discovered)
-                    if (d.Type == DeviceType.AccessPoint && !string.IsNullOrEmpty(d.Mac)) apKeys.Add(NormalizeMac(d.Mac));
+                    if (!string.IsNullOrEmpty(d.Mac) && (d.Type == DeviceType.AccessPoint || d.RadioTable is { Count: > 0 }))
+                        radioKeys.Add(NormalizeMac(d.Mac));
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
 
@@ -162,9 +164,9 @@ public static class DeviceHealthChartEndpoints
                     checkData = await influx.QueryCustomOidFieldsAsync(
                         t.DeviceMac, deviceCheckFields, queryFrom, queryTo, ct: ct);
 
-                var isAp = apKeys.Contains(NormalizeMac(t.DeviceMac));
+                var hasRadios = radioKeys.Contains(NormalizeMac(t.DeviceMac));
                 Dictionary<string, List<(DateTime Time, double Value)>>? radioData = null;
-                if (radioTemps == true && isAp)
+                if (radioTemps == true && hasRadios)
                     radioData = await influx.QueryCustomOidFieldsAsync(
                         t.DeviceMac, ApAgentThermalReader.RadioTempFields, queryFrom, queryTo, ct: ct);
 
@@ -173,7 +175,7 @@ public static class DeviceHealthChartEndpoints
                     name = t.Name,
                     mac = t.DeviceMac,
                     isGateway = gatewayKey != null && NormalizeMac(t.DeviceMac) == gatewayKey,
-                    isAp,
+                    hasRadios,
                     radios = radioData?.ToDictionary(
                         kvp => kvp.Key[ApAgentThermalReader.RadioTempFieldPrefix.Length..],
                         kvp => kvp.Value.Select(v => new { time = v.Time.ToString("o"), value = v.Value })),

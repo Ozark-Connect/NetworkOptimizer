@@ -306,7 +306,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 - **Device Health** charts - temperature, CPU, memory, and fan speed for every device on one screen
 - **WAN Throughput** chart - total download and upload across every WAN, when the gateway is the only device selected
-- **Radio Temperatures** chart - each access point radio's temperature by band, when only access points are selected (AP Telemetry); a mark where a radio throttled its transmit to shed heat
+- **Radio Temperatures** chart - each Wi-Fi radio's temperature by band, when only access points or a gateway with built-in Wi-Fi are selected (AP Telemetry); a mark where a radio throttled its transmit to shed heat
 - Custom OID and Health Check charts
 - UniFi power appliances (UPS) shown as Smart Power
 - **Temperature Alert Thresholds** for switches, gateways, and access points
