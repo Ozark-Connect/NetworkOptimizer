@@ -331,12 +331,21 @@
                                 var hopClasses = $"path-hop {(hop.IsBottleneck ? "bottleneck" : "")} {GetHopTypeClass(hop.Type)}";
                                 var isClickableClient = hop.Type == HopType.WirelessClient && !string.IsNullOrEmpty(Result?.ClientMac ?? hop.DeviceMac);
                                 var clientLinkMac = Result?.ClientMac ?? hop.DeviceMac;
+                                var deviceStatsHref = isClickableClient ? null : DeviceStatsHref(hop);
 
                                 @if (isClickableClient)
                                 {
                                     <a href="./wifi-optimizer?tab=client&client=@Uri.EscapeDataString(clientLinkMac)" class="@hopClasses hop-clickable" data-hop="@globalIdx"
                                        data-tooltip="@deviceTooltip" data-tooltip-html
                                        data-tooltip-interactive="@(hop.Type == HopType.WirelessClient ? "" : null)">
+                                        <span class="hop-icon">@GetHopIconMarkup(hop)</span>
+                                        <span class="hop-name">@HopName(hop)</span>
+                                    </a>
+                                }
+                                else if (deviceStatsHref != null)
+                                {
+                                    <a href="@deviceStatsHref" class="@hopClasses hop-clickable" data-hop="@globalIdx"
+                                       data-tooltip="@deviceTooltip" data-tooltip-html>
                                         <span class="hop-icon">@GetHopIconMarkup(hop)</span>
                                         <span class="hop-name">@HopName(hop)</span>
                                     </a>
@@ -1028,6 +1037,25 @@
     /// For wireless client hops, shows the WiFi tooltip from the connector.
     /// </summary>
     private string? GetDeviceTooltip(NetworkHop hop)
+    {
+        var tip = GetDeviceTooltipBody(hop);
+        return DeviceStatsHref(hop) == null ? tip : tip + "<div class='wifi-tooltip-hint'>Click for Device Stats</div>";
+    }
+
+    /// <summary>
+    /// Monitoring - Device Stats for a switch, AP, or gateway hop, framed on the middle of the test
+    /// and picked out on the chips. Null for other hops, or when the site has no monitoring.
+    /// </summary>
+    private string? DeviceStatsHref(NetworkHop hop)
+    {
+        if (!ShowLiveViewLink || string.IsNullOrEmpty(hop.DeviceMac)) return null;
+        if (hop.Type is not (HopType.Switch or HopType.AccessPoint or HopType.Gateway)) return null;
+        // LiveViewAtMs is where the traffic starts; one leg on from there is the middle of both.
+        var midMs = LiveViewAtMs + DurationSeconds * 1000L;
+        return NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DeviceStats(hop.DeviceMac, midMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private string? GetDeviceTooltipBody(NetworkHop hop)
     {
         // Wireless client hop: show WiFi stats (same as connector, mutually exclusive via Tippy)
         if (hop.Type == HopType.WirelessClient

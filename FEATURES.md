@@ -843,6 +843,7 @@ Requires Gateway SSH.
 - Each device's latest result shows under its row, with failures summarized and raw output collapsed
 - Path analysis - every hop, link speeds (LAG-aware), bottleneck, Wi-Fi signal, efficiency, inter-VLAN routing
   - Each hop shows its client's UniFi Network icon or its device's product image
+  - A switch, AP, or gateway hop opens Monitoring - **Device Stats** for that device at the time of the test
 - Runs from the [On-Site Agent](#on-site-agent) at agent sites
 - History with search across any device in the path; firmware versions recorded
   - Clients carry their UniFi Network icon, UniFi devices their product image, Tailscale devices the Tailscale icon, Teleport clients the Teleport icon; so does the Dashboard card
