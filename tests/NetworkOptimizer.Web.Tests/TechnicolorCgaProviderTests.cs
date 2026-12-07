@@ -100,7 +100,8 @@ public class TechnicolorCgaProviderTests
         stats.LockedUsChannels.Should().Be(2);
         stats.DownstreamPowerAvgDbmv.Should().BeApproximately(2.967, 0.001);
         stats.DownstreamSnrAvgDb.Should().BeApproximately(38.333, 0.001);
-        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(43.65, 0.001);
+        // OFDMA power is left out while an SC-QAM upstream is locked.
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(43.3, 0.001);
     }
 
     [Theory]

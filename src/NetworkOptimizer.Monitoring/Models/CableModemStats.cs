@@ -63,6 +63,11 @@ public class CableModemStats
         }
     }
 
+    /// <summary>
+    /// Average power of the locked upstream channels. Vendors report OFDMA power on their own basis
+    /// (whole-band total on some, normalized on others), not comparable with SC-QAM channel power,
+    /// so OFDMA counts only when no SC-QAM channel is locked.
+    /// </summary>
     public double? UpstreamPowerAvgDbmv
     {
         get
@@ -70,9 +75,14 @@ public class CableModemStats
             var locked = UpstreamChannels
                 .Where(c => c.LockStatus.Equals("Locked", StringComparison.OrdinalIgnoreCase) && c.Power.HasValue)
                 .ToList();
-            return locked.Count > 0 ? locked.Average(c => c.Power!.Value) : null;
+            var singleCarrier = locked.Where(c => !IsOfdma(c)).ToList();
+            var counted = singleCarrier.Count > 0 ? singleCarrier : locked;
+            return counted.Count > 0 ? counted.Average(c => c.Power!.Value) : null;
         }
     }
+
+    private static bool IsOfdma(UsChannel channel) =>
+        channel.ChannelType?.Contains("OFDMA", StringComparison.OrdinalIgnoreCase) == true;
 
     public long TotalCorrectables => DownstreamChannels.Sum(c => c.Correctables);
 

@@ -169,7 +169,8 @@ public class UniFiCableInternetTests
         stats.UpstreamChannels[0].Modulation.Should().Be("QAM64");
         stats.UpstreamChannels[0].Frequency.Should().Be(36_200_000);
         stats.UpstreamChannels[1].ChannelType.Should().Be("OFDMA");
-        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(42.75, 0.001);
+        // OFDMA power is left out while an SC-QAM upstream is locked.
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(44.5, 0.001);
 
         stats.DocsisState.Should().Be(new CmDocsisState("D3.1", "Operational", "POWER_ON"));
     }
