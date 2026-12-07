@@ -48,6 +48,35 @@ public class ApAgentThermalTests
     }
 
     [Fact]
+    public void Ipq9574_cpu_temperature_is_the_hottest_core_not_the_nss_or_wcss_zones()
+    {
+        var thermal = new ApAgentThermal
+        {
+            Soc = ApAgentThermalReader.Ipq9574,
+            Zones = [Zone(3, 90_000), Zone(10, 61_000), Zone(11, 63_500), Zone(12, 62_000), Zone(13, 60_000), Zone(14, 88_000)],
+        };
+
+        ApAgentThermalReader.CpuTempC(thermal).Should().Be(63.5);
+    }
+
+    [Fact]
+    public void Mt7987_cpu_temperature_is_the_named_soc_zone_not_the_ethernet_phy()
+    {
+        var thermal = new ApAgentThermal
+        {
+            Soc = ApAgentThermalReader.Mt7987,
+            Zones =
+            [
+                new ApAgentThermalZone { Name = "soc_thermal", MilliC = 58_200 },
+                new ApAgentThermalZone { Name = "mcusys_thermal", MilliC = 57_000 },
+                new ApAgentThermalZone { Name = "eth2p5g_thermal", MilliC = 75_000 },
+            ],
+        };
+
+        ApAgentThermalReader.CpuTempC(thermal).Should().Be(58.2);
+    }
+
+    [Fact]
     public void Unknown_soc_averages_the_plausible_zones_and_drops_broken_ones()
     {
         var thermal = new ApAgentThermal

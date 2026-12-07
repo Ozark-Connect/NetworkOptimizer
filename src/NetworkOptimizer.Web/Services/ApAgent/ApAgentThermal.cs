@@ -24,12 +24,31 @@ public static class ApAgentThermalReader
     /// </summary>
     public const int Ipq5018CpuSensor = 2;
 
-    // The CPU sensor of each SoC whose device tree names one; any other SoC averages its zones.
-    private static readonly Dictionary<string, int> CpuSensorBySoc = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [Ipq5332] = Ipq5332CpuSensor,
-        [Ipq5018] = Ipq5018CpuSensor,
-    };
+    /// <summary>The SoC of the E7 line (ipq95xx firmware).</summary>
+    public const string Ipq9574 = "qcom,ipq9574";
+
+    /// <summary>TSENS sensors 10 to 13 are <c>cpu0-thermal</c> to <c>cpu3-thermal</c> in the upstream ipq9574.dtsi, one per core.</summary>
+    public static readonly IReadOnlyList<int> Ipq9574CpuSensors = [10, 11, 12, 13];
+
+    /// <summary>The SoC of the U7-LR.</summary>
+    public const string Mt7987 = "mediatek,mt7987";
+
+    /// <summary>
+    /// The MT7987 zone the firmware's device tree drives the fan from; its siblings are the CPU
+    /// subsystem alone and the 2.5G Ethernet PHY. A MediaTek zone is named, not numbered.
+    /// </summary>
+    public const string Mt7987CpuZone = "soc_thermal";
+
+    // The CPU zones of each SoC whose device tree names them; any other SoC averages its zones.
+    // Several zones (one per core) report the hottest.
+    private static readonly Dictionary<string, (IReadOnlyList<int> Sensors, string? Zone)> CpuZonesBySoc =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            [Ipq5332] = ([Ipq5332CpuSensor], null),
+            [Ipq5018] = ([Ipq5018CpuSensor], null),
+            [Ipq9574] = (Ipq9574CpuSensors, null),
+            [Mt7987] = ([], Mt7987CpuZone),
+        };
 
     /// <summary>Field name prefix for the per-band radio temperatures on <c>device_health</c>.</summary>
     public const string RadioTempFieldPrefix = "radio_temp_c_";
@@ -43,9 +62,9 @@ public static class ApAgentThermalReader
     private const double MaxPlausibleC = 150;
 
     /// <summary>
-    /// The CPU temperature: the CPU zone on a SoC whose device tree names one (IPQ5332, IPQ5018),
-    /// otherwise the mean of every zone, since an unknown SoC's zone names do not say which block
-    /// each one measures.
+    /// The CPU temperature: the CPU zone on a SoC whose device tree names one (IPQ5332, IPQ5018,
+    /// IPQ9574, MT7987), otherwise the mean of every zone, since an unknown SoC's zone names do not
+    /// say which block each one measures.
     /// </summary>
     public static double? CpuTempC(ApAgentThermal? thermal)
     {
@@ -54,10 +73,13 @@ public static class ApAgentThermalReader
             .ToList();
         if (zones.Count == 0) return null;
 
-        if (thermal!.Soc is { } soc && CpuSensorBySoc.TryGetValue(soc, out var cpuSensor))
+        if (thermal!.Soc is { } soc && CpuZonesBySoc.TryGetValue(soc, out var cpuZones))
         {
-            var cpu = zones.FirstOrDefault(z => z.Sensor == cpuSensor);
-            if (cpu != null) return Math.Round(cpu.MilliC!.Value / 1000.0, 1);
+            var cpu = zones
+                .Where(z => (z.Sensor is { } s && cpuZones.Sensors.Contains(s))
+                    || (cpuZones.Zone != null && string.Equals(z.Name, cpuZones.Zone, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            if (cpu.Count > 0) return Math.Round(cpu.Max(z => z.MilliC!.Value) / 1000.0, 1);
         }
         return Math.Round(zones.Average(z => z.MilliC!.Value / 1000.0), 1);
     }
