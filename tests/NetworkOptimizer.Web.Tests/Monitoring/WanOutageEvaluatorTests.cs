@@ -87,10 +87,11 @@ public class WanOutageEvaluatorTests
     }
 
     private MonitoringAlertEvaluator BuildEvaluator(WanOutageContext context,
-        RolloutSuppressionRegistry? rolloutWindows = null, IServiceScopeFactory? stored = null)
+        RolloutSuppressionRegistry? rolloutWindows = null, IServiceScopeFactory? stored = null,
+        FakeContextSource? source = null)
     {
         var wanOutages = new WanOutageEvaluator(_bus, NullLogger<WanOutageEvaluator>.Instance,
-            new FakeContextSource(context), rolloutWindows: rolloutWindows, timeProvider: _time, scopeFactory: stored);
+            source ?? new FakeContextSource(context), rolloutWindows: rolloutWindows, timeProvider: _time, scopeFactory: stored);
         return new MonitoringAlertEvaluator(_bus, NullLogger<MonitoringAlertEvaluator>.Instance,
             new DeviceTransitionTracker(), wanOutages, new DeviceOfflineDeduplicator(), rolloutWindows: rolloutWindows,
             scopeFactory: stored);
@@ -339,6 +340,70 @@ public class WanOutageEvaluatorTests
     }
 
     /// <summary>
+    /// A Device Restart marks the device and everything below it: its fabric target stays silent while
+    /// the window is open, and alerts on the next failure once it closes.
+    /// </summary>
+    [Fact]
+    public async Task FabricTargetInsideAPlannedRestartWindow_IsNotDeclaredOffline_UntilTheWindowCloses()
+    {
+        var windows = new RolloutSuppressionRegistry();
+        _evaluator = BuildEvaluator(BuildContext(), windows);
+        var target = Target("lan-ap", "AP 1", "192.0.2.20", MonitoringTargetType.Fabric, deviceMac: "aa:bb:cc:dd:ee:01");
+        windows.Refresh(null!, "aa:bb:cc:dd:ee:01", DateTime.UtcNow);
+
+        await RoundsAsync(3, failing: [target], passing: NoTargets);
+        _bus.Published.Should().BeEmpty();
+
+        windows.Clear(null!, "aa:bb:cc:dd:ee:01");
+        await RoundsAsync(1, failing: [target], passing: NoTargets);
+        _bus.Published.Should().ContainSingle().Which.EventType.Should().Be("monitoring.target_offline");
+    }
+
+    /// <summary>
+    /// The firmware rollout clears its site's windows on every pass, rollout or not. A Device Restart's window is its own,
+    /// so the switch it restarted stays silent through that clear.
+    /// </summary>
+    [Fact]
+    public async Task FabricTargetInsideADeviceRestartWindow_StaysSilentThroughARolloutClear()
+    {
+        var windows = new RolloutSuppressionRegistry();
+        _evaluator = BuildEvaluator(BuildContext(), windows);
+        var target = Target("lan-switch", "Switch 1", "192.0.2.21", MonitoringTargetType.Fabric, deviceMac: "aa:bb:cc:dd:ee:02");
+        windows.RefreshRestart(null!, "aa:bb:cc:dd:ee:02", DateTime.UtcNow);
+        windows.ClearSite(null!);
+        windows.Clear(null!, "aa:bb:cc:dd:ee:02");
+
+        await RoundsAsync(3, failing: [target], passing: NoTargets);
+        _bus.Published.Should().BeEmpty();
+    }
+
+    /// <summary>A local Custom target names no device, so any Device Restart on the site covers it. A public one never.</summary>
+    [Fact]
+    public async Task LocalCustomTargetDuringADeviceRestart_IsNotDeclaredOffline_APublicOneIs()
+    {
+        var windows = new RolloutSuppressionRegistry();
+        _evaluator = BuildEvaluator(BuildContext(), windows);
+        var local = Target("custom-nas", "NAS", "10.0.0.50", MonitoringTargetType.Custom);
+        var remote = Target("custom-web", "Web", "203.0.113.90", MonitoringTargetType.Custom);
+        windows.RefreshRestart(null!, "aa:bb:cc:dd:ee:03", DateTime.UtcNow);
+
+        await RoundsAsync(3, failing: [local, remote], passing: NoTargets);
+        _bus.Published.Should().ContainSingle().Which.DeviceIp.Should().Be("203.0.113.90");
+    }
+
+    /// <summary>Without a restart under way a local Custom target alerts as before.</summary>
+    [Fact]
+    public async Task LocalCustomTargetWithNoRestart_IsDeclaredOffline()
+    {
+        var windows = new RolloutSuppressionRegistry();
+        _evaluator = BuildEvaluator(BuildContext(), windows);
+        var local = Target("custom-nas", "NAS", "10.0.0.50", MonitoringTargetType.Custom);
+
+        await RoundsAsync(3, failing: [local], passing: NoTargets);
+        _bus.Published.Should().ContainSingle().Which.EventType.Should().Be("monitoring.target_offline");
+    }
+
+    /// <summary>
     /// Under load balancing every WAN carries live sessions, so a backup going dark is a real
     /// service loss rather than lost redundancy - it grades the same as the primary would.
     /// </summary>
@@ -518,6 +583,121 @@ public class WanOutageEvaluatorTests
         }
 
         _bus.Published.Should().BeEmpty();
+    }
+
+    private const string Wan2ModemMac = "aa:bb:cc:dd:ee:ff";
+
+    private static WanOutageContext ContextWithWan2Modem() =>
+        BuildContext() with
+        {
+            CarrierModemMacByWan = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["wan2"] = Wan2ModemMac }
+        };
+
+    /// <summary>
+    /// The cellular modem carrying a WAN is upgrading in a rollout step: that WAN's outage is
+    /// expected and stays quiet, while the other WAN still alerts.
+    /// </summary>
+    [Fact]
+    public async Task WanOutageWhileItsModemCycles_IsSuppressedOnThatWanOnly()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        var evaluator = BuildEvaluator(ContextWithWan2Modem(), registry);
+
+        for (var round = 0; round < RoundsToConfirm; round++)
+        {
+            registry.RefreshCarrier("main", "AA-BB-CC-DD-EE-FF", _time.GetUtcNow().UtcDateTime);
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: true));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+        _bus.Published.Should().BeEmpty();
+
+        for (var round = 0; round < RoundsToConfirm; round++)
+        {
+            registry.RefreshCarrier("main", Wan2ModemMac, _time.GetUtcNow().UtcDateTime);
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+        _bus.Published.Should().NotContain(e => e.DeviceId == "wan2");
+    }
+
+    /// <summary>
+    /// The carrier modems are read in the background, so the answer can land after the context
+    /// load that asked for it. The evaluator takes it on the next pass, not at the next reload.
+    /// </summary>
+    [Fact]
+    public async Task CarrierModemsThatLandAfterTheContextLoad_QuietTheWanOnTheNextPass()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        var source = new FakeContextSource(BuildContext());
+        var evaluator = BuildEvaluator(BuildContext(), registry, source: source);
+
+        foreach (var target in WanTargets.Concat(Wan2Targets))
+            await evaluator.EvaluateAsync(target, Probe(target, success: true));
+        _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+
+        source.Carriers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["wan2"] = Wan2ModemMac };
+        for (var round = 0; round < RoundsToConfirm; round++)
+        {
+            registry.RefreshCarrier("main", Wan2ModemMac, _time.GetUtcNow().UtcDateTime);
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: true));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+        _bus.Published.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The modem's window lapses once the step stops refreshing it. An outage still running after
+    /// that is the carrier's, and opens.
+    /// </summary>
+    [Fact]
+    public async Task WanOutageOutlastingTheModemWindow_Opens()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        var evaluator = BuildEvaluator(ContextWithWan2Modem(), registry);
+        registry.RefreshCarrier("main", Wan2ModemMac, _time.GetUtcNow().UtcDateTime);
+
+        var rounds = (int)(RolloutSuppressionRegistry.WindowFreshness.TotalSeconds / SecondsPerPass) + RoundsToConfirm;
+        for (var round = 0; round < rounds; round++)
+        {
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: true));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+
+        _bus.Published.Should().ContainSingle()
+            .Which.DeviceId.Should().Be("wan2");
+    }
+
+    /// <summary>A modem with no window says nothing: its WAN's outage alerts as usual.</summary>
+    [Fact]
+    public async Task WanOutageWithItsModemIdle_Opens()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        var evaluator = BuildEvaluator(ContextWithWan2Modem(), registry);
+        registry.RefreshCarrier("main", "00:11:22:33:44:55", _time.GetUtcNow().UtcDateTime);
+
+        for (var round = 0; round < RoundsToConfirm; round++)
+        {
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: true));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+
+        _bus.Published.Should().ContainSingle()
+            .Which.DeviceId.Should().Be("wan2");
     }
 
     /// <summary>
@@ -720,6 +900,11 @@ public class WanOutageEvaluatorTests
         internal override Task<WanOutageContext> LoadAsync(string siteSlug,
             IReadOnlyCollection<string> wanKeysInUse, CancellationToken ct = default) =>
             Task.FromResult(_context);
+
+        /// <summary>What a background console read has produced so far; null until one lands.</summary>
+        public IReadOnlyDictionary<string, string>? Carriers { get; set; }
+
+        internal override IReadOnlyDictionary<string, string>? CarrierModems(string siteSlug) => Carriers;
     }
 
     private sealed class FakeTimeProvider : TimeProvider

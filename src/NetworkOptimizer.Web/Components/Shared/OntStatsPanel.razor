@@ -409,6 +409,7 @@ else
     private List<MonitoringTarget> _fabricTargets = new();
     private int _currentIndex = 0;
     private System.Threading.Timer? _refreshTimer;
+    private bool _disposed;
     private OntStats? _externalOntStats;
     /// <summary>Why the last poll produced nothing, shown on the card until one succeeds.</summary>
     private string? _pollError;
@@ -431,6 +432,8 @@ else
     {
         await LoadOntsAsync();
         await OnDataLoaded.InvokeAsync();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
         // Each tick re-reads cached stats AND the external configs, so a Disable/Enable
         // toggle in Settings reaches the card without a page refresh.
         _refreshTimer = new System.Threading.Timer(_ =>
@@ -835,5 +838,9 @@ else
         }
     }
 
-    public void Dispose() => _refreshTimer?.Dispose();
+    public void Dispose()
+    {
+        _disposed = true;
+        _refreshTimer?.Dispose();
+    }
 }

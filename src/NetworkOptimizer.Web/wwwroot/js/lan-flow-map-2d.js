@@ -5,6 +5,10 @@
 // KEEP IN SYNC: lan-flow-map.js imports the same module. Both must use the same ?v= or they get separate instances.
 import * as flowData from './lan-flow-data.js?v=18';
 import { opaqueBounds, logoFit } from './image-bounds.js?v=1';
+// KEEP IN SYNC: lan-flow-map.js imports the same module with the same ?v=.
+import * as lanHealth from './lan-health-map.js?v=1';
+// KEEP IN SYNC: lan-flow-map.js imports the same module with the same ?v=.
+import { togglePanelBody, closePanelsOnOutsidePress, stretchFilterToControls, focusFilterOnFind } from './map-panel-toggle.js?v=3';
 
 function demoMask(text) {
     const dm = window.DemoMask;
@@ -258,6 +262,18 @@ function orthoAt(x1,y1,x2,y2,t,midYOff,hz,out) {
     o.x=x2;o.y=midY+vs*(c2+Math.min(d,s5));return o;
 }
 const _dotPt={x:0,y:0};
+const _linkPt={x:0,y:0};
+// A link's hit test walks its path in this many straight pieces; the hint waits this long on a link.
+const LINK_HIT_STEPS=24;
+const LINK_HINT_MS=750;
+// How much wider a hovered link draws at full swell.
+const LINK_HOVER_GROW=0.8;
+
+function segDist(px,py,x1,y1,x2,y2){
+    const dx=x2-x1,dy=y2-y1,l2=dx*dx+dy*dy;
+    const t=l2>0?Math.max(0,Math.min(1,((px-x1)*dx+(py-y1)*dy)/l2)):0;
+    return Math.hypot(px-(x1+t*dx),py-(y1+t*dy));
+}
 
 function strokeOrtho(ctx,x1,y1,x2,y2,midYOff,hz) {
     if(hz)return strokeOrtho(axisSwap(ctx),y1,x1,y2,x2,midYOff,false);
@@ -399,6 +415,7 @@ class LanFlowMap2D {
     }
 
     async start(){
+        this._healthUnsub=lanHealth.subscribe(m=>{this._linkHealth=m;this._needsStaticRedraw=true;this._placeHealthBadges();});
         // Standalone (dashboard) mounts have no 3D map to reset stale playback
         // state a previous Monitoring session left in the shared store, so do it
         // here. On the Monitoring page the 3D map (the playback authority) has
@@ -471,6 +488,11 @@ class LanFlowMap2D {
 
     dispose(){
         cancelAnimationFrame(this._animId);
+        this._wheelGate?.dispose();
+        this._disposeOutsidePanelPress?.();
+        this._disposeFindKey?.();
+        if(this._healthUnsub){this._healthUnsub();this._healthUnsub=null;}
+        this._healthEls=null;
         if(this._unsub)this._unsub();
         if(this._resizeObs)this._resizeObs.disconnect();
         if(this._visObs)this._visObs.disconnect();
@@ -541,7 +563,7 @@ class LanFlowMap2D {
         filter.appendChild(filterTitle);
         const filterBody=document.createElement('div');
         filterBody.className='lan-flow-map-panel-body';
-        filterBody.innerHTML=`<input class="lan-flow-map-search" type="search" placeholder="Search by name or MAC" />
+        filterBody.innerHTML=`<div class="lan-flow-map-search-wrap"><input class="lan-flow-map-search" type="search" placeholder="Search by name or MAC" /><button type="button" class="lan-flow-map-search-clear" aria-label="Clear filter" hidden>${window.MapAddressSearch?.clearIconSvg()??'&times;'}</button></div>
                 <div class="lan-flow-map-chips" data-chip-group="band">
                     <span class="lan-flow-map-chip is-on" data-band="2.4">2.4 GHz</span>
                     <span class="lan-flow-map-chip is-on" data-band="5">5 GHz</span>
@@ -549,10 +571,29 @@ class LanFlowMap2D {
                 </div>`;
         if(isMobile)filterBody.classList.add('is-collapsed');
         filter.appendChild(filterBody);
-        if(isMobile)filterTitle.addEventListener('click',()=>{filterBody.classList.toggle('is-collapsed');});
+        // A phone's Filter and Overlays: one open at a time, as on the 3D map; the open filter stretches to Overlays.
+        const toggleMobilePanel=(isFilter)=>{
+            const [panel,body,other,otherBody]=isFilter?[filter,filterBody,controls,ctrlBody]:[controls,ctrlBody,filter,filterBody];
+            if(!otherBody.classList.contains('is-collapsed'))togglePanelBody(other,otherBody);
+            if(isFilter&&body.classList.contains('is-collapsed'))stretchFilterToControls(filter,controls);
+            togglePanelBody(panel,body);
+        };
+        if(isMobile)filterTitle.addEventListener('click',()=>toggleMobilePanel(true));
+        const clearBtn=filterBody.querySelector('.lan-flow-map-search-clear');
         filterBody.querySelector('.lan-flow-map-search').addEventListener('input',(e)=>{
             this._filter.text=(e.target.value||'').toLowerCase().trim();
+            clearBtn.hidden=!e.target.value;
             this._relayout();
+        });
+        // The X clears the filter. No refocus: on a phone that would bring the keyboard back up.
+        clearBtn.addEventListener('click',()=>{const s=filterBody.querySelector('.lan-flow-map-search');s.value='';s.dispatchEvent(new Event('input'));});
+        // Esc in the box clears the filter (an empty box lets go of focus), never reaching the map's Esc,
+        // which would leave fullscreen.
+        const search=filterBody.querySelector('.lan-flow-map-search');
+        search.addEventListener('keydown',(e)=>{
+            if(e.key!=='Escape')return;
+            e.preventDefault();e.stopPropagation();
+            if(search.value){search.value='';search.dispatchEvent(new Event('input'));}else search.blur();
         });
         const bandChips=[...filterBody.querySelectorAll('.lan-flow-map-chip')];
         bandChips.forEach(chip=>{
@@ -580,7 +621,7 @@ class LanFlowMap2D {
         ctrlBody.className='lan-flow-map-panel-body';
         if(isMobile)ctrlBody.classList.add('is-collapsed');
         controls.appendChild(ctrlBody);
-        if(isMobile)ctrlTitle.addEventListener('click',()=>{ctrlBody.classList.toggle('is-collapsed');});
+        if(isMobile)ctrlTitle.addEventListener('click',()=>toggleMobilePanel(false));
         for(const[key,label]of[['wifiClients','Wi-Fi clients'],['wiredClients','Wired clients'],['clouds','WAN globes']]){
             const row=document.createElement('div');
             row.className=`lan-flow-map-toggle ${this._overlays[key]?'is-on':''}`;
@@ -634,11 +675,17 @@ class LanFlowMap2D {
                 <div class="lan-flow-map-help-row"><span>Open Port Statistics</span><span class="kbd">Double-click</span></div>
                 <div class="lan-flow-map-help-row"><span>Open an AP's Client Stats</span><span class="kbd">Double-click</span></div>
                 <div class="lan-flow-map-help-row"><span>Open a modem's Cellular Stats</span><span class="kbd">Double-click</span></div>
-                <div class="lan-flow-map-help-row"><span>Open ISP Health</span><span class="kbd">Double-click</span></div>${scrubRows}
+                <div class="lan-flow-map-help-row"><span>Open ISP Health</span><span class="kbd">Double-click</span></div>
+                <div class="lan-flow-map-help-row"><span>Open a link's LAN Health</span><span class="kbd">Double-click</span></div>${scrubRows}
                 <div class="lan-flow-map-help-row"><span>Fullscreen</span><span class="kbd">Esc</span> to exit</div>`;
         help.appendChild(helpBody);
-        helpTitle.addEventListener('click',()=>helpBody.classList.toggle('is-collapsed'));
+        helpTitle.addEventListener('click',()=>togglePanelBody(help,helpBody));
         if(!this._hideHelp)this._el.appendChild(help);
+        // A press outside an open panel closes it: Controls everywhere, Filter and Overlays on a phone.
+        this._disposeOutsidePanelPress=closePanelsOnOutsidePress(()=>isMobile
+            ?[[help,helpBody],[filter,filterBody],[controls,ctrlBody]]:[[help,helpBody]]);
+        // The fullscreen target holds the map and its timeline, so a press on either gives the map focus.
+        this._disposeFindKey=focusFilterOnFind(()=>this._fsTarget||this._el,()=>this._hideFilter?null:search,()=>!!this._isFullscreen);
 
         // Mode badge (bottom-left, matching 3D style)
         const status=document.createElement('div');
@@ -788,11 +835,13 @@ class LanFlowMap2D {
 
         // Events
         canvas.addEventListener('wheel',(e)=>this._onWheel(e),{passive:false});
-        // The wheel zooms after the pointer rests on the map or a click (wheel-gate.js); always in fullscreen.
-        this._wheelGate=window.WheelGate?.attach(this._el,{exempt:()=>(this._fsTarget||this._el).classList.contains('lan-flow-map-fullscreen')});
+        // The wheel zooms, and one finger pans, after a rest or a tap on the map (wheel-gate.js); always in fullscreen.
+        this._wheelGate=window.WheelGate?.attach(this._el,{exempt:()=>(this._fsTarget||this._el).classList.contains('lan-flow-map-fullscreen'),touchSurfaces:()=>[canvas]});
         canvas.addEventListener('pointerdown',(e)=>this._onDown(e));
         canvas.addEventListener('pointermove',(e)=>this._onMove(e));
         canvas.addEventListener('pointerup',(e)=>this._onUp(e));
+        // A cancelled finger is a lift that is never a tap; missed, it stays down and every drag after it pinches.
+        canvas.addEventListener('pointercancel',(e)=>{this._tapStart=null;this._onUp(e);});
         canvas.addEventListener('dblclick',(e)=>this._onDoubleClick(e));
         canvas.addEventListener('pointerleave',(e)=>{this._onUp(e);if(this._pointers.size===0&&e.pointerType==='mouse')this._hideTooltip();});
 
@@ -914,6 +963,8 @@ class LanFlowMap2D {
         if(this._dragging&&this._dragStart){
             if(this._tapStart&&Math.hypot(e.clientX-this._tapStart.x,e.clientY-this._tapStart.y)>=8)
                 this._tapStart=null;
+            // A pan shows no tooltip: one open under the pointer closes as the drag moves.
+            if(this._hoverNode||this._hoverLink||this._hoverCloud)this._hideTooltip();
             const dx=(e.clientX-this._dragStart.x)/this._scale;
             const dy=(e.clientY-this._dragStart.y)/this._scale;
             this._ox=this._dragStart.ox-dx;
@@ -1211,7 +1262,12 @@ class LanFlowMap2D {
             }
         }
         const hit=this._nodeAt(sx,sy);
-        if(!hit)return;
+        if(!hit){
+            // A link LAN Health has a page for opens it; a node over the link wins, above.
+            const link=this._linkAt(sx,sy);
+            if(link)navigate(this._linkHealth.get(link.lk.id).href);
+            return;
+        }
         const d=hit.d;
         // A monitored cellular modem opens its series in Cellular Stats, as the Dashboard card does;
         // its ports say little. A Gateway with a modem inside keeps Port Statistics.
@@ -1239,11 +1295,10 @@ class LanFlowMap2D {
         }
         // A shared-port hub carries the IP of its busiest interface, so it opens like a client.
         if(d.kind!==NK.WifiClient&&d.kind!==NK.WiredClient&&d.kind!==NK.VirtualHub)return;
-        if(!d.ip)return;
-        // Wi-Fi clients land on the Signal tab; wired clients go to the default tab.
-        const tab=d.kind===NK.WifiClient?'&tab=signal':'';
-        const url=`/client-dashboard?ip=${encodeURIComponent(d.ip)}${tab}`;
-        navigate(url);
+        // A client opens by MAC, so one with no recent address (and a past one whose address moved on) opens
+        // as itself. The default tab (Speed): what the device is doing is the usual question.
+        const url=window.noClientPerformanceUrl?.(d.kind!==NK.VirtualHub?d.mac:null,d.ip);
+        if(url)navigate(url);
     }
 
     _hitTest(sx,sy){
@@ -1262,12 +1317,74 @@ class LanFlowMap2D {
             if(tx<4)tx=4; if(ty<4)ty=4;
             this._tooltip.style.left=tx+'px';
             this._tooltip.style.top=ty+'px';
-        } else if(!hit){
+        } else if(!hit&&this._hoverNode){
             this._hideTooltip();
         }
         // WAN globes carry no tooltip, but they grow on hover like the nodes.
         const w=this._screenToWorld(sx,sy);
         this._hoverCloud=!hit&&this._isCloudVisible()?this._clouds.find(c=>Math.hypot(w.x-c.x,w.y-c.y)<=G.cloudR)||null:null;
+        this._hoverLinkAt(hit||this._hoverCloud?null:this._linkAt(sx,sy),sx,sy);
+        // A pointer over anything a double-click opens; the hand otherwise, for panning.
+        if(!this._dragging)this._canvas.style.cursor=(hit&&this._opens(hit.d))||this._hoverCloud||this._hoverLink?'pointer':'grab';
+    }
+
+    // Whether a double-click on this node opens anything (mirrors _onDoubleClick).
+    _opens(d){
+        if(d.cellularModemId!=null&&d.kind!==NK.Gateway)return true;
+        if(d.kind===NK.AP)return !!d.mac;
+        if(d.kind===NK.Switch||d.kind===NK.Gateway)return !!d.mac&&!!(window.__portStatsTable||this._liveOnly);
+        return (d.kind===NK.WifiClient||d.kind===NK.WiredClient||d.kind===NK.VirtualHub)&&!!d.ip;
+    }
+
+    // A link LAN Health has a page for, within a few pixels of its drawn path: what a double-click opens.
+    _linkAt(sx,sy){
+        if(!this._linkHealth?.size)return null;
+        const w=this._screenToWorld(sx,sy), tol=6/this._scale;
+        let best=null,bestD=Infinity;
+        for(const e of this._edges){
+            if(!e._vis||e._x1==null||!this._linkHealth.get(e.lk.id)?.href)continue;
+            const reach=tol+pipeW(e.lk.capacityBps)/2;
+            let px=e._x1,py=e._y1;
+            for(let i=1;i<=LINK_HIT_STEPS;i++){
+                const p=orthoAt(e._x1,e._y1,e._x2,e._y2,i/LINK_HIT_STEPS,e._midYOff,e._hz,_linkPt);
+                const d=segDist(w.x,w.y,px,py,p.x,p.y);
+                if(d<reach&&d<bestD){bestD=d;best=e;}
+                px=p.x;py=p.y;
+            }
+        }
+        return best;
+    }
+
+    // The hovered link swells (via _stepHover) and, after a long rest, says what a double-click does.
+    _hoverLinkAt(link,sx,sy){
+        if(link!==this._hoverLink){
+            this._hoverLink=link;
+            clearTimeout(this._linkHintTimer);
+            if(!link){if(!this._hoverNode)this._hideTooltip();return;}
+            this._linkHintTimer=setTimeout(()=>{
+                if(this._hoverLink!==link||this._hoverNode)return;
+                const gesture=this._touch?'Double-tap':'Double-click';
+                this._tooltip.innerHTML=`<div style="color:${C.textMuted}">${gesture} for LAN Health</div>`;
+                this._tooltip.style.opacity='1';
+                this._tooltip.style.visibility='visible';
+                this._placeTooltip(this._linkSx,this._linkSy);
+            },LINK_HINT_MS);
+        }
+        if(link){
+            this._linkSx=sx;this._linkSy=sy;
+            if(this._tooltip.style.visibility==='visible')this._placeTooltip(sx,sy);
+        }
+    }
+
+    _placeTooltip(sx,sy){
+        const tr=this._tooltip.getBoundingClientRect();
+        const cr=this._el.getBoundingClientRect();
+        let tx=sx+14,ty=sy+14;
+        if(tx+tr.width>cr.width-4)tx=sx-tr.width-8;
+        if(ty+tr.height>cr.height-4)ty=sy-tr.height-8;
+        if(tx<4)tx=4; if(ty<4)ty=4;
+        this._tooltip.style.left=tx+'px';
+        this._tooltip.style.top=ty+'px';
     }
 
     // ---- Hover grow ----
@@ -1281,6 +1398,7 @@ class LanFlowMap2D {
         const targets=new Set();
         if(this._hoverNode)targets.add(this._hoverNode.d.id);
         if(this._hoverCloud)targets.add(this._hoverCloud.d.id);
+        if(this._hoverLink)targets.add('link:'+this._hoverLink.lk.id);
         for(const id of targets)if(!prog.has(id))prog.set(id,0);
         if(!prog.size)return;
         const step=this._reducedMotion()?1:dt*1000/HOVER_MS;
@@ -1411,7 +1529,8 @@ class LanFlowMap2D {
         if(d.cellularModemId!=null&&d.kind!==NK.Gateway)hint=`${gesture} for Stats`;
         else if(d.kind===NK.AP&&d.mac)hint=`${gesture} for Clients`;
         else if((d.kind===NK.Switch||d.kind===NK.Gateway)&&d.mac&&(window.__portStatsTable||this._liveOnly))hint=`${gesture} for Port Statistics`;
-        else if((d.kind===NK.WifiClient||d.kind===NK.WiredClient)&&d.ip)hint=`${gesture} for client details`;
+        else if((d.kind===NK.WifiClient||d.kind===NK.WiredClient)&&(d.mac||d.ip))hint=`${gesture} for client details`;
+        else if(d.kind===NK.VirtualHub&&d.ip)hint=`${gesture} for client details`;
 
         // An overlay tip (Firmware Rollout) leads: it is why the node is marked at all.
         const ovTip=this._nodeOverlays?.[d.id]?.tip;
@@ -1447,6 +1566,8 @@ class LanFlowMap2D {
     _hideTooltip(){
         this._hoverNode=null;
         this._hoverCloud=null;
+        this._hoverLink=null;
+        clearTimeout(this._linkHintTimer);
         if(this._tooltip){this._tooltip.style.opacity='0';this._tooltip.style.visibility='hidden';}
     }
 
@@ -2665,6 +2786,7 @@ class LanFlowMap2D {
         this._labelTaken=this._labelObstacles();
         this._drawRateLabels(ctx);
         this._drawLinkSpeedLabels(ctx);
+        this._placeHealthBadges();
     }
 
     // What a link label must not cover: every placed device box and name, client dot, and globe.
@@ -2767,6 +2889,7 @@ class LanFlowMap2D {
 
         // Links (pipes only)
         this._pendingLinkLabels=[];
+        this._edgeMids=new Map();
         this._drawAllLinks(ctx);
         // Clouds (if overlay enabled)
         if(this._isCloudVisible())this._drawAllClouds(ctx);
@@ -2806,9 +2929,10 @@ class LanFlowMap2D {
             const u=0.75*Math.max(dU,uU)+0.25*Math.min(dU,uU);
             const band=edgeBand(e);
             ctx.strokeStyle=pipeClr(Math.min(u,1),band);
-            ctx.lineWidth=pipeW(e.lk.capacityBps);
+            const swell=this._hoverProg?.get('link:'+e.lk.id)||0;
+            ctx.lineWidth=pipeW(e.lk.capacityBps)*(1+LINK_HOVER_GROW*swell);
             ctx.lineCap='round';
-            ctx.globalAlpha=e._isCl?0.3+u*0.45:0.5+u*0.5;
+            ctx.globalAlpha=Math.min(1,(e._isCl?0.3+u*0.45:0.5+u*0.5)+0.3*swell);
             // A WAN tunneled over the LAN (GRE from a cellular modem) is dashed: it crosses the LAN.
             const tunnel=e._isWan&&e.lk.viaTunnel&&e.lk.viaNodeId&&this._treeMap.get(e.lk.viaNodeId)?.x!=null;
             if(tunnel)ctx.setLineDash([6,5]);
@@ -2861,6 +2985,7 @@ class LanFlowMap2D {
 
                 // Suppress the speed/throughput label for a link to an offline device -
                 // a down port has no meaningful negotiated speed or throughput.
+                if(e.lk?.id&&!off)this._edgeMids?.set(e.lk.id,{x:mx,y:my});
                 if(txt&&!off&&!this._hideRates) this._pendingLinkLabels.push({mx,my,txt,txtColor,txtItalic,e});
             }
         }
@@ -2898,6 +3023,47 @@ class LanFlowMap2D {
                 ctx.fillText('↑'+parts[1],mx+4,my);
             }
         }
+    }
+
+    // LAN Health badges: DOM elements over the canvas, beside the link's label or at its midpoint,
+    // so they carry the app's tooltip and a click. Only links below healthy show on the 2D map.
+    _placeHealthBadges(){
+        if(!this._el||!this._linkHealth)return;
+        if(!this._healthLayer||!this._healthLayer.isConnected){
+            const layer=document.createElement('div');
+            layer.className='lan-health-map-layer';
+            if(getComputedStyle(this._el).position==='static')this._el.style.position='relative';
+            this._el.appendChild(layer);
+            this._healthLayer=layer;
+            this._healthEls=new Map();
+        }
+        const placed=new Set();
+        const rects=new Map((this._linkLabelRects||[]).filter(r=>r.owner?.lk?.id).map(r=>[r.owner.lk.id,r]));
+        for(const[id,h]of this._linkHealth){
+            if(h.healthy||h.fabric===false)continue;
+            const r=rects.get(id);
+            const mid=this._edgeMids?.get(id);
+            const wx=r?r.x+r.w+3:mid?.x, wy=r?r.y+r.h/2:mid?.y;
+            if(wx==null||wy==null)continue;
+            const sx=(wx-this._ox)*this._scale+this._cw/2, sy=(wy-this._oy)*this._scale+this._ch/2;
+            let el=this._healthEls.get(id);
+            if(!el||el._score!==h.score){
+                el?.remove();
+                el=lanHealth.createBadge(h);
+                el._score=h.score;
+                this._healthLayer.appendChild(el);
+                this._healthEls.set(id,el);
+            }
+            el.style.left=`${sx}px`;
+            el.style.top=`${sy}px`;
+            // Scales with the map like the canvas labels it sits beside, so zooming out never grows
+            // it over a device and zooming in never leaves it small.
+            el.style.transformOrigin='left center';
+            el.style.transform=`translateY(-50%) scale(${this._scale})`;
+            el.style.display='';
+            placed.add(id);
+        }
+        for(const[id,el]of this._healthEls)if(!placed.has(id))el.style.display='none';
     }
 
     // ---- Cloud drawing ----

@@ -18,6 +18,21 @@ public enum PhysicalMedium
 }
 
 /// <summary>
+/// A cellular modem moving between network modes. The switch happened between <see cref="LastBefore"/>,
+/// the last sample on the old mode, and <see cref="Time"/>, the first on the new one.
+/// </summary>
+/// <param name="From">The mode it left, as stored ("LTE", "5G NSA", "5G SA").</param>
+/// <param name="To">The mode it moved to.</param>
+public sealed record CellularModeChange(DateTime LastBefore, DateTime Time, string From, string To)
+{
+    /// <summary>The short form for a badge: "LTE → 5G". NSA and SA both read as 5G there; the text names which.</summary>
+    public string Badge => $"{Short(From)} → {Short(To)}";
+
+    private static string Short(string mode) =>
+        mode.Contains("5G", StringComparison.OrdinalIgnoreCase) ? "5G" : mode;
+}
+
+/// <summary>
 /// Window-aggregated physical-link metrics for the ONE source matched to the WAN,
 /// assembled by <see cref="IspHealthService"/> from time-series plus the live poll
 /// snapshot. Consumed by <see cref="PhysicalLinkScorer"/> to produce the Access Layer
@@ -107,6 +122,10 @@ public class PhysicalLinkInput
     /// <summary>Composite cellular signal quality 0-100, as computed by CellularModemStats.</summary>
     public int? SignalQuality { get; init; }
 
+    /// <summary>10th-percentile signal quality over the window: how bad it got for a sustained stretch,
+    /// not one noisy reading. Null without window history.</summary>
+    public int? SignalQualityWorst { get; init; }
+
     /// <summary>Active network mode for display (LTE, 5G NSA, 5G SA).</summary>
     public string? NetworkMode { get; init; }
 
@@ -115,6 +134,9 @@ public class PhysicalLinkInput
 
     /// <summary>True when the modem is 5G-capable (so a downgrade is meaningful).</summary>
     public bool Is5gCapable { get; init; }
+
+    /// <summary>Every network mode change in the window, oldest first. Empty for other media.</summary>
+    public IReadOnlyList<CellularModeChange> ModeChanges { get; init; } = Array.Empty<CellularModeChange>();
 
     // --- Satellite (Starlink) ---
 

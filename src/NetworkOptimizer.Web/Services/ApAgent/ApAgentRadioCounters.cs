@@ -106,13 +106,19 @@ public sealed class ApAgentRadioHealthTracker
                 ApAgentRadioCounters.Read(radio.Counters, ApAgentRadioCounters.TxFrame),
                 ApAgentRadioCounters.Read(radio.Counters, ApAgentRadioCounters.PhyErr),
                 ApAgentRadioCounters.Read(radio.Counters, ApAgentRadioCounters.PdevResets),
-                radio.At);
+                radio.CountersAt ?? radio.At,
+                radio.CountersAt.HasValue);
 
-            if (!_previous.TryGetValue(radio.Radio, out var prior))
+            // A window between a server poll time and an agent counter time has the wrong length,
+            // and a short one inflates the reset rate the precursor alert reads. Reseed instead.
+            if (!_previous.TryGetValue(radio.Radio, out var prior) || prior.AgentDated != reading.AgentDated)
             {
                 _previous[radio.Radio] = reading;
                 continue;
             }
+            // The agent serves one counter reading across several polls. A repeat is no window: it
+            // would store zero movement, and the next real reading would carry the whole span.
+            if (reading.AgentDated && reading.At == prior.At) continue;
             _previous[radio.Radio] = reading;
 
             var cycle = ApAgentRadioCounters.Delta(prior.Cycle, reading.Cycle);
@@ -142,5 +148,5 @@ public sealed class ApAgentRadioHealthTracker
         return windows;
     }
 
-    private sealed record Reading(long? Cycle, long? RxClear, long? TxFrame, long? PhyErr, long? PdevResets, DateTime At);
+    private sealed record Reading(long? Cycle, long? RxClear, long? TxFrame, long? PhyErr, long? PdevResets, DateTime At, bool AgentDated);
 }

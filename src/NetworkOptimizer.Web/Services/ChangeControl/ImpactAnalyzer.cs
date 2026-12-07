@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Core;
+using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
 
 namespace NetworkOptimizer.Web.Services.ChangeControl;
@@ -178,11 +179,13 @@ public static class ImpactAnalyzer
     /// <summary>
     /// The state's firewall groups. A snapshot keeps Network Optimizer's own groups as shells (their members are
     /// generated), so those take their members from live: without them, every rule using one reads as any-to-any.
+    /// A dynamic Network List stores no members either; it takes live's resolved members while its URL is unchanged.
     /// </summary>
     private static List<UniFiFirewallGroup>? FirewallGroups(ConfigState state, IReadOnlyList<UniFiFirewallGroup>? liveGroups,
         IReadOnlyList<(Readdressing.Subnet Old, Readdressing.Subnet New)>? moves = null)
     {
         var groups = Typed<UniFiFirewallGroup>(state, "firewallgroup");
+        if (groups != null) ZonePaths.WithDynamicMembers(state, groups);
         if (groups == null || liveGroups == null) return groups;
         var byId = liveGroups.Where(g => g.Id.Length > 0).GroupBy(g => g.Id).ToDictionary(g => g.Key, g => g.First());
         var byName = liveGroups.GroupBy(g => g.Name).ToDictionary(g => g.Key, g => g.First());
@@ -192,6 +195,12 @@ public static class ImpactAnalyzer
                 group.GroupMembers = moves is { Count: > 0 }
                     ? [.. live.GroupMembers.Select(m => Readdressing.Rewrite(m, moves) ?? m)]
                     : [.. live.GroupMembers];
+        }
+        foreach (var group in groups.Where(DynamicFirewallGroups.NeedsMembers))
+        {
+            if (byId.GetValueOrDefault(group.Id) is { } live && live.GroupType == group.GroupType
+                && string.Equals(live.Url, group.Url, StringComparison.Ordinal))
+                group.GroupMembers = [.. live.GroupMembers];
         }
         return groups;
     }

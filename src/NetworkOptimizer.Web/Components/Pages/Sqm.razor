@@ -314,7 +314,7 @@
                                 </div>
                                 @if (!string.IsNullOrEmpty(sqmMonitorData.Wan1.LastSpeedtest.Timestamp))
                                 {
-                                    <div class="detail-time">@sqmMonitorData.Wan1.LastSpeedtest.Timestamp</div>
+                                    <div class="detail-time">@GatewayTime(sqmMonitorData.Wan1.LastSpeedtest.Timestamp)</div>
                                 }
                             </div>
                         }
@@ -332,7 +332,7 @@
                                 </div>
                                 @if (!string.IsNullOrEmpty(sqmMonitorData.Wan1.LastPing.Timestamp))
                                 {
-                                    <div class="detail-time">@sqmMonitorData.Wan1.LastPing.Timestamp</div>
+                                    <div class="detail-time">@GatewayTime(sqmMonitorData.Wan1.LastPing.Timestamp)</div>
                                 }
                             </div>
                         }
@@ -399,7 +399,7 @@
                                 </div>
                                 @if (!string.IsNullOrEmpty(sqmMonitorData.Wan2.LastSpeedtest.Timestamp))
                                 {
-                                    <div class="detail-time">@sqmMonitorData.Wan2.LastSpeedtest.Timestamp</div>
+                                    <div class="detail-time">@GatewayTime(sqmMonitorData.Wan2.LastSpeedtest.Timestamp)</div>
                                 }
                             </div>
                         }
@@ -417,7 +417,7 @@
                                 </div>
                                 @if (!string.IsNullOrEmpty(sqmMonitorData.Wan2.LastPing.Timestamp))
                                 {
-                                    <div class="detail-time">@sqmMonitorData.Wan2.LastPing.Timestamp</div>
+                                    <div class="detail-time">@GatewayTime(sqmMonitorData.Wan2.LastPing.Timestamp)</div>
                                 }
                             </div>
                         }
@@ -2512,6 +2512,12 @@
             }
         }
     }
+
+    // The gateway writes its own clock's `date` text; show it on the viewer's clock and format.
+    private string GatewayTime(string? text) =>
+        NetworkOptimizer.Core.Helpers.DateTimeUtilities.TryParseGatewayDate(text, DisplayTime.SiteZone, out var utc)
+            ? utc.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DayTime, DisplayFormat.Culture)
+            : text ?? "";
 
     // Track which WANs have saved configurations
     private bool wan1HasSavedConfig = false;

@@ -14,7 +14,14 @@ namespace NetworkOptimizer.Web.Services.Monitoring;
 public sealed record HopLocationView(
     string? CountryCode, string Text, string Tooltip,
     string? City = null, double? Latitude = null, double? Longitude = null,
-    HopLocationSource Source = HopLocationSource.Country);
+    HopLocationSource Source = HopLocationSource.Country)
+{
+    /// <summary>
+    /// Placed by a hop beside the trace's start, whose city only GeoLite2 gives: a guess that holds for this trace
+    /// alone, so never learned (<see cref="HopLocations.Learnable"/>).
+    /// </summary>
+    public bool FromStartGuess { get; init; }
+}
 
 /// <summary>What placed a hop, strongest first.</summary>
 public enum HopLocationSource
@@ -58,10 +65,12 @@ public static class HopLocations
     /// <param name="learned">Learned places (<see cref="LearnedHopLocations"/>): one replaces a hop this trace places only
     /// by GeoLite2 or the country, or not at all, when it fits this trace's round trips from every hop placed by hand,
     /// hostname, or a nearby hop. Never this trace's own evidence or an anycast address's, and it anchors nothing.</param>
+    /// <param name="destination">The address the trace was aimed at, when known: a hop placed from it names it a host,
+    /// not a router.</param>
     public static Dictionary<string, HopLocationView> Resolve(
         IEnumerable<(string? Address, string? Hostname, double? MinRttMs)> hops, Func<string, GeoInfo> geo,
         IReadOnlyDictionary<string, HopLocationSetting>? overrides = null,
-        IReadOnlyDictionary<string, LearnedHop>? learned = null)
+        IReadOnlyDictionary<string, LearnedHop>? learned = null, string? destination = null)
     {
         var result = new Dictionary<string, HopLocationView>(StringComparer.OrdinalIgnoreCase);
         var list = hops.Where(h => !string.IsNullOrEmpty(h.Address)).ToList();
@@ -81,10 +90,32 @@ public static class HopLocations
         // The placed hop with the lowest round trip is the nearest to where the trace started: usually
         // the access ISP's edge, whose GeoLite2 city is close to the site. A country-only location is
         // the country's center, which says nothing about where the trace started.
-        var nearest = list
-            .Where(h => geoByAddress[h.Address!] is { City.Length: > 0, Latitude: not null, Longitude: not null })
-            .OrderBy(h => h.MinRttMs ?? double.MaxValue)
-            .FirstOrDefault();
+        // A GeoLite2 city another hop's city rules out a few ms away cannot be the start: the block is not
+        // geolocated (a carrier core read San Diego and Miami 1.2 ms apart), and neither city places anything.
+        // A city set by hand rules it out the same way, and stands. Only the start's: later clashes are settled
+        // by the trace's end in the destination's network.
+        var clashes = Contradictions(list, geoByAddress, overrides);
+        var contradicted = new Dictionary<string, (string City, string OtherCity, double GapMs)>(StringComparer.OrdinalIgnoreCase);
+        (string? Address, string? Hostname, double? MinRttMs) nearest;
+        while (true)
+        {
+            nearest = list
+                .Where(h => !contradicted.ContainsKey(h.Address!))
+                .Where(h => geoByAddress[h.Address!] is { City.Length: > 0, Latitude: not null, Longitude: not null })
+                .OrderBy(h => h.MinRttMs ?? double.MaxValue)
+                .FirstOrDefault();
+            if (nearest.Address is not { } candidate || !clashes.TryGetValue(candidate, out var against)) break;
+            foreach (var (other, otherCity, gap, set) in against)
+            {
+                contradicted.TryAdd(candidate, (geoByAddress[candidate].City!, otherCity, gap));
+                if (!set) contradicted.TryAdd(other, (otherCity, geoByAddress[candidate].City!, gap));
+            }
+        }
+        foreach (var address in contradicted.Keys)
+        {
+            var g = geoByAddress[address];
+            geoByAddress[address] = new GeoInfo { CountryCode = g.CountryCode, Asn = g.Asn, AsnOrg = g.AsnOrg };
+        }
         // A city set by hand for that hop stands in for GeoLite2's.
         (double, double)? vantage = nearest.Address is not { } at ? null
             : overrides != null && overrides.TryGetValue(at, out var setAt) ? (setAt.Latitude, setAt.Longitude)
@@ -99,6 +130,8 @@ public static class HopLocations
                 pinned[i] = s;
                 continue;
             }
+            // An anycast address's hostname names one of its sites, not the one that answered.
+            if (AnycastAddresses.Contains(list[i].Address)) continue;
             // The vantage hop is never checked against its own GeoLite2 location.
             var from = string.Equals(list[i].Address, nearest.Address, StringComparison.OrdinalIgnoreCase) ? null : vantage;
             named[i] = RouterHostnameLocator.Locate(list[i].Hostname, list[i].MinRttMs, from);
@@ -131,11 +164,20 @@ public static class HopLocations
             else if (anchors[i] == null && NetworkUtilities.IsPublicIpAddress(h.Address!)
                      && Neighbor(bounded, delayed, anchors, i, g) is { } near)
             {
-                // The measured gap, as the table shows it; the bounded one only decides.
-                var shown = Math.Abs((h.MinRttMs ?? 0) - (list[near.Index].MinRttMs ?? 0));
+                // The measured gap, as the table shows it. A slow own reply instead shows the gap that decided
+                // (bounded by later hops) with the delay beside it, so it does not read as a far hop.
+                var slowBy = (h.MinRttMs ?? 0) - (bounded[i].MinRttMs ?? 0);
+                var gapText = slowBy > NeighborGapMs
+                    ? $"{near.GapMs:0.0} ms"
+                    : $"{Math.Abs((h.MinRttMs ?? 0) - (list[near.Index].MinRttMs ?? 0)):0.0} ms";
+                var slow = slowBy > NeighborGapMs ? $" (slow reply: {slowBy:0.0} ms)" : "";
+                // The trace's destination, or an anycast service, is a host; every hop before it forwarded the probe.
+                var nearAddress = list[near.Index].Address;
+                var kind = string.Equals(nearAddress, destination, StringComparison.OrdinalIgnoreCase)
+                    || AnycastAddresses.Contains(nearAddress) ? "host" : "router";
                 var source = near.Anchor.FromHostname
-                    ? $"{shown:0.0} ms from {near.Anchor.Label}, a {near.Anchor.City} router"
-                    : $"{shown:0.0} ms from {near.Anchor.Label}, which GeoLite2 places in {near.Anchor.City}";
+                    ? $"{gapText} from {near.Anchor.Label}, {ArticleFor(near.Anchor.City)} {near.Anchor.City} {kind}{slow}"
+                    : $"{gapText} from {near.Anchor.Label}, which GeoLite2 places in {near.Anchor.City}{slow}";
                 // The borrowing hop is near the anchor, not at it: shown at the hub the anchor's suburb belongs to.
                 var hub = Hub(near.Anchor);
                 if (hub != null) source += $", near {hub.Name}";
@@ -145,7 +187,13 @@ public static class HopLocations
                         : null;
                 result[h.Address!] = CityView(hub?.Name ?? near.Anchor.City, near.Anchor.CountryCode,
                     geoSays != null ? $"{source}. GeoLite2 says {geoSays}." : source,
-                    hub?.Latitude ?? near.Anchor.Latitude, hub?.Longitude ?? near.Anchor.Longitude, HopLocationSource.Neighbor);
+                    hub?.Latitude ?? near.Anchor.Latitude, hub?.Longitude ?? near.Anchor.Longitude, HopLocationSource.Neighbor) with
+                {
+                    // The start's GeoLite2 city is often where its network is registered (a cellular carrier's
+                    // home city): learned, it would place these hops for every later trace that starts elsewhere.
+                    FromStartGuess = !near.Anchor.FromHostname && !near.Anchor.SetByHand
+                        && string.Equals(nearAddress, nearest.Address, StringComparison.OrdinalIgnoreCase),
+                };
             }
             // GeoLite2's location, city or country alone, cannot fit the round trip from an anchor:
             // the country stays when it is the anchor's, and otherwise the hop has no location.
@@ -158,6 +206,11 @@ public static class HopLocations
                     ? new HopLocationView(g.CountryCode, CountryName(g.CountryCode!), tooltip)
                     : new HopLocationView(null, "-", tooltip);
             }
+            else if (g is { CountryCode.Length: > 0 } && contradicted.TryGetValue(h.Address!, out var clash))
+            {
+                result[h.Address!] = new HopLocationView(g.CountryCode, CountryName(g.CountryCode!),
+                    $"GeoLite2 says {clash.City}: too far from {clash.OtherCity} for {clash.GapMs:0.0} ms.");
+            }
             else if (g is { CountryCode.Length: > 0 })
             {
                 var country = CountryName(g.CountryCode!);
@@ -169,7 +222,7 @@ public static class HopLocations
                     hasCity ? HopLocationSource.GeoLite2 : HopLocationSource.Country);
             }
         }
-        if (learned != null) ApplyLearned(result, list, bounded, learned);
+        if (learned != null) ApplyLearned(result, list, bounded, delayed, learned);
         return result;
     }
 
@@ -177,14 +230,14 @@ public static class HopLocations
     // trips allow it: a handoff port learned under a far-end hostname once overrode the city its neighbors gave it.
     private static void ApplyLearned(Dictionary<string, HopLocationView> result,
         List<(string? Address, string? Hostname, double? MinRttMs)> list,
-        List<(string? Address, string? Hostname, double? MinRttMs)> bounded, IReadOnlyDictionary<string, LearnedHop> learned)
+        List<(string? Address, string? Hostname, double? MinRttMs)> bounded, bool[] delayed, IReadOnlyDictionary<string, LearnedHop> learned)
     {
-        var placed = new List<(double Lat, double Lon, double? Rtt, double SlackKm)>();
+        var placed = new List<(string City, double Lat, double Lon, double? Rtt, double SlackKm)>();
         for (var j = 0; j < list.Count; j++)
         {
             if (result.GetValueOrDefault(list[j].Address!) is { Latitude: double lat, Longitude: double lon } v
                 && v.Source is HopLocationSource.Set or HopLocationSource.Hostname or HopLocationSource.Neighbor)
-                placed.Add((lat, lon, bounded[j].MinRttMs,
+                placed.Add((v.City ?? v.Text, lat, lon, bounded[j].MinRttMs,
                     v.Source == HopLocationSource.Neighbor ? RouterHostnameLocator.VantageSlackKm : CitySlackKm));
         }
 
@@ -195,13 +248,25 @@ public static class HopLocations
             var now = result.GetValueOrDefault(h.Address!);
             var weaker = now == null || now.Source is HopLocationSource.GeoLite2 or HopLocationSource.Country;
             if (!weaker || string.Equals(now?.City, l.City, StringComparison.OrdinalIgnoreCase)) continue;
-            if (bounded[i].MinRttMs is double rtt && placed.Any(p => p.Rtt is double other
-                    && GeoDistance.Kilometers(l.Latitude, l.Longitude, p.Lat, p.Lon) > Math.Abs(rtt - other) * RouterHostnameLocator.KmPerMsRtt + p.SlackKm))
+            if (bounded[i].MinRttMs is double rtt && placed.FirstOrDefault(p => p.Rtt is double other
+                    && GeoDistance.Kilometers(l.Latitude, l.Longitude, p.Lat, p.Lon) > Math.Abs(rtt - other) * RouterHostnameLocator.KmPerMsRtt + p.SlackKm)
+                    is { City: not null } ruledOut)
+            {
+                // Say why the city an earlier trace showed is gone, so it does not read as lost.
+                var why = $"An earlier trace placed it in {l.City}: too far from {ruledOut.City} for this trace's round trips.";
+                if (now != null) result[h.Address!] = now with { Tooltip = $"{now.Tooltip} {why}" };
                 continue;
+            }
             var how = l.Source == HopLocationSource.Hostname ? "its hostname" : "a hop a few ms away";
             var tooltip = $"Learned from an earlier trace, which placed it by {how} ({l.Detail}).";
             if (now != null) tooltip += $" This trace alone says {now.Text}.";
             result[h.Address!] = CityView(l.City, l.CountryCode, tooltip, l.Latitude, l.Longitude, HopLocationSource.Learned);
+            // Later learned cities must fit this one too, earlier hops first: two learned cities 1,900 km apart on hops
+            // the same few ms out cannot both be right. Never a delayed hop: its bounded round trip can sit far above
+            // its true one (an NTT Los Angeles router at 186 ms bounded to 50 ms ruled out the right Dallas after it).
+            if (!delayed[i] && bounded[i].MinRttMs is double placedRtt)
+                placed.Add((l.City, l.Latitude, l.Longitude, placedRtt,
+                    l.Source == HopLocationSource.Neighbor ? RouterHostnameLocator.VantageSlackKm : CitySlackKm));
         }
     }
 
@@ -229,6 +294,7 @@ public static class HopLocations
             if (found.GetValueOrDefault(address)?.Source == HopLocationSource.Hostname
                 && NamesNetwork(h.Hostname, next.Hostname, geo(next.Address!).AsnOrg)) continue;
             if (!found.TryGetValue(address, out var v) || v.Source is not (HopLocationSource.Hostname or HopLocationSource.Neighbor)
+                || v.FromStartGuess
                 || v is not { City.Length: > 0, CountryCode.Length: > 0, Latitude: double lat, Longitude: double lon }
                 || !NetworkUtilities.IsPublicIpAddress(address) || AnycastAddresses.Contains(address)
                 || string.Equals(address, destination, StringComparison.OrdinalIgnoreCase)
@@ -257,6 +323,10 @@ public static class HopLocations
     /// </summary>
     internal const double NeighborGapMs = 3;
 
+    /// <summary>"an" before a city starting with A, E, I, or O ("an Atlanta router"), else "a". U is left as "a" (Utica).</summary>
+    internal static string ArticleFor(string city) =>
+        city.Length > 0 && "AEIOaeio".Contains(city[0]) ? "an" : "a";
+
     /// <summary>
     /// Each hop's round trip, lowered to the lowest of any later hop's: packets to a later hop pass
     /// this one, so its round trip bounds this hop's. A router can answer its own probes slower than
@@ -273,6 +343,59 @@ public static class HopLocations
             bounded[i] = bounded[i] with { MinRttMs = lowest };
         }
         return bounded;
+    }
+
+    /// <summary>
+    /// For each hop GeoLite2 places in a city, the hops whose city rules it out: within <see cref="NeighborGapMs"/> of
+    /// each other on their round trips (each bounded by the hops after it), yet farther apart than that gap and both
+    /// accuracy radii allow. A city set by hand stands,
+    /// and so does the destination network's against a transit hop's; between two others nothing tells which is
+    /// right. Hops named by a hostname or anycast are not judged.
+    /// </summary>
+    private static Dictionary<string, List<(string Address, string City, double GapMs, bool Set)>> Contradictions(
+        List<(string? Address, string? Hostname, double? MinRttMs)> list, Dictionary<string, GeoInfo> geo,
+        IReadOnlyDictionary<string, HopLocationSetting>? overrides)
+    {
+        var bounded = BoundedByLaterHops(list);
+        var destinationAsn = list.Count > 0 ? geo[list[^1].Address!].Asn : null;
+        var places = new List<(string Address, double Bounded, string City, double Lat, double Lon, int AccuracyKm, bool Set, bool Destination)>();
+        for (var i = 0; i < list.Count; i++)
+        {
+            var h = list[i];
+            if (h.MinRttMs is null || bounded[i].MinRttMs is not double low || AnycastAddresses.Contains(h.Address)
+                || places.Any(p => string.Equals(p.Address, h.Address, StringComparison.OrdinalIgnoreCase))) continue;
+            if (overrides != null && overrides.TryGetValue(h.Address!, out var s))
+                places.Add((h.Address!, low, s.City, s.Latitude, s.Longitude, 0, true, false));
+            else if (RouterHostnameLocator.Locate(h.Hostname, h.MinRttMs, null) == null
+                     && geo[h.Address!] is { City.Length: > 0, Latitude: double lat, Longitude: double lon } g)
+                places.Add((h.Address!, low, g.City!, lat, lon, g.AccuracyRadiusKm ?? 0, false,
+                    destinationAsn != null && g.Asn == destinationAsn));
+        }
+        var found = new Dictionary<string, List<(string, string, double, bool)>>(StringComparer.OrdinalIgnoreCase);
+        void Add(string address, (string, string, double, bool) against) =>
+            (found.TryGetValue(address, out var l) ? l : found[address] = new()).Add(against);
+        for (var i = 0; i < places.Count; i++)
+        {
+            for (var j = i + 1; j < places.Count; j++)
+            {
+                var (a, b) = (places[i], places[j]);
+                // Floor to floor, as every other reach check here: a reply slower than a later hop's is the router
+                // answering late, not distance (a cellular core swings 57 to 66 ms with 8.8.8.8 at 44 beyond it).
+                // Two GeoLite2 cities judge each other only as neighbors: a far hop out of reach of the start is the reach
+                // check's to rule out. A city set by hand is known, so it rules out any GeoLite2 city it cannot reach.
+                var gap = Math.Abs(a.Bounded - b.Bounded);
+                if ((a.Set && b.Set) || (!a.Set && !b.Set && gap > NeighborGapMs)) continue;
+                var km = GeoDistance.Kilometers(a.Lat, a.Lon, b.Lat, b.Lon) - a.AccuracyKm - b.AccuracyKm;
+                if (km <= gap * RouterHostnameLocator.KmPerMsRtt + RouterHostnameLocator.VantageSlackKm) continue;
+                // A set city stands; so does the destination network's own GeoLite2 city against a transit hop's,
+                // as it anchors the end of the trace (a cellular carrier's Quail Valley beside Cloudflare's Dallas).
+                var aStands = a.Set || (a.Destination && !b.Destination && !b.Set);
+                var bStands = b.Set || (b.Destination && !a.Destination && !a.Set);
+                if (!aStands) Add(a.Address, (b.Address, b.City, gap, bStands));
+                if (!bStands) Add(b.Address, (a.Address, a.City, gap, aStands));
+            }
+        }
+        return found;
     }
 
     /// <summary>A hop other hops are placed against.</summary>

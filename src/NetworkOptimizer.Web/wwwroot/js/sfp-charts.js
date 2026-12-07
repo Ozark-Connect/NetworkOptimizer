@@ -2,15 +2,16 @@
 // Same control pattern as latency-charts.js and device-health-charts.js.
 
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=10';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
-import { renderFilterReset, isFiltered } from './chart-filter.js?v=6';
+import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 import { createMarkLayer } from './chart-event-marks.js?v=14';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { ponSeriesFor, ponDetailsHtml, ponErrorTotalsHtml, updatePonCard, ponPayloadMbps, fmtPonLoad, ponLaunchSeries, createPonLoadMap, renderPonExtras, initPonViewTabs } from './pon-section.js?v=24';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange, notifyWindowMoved } from './chart-window.js?v=3';
+import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
 const WINDOW_TAB = 'sfp';
@@ -165,6 +166,12 @@ async function fetchData() {
 function renderBadges(container) {
     const el = container.querySelector('.sfp-filter-badges');
     if (!el) return;
+    attachSeriesFocus(container, {
+        chips: el, chipKey: 'sfp', stats: () => container.querySelector('.sfp-stats-table'),
+        ids: () => moduleMeta.map(m => m.id),
+        seriesOf: id => { const m = moduleMeta.find(x => String(x.id) === String(id)); return m ? [m.label, m.label + ' RX', m.label + ' TX'] : []; },
+        isShown: id => visibility[id] !== false,
+    });
     if (moduleMeta.length <= 1) { el.innerHTML = ''; return; }
     el.innerHTML = moduleMeta.map(m => {
         const vis = visibility[m.id] !== false;
@@ -355,7 +362,17 @@ async function refreshPonSection() {
     } catch (e) { /* leave the previous render if a chart update fails */ }
 }
 
-async function loadAndUpdate() {
+// The loading overlay counts every load; the load itself is untouched (see chart-reveal.js).
+const reveal = createReveal();
+function loadAndUpdate() { return reveal.track(loadAndUpdateCore()); }
+
+/** The page's deep-link framing is done: the overlay drops once the newest load settles. */
+export function armReveal() { reveal.arm(); }
+
+/** Overlay back up for framing the page runs after the first reveal; armReveal() ends it. */
+export function holdReveal() { reveal.hold(); }
+
+async function loadAndUpdateCore() {
     const data = await fetchData();
     if (!data?.modules) return;
     moduleMeta = data.modules.map((m, i) => ({
@@ -442,6 +459,16 @@ function renderPonDetails(container, withPon) {
     totalsEl.innerHTML = totalsHtml ? `<div class="chart-header"><h3 class="chart-title">PON Error Totals</h3></div>${totalsHtml}` : '';
 }
 
+// Each module's LAN Health link page, by module id ("{mac}:{port}"), set by the page.
+let portLinks = {};
+
+/** Sets the LAN Health link page per module id, and redraws the Statistics table with them. */
+export function setPortLinks(links) {
+    portLinks = links || {};
+    const container = document.getElementById('sfp-charts-container');
+    if (container) renderStatsTable(container);
+}
+
 function renderStatsTable(container, showAll) {
     const el = container.querySelector('.sfp-stats-table');
     if (!el || !lastData?.modules?.length) { if (el) el.innerHTML = ''; return; }
@@ -453,6 +480,7 @@ function renderStatsTable(container, showAll) {
         const temp = computeStats(pts.map(p => p.temp).filter(v => v != null));
         const meta = moduleMeta.find(mm => mm.id === m.id);
         return { id: m.id, label: m.label, color: meta?.color || '#9ca3af',
+            href: portLinks[m.id], hrefTip: "View this port's link in LAN Health",
             visible: meta && visibility[meta.id] !== false,
             values: [rx?.latest, rx?.mean, rx?.min, rx?.max, tx?.latest, tx?.mean, tx?.min, tx?.max,
                      temp?.latest, temp?.mean, temp?.min, temp?.max] };
@@ -645,6 +673,7 @@ export async function mount(elId) {
     if (!container) return;
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
+    reveal.attach(container);
 
     if (restoredHours !== null) markActiveRange(container, restoredHours);
     initPonViewTabs(container.querySelector('.sfp-pon-section'));
@@ -789,6 +818,7 @@ export async function reload() {
 }
 
 export function unmount() {
+    reveal.detach();
     stopPoll();
     window.removeEventListener('resize', onMarkResize);
     clearTimeout(markResizeTimer);

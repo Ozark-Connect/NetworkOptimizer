@@ -83,6 +83,13 @@ public sealed class ImportImage
     public double RotationDeg { get; set; }
 }
 
+/// <summary>A cabinet run on an imported floor: its rectangle's four corners in local meters, and base, upper, or tall.</summary>
+public sealed class ImportCabinet
+{
+    public List<Vec2> Corners { get; } = new();
+    public string Kind { get; init; } = "base";
+}
+
 /// <summary>One floor of a template.</summary>
 public sealed class ImportFloor
 {
@@ -101,6 +108,9 @@ public sealed class ImportFloor
 
     public List<ImportPolyline> Walls { get; } = new();
     public List<ImportAp> Aps { get; } = new();
+
+    /// <summary>Cabinets from the scan (InnerSpace's drawn plans have none).</summary>
+    public List<ImportCabinet> Cabinets { get; } = new();
     public ImportImage? Image { get; set; }
 
     /// <summary>Closed outlines of this floor's structures, outermost only.</summary>

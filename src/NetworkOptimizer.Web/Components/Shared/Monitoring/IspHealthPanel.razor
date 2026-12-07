@@ -544,9 +544,9 @@ else
                                         <div class="isp-hop-name">
                                             @if (!string.IsNullOrWhiteSpace(target.Address))
                                             {
-                                                @* No hover-only: the address is worth reading at leisure, and clicking to pin it is the only
-                                                   way on touch. The name is not a link, so a click has nothing else to do. *@
-                                                <span class="isp-hop-name-text" data-tooltip="@target.Address">@target.Name</span>
+                                                @* The destination card, as Latency Targets shows it: the address to copy and a Trace link
+                                                   from the vantage that probes this WAN. *@
+                                                <span class="isp-hop-name-text" @attributes="NetworkOptimizer.Web.Services.Monitoring.LiveTraffic.LiveTrafficLinks.DestinationCard(target.Address, target.Name, threatsLink: false, traceFrom: TraceFrom(target.TargetId))">@target.Name</span>
                                             }
                                             else
                                             {
@@ -555,7 +555,7 @@ else
                                             @if (target.SuggestDisable)
                                             {
                                                 <button type="button" class="isp-target-badge isp-target-disable-hint"
-                                                        data-tooltip="Not on your traced path but adding jitter - review in Latency Targets to disable"
+                                                        data-tooltip="Not on your traced path but adding jitter - click to review and disable it in Latency Targets"
                                                         @onclick="() => OnReviewTarget.InvokeAsync(target.TargetId)">Not on path &#9888;</button>
                                             }
                                         </div>
@@ -705,7 +705,9 @@ else
                                         </div>
                                         <span class="isp-factor-value">@r.PathCongestion.Count @(r.PathCongestion.Count == 1 ? "episode" : "episodes")</span>
                                     </div>
-                                    <div class="isp-factor-bar-track isp-factor-bar-track-empty"></div>
+                                    <div class="isp-factor-bar-track">
+                                        <div class="isp-factor-bar isp-bar-poor isp-factor-bar-deduction" style="width: @Math.Min(100, r.PathCongestionTransitPoints)%"></div>
+                                    </div>
                                     <span class="isp-factor-score isp-score-poor">-@r.PathCongestionTransitPoints</span>
                                 </div>
                                 <div class="isp-factor-description">Congestion into 2 or more networks while your connection was otherwise clean.</div>
@@ -850,6 +852,10 @@ else
                                             <a href="javascript:void(0)" class="@AckLockClass" @onclick="() => UnacknowledgeOutageAsync(outage.Start)">undo</a>
                                         </SiteOperatorOnly>
                                     </span>
+                                }
+                                else if (outage.ModemRestart is { } restart)
+                                {
+                                    <span class="isp-outage-ack isp-outage-ack-done" data-tooltip="@ModemRestartTooltip(restart)">@ModemRestartLabel(restart) &middot; not scored</span>
                                 }
                                 else if (outage.Scope != OutageScope.Local)
                                 {
@@ -1446,6 +1452,12 @@ else
     private HashSet<string> _wansWithProbeBinding = new(StringComparer.OrdinalIgnoreCase);
     private string _selectedWanKey = "";
 
+    // The Network Tools origin that probes each hop (by TargetId), so its Trace leaves by the same WAN.
+    // Empty on a site with no WAN contexts, where Network Tools' own default is the only origin.
+    private Dictionary<string, string> _traceFromByTarget = new();
+
+    private string? TraceFrom(string targetId) => _traceFromByTarget.GetValueOrDefault(targetId);
+
     /// <summary>
     /// Whether the selected WAN has an enabled scheduled WAN speed test. Read alongside the
     /// report so the collecting-data banner can point a freshly monitored WAN at Alerts &amp;
@@ -1495,6 +1507,19 @@ else
                     && (c.AgentId != null || !string.IsNullOrEmpty(c.ProbeSourceIp)))
                 .Select(c => NetworkOptimizer.UniFi.GatewayWanHelper.WanInterfaceKeyFromKey(c.WanInterface!))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (contexts.Count > 0)
+            {
+                var contextsById = contexts.ToDictionary(c => c.Id);
+                var targetContexts = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
+                    System.Linq.Queryable.Select(db.MonitoringTargets, t => new { t.TargetId, t.WanContextId }));
+                _traceFromByTarget = targetContexts
+                    .GroupBy(t => t.TargetId)
+                    .ToDictionary(g => g.Key, g =>
+                    {
+                        var ctx = g.First().WanContextId is int id ? contextsById.GetValueOrDefault(id) : null;
+                        return NetworkOptimizer.Web.Services.Monitoring.ProbeVantages.KeyFor(ctx?.AgentId, ctx?.Id);
+                    });
+            }
             foreach (var ctx in contexts)
             {
                 if (string.IsNullOrEmpty(ctx.WanInterface)) continue;

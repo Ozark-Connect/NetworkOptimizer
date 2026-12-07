@@ -221,9 +221,12 @@ public interface IConfigTemplateService
     [AuditAction(AuditActions.ChangeControlTemplateSaved, TargetType = "config_template", InstanceScoped = true)]
     Task RenameAsync(int templateId, string name, string? description, bool replaceLists, CancellationToken cancellationToken = default);
 
-    /// <summary>Edit tab: one collection of a template as YAML (secrets masked), its object counts, and the editor schema.</summary>
+    /// <summary>
+    /// Edit tab: one collection of a template as YAML (secrets masked), its object counts, the editor schema,
+    /// and the collection as a downloaded template writes it (for an upload's edit marks).
+    /// </summary>
     [RequireRole(Roles.Admin)]
-    Task<(string Yaml, Dictionary<string, int> Counts, string Schema)> GetEditBaseAsync(int templateId, string collection, CancellationToken cancellationToken = default);
+    Task<(string Yaml, Dictionary<string, int> Counts, string Schema, string FileYaml)> GetEditBaseAsync(int templateId, string collection, CancellationToken cancellationToken = default);
 
     /// <summary>Edit tab's Add: a new object as YAML, from the template's source site's create defaults when it is reachable.</summary>
     [RequireRole(Roles.Admin)]
@@ -305,12 +308,14 @@ public sealed class ConfigTemplateService : IConfigTemplateService
     private async Task<(TemplateView View, ConfigState State)> LoadAsync(int templateId, CancellationToken ct) =>
         await _store.LoadWithReferencesAsync(templateId, ct) ?? throw new InvalidOperationException("Template not found.");
 
-    public async Task<(string Yaml, Dictionary<string, int> Counts, string Schema)> GetEditBaseAsync(int templateId, string collection, CancellationToken cancellationToken = default)
+    public async Task<(string Yaml, Dictionary<string, int> Counts, string Schema, string FileYaml)> GetEditBaseAsync(int templateId, string collection, CancellationToken cancellationToken = default)
     {
         var state = (await LoadAsync(templateId, cancellationToken)).State;
         var counts = state.Collections.ToDictionary(k => k.Key, k => k.Value.Count);
         var schema = ConfigCollections.Get(collection) is { } def ? YamlConverter.EditSchema(state, [def]).ToJsonString() : "{}";
-        return (YamlConverter.Export(state, [collection], SecretMode.Mask, ids: true), counts, schema);
+        // FileYaml as GetYamlAsync downloads a template: masked, no IDs.
+        return (YamlConverter.Export(state, [collection], SecretMode.Mask, ids: true), counts, schema,
+            YamlConverter.Export(state, [collection], SecretMode.Mask));
     }
 
     public async Task<string> GetNewObjectYamlAsync(int templateId, string collection, CancellationToken cancellationToken = default)

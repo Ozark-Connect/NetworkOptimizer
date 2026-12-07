@@ -43,6 +43,12 @@ public class FloorPlanImage
     /// <summary>JSON crop definition: { top, right, bottom, left } as percentages</summary>
     public string? CropJson { get; set; }
 
+    /// <summary>
+    /// Mirrored left to right, applied before the rotation. <see cref="CropJson"/> names the sides as shown, so the
+    /// image's own left is cropped by "right" while mirrored.
+    /// </summary>
+    public bool Mirrored { get; set; }
+
     /// <summary>Display order (lower = rendered first / behind)</summary>
     public int SortOrder { get; set; }
 

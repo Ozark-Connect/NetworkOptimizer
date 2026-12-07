@@ -18,7 +18,8 @@
     </div>
     <div class="expand-wrapper @(!_collapsed && _stateLoaded ? "expanded" : "")" style="@(!_stateLoaded ? "display:none" : "")">
         <div class="expand-content">
-    <div class="card-body">
+    @* Inside the collapsible body, so the tour opens the card to show the Monitor buttons. *@
+    <div class="card-body" data-tour="sfp-modules">
         <p class="section-description">
             SFP modules detected on switch / gateway ports. PON modules (GPON / XGS-PON)
             are auto-promoted to monitoring. Active Ethernet (P2P) modules can be promoted
@@ -47,10 +48,21 @@
                     var portLabel = !string.IsNullOrEmpty(sfp.FriendlyName) ? sfp.FriendlyName : $"port {sfp.PortName}";
                     <tr style="@(sfp.IsMonitoredOnt ? "" : "opacity: 0.6;")">
                         <td>
-                            <div class="sfp-port-cell">
-                                <strong>@deviceName</strong>
-                                <span class="text-muted">@portLabel</span>
-                            </div>
+                            @if (PortLinks.TryGetValue(NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthReportBuilder.SfpModuleKey(sfp.DeviceMac, sfp.PortName), out var linkId))
+                            {
+                                <a class="sfp-port-cell sfp-port-link" href="@NetworkOptimizer.Web.Services.Monitoring.LanHealth.LanHealthLinks.Link(linkId)"
+                                   data-tooltip="View this port's link in LAN Health">
+                                    <strong>@deviceName</strong>
+                                    <span class="sfp-port-label"><span class="text-muted">@portLabel</span><LinkOutIcon Size="13" /></span>
+                                </a>
+                            }
+                            else
+                            {
+                                <div class="sfp-port-cell">
+                                    <strong>@deviceName</strong>
+                                    <span class="text-muted">@portLabel</span>
+                                </div>
+                            }
                         </td>
                         <td>
                             @if (!string.IsNullOrEmpty(sfp.SfpPart))
@@ -198,6 +210,10 @@ else
 
     [Parameter]
     public EventCallback OnSfpChanged { get; set; }
+
+    /// <summary>The LAN Health link each port is on, keyed "{mac}:{port}"; a module on one links its Port cell there.</summary>
+    [Parameter]
+    public IReadOnlyDictionary<string, string> PortLinks { get; set; } = new Dictionary<string, string>();
 
     /// <summary>When set (via a deep link), start expanded regardless of the saved
     /// collapse preference. Applied once so the user can still collapse it after.</summary>

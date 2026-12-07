@@ -47,6 +47,12 @@ public class UpstreamTracerState
     /// </summary>
     public List<RemovedTransitAsn> RemovedTransitAsns { get; set; } = new();
 
+    /// <summary>Whether this WAN had saved upstream targets when the review opened; without any, the review shows no diff.</summary>
+    public bool ReviewHasBaseline { get; set; }
+
+    /// <summary>Saved access targets Save will pause because this run saw them and filed them as something else.</summary>
+    public List<string> ReviewUnproposedAccess { get; set; } = new();
+
     /// <summary>
     /// Transit ASNs currently absent from discovery but not yet confirmed removed (consecutive-miss
     /// count below the threshold). Informational only - surfaced read-only in the review so the user
@@ -127,6 +133,12 @@ public class AccessHopCandidate
     /// see UpstreamTracerService.MarkCustomerPremisesAsync). Proposed unchecked; the operator can check it.
     /// </summary>
     public bool CustomerPremises { get; set; }
+    /// <summary>Matched a saved target during reconcile and took its checkbox; the metered budget leaves it as it is.</summary>
+    public bool PreservedFromExisting { get; set; }
+    /// <summary>The WAN of the saved row it matched (reconcile matches across WANs), or null.</summary>
+    public string? PreservedRowWan { get; set; }
+    /// <summary>The checkbox of the saved target Save will update for this candidate on this WAN, or null when Save adds one.</summary>
+    public bool? SavedEnabled { get; set; }
 }
 
 /// <summary>
@@ -146,7 +158,8 @@ public class TransitAsnCandidate
     public bool Enabled { get; set; } = true;
     public bool Unreachable { get; set; }
     /// <summary>With <see cref="Unreachable"/>: the hop answers ping, but by a different path than
-    /// the trace that found it (its ping RTT is well above its trace RTT), so it is excluded.</summary>
+    /// the trace that found it (its ping RTT is well above its trace RTT, or a direct trace to it
+    /// crosses a network the discovery traces did not), so it is excluded.</summary>
     public bool OffPath { get; set; }
     /// <summary>With <see cref="Unreachable"/>: already monitored, and failed only during a run started while the WAN was busy, so it stays checked.</summary>
     public bool UnansweredWhileBusy { get; set; }
@@ -179,6 +192,11 @@ public class TransitAsnCandidate
     /// stored choices.
     /// </summary>
     public bool PreservedFromExisting { get; set; }
+
+    /// <summary>The WAN of the saved row it matched (reconcile matches across WANs), or null.</summary>
+    public string? PreservedRowWan { get; set; }
+    /// <summary>The checkbox of the saved target Save will update for this candidate on this WAN, or null when Save adds one.</summary>
+    public bool? SavedEnabled { get; set; }
 
     /// <summary>
     /// A new transit router whose ping is far above the other transit routers' (see

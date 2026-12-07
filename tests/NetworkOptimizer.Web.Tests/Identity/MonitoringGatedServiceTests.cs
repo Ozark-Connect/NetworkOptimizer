@@ -213,6 +213,16 @@ public class MonitoringGatedServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Saving_the_access_point_threshold_stores_it_beside_the_others()
+    {
+        var settings = await Settings().SaveTempThresholdsAsync(switchHighC: 65, gatewayHighC: 70, apHighC: 92);
+
+        settings.ApTempHighC.Should().Be(92);
+        settings.SwitchTempHighC.Should().Be(65);
+        _audit.Drain().Details.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task Re_saving_the_same_thresholds_writes_no_event()
     {
         await Settings().SaveTempThresholdsAsync(switchHighC: 65, gatewayHighC: 70);

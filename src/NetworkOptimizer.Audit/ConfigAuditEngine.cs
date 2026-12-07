@@ -51,6 +51,8 @@ public class ConfigAuditEngine
         public required DeviceAllowanceSettings AllowanceSettings { get; init; }
         public required List<UniFiPortProfile>? PortProfiles { get; init; }
         public List<int>? DnatExcludedVlanIds { get; init; }
+        public List<int>? DohExcludedVlanIds { get; init; }
+        public List<int>? DotDoqExcludedVlanIds { get; init; }
         public int? PiholeManagementPort { get; init; }  // Used for all third-party DNS (Pi-hole, AdGuard Home, etc.)
         public string? PiholeManagementUrl { get; init; }
         public Monitoring.Providers.IDeviceDialer? Dialer { get; init; }
@@ -59,6 +61,7 @@ public class ConfigAuditEngine
         public bool? UpnpEnabled { get; init; }
         public List<UniFiPortForwardRule>? PortForwardRules { get; init; }
         public List<UniFiNetworkConfig>? NetworkConfigs { get; init; }
+        public List<UniFiPortAutomation>? PortAutomations { get; init; }
         public List<UniFiOsUser>? ConsoleUsers { get; init; }
         public List<UniFiOsApiKey>? ConsoleApiKeys { get; init; }
         public string? ConnectedUsername { get; init; }
@@ -331,6 +334,7 @@ public class ConfigAuditEngine
         ExecutePhase5_AnalyzeFirewallRules(ctx);
         await ExecutePhase5b_AnalyzeDnsSecurityAsync(ctx);
         ExecutePhase5c_AnalyzeUpnpSecurity(ctx);
+        ExecutePhase5c2_AnalyzeNetwork11Features(ctx);
         ExecutePhase5d_AnalyzeThreatExposure(ctx);
         ExecutePhase5e_AnalyzeConsoleAccess(ctx);
         ExecutePhase5f_AnalyzeGatewayFirewall(ctx);
@@ -446,6 +450,8 @@ public class ConfigAuditEngine
             AllowanceSettings = effectiveSettings,
             PortProfiles = request.PortProfiles,
             DnatExcludedVlanIds = request.DnatExcludedVlanIds,
+            DohExcludedVlanIds = request.DohExcludedVlanIds,
+            DotDoqExcludedVlanIds = request.DotDoqExcludedVlanIds,
             PiholeManagementPort = request.PiholeManagementPort,
             PiholeManagementUrl = request.PiholeManagementUrl,
             Dialer = request.Dialer,
@@ -454,6 +460,7 @@ public class ConfigAuditEngine
             UpnpEnabled = request.UpnpEnabled,
             PortForwardRules = request.PortForwardRules,
             NetworkConfigs = request.NetworkConfigs,
+            PortAutomations = request.PortAutomations,
             ConsoleUsers = request.ConsoleUsers,
             ConsoleApiKeys = request.ConsoleApiKeys,
             ConnectedUsername = request.ConnectedUsername,
@@ -1054,7 +1061,8 @@ public class ConfigAuditEngine
                 .Where(g => !string.IsNullOrEmpty(g.Id))
                 .ToDictionary(g => g.Id, g => g);
             ctx.DnsSecurityResult = await _dnsAnalyzer.AnalyzeAsync(
-                ctx.SettingsData, ctx.FirewallRules, ctx.Switches, ctx.Networks, ctx.DeviceData, ctx.PiholeManagementPort, ctx.NatRulesData, ctx.DnatExcludedVlanIds, ctx.ExternalZoneId, ctx.ZoneLookup, firewallGroupsDict, ctx.PiholeManagementUrl, ctx.NetworkConfigs, ctx.TrustedDnsRedirectTargets, ctx.Dialer, ctx.AllowGuestPublicDns);
+                ctx.SettingsData, ctx.FirewallRules, ctx.Switches, ctx.Networks, ctx.DeviceData, ctx.PiholeManagementPort, ctx.NatRulesData, ctx.DnatExcludedVlanIds, ctx.ExternalZoneId, ctx.ZoneLookup, firewallGroupsDict, ctx.PiholeManagementUrl, ctx.NetworkConfigs, ctx.TrustedDnsRedirectTargets, ctx.Dialer, ctx.AllowGuestPublicDns,
+                ctx.DohExcludedVlanIds, ctx.DotDoqExcludedVlanIds);
             ctx.AllIssues.AddRange(ctx.DnsSecurityResult.Issues);
             ctx.HardeningMeasures.AddRange(ctx.DnsSecurityResult.HardeningNotes);
             _logger.LogInformation("Found {IssueCount} DNS security issues", ctx.DnsSecurityResult.Issues.Count);
@@ -1077,6 +1085,23 @@ public class ConfigAuditEngine
 
         _logger.LogInformation("Found {IssueCount} UPnP security issues, {HardeningCount} hardening notes",
             result.Issues.Count, result.HardeningNotes.Count);
+    }
+
+    /// <summary>
+    /// Phase 5c2: Network 11.1 features: WANs with Passthrough VLANs, which bypass the firewall, and Port Automations
+    /// that put a device on a trusted network by its vendor or MAC OUI.
+    /// </summary>
+    private void ExecutePhase5c2_AnalyzeNetwork11Features(AuditContext ctx)
+    {
+        var gatewayName = ctx.Switches.FirstOrDefault(s => s.IsGateway)?.Name ?? "Gateway";
+        var issues = WanPassthroughAnalyzer.Analyze(ctx.NetworkConfigs, gatewayName);
+        ctx.AllIssues.AddRange(issues);
+        if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} WAN passthrough issues", issues.Count);
+
+        // Port Automations (Network 11.1+) by vendor or MAC OUI that hand out a privileged network.
+        var automationIssues = PortAutomationAnalyzer.Analyze(ctx.PortAutomations, ctx.PortProfiles, ctx.Networks, gatewayName);
+        ctx.AllIssues.AddRange(automationIssues);
+        if (automationIssues.Count > 0) _logger.LogInformation("Found {IssueCount} Port Automation issues", automationIssues.Count);
     }
 
     /// <summary>
@@ -1412,7 +1437,8 @@ public class ConfigAuditEngine
             DnatProvidesFullCoverage = dnsSecurityResult.DnatProvidesFullCoverage,
             DnatRedirectTarget = dnsSecurityResult.DnatRedirectTarget,
             DnatCoveredNetworks = dnsSecurityResult.DnatCoveredNetworks.ToList(),
-            DnatUncoveredNetworks = dnsSecurityResult.DnatUncoveredNetworks.ToList()
+            DnatUncoveredNetworks = dnsSecurityResult.DnatUncoveredNetworks.ToList(),
+            GuestPublicDnsNetworks = dnsSecurityResult.GuestPublicDnsNetworks.ToList()
         };
     }
 

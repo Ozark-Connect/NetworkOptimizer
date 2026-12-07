@@ -255,6 +255,8 @@ public sealed class InnerSpaceImportService : IInnerSpaceImportService
             floor.NeLatitude = bounds.NeLat;
             floor.NeLongitude = bounds.NeLng;
             floor.WallsJson = TemplatePlacer.WallsJson(src, placement);
+            // The scan's cabinets replace the floor's, as its walls do; a source with none leaves drawn ones alone.
+            if (TemplatePlacer.CabinetsJson(src, placement) is { } cabinetsJson) floor.CabinetsJson = cabinetsJson;
             if (src.FloorMaterial != null) floor.FloorMaterial = src.FloorMaterial;
             floor.HeightM = src.HeightM ?? floor.HeightM;
             floor.SourceRef = sourceRef;

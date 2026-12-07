@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -44,7 +45,7 @@ public static class LicenseKeyUtilities
 
     /// <summary>
     /// Normalizes user input to the canonical key form. Accepts any casing,
-    /// missing or extra dashes/whitespace, an optional "NO" prefix, and the
+    /// missing or extra dashes/whitespace (see <see cref="IsSeparator"/>), an optional "NO" prefix, and the
     /// Crockford ambiguity mappings I/L to 1 and O to 0. Returns false when the
     /// input is not a structurally valid key or its checksum does not match.
     /// </summary>
@@ -57,7 +58,7 @@ public static class LicenseKeyUtilities
         var sb = new StringBuilder(DataChars + ChecksumChars);
         foreach (var raw in input)
         {
-            if (raw is '-' or ' ' or '\t')
+            if (IsSeparator(raw))
                 continue;
 
             var c = char.ToUpperInvariant(raw);
@@ -89,6 +90,15 @@ public static class LicenseKeyUtilities
         canonicalKey = Format(body);
         return true;
     }
+
+    /// <summary>
+    /// Characters that carry no key data: any whitespace (non-breaking space included), any
+    /// Unicode dash, and invisible format characters (zero-width space, soft hyphen, BOM).
+    /// Mail clients and chat apps insert these when a key is copied from a message.
+    /// </summary>
+    private static bool IsSeparator(char c) =>
+        char.IsWhiteSpace(c)
+        || char.GetUnicodeCategory(c) is UnicodeCategory.DashPunctuation or UnicodeCategory.Format;
 
     /// <summary>True when the input normalizes to a valid key (checksum included).</summary>
     public static bool IsValid(string? input) => TryNormalize(input, out _);

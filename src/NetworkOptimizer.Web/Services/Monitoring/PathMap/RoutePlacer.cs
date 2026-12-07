@@ -40,7 +40,7 @@ public sealed class RoutePlacer
     public async Task LearnAsync(string siteSlug, StoredRoute route, CancellationToken ct = default)
     {
         var hops = route.Hops.Where(h => h.Address != null).Select(h => (h.Address, h.Hostname, h.MinRttMs)).ToList();
-        var found = HopLocations.Resolve(hops, _geo.Enrich, await OverridesAsync(siteSlug, ct));
+        var found = HopLocations.Resolve(hops, _geo.Enrich, await OverridesAsync(siteSlug, ct), destination: route.Destination);
         await _learned.LearnAsync(siteSlug, hops, found, _geo.Enrich, route.CheckedAt, ct);
     }
 
@@ -62,7 +62,8 @@ public sealed class RoutePlacer
         CancellationToken ct = default, IReadOnlyDictionary<string, LearnedHop>? learned = null)
     {
         var responding = route.Hops.Where(h => h.Address != null).ToList();
-        var locations = HopLocations.Resolve(responding.Select(h => (h.Address, h.Hostname, h.MinRttMs)), _geo.Enrich, overrides, learned);
+        var locations = HopLocations.Resolve(responding.Select(h => (h.Address, h.Hostname, h.MinRttMs)), _geo.Enrich, overrides, learned,
+            route.Destination);
         var asns = new Dictionary<string, AsnLookup?>(StringComparer.OrdinalIgnoreCase);
         foreach (var address in responding.Select(h => h.Address!).Distinct(StringComparer.OrdinalIgnoreCase))
         {

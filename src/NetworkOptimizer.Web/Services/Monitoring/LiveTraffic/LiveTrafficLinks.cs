@@ -28,7 +28,12 @@ public static class LiveTrafficLinks
     /// <param name="address">The address or hostname shown.</param>
     /// <param name="name">A name shown above the address, when it differs from it.</param>
     /// <param name="threatsLink">False where the element already sits on, or links to, the Threats page.</param>
-    public static Dictionary<string, object>? DestinationCard(string? address, string? name = null, bool threatsLink = true)
+    /// <param name="traceFrom">
+    /// The Network Tools vantage key Trace opens on (<see cref="ProbeVantages.KeyFor"/>), for an address
+    /// a known WAN vantage probes. Null leaves Network Tools on its own default.
+    /// </param>
+    public static Dictionary<string, object>? DestinationCard(string? address, string? name = null, bool threatsLink = true,
+        string? traceFrom = null)
     {
         if (string.IsNullOrWhiteSpace(address)) return null;
         if (IPAddress.TryParse(address, out var ip))
@@ -43,6 +48,7 @@ public static class LiveTrafficLinks
         var card = new Dictionary<string, object> { ["data-dest-ip"] = address };
         if (!string.IsNullOrEmpty(name) && name != address) card["data-dest-name"] = name;
         if (threatsLink && ThreatsDrilldown(address) is { } threats) card["data-dest-link"] = threats;
+        if (!string.IsNullOrEmpty(traceFrom)) card["data-dest-from"] = traceFrom;
         return card;
     }
 

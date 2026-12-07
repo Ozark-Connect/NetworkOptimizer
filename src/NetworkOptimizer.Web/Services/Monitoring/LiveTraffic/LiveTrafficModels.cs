@@ -126,6 +126,8 @@ public sealed record LiveFlowRow
     public string? Category { get; init; }
     public string Route { get; init; } = "";
     public LiveRouteKind RouteKind { get; init; }
+    /// <summary>The Network Tools vantage key that probes the flow's WAN, so its Trace leaves the same way; null when none is known.</summary>
+    public string? RouteTraceFrom { get; init; }
     public double DownBps { get; init; }
     public double UpBps { get; init; }
     public long TotalDownBytes { get; init; }

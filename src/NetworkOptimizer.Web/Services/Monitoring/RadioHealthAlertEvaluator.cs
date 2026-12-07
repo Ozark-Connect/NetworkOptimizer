@@ -20,6 +20,9 @@ public class RadioHealthAlertEvaluator
     /// <summary>The 6 GHz TX PDEV reset-counter rate is elevated above its own baseline.</summary>
     public const string ResetEventType = "monitoring.radio_resets";
 
+    /// <summary>A radio's driver started cutting TX duty cycle to shed heat.</summary>
+    public const string ThrottleEventType = "monitoring.radio_thermal_throttle";
+
     private readonly IAlertEventBus _eventBus;
     private readonly ILogger<RadioHealthAlertEvaluator> _logger;
     private readonly string _siteSuffix;
@@ -152,6 +155,43 @@ public class RadioHealthAlertEvaluator
                 ["radio"] = window.Radio,
                 ["band"] = window.Band ?? "",
                 ["pdev_resets"] = window.PdevResets?.ToString() ?? "",
+            }
+        }, ct);
+    }
+
+    /// <summary>
+    /// Raises the thermal throttle alert for one onset. The tracker reports each episode once, so
+    /// this publishes unconditionally; the rule's cooldown covers a radio that flaps at the threshold.
+    /// </summary>
+    public async ValueTask PublishThrottleAsync(
+        string apMac, string? apName, ApRadioThrottleOnset onset, CancellationToken ct = default)
+    {
+        var device = string.IsNullOrEmpty(apName) ? apMac : apName;
+        var radio = onset.BandSuffix is { } b ? ApAgentThermalReader.BandLabel(b) : onset.Radio;
+        var temp = onset.TempC is { } t ? $" at {t} °C" : "";
+
+        await _eventBus.PublishAsync(new AlertEvent
+        {
+            EventType = ThrottleEventType,
+            Source = "monitoring",
+            Severity = AlertSeverity.Warning,
+            Title = $"{radio} radio thermal throttling on {device}{_siteSuffix}",
+            Message =
+                $"The {radio} radio on {device} started cutting its transmit time to shed heat{temp} "
+                + $"(throttle level {onset.Level}). Clients on it lose throughput until it cools. Check the "
+                + "access point's mounting, airflow, and ambient temperature.",
+            DeviceId = apMac,
+            DeviceName = apName,
+            MetricValue = onset.TempC,
+            SourceUrl = MonitoringLinks.DeviceStats(apMac, MonitoringLinks.NowMs()),
+            Tags = ["monitoring", "wifi", "radio", "temperature"],
+            Context = new Dictionary<string, string>
+            {
+                ["device_mac"] = apMac,
+                ["radio"] = onset.Radio,
+                ["band"] = onset.BandSuffix ?? "",
+                ["level"] = onset.Level.ToString(),
+                ["temp_c"] = onset.TempC?.ToString() ?? "",
             }
         }, ct);
     }

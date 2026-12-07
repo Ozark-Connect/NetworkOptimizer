@@ -15,6 +15,7 @@ namespace NetworkOptimizer.Web.Services.ApAgent;
 /// <param name="Deltas">The same counters' movement over the agent's own window.</param>
 /// <param name="DeltaSeconds">Seconds the deltas span.</param>
 /// <param name="At">When the server read them.</param>
+/// <param name="CountersAt">When the agent read the counters; null from agents that do not say.</param>
 public sealed record ApAgentRadioAirtime(
     string Radio,
     string? Band,
@@ -25,7 +26,8 @@ public sealed record ApAgentRadioAirtime(
     IReadOnlyDictionary<string, long> Counters,
     IReadOnlyDictionary<string, long> Deltas,
     double DeltaSeconds,
-    DateTime At);
+    DateTime At,
+    DateTime? CountersAt = null);
 
 /// <summary>
 /// Reads Wi-Fi telemetry from one site's AP Agents and writes it to the <c>wifi_client</c>
@@ -163,6 +165,9 @@ public sealed class ApAgentTelemetryCollector
     /// without, and the ones without must keep their console-sourced data.
     /// </summary>
     public bool CoversAp(string apMac) => _coverage.Covers(apMac, DateTime.UtcNow);
+
+    /// <summary>Whether this access point's CPU temperature is coming from its AP Agent.</summary>
+    public bool ReportsCpuTemperature(string apMac) => _insights.Thermal.ReportsCpuTemperature(apMac);
 
     /// <summary>
     /// The agent verdict on whether a client is associated right now, for the Console entry
@@ -777,13 +782,15 @@ public sealed class ApAgentTelemetryCollector
                     Retain(r.Counters),
                     Retain(r.Deltas),
                     r.DeltaSeconds,
-                    at))
+                    at,
+                    r.CountersAt?.UtcDateTime))
                 .ToList();
 
             _radios[target.Mac] = radios;
             foreach (var r in payload.Radios.Where(r => !r.ScanRadio && !r.CounterOnly))
                 _noiseFloors.Record(target.Mac, r.Name, r.NoiseFloor, at);
             await _insights.RadioHealth.RecordAsync(target.Mac, target.Name, radios, ct);
+            await _insights.Thermal.RecordAsync(target, payload, ct);
             _insights.ChannelMoves.NoteRadios(target.Mac, target.Name, radios);
 
             foreach (var r in payload.Radios)

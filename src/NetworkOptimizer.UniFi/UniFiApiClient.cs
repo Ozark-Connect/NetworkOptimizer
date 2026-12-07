@@ -1784,6 +1784,78 @@ public partial class UniFiApiClient : IDisposable
     }
 
     /// <summary>
+    /// Fills the members of dynamic Network Lists in <paramref name="groups"/> from the console's preview of each
+    /// list's URL, in memory only. For readers that match addresses (the Security Audit); never for a caller that
+    /// writes the groups back. Lists left empty are logged and read as matching no address.
+    /// </summary>
+    public async Task ResolveDynamicFirewallGroupsAsync(IEnumerable<UniFiFirewallGroup> groups,
+        CancellationToken cancellationToken = default)
+    {
+        _dynamicGroups ??= new DynamicFirewallGroups(PreviewFirewallGroupAsync);
+        foreach (var group in await _dynamicGroups.ResolveAsync(groups, cancellationToken))
+        {
+            // Config reads repeat every few minutes: warn once per list, then only at Debug.
+            if (_unresolvedListsWarned.TryAdd(group.Url!, 0))
+                _logger.LogWarning("Could not read the addresses of dynamic Network List {Name} ({Url}); rules using it match no address",
+                    group.Name, group.Url);
+            else
+                _logger.LogDebug("Dynamic Network List {Name} still unresolved", group.Name);
+        }
+    }
+
+    private DynamicFirewallGroups? _dynamicGroups;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _unresolvedListsWarned = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// POST v2/api/site/{site}/firewall-groups/preview - the entries the console reads from a Network List URL, as
+    /// its Network Lists editor previews them. Null when the console lacks the endpoint or the fetch fails.
+    /// </summary>
+    public async Task<IReadOnlyList<string>?> PreviewFirewallGroupAsync(string url, string groupType,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await EnsureAuthenticatedAsync(cancellationToken))
+            return null;
+
+        return await ExecuteRequestAsync(async () =>
+        {
+            var content = new StringContent(
+                JsonSerializer.Serialize(new { url, group_type = groupType }), Encoding.UTF8, "application/json");
+            var response = await _httpClient!.PostAsync(
+                BuildV2ApiPath($"site/{_site}/firewall-groups/preview"), content, cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogDebug("Network List preview failed: {StatusCode} - {Error}", response.StatusCode,
+                    json.Length > 200 ? json[..200] : json);
+                return null;
+            }
+            return ParseFirewallGroupPreview(json);
+        });
+    }
+
+    /// <summary>The entries of a firewall group preview response (<c>{"entries": [...]}</c>); null when absent.</summary>
+    public static IReadOnlyList<string>? ParseFirewallGroupPreview(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("entries", out var entries)
+                || entries.ValueKind != JsonValueKind.Array)
+                return null;
+            return entries.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()!.Trim())
+                .Where(e => e.Length > 0)
+                .ToList();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// GET rest/firewallgroup for a caller that writes groups: throws when the read fails instead of
     /// returning an empty list, which would look like "the groups are gone" and lead to duplicates.
     /// </summary>
@@ -2082,6 +2154,30 @@ public partial class UniFiApiClient : IDisposable
     }
 
     /// <summary>
+    /// GET v2/api/site/{site}/port-automations - Port Automations (Network 11.1+). Empty on an older Network app,
+    /// which has no such route (404).
+    /// </summary>
+    public async Task<List<UniFiPortAutomation>> GetPortAutomationsAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await EnsureAuthenticatedAsync(cancellationToken)) return [];
+        try
+        {
+            var response = await _httpClient!.GetAsync(BuildV2ApiPath($"site/{_site}/port-automations"), cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogDebug("Port Automations not available: {StatusCode}", response.StatusCode);
+                return [];
+            }
+            return await response.Content.ReadFromJsonAsync<List<UniFiPortAutomation>>(cancellationToken: cancellationToken) ?? [];
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to fetch Port Automations");
+            return [];
+        }
+    }
+
+    /// <summary>
     /// GET v2/api/site/{site}/wireguard/{networkId}/users: the peers of a WireGuard server network,
     /// with the subnets each routes. Empty on any failure.
     /// </summary>
@@ -2324,6 +2420,28 @@ public partial class UniFiApiClient : IDisposable
     /// <summary>
     /// GET stat/health - Get site health information
     /// </summary>
+    /// <summary>
+    /// GET v2/api/site/{site}/ports/port-anomalies - the port anomaly scores, raw. Null when the
+    /// console does not answer or has no Port Anomalies.
+    /// </summary>
+    [VendorSpecific("UniFi", "port anomaly scores (v2), shown on UniFi Network's Ports page")]
+    public async Task<JsonDocument?> GetPortAnomaliesRawAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await EnsureAuthenticatedAsync(cancellationToken)) return null;
+        return await ExecuteRequestAsync(async () =>
+        {
+            var response = await _httpClient!.GetAsync(BuildV2ApiPath("ports/port-anomalies"), cancellationToken);
+            if (IsRecoverableAuthFailure(response.StatusCode))
+            {
+                _isAuthenticated = false;
+                if (!await LoginAsync(cancellationToken)) return null;
+                response = await _httpClient!.GetAsync(BuildV2ApiPath("ports/port-anomalies"), cancellationToken);
+            }
+            if (!response.IsSuccessStatusCode) return null;
+            return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        });
+    }
+
     public async Task<JsonDocument?> GetSiteHealthAsync(CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Fetching site health for {Site}", _site);
@@ -3910,6 +4028,48 @@ public partial class UniFiApiClient : IDisposable
         }
 
         _logger.LogWarning("Console refused the upgrade command for device {Mac}", body["mac"]);
+        return false;
+    }
+
+    /// <summary>
+    /// POST cmd/devmgr {"cmd":"restart","reboot_type":"soft"} - restart a device, as UniFi Network's
+    /// Restart action does. Accepted means the console took the command; the caller confirms the
+    /// restart from the device's uptime or state afterwards.
+    /// </summary>
+    /// <param name="mac">Device MAC in any separator form; sent lowercase-colonized.</param>
+    [VendorSpecific("UniFi", "cmd/devmgr restart")]
+    public Task<bool> RestartDeviceAsync(string mac, CancellationToken cancellationToken = default) =>
+        SendDevmgrAsync(UniFiDeviceRestartCommand.BuildRestartBody(mac), "restart", cancellationToken);
+
+    /// <summary>
+    /// POST cmd/devmgr {"cmd":"power-cycle"} - cut and restore PoE on one switch port, which boots
+    /// whatever that port powers. Accepted means the console took the command.
+    /// </summary>
+    /// <param name="switchMac">The switch that powers the port.</param>
+    /// <param name="portIdx">The port's <c>port_idx</c>.</param>
+    [VendorSpecific("UniFi", "cmd/devmgr power-cycle")]
+    public Task<bool> PowerCyclePortAsync(string switchMac, int portIdx, CancellationToken cancellationToken = default) =>
+        SendDevmgrAsync(UniFiDeviceRestartCommand.BuildPowerCycleBody(switchMac, portIdx), "power-cycle", cancellationToken);
+
+    private async Task<bool> SendDevmgrAsync(Dictionary<string, object?> body, string label, CancellationToken cancellationToken)
+    {
+        // Mutative: a NoPermission 403 is a real failure (insufficient role), so it surfaces.
+        var response = await ExecuteApiCallAsync<UniFiApiResponse<object>>(
+            () =>
+            {
+                var content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                return _httpClient!.PostAsync(BuildApiPath("cmd/devmgr"), content, cancellationToken);
+            },
+            cancellationToken,
+            throwOnPermissionError: true);
+
+        if (UniFiDeviceUpgradeCommand.IsAccepted(response))
+        {
+            _logger.LogInformation("Console accepted a {Command} command for {Mac}", label, body["mac"]);
+            return true;
+        }
+
+        _logger.LogWarning("Console refused the {Command} command for {Mac}", label, body["mac"]);
         return false;
     }
 

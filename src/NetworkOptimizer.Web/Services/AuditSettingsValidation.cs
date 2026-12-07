@@ -10,13 +10,26 @@ namespace NetworkOptimizer.Web.Services;
 public static class AuditSettingsValidation
 {
     public const string DnatExcludedVlansKey = "audit:dnatExcludedVlans";
+    public const string DohExcludedVlansKey = "audit:dohExcludedVlans";
+    public const string DotDoqExcludedVlansKey = "audit:dotDoqExcludedVlans";
     public const string TrustedDnsRedirectTargetsKey = "audit:trustedDnsRedirectTargets";
     public const string DnsManagementEndpointKey = "audit:piholeManagementPort";
     public const string UnusedPortDaysKey = "audit:unusedPortInactivityDays";
     public const string NamedPortDaysKey = "audit:namedPortInactivityDays";
+    public const string ReportRetentionDaysKey = "audit:reportRetentionDays";
 
     /// <summary>Longest grace period the port fields allow, matching their inputs' max.</summary>
     public const int MaxGraceDays = 365;
+
+    /// <summary>How long an audit keeps its findings, report data, and PDF when unset. Scheduled audits run on every install.</summary>
+    public const int DefaultReportRetentionDays = 90;
+
+    /// <summary>The choices the Data Retention field offers.</summary>
+    public static readonly int[] ReportRetentionDayOptions = [30, 60, 90, 180, 365];
+
+    /// <summary>The stored retention in days, or the default when unset or invalid.</summary>
+    public static int ReportRetentionDays(string? value) =>
+        int.TryParse(value, out var days) && days is > 0 and <= MaxGraceDays ? days : DefaultReportRetentionDays;
 
     /// <summary>Separators between entries of the trusted DNS redirect target list.</summary>
     public static readonly char[] IpListSeparators = [',', ';', '\n', '\r', ' ', '\t'];
@@ -36,11 +49,12 @@ public static class AuditSettingsValidation
     /// <summary>The error for one setting's value, or null when it is valid or not validated here.</summary>
     public static string? ErrorFor(string key, string? value) => key switch
     {
-        DnatExcludedVlansKey => ExcludedVlans(value),
+        DnatExcludedVlansKey or DohExcludedVlansKey or DotDoqExcludedVlansKey => ExcludedVlans(value),
         TrustedDnsRedirectTargetsKey => TrustedDnsRedirectTargets(value),
         DnsManagementEndpointKey => DnsManagementEndpoint(value),
         UnusedPortDaysKey => GraceDays(value, "Unused port grace period"),
         NamedPortDaysKey => GraceDays(value, "Named port grace period"),
+        ReportRetentionDaysKey => GraceDays(value, "Data Retention"),
         _ => null,
     };
 

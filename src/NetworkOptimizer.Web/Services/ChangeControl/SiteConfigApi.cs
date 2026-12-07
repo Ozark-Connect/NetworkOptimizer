@@ -33,6 +33,14 @@ public sealed class SiteConfigApi : IUniFiConfigApi
         return client == null ? (0, []) : await client.GetRawBytesAsync(scope, path, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task ResolveDynamicListsAsync(IEnumerable<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup> groups,
+        CancellationToken cancellationToken = default)
+    {
+        if (await ClientAsync() is { } client)
+            await client.ResolveDynamicFirewallGroupsAsync(groups, cancellationToken);
+    }
+
     private async Task<UniFiApiClient?> ClientAsync()
     {
         if (_connection.Client is { } client) return client;

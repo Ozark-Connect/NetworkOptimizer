@@ -35,7 +35,20 @@ public static class AppVersionInfo
     /// Internet capture) reaches the sites that want it without nagging the rest.
     /// Never lower than <see cref="RequiredAgentVersion"/>.
     /// </summary>
-    public const string LatestAgentVersion = "2.11.6";
+    public const string LatestAgentVersion = "2.12.0-preview18";
+
+    /// <summary>
+    /// The agent the UI tells people to update to. <see cref="LatestAgentVersion"/>, except once the
+    /// stable a prerelease Latest became has published (see <see cref="ResolveLatestAgent"/>): then
+    /// that stable ("2.12.0" for "2.12.0-preview17"), so no later server names or links the preview.
+    /// </summary>
+    public static string LatestAgent { get; }
+
+    /// <summary>
+    /// The prerelease that shipped the same agent as <see cref="LatestAgent"/>, or null. Agents on
+    /// it count as current, so they are not offered the byte-identical stable agent.
+    /// </summary>
+    public static string? LatestAgentSameAs { get; }
 
     /// <summary>
     /// The newest netopt-waf release (NetworkOptimizer-Proxy, waf/VERSION). Bumped MANUALLY when a
@@ -74,7 +87,37 @@ public static class AppVersionInfo
         var baseVersion = info is not null ? Regex.Match(info, @"^\d+\.\d+\.\d+").Value : "";
         ReleaseVersion = baseVersion.Length > 0 && !baseVersion.StartsWith("0.0.0") ? baseVersion : null;
         AgentReleaseTag = PrereleaseTagOf(info) ?? SourceBuildTagOf(info, LatestAgentVersion);
+        (LatestAgent, LatestAgentSameAs) = ResolveLatestAgent(info, LatestAgentVersion);
     }
+
+    /// <summary>
+    /// <see cref="LatestAgent"/> and <see cref="LatestAgentSameAs"/> for a server build. A prerelease
+    /// Latest maps to its stable once that stable is published, which this build proves when it is
+    /// that stable ("2.12.0") or any build of a later X.Y.Z ("2.12.1-preview1", "2.13.0"). Builds of
+    /// the prerelease's own X.Y.Z before its stable, and 0.0.0 builds, keep it.
+    /// </summary>
+    internal static (string Latest, string? SameAs) ResolveLatestAgent(string? informational, string latestAgentVersion)
+    {
+        if (PrereleaseTagOf(latestAgentVersion) is null || informational is null || informational.StartsWith("0.0.0"))
+            return (latestAgentVersion, null);
+
+        var stable = NetworkOptimizer.Core.Helpers.VersionUtilities.CoreVersion(latestAgentVersion);
+        if (!Version.TryParse(stable, out var latestCore)
+            || !Version.TryParse(NetworkOptimizer.Core.Helpers.VersionUtilities.CoreVersion(informational), out var serverCore))
+            return (latestAgentVersion, null);
+
+        var isStable = Regex.IsMatch(informational, @"^\d+\.\d+\.\d+(\+.*)?$");
+        return serverCore > latestCore || (serverCore == latestCore && isStable)
+            ? (stable!, latestAgentVersion)
+            : (latestAgentVersion, null);
+    }
+
+    /// <summary>True when the agent is older than <see cref="LatestAgent"/> and not on <see cref="LatestAgentSameAs"/> or later.</summary>
+    public static bool IsBehindLatestAgent(string? agentVersion) => IsBehindLatestAgent(agentVersion, LatestAgent, LatestAgentSameAs);
+
+    internal static bool IsBehindLatestAgent(string? agentVersion, string latest, string? sameAs) =>
+        NetworkOptimizer.Core.Helpers.VersionUtilities.IsOlderThan(agentVersion, latest)
+        && (sameAs is null || NetworkOptimizer.Core.Helpers.VersionUtilities.IsOlderThan(agentVersion, sameAs));
 
     /// <summary>
     /// An agent version as the UI names it: in full on a server that pins a prerelease agent

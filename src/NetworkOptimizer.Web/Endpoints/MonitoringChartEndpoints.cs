@@ -363,9 +363,20 @@ public static class MonitoringChartEndpoints
                     t.TargetType,
                     t.IsLocal,
                     t.Enabled,
-                    t.DeviceMac
+                    t.DeviceMac,
+                    t.WanContextId
                 })
                 .ToListAsync(ct);
+
+            // The Network Tools origin each target's Trace opens on: the vantage that probes its WAN.
+            // None on a site without WAN contexts, where Network Tools' own default is the only origin.
+            var contexts = await db.WanContexts.AsNoTracking().ToDictionaryAsync(c => c.Id, ct);
+            string? TraceFrom(int? wanContextId)
+            {
+                if (contexts.Count == 0) return null;
+                var context = wanContextId is int id ? contexts.GetValueOrDefault(id) : null;
+                return NetworkOptimizer.Web.Services.Monitoring.ProbeVantages.KeyFor(context?.AgentId, context?.Id);
+            }
 
             var liveDeviceMacs = all
                 .Where(t => t.Enabled && !string.IsNullOrEmpty(t.DeviceMac))
@@ -423,6 +434,7 @@ public static class MonitoringChartEndpoints
                     // Nothing is probing this one, so its line has ended rather than paused for
                     // rendering purposes. The chart draws it dashed and says so on the chip.
                     inactive = !t.Enabled,
+                    traceFrom = TraceFrom(t.WanContextId),
                     rtt = pts.Select(p => new { time = p.Time.ToString("o"), value = p.RttAvgMs }),
                     loss = pts.Select(p => new { time = p.Time.ToString("o"), value = p.LossPercent }),
                 };

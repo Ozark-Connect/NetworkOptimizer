@@ -102,6 +102,45 @@ public class ClientDataUsage
     public long LanUploadBytes => Lan.Sum(b => b.UploadBytes);
 }
 
+/// <summary>A mobile OS whose ping behavior a "No reply" needs explained.</summary>
+public enum MobilePingOs
+{
+    /// <summary>iPhone or iPad: answers ping only while unlocked.</summary>
+    Apple,
+
+    /// <summary>An Android phone or tablet: can reply late or skip pings while asleep.</summary>
+    Android,
+}
+
+/// <summary>Tells an iPhone or iPad from an Android phone or tablet by UniFi Network's fingerprint.</summary>
+public static class ClientMobileOs
+{
+    // UniFi Network fingerprint ids. An iPhone reads dev_cat 44 (Handheld), dev_family 9 (Smartphone), os_name 24.
+    private static readonly HashSet<int> MobileCategories = [6, 26, 29, 30, 32, 44];   // dev_cat: phones, tablets, handhelds
+    private static readonly HashSet<int> MobileFamilies = [3, 9, 10, 12, 22];          // dev_family: the same, by family
+    private const int AppleIosName = 24, AppleIosClass = 15, AppleIosCategory = 29, AppleIosFamily = 12;
+    private const int AndroidCategory = 32, AndroidFamily = 22;
+    private static readonly HashSet<int> AndroidNames = [4, 5, 6, 7, 8, 9, 56, 65, 70, 77];
+    private static readonly HashSet<int> AndroidClasses = [5, 39, 40, 41, 42, 43, 44, 45, 46];
+
+    /// <summary>
+    /// The OS of a phone or tablet, or null for anything else (an Android TV box, an Apple TV) or when unknown.
+    /// The OS id decides; the category and family only say it is a phone or tablet. Without an OS id a vendor is
+    /// needed: a private (randomized) MAC has none, and an iPhone behind one must not be read as Android.
+    /// </summary>
+    public static MobilePingOs? From(int? devCat, int? devFamily, int? osName, int? osClass, string? oui)
+    {
+        var mobile = devCat is { } c && MobileCategories.Contains(c) || devFamily is { } f && MobileFamilies.Contains(f);
+        if (!mobile) return null;
+        if (osName == AppleIosName || osClass == AppleIosClass) return MobilePingOs.Apple;
+        if (osName is { } n && AndroidNames.Contains(n) || osClass is { } k && AndroidClasses.Contains(k)) return MobilePingOs.Android;
+        if (devCat == AppleIosCategory || devFamily == AppleIosFamily) return MobilePingOs.Apple;
+        if (devCat == AndroidCategory || devFamily == AndroidFamily) return MobilePingOs.Android;
+        if (string.IsNullOrWhiteSpace(oui)) return null;
+        return oui.Contains("Apple", StringComparison.OrdinalIgnoreCase) ? MobilePingOs.Apple : MobilePingOs.Android;
+    }
+}
+
 public class ClientIdentity
 {
     public string Mac { get; set; } = "";
@@ -157,6 +196,9 @@ public class ClientIdentity
 
     /// <summary>True when identified from client history (device not currently connected)</summary>
     public bool IsOffline { get; set; }
+
+    /// <summary>A phone or tablet whose OS sleeps through pings; null for anything else, or when unknown.</summary>
+    public MobilePingOs? MobileOs { get; set; }
 
     /// <summary>True when signal data was sourced from the WiFiman realtime endpoint</summary>
     public bool HasWiFiManData { get; set; }

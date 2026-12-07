@@ -22,7 +22,11 @@ public enum SiteRolloutStage
 /// <param name="PlanId">The plan, for the report link on a finished rollout.</param>
 /// <param name="Stage">Where the rollout is.</param>
 /// <param name="At">Scheduled start, start, or report time, matching <paramref name="Stage"/>.</param>
-public sealed record SiteRolloutStatus(int PlanId, SiteRolloutStage Stage, DateTime? At)
+/// <param name="HeldReason">
+/// On a scheduled rollout the health check postponed: why. Display only; every rule reads the
+/// rollout as <see cref="SiteRolloutStage.Scheduled"/>.
+/// </param>
+public sealed record SiteRolloutStatus(int PlanId, SiteRolloutStage Stage, DateTime? At, string? HeldReason = null)
 {
     /// <summary>How long a finished rollout stays surfaced after its report.</summary>
     public static readonly TimeSpan RecentWindow = TimeSpan.FromHours(24);
@@ -44,9 +48,10 @@ public sealed record SiteRolloutStatus(int PlanId, SiteRolloutStage Stage, DateT
     /// <summary>True once the soak is over and the report exists.</summary>
     public bool IsFinished => Stage is SiteRolloutStage.Completed or SiteRolloutStage.Partial or SiteRolloutStage.Failed;
 
-    /// <summary>"Rollout scheduled", "Rollout running": a short label for pills and tiles.</summary>
+    /// <summary>"Rollout scheduled", "Rollout postponed", "Rollout running": a short label for pills and tiles.</summary>
     public string Label => Stage switch
     {
+        SiteRolloutStage.Scheduled when HeldReason != null => "Rollout postponed",
         SiteRolloutStage.Scheduled => "Rollout scheduled",
         SiteRolloutStage.Running => "Rollout running",
         SiteRolloutStage.Paused => "Rollout paused",
@@ -61,6 +66,7 @@ public sealed record SiteRolloutStatus(int PlanId, SiteRolloutStage Stage, DateT
     {
         SiteRolloutStage.Running or SiteRolloutStage.Soaking => "info",
         SiteRolloutStage.Paused or SiteRolloutStage.Partial => "warning",
+        SiteRolloutStage.Scheduled when HeldReason != null => "warning",
         SiteRolloutStage.Failed => "danger",
         SiteRolloutStage.Completed => "success",
         _ => "muted",
@@ -76,6 +82,8 @@ public sealed record SiteRolloutStatus(int PlanId, SiteRolloutStage Stage, DateT
         var span = Span((at - nowUtc).Duration());
         return Stage switch
         {
+            SiteRolloutStage.Scheduled when HeldReason != null =>
+                at > nowUtc ? $"{Label} because {HeldReason}, retries in {span}" : $"{Label} because {HeldReason}, retrying now",
             SiteRolloutStage.Scheduled => at > nowUtc ? $"{Label}, starts in {span}" : $"{Label}, starting now",
             SiteRolloutStage.Running or SiteRolloutStage.Paused => $"{Label}, started {span} ago",
             SiteRolloutStage.Soaking => $"{Label}, upgrades finished {span} ago",
@@ -96,7 +104,8 @@ public sealed record SiteRolloutStatus(int PlanId, SiteRolloutStage Stage, DateT
         {
             return a.Status switch
             {
-                FirmwareRolloutStatus.Scheduled or FirmwareRolloutStatus.Announced => new(a.Id, SiteRolloutStage.Scheduled, a.ScheduledStartAt),
+                FirmwareRolloutStatus.Scheduled or FirmwareRolloutStatus.Announced => new(a.Id, SiteRolloutStage.Scheduled, a.ScheduledStartAt,
+                    RolloutPlanDocument.Parse(a.PlanJson).HealthHoldReasonFor(a.ScheduledStartAt)),
                 FirmwareRolloutStatus.Paused => new(a.Id, SiteRolloutStage.Paused, a.StartedAt),
                 FirmwareRolloutStatus.SoakWait => new(a.Id, SiteRolloutStage.Soaking, a.CompletedAt),
                 _ => new(a.Id, SiteRolloutStage.Running, a.StartedAt),

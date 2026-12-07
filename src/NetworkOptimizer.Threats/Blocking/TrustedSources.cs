@@ -61,6 +61,13 @@ public static class TrustedAddressBook
     public static readonly TimeSpan ReplacedRetention = TimeSpan.FromDays(7);
 
     /// <summary>
+    /// How long a site must report an address before it is kept through <see cref="ReplacedRetention"/>. One that
+    /// goes away sooner (a lease a WAN held for a minute while reconnecting) is likely someone else's next, so it
+    /// is dropped at once.
+    /// </summary>
+    public static readonly TimeSpan SettleTime = TimeSpan.FromHours(1);
+
+    /// <summary>
     /// Folds one successful read into a site's list. Returns the new list; null only when the read
     /// was empty, which changes nothing. Every read refreshes LastSeen on the addresses it saw.
     /// </summary>
@@ -79,6 +86,11 @@ public static class TrustedAddressBook
             }
             else if (a.ReplacedAt is { } replaced && now - replaced > ReplacedRetention)
             {
+                changed = true;
+            }
+            else if (a.LastSeen - a.FirstSeen < SettleTime)
+            {
+                // Never settled: trusted while reported, gone with the first read that misses it.
                 changed = true;
             }
             else

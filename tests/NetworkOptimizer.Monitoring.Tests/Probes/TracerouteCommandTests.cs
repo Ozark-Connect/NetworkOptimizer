@@ -30,6 +30,17 @@ public class TracerouteCommandTests
     }
 
     [Fact]
+    public void Ipv4Only_LeadsWithDash4()
+    {
+        var (_, args, error) = LocalProbeExecutor.BuildTracerouteCommand(
+            new ProbeTarget("dns.example", ProbeMode.Icmp, SourceInterface: "eth9"), maxHops: 30,
+            perHopTimeout: TimeSpan.FromSeconds(2), Gnu, isWindows: false, ipv4Only: true);
+
+        error.Should().BeNull();
+        args.Should().Be("-4 -m 30 -q 2 -w 2 -I -i eth9 dns.example");
+    }
+
+    [Fact]
     public void InterfaceName_BindsWithDashI()
     {
         var (_, args, error) = LocalProbeExecutor.BuildTracerouteCommand(

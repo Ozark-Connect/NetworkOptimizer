@@ -102,7 +102,7 @@ public class SiteHealthScorer
             var signals = clients.Where(c => c.Signal.HasValue).Select(c => c.Signal!.Value);
             stats.AvgSignalStrength = signals.Any() ? signals.Average() : 0;
 
-            stats.WeakSignalClients = clients.Count(c => c.Signal.HasValue && c.Signal.Value < _options.WeakSignalThreshold);
+            stats.WeakSignalClients = clients.Count(c => c.Signal.HasValue && SignalClassification.IsWeakSignal(c.Signal.Value, c.Band));
             stats.LegacyClients = clients.Count(c => IsLegacyClient(c));
         }
 
@@ -285,6 +285,21 @@ public class SiteHealthScorer
         fastRoamingOff.Count == 0
             ? "Check for coverage gaps between these APs."
             : $"Check for coverage gaps between these APs. Fast roaming is off on {string.Join(", ", fastRoamingOff)}; turning it on can help, except where IoT or older devices need it off.";
+
+    /// <summary>
+    /// The Weak signal recommendation for the client's kind of device: a phone may only pass through
+    /// a weak spot, a stationary device sits in one.
+    /// </summary>
+    internal static string WeakSignalRecommendation(NetworkOptimizer.Core.Enums.ClientDeviceCategory category, bool isPrivateMac = false)
+    {
+        // A private MAC with no other answer is a phone, tablet, or laptop: those randomize, fixed devices mostly do not.
+        var stationary = NetworkOptimizer.Core.Enums.ClientDeviceCategoryExtensions.IsStationary(category);
+        if (NetworkOptimizer.Core.Enums.ClientDeviceCategoryExtensions.IsMobile(category) || (!stationary && isPrivateMac))
+            return "Check this device's Signal history on Client Performance. If it drops in the same place every day, plan coverage there with the Signal Map.";
+        if (stationary)
+            return "Stationary device. Consider adding AP coverage.";
+        return "Consider adding AP coverage where this device is used, or check its Signal history on Client Performance.";
+    }
 
     /// <summary>The Roaming failures recommendation when one device made every failure on the AP pair.</summary>
     internal const string SingleDeviceRoamFailureRecommendation =
@@ -549,19 +564,20 @@ public class SiteHealthScorer
         RoamingTopology? roamingData,
         IReadOnlyList<string> fastRoamingOff)
     {
-        // Signal issues (band-aware thresholds)
-        var weakSignalClients = clients
-            .Where(c => c.Signal.HasValue && SignalClassification.IsWeakSignal(c.Signal.Value, c.Band))
+        // Per-client signal issues fire only on poor signal for the band. A weak-but-not-poor client
+        // often still holds a high PHY rate; it counts in Signal Quality and the population rule instead.
+        var poorSignalClients = clients
+            .Where(c => c.Signal.HasValue && SignalClassification.IsCriticalSignal(c.Signal.Value, c.Band))
             .ToList();
-        foreach (var client in weakSignalClients.Take(5))
+        foreach (var client in poorSignalClients.Take(5))
         {
             var apInfo = !string.IsNullOrEmpty(client.ApName) ? $" on {client.ApName}" : "";
-            var isCritical = SignalClassification.IsCriticalSignal(client.Signal!.Value, client.Band);
             // Keyed by the client alone: a weak device is the same issue on whichever AP or band
             // it roams to, so one acknowledgment covers it until it is restored.
             score.Issues.Add(new HealthIssue
             {
-                Severity = isCritical ? HealthIssueSeverity.Critical : HealthIssueSeverity.Warning,
+                // One client's signal is its own problem, often passing (walking out of range), not a site failure.
+                Severity = HealthIssueSeverity.Warning,
                 Dimensions = { HealthDimension.SignalQuality },
                 RuleId = "WIFI-WEAK-SIGNAL-001",
                 Class = HealthIssueClass.Measured,
@@ -570,7 +586,7 @@ public class SiteHealthScorer
                 Description = $"Client has weak signal ({client.Signal} dBm on {client.Band.ToDisplayString()}){apInfo}",
                 AffectedEntity = client.Name,
                 AffectedClientMac = client.Mac,
-                Recommendation = "Move closer to AP or add additional coverage.",
+                Recommendation = WeakSignalRecommendation(client.DeviceCategory, client.IsPrivateMac),
                 ScoreImpact = -5
             });
         }
@@ -642,7 +658,7 @@ public class SiteHealthScorer
                 Key = HealthIssueKeys.For("WIFI-LEGACY-CLIENTS-001"),
                 Title = "Legacy clients detected",
                 Description = $"{legacyClients.Count} clients using Wi-Fi 4 or older",
-                Recommendation = "Legacy clients consume more airtime - consider upgrading or isolating to separate SSID.",
+                Recommendation = "Older devices use more airtime. Replace them, or move them to their own SSID.",
                 ScoreImpact = -5
             });
         }
@@ -676,7 +692,6 @@ public class SiteHealthScorerOptions
     // Signal thresholds (dBm)
     public int ExcellentSignalThreshold { get; set; } = -50;
     public int GoodSignalThreshold { get; set; } = -65;
-    public int WeakSignalThreshold { get; set; } = -70;
 
     // Utilization thresholds (%)
     public int HighUtilizationThreshold { get; set; } = 70;

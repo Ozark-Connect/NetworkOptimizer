@@ -15,7 +15,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring;
 /// immediately actionable. Both thresholds come from the Threshold % on the site's
 /// Gateway: High CPU / Gateway: High Memory rules.
 ///
-/// Temperature is evaluated for gateways and switches against a user-configurable
+/// Temperature is evaluated for gateways, switches, and access points against a user-configurable
 /// high threshold (per device type, falling back to <see cref="DefaultDeviceTempHighC"/>).
 ///
 /// WARNING: the Message format strings below are parsed by
@@ -42,6 +42,12 @@ public class DeviceHealthAlertEvaluator
 
     /// <summary>Default high-temperature alert threshold (Celsius) when the user hasn't set one.</summary>
     public const double DefaultDeviceTempHighC = 85.0;
+
+    /// <summary>
+    /// Default for access points: their SoC idles in the 60s and 70s, and throttles at 105 C (CPU)
+    /// and about 101 C (radio TX), so 90 C still warns well ahead of either.
+    /// </summary>
+    public const double DefaultApTempHighC = 90.0;
 
     // Temperature must drop this far below the threshold before the alert re-arms,
     // preventing flapping for devices hovering near their limit.
@@ -82,9 +88,10 @@ public class DeviceHealthAlertEvaluator
     {
         var isGateway = string.Equals(deviceType, "gateway", StringComparison.OrdinalIgnoreCase);
         var isSwitch = string.Equals(deviceType, "switch", StringComparison.OrdinalIgnoreCase);
+        var isAp = string.Equals(deviceType, "ap", StringComparison.OrdinalIgnoreCase);
 
-        // CPU and memory alerting is gateway-only; temperature covers gateways and switches.
-        if (!isGateway && !isSwitch)
+        // CPU and memory alerting is gateway-only; temperature covers gateways, switches, and APs.
+        if (!isGateway && !isSwitch && !isAp)
             return;
 
         var state = _states.GetOrAdd(deviceMac, _ => new DeviceHealthState());
@@ -173,8 +180,8 @@ public class DeviceHealthAlertEvaluator
 
         if (temperatureC.HasValue)
         {
-            var threshold = tempHighThresholdC ?? DefaultDeviceTempHighC;
-            var typeLabel = isGateway ? "Gateway" : "Switch";
+            var threshold = tempHighThresholdC ?? (isAp ? DefaultApTempHighC : DefaultDeviceTempHighC);
+            var typeLabel = isGateway ? "Gateway" : isAp ? "Access point" : "Switch";
 
             if (!state.TempBreached && temperatureC.Value >= threshold)
             {

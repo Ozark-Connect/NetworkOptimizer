@@ -11,7 +11,14 @@ namespace NetworkOptimizer.Web.Services.ApAgent;
 /// <param name="Mac">The access point's MAC, lower-case colon form.</param>
 /// <param name="Host">Address to reach it on, before tunnel routing.</param>
 /// <param name="Token">Signing token, decrypted, or null when it would not decrypt.</param>
-public sealed record ApAgentTarget(string Mac, string Host, string? Token, string? Name);
+/// <param name="Name">The console's device name.</param>
+/// <param name="HardwareType">
+/// The console's hardware type, not its role: a gateway in AP mode stays Gateway, matching the
+/// device_type tag its other device_health writes carry.
+/// </param>
+public sealed record ApAgentTarget(
+    string Mac, string Host, string? Token, string? Name,
+    NetworkOptimizer.Core.Enums.DeviceType HardwareType = NetworkOptimizer.Core.Enums.DeviceType.AccessPoint);
 
 /// <summary>
 /// Which access points on a site have an AP Agent, cached per site.
@@ -147,7 +154,7 @@ public sealed class ApAgentTargetDirectory : ISiteScopedRegistry
                 var mac = ApAgentWifiFieldMapper.NormalizeMac(device.Mac);
                 if (!byMac.TryGetValue(mac, out var record) || !record.Enabled) continue;
 
-                targets.Add(new ApAgentTarget(mac, device.DisplayIpAddress, ResolveToken(record), device.Name));
+                targets.Add(new ApAgentTarget(mac, device.DisplayIpAddress, ResolveToken(record), device.Name, device.HardwareType));
             }
 
             cache.Targets = targets;

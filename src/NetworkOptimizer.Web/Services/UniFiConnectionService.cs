@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Alerts.Events;
 using NetworkOptimizer.Core.Enums;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Core.Interfaces;
 using NetworkOptimizer.Storage.Interfaces;
 using NetworkOptimizer.Storage.Models;
@@ -1083,7 +1082,10 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
     /// <param name="settings">The saved connection settings.</param>
     /// <param name="onlyIfDisconnected">Skip when connected once the gate is held: a background try
     /// queued behind a Save or another reconnect must not replace the client that one just built.</param>
-    private async Task<bool> ConnectWithSettingsAsync(UniFiConnectionSettings settings, bool onlyIfDisconnected = false)
+    /// <param name="skipIfConnected">Skip only when connected once the gate is held. Unlike
+    /// <paramref name="onlyIfDisconnected"/>, it still connects a console that is awaiting its agent.</param>
+    private async Task<bool> ConnectWithSettingsAsync(UniFiConnectionSettings settings, bool onlyIfDisconnected = false,
+        bool skipIfConnected = false)
     {
         if (!settings.HasCredentials || _hasNoConsole) return false;
 
@@ -1100,6 +1102,8 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
         {
             if (onlyIfDisconnected && (IsConnected || _disconnectedByUser || IsAwaitingAgent))
                 return IsConnected;
+            if (skipIfConnected && IsConnected)
+                return true;
 
             // Read again under the gate. A caller that fetched settings before queueing behind a
             // Save's connect would otherwise reconnect with the credentials that Save just replaced.
@@ -1568,7 +1572,17 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
     /// <summary>
     /// Attempt to reconnect using saved configuration
     /// </summary>
-    public async Task<bool> ReconnectAsync()
+    public Task<bool> ReconnectAsync() => ReconnectCoreAsync(skipIfConnected: false);
+
+    /// <summary>
+    /// Reconnects once an agent tunnel opens, unless a connect that finished while this one waited
+    /// for the gate already brought the console up. A site's agents open their tunnels within a
+    /// second of each other, and a second reconnect would replace the client the first just built,
+    /// canceling its in-flight requests.
+    /// </summary>
+    public Task<bool> ReconnectForAgentTunnelAsync() => ReconnectCoreAsync(skipIfConnected: true);
+
+    private async Task<bool> ReconnectCoreAsync(bool skipIfConnected)
     {
         if (_hasNoConsole) return false;
 
@@ -1582,7 +1596,7 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
             return false;
         }
 
-        return await ConnectWithSettingsAsync(settings);
+        return await ConnectWithSettingsAsync(settings, skipIfConnected: skipIfConnected);
     }
 
     /// <summary>
@@ -1774,7 +1788,8 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
             WanLoadBalanceType = n.WanLoadBalanceType,
             WanLoadBalanceWeight = n.WanLoadBalanceWeight,
             WanFailoverPriority = n.WanFailoverPriority,
-            WanIfname = n.WanIfname
+            WanIfname = n.WanIfname,
+            LanTunnelWanDevice = n.LanTunnelWanDevice
         }).ToList();
         _networkCacheTime = DateTime.UtcNow;
 
@@ -1984,6 +1999,16 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
         return ifaces.UplinkIfName ?? ifaces.PhysicalIfName;
     }
 
+    /// <summary>The name UniFi Network shows for the Teleport client at <paramref name="ip"/>, from v2 clients/active.</summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "v2 clients/active: Teleport clients carry type TELEPORT, an ip, a display_name, and no mac")]
+    internal static string? TeleportClientName(IEnumerable<UniFiClientDetailResponse>? activeClients, string ip)
+    {
+        var client = activeClients?.FirstOrDefault(c =>
+            string.Equals(c.Type, "TELEPORT", StringComparison.OrdinalIgnoreCase) && c.Ip == ip);
+        var name = client?.DisplayName ?? client?.Name ?? client?.Hostname;
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
     /// <summary>
     /// Enrich a speed test result with client info from UniFi (MAC, name, Wi-Fi signal).
     /// </summary>
@@ -2008,7 +2033,17 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
             }
 
             if (client == null)
+            {
+                // A Teleport client is in no stat/sta list, only in v2 clients/active (type TELEPORT, no MAC). Teleport
+                // hands out 192.168 addresses, so only those pay for the extra call.
+                if (setDeviceName && string.IsNullOrEmpty(result.DeviceName) && result.DeviceHost.StartsWith("192.168.", StringComparison.Ordinal)
+                    && TeleportClientName(await _client.GetActiveClientsAsync(), result.DeviceHost) is { } teleportName)
+                {
+                    result.DeviceName = teleportName;
+                    _logger.LogDebug("Named Teleport client {Ip} from clients/active: {Name}", result.DeviceHost, teleportName);
+                }
                 return;
+            }
 
             // Set MAC address
             if (overwriteMac || string.IsNullOrEmpty(result.ClientMac))

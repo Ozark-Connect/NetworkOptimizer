@@ -435,6 +435,26 @@ public class PathShiftEvent
     public List<string> TargetIds { get; init; } = new();
 
     /// <summary>
+    /// The cellular mode change this step lines up with, or null. The step is the new radio path, not a
+    /// route change: it reads as the mode change, and stays a shift for everything a shift absolves.
+    /// </summary>
+    public CellularModeChange? ModeChange { get; set; }
+
+    /// <summary>
+    /// Tags each RTT step that falls on a mode change with it. A step is placed to within
+    /// <paramref name="tolerance"/> (one aggregate bucket), and so is the switch between its two samples.
+    /// </summary>
+    public static void TagModeChanges(IEnumerable<PathShiftEvent> shifts, IReadOnlyList<CellularModeChange> changes,
+        TimeSpan tolerance)
+    {
+        if (changes.Count == 0) return;
+        foreach (var shift in shifts.Where(s => !s.IsUnreachable))
+            shift.ModeChange = changes
+                .Where(c => shift.Time >= c.LastBefore - tolerance && shift.Time <= c.Time + tolerance)
+                .MinBy(c => Math.Abs((shift.Time - c.Time).Ticks));
+    }
+
+    /// <summary>
     /// The correlated series behind this event, representative first, or empty when it stands
     /// alone. Correlation reports one series' levels for the whole group, so without these the
     /// other paths' own steps are unrecoverable. Display only.
@@ -575,7 +595,29 @@ public class OutageEvent
     /// acknowledgements, matched to the onset time by tolerance.
     /// </summary>
     public bool Acknowledged { get; set; }
+
+    /// <summary>
+    /// The modem carrying the scored WAN was down for a local cause (firmware upgrade, restart,
+    /// power loss, crash) when this event began, so the event is the modem's, not the ISP's.
+    /// Null when no such restart lines up. Set by the service; scored like <see cref="Acknowledged"/>.
+    /// </summary>
+    public OutageModemRestart? ModemRestart { get; set; }
+
+    /// <summary>Left out of the score penalty and the findings: acknowledged, or a modem restart.</summary>
+    public bool Excused => Acknowledged || ModemRestart != null;
 }
+
+/// <summary>Why the scored WAN's modem was down during an outage.</summary>
+public enum ModemRestartKind
+{
+    FirmwareUpgrade,
+    Restart,
+    PowerLoss,
+    Crash
+}
+
+/// <summary>The modem restart an outage is attributed to, for the timeline row.</summary>
+public sealed record OutageModemRestart(string ModemName, ModemRestartKind Kind, string? FromVersion = null, string? ToVersion = null);
 
 /// <summary>
 /// A Path Localization episode the score counts: congestion on routes into two or more destination
@@ -806,6 +848,13 @@ public class AsnSeries
     /// iff X's IP is in the witness's ancestor set. Empty for a first hop.
     /// </summary>
     public List<string> AncestorIps { get; init; } = new();
+
+    /// <summary>
+    /// On a destination series: the ASNs of its confirmed route, nearest first, from the stored
+    /// route signature. Unlike <see cref="AncestorIps"/> it names every network the route crosses,
+    /// not only the monitored hops. Empty when no route is stored.
+    /// </summary>
+    public List<int> PathAsns { get; init; } = new();
 
     /// <summary>True for an internet/CDN destination series (DB TargetType InternetService).
     /// Carried onto path-shift events so correlation can prefer an on-path hop as the label.</summary>

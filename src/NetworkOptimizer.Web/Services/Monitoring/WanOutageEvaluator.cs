@@ -308,9 +308,15 @@ public class WanOutageEvaluator
         {
             var state = GetWanState(wanKey);
             var info = WanInfo(wanKey);
+            // The cellular modem carrying this WAN is mid-upgrade or mid-restart: its outage is
+            // expected, so none opens. Recovery still flows, so an alert open before can close.
+            var carrierCycling = kind != WanVerdictKind.None && IsCarrierCycling(wanKey, now);
+            if (carrierCycling && state.OpenKind == WanVerdictKind.None && !state.CoveredByRollup)
+                _logger.LogDebug("Not alerting on {Wan}{Site}: the modem carrying it is cycling in a planned upgrade or restart",
+                    info.Label, _siteSuffix);
             switch (kind)
             {
-                case WanVerdictKind.Total when !state.CoveredByRollup && !osCycling && state.OpenKind != WanVerdictKind.Total:
+                case WanVerdictKind.Total when !state.CoveredByRollup && !osCycling && !carrierCycling && state.OpenKind != WanVerdictKind.Total:
                     // Opens fresh, or supersedes an open partial: publishing the total closes
                     // the partial downstream (AlertProcessingService resolves it), so the two
                     // never stack.
@@ -318,7 +324,7 @@ public class WanOutageEvaluator
                     await _eventBus.PublishAsync(BuildOutageEvent(info, state, now), ct);
                     break;
 
-                case WanVerdictKind.Partial when !state.CoveredByRollup && !osCycling && state.OpenKind == WanVerdictKind.None:
+                case WanVerdictKind.Partial when !state.CoveredByRollup && !osCycling && !carrierCycling && state.OpenKind == WanVerdictKind.None:
                     // A partial never downgrades an open total; the total stays open until
                     // recovery closes it.
                     state.OpenKind = WanVerdictKind.Partial;
@@ -375,8 +381,16 @@ public class WanOutageEvaluator
         state.EpisodeStart = null;
     }
 
+    private bool IsCarrierCycling(string wanKey, DateTime now) =>
+        _rolloutWindows != null
+        && _context.CarrierModemMacByWan?.TryGetValue(wanKey, out var modemMac) == true
+        && _rolloutWindows.IsCarrierCycling(_siteSlug, modemMac, now);
+
     private async Task RefreshContextAsync(DateTime now, List<TargetLiveState> fresh, CancellationToken ct)
     {
+        // The carrier modems are read in the background, so the first answer lands after the load that asked.
+        if (_context.CarrierModemMacByWan == null && _contextSource.CarrierModems(_siteSlug) is { } carriers)
+            _context = _context with { CarrierModemMacByWan = carriers };
         if (now - _contextLoadedUtc < TimeSpan.FromSeconds(ContextTtlSeconds)) return;
         try
         {
@@ -386,7 +400,11 @@ public class WanOutageEvaluator
                 .Select(w => w!)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            _context = await _contextSource.LoadAsync(_siteSlug, wanKeys, ct);
+            var loaded = await _contextSource.LoadAsync(_siteSlug, wanKeys, ct);
+            // The carrier modems come from the console; a read that misses keeps the last answer.
+            if (loaded.CarrierModemMacByWan == null && _context.CarrierModemMacByWan != null)
+                loaded = loaded with { CarrierModemMacByWan = _context.CarrierModemMacByWan };
+            _context = loaded;
             _contextLoadedUtc = now;
         }
         catch (Exception ex)

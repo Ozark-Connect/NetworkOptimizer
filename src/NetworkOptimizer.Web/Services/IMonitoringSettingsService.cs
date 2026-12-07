@@ -32,11 +32,11 @@ public interface IMonitoringSettingsService
     [AuditAction(AuditActions.MonitoringSetupChanged, TargetType = "monitoring_settings")]
     Task ResetInfluxSetupAsync(CancellationToken ct = default);
 
-    /// <summary>Saves the switch and gateway temperature alert thresholds.</summary>
+    /// <summary>Saves the switch, gateway, and access point temperature alert thresholds.</summary>
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.MonitoringSetupChanged, TargetType = "monitoring_settings")]
     Task<MonitoringSettings> SaveTempThresholdsAsync(double? switchHighC, double? gatewayHighC,
-        CancellationToken ct = default);
+        double? apHighC = null, CancellationToken ct = default);
 
     /// <summary>Saves the full SFP DDM alert threshold set (PON, active ethernet, and generic).</summary>
     [RequireRole(Roles.Operator)]

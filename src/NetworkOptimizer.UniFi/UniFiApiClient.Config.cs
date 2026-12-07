@@ -224,7 +224,8 @@ public partial class UniFiApiClient
                 || rel.StartsWith("cmd/stat", StringComparison.OrdinalIgnoreCase)
                 || rel.Contains("report", StringComparison.OrdinalIgnoreCase)
                 || rel.Contains("/query", StringComparison.OrdinalIgnoreCase)
-                || rel.StartsWith("traffic-flows", StringComparison.OrdinalIgnoreCase))
+                || rel.StartsWith("traffic-flows", StringComparison.OrdinalIgnoreCase)
+                || rel.StartsWith("firewall-groups/preview", StringComparison.OrdinalIgnoreCase))
                 return null;
         }
         return (scope, rel);

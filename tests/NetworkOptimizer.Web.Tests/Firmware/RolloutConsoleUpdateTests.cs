@@ -98,7 +98,7 @@ public class RolloutConsoleUpdateTests
     public async Task Start_HeldByTheHealthGate_IsNeverMarkedStarting()
     {
         using var harness = new RolloutHarness();
-        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)");
+        harness.Health.Verdict = RolloutHealthVerdict.Blocked("a critical alert is open (WAN Outage)", RolloutHealthSource.CriticalAlert);
         var plan = await harness.SeedScheduledPlanAsync(NetworkAppPlan(), RolloutHarness.Start, Step(ApMac));
 
         await harness.TickAsync();

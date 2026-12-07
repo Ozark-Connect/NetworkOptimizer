@@ -16,6 +16,13 @@ public interface IUniFiConfigApi
 
     /// <summary>Downloads raw bytes.</summary>
     Task<(int Status, byte[] Bytes)> GetBytesAsync(UniFiApiScope scope, string path, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Fills the members of dynamic Network Lists in memory (see <see cref="UniFiApiClient.ResolveDynamicFirewallGroupsAsync"/>).
+    /// Lists left empty match no address.
+    /// </summary>
+    Task ResolveDynamicListsAsync(IEnumerable<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup> groups,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 /// <summary>Reads every collection in the catalog into a <see cref="ConfigState"/>.</summary>
@@ -43,7 +50,30 @@ public sealed class ConfigSnapshotReader
             }
             state.Collections[def.Key] = objects!;
         }
+        await ResolveDynamicListsAsync(api, state, cancellationToken);
         return state;
+    }
+
+    /// <summary>
+    /// Fills <see cref="ConfigState.DynamicListMembers"/> from the console's resolution of each dynamic Network List in
+    /// the state's firewall groups. A failure leaves a list out: it then matches no address, as it did before.
+    /// </summary>
+    public async Task ResolveDynamicListsAsync(IUniFiConfigApi api, ConfigState state, CancellationToken cancellationToken)
+    {
+        var lists = (ImpactAnalyzer.Typed<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup>(state, "firewallgroup") ?? [])
+            .Where(DynamicFirewallGroups.NeedsMembers).ToList();
+        if (lists.Count == 0) return;
+        try
+        {
+            await api.ResolveDynamicListsAsync(lists, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Change Control: dynamic Network Lists unresolved");
+            return;
+        }
+        foreach (var list in lists.Where(l => l.GroupMembers.Count > 0))
+            state.DynamicListMembers[ConfigState.DynamicListKey(list.GroupType, list.Url!)] = list.GroupMembers;
     }
 
     /// <summary>The Network app version from stat/sysinfo.</summary>

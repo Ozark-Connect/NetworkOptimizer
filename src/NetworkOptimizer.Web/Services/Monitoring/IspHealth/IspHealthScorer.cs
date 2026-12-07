@@ -33,9 +33,9 @@ public class IspHealthScorer
 
     // Only blackout outages mask their loss from the other factors; partial-loss disruptions are
     // deliberately left in the Packet Loss factor (their loss IS the degradation signal) - unless
-    // the user marked one "that was me", where the whole span is their own doing and must not
-    // leak into the loss factors either.
-    private bool InOutage(DateTime time) => _outages.Any(o => (!o.IsPartial || o.Acknowledged) && time >= o.Start && time < o.End);
+    // the user marked one "that was me" or the WAN's modem was restarting, where the whole span
+    // is local and must not leak into the loss factors either.
+    private bool InOutage(DateTime time) => _outages.Any(o => (!o.IsPartial || o.Excused) && time >= o.Start && time < o.End);
 
     public IspHealthScorer(IspHealthOptions options, ILogger? logger = null)
     {
@@ -152,7 +152,8 @@ public class IspHealthScorer
         }
 
         // Arm 4: each transit ASN's "internet host involvement" - how many monitored internet
-        // destinations are proven to route through it (routes-through gated on stored ancestry).
+        // destinations are proven to route through it (a monitored hop of it in their stored ancestry,
+        // or the ASN on their stored route).
         // Feeds the involvement-weighted Transit dimension below. Zero for every ASN when transit
         // is traceroute-invisible on the destination paths, in which case the dimension falls back
         // to an equal-weighted average (the prior behavior).
@@ -161,7 +162,9 @@ public class IspHealthScorer
             .ToDictionary(g => g.Key, g => g.SelectMany(s => s.HopIps).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
         var transitReachByAsn = transitHopIpsByAsn.ToDictionary(
             kv => kv.Key,
-            kv => inputs.HopOrderKnown ? inputs.DestinationSeries.Count(d => RoutesThrough(d.AncestorIps, kv.Value)) : 0);
+            kv => inputs.HopOrderKnown
+                ? inputs.DestinationSeries.Count(d => RoutesThrough(d.AncestorIps, kv.Value) || RouteCrossesTransitAsn(inputs, d, kv.Key))
+                : 0);
         // Reach drives the involvement weight. Real transit ASNs use the routes-through count above;
         // the synthetic IX Peering entry carries exactly the direct-peered destinations it was built
         // from, so in a peering-dominant path it holds max reach (weight ~1) and its real grade - not
@@ -236,9 +239,9 @@ public class IspHealthScorer
         // Both components are scaled by the event's time-of-day usage weight (1.0 unless the service
         // set it): an outage during the user's heavy-usage hours counts in full, one during typically
         // idle hours dings less.
-        // Acknowledged ("that was me") outages are the user's own maintenance, not the ISP:
+        // Acknowledged ("that was me") outages and modem restarts are local, not the ISP:
         // excluded from the penalty like Local ones, while their dark windows still mask loss.
-        var wanOutages = inputs.Outages.Where(o => o.Scope != OutageScope.Local && !o.Acknowledged).ToList();
+        var wanOutages = inputs.Outages.Where(o => o.Scope != OutageScope.Local && !o.Excused).ToList();
         // Severity factor 0..1 = breadth (fraction of monitored targets that dropped) x depth (peak
         // loss fraction), with a partial-loss disruption additionally scaled by its tunable weight.
         // BOTH fall back to 1.0 rather than 0 when the event carries no census or no recorded peak
@@ -1918,7 +1921,8 @@ public class IspHealthScorer
 
     /// <summary>
     /// Selects the monitored internet destinations reached over the access ISP's own peering/IX rather
-    /// than a transit provider: the forward path crosses no transit ASN AND the best-case delta beyond
+    /// than a transit provider: the forward path crosses no transit ASN (neither a monitored transit hop in
+    /// its ancestry nor a graded transit ASN in its stored route) AND the best-case delta beyond
     /// the first clean ISP hop is under <see cref="IxPeeringMaxBestCaseDeltaMs"/>. Requires
     /// per-destination ancestry (hop order + a non-empty ancestor set); a destination we can't place on
     /// the path is never assumed peered. Empty when nothing qualifies.
@@ -1945,10 +1949,23 @@ public class IspHealthScorer
         // is still peering - the flapping belongs in the grade, not the peering/transit classification.
         return inputs.DestinationSeries
             .Where(d => d.AncestorIps.Count > 0
-                && !inputs.TransitAsnSeries.Any(t => RoutesThrough(d.AncestorIps, t.HopIps))
+                && !inputs.TransitAsnSeries.Any(t => RoutesThrough(d.AncestorIps, t.HopIps)
+                    || RouteCrossesTransitAsn(inputs, d, t.AsnNumber))
                 && BestCaseDeltaMs(d) is double delta && delta < IxPeeringMaxBestCaseDeltaMs)
             .ToList();
     }
+
+    /// <summary>
+    /// Whether a destination's stored route crosses <paramref name="transitAsn"/> as transit. A graded
+    /// transit series carries only its nearest cluster's hop IPs, so ancestry alone misses a route through
+    /// that ASN's farther routers; the route's ASNs catch it. The destination's own ASN and the access
+    /// ISP's never count as transit for it.
+    /// </summary>
+    private static bool RouteCrossesTransitAsn(IspHealthInputs inputs, AsnSeries destination, int transitAsn) =>
+        transitAsn > 0
+        && transitAsn != destination.AsnNumber
+        && destination.PathAsns.Contains(transitAsn)
+        && !inputs.IspAsnSeries.Any(s => s.AsnNumber == transitAsn);
 
     /// <summary>
     /// Grades the direct-peered destinations (from <see cref="SelectPeeringReachedDestinations"/>) as one
@@ -2517,9 +2534,9 @@ public class IspHealthScorer
         // shouldn't read as the same event as a multi-minute outage. Both ride the same duration and
         // occurrence terms (a brief disruption costs about a point on its own), so the per-event score
         // share is taken from the already-attributed ScorePenaltyPoints rather than re-deriving it here.
-        // Acknowledged ("that was me") outages were the user's own doing and are left out of the
-        // findings entirely, same as the penalty.
-        var wanOutages = inputs.Outages.Where(o => o.Scope != OutageScope.Local && !o.Acknowledged).ToList();
+        // Acknowledged ("that was me") outages and modem restarts are left out of the findings
+        // entirely, same as the penalty.
+        var wanOutages = inputs.Outages.Where(o => o.Scope != OutageScope.Local && !o.Excused).ToList();
         var fullOutages = wanOutages.Where(o => !o.IsPartial && !o.IsBrief).ToList();
         var briefDisruptions = wanOutages.Where(o => !o.IsPartial && o.IsBrief).ToList();
         var partialDisruptions = wanOutages.Where(o => o.IsPartial).ToList();

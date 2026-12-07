@@ -26,6 +26,16 @@ public sealed class ConfigState
     /// <summary>When it was read.</summary>
     public DateTime ReadAt { get; set; }
 
+    /// <summary>
+    /// The addresses of each dynamic Network List as the console resolved them at read time, keyed by
+    /// <see cref="DynamicListKey"/>. In memory only: never stored in a snapshot, never written back, since the
+    /// console keeps a dynamic list without members. Empty on a state loaded from storage.
+    /// </summary>
+    public Dictionary<string, IReadOnlyList<string>> DynamicListMembers { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Key into <see cref="DynamicListMembers"/>: a list is the same list only with the same type and URL.</summary>
+    public static string DynamicListKey(string groupType, string url) => groupType + "\n" + url;
+
     /// <summary>A collection's objects; empty when absent.</summary>
     public IReadOnlyList<JsonObject> Get(string collection) =>
         Collections.TryGetValue(collection, out var list) ? list : [];
@@ -92,6 +102,7 @@ public sealed class ConfigState
         foreach (var (key, list) in Collections)
             copy.Collections[key] = list.Select(o => (JsonObject)o.DeepClone()).ToList();
         foreach (var (key, err) in ReadErrors) copy.ReadErrors[key] = err;
+        foreach (var (key, members) in DynamicListMembers) copy.DynamicListMembers[key] = members;
         return copy;
     }
 }

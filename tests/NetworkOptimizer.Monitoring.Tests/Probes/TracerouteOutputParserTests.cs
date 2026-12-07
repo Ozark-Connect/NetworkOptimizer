@@ -41,6 +41,81 @@ public class TracerouteOutputParserTests
     }
 
     [Fact]
+    public void Parse_Ipv6Output_ExtractsAddressesAndHostnames()
+    {
+        var target = new ProbeTarget("2001:db8:ffff::8888", ProbeMode.Icmp);
+        var output = """
+            traceroute to 2001:db8:ffff::8888 (2001:db8:ffff::8888), 30 hops max, 80 byte packets
+             1  lo0.cr1.example.net (2001:db8:1:1::51)  2.627 ms  2.357 ms  2.396 ms
+             2  2001:db8:2:1::202c (2001:db8:2:1::202c)  2.191 ms  2.121 ms  2.206 ms
+             3  2001:db8:3::51ed (2001:db8:3::51ed)  4.193 ms 2001:db8:3::8935 (2001:db8:3::8935)  3.782 ms  4.041 ms
+             4  * * *
+             5  2001:DB8:FFFF:0::8888 (2001:DB8:FFFF:0::8888)  4.5 ms  4.6 ms  4.7 ms
+            """;
+
+        var r = TracerouteOutputParser.Parse(output, target, Vantage, ProbeMode.Icmp);
+
+        r.Hops.Should().HaveCount(5);
+        r.Hops[0].Hostname.Should().Be("lo0.cr1.example.net");
+        r.Hops[0].Address.Should().Be("2001:db8:1:1::51");
+        r.Hops[1].Address.Should().Be("2001:db8:2:1::202c");
+        r.Hops[2].Address.Should().Be("2001:db8:3::51ed");
+        r.Hops[2].Responses.Should().Be(3);
+        r.Hops[3].Responded.Should().BeFalse();
+        r.Reached.Should().BeTrue();
+        r.ResolvedAddress.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_NoHopLines_ReportsWhatTheBinarySaid()
+    {
+        var target = new ProbeTarget("dns.example", ProbeMode.Icmp, SourceInterface: "eth9");
+        var r = TracerouteOutputParser.Parse("connect: Network is unreachable\n", target, Vantage, ProbeMode.Icmp);
+
+        r.Hops.Should().BeEmpty();
+        r.ErrorMessage.Should().Be("connect: Network is unreachable");
+        TracerouteOutputParser.NoIpv6RouteOnBind(r, target).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("dns.example", null)]         // not bound: the default route was tried, nothing to retry
+    [InlineData("203.0.113.10", "eth9")]       // an address picks its own family
+    public void NoIpv6RouteOnBind_OnlyABoundName(string address, string? bind)
+    {
+        var target = new ProbeTarget(address, ProbeMode.Icmp, SourceInterface: bind);
+        var r = TracerouteOutputParser.Parse("connect: Network is unreachable\n", target, Vantage, ProbeMode.Icmp);
+
+        TracerouteOutputParser.NoIpv6RouteOnBind(r, target).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Parse_HopsAnswered_HasNoErrorMessage()
+    {
+        var r = TracerouteOutputParser.Parse(
+            "traceroute to 203.0.113.10 (203.0.113.10), 30 hops max\n 1  203.0.113.10  1.0 ms\n", Target, Vantage, ProbeMode.Icmp);
+
+        r.ErrorMessage.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_Ipv6NumericOutput_ExtractsAddressesWithoutParens()
+    {
+        var target = new ProbeTarget("2001:db8:ffff::8888", ProbeMode.Icmp);
+        var output = """
+            traceroute to 2001:db8:ffff::8888 (2001:db8:ffff::8888), 3 hops max, 80 byte packets
+             1  2001:db8:1:1::51  2.104 ms  1.861 ms  1.951 ms
+             2  2001:db8:ffff::8888  2.183 ms  2.160 ms  2.163 ms
+            """;
+
+        var r = TracerouteOutputParser.Parse(output, target, Vantage, ProbeMode.Icmp);
+
+        r.Hops[0].Address.Should().Be("2001:db8:1:1::51");
+        r.Hops[0].RttMinMs.Should().BeApproximately(1.861, 0.001);
+        r.Hops[1].Address.Should().Be("2001:db8:ffff::8888");
+        r.Reached.Should().BeTrue();
+    }
+
+    [Fact]
     public void Parse_BusyBoxOutput_ExtractsHopsWithoutParens()
     {
         // busybox traceroute often emits "ip rtt rtt rtt" without parenthesized hostname.

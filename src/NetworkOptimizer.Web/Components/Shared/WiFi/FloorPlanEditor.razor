@@ -23,9 +23,11 @@
 @inject PlannedApService PlannedApSvc
 @inject IPlannedApAdminService PlannedApAdmin
 @inject HeatmapDataCache HeatmapCache
+@inject MonitoringReadinessService MonitoringReadiness
 @inject AntennaPatternLoader PatternLoader
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject ILogger<FloorPlanEditor> Logger
 @implements IAsyncDisposable
 @inject IDisplayTimeZone DisplayTime
 
@@ -33,12 +35,12 @@
 
 <div class="floor-plan-editor @(_isFullscreen ? "fp-fullscreen" : "")" @onkeydown="OnEditorKeyDown" tabindex="-1">
     <!-- Toolbar -->
-    <div class="fp-toolbar">
+    <div class="fp-toolbar @(!IsReadOnly && _selectedBuilding == null ? "fp-toolbar-browse" : "")">
         <div class="fp-toolbar-left">
             @if (!IsReadOnly)
             {
                 <select class="fp-select" value="@_selectedBuildingId" @onchange="OnBuildingChanged"
-                        disabled="@(_mode == "walls")">
+                        disabled="@(_mode is "walls" or "stairs" or "cabinets")">
                     <option value="0">Select Building...</option>
                     @foreach (var b in _buildings)
                     {
@@ -52,7 +54,9 @@
                 else
                 {
                     <button class="fp-btn" @onclick="ShowAddBuildingDialog" data-tooltip="Add new building" data-tooltip-hover-only>+ Building</button>
-                    <button class="fp-btn fp-btn-primary" @onclick="OpenInnerSpaceImport" data-tour="innerspace-import"
+                    @* On mobile, Import leads the second row, ahead of the view toggles. *@
+                    <span class="fp-row-break"></span>
+                    <button class="fp-btn fp-btn-primary fp-import-btn" @onclick="OpenInnerSpaceImport" data-tour="innerspace-import"
                             data-tooltip="Import a building from UniFi InnerSpace" data-tooltip-hover-only>Import</button>
                 }
             }
@@ -65,14 +69,14 @@
                         <button class="fp-floor-btn @(f.Id == _selectedFloorId ? "active" : "")"
                                 @onclick="() => SelectFloor(f.Id)"
                                 data-tooltip="@f.Label" data-tooltip-hover-only
-                                disabled="@(_mode == "walls")">
+                                disabled="@(_mode is "walls" or "stairs" or "cabinets")">
                             @GetFloorLabel(f.FloorNumber)
                         </button>
                     }
                     @if (!IsReadOnly)
                     {
                         <button class="fp-floor-btn fp-floor-add" @onclick="ShowAddFloorDialog" data-tooltip="Add floor" data-tooltip-hover-only
-                                disabled="@(_mode == "walls")">+ Floor</button>
+                                disabled="@(_mode is "walls" or "stairs" or "cabinets")">+ Floor</button>
                     }
                 </div>
             }
@@ -96,8 +100,14 @@
                 @if (_selectedFloor != null)
                 {
                     @* ── Walls group ── *@
+                    @* TODO: Draw Layout and Undo Wall duplicate the map toolbox (Draw Layout / Undo) and stay
+                       only until users learn the toolbox. When they are removed, ship a tour step at the
+                       toolbox (data-tour="signal-map-toolbox") for anyone who has drawn a floor plan; see
+                       TODO.md "Signal Map: retire the toolbar buttons the map toolbox replaced". The wall
+                       material select stays: the toolbox has no material picker. *@
                     <div class="fp-toolbar-group">
-                        <button class="fp-btn @(_mode == "walls" ? "fp-btn-warning" : "fp-btn-primary")" @onclick="ToggleWallDrawMode">
+                        @* On mobile the toolbox carries Draw Layout and Undo; the material select stays. *@
+                        <button class="fp-btn hide-mobile @(_mode == "walls" ? "fp-btn-warning" : "fp-btn-primary")" @onclick="ToggleWallDrawMode">
                             @(_mode == "walls" ? "Done Drawing" : "Draw Layout")
                         </button>
                         @if (_mode == "walls")
@@ -113,7 +123,7 @@
                         }
                         else
                         {
-                            <button class="fp-btn fp-btn-danger-sm" @onclick="DeleteLastWall"
+                            <button class="fp-btn fp-btn-danger-sm hide-mobile" @onclick="DeleteLastWall"
                                     data-tooltip="Delete last wall" data-tooltip-hover-only>Undo Wall</button>
                         }
                     </div>
@@ -121,7 +131,9 @@
                 }
 
                 @* ── APs group ── *@
-                <div class="fp-toolbar-group">
+                @* TODO: Place/Edit APs and Add/Edit Planned APs duplicate the map toolbox (APs / Planned
+                   APs). Remove them together with the walls group above, with the same tour step. *@
+                <div class="fp-toolbar-group fp-toolbar-aps">
                     <button class="fp-btn @(_mode == "aps" ? "fp-btn-warning" : "")" @onclick="ToggleApEditMode">
                         @(_mode == "aps" ? "Done" : _apMarkers.Any(a => a.Latitude.HasValue) ? "Edit APs" : "Place APs")
                     </button>
@@ -134,7 +146,7 @@
             }
 
             @* ── View group ── *@
-            <div class="fp-toolbar-group">
+            <div class="fp-toolbar-group fp-toolbar-view">
                 <button class="fp-btn @(_showHeatmap ? "active" : "")" @onclick="ToggleHeatmap">
                     Heatmap
                 </button>
@@ -162,45 +174,12 @@
                     Signal Data
                 </button>
             </div>
-            <div class="fp-toolbar-group fp-toolbar-actions">
-                <button class="fp-btn" @onclick="FitMapToContent"
-                        data-tooltip="Fit to view" data-tooltip-hover-only
-                        style="padding: 4px 6px; line-height: 0;">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M15 3h6v6"></path>
-                        <path d="M9 21H3v-6"></path>
-                        <path d="M21 3l-7 7"></path>
-                        <path d="M3 21l7-7"></path>
-                    </svg>
-                </button>
-                <button class="fp-btn @(_isFullscreen ? "fp-btn-warning" : "")" @onclick="ToggleFullscreen"
-                        data-tooltip="@(_isFullscreen ? "Exit fullscreen (Esc)" : "Fullscreen")" data-tooltip-hover-only
-                        style="padding: 4px 6px; line-height: 0;">
-                    @if (_isFullscreen)
-                    {
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="4 10 10 10 10 4"></polyline>
-                            <polyline points="14 4 14 10 20 10"></polyline>
-                            <polyline points="20 14 14 14 14 20"></polyline>
-                            <polyline points="10 20 10 14 4 14"></polyline>
-                        </svg>
-                    }
-                    else
-                    {
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="3 8 3 3 8 3"></polyline>
-                            <polyline points="16 3 21 3 21 8"></polyline>
-                            <polyline points="21 16 21 21 16 21"></polyline>
-                            <polyline points="8 21 3 21 3 16"></polyline>
-                        </svg>
-                    }
-                </button>
-            </div>
         </div>
     </div>
 
     <!-- Map -->
-    <div class="fp-map-container" style="position: relative;">
+    @* The map is on the tab for everyone, so the underlay tour step anchors here: its controls show only while editing. *@
+    <div class="fp-map-container" style="position: relative;" data-tour="signal-map">
         <div id="@_mapId" class="fp-map" style="height: @(_isFullscreen ? "100%" : MapHeight);"></div>
         <SectionOutlet SectionName="@ImportPlaceSection" />
 
@@ -243,18 +222,35 @@
         @if (_mode == "plan-aps")
         {
             <div class="fp-ap-panel">
-                <div class="fp-ap-panel-header">
-                    @if (_selectedCatalogModel != null)
-                    {
-                        <span>Click the map to place <strong>@_selectedCatalogModel</strong></span>
-                    }
-                    else
-                    {
-                        <span>Select an AP model to plan</span>
-                    }
+                <div class="fp-ap-panel-top">
+                    <div class="fp-ap-panel-header">
+                        @if (_selectedCatalogModel != null)
+                        {
+                            <span>Click the map to place <strong>@_selectedCatalogModel</strong></span>
+                        }
+                        else
+                        {
+                            <span>Select an AP model to plan</span>
+                        }
+                    </div>
+                    <div class="lt-search fp-ap-search @(string.IsNullOrWhiteSpace(_catalogSearch) ? "" : "is-active")">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                        <input class="form-control" placeholder="Filter by model" aria-label="Filter AP models"
+                               @ref="_catalogSearchInput"
+                               @bind="_catalogSearch" @bind:event="oninput" @onkeydown="OnCatalogSearchKey" />
+                        <span class="lt-search-hint" aria-hidden="true">Filter by model</span>
+                        @if (!string.IsNullOrWhiteSpace(_catalogSearch))
+                        {
+                            <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick='() => _catalogSearch = ""'>×</button>
+                        }
+                    </div>
                 </div>
                 <div class="fp-ap-panel-list">
-                    @foreach (var m in _apCatalog)
+                    @if (FilteredCatalog.Count == 0)
+                    {
+                        <div class="fp-ap-search-empty">Nothing matches &ldquo;@_catalogSearch.Trim()&rdquo;</div>
+                    }
+                    @foreach (var m in FilteredCatalog)
                     {
                         <button class="fp-ap-item @(_selectedCatalogModel == m.Model ? "selected" : "")"
                                 @onclick="() => SelectCatalogModel(m.Model)">
@@ -276,15 +272,18 @@
             }
         }
 
-        @if (!IsReadOnly && _selectedBuilding != null && _mode != "walls" && _mode != "aps" && _mode != "plan-aps")
+        @* Every draw mode shows its own hint below, so this one hides in all of them. *@
+        @if (!IsReadOnly && _selectedBuilding != null && _mode is not ("walls" or "stairs" or "cabinets" or "aps" or "plan-aps"))
         {
             <div class="fp-edit-hint fp-wall-hint"><!--!--><span>Click Draw Layout to draw walls, windows, doors, etc.</span></div>
         }
 
-        @if (_mode == "walls")
+        @* Select walls (a click picks a wall, never places a point) has no hint, as outside drawing; with Pan on a click still
+           places a point. *@
+        @if (_mode is "walls" or "stairs" or "cabinets" && _drawTool != "select")
         {
             <div class="fp-edit-hint fp-wall-hint">
-                <span>Click to place points · Shift = free-form</span>
+                <span>Click to place points · Shift = free-form@(_isDrawingShape ? "" : " · Esc or Done Drawing to finish")</span>
                 @if (_isDrawingShape)
                 {
                     <br/>
@@ -384,8 +383,19 @@
                 </div>
                 <div class="fp-bar-group">
                     <button class="fp-btn @(_showCropControls ? "fp-btn-active" : "")" @onclick="() => _showCropControls = !_showCropControls">Crop</button>
+                    <button class="fp-btn @(_selectedImage?.Mirrored == true ? "fp-btn-active" : "")" @onclick="ToggleUnderlayMirror">Mirror</button>
+                    @if (BuildingHasWalls())
+                    {
+                        <button class="fp-btn" @onclick="FitSelectedUnderlay">Fit to Building</button>
+                    }
                     <button class="fp-btn fp-btn-danger" @onclick="() => _showDeleteUnderlay = true">Delete Underlay</button>
                 </div>
+                @if (_underlayFitMessage != null)
+                {
+                    <div class="fp-bar-group">
+                        <span class="fp-fit-result">@_underlayFitMessage</span>
+                    </div>
+                }
                 <div class="fp-separator"></div>
             }
             <div class="fp-bar-group">
@@ -395,6 +405,34 @@
                         <option value="floor_wood">Wood Frame</option>
                         <option value="floor_concrete">Concrete Slab</option>
                     </select>
+                </div>
+                @* The 3D map's roof for this building; Auto picks by context (lan-flow-buildings.js). *@
+                <div class="fp-opacity-control">
+                    <span>Roof:</span>
+                    <select class="fp-select fp-select-sm" value="@(_selectedBuilding?.RoofShape ?? "")" @onchange="e => OnRoofChange(e, covering: false)">
+                        <option value="">Auto</option>
+                        <option value="gable">Gable</option>
+                        <option value="lean-to">Lean-to</option>
+                        <option value="flat">Flat</option>
+                    </select>
+                    <select class="fp-select fp-select-sm" value="@(_selectedBuilding?.RoofCovering ?? "")" @onchange="e => OnRoofChange(e, covering: true)">
+                        <option value="">Auto</option>
+                        <option value="shingles">Shingles</option>
+                        <option value="architectural-shingles">Architectural Shingles</option>
+                        <option value="glass">Glass</option>
+                    </select>
+                    @* Auto: gutters and downspouts on a residential exterior's roof. *@
+                    <select class="fp-select fp-select-sm" value="@(_selectedBuilding?.Gutters ?? "")" @onchange="OnGuttersChange">
+                        <option value="">Gutters: Auto</option>
+                        <option value="on">Gutters</option>
+                        <option value="off">No Gutters</option>
+                    </select>
+                </div>
+                @* Floor 1's height above the site datum: the 3D map and the heatmap set the whole building that high. *@
+                <div class="fp-opacity-control">
+                    <span>Elevation:</span>
+                    <input type="number" step="0.5" class="fp-select fp-select-sm fp-elevation" value="@ElevationFt" @onchange="OnElevationChange" />
+                    <span>ft</span>
                 </div>
                 <button class="fp-btn fp-btn-danger" @onclick="() => _showDeleteFloor = true">Delete Floor</button>
                 <button class="fp-btn" @onclick="StartBuildingMove">Move Building</button>
@@ -438,7 +476,8 @@
             <h3>Add Building</h3>
             <div class="fp-form-group">
                 <label>Name</label>
-                <input type="text" @bind="_newBuildingName" class="fp-input" placeholder="e.g. Main House" />
+                <input type="text" @bind="_newBuildingName" @bind:event="oninput" @ref="_newBuildingInput"
+                       @onkeydown="OnNewBuildingKey" @onkeydown:stopPropagation class="fp-input" placeholder="e.g. Main House" />
             </div>
             <div class="fp-dialog-actions">
                 <button class="fp-btn" @onclick="() => _showAddBuilding = false">Cancel</button>
@@ -464,7 +503,8 @@
             </div>
             <div class="fp-form-group">
                 <label>Label</label>
-                <input type="text" @bind="_newFloorLabel" @oninput="() => _labelManuallyEdited = true" class="fp-input" placeholder="e.g. Ground Floor" />
+                <input type="text" @bind="_newFloorLabel" @bind:event="oninput" @bind:after="() => _labelManuallyEdited = true"
+                       @onkeydown="OnNewFloorKey" @onkeydown:stopPropagation class="fp-input" placeholder="e.g. Ground Floor" />
             </div>
             <div class="fp-form-group">
                 <label>Floor Construction</label>
@@ -572,10 +612,18 @@
         height: 100% !important;
     }
 
-    .fp-fullscreen .fp-bottom-bar {
+    .fp-fullscreen .fp-bottom-bar,
+    .fp-fullscreen .fp-signal-footer {
         position: relative;
         z-index: 10000;
         flex-shrink: 0;
+    }
+
+    /* Over the page in fullscreen, as the toolbar and bottom bar are; opaque so nothing shows through. */
+    .fp-fullscreen .fp-signal-footer {
+        margin-top: 0;
+        padding-top: 0.75rem;
+        background: var(--bg-card, #161618);
     }
 
     .fp-toolbar {
@@ -653,7 +701,7 @@
     .fp-floor-add { font-weight: bold; }
 
     .fp-toolbar-group { display: flex; align-items: center; gap: 4px; }
-    .fp-toolbar-actions { margin-left: auto; }
+    .fp-row-break { display: none; }
     .fp-toolbar-sep { width: 1px; height: 20px; background: var(--border-color, #232326); flex-shrink: 0; }
 
     .fp-map-container { position: relative; z-index: 1; }
@@ -662,6 +710,11 @@
         width: 100%;
         min-height: 400px;
         background: #0f0f11;
+        /* The map clips its own GPU tile layers. Leaving fullscreen (position: fixed, overflow:
+           hidden) otherwise left Chrome painting a stale fullscreen-sized map over the time
+           slider below it, with the layout itself correct. */
+        contain: paint;
+        isolation: isolate;
     }
 
     .fp-bottom-bar {
@@ -854,10 +907,12 @@
     }
 
     /* AP placement panel */
+
     .fp-ap-panel {
         position: absolute;
         top: 10px;
-        right: 10px;
+        /* Clear of the address search and the fullscreen and fit column at the map's right edge. */
+        right: 56px;
         z-index: 1000;
         background: rgba(22, 22, 24, 0.95);
         border: 1px solid var(--border-color, #232326);
@@ -873,6 +928,33 @@
         color: var(--text-muted, #5c5c66);
         margin-bottom: 0.5rem;
         line-height: 1.4;
+    }
+
+    /* Stays at the top while the model list scrolls under it. Sticky offsets count from the
+       panel's content edge, so -0.75rem covers its padding as well. */
+    .fp-ap-panel-top {
+        position: sticky;
+        top: -0.75rem;
+        z-index: 1;
+        margin: -0.75rem -0.75rem 0;
+        padding: 0.75rem 0.75rem 0.5rem;
+        background: var(--bg-secondary, #161618);
+    }
+
+    .lt-search.fp-ap-search {
+        max-width: none;
+    }
+
+    .fp-ap-search .form-control {
+        font-size: 0.8rem;
+        padding-top: 0.35rem;
+        padding-bottom: 0.35rem;
+    }
+
+    .fp-ap-search-empty {
+        font-size: 0.8rem;
+        color: var(--text-muted, #5c5c66);
+        padding: 0.25rem 0.1rem;
     }
 
     .fp-ap-panel-list {
@@ -995,6 +1077,8 @@
         justify-content: flex-end;
         align-items: center;
         margin-top: 0.75rem;
+        /* The editor ends at this footer: room below the slider, inset like the toolbar. */
+        padding: 0 12px 0.75rem;
         flex-wrap: wrap;
         gap: 0.75rem;
     }
@@ -1166,6 +1250,10 @@
     .fp-ap-popup-move:disabled {
         opacity: 0.45;
         cursor: default;
+        pointer-events: none;   /* its wrapper (.fp-ap-move-wrap) takes the hover for the tooltip */
+    }
+    .fp-ap-move-wrap {
+        display: block;   /* the button inside stays full width */
     }
 
     .fp-ap-menu {
@@ -1251,24 +1339,34 @@
     }
 
     /* Wall length labels */
-    .fp-wall-length {
-        font-size: 11px;
-        font-weight: 700;
-        color: #1e293b;
-        background: rgba(255, 255, 255, 0.92) !important;
-        padding: 2px 6px;
-        border-radius: var(--border-radius);
-        border: 1px solid rgba(0, 0, 0, 0.25) !important;
-        white-space: nowrap;
-        text-align: center;
+    /* A length label's anchor: zero size at the segment's middle (fpEditor._lengthIcon). */
+    .fp-wall-length-anchor {
         pointer-events: none;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     }
 
-    .fp-wall-length-live {
-        background: rgba(129, 140, 248, 0.95) !important;
+    /* Sized to its text and centered on the anchor; shrinks as the map zooms out (--fp-len-scale), never under 9px. */
+    .fp-wall-length {
+        position: absolute;
+        left: 0;
+        top: 0;
+        transform: translate(-50%, -50%);
+        font-size: max(9px, calc(11px * var(--fp-len-scale, 1)));
+        line-height: 1.15;
+        font-weight: 700;
+        color: #1e293b;
+        background: rgba(255, 255, 255, 0.92);
+        padding: 0 0.3em;
+        border-radius: 3px;
+        border: 1px solid rgba(0, 0, 0, 0.25);
+        white-space: nowrap;
+        pointer-events: none;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    }
+
+    .fp-wall-length.fp-wall-length-live {
+        background: rgba(129, 140, 248, 0.95);
         color: #fff;
-        border-color: rgba(99, 102, 241, 0.6) !important;
+        border-color: rgba(99, 102, 241, 0.6);
     }
 
     /* Wall vertex dots during drawing */
@@ -1281,16 +1379,35 @@
     }
 
     /* Floor plan corner handles */
+    .fp-fit-result {
+        color: var(--text-secondary);
+        font-size: 0.8rem;
+    }
+
+    /* A 24px hit area around a smaller visible handle; position mode sets the rotated resize cursor. */
     .fp-corner-handle {
+        background: transparent;
+        border: none;
+    }
+    .fp-corner-handle::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
         width: 12px;
         height: 12px;
+        transform: translate(-50%, -50%);
+        box-sizing: border-box;
         background: #fff;
         border: 2px solid #3b82f6;
         border-radius: 2px;
-        cursor: move;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
     }
-    .fp-corner-sw, .fp-corner-ne { cursor: nesw-resize; }
-    .fp-corner-nw, .fp-corner-se { cursor: nwse-resize; }
+    .fp-handle-edge::after {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+    }
 
     /* Building move handle */
     .fp-move-handle {
@@ -1410,6 +1527,34 @@
         display: flex;
         flex-direction: column;
         gap: 6px;
+    }
+
+    /* Wall, stair, and cabinet popup fields (fpEditor._fieldRow): left-aligned like the AP popup's rows. */
+    .fp-pf {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 6px;
+        font-size: 12px;
+        color: #cbd5e1;
+        text-align: left;
+    }
+
+    .fp-pf-l {
+        min-width: 70px;
+        color: #94a3b8;
+        flex-shrink: 0;
+    }
+
+    /* An attached run's rows: a wider label column keeps Vertical Offset on one line, in line with Roof and Floor. */
+    .fp-ext-rows .fp-pf-l {
+        min-width: 96px;
+    }
+
+    /* A color row's palette, under its field column. */
+    .fp-pf-under {
+        margin: 3px 0 0 76px;
+        text-align: left;
     }
 
     .fp-ap-popup-row {
@@ -1629,6 +1774,19 @@
         .fp-toolbar-right { width: 100%; }
         .fp-toolbar-group { flex-wrap: wrap; }
         .fp-toolbar-sep { display: none; }
+        /* The map toolbox carries APs and Planned APs on mobile; the view toggles sit on the right. */
+        .fp-toolbar-aps { display: none; }
+        .fp-toolbar-view { margin-left: auto; justify-content: flex-end; min-width: 0; max-width: 100%; }
+        /* No building selected: row 1 is the building select, + Building, and the floor picker;
+           row 2 starts with Import, then the view toggles. The left group's items join the
+           toolbar's own row, and a zero-height break splits them (4px row gaps either side of it
+           make the usual 8px). */
+        .fp-toolbar.fp-toolbar-browse { flex-direction: row; align-items: center; justify-content: flex-start; row-gap: 4px; }
+        .fp-toolbar-browse > .fp-toolbar-left { display: contents; }
+        .fp-toolbar-browse .fp-row-break { display: block; flex-basis: 100%; height: 0; order: 1; }
+        .fp-toolbar-browse .fp-import-btn { order: 2; }
+        /* The rest of row 2: the toggles wrap inside it rather than dropping below Import. */
+        .fp-toolbar-browse > .fp-toolbar-right { order: 3; width: auto; flex: 1 1 0; min-width: 0; }
         .fp-edit-hint {
             top: auto;
             bottom: 110px;
@@ -1640,16 +1798,21 @@
             gap: 6px 8px;
             padding: 6px 8px;
         }
+        /* Whichever bar is last (the floor bar or the building bar): room below Delete Building,
+           clear of the screen edge. */
+        .floor-plan-editor > .fp-bottom-bar:last-child,
+        .floor-plan-editor > .fp-crop-panel:last-child {
+            padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        }
         .fp-bottom-bar .fp-btn,
         .fp-bottom-bar .fp-upload-btn {
             padding: 3px 7px;
             font-size: 12px;
         }
+        /* The groups' items flow on their own, so Floor: sits beside Upload Floorplan until it has
+           to wrap, rather than the whole group dropping to a new line. */
         .fp-bar-group {
-            gap: 4px;
-            flex-wrap: wrap;
-            max-width: 100%;
-            flex-shrink: 1;
+            display: contents;
         }
         .fp-separator { display: none; }
         .fp-opacity-slider { width: 70px; }
@@ -1716,6 +1879,9 @@
     private int _globalActiveFloor = 1;
     private string _heatmapBand = "5";
     private string _wallMaterial = "drywall";
+    // The building a wall material was picked in: while it stays selected, lines keep the user's pick and nothing is
+    // inferred from the wall a line starts on; selecting another building starts inferring again.
+    private int? _materialPickedInBuilding;
     // Last interior material (wall, door, window) picked per building; the default once a floor has its outline.
     // Another building starts again at drywall.
     private readonly Dictionary<int, string> _interiorMaterialByBuilding = new();
@@ -1733,6 +1899,9 @@
     private (double Lat, double Lng)? _lastMapCenter;
     private bool _showAddFloor;
     private string _newBuildingName = "";
+    private ElementReference _newBuildingInput;
+    private bool _creatingBuilding, _creatingFloor;
+    private bool _focusNewBuilding;
     private int _newFloorNumber;
     private string _newFloorLabel = "";
     private string _newFloorMaterial = "floor_wood";
@@ -1749,6 +1918,34 @@
     private List<PlannedAp> _plannedAps = new();
     private List<ApModelCatalog.ApModelInfo> _apCatalog = new();
     private string? _selectedCatalogModel;
+    private string _catalogSearch = "";
+    private ElementReference _catalogSearchInput;
+    private bool _focusCatalogSearch;
+
+    /// <summary>
+    /// The planned-AP model list narrowed by the search box. Every word must appear in the model,
+    /// with hyphens read as spaces, so "u7 pro" finds U7-Pro and U7-Pro-Max.
+    /// </summary>
+    private List<ApModelCatalog.ApModelInfo> FilteredCatalog
+    {
+        get
+        {
+            var words = _catalogSearch.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (words.Length == 0) return _apCatalog;
+            return _apCatalog
+                .Where(m => words.All(w => m.Model.Replace('-', ' ').Contains(w.Replace('-', ' '), StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+    }
+
+    // Enter picks the top match, as the button beside a field would; Escape clears.
+    private void OnCatalogSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _catalogSearch = "";
+        else if (e.Key == "Enter" && FilteredCatalog.FirstOrDefault() is { } top)
+            _selectedCatalogModel = top.Model;
+    }
 
     private IEnumerable<ApMapMarker> UnplacedAps => _apMarkers.Where(a => !a.Latitude.HasValue || !a.Longitude.HasValue);
     private int _lastSignalLogCount;
@@ -1852,6 +2049,18 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender && _mapInitialized) await SyncToolbox();
+        if (_focusNewBuilding && _showAddBuilding)
+        {
+            _focusNewBuilding = false;
+            try { await JS.InvokeVoidAsync("fpEditor.focusUnlessTouch", _newBuildingInput); }
+            catch (Exception ex) when (ex is InvalidOperationException or JSException) { /* dialog closed before it rendered */ }
+        }
+        if (_focusCatalogSearch)
+        {
+            _focusCatalogSearch = false;
+            try { await JS.InvokeVoidAsync("fpEditor.focusUnlessTouch", _catalogSearchInput); }
+            catch (Exception ex) when (ex is InvalidOperationException or JSException) { /* panel closed before it rendered */ }
+        }
         if (firstRender)
         {
             _dotNetRef = DotNetObjectReference.Create(this);
@@ -1932,6 +2141,7 @@
         await JS.InvokeVoidAsync("fpEditor.setDotNetRef", _dotNetRef);
         _mapInitialized = true;
         await SyncToolbox();
+        await JS.InvokeVoidAsync("fpEditor.setLiveMapLink", await MonitoringReadiness.IsHistoricPlaybackAvailableAsync());
 
         // Fit to all content (APs + buildings combined)
         {
@@ -1991,6 +2201,7 @@
             {
                 Id = b.Id, Name = b.Name,
                 CenterLatitude = b.CenterLatitude, CenterLongitude = b.CenterLongitude,
+                RoofShape = b.RoofShape, RoofCovering = b.RoofCovering, Gutters = b.Gutters, ElevationM = b.ElevationM,
                 Floors = b.Floors.Select(f => new FloorDto
                 {
                     Id = f.Id, BuildingId = f.BuildingId, FloorNumber = f.FloorNumber, Label = f.Label,
@@ -1999,7 +2210,10 @@
                     Opacity = f.Opacity, WallsJson = f.WallsJson,
                     HasImage = !string.IsNullOrEmpty(f.ImagePath),
                     HasOverlayImages = f.Images.Count > 0,
-                    FloorMaterial = f.FloorMaterial
+                    FloorMaterial = f.FloorMaterial,
+                    HeightM = f.HeightM,
+                    StairsJson = f.StairsJson,
+                    CabinetsJson = f.CabinetsJson
                 }).ToList()
             }).ToList();
         }
@@ -2050,6 +2264,9 @@
         await LoadBuildings();
         var previousBuildingId = _selectedBuildingId;
         _selectedBuildingId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
+        // Done Editing, or another building: no edit popup stays open on the one left behind.
+        if (_selectedBuildingId != previousBuildingId && _mapInitialized)
+            await JS.InvokeVoidAsync("fpEditor.closeEditPopups");
         _selectedBuilding = _buildings.FirstOrDefault(b => b.Id == _selectedBuildingId);
         _floors = _selectedBuilding?.Floors ?? new();
         _selectedFloorId = 0;
@@ -2072,7 +2289,8 @@
             if (BuildingHasWalls())
             {
                 var (swLat, swLng, neLat, neLng) = ComputeBuildingBounds();
-                await JS.InvokeVoidAsync("fpEditor.fitBounds", swLat, swLng, neLat, neLng);
+                // Zoom in to fit, never out: zoomed in on part of the building, the view stays.
+                await JS.InvokeVoidAsync("fpEditor.fitBounds", swLat, swLng, neLat, neLng, true);
             }
             // No walls yet - stay at current view
         }
@@ -2099,6 +2317,8 @@
                         MaterialAttenuation.MaterialLabels
                             .Where(m => !m.Key.StartsWith("floor_"))
                             .ToDictionary(m => m.Key, m => m.Value)));
+                await JS.InvokeVoidAsync("fpEditor.updateStairs", "[]", "[]", false);
+                await JS.InvokeVoidAsync("fpEditor.updateCabinets", "[]", false);
             }
             // Restore the map view from before the building was selected
             await JS.InvokeVoidAsync("fpEditor.restoreMapView");
@@ -2207,6 +2427,9 @@
 
     private async Task SelectFloor(int floorId)
     {
+        // A stair or cabinet popup edits by index on the floor it opened on: it closes before another floor loads.
+        if (floorId != _selectedFloorId && _mapInitialized)
+            await JS.InvokeVoidAsync("fpEditor.closeEditPopups");
         _selectedFloorId = floorId;
         _selectedFloor = _floors.FirstOrDefault(f => f.Id == floorId);
         if (_selectedFloor != null)
@@ -2235,7 +2458,8 @@
     {
         if (_selectedFloor == null || !_mapInitialized) return;
         var baseUrl = Nav.BaseUri.TrimEnd('/');
-        var imageUrl = _selectedFloor.HasImage ? baseUrl + "/api/floor-plan/floors/" + _selectedFloor.Id + "/image" : "";
+        // The site on the URL: an <img> request carries no site of its own, and the browser's default site answered.
+        var imageUrl = _selectedFloor.HasImage ? SiteContextService.WithSiteParam(baseUrl + "/api/floor-plan/floors/" + _selectedFloor.Id + "/image", SiteContext.Slug) : "";
         await JS.InvokeVoidAsync("fpEditor.updateFloorOverlay", imageUrl,
             _selectedFloor.SwLatitude, _selectedFloor.SwLongitude,
             _selectedFloor.NeLatitude, _selectedFloor.NeLongitude, _floorOpacity);
@@ -2264,6 +2488,7 @@
             Opacity = i.Opacity,
             RotationDeg = i.RotationDeg,
             CropJson = i.CropJson,
+            Mirrored = i.Mirrored,
             SortOrder = i.SortOrder
         }).ToList();
         _selectedImageId = null;
@@ -2281,14 +2506,17 @@
         var overlayData = _floorImages.Select(img => new
         {
             id = img.Id,
-            imageUrl = baseUrl + "/api/floor-plan/images/" + img.Id + "/file",
+            // The site on the URL: an <img> request carries no site of its own, and the browser's default site answered
+            // (another site's image id: none, or the wrong image).
+            imageUrl = SiteContextService.WithSiteParam(baseUrl + "/api/floor-plan/images/" + img.Id + "/file", SiteContext.Slug),
             swLatitude = img.SwLatitude,
             swLongitude = img.SwLongitude,
             neLatitude = img.NeLatitude,
             neLongitude = img.NeLongitude,
             opacity = img.Opacity,
             rotationDeg = img.RotationDeg,
-            cropJson = img.CropJson
+            cropJson = img.CropJson,
+            mirrored = img.Mirrored
         }).ToArray();
         await JS.InvokeVoidAsync("fpEditor.updateFloorOverlays", (object)overlayData);
         if (_selectedImageId.HasValue)
@@ -2310,6 +2538,7 @@
         _selectedImageId = null;
         _selectedImage = null;
         _showCropControls = false;
+        _underlayFitMessage = null;
         if (_mode == "image-position") _mode = "view";
         await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
         await JS.InvokeVoidAsync("fpEditor.deselectOverlay");
@@ -2321,6 +2550,7 @@
         _selectedImageId = imageId;
         _selectedImage = _floorImages.FirstOrDefault(i => i.Id == imageId);
         LoadCropFromSelectedImage();
+        _underlayFitMessage = null;
         if (_mode == "image-position") _mode = "view";
         await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
         await JS.InvokeVoidAsync("fpEditor.selectOverlay", imageId);
@@ -2338,6 +2568,7 @@
         _selectedImageId = imageId;
         _selectedImage = _floorImages.FirstOrDefault(i => i.Id == imageId);
         LoadCropFromSelectedImage();
+        _underlayFitMessage = null;
         if (_mode == "image-position") _mode = "view";
         await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
         await JS.InvokeVoidAsync("fpEditor.selectOverlay", imageId);
@@ -2395,28 +2626,17 @@
     }
 
     [JSInvokable]
-    public async Task OnUnderlayUploadedFromJs(int imageId, int imgWidth = 0, int imgHeight = 0)
+    public async Task OnUnderlayUploadedFromJs(int imageId, int imgWidth = 0, int imgHeight = 0, UnderlayOutlineDetection? outline = null)
     {
         await LoadFloorImages();
+        _underlayFitMessage = null;
 
-        // Auto-fit to building outline, using image aspect ratio to resolve rotation ambiguity
+        // Auto-fit to the building outline: the plan's own outline when one was found, else the whole image
         if (BuildingHasWalls())
         {
             double aspectRatio = (imgWidth > 0 && imgHeight > 0) ? (double)imgWidth / imgHeight : 0;
-            var outline = ComputeBuildingOutline(aspectRatio);
-            await FloorPlanAdmin.UpdateFloorImageAsync(imageId,
-                swLat: outline.swLat, swLng: outline.swLng,
-                neLat: outline.neLat, neLng: outline.neLng,
-                rotationDeg: outline.rotationDeg);
-            var img = _floorImages.FirstOrDefault(i => i.Id == imageId);
-            if (img != null)
-            {
-                img.SwLatitude = outline.swLat;
-                img.SwLongitude = outline.swLng;
-                img.NeLatitude = outline.neLat;
-                img.NeLongitude = outline.neLng;
-                img.RotationDeg = outline.rotationDeg;
-            }
+            var fitted = await FitUnderlayToBuilding(imageId, aspectRatio, outline, wholeImageFallback: true);
+            _underlayFitMessage = fitted is { } placed ? FittedMessage(placed) : UnderlayWholeImageMessage;
         }
 
         await UpdateFloorOverlays();
@@ -2427,6 +2647,165 @@
             await JS.InvokeVoidAsync("fpEditor.selectOverlay", imageId);
 
         StateHasChanged();
+    }
+
+    private const string UnderlayFittedMessage = "Fitted to the building outline";
+    private const string UnderlayWholeImageMessage = "Couldn't match the plan's outline to the walls: fitted the whole image";
+    private const string UnderlayUnchangedMessage = "Couldn't match the plan's outline to the walls: placement unchanged";
+
+    // A fit that stretched the plan says by how much: the drawn outline's proportions are off by that.
+    private static string FittedMessage(UnderlayPlacement placed)
+    {
+        var ratio = placed.Stretch > 0 ? Math.Max(placed.Stretch, 1 / placed.Stretch) : 1;
+        var pct = (int)Math.Round((ratio - 1) * 100);
+        return (pct >= 3, placed.Mirrored) switch
+        {
+            (true, true) => $"Fitted to the building outline, mirrored and stretched {pct}% to match",
+            (true, false) => $"Fitted to the building outline, stretched {pct}% to match",
+            (false, true) => "Fitted to the building outline, mirrored",
+            _ => UnderlayFittedMessage
+        };
+    }
+
+    // The last Fit to Building or upload result, shown beside the underlay controls until the selection changes.
+    private string? _underlayFitMessage;
+
+    /// <summary>
+    /// The drawn outline an underlay fits onto: the selected floor's own outline when it has one (an upper floor can
+    /// be smaller than the ground floor), else every wall point in the building. Null with fewer than three points.
+    /// </summary>
+    private List<(double Lat, double Lng)>? UnderlayFitTarget()
+    {
+        var own = FloorPlanWallMaterials.OutlineOrHull(_selectedFloor?.WallsJson);
+        if (own is { Count: >= 3 }) return own;
+        var jsonOpts = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var points = new List<NetworkOptimizer.Web.Services.InnerSpace.Vec2>();
+        foreach (var floor in _floors)
+        {
+            if (string.IsNullOrEmpty(floor.WallsJson)) continue;
+            try
+            {
+                var walls = System.Text.Json.JsonSerializer.Deserialize<List<PropagationWall>>(floor.WallsJson, jsonOpts);
+                if (walls == null) continue;
+                foreach (var wall in walls)
+                    foreach (var pt in wall.Points) points.Add(new(pt.Lng, pt.Lat));
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
+        // The fit scores along this ring, so it must be ordered: the hull, taken in degrees like OutlineOrHull's.
+        var hull = NetworkOptimizer.Web.Services.InnerSpace.PlanGeometry.ConvexHull(points);
+        return hull.Count >= 3 ? hull.Select(v => (v.Y, v.X)).ToList() : null;
+    }
+
+    /// <summary>
+    /// Places an underlay on the building: the detected plan outline onto the drawn outline when that fit is
+    /// trusted. Without one, a new upload takes the whole image onto the building's rectangle (the behavior before
+    /// outline detection), and a placed underlay (<paramref name="wholeImageFallback"/> false) is left where it is:
+    /// a hand placement is never replaced by a worse fit. The outline fit's placement when it was used, else null.
+    /// </summary>
+    private async Task<UnderlayPlacement?> FitUnderlayToBuilding(int imageId, double aspectRatio, UnderlayOutlineDetection? detection, bool wholeImageFallback)
+    {
+        UnderlayPlacement? fit = null;
+        try
+        {
+            // Garage doors only when the target is the floor's own outline: a hull of wall points has no sides of its own.
+            var walls = _selectedFloor?.WallsJson;
+            var garageDoors = FloorPlanWallMaterials.OutlinePoints(walls) is { Count: >= 3 } ? FloorPlanWallMaterials.OutlineGarageDoors(walls) : null;
+            var result = UnderlayFit.Evaluate(detection, UnderlayFitTarget(), garageDoors);
+            fit = result.Placement;
+            Logger.LogInformation("Underlay outline fit for image {ImageId}: score {Score:0.000}, coverage {Coverage:0.00}, chance {Chance:0.00}, stretch {Stretch:0.000}, mirrored {Mirrored}, {Outcome}",
+                imageId, result.Score, result.Coverage, result.Chance, fit?.Stretch ?? 1, fit?.Mirrored ?? false, result.Reason);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Underlay outline fit failed for image {ImageId}", imageId);
+        }
+        if (fit == null && !wholeImageFallback) return null;
+
+        double swLat, swLng, neLat, neLng, rotationDeg;
+        if (fit is { } f)
+        {
+            (swLat, swLng, neLat, neLng, rotationDeg) = (f.SwLat, f.SwLng, f.NeLat, f.NeLng, f.RotationDeg);
+        }
+        else
+        {
+            var outline = ComputeBuildingOutline(aspectRatio);
+            (swLat, swLng, neLat, neLng, rotationDeg) = (outline.swLat, outline.swLng, outline.neLat, outline.neLng, outline.rotationDeg);
+        }
+
+        // The fit's mirroring is against the image as uploaded; a crop follows the image's content across a flip.
+        var img = _floorImages.FirstOrDefault(i => i.Id == imageId);
+        bool? mirrored = fit?.Mirrored;
+        var cropJson = img != null && mirrored.HasValue && mirrored.Value != img.Mirrored ? SwapCropSides(img.CropJson) : null;
+        await FlushPendingSliderSave();
+        await FloorPlanAdmin.UpdateFloorImageAsync(imageId,
+            swLat: swLat, swLng: swLng, neLat: neLat, neLng: neLng, rotationDeg: rotationDeg,
+            cropJson: cropJson, mirrored: mirrored);
+        if (img != null)
+        {
+            img.SwLatitude = swLat;
+            img.SwLongitude = swLng;
+            img.NeLatitude = neLat;
+            img.NeLongitude = neLng;
+            img.RotationDeg = rotationDeg;
+            if (mirrored.HasValue) img.Mirrored = mirrored.Value;
+            if (cropJson != null)
+            {
+                img.CropJson = cropJson;
+                var showCrop = _showCropControls;
+                if (img == _selectedImage) LoadCropFromSelectedImage();
+                _showCropControls = showCrop;
+            }
+        }
+        return fit;
+    }
+
+    private async Task FitSelectedUnderlay()
+    {
+        if (_selectedImage == null || !BuildingHasWalls()) return;
+        var imageId = _selectedImage.Id;
+        UnderlayOutlineDetection? detection = null;
+        try
+        {
+            detection = await JS.InvokeAsync<UnderlayOutlineDetection?>("fpEditor.detectUnderlayOutline", imageId);
+        }
+        catch (Exception ex)
+        {
+            // Any failure, a lost circuit included, means no outline: the placement stays as it is.
+            Logger.LogWarning(ex, "Underlay outline detection failed for image {ImageId}", imageId);
+        }
+        var wasPositioning = _mode == "image-position";
+        if (wasPositioning) await JS.InvokeVoidAsync("fpEditor.exitPositionMode");
+        var fitted = await FitUnderlayToBuilding(imageId, 0, detection, wholeImageFallback: false);
+        _underlayFitMessage = fitted is { } placed ? FittedMessage(placed) : UnderlayUnchangedMessage;
+        await UpdateFloorOverlays();
+        _selectedImage = _floorImages.FirstOrDefault(i => i.Id == imageId);
+        if (wasPositioning && _selectedImage != null)
+        {
+            await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
+            await EnterImagePositionMode(_selectedImage);
+        }
+    }
+
+    // Position mode for an underlay, with the drawn outline it snaps to: the floor's outline, else the hull of the walls.
+    private async Task EnterImagePositionMode(FloorImageDto img)
+    {
+        double[][]? target = null;
+        try
+        {
+            var own = FloorPlanWallMaterials.OutlinePoints(_selectedFloor?.WallsJson);
+            var pts = own is { Count: >= 3 } ? own
+                : NetworkOptimizer.Web.Services.InnerSpace.PlanGeometry
+                    .ConvexHull((UnderlayFitTarget() ?? new()).Select(p => new NetworkOptimizer.Web.Services.InnerSpace.Vec2(p.Lng, p.Lat)))
+                    .Select(v => (Lat: v.Y, Lng: v.X)).ToList();
+            if (pts.Count >= 3) target = pts.Select(p => new[] { p.Lat, p.Lng }).ToArray();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "No snap outline for underlay {ImageId}", img.Id);
+        }
+        await JS.InvokeVoidAsync("fpEditor.enterPositionMode",
+            img.SwLatitude, img.SwLongitude, img.NeLatitude, img.NeLongitude, img.Id, target);
     }
 
     /// <summary>
@@ -2627,6 +3006,17 @@
         return (centerLat - latHalf, centerLng - lngHalf, centerLat + latHalf, centerLng + lngHalf, chosenRot);
     }
 
+    // Runs a slider save still waiting on its timer now. A save that rewrites the same fields (a mirror swapping the
+    // crop) flushes first: the late save carried the values from before it and wrote them back over it.
+    private async Task FlushPendingSliderSave()
+    {
+        var action = _pendingSliderSave;
+        _pendingSliderSave = null;
+        _sliderSaveTimer?.Dispose();
+        _sliderSaveTimer = null;
+        if (action != null) await action();
+    }
+
     private void DebounceSaveSlider(Func<Task> saveAction)
     {
         _pendingSliderSave = saveAction;
@@ -2686,6 +3076,43 @@
         DebounceSaveSlider(() => FloorPlanAdmin.UpdateFloorImageAsync(imageId, cropJson: json));
     }
 
+    // Mirrors the selected underlay left to right. The crop's left and right swap with it, so the same part of the
+    // plan stays cropped.
+    private async Task ToggleUnderlayMirror()
+    {
+        if (_selectedImage == null) return;
+        var img = _selectedImage;
+        img.Mirrored = !img.Mirrored;
+        var cropJson = SwapCropSides(img.CropJson);
+        if (cropJson != null) img.CropJson = cropJson;
+        var showCrop = _showCropControls;
+        LoadCropFromSelectedImage();
+        _showCropControls = showCrop;
+        _underlayFitMessage = null;
+        await JS.InvokeVoidAsync("fpEditor.setImageMirror", img.Id, img.Mirrored, _cropTop, _cropRight, _cropBottom, _cropLeft);
+        await FlushPendingSliderSave();
+        await FloorPlanAdmin.UpdateFloorImageAsync(img.Id, cropJson: cropJson, mirrored: img.Mirrored);
+    }
+
+    // The crop with its left and right swapped, or null when there is no crop to swap.
+    private static string? SwapCropSides(string? cropJson)
+    {
+        if (string.IsNullOrEmpty(cropJson)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(cropJson);
+            var root = doc.RootElement;
+            int Side(string name) => root.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
+            var (left, right) = (Side("left"), Side("right"));
+            if (left == right) return null;
+            return System.Text.Json.JsonSerializer.Serialize(new { top = Side("top"), right = left, bottom = Side("bottom"), left = right });
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
     private async Task ToggleImagePositionMode()
     {
         if (_selectedImage == null) return;
@@ -2695,9 +3122,7 @@
         if (_mode == "image-position")
         {
             await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
-            await JS.InvokeVoidAsync("fpEditor.enterPositionMode",
-                _selectedImage.SwLatitude, _selectedImage.SwLongitude,
-                _selectedImage.NeLatitude, _selectedImage.NeLongitude, _selectedImage.Id);
+            await EnterImagePositionMode(_selectedImage);
         }
         else
         {
@@ -2736,7 +3161,37 @@
         StateHasChanged();
     }
 
+    /// <summary>Delete with an underlay selected: the same confirm as the Delete Underlay button.</summary>
+    [JSInvokable]
+    public Task OnUnderlayDeleteKeyFromJs()
+    {
+        if (IsReadOnly || _selectedImage == null) return Task.CompletedTask;
+        _showDeleteUnderlay = true;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
     // ── AP markers (match Coverage Map) ──────────────────────────────
+
+    /// <summary>
+    /// The antenna modes the Signal Map offers for a model, from its antenna pattern variants.
+    /// A model with an external antenna (omni, panel) leads with "Internal", its built-in antenna;
+    /// a reflector-only model (narrow/wide) has no separate built-in mode. Null when the model
+    /// has no variants. The first entry is a new planned AP's default.
+    /// </summary>
+    private string[]? SelectableAntennaModes(string model)
+    {
+        var variants = PatternLoader.GetAntennaVariants(model);
+        bool Has(string v) => variants.Contains(v, StringComparer.OrdinalIgnoreCase);
+
+        var modes = new List<string>();
+        if (Has("omni") || Has("panel")) modes.Add("Internal");
+        if (Has("omni")) modes.Add("OMNI");
+        if (Has("panel")) modes.Add("Panel");
+        if (Has("narrow")) modes.Add("Narrow");
+        if (Has("wide")) modes.Add("Wide");
+        return modes.Count > 1 ? modes.ToArray() : null;
+    }
 
     private async Task UpdateApMarkers()
     {
@@ -2754,6 +3209,7 @@
             iconUrl = DeviceIcon.GetIconPath(a.Model) ?? "/images/devices/default-ap.png",
             sameFloor = (a.Floor ?? 1) == _globalActiveFloor,
             isPlanned = false, plannedId = 0,
+            antennaModes = SelectableAntennaModes(a.Model),
             radios = a.Radios.Select(r =>
             {
                 var bd = ApModelCatalog.GetBandDefaults(a.Model, r.Band);
@@ -2814,6 +3270,7 @@
                 iconUrl = DeviceIcon.GetIconPath(pa.Model) ?? "/images/devices/default-ap.png",
                 sameFloor = pa.Floor == _globalActiveFloor,
                 isPlanned = true, plannedId = pa.Id,
+                antennaModes = SelectableAntennaModes(pa.Model),
                 radios = radios
             };
         });
@@ -2878,30 +3335,19 @@
                 swLat: floor.SwLatitude + dLat, swLng: floor.SwLongitude + dLng,
                 neLat: floor.NeLatitude + dLat, neLng: floor.NeLongitude + dLng);
 
-            // Shift walls on other floors (current floor already shifted by JS)
+            // Shift walls, stairs, and cabinets on other floors (the current floor's were shifted and saved by JS).
             if (floor.Id == _selectedFloorId) continue;
-            if (string.IsNullOrEmpty(floor.WallsJson) || floor.WallsJson == "[]") continue;
-            try
-            {
-                var jsonOpts = new System.Text.Json.JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true,
-                    PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
-                };
-                var walls = System.Text.Json.JsonSerializer.Deserialize<List<WallShape>>(floor.WallsJson, jsonOpts);
-                if (walls != null)
-                {
-                    foreach (var w in walls)
-                        foreach (var p in w.Points)
-                        {
-                            p.Lat += dLat;
-                            p.Lng += dLng;
-                        }
-                    await FloorPlanAdmin.UpdateFloorAsync(floor.Id,
-                        wallsJson: System.Text.Json.JsonSerializer.Serialize(walls, jsonOpts));
-                }
-            }
-            catch { }
+            // Shifted in the JSON itself: a typed round trip dropped every field it did not model (spans, colors).
+            var shiftedWalls = FloorPlanShift.ShiftPoints(floor.WallsJson, dLat, dLng);
+            var shiftedStairs = FloorPlanShift.ShiftPoints(floor.StairsJson, dLat, dLng);
+            var shiftedCabinets = FloorPlanShift.ShiftPoints(floor.CabinetsJson, dLat, dLng);
+            var wallsChanged = shiftedWalls != floor.WallsJson && !string.IsNullOrEmpty(shiftedWalls);
+            var stairsChanged = shiftedStairs != floor.StairsJson && !string.IsNullOrEmpty(shiftedStairs);
+            var cabinetsChanged = shiftedCabinets != floor.CabinetsJson && !string.IsNullOrEmpty(shiftedCabinets);
+            if (wallsChanged || stairsChanged || cabinetsChanged)
+                await FloorPlanAdmin.UpdateFloorAsync(floor.Id,
+                    wallsJson: wallsChanged ? shiftedWalls : null, stairsJson: stairsChanged ? shiftedStairs : null,
+                    cabinetsJson: cabinetsChanged ? shiftedCabinets : null);
         }
 
         // Shift APs that belong to this building (inside pre-move bounds and not
@@ -3117,6 +3563,7 @@
             mode = _mode,
             shape = _isDrawingShape,
             building = _selectedBuilding != null,
+            underlay = _selectedImage != null,
             apLabel = _apMarkers.Any(a => a.Latitude.HasValue) ? "Edit APs" : "Place APs",
             planLabel = _plannedAps.Count > 0 ? "Edit Planned APs" : "Add Planned APs"
         };
@@ -3131,12 +3578,24 @@
     public async Task OnToolboxAction(string action)
     {
         if (IsReadOnly) return;
+        // Any other mode starts from outside Position: its handles never stay up under a drawing or placement mode.
+        if (_mode == "image-position" && action is "draw" or "stairs" or "cabinets" or "aps" or "plan-aps")
+            await ToggleImagePositionMode();
         switch (action)
         {
+            case "position" when _selectedImage != null:
+                await ToggleImagePositionMode();
+                break;
             case "draw" when _selectedFloor != null:
                 await ToggleWallDrawMode();
                 break;
-            case "undo" when _selectedFloor != null && _mode != "walls":
+            case "stairs" when _selectedFloor != null:
+                await ToggleStairsDrawMode();
+                break;
+            case "cabinets" when _selectedFloor != null:
+                await ToggleCabinetsDrawMode();
+                break;
+            case "undo" when _selectedFloor != null && _mode is not ("walls" or "stairs" or "cabinets"):
                 await DeleteLastWall();
                 break;
             // The toolbox's Done: leaves the mode in progress, else the building's editing, like the
@@ -3144,11 +3603,23 @@
             case "done" when _mode == "walls":
                 await ToggleWallDrawMode();
                 break;
+            case "done" when _mode == "stairs":
+                await ToggleStairsDrawMode();
+                break;
+            case "done" when _mode == "cabinets":
+                await ToggleCabinetsDrawMode();
+                break;
             case "done" when _mode == "aps":
                 await ToggleApEditMode();
                 break;
             case "done" when _mode == "plan-aps":
                 await TogglePlanApMode();
+                break;
+            case "done" when _mode == "image-position":
+                await ToggleImagePositionMode();
+                break;
+            case "done" when _selectedImage != null:
+                await DeselectImage();
                 break;
             case "done" when _selectedBuilding != null:
                 await DeselectBuilding();
@@ -3156,6 +3627,8 @@
             case "aps":
             case "plan-aps":
                 if (_mode == "walls") await ToggleWallDrawMode();
+                if (_mode == "stairs") await ToggleStairsDrawMode();
+                if (_mode == "cabinets") await ToggleCabinetsDrawMode();
                 if (action == "aps") await ToggleApEditMode(); else await TogglePlanApMode();
                 break;
         }
@@ -3186,7 +3659,13 @@
     private async Task TogglePlanApMode()
     {
         _mode = _mode == "plan-aps" ? "view" : "plan-aps";
-        if (_mode == "plan-aps") _showPlannedAps = true;
+        if (_mode == "plan-aps")
+        {
+            _showPlannedAps = true;
+            // Opening the model list puts the cursor in its search box (desktop only), starting empty
+            _catalogSearch = "";
+            _focusCatalogSearch = true;
+        }
         else if (_plannedAps.Count == 0) _showPlannedAps = false;
         await JS.InvokeVoidAsync("fpEditor.setExcludePlannedAps", !_showPlannedAps);
         _selectedCatalogModel = null;
@@ -3217,14 +3696,7 @@
         {
             var model = _selectedCatalogModel;
             var mountType = MountTypeHelper.GetDefaultMountType(model);
-            var catalogEntry = _apCatalog.FirstOrDefault(c => c.Model == model);
-            string? defaultAntennaMode = null;
-            if (catalogEntry?.AntennaVariants is { Count: > 0 } variants)
-            {
-                // Set default antenna mode: "Narrow" for narrow/wide APs, "Internal" for omni APs
-                defaultAntennaMode = variants.Contains("narrow", StringComparer.OrdinalIgnoreCase)
-                    ? "Narrow" : "Internal";
-            }
+            var defaultAntennaMode = SelectableAntennaModes(model)?[0];
             var ap = new PlannedAp
             {
                 Name = model,
@@ -3278,7 +3750,17 @@
             MaterialAttenuation.MaterialLabels
                 .Where(m => !m.Key.StartsWith("floor_") && m.Key != "exterior")
                 .ToDictionary(m => m.Key, m => m.Value));
-        await JS.InvokeVoidAsync("fpEditor.updateWalls", wallsJson, colorsJson, labelsJson, !IsReadOnly);
+        // The floor's wall height turns the popup's percent into meters (a span) and back.
+        var heightCfg = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            floorHeightM = _selectedFloor.HeightM ?? WallHeights.StandardWallHeightM,
+            guardrailHeightM = WallHeights.GuardrailHeightM,
+            // A railing opens a floor only onto one below it (FloorOpenings).
+            floorBelow = _floors.Any(f => f.BuildingId == _selectedFloor.BuildingId && f.FloorNumber < _selectedFloor.FloorNumber),
+        });
+        await JS.InvokeVoidAsync("fpEditor.updateWalls", wallsJson, colorsJson, labelsJson, !IsReadOnly, heightCfg);
+        await UpdateStairs();
+        await UpdateCabinets();
     }
 
     private async Task UpdateBackgroundWalls()
@@ -3353,8 +3835,73 @@
             System.Text.Json.JsonSerializer.Serialize(sameBldgWalls));
     }
 
+    // Draw Stairs: the wall drawing path with a stair kind (fpEditor.enterDrawMode). It leaves Draw Layout first, and
+    // Draw Layout leaves it.
+    private async Task ToggleStairsDrawMode()
+    {
+        if (_mode == "walls") await ToggleWallDrawMode();
+        if (_mode == "cabinets") await ToggleCabinetsDrawMode();
+        _mode = _mode == "stairs" ? "view" : "stairs";
+        _isDrawingShape = false;
+        if (_mode == "stairs")
+        {
+            await SetMapClickToPlaceMode(false);
+            _heatmapWasOn = _showHeatmap;
+            if (_showHeatmap)
+            {
+                _showHeatmap = false;
+                await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
+            }
+            // A selected underlay is deselected: it cannot be clicked while drawing, so it stayed selected.
+            if (_selectedImageId != null) await DeselectImage();
+            await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
+            // A new stair on a top floor over a basement goes down by default; elsewhere up.
+            var stairTo = _selectedFloor == null ? "up"
+                : NetworkOptimizer.WiFi.Data.StairFootprint.DefaultDirection(_floors.Select(f => f.FloorNumber), _selectedFloor.FloorNumber);
+            await JS.InvokeVoidAsync("fpEditor.setStairDefaultTo", stairTo);
+            await JS.InvokeVoidAsync("fpEditor.enterDrawMode", _selectedFloor?.WallsJson ?? "[]", "stairs");
+        }
+        else
+        {
+            await ExitDrawMode();
+            if (_showHeatmap) await ComputeHeatmap();
+        }
+        await UpdateApMarkers();
+    }
+
+    // Draw Cabinets: the wall drawing path with a cabinet kind (three clicks: the run, then its depth).
+    private async Task ToggleCabinetsDrawMode()
+    {
+        if (_mode == "walls") await ToggleWallDrawMode();
+        if (_mode == "stairs") await ToggleStairsDrawMode();
+        _mode = _mode == "cabinets" ? "view" : "cabinets";
+        _isDrawingShape = false;
+        if (_mode == "cabinets")
+        {
+            await SetMapClickToPlaceMode(false);
+            _heatmapWasOn = _showHeatmap;
+            if (_showHeatmap)
+            {
+                _showHeatmap = false;
+                await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
+            }
+            // A selected underlay is deselected: it cannot be clicked while drawing, so it stayed selected.
+            if (_selectedImageId != null) await DeselectImage();
+            await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
+            await JS.InvokeVoidAsync("fpEditor.enterDrawMode", _selectedFloor?.WallsJson ?? "[]", "cabinets");
+        }
+        else
+        {
+            await ExitDrawMode();
+            if (_showHeatmap) await ComputeHeatmap();
+        }
+        await UpdateApMarkers();
+    }
+
     private async Task ToggleWallDrawMode()
     {
+        if (_mode == "stairs") await ToggleStairsDrawMode();
+        if (_mode == "cabinets") await ToggleCabinetsDrawMode();
         _mode = _mode == "walls" ? "view" : "walls";
         _isDrawingShape = false;
         if (_mode == "walls")
@@ -3371,6 +3918,8 @@
                 _showHeatmap = false;
                 await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
             }
+            // A selected underlay is deselected: it cannot be clicked while drawing, so it stayed selected.
+            if (_selectedImageId != null) await DeselectImage();
             await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", false);
             await JS.InvokeVoidAsync("fpEditor.enterDrawMode", initWalls);
         }
@@ -3383,10 +3932,20 @@
     }
 
     [JSInvokable]
-    public async Task OnMapClickForWall(double lat, double lng)
+    public async Task OnMapClickForWall(double lat, double lng, string? startOn = null)
     {
-        if (_mode != "walls") return;
-        var color = MaterialAttenuation.MaterialColors.GetValueOrDefault(_wallMaterial, "#94a3b8");
+        if (_mode is not ("walls" or "stairs" or "cabinets"))
+        {
+            // The map is still drawing under a non-drawing mode: end that, rather than a click that draws nothing.
+            await JS.InvokeVoidAsync("fpEditor.exitDrawMode");
+            await JS.InvokeVoidAsync("fpEditor.setOverlaysInteractive", _mode != "image-position");
+            return;
+        }
+        // A new line starting on a wall takes its material from that wall unless one was picked in this building.
+        if (_mode == "walls" && !_isDrawingShape && startOn != null && _materialPickedInBuilding != _selectedBuilding?.Id)
+            _wallMaterial = FloorPlanWallMaterials.LineStartMaterial(startOn,
+                FloorPlanWallMaterials.HasOutline(_selectedFloor?.WallsJson), LastInteriorMaterial) ?? _wallMaterial;
+        var color = _mode == "stairs" ? "#a0a0a8" : _mode == "cabinets" ? "#b08a5a" : MaterialAttenuation.MaterialColors.GetValueOrDefault(_wallMaterial, "#94a3b8");
         if (!_isDrawingShape) { _isDrawingShape = true; StateHasChanged(); }
         await JS.InvokeVoidAsync("fpEditor.addWallPoint", lat, lng, _wallMaterial, color);
     }
@@ -3397,6 +3956,9 @@
     private void OnWallMaterialPicked()
     {
         if (_selectedBuilding == null) return;
+        _materialPickedInBuilding = _selectedBuilding.Id;
+        // A guardrail is neither the outline nor the interior material: drawing never starts on one by itself.
+        if (_wallMaterial.StartsWith("guardrail_", StringComparison.OrdinalIgnoreCase)) return;
         if (!FloorPlanWallMaterials.HasOutline(_selectedFloor?.WallsJson))
             _outlineMaterialByBuilding[_selectedBuilding.Id] = _wallMaterial;
         else if (!_wallMaterial.StartsWith("exterior", StringComparison.OrdinalIgnoreCase))
@@ -3413,6 +3975,39 @@
         return FloorPlanWallMaterials.BuildingOutlineMaterial(picked, _selectedBuilding.Floors.Select(f => f.WallsJson));
     }
 
+    // Select walls outside drawing pauses the heatmap as Draw Layout does, and Pan brings it back.
+    private bool _selectHeatmapWasOn;
+
+    [JSInvokable]
+    public async Task OnWallToolChanged(string tool)
+    {
+        if (tool == "select")
+        {
+            if (!_showHeatmap) return;
+            _selectHeatmapWasOn = true;
+            _showHeatmap = false;
+            await JS.InvokeVoidAsync("fpEditor.clearHeatmap");
+        }
+        else if (_selectHeatmapWasOn)
+        {
+            _selectHeatmapWasOn = false;
+            if (_mode is "walls" or "stairs" or "cabinets") { _heatmapWasOn = true; return; }
+            _showHeatmap = true;
+            await ComputeHeatmap();
+        }
+        StateHasChanged();
+    }
+
+    // The tool in use while drawing (floorPlanEditor.js _reportDrawTool): 'draw', 'select', or 'pan'.
+    private string _drawTool = "draw";
+
+    [JSInvokable]
+    public void OnDrawToolChanged(string tool)
+    {
+        _drawTool = tool is "select" or "pan" ? tool : "draw";
+        StateHasChanged();
+    }
+
     [JSInvokable]
     public object GetCurrentWallMaterial()
     {
@@ -3422,14 +4017,73 @@
     [JSInvokable]
     public async Task OnMapDblClickFinishWall()
     {
-        if (_mode != "walls" || _selectedFloor == null) return;
+        if (_mode is not ("walls" or "stairs" or "cabinets") || _selectedFloor == null) return;
         await JS.InvokeVoidAsync("fpEditor.commitCurrentWall");
     }
 
     private async Task FinishCurrentWall()
     {
-        if (_mode != "walls" || _selectedFloor == null) return;
+        if (_mode is not ("walls" or "stairs" or "cabinets") || _selectedFloor == null) return;
         await JS.InvokeVoidAsync("fpEditor.commitCurrentWall");
+    }
+
+    [JSInvokable]
+    public async Task SaveStairsFromJs(string stairsJson)
+    {
+        if (_selectedFloor == null) return;
+        _isDrawingShape = false;
+        StateHasChanged();
+        _selectedFloor.StairsJson = stairsJson;
+        await FloorPlanAdmin.UpdateFloorAsync(_selectedFloor.Id, stairsJson: stairsJson);
+        HeatmapCache.Invalidate();
+        await UpdateStairs();
+        if (_showHeatmap && _mode is not ("walls" or "stairs" or "cabinets")) await ComputeHeatmap();
+    }
+
+    [JSInvokable]
+    public async Task SaveCabinetsFromJs(string cabinetsJson)
+    {
+        if (_selectedFloor == null) return;
+        _isDrawingShape = false;
+        StateHasChanged();
+        _selectedFloor.CabinetsJson = cabinetsJson;
+        await FloorPlanAdmin.UpdateFloorAsync(_selectedFloor.Id, cabinetsJson: cabinetsJson);
+        HeatmapCache.Invalidate();
+        await UpdateCabinets();
+        if (_showHeatmap && _mode is not ("walls" or "stairs" or "cabinets")) await ComputeHeatmap();
+    }
+
+    private async Task UpdateCabinets()
+    {
+        if (!_mapInitialized || _selectedFloor == null) return;
+        await JS.InvokeVoidAsync("fpEditor.updateCabinets", _selectedFloor.CabinetsJson ?? "[]", !IsReadOnly);
+    }
+
+    // This floor's stairs, and as ghosts the stairs that arrive here: the next floor below's going up and the next
+    // floor above's going down (floor 0 often does not exist, so "next" is the next existing floor).
+    private async Task UpdateStairs()
+    {
+        if (!_mapInitialized || _selectedFloor == null) return;
+        var floors = _floors.Where(f => f.BuildingId == _selectedFloor.BuildingId).OrderBy(f => f.FloorNumber).ToList();
+        var below = floors.LastOrDefault(f => f.FloorNumber < _selectedFloor.FloorNumber);
+        var above = floors.FirstOrDefault(f => f.FloorNumber > _selectedFloor.FloorNumber);
+        var ghosts = new List<System.Text.Json.Nodes.JsonNode>();
+        void AddGhosts(FloorDto? f, string to)
+        {
+            if (string.IsNullOrWhiteSpace(f?.StairsJson)) return;
+            try
+            {
+                if (System.Text.Json.Nodes.JsonNode.Parse(f.StairsJson) is not System.Text.Json.Nodes.JsonArray arr) return;
+                foreach (var s in arr)
+                    if (s is System.Text.Json.Nodes.JsonObject o && string.Equals((string?)o["to"] ?? "up", to, StringComparison.OrdinalIgnoreCase))
+                        ghosts.Add(o.DeepClone());
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
+        AddGhosts(below, "up");
+        AddGhosts(above, "down");
+        await JS.InvokeVoidAsync("fpEditor.updateStairs", _selectedFloor.StairsJson ?? "[]",
+            new System.Text.Json.Nodes.JsonArray(ghosts.ToArray()).ToJsonString(), !IsReadOnly);
     }
 
     [JSInvokable]
@@ -3759,8 +4413,8 @@
 
         // Speed row
         html += "<div class='wifi-tooltip-row wifi-tooltip-speed'>";
-        html += $"<span class='wifi-speed-rx'>\u2193 {result.DownloadMbps:F0}</span> \u00b7 ";
-        html += $"<span class='wifi-speed-tx'>\u2191 {result.UploadMbps:F0}</span> Mbps";
+        html += $"<span class='wifi-speed-rx'>\u2193 {DisplayFormatters.FormatMbpsCompact(result.DownloadMbps)}</span> \u00b7 ";
+        html += $"<span class='wifi-speed-tx'>\u2191 {DisplayFormatters.FormatMbpsCompact(result.UploadMbps)}</span> Mbps";
         html += "</div>";
 
         // Footer with time and links
@@ -3778,11 +4432,10 @@
         }
         if (!string.IsNullOrEmpty(result.DeviceHost))
         {
-            var ip = System.Net.WebUtility.HtmlEncode(result.DeviceHost);
             if (HideDashboardLinks)
-                html += $"<a href='/client-dashboard?ip={ip}&amp;tab=speed&amp;range=30d' class='map-popup-link'>Speed Results \u2192</a>";
+                html += $"<a href='{System.Net.WebUtility.HtmlEncode(ClientPerformanceLink.Href(result.ClientMac, result.DeviceHost, "tab=speed&range=30d"))}' class='map-popup-link'>Speed Results \u2192</a>";
             else
-                html += $"<a href='/client-dashboard?ip={ip}&amp;tab=signal&amp;range=30d' class='map-popup-link'>Client Performance \u2192</a>";
+                html += $"<a href='{System.Net.WebUtility.HtmlEncode(ClientPerformanceLink.Href(result.ClientMac, result.DeviceHost, "tab=signal&range=30d"))}' class='map-popup-link'>Client Performance \u2192</a>";
         }
         html += "</span>";
         html += "</div>";
@@ -3827,11 +4480,8 @@
             var htmlMac = System.Net.WebUtility.HtmlEncode(jsMac);
             html += $"<a href='javascript:void(0)' onclick='fpEditor._dotNetRef.invokeMethodAsync(\"OnSignalClientClick\",\"{htmlMac}\")' class='map-popup-link'>Client stats \u2192</a>";
         }
-        if (!HideDashboardLinks && !string.IsNullOrEmpty(point.ClientIp))
-        {
-            var ip = System.Net.WebUtility.HtmlEncode(point.ClientIp);
-            html += $"<a href='/client-dashboard?ip={ip}&amp;tab=signal&amp;range=30d' class='map-popup-link'>Client Performance \u2192</a>";
-        }
+        if (!HideDashboardLinks && ClientPerformanceLink.Href(point.ClientMac, point.ClientIp, "tab=signal&range=30d") is { } signalHref)
+            html += $"<a href='{System.Net.WebUtility.HtmlEncode(signalHref)}' class='map-popup-link'>Client Performance \u2192</a>";
         html += "</span>";
         html += "</div>";
         html += "</div>";
@@ -3839,6 +4489,37 @@
     }
 
     // ── Floor plan management ────────────────────────────────────────
+
+    // Roof shape or covering for the 3D map; an empty value is Auto.
+    private async Task OnRoofChange(ChangeEventArgs e, bool covering)
+    {
+        if (_selectedBuilding == null) return;
+        var v = e.Value?.ToString();
+        if (string.IsNullOrEmpty(v)) v = null;
+        if (covering) _selectedBuilding.RoofCovering = v; else _selectedBuilding.RoofShape = v;
+        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering, _selectedBuilding.Gutters);
+    }
+
+    // The selected building's elevation in feet (the field shows feet; meters are stored).
+    private string ElevationFt => (_selectedBuilding?.ElevationM is double m ? Math.Round(m * 3.28084, 1) : 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task OnElevationChange(ChangeEventArgs e)
+    {
+        if (_selectedBuilding == null) return;
+        if (!double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ft)) ft = 0;
+        var saved = await FloorPlanAdmin.UpdateBuildingElevationAsync(_selectedBuilding.Id, ft / 3.28084);
+        _selectedBuilding.ElevationM = saved?.ElevationM;
+        HeatmapCache.Invalidate();
+    }
+
+    // Gutters and downspouts on the 3D map: on, off, or empty for Auto.
+    private async Task OnGuttersChange(ChangeEventArgs e)
+    {
+        if (_selectedBuilding == null) return;
+        var v = e.Value?.ToString();
+        _selectedBuilding.Gutters = string.IsNullOrEmpty(v) ? null : v;
+        await FloorPlanAdmin.UpdateBuildingRoofAsync(_selectedBuilding.Id, _selectedBuilding.RoofShape, _selectedBuilding.RoofCovering, _selectedBuilding.Gutters);
+    }
 
     private async Task OnFloorMaterialChange(ChangeEventArgs e)
     {
@@ -3906,7 +4587,7 @@
 
     private async Task DeselectBuilding()
     {
-        if (_mode == "walls")
+        if (_mode is "walls" or "stairs" or "cabinets")
         {
             await ExitDrawMode();
             _mode = "view";
@@ -3930,7 +4611,7 @@
     /// </summary>
     private async Task ConfirmLeaveWhileDrawing(LocationChangingContext context)
     {
-        if (_mode != "walls" || !_mapInitialized) return;
+        if (_mode is not ("walls" or "stairs" or "cabinets") || !_mapInitialized) return;
         bool pending;
         try { pending = await JS.InvokeAsync<bool>("fpEditor.hasPendingWall"); }
         catch (JSException) { return; }
@@ -3966,12 +4647,28 @@
     {
         _newBuildingName = "";
         _showAddBuilding = true;
+        _focusNewBuilding = true;
+    }
+
+    // Enter creates the building as Create does (a blank name does nothing); Escape cancels.
+    private async Task OnNewBuildingKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.Repeat) await CreateBuilding();
+        else if (e.Key == "Escape") _showAddBuilding = false;
     }
 
     private async Task CreateBuilding()
     {
         _newBuildingName = _newBuildingName.Trim();
-        if (string.IsNullOrWhiteSpace(_newBuildingName)) return;
+        // One building per dialog: a second Enter or click while the first create awaits does nothing.
+        if (string.IsNullOrWhiteSpace(_newBuildingName) || !_showAddBuilding || _creatingBuilding) return;
+        _creatingBuilding = true;
+        try { await CreateBuildingCore(); }
+        finally { _creatingBuilding = false; }
+    }
+
+    private async Task CreateBuildingCore()
+    {
         // Seed the new building at a real location so its floors don't inherit a placeholder
         // center: a placed AP first, otherwise wherever the user has the map pointed. Only
         // fall back to the default when nothing better is available (genuinely empty map).
@@ -3997,7 +4694,7 @@
         _newFloorNumber = 1;
         _newFloorLabel = GetDefaultFloorLabel(1);
         _newFloorMaterial = "floor_wood";
-        await CreateFloor();
+        await CreateFloorCore();   // no Add Floor dialog here: the dialog guard does not apply
     }
 
     private async Task StartBuildingMove()
@@ -4051,7 +4748,23 @@
         return DisplayFormatters.FormatOrdinal(n) + " Floor";
     }
 
+    // Enter in the Label field creates the floor as Create does; Escape cancels.
+    private async Task OnNewFloorKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.Repeat) await CreateFloor();
+        else if (e.Key == "Escape") _showAddFloor = false;
+    }
+
     private async Task CreateFloor()
+    {
+        // One floor per dialog, as for a building.
+        if (_selectedBuilding == null || !_showAddFloor || _creatingFloor) return;
+        _creatingFloor = true;
+        try { await CreateFloorCore(); }
+        finally { _creatingFloor = false; }
+    }
+
+    private async Task CreateFloorCore()
     {
         if (_selectedBuilding == null) return;
         var lat = _selectedBuilding.CenterLatitude;
@@ -4091,11 +4804,13 @@
     {
         if (_selectedFloor == null) return;
         _showDeleteFloor = false;
-        // Exit draw/AP mode before deleting
-        if (_mode == "walls")
+        // Exit draw/AP mode before deleting. ExitDrawMode, not the bare JS call: it turns back on the
+        // heatmap that drawing paused and makes the overlays interactive again.
+        if (_mode is "walls" or "stairs" or "cabinets")
         {
-            await JS.InvokeVoidAsync("fpEditor.exitDrawMode");
+            await ExitDrawMode();
             _mode = "view";
+            _isDrawingShape = false;
         }
         else if (_mode == "aps" || _mode == "plan-aps")
         {
@@ -4144,11 +4859,12 @@
     {
         if (_selectedBuilding == null) return;
         _showDeleteBuilding = false;
-        // Exit draw/AP mode before deleting
-        if (_mode == "walls")
+        // Exit draw/AP mode before deleting, through ExitDrawMode so the heatmap drawing paused comes back.
+        if (_mode is "walls" or "stairs" or "cabinets")
         {
-            await JS.InvokeVoidAsync("fpEditor.exitDrawMode");
+            await ExitDrawMode();
             _mode = "view";
+            _isDrawingShape = false;
         }
         else if (_mode == "aps" || _mode == "plan-aps")
         {
@@ -4168,9 +4884,13 @@
 
     // ── Global floor picker ────────────────────────────────────────
 
+    // The buildings' floors, and any floor an AP or a planned AP is placed on (an AP upstairs where no floor is drawn
+    // yet), so every placed AP's floor can be picked.
     private IEnumerable<int> AllFloorNumbers => _buildings
         .SelectMany(b => b.Floors)
         .Select(f => f.FloorNumber)
+        .Concat(_apMarkers.Where(a => a.Latitude.HasValue && a.Longitude.HasValue).Select(a => a.Floor ?? 1))
+        .Concat(_plannedAps.Select(p => p.Floor))
         .Distinct()
         .OrderByDescending(n => n);
 
@@ -4240,10 +4960,16 @@
             await ToggleImagePositionMode();
         else if (_mode == "walls")
             await ToggleWallDrawMode();
+        else if (_mode == "stairs")
+            await ToggleStairsDrawMode();
+        else if (_mode == "cabinets")
+            await ToggleCabinetsDrawMode();
         else if (_mode == "aps")
             await ToggleApEditMode();
         else if (_mode == "plan-aps")
             await TogglePlanApMode();
+        else if (_selectedImage != null)
+            await DeselectImage();
         else if (_selectedBuilding != null)
             await DeselectBuilding();
         else if (_isFullscreen)
@@ -4267,10 +4993,21 @@
         await OnBuildingChanged(new ChangeEventArgs { Value = buildingId.ToString() });
     }
 
+    /// <summary>The map's fullscreen button (floorPlanEditor.js, under the address search).</summary>
+    [JSInvokable]
+    public Task ToggleFullscreenFromJs() => ToggleFullscreen();
+
+    /// <summary>The map's fit button (floorPlanEditor.js, under the fullscreen button).</summary>
+    [JSInvokable]
+    public Task FitMapToContentFromJs() => FitMapToContent();
+
     private async Task ToggleFullscreen()
     {
+        // Before the layout changes, so the proportional zoom below compares old and new size.
+        await JS.InvokeVoidAsync("fpEditor.snapshotSize");
         _isFullscreen = !_isFullscreen;
         StateHasChanged();
+        await JS.InvokeVoidAsync("fpEditor.setFullscreenState", _isFullscreen);
         // Leaflet needs to recalculate its container size after layout change
         await Task.Delay(50);
         await JS.InvokeVoidAsync("fpEditor.invalidateSizeProportional");
@@ -4320,7 +5057,7 @@
 
     private async Task OnEditorKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape" && _mode == "walls" && _isDrawingShape)
+        if (e.Key == "Escape" && (_mode is "walls" or "stairs" or "cabinets") && _isDrawingShape)
         {
             // Same as Finish Shape - commit current wall and stay in draw mode
             await JS.InvokeVoidAsync("fpEditor.commitCurrentWall");
@@ -4423,6 +5160,10 @@
         public string Name { get; set; } = "";
         public double CenterLatitude { get; set; }
         public double CenterLongitude { get; set; }
+        public string? RoofShape { get; set; }
+        public string? RoofCovering { get; set; }
+        public string? Gutters { get; set; }
+        public double? ElevationM { get; set; }
         public List<FloorDto> Floors { get; set; } = new();
     }
 
@@ -4441,6 +5182,10 @@
         public bool HasImage { get; set; }
         public bool HasOverlayImages { get; set; }
         public string FloorMaterial { get; set; } = "floor_wood";
+        /// <summary>The floor's real ceiling height when an import set it; null = the standard wall height.</summary>
+        public double? HeightM { get; set; }
+        public string? StairsJson { get; set; }
+        public string? CabinetsJson { get; set; }
     }
 
     private class FloorImageDto
@@ -4455,6 +5200,7 @@
         public double Opacity { get; set; } = 0.7;
         public double RotationDeg { get; set; }
         public string? CropJson { get; set; }
+        public bool Mirrored { get; set; }
         public int SortOrder { get; set; }
     }
 

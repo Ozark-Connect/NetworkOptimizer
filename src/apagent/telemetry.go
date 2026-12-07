@@ -223,10 +223,14 @@ type Table struct {
 	identity map[string]identityRecord
 	vaps     []VapState
 	radios   []RadioState
-	scans    []RadioScan
-	scansAt  time.Time
-	ap       ApInfo
-	tiers    TierStatus
+	// mcaRadios is the last mca-dump radio table as parsed; radios is rebuilt from it.
+	mcaRadios []RadioState
+	scans     []RadioScan
+	scansAt   time.Time
+	ap        ApInfo
+	tiers     TierStatus
+	// thermal is replaced whole on each slow-tier pass and never mutated, so readers share it.
+	thermal *ThermalState
 
 	// prevCounters survives ApplySlow, which replaces the radio table wholesale. Without it the
 	// delta window would reset on every pass and the CCA wedge would never be visible.
@@ -237,6 +241,15 @@ type Table struct {
 	// prevCounters: ApplySlow replaces the radio table wholesale, and the center is re-applied
 	// to the fresh table on every pass rather than being lost between slow-tier reads.
 	centers map[string]iwChannel
+
+	// toolCounters is the last radio-stats tool pass and the deltas it produced, by radio. The tools
+	// run on the slow tier but ApplySlow runs every mca-dump pass, so they are re-applied to each
+	// fresh radio table; dropped there, a reader saw them only until the next pass.
+	toolCounters   map[string]map[string]int64
+	toolSources    map[string][]string
+	toolDeltas     map[string]map[string]int64
+	toolDeltaSecs  float64
+	toolCountersAt time.Time
 
 	// fabricVaps are uplink VAPs found by SSID on the last mca-dump pass (fabricVapsBySsid). Always
 	// empty on an AP that names its uplink vwire*, where isFabricVap already covers it.
@@ -404,9 +417,9 @@ func (t *Table) ApplySlow(snap McaSnapshot, now time.Time) {
 
 	t.vaps = snap.Vaps
 	t.fabricVaps = fabricVapsBySsid(snap.Vaps)
-	t.radios = snap.Radios
+	t.mcaRadios = snap.Radios
 	t.scans, t.scansAt = snap.Scans, now
-	t.applyCentersLocked()
+	t.rebuildRadiosLocked()
 	if snap.Hostname != "" {
 		t.ap.Hostname = snap.Hostname
 	}
@@ -470,38 +483,26 @@ func (t *Table) ApplyBytes(readings map[string]StaBytes, now time.Time) {
 }
 
 // SetRadioCounters merges the radio-stats tools into the radio table and computes deltas against
-// the previous pass, which is what a CCA wedge is read from. Call it after every ApplySlow, with an
+// the previous pass, which is what a CCA wedge is read from. Call it every slow-tier pass, with an
 // empty map when the tools are unavailable: mca-dump's own cu_* counters still want deltas.
 func (t *Table) SetRadioCounters(counters map[string]map[string]int64, sources map[string][]string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	// A radio the tools answered for but neither mca-dump table listed still gets a row. Dropping
-	// it would hide a real radio; the flag says the row carries counters and nothing else.
-	known := make(map[string]bool, len(t.radios))
-	for _, r := range t.radios {
-		known[r.Name] = true
-	}
-	for name := range counters {
-		if !known[name] {
-			t.radios = append(t.radios, RadioState{Name: name, CounterOnly: true, CollectedAt: now})
-		}
-	}
+	t.toolCounters, t.toolSources, t.toolCountersAt = counters, sources, now
+	t.toolDeltas, t.toolDeltaSecs = map[string]map[string]int64{}, now.Sub(t.prevCountersAt).Seconds()
+	t.rebuildRadiosLocked()
 
-	elapsed := now.Sub(t.prevCountersAt).Seconds()
 	for i := range t.radios {
 		r := &t.radios[i]
-		if found, ok := counters[r.Name]; ok {
-			r.Counters = mergeCounters(r.Counters, found)
-			r.CounterSources = append(r.CounterSources, sources[r.Name]...)
-		}
 		if len(r.Counters) == 0 {
 			continue
 		}
 		if prev, ok := t.prevCounters[r.Name]; ok && !t.prevCountersAt.IsZero() {
 			if d := counterDeltas(prev, r.Counters); d != nil {
+				t.toolDeltas[r.Name] = d
 				r.Deltas = d
-				r.DeltaSeconds = elapsed
+				r.DeltaSeconds = t.toolDeltaSecs
 			}
 		}
 		snapshot := make(map[string]int64, len(r.Counters))
@@ -511,6 +512,44 @@ func (t *Table) SetRadioCounters(counters map[string]map[string]int64, sources m
 		t.prevCounters[r.Name] = snapshot
 	}
 	t.prevCountersAt = now
+}
+
+// rebuildRadiosLocked builds the served radio table from the last mca-dump pass plus the held tool
+// pass and iw centers. It always starts from copies of the mca-dump rows, so a re-applied tool pass
+// never stacks on an earlier one. Caller holds t.mu.
+func (t *Table) rebuildRadiosLocked() {
+	t.radios = make([]RadioState, 0, len(t.mcaRadios)+len(t.toolCounters))
+	known := make(map[string]bool, len(t.mcaRadios))
+	for _, r := range t.mcaRadios {
+		r.Counters = copyCounters(r.Counters)
+		r.CounterSources = append([]string(nil), r.CounterSources...)
+		t.radios = append(t.radios, r)
+		known[r.Name] = true
+	}
+	// A radio the tools answered for but neither mca-dump table listed still gets a row. Dropping
+	// it would hide a real radio; the flag says the row carries counters and nothing else.
+	for name := range t.toolCounters {
+		if !known[name] {
+			t.radios = append(t.radios, RadioState{Name: name, CounterOnly: true, CollectedAt: t.toolCountersAt})
+		}
+	}
+
+	for i := range t.radios {
+		r := &t.radios[i]
+		if found, ok := t.toolCounters[r.Name]; ok {
+			r.Counters = mergeCounters(r.Counters, found)
+			r.CounterSources = append(r.CounterSources, t.toolSources[r.Name]...)
+		}
+		if d, ok := t.toolDeltas[r.Name]; ok {
+			r.Deltas = d
+			r.DeltaSeconds = t.toolDeltaSecs
+		}
+		if len(r.Counters) > 0 && !t.toolCountersAt.IsZero() {
+			at := t.toolCountersAt
+			r.CountersAt = &at
+		}
+	}
+	t.applyCentersLocked()
 }
 
 // SetRadioCenters records one `iw dev` pass and applies it to the radio table. An empty pass keeps
@@ -1036,6 +1075,20 @@ func (t *Table) Ap() ApInfo {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.ap
+}
+
+// SetThermal holds the latest temperature pass for /radios.
+func (t *Table) SetThermal(state *ThermalState) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.thermal = state
+}
+
+// Thermal returns the latest temperature pass, or nil before the first slow-tier pass.
+func (t *Table) Thermal() *ThermalState {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.thermal
 }
 
 func (t *Table) Tiers() TierStatus {

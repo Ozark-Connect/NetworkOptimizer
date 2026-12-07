@@ -71,6 +71,19 @@ public class YamlConverterTests
     }
 
     [Fact]
+    public void DownloadedFile_SplitsInto_EachCollectionsOwnExport()
+    {
+        // The Edit tab measures an upload's edit marks against each collection exported alone, so an
+        // untouched download must split into exactly those texts.
+        var state = Site();
+        var segments = YamlConverter.SplitByCollection(YamlConverter.Export(state, null, includeSecrets: false), []);
+
+        segments.Should().HaveCountGreaterThan(1);
+        foreach (var (def, text) in segments)
+            text.Should().Be(YamlConverter.Export(state, [def.Key], includeSecrets: false), def.Key);
+    }
+
+    [Fact]
     public void Export_StripsReferenceSuffix_AndRedactsSecrets()
     {
         var yaml = YamlConverter.Export(Site(), ["wlanconf"], includeSecrets: false);

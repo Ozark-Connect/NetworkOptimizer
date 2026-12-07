@@ -467,7 +467,13 @@ public static class PhysicalLinkScorer
         if (input.SignalQuality is not int quality)
             return new PhysicalLinkResult(NullFactor(factorWeight, "cellular modem not reporting signal yet"), issues);
 
-        double score = Math.Clamp(quality, 0, 100);
+        // The composite hits 100 only with every metric at its best, so the curve tops out at 95 and
+        // keeps a gentle slope through the excellent band (80+) instead of scoring 1:1.
+        double score = CellularQualityScore(quality);
+
+        // Sustained-dip cap, as optical's worst-sample rule: a bad stretch pulls the median's score down.
+        if (input.SignalQualityWorst is int worst && worst < quality)
+            score = Math.Min(score, 0.5 * (score + CellularQualityScore(worst)));
 
         if (quality < 25)
             issues.Add(new IspHealthIssue
@@ -499,6 +505,11 @@ public static class PhysicalLinkScorer
             Factor(factorWeight, (int)Math.Round(score), $"Signal {quality}/100{modeBit}", desc),
             issues);
     }
+
+    /// <summary>Cellular signal quality (0-100 composite) to factor score. Anchors sit on the Cellular
+    /// Stats bands: 80 excellent, 60 good, 40 fair, 25 the poor-signal alert line.</summary>
+    internal static double CellularQualityScore(double quality) => ScoreCurve.Interpolate(Math.Clamp(quality, 0, 100),
+        (0, 0), (10, 20), (25, 55), (40, 75), (60, 88), (80, 95), (90, 98), (95, 100), (100, 100));
 
     // ---------------------------------------------------------------------------
     // Satellite (Starlink)

@@ -26,6 +26,14 @@ public class DestinationCardTests
         card!.Should().NotContainKey("data-dest-link");
     }
 
+    [Fact]
+    public void TraceFrom_RidesTheCard_OnlyWhenGiven()
+    {
+        LiveTrafficLinks.DestinationCard("203.0.113.7", traceFrom: "agent:4:7")!
+            .Should().Contain("data-dest-from", "agent:4:7");
+        LiveTrafficLinks.DestinationCard("203.0.113.7")!.Should().NotContainKey("data-dest-from");
+    }
+
     [Theory]
     [InlineData("192.168.1.10")]
     [InlineData("10.0.0.1")]

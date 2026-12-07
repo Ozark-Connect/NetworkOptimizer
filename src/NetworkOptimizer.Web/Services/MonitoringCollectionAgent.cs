@@ -55,6 +55,7 @@ public class MonitoringCollectionAgent : BackgroundService
     private readonly Monitoring.DeviceStateAlertEvaluator _deviceStateAlertEvaluator;
     private readonly Monitoring.WanLinkSpeedAlertEvaluator _wanLinkSpeedAlertEvaluator;
     private readonly Monitoring.GatewayLinkSpeedSnapshots _linkSpeedSnapshots = new();
+    private readonly Monitoring.LanHealth.LanPortSnapshotRecorder _lanPortSnapshots = new();
     private readonly ICredentialProtectionService _credentialProtection;
     private readonly LocalProbeExecutor _localProbe;
     private readonly NetworkOptimizer.Web.Services.Monitoring.MonitoringAlertEvaluator _alertEvaluator;
@@ -74,6 +75,9 @@ public class MonitoringCollectionAgent : BackgroundService
 
     // Counter delta cache for server-side rate computation. Key = "deviceMac/ifName".
     private readonly ConcurrentDictionary<string, InterfaceRateCalculator.State> _counterCache = new();
+    private readonly ConcurrentDictionary<string, ErrorCounterGuard> _errorGuards = new();
+    private readonly Monitoring.SiteCounterStepGuards _counterSteps;
+    private readonly ConcurrentDictionary<string, Monitoring.CounterSpikeGuard<(UniFiDeviceResponse Device, InterfaceMetrics Iface)>> _spikeGuards = new();
     private readonly FanSpeedGuard _fanGuard = new();
     private bool _fabricSeeded;
     // Per-target last-probed time, for per-target poll intervals on a shared loop.
@@ -174,6 +178,7 @@ public class MonitoringCollectionAgent : BackgroundService
         ApAgent.ApAgentTelemetryRegistry apAgentTelemetryRegistry,
         Monitoring.PathLocalization.PathEpisodeRegistry pathEpisodeRegistry,
         Auditing.IAuditLogger audit,
+        Monitoring.CounterStepGuardRegistry counterStepRegistry,
         ILoggerFactory loggerFactory,
         ILogger<MonitoringCollectionAgent> logger,
         string siteSlug = SiteManagementService.DefaultSiteSlug)
@@ -206,6 +211,7 @@ public class MonitoringCollectionAgent : BackgroundService
         _tunnelRouting = tunnelRouting;
         _apAgentTelemetry = apAgentTelemetryRegistry.GetFor(_siteSlug);
         _pathEpisodes = pathEpisodeRegistry.GetFor(_siteSlug);
+        _counterSteps = counterStepRegistry.GetFor(_siteSlug);
         _loggerFactory = loggerFactory;
         _logger = logger;
     }
@@ -496,6 +502,7 @@ public class MonitoringCollectionAgent : BackgroundService
         // Configure InfluxDB client (no-op if already configured)
         if (!_influx.IsConfigured)
             await _influx.ReconfigureAsync(ct);
+        await _counterSteps.EnsureLoadedAsync(ct);
 
         // Update the per-port rate cache from the UniFi API port_table for every
         // switch / gateway. Used below to compute AP backhaul rates from the upstream
@@ -1007,6 +1014,10 @@ public class MonitoringCollectionAgent : BackgroundService
                 double? mem = ss != null ? ParseJsonDouble(ss.Mem) : null;
                 long? uptime = ss != null ? (long?)ParseJsonDouble(ss.Uptime) : null;
                 double? temp = ParseDeviceTemperature(device);
+                // The AP Agent supplies this access point's CPU temperature; a console reading would
+                // interleave a second sensor on the same line.
+                if (temp != null && device.DeviceType == NetworkOptimizer.Core.Enums.DeviceType.AccessPoint
+                    && _apAgentTelemetry.ReportsCpuTemperature(mac)) temp = null;
 
                 // SNMP devices that actually returned health data: only supplement
                 // temp for switches and gateways. Some gateways (e.g., the UDM family)
@@ -1128,25 +1139,29 @@ public class MonitoringCollectionAgent : BackgroundService
                     ? port.PortIdx.ToString()
                     : (port.Name ?? string.Empty);
                 if (string.IsNullOrEmpty(sfpPortName)) continue;
-                var sfpCategory = existingSfps.TryGetValue((sfpMac, sfpPortName), out var sfpRow)
-                    ? sfpRow.Category : SfpCategory.Standard;
-                // The module's chosen sensor; DDM whenever the attached ONT reported none this cycle.
-                var alertTempC = sfpRow?.UseOntTemperature == true
-                    && ponSupplemental.TryGetValue((sfpMac, sfpPortName), out var sfpPon)
-                    && sfpPon.TemperatureC.HasValue
-                        ? sfpPon.TemperatureC
-                        : port.SfpTemperature;
-                try
+                // DDM alerts follow the module's Monitored setting on the SFP Modules card; a new
+                // standard module starts unmonitored, so it alerts only once the user opts it in.
+                if (existingSfps.TryGetValue((sfpMac, sfpPortName), out var sfpRow) && sfpRow.IsMonitoredOnt)
                 {
-                    await _sfpAlertEvaluator.EvaluateAsync(
-                        sfpMac, sfpPortName, device.Name, sfpCategory,
-                        port.SfpRxPower, port.SfpTxPower, alertTempC, sfpThresholds, ct);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "SFP alert evaluation failed for {Mac} port {Port}", sfpMac, sfpPortName);
+                    // The module's chosen sensor; DDM whenever the attached ONT reported none this cycle.
+                    var alertTempC = sfpRow.UseOntTemperature
+                        && ponSupplemental.TryGetValue((sfpMac, sfpPortName), out var sfpPon)
+                        && sfpPon.TemperatureC.HasValue
+                            ? sfpPon.TemperatureC
+                            : port.SfpTemperature;
+                    try
+                    {
+                        await _sfpAlertEvaluator.EvaluateAsync(
+                            sfpMac, sfpPortName, device.Name, sfpRow.Category,
+                            port.SfpRxPower, port.SfpTxPower, alertTempC, sfpThresholds, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "SFP alert evaluation failed for {Mac} port {Port}", sfpMac, sfpPortName);
+                    }
                 }
 
+                // The ONT config's own alert, so it runs whatever the module's Monitored setting.
                 // The module's own DDM RX, never the ONT's fallback: the question is whether the
                 // optics still read light while the ONT's page has stopped answering.
                 foreach (var poll in attachedPolls.Where(p => p.DeviceMac == sfpMac && p.PortName == sfpPortName))
@@ -1365,17 +1380,24 @@ public class MonitoringCollectionAgent : BackgroundService
             list.Add(c);
         }
         var portClients = new Dictionary<(string DeviceMac, int Port), MonitoringLiveStats.PortClient>();
+        IReadOnlyDictionary<string, string> displayNames = new Dictionary<string, string>();
+        if (wiredByPort.Count > 0)
+        {
+            try { displayNames = await ClientDisplayNameCache.GetAsync(_connectionService.Client, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogDebug(ex, "WiFi tier: client display names unavailable"); }
+        }
         foreach (var (key, list) in wiredByPort)
         {
             if (list.Count != 1) continue;
             var pc = list[0];
-            var pcName = !string.IsNullOrWhiteSpace(pc.Name) ? pc.Name
-                : !string.IsNullOrWhiteSpace(pc.Hostname) ? pc.Hostname : pc.Mac;
+            // Empty when nothing names it: Port Statistics then takes LAN Health's name, the history name, then its MAC.
+            var pcName = ClientNames.For(pc, displayNames.GetValueOrDefault(pc.Mac.ToLowerInvariant())) ?? string.Empty;
             // BestIp falls back ip -> last_ip -> fixed_ip, so fixed/reservation devices
             // (no live DHCP lease) still resolve, matching the UniFi client table.
             portClients[key] = new MonitoringLiveStats.PortClient(pc.Mac, pc.BestIp ?? string.Empty, pcName);
         }
-        _liveStats.RecordPortClients(portClients);
+        _liveStats.RecordPortClients(portClients,
+            wiredByPort.Where(kv => kv.Value.Count > 1).ToDictionary(kv => kv.Key, kv => kv.Value.Count));
 
         long tickOffset = 0; // nanosecond offset per client to avoid InfluxDB dedup
         foreach (var c in clients)
@@ -2212,6 +2234,23 @@ public class MonitoringCollectionAgent : BackgroundService
         if (string.IsNullOrEmpty(ifName)) return (null, null);
         var mac = NormalizeMac(device.Mac);
 
+        // A read with counters jumped far above their last values waits for the next read, which shows whether the
+        // device answered a glitch; a held read returns no rate this poll. KEEP IN SYNC with AgentProbeResultSink.
+        var spikes = _spikeGuards.GetOrAdd($"{mac}/{ifName}", _ => new());
+        (double? RateInBps, double? RateOutBps) rates = (null, null);
+        foreach (var r in spikes.Offer((device, iface), Monitoring.CounterStepGuard.Reading.Of(
+                     iface.InOctets, iface.OutOctets, iface.InUcastPkts, iface.OutUcastPkts,
+                     iface.InMulticastPkts, iface.OutMulticastPkts, iface.InBroadcastPkts, iface.OutBroadcastPkts), now))
+            rates = WriteInterfaceSample(r.Sample.Device, r.Sample.Iface, r.Counters, r.At);
+        return rates;
+    }
+
+    private (double? RateInBps, double? RateOutBps) WriteInterfaceSample(
+        UniFiDeviceResponse device, InterfaceMetrics iface, Monitoring.CounterStepGuard.Reading read, DateTime now)
+    {
+        var ifName = iface.MonitoredName!;
+        var mac = NormalizeMac(device.Mac);
+
         // Compute rate from previous snapshot. The calculator handles 32-bit wrap,
         // unchanged-counter holds, genuine resets, and single-sample SNMP glitches
         // (which would otherwise inject impossible terabit/sec spikes or poison the
@@ -2220,11 +2259,25 @@ public class MonitoringCollectionAgent : BackgroundService
         bool hcCounters = iface.UsesHcCounters;
         long speedBps = iface.ResolvedSpeedBps;
 
+        // Every reader below (rates, error guard, live cache, the stored series) takes the counters with any false
+        // whole-step jump from the device's SNMP agent removed.
+        var (c, stepRemoved) = _counterSteps.Correct(mac, ifName, read, now, speedBps);
+        long inOctets = c[Monitoring.CounterStepGuard.Counter.BytesIn], outOctets = c[Monitoring.CounterStepGuard.Counter.BytesOut];
+        long ucastIn = c[Monitoring.CounterStepGuard.Counter.UcastIn], ucastOut = c[Monitoring.CounterStepGuard.Counter.UcastOut];
+        long mcastIn = c[Monitoring.CounterStepGuard.Counter.McastIn], mcastOut = c[Monitoring.CounterStepGuard.Counter.McastOut];
+        long bcastIn = c[Monitoring.CounterStepGuard.Counter.BcastIn], bcastOut = c[Monitoring.CounterStepGuard.Counter.BcastOut];
+
         InterfaceRateCalculator.State? prevState =
-            _counterCache.TryGetValue(key, out var cached) ? cached : null;
+            !stepRemoved && _counterCache.TryGetValue(key, out var cached) ? cached : null;
         var calc = InterfaceRateCalculator.Compute(
-            prevState, iface.InOctets, iface.OutOctets, now, hcCounters, speedBps);
+            prevState, inOctets, outOctets, now, hcCounters, speedBps);
         _counterCache[key] = calc.NewState;
+        var guard = _errorGuards.GetOrAdd(key, _ => new ErrorCounterGuard());
+        if (calc.Outcome == InterfaceRateCalculator.Outcome.ResetConfirmed && prevState is { } before)
+        {
+            guard.OctetsReset(before.InOctets, before.OutOctets);
+            _counterSteps.CountersReset(mac, ifName);
+        }
 
         double? rateInBps = calc.RateInBps;
         double? rateOutBps = calc.RateOutBps;
@@ -2264,29 +2317,31 @@ public class MonitoringCollectionAgent : BackgroundService
         if (calc.IsUntrusted)
             return (rateInBps, rateOutBps);
 
+        var counters = guard.Check(inOctets, outOctets, iface.InErrors, iface.OutErrors, iface.InDiscards, iface.OutDiscards, now);
         _ = _influx.WriteInterfaceCountersAsync(
             deviceMac: mac,
             ifName: ifName,
             portId: iface.PortId,
             direction: InterfaceDirection.Unknown, // topology-driven direction set in a later build
-            bytesIn: iface.InOctets,
-            bytesOut: iface.OutOctets,
+            bytesIn: inOctets,
+            bytesOut: outOctets,
             rateInBps: rateInBps,
             rateOutBps: rateOutBps,
             speedBps: speedBps > 0 ? speedBps : null,
             operStatus: iface.OperStatus,
-            errorsIn: iface.InErrors,
-            errorsOut: iface.OutErrors,
-            discardsIn: iface.InDiscards,
-            discardsOut: iface.OutDiscards,
+            errorsIn: counters.ErrorsIn,
+            errorsOut: counters.ErrorsOut,
+            discardsIn: counters.DiscardsIn,
+            discardsOut: counters.DiscardsOut,
             hcCounters: hcCounters,
-            ucastPktsIn: iface.InUcastPkts > 0 ? iface.InUcastPkts : null,
-            ucastPktsOut: iface.OutUcastPkts > 0 ? iface.OutUcastPkts : null,
-            mcastPktsIn: iface.InMulticastPkts > 0 ? iface.InMulticastPkts : null,
-            mcastPktsOut: iface.OutMulticastPkts > 0 ? iface.OutMulticastPkts : null,
-            bcastPktsIn: iface.InBroadcastPkts > 0 ? iface.InBroadcastPkts : null,
-            bcastPktsOut: iface.OutBroadcastPkts > 0 ? iface.OutBroadcastPkts : null,
-            timestamp: now);
+            ucastPktsIn: ucastIn > 0 ? ucastIn : null,
+            ucastPktsOut: ucastOut > 0 ? ucastOut : null,
+            mcastPktsIn: mcastIn > 0 ? mcastIn : null,
+            mcastPktsOut: mcastOut > 0 ? mcastOut : null,
+            bcastPktsIn: bcastIn > 0 ? bcastIn : null,
+            bcastPktsOut: bcastOut > 0 ? bcastOut : null,
+            timestamp: now,
+            lastChange: iface.LastChange > 0 ? iface.LastChange : null);
 
         // Live port-state resilience for gateways: when UniFi's last poll says the port is
         // down or disabled, mark the live port down - UNLESS the SNMP frame counters moved
@@ -2316,14 +2371,14 @@ public class MonitoringCollectionAgent : BackgroundService
             SpeedBps = speedBps > 0 ? speedBps : (long?)null,
             RateInBps = rateInBps,
             RateOutBps = rateOutBps,
-            BytesIn = iface.InOctets,
-            BytesOut = iface.OutOctets,
-            UcastPktsIn = iface.InUcastPkts,
-            UcastPktsOut = iface.OutUcastPkts,
-            McastPktsIn = iface.InMulticastPkts,
-            McastPktsOut = iface.OutMulticastPkts,
-            BcastPktsIn = iface.InBroadcastPkts,
-            BcastPktsOut = iface.OutBroadcastPkts,
+            BytesIn = inOctets,
+            BytesOut = outOctets,
+            UcastPktsIn = ucastIn,
+            UcastPktsOut = ucastOut,
+            McastPktsIn = mcastIn,
+            McastPktsOut = mcastOut,
+            BcastPktsIn = bcastIn,
+            BcastPktsOut = bcastOut,
             ErrorsIn = iface.InErrors,
             ErrorsOut = iface.OutErrors,
             DiscardsIn = iface.InDiscards,
@@ -2566,6 +2621,15 @@ public class MonitoringCollectionAgent : BackgroundService
         {
             _logger.LogDebug(ex, "Gateway link speed pass failed for site {Slug}", _siteSlug);
         }
+
+        try
+        {
+            _lanPortSnapshots.Record(all, _influx, now);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN port snapshot pass failed for site {Slug}", _siteSlug);
+        }
     }
 
     // WAN profiles for the link speed pass, re-read on a throttle: they change only when the
@@ -2705,10 +2769,12 @@ public class MonitoringCollectionAgent : BackgroundService
 
     // Per-device-type high-temperature alert threshold (Celsius). Null falls back to
     // DeviceHealthAlertEvaluator.DefaultDeviceTempHighC inside the evaluator.
-    private static double? ResolveTempThreshold(MonitoringSettings settings, NetworkOptimizer.Core.Enums.DeviceType type) =>
-        type == NetworkOptimizer.Core.Enums.DeviceType.Gateway
-            ? settings.GatewayTempHighC
-            : settings.SwitchTempHighC;
+    private static double? ResolveTempThreshold(MonitoringSettings settings, NetworkOptimizer.Core.Enums.DeviceType type) => type switch
+    {
+        NetworkOptimizer.Core.Enums.DeviceType.Gateway => settings.GatewayTempHighC,
+        NetworkOptimizer.Core.Enums.DeviceType.AccessPoint => settings.ApTempHighC,
+        _ => settings.SwitchTempHighC,
+    };
 
     /// <summary>
     /// Seeds the live SFP cache from the latest persisted <c>sfp</c> points (last 6 h)

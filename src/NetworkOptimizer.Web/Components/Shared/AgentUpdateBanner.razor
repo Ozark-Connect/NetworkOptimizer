@@ -66,15 +66,15 @@
     private List<Site> _requiredSites = new();
     private List<Site> _optionalSites = new();
 
-    private static string LatestDisplay => AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgentVersion);
+    private static string LatestDisplay => AppVersionInfo.AgentVersionForDisplay(AppVersionInfo.LatestAgent);
 
     // The release that carries the agent change is the one whose notes say what it adds.
     private static string ReleaseNotesHref =>
-        $"https://github.com/Ozark-Connect/NetworkOptimizer/releases/tag/v{AppVersionInfo.LatestAgentVersion}";
+        $"https://github.com/Ozark-Connect/NetworkOptimizer/releases/tag/v{AppVersionInfo.LatestAgent}";
 
     // Keyed to the version it announces, so a dismissal retires this notice only: the next
     // LatestAgentVersion bump is a new notice and shows again.
-    private static string OptionalHintKey => $"{UiHintKeys.AgentUpdateAvailablePrefix}{AppVersionInfo.LatestAgentVersion}";
+    private static string OptionalHintKey => $"{UiHintKeys.AgentUpdateAvailablePrefix}{AppVersionInfo.LatestAgent}";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -107,7 +107,7 @@
             {
                 if (VersionUtilities.IsOlderThan(agent.LastVersion, AppVersionInfo.RequiredAgentVersion))
                     required.Add(agent.SiteId);
-                else if (VersionUtilities.IsOlderThan(agent.LastVersion, AppVersionInfo.LatestAgentVersion))
+                else if (AppVersionInfo.IsBehindLatestAgent(agent.LastVersion))
                     optional.Add(agent.SiteId);
             }
             optional.ExceptWith(required);

@@ -315,6 +315,15 @@ public class SshProbeExecutor : IProbeExecutor
             };
         }
 
+        var first = await RunTraceAsync(target, cap, maxHops, perHopTimeout, totalDeadline, probesPerHop, ipv4Only: false, ct);
+        return TracerouteOutputParser.NoIpv6RouteOnBind(first, target)
+            ? await RunTraceAsync(target, cap, maxHops, perHopTimeout, totalDeadline, probesPerHop, ipv4Only: true, ct)
+            : first;
+    }
+
+    private async Task<TracerouteResult> RunTraceAsync(ProbeTarget target, ProbeCapability cap, int maxHops,
+        TimeSpan? perHopTimeout, TimeSpan? totalDeadline, int? probesPerHop, bool ipv4Only, CancellationToken ct)
+    {
         var waitSec = Math.Max(1, (int)(perHopTimeout?.TotalSeconds ?? 2));
         string modeFlag = target.Mode switch
         {
@@ -324,6 +333,7 @@ public class SshProbeExecutor : IProbeExecutor
         };
 
         var parts = new List<string> { "traceroute", $"-m {maxHops}", $"-w {waitSec}" };
+        if (ipv4Only) parts.Insert(1, "-4");
         // Omitted unless asked for, so every existing caller runs the command it always has. A
         // UniFi device's busybox traceroute sends no more than 3 a hop; a caller that wants more
         // samples takes more rounds instead.
@@ -338,6 +348,11 @@ public class SshProbeExecutor : IProbeExecutor
         // it reached; an SSH command timeout would discard all of them. The SSH limit sits beyond it.
         var onBox = Math.Max(3, (int)overall.TotalSeconds - 1);
         var result = await _ssh.ExecuteCommandAsync(_connection, $"timeout {onBox} {cmd}", overall + TimeSpan.FromSeconds(5), ct);
+        if (OldBusyBoxTimeout(result.Output + result.Error))
+        {
+            // BusyBox before 1.30 (UniFi Device Bridge firmware) takes the seconds only as "-t N".
+            result = await _ssh.ExecuteCommandAsync(_connection, $"timeout -t {onBox} {cmd}", overall + TimeSpan.FromSeconds(5), ct);
+        }
         if (!result.Output.Contains("traceroute to", StringComparison.OrdinalIgnoreCase)
             && (result.Output + result.Error).Contains("timeout", StringComparison.OrdinalIgnoreCase)
             && (result.Output + result.Error).Contains("not found", StringComparison.OrdinalIgnoreCase))
@@ -349,6 +364,13 @@ public class SshProbeExecutor : IProbeExecutor
         var output = string.IsNullOrWhiteSpace(result.Output) ? result.Error : result.Output;
         return TracerouteOutputParser.Parse(output ?? string.Empty, target, Vantage, target.Mode);
     }
+
+    /// <summary>
+    /// An old BusyBox <c>timeout</c> read "timeout 9 traceroute ..." as a program named "9":
+    /// <c>timeout: can't execute '9': No such file or directory</c>.
+    /// </summary>
+    internal static bool OldBusyBoxTimeout(string? output) =>
+        output != null && output.Contains("timeout: can't execute", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Quotes a value for one level of shell quoting. Never use it inside a nested

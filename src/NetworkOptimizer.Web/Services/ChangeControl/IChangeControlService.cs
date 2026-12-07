@@ -83,10 +83,11 @@ public interface IChangeControlService
 
     /// <summary>
     /// Edit tab: the YAML of one collection to start from, per-collection object counts, and the
-    /// editor's completion schema (JSON, see <see cref="YamlConverter.EditSchema"/>).
+    /// editor's completion schema (JSON, see <see cref="YamlConverter.EditSchema"/>). FileYaml is the same
+    /// collection as Download writes it, which an uploaded file's edit marks are measured against.
     /// </summary>
     [RequireRole(Roles.Operator)]
-    Task<(string Yaml, Dictionary<string, int> Counts, string Schema)> GetEditBaseAsync(int? snapshotId, string collection, CancellationToken cancellationToken = default);
+    Task<(string Yaml, Dictionary<string, int> Counts, string Schema, string FileYaml)> GetEditBaseAsync(int? snapshotId, string collection, CancellationToken cancellationToken = default);
 
     /// <summary>Edit tab's Add: a new object of the collection as YAML, from the Console's create defaults (see <see cref="NewObjects"/>).</summary>
     [RequireRole(Roles.Operator)]

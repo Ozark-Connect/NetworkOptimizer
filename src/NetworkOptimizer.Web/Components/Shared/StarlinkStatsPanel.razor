@@ -313,6 +313,7 @@
     private List<NetworkOptimizer.Storage.Models.StarlinkConfiguration> configuredTerminals = new();
     private int currentIndex = 0;
     private System.Threading.Timer? _refreshTimer;
+    private bool _disposed;
 
     private ElementReference mapCanvas;
     private IJSObjectReference? _mapModule;
@@ -333,6 +334,9 @@
     {
         await LoadStats();
         await OnDataLoaded.InvokeAsync();
+
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
 
         // Picks up cached stats from background polling, and reloads the configs so a
         // Disable/Enable toggle in Settings reaches the card without a page refresh.
@@ -596,6 +600,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         _refreshTimer?.Dispose();
         if (_mapModule != null)
         {

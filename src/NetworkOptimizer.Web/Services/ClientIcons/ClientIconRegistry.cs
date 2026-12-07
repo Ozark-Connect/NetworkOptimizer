@@ -430,7 +430,7 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             var mac = ClientIconMap.NormalizeMac(row.Mac);
             var category = detection.DetectDeviceType(row).Category;
             var body = ClientBodyClass.For(category, DevTypeId(row, fingerprints),
-                string.IsNullOrEmpty(row.Name) ? row.Hostname : row.Name);
+                string.IsNullOrEmpty(row.Name) ? row.Hostname : row.Name, ProductName(row, fingerprints));
             var saysNothing = category == ClientDeviceCategory.Unknown && ReferenceEquals(body, ClientBodyClass.Small);
             if (!saysNothing || !result.ContainsKey(mac))
                 result[mac] = body;
@@ -445,6 +445,12 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             && fingerprints.DevIds.TryGetValue(chosen.ToString(), out var entry)
             && int.TryParse(entry.DevTypeId, out var type)
             ? type : row.DevCat;
+
+    /// <summary>UniFi's product name for a client: the device the user picked for it, else the fingerprinted one.</summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "client dev_id_override, else dev_id, keys fingerprint dev_ids[].name")]
+    private static string? ProductName(UniFiClientResponse row, UniFiFingerprintDatabase? fingerprints) =>
+        fingerprints != null && (row.DevIdOverride ?? row.DevId) is { } id
+            && fingerprints.DevIds.TryGetValue(id.ToString(), out var entry) ? entry.Name : null;
 
     private static bool SameIcons(Dictionary<string, ClientIconRef> a, Dictionary<string, ClientIconRef> b) =>
         a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var other) && other == kv.Value);
@@ -517,8 +523,17 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
 
     private async Task<bool> DownloadAsync(string url, string path)
     {
+        var (ok, missing) = await DownloadOnceAsync(url, path);
+        // A catalog icon with no large render takes its smaller one rather than none.
+        if (!ok && missing && ClientIconSource.FallbackUrl(url) is { } fallback)
+            (ok, _) = await DownloadOnceAsync(fallback, path);
+        return ok;
+    }
+
+    private async Task<(bool Ok, bool Missing)> DownloadOnceAsync(string url, string path)
+    {
         if (!ClientIconSource.IsAllowedSource(url))
-            return Fail(path, "host not allowed", url);
+            return (Fail(path, "host not allowed", url), false);
 
         await _fetchSlots.WaitAsync();
         try
@@ -529,25 +544,25 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "image/png")
             {
                 var missing = response.StatusCode == System.Net.HttpStatusCode.NotFound || response.IsSuccessStatusCode;
-                return Fail(path, $"{(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType}", url, missing);
+                return (Fail(path, $"{(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType}", url, missing), missing);
             }
             if (response.Content.Headers.ContentLength > MaxImageBytes)
-                return Fail(path, "too large", url);
+                return (Fail(path, "too large", url), false);
 
             var bytes = await response.Content.ReadAsByteArrayAsync();
             if (bytes.Length > MaxImageBytes || !bytes.AsSpan().StartsWith(PngSignature))
-                return Fail(path, "not a PNG", url);
+                return (Fail(path, "not a PNG", url), false);
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
             await File.WriteAllBytesAsync(temp, bytes);
             File.Move(temp, path, overwrite: true);
             _retryAt.TryRemove(path, out _);
-            return true;
+            return (true, false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
         {
-            return Fail(path, ex.Message, url);
+            return (Fail(path, ex.Message, url), false);
         }
         finally
         {
@@ -639,9 +654,11 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             : Path.Combine(_sitesRoot, slug, "client-icons");
 
     private string MapFile(string slug) => Path.Combine(SiteDir(slug), "clients.json");
-    private string CustomDir(string slug) => Path.Combine(SiteDir(slug), "custom");
+    // Icon files sit under the fetched size, so a new ClientIconSource.Size fetches afresh rather than serving old files.
+    private string CustomDir(string slug) => Path.Combine(SiteDir(slug), "custom", IconSizeDir);
     private string SharedDir => Path.Combine(_dataDir, "client-icons", "shared");
-    private string SharedPath(string key) => Path.Combine(SharedDir, key + ".png");
+    private static readonly string IconSizeDir = ClientIconSource.Size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private string SharedPath(string key) => Path.Combine(SharedDir, IconSizeDir, key + ".png");
     private string SitePath(string slug, string key) => Path.Combine(CustomDir(slug), key + ".png");
     private string PathFor(string slug, ClientIconRef icon) => icon.SiteOwned ? SitePath(slug, icon.Key) : SharedPath(icon.Key);
 }

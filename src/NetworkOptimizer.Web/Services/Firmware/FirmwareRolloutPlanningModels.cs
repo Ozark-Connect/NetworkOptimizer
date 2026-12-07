@@ -349,6 +349,27 @@ public static class MacNormalizer
 /// </summary>
 public class RolloutPlanDocument
 {
+    /// <summary>Reads a stored plan document; an empty or unreadable one reads as a new, empty document.</summary>
+    public static RolloutPlanDocument Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return new RolloutPlanDocument();
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<RolloutPlanDocument>(json) ?? new RolloutPlanDocument();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return new RolloutPlanDocument();
+        }
+    }
+
+    /// <summary>
+    /// Why the health check holds the plan's current start, or null. Read from
+    /// <see cref="HealthPostponeReason"/> only while the plan still waits for the start the hold set.
+    /// </summary>
+    public string? HealthHoldReasonFor(DateTime? scheduledStartAt) =>
+        HealthPostponeReason is { } reason && HealthPostponedStartAt is { } heldTo && scheduledStartAt == heldTo ? reason : null;
+
     public List<PlanChannelGroup> ChannelGroups { get; set; } = [];
     public List<PlanWave> Waves { get; set; } = [];
     public List<PlanMeshRepair> MeshRepairs { get; set; } = [];
@@ -450,6 +471,21 @@ public class RolloutPlanDocument
     /// which wave it is releasing, and cleared when it is released.
     /// </summary>
     public int? WaitingApprovalWave { get; set; }
+
+    /// <summary>
+    /// Why the start-time health check last held this plan, for the banner on Firmware Rollout. Null when it
+    /// never held the plan.
+    /// </summary>
+    public string? HealthPostponeReason { get; set; }
+
+    /// <summary>What held the start, alongside <see cref="HealthPostponeReason"/>.</summary>
+    public RolloutHealthSource? HealthPostponeSource { get; set; }
+
+    /// <summary>
+    /// The start the health hold moved the plan to. The banner shows only while the plan still waits for this
+    /// start, so any later reschedule (Set Time, Advance 24h, Postpone) retires it without clearing anything.
+    /// </summary>
+    public DateTime? HealthPostponedStartAt { get; set; }
 
     /// <summary>
     /// The start the fixed pre-start reminder has already gone out for. Keyed to the start rather

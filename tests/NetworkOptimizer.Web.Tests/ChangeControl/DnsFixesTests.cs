@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using NetworkOptimizer.Audit;
+using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ChangeControl;
 using Xunit;
 
@@ -142,6 +143,51 @@ public class DnsFixesTests
         fix.Notes.Should().Contain("Guest: a guest network, left alone (Allow Guest / Hotspot Public DNS is on in Settings).");
     }
 
+    private static DnsCheckExclusions Excluding(int[]? dnat = null, int[]? doh = null, int[]? dotDoq = null) =>
+        new((dnat ?? []).ToHashSet(), (doh ?? []).ToHashSet(), (dotDoq ?? []).ToHashSet());
+
+    [Fact]
+    public void AVlanExcludedFromDotDoq_IsLeftAlone()
+    {
+        var fix = DnsFixes.Build(PerZoneSite(), IssueTypes.DnsNoDotBlock, exclusions: Excluding(dotDoq: [100]))!;
+
+        fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Select(p => p["source"]!["zone_id"]!.ToString()).Should().Equal("z-mgmt");
+        fix.Notes.Should().Contain("Guest: excluded from this DNS check in Settings, so it is left alone.");
+    }
+
+    [Fact]
+    public void TheNativeNetwork_IsVlan1_ForExclusions()
+    {
+        var fix = DnsFixes.Build(PerZoneSite(), IssueTypes.DnsNoDoqBlock, exclusions: Excluding(dotDoq: [1]))!;
+
+        fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Select(p => p["source"]!["zone_id"]!.ToString()).Should().Equal("z-hot");
+    }
+
+    [Fact]
+    public void ADohExclusion_DoesNotNarrowTheDotFix()
+    {
+        var fix = DnsFixes.Build(PerZoneSite(), IssueTypes.DnsNoDotBlock, exclusions: Excluding(doh: [1, 100]))!;
+
+        fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Select(p => p["source"]!["zone_id"]!.ToString()).Should().BeEquivalentTo(["z-mgmt", "z-hot"]);
+    }
+
+    [Fact]
+    public void Dnat_AVlanExcludedFromDnat_LeavesNothingToFix() =>
+        DnsFixes.Build(PerZoneSite(), IssueTypes.DnsDnatPartialCoverage, exclusions: Excluding(dnat: [100]))
+            .Should().BeNull("Guest, the only network without a redirect, is excluded");
+
+    [Fact]
+    public void ExclusionList_AddsAndRemovesOneVlan_Sorted()
+    {
+        DnsCheckExclusions.With("200, 30", 100, excluded: true).Should().Be("30, 100, 200");
+        DnsCheckExclusions.With("30, 100, 200", 100, excluded: false).Should().Be("30, 200");
+        DnsCheckExclusions.With(null, 5, excluded: true).Should().Be("5");
+        DnsCheckExclusions.With("30, junk, 5000", 30, excluded: false).Should().Be("", "invalid entries are dropped, as the audit drops them");
+    }
+
     [Fact]
     public void ANetworkUniFiFlagsAsGuest_IsLeftAlone_WhenGuestsAreAllowedPublicDns()
     {
@@ -220,6 +266,54 @@ public class DnsFixesTests
         fix.Desired.Get("firewall_policy").Should().NotContain(p => p["_id"]!.ToString().StartsWith("fix-p-game-"));
         fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-new-"))
             .Select(p => p["source"]!["zone_id"]!.ToString()).Should().Contain("z-int", "Home has no DoH block, the game block aside");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Doh_ABlockOnADynamicNetworkList_CoversItsZone_OnceTheListIsResolved(bool resolved)
+    {
+        const string url = "https://example.com/lists/doh.txt";
+        var site = PerZoneSite();
+        site.Collections["firewallgroup"].Add(new JsonObject
+        {
+            ["_id"] = "g-doh", ["name"] = "DoH List", ["group_type"] = "address-group", ["source"] = "dynamic", ["url"] = url,
+        });
+        var block = Block("p-doh-ip", "[DNS] Block DoH from IoT", "z-untr", "z-ext", "443");
+        block["destination"] = new JsonObject
+        {
+            ["zone_id"] = "z-ext", ["matching_target"] = "IP", ["matching_target_type"] = "OBJECT", ["ip_group_id"] = "g-doh",
+            ["port_matching_type"] = "SPECIFIC", ["port"] = "443",
+        };
+        site.Collections["firewall_policy"].Add(block);
+        if (resolved)
+            site.DynamicListMembers[ConfigState.DynamicListKey("address-group", url)] =
+                ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220"];
+
+        var fix = DnsFixes.Build(site, IssueTypes.DnsNoDohBlock, ["dns.google", "cloudflare-dns.com"])!;
+
+        var zones = fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Select(p => p["source"]!["zone_id"]!.ToString()).ToList();
+        if (resolved) zones.Should().NotContain("z-untr", "the dynamic list already blocks DoH for IoT");
+        else zones.Should().Contain("z-untr");
+        fix.Desired.Get("firewallgroup").Single()["group_members"].Should().BeNull("resolved members are never written back");
+    }
+
+    [Fact]
+    public void DynamicListMembers_AreKeptByType_AndUrl_AndCarriedByClone()
+    {
+        var site = PerZoneSite();
+        site.Collections["firewallgroup"].Add(new JsonObject
+        {
+            ["_id"] = "g1", ["name"] = "List", ["group_type"] = "address-group", ["source"] = "dynamic", ["url"] = "https://example.com/new.txt",
+        });
+        site.DynamicListMembers[ConfigState.DynamicListKey("address-group", "https://example.com/old.txt")] = ["192.0.2.1"];
+        site.DynamicListMembers[ConfigState.DynamicListKey("ipv6-address-group", "https://example.com/new.txt")] = ["2001:db8::1"];
+
+        ZonePaths.FirewallGroups(site.Clone())["g1"].GroupMembers.Should().BeEmpty("neither the URL nor the type matches");
+
+        site.DynamicListMembers[ConfigState.DynamicListKey("address-group", "https://example.com/new.txt")] = ["192.0.2.9"];
+        ZonePaths.FirewallGroups(site.Clone())["g1"].GroupMembers.Should().Equal("192.0.2.9");
     }
 
     [Fact]

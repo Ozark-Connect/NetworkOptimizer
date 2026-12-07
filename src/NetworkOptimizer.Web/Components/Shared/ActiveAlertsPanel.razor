@@ -102,6 +102,7 @@
     private bool _loading = true;
     private readonly HashSet<int> _busyIds = [];
     private System.Threading.Timer? _pollTimer;
+    private bool _disposed;
 
     // Opens the alert itself on Active Alerts, ringed, rather than the top of the list.
     private void OpenAlert(int alertId) => Navigation.NavigateTo($"/alerts?tab=active&alert={alertId}");
@@ -120,6 +121,9 @@
     {
         await LoadAsync();
         _loading = false;
+
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
 
         _pollTimer = new System.Threading.Timer(async _ =>
         {
@@ -222,7 +226,11 @@
         }
     }
 
-    public void Dispose() => _pollTimer?.Dispose();
+    public void Dispose()
+    {
+        _disposed = true;
+        _pollTimer?.Dispose();
+    }
 }
 
 <style>

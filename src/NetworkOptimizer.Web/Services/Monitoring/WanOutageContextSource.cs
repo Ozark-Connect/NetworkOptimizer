@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
@@ -28,12 +29,14 @@ internal sealed record WanOutageHopInfo(int Depth, IReadOnlySet<string> Ancestor
 /// Everything the WAN outage evaluator needs from the site's database, loaded as one snapshot
 /// and cached by the evaluator. <see cref="HopsByTargetId"/> is keyed by
 /// <c>MonitoringTarget.TargetId</c>; targets absent from it have no trace-map position.
+/// <see cref="CarrierModemMacByWan"/> maps a WAN key to the UniFi cellular modem carrying it.
 /// </summary>
 internal sealed record WanOutageContext(
     string PrimaryWanKey,
     IReadOnlyDictionary<string, WanOutageWanInfo> Wans,
     IReadOnlyDictionary<string, WanOutageHopInfo> HopsByTargetId,
-    IReadOnlyDictionary<string, string> AccessNeighborIpByWan)
+    IReadOnlyDictionary<string, string> AccessNeighborIpByWan,
+    IReadOnlyDictionary<string, string>? CarrierModemMacByWan = null)
 {
     public static readonly WanOutageContext Empty = new(
         GatewayWanHelper.DefaultWanKey,
@@ -133,7 +136,70 @@ public class WanOutageContextSource
         foreach (var dc in discoveryContexts.Where(d => !string.IsNullOrEmpty(d.L2NeighborIp)))
             accessNeighbors[GatewayWanHelper.WanInterfaceKeyFromKey(dc.WanInterface)] = dc.L2NeighborIp!;
 
-        return new WanOutageContext(primaryKey, wans, hops, accessNeighbors);
+        return new WanOutageContext(primaryKey, wans, hops, accessNeighbors, CarrierModems(siteSlug));
+    }
+
+    private readonly ConcurrentDictionary<string, (DateTime At, IReadOnlyDictionary<string, string>? Map)> _carrierModems =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _carrierModemGate = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan CarrierModemTtl = TimeSpan.FromMinutes(5);
+    // A console that was not connected is asked again sooner: it usually connects shortly after start-up.
+    private static readonly TimeSpan CarrierModemMissTtl = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CarrierModemReadTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The UniFi cellular modem carrying each WAN, keyed by WAN key, as last read from the site's
+    /// console. Never await the console here: the evaluator runs on an agent's tunnel read loop,
+    /// and a console request that travels back over that tunnel waits on the loop it is blocking.
+    /// A stale or missing answer starts a background read that a later call picks up. Null until a
+    /// read lands or while the console is not connected: no rollout then quiets that WAN's alert.
+    /// </summary>
+    internal virtual IReadOnlyDictionary<string, string>? CarrierModems(string siteSlug)
+    {
+        var hasCache = _carrierModems.TryGetValue(siteSlug, out var cached);
+        if (!hasCache || DateTime.UtcNow - cached.At >= (cached.Map == null ? CarrierModemMissTtl : CarrierModemTtl))
+            _ = RefreshCarrierModemsAsync(siteSlug);
+        return hasCache ? cached.Map : null;
+    }
+
+    /// <summary>
+    /// Reads the carrier modems for a site off the caller's thread (fired from
+    /// <see cref="CarrierModems"/>). Single-flight per site. A read that fails keeps the last
+    /// answer and still advances the timestamp, so a console that is down is not asked on every pass.
+    /// </summary>
+    private async Task RefreshCarrierModemsAsync(string siteSlug)
+    {
+        var gate = _carrierModemGate.GetOrAdd(siteSlug, _ => new SemaphoreSlim(1, 1));
+        if (!await gate.WaitAsync(0)) return;
+        try
+        {
+            // Leave the caller's thread before the first console call, which can complete inline.
+            await Task.Yield();
+            var map = _carrierModems.TryGetValue(siteSlug, out var cached) ? cached.Map : null;
+            try
+            {
+                using var cts = new CancellationTokenSource(CarrierModemReadTimeout);
+                using var scope = _scopeFactory.CreateScope();
+                var registry = scope.ServiceProvider.GetRequiredService<SiteConnectionRegistry>();
+                if (registry.TryGetExisting(siteSlug, out var connection)
+                    && connection.IsConnected && connection.Client is { } client)
+                {
+                    var devices = await client.GetDevicesAsync(cts.Token);
+                    var networks = (await connection.GetNetworksAsync(cts.Token)).Where(n => n.IsWan && n.Enabled);
+                    map = CellularModemCarriers.ModemMacByWanGroup(devices, networks.Select(n => ((string?)n.WanNetworkgroup, n.LanTunnelWanDevice)))
+                        .ToDictionary(kv => KeyFromGroup(kv.Key), kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "WAN carrier modems unavailable for outage context; continuing without them");
+            }
+            _carrierModems[siteSlug] = (DateTime.UtcNow, map);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     /// <summary>

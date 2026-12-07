@@ -92,6 +92,16 @@ public class AuditRequest
     public List<int>? DnatExcludedVlanIds { get; init; }
 
     /// <summary>
+    /// Optional: VLAN IDs to exclude from the DoH blocking check
+    /// </summary>
+    public List<int>? DohExcludedVlanIds { get; init; }
+
+    /// <summary>
+    /// Optional: VLAN IDs to exclude from the DoT and DoQ blocking checks
+    /// </summary>
+    public List<int>? DotDoqExcludedVlanIds { get; init; }
+
+    /// <summary>
     /// Optional: Additional IPs to accept as valid DNAT DNS redirect targets.
     /// Use for DNS VIPs (keepalived, HAProxy, anycast) or DNS servers not in
     /// LAN DNS configuration. IPs are added to the valid-target set used by
@@ -162,6 +172,11 @@ public class AuditRequest
     /// Used to validate zone assumptions and identify DMZ/Hotspot networks.
     /// </summary>
     public List<UniFiFirewallZone>? FirewallZones { get; init; }
+
+    /// <summary>
+    /// Optional: Port Automations from the v2 port-automations API (Network 11.1+); empty or null on older apps.
+    /// </summary>
+    public List<UniFiPortAutomation>? PortAutomations { get; init; }
 
     /// <summary>
     /// Optional: User overrides for network purpose classification.

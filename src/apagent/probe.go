@@ -15,6 +15,7 @@ const (
 	ProbeUbus        = "ubus"
 	ProbeStahtd      = "stahtd"
 	ProbeAthstats    = "athstats"
+	ProbeThermal     = "thermal"
 )
 
 // ProbeResult is one capability, resolved by behavior. Only the hostapd control socket is fatal;
@@ -109,6 +110,7 @@ func refreshProbes(ctx context.Context, cfg *Config, previous ProbeSet) ProbeSet
 
 	set.Results = append(set.Results, probeStahtd(cfg, now))
 	set.Results = append(set.Results, probeAthstats(ctx, set.Radios, now))
+	set.Results = append(set.Results, thermalProbeResult(collectThermal(ctx, set.Radios, now), now))
 
 	return set
 }
@@ -239,29 +241,38 @@ func probeStahtd(cfg *Config, now time.Time) ProbeResult {
 }
 
 func probeAthstats(ctx context.Context, radios []string, now time.Time) ProbeResult {
+	return probeRadioCounters(radios, now, func(name string, args ...string) (string, error) {
+		return runCommand(ctx, 10*time.Second, name, args...)
+	})
+}
+
+// probeRadioCounters passes when any radio answers. A radio turned off in the console stays in the
+// radio list and answers nothing, while the collector reads every radio on its own.
+func probeRadioCounters(radios []string, now time.Time, run func(name string, args ...string) (string, error)) ProbeResult {
 	r := ProbeResult{Name: ProbeAthstats, CheckedAt: now, Degrades: "no radio health"}
 	if len(radios) == 0 {
 		r.Detail = "no radio discovered to probe against"
 		return r
 	}
-	radio := radios[0]
 
-	if out, err := runCommand(ctx, 10*time.Second, "athstats", "-i", radio); err == nil {
-		if found := matchedRadioCounters(out); len(found) > 0 {
-			r.Available = true
-			r.Detail = fmt.Sprintf("athstats -i %s: %s", radio, strings.Join(found, ", "))
-			return r
+	for _, radio := range radios {
+		if out, err := run("athstats", "-i", radio); err == nil {
+			if found := matchedRadioCounters(out); len(found) > 0 {
+				r.Available = true
+				r.Detail = fmt.Sprintf("athstats -i %s: %s", radio, strings.Join(found, ", "))
+				return r
+			}
+		}
+		// apstats needs a LEVEL flag: bare -R is AP level and carries no cycle counters at all, which
+		// answers successfully with nothing useful rather than failing.
+		if out, err := run("apstats", "-r", "-i", radio); err == nil {
+			if found := matchedRadioCounters(out); len(found) > 0 {
+				r.Available = true
+				r.Detail = fmt.Sprintf("apstats -r -i %s: %s", radio, strings.Join(found, ", "))
+				return r
+			}
 		}
 	}
-	// apstats needs a LEVEL flag: bare -R is AP level and carries no cycle counters at all, which
-	// answers successfully with nothing useful rather than failing.
-	if out, err := runCommand(ctx, 10*time.Second, "apstats", "-r", "-i", radio); err == nil {
-		if found := matchedRadioCounters(out); len(found) > 0 {
-			r.Available = true
-			r.Detail = fmt.Sprintf("apstats -r -i %s: %s", radio, strings.Join(found, ", "))
-			return r
-		}
-	}
-	r.Detail = fmt.Sprintf("neither athstats -i %s nor apstats -r -i %s returned known counters", radio, radio)
+	r.Detail = fmt.Sprintf("neither athstats -i nor apstats -r -i returned known counters on %s", strings.Join(radios, ", "))
 	return r
 }

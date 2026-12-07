@@ -336,6 +336,7 @@ public class NetworkPathAnalyzer : INetworkPathAnalyzer
                         NetworkName = gatewayNetwork?.Name,
                         VlanId = gatewayNetwork?.VlanId,
                         IsWired = true,
+                        IsGateway = true,
                         DiscoveredAt = DateTime.UtcNow
                     };
                     _logger.LogInformation("Server position: the gateway itself ({Name}, {Ip}) - gateway-resident server",
@@ -543,17 +544,7 @@ public class NetworkPathAnalyzer : INetworkPathAnalyzer
                 path.DestinationNetworkName = clientNetwork?.Name ?? targetClient.Network;
             }
 
-            // Detect inter-VLAN routing
-            // Check by VLAN ID if both are set, or by network name if different,
-            // or by IP subnet if source and destination are on different subnets
-            bool differentVlans = path.SourceVlanId.HasValue && path.DestinationVlanId.HasValue &&
-                                  path.SourceVlanId != path.DestinationVlanId;
-            bool differentNetworks = !string.IsNullOrEmpty(path.SourceNetworkName) &&
-                                     !string.IsNullOrEmpty(path.DestinationNetworkName) &&
-                                     !path.SourceNetworkName.Equals(path.DestinationNetworkName, StringComparison.OrdinalIgnoreCase);
-            bool differentSubnets = AreDifferentSubnets(path.SourceHost, path.DestinationHost);
-
-            if (differentVlans || differentNetworks || differentSubnets)
+            if (RequiresRouting(path, serverPosition.IsGateway))
             {
                 path.RequiresRouting = true;
                 var gateway = topology.Devices.FirstOrDefault(d => d.Type == DeviceType.Gateway);
@@ -1117,6 +1108,12 @@ public class NetworkPathAnalyzer : INetworkPathAnalyzer
         string? resolvedWanGroup = null,
         CancellationToken cancellationToken = default)
     {
+        // A remote client on a gateway-terminated VPN is in no client list: its test runs in over the WAN, through
+        // the gateway, and back out. Tailscale is left alone: whether its test crossed this site is not recorded.
+        var remote = await TryCalculateRemoteWanClientPathAsync(clientIp, resolvedWanGroup, cancellationToken);
+        if (remote != null)
+            return remote;
+
         // Get the LAN path (client → gateway) and apply snapshot for stable WiFi rates
         var path = await CalculatePathToGatewayAsync(clientIp, cancellationToken);
 
@@ -1251,6 +1248,90 @@ public class NetworkPathAnalyzer : INetworkPathAnalyzer
         }
 
         return path;
+    }
+
+    private async Task<NetworkPath?> TryCalculateRemoteWanClientPathAsync(
+        string clientIp, string? resolvedWanGroup, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var topology = await GetTopologyAsync(cancellationToken);
+            if (topology == null || FindClient(topology, clientIp) != null || FindDevice(topology, clientIp) != null)
+                return null;
+            var rawDevices = await GetRawDevicesAsync(cancellationToken);
+            var path = BuildRemoteWanClientPath(clientIp, topology, rawDevices, resolvedWanGroup);
+            if (path == null)
+                return null;
+
+            await EnrichDeviceSettingsAsync(path.Hops, rawDevices, cancellationToken);
+            AnnotateLagMembership(path.Hops, rawDevices);
+            CalculateBottleneck(path);
+            _logger.LogInformation("WAN client path calculated for remote {Type} client {Client}: WAN -> gateway -> VPN",
+                path.Hops[^1].Type, clientIp);
+            return path;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Remote WAN client path failed for {Client}; falling back to the LAN path", clientIp);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The path of a Client WAN Test from a Teleport or remote-user VPN client: WAN, then the gateway that terminates
+    /// the tunnel, then the VPN hop for the client. Null for any other client, Tailscale included.
+    /// </summary>
+    internal NetworkPath? BuildRemoteWanClientPath(
+        string clientIp, NetworkTopology topology, Dictionary<string, UniFiDeviceResponse> rawDevices, string? resolvedWanGroup)
+    {
+        if (ClassifyVpnClient(clientIp, topology, _tailnetPeer) is not (HopType.Teleport or HopType.Vpn))
+            return null;
+        var gateway = topology.Devices.FirstOrDefault(d => d.Type == DeviceType.Gateway);
+        var vpnHop = DetectAndCreateVpnHop(clientIp, topology, rawDevices, resolvedWanGroup: resolvedWanGroup);
+        if (gateway == null || vpnHop == null)
+            return null;
+
+        var (wanDownloadMbps, wanUploadMbps) = GetWanSpeed(topology, rawDevices, resolvedWanGroup: resolvedWanGroup);
+        var wanNetwork = topology.Networks.FirstOrDefault(n =>
+                n.IsWan && n.WanNetworkgroup != null &&
+                n.WanNetworkgroup.Equals(resolvedWanGroup ?? "WAN", StringComparison.OrdinalIgnoreCase))
+            ?? topology.Networks.FirstOrDefault(n => n.IsPrimaryWan);
+
+        var wanHop = new NetworkHop
+        {
+            Order = 0,
+            Type = HopType.Wan,
+            DeviceName = !string.IsNullOrEmpty(wanNetwork?.Name) ? wanNetwork.Name : "WAN",
+            IngressSpeedMbps = wanDownloadMbps > 0 ? wanDownloadMbps : Math.Max(wanDownloadMbps, wanUploadMbps),
+            EgressSpeedMbps = wanUploadMbps > 0 ? wanUploadMbps : Math.Max(wanDownloadMbps, wanUploadMbps),
+            IngressPortName = "WAN",
+            EgressPortName = "WAN",
+            SmartQueueEnabled = wanNetwork?.WanSmartqEnabled,
+            Notes = wanUploadMbps > 0
+                ? $"External speed test (WAN: {wanDownloadMbps}/{wanUploadMbps} Mbps)"
+                : "External speed test server"
+        };
+        var gatewayHop = new NetworkHop
+        {
+            Order = 1,
+            Type = HopType.Gateway,
+            DeviceMac = gateway.Mac,
+            DeviceName = gateway.Name,
+            DeviceModel = UniFiProductDatabase.GetBestProductName(gateway.Model, gateway.Shortname),
+            DeviceFirmware = gateway.Firmware,
+            DeviceIp = gateway.IpAddress,
+            Notes = "Terminates the VPN tunnel"
+        };
+        vpnHop.Order = 2;
+
+        return new NetworkPath
+        {
+            DestinationHost = clientIp,
+            SourceHost = gateway.IpAddress,
+            SourceMac = gateway.Mac,
+            IsExternalPath = true,
+            Hops = [wanHop, gatewayHop, vpnHop]
+        };
     }
 
     /// <summary>
@@ -1910,6 +1991,24 @@ public class NetworkPathAnalyzer : INetworkPathAnalyzer
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Whether the path crosses the gateway for L3 routing: the endpoints differ by VLAN ID,
+    /// network name, or /24 subnet. A gateway-resident server terminates the traffic itself,
+    /// so the gateway address it answers on can sit in another VLAN without any routing.
+    /// </summary>
+    internal static bool RequiresRouting(NetworkPath path, bool serverIsGateway)
+    {
+        if (serverIsGateway)
+            return false;
+
+        bool differentVlans = path.SourceVlanId.HasValue && path.DestinationVlanId.HasValue &&
+                              path.SourceVlanId != path.DestinationVlanId;
+        bool differentNetworks = !string.IsNullOrEmpty(path.SourceNetworkName) &&
+                                 !string.IsNullOrEmpty(path.DestinationNetworkName) &&
+                                 !path.SourceNetworkName.Equals(path.DestinationNetworkName, StringComparison.OrdinalIgnoreCase);
+        return differentVlans || differentNetworks || AreDifferentSubnets(path.SourceHost, path.DestinationHost);
     }
 
     /// <summary>
@@ -3388,5 +3487,9 @@ public class ServerPosition
     public string? NetworkName { get; set; }
     public int? VlanId { get; set; }
     public bool IsWired { get; set; }
+    /// <summary>
+    /// True when the iperf3 endpoint is the gateway itself (an agent-on-gateway install).
+    /// </summary>
+    public bool IsGateway { get; set; }
     public DateTime DiscoveredAt { get; set; }
 }

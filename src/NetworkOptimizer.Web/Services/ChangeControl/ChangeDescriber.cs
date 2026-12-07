@@ -42,6 +42,9 @@ public static partial class ChangeDescriber
         ["mgmt_network_id"] = "Management Network", ["config_network"] = "IP Settings", ["led_override"] = "LED",
         ["stp_priority"] = "STP Priority", ["poe_mode"] = "PoE", ["op_mode"] = "Operation", ["forward"] = "Tagged VLAN Management",
         ["portconf_id"] = "Port Profile", ["value"] = "Value", ["record_type"] = "Type", ["key"] = "Hostname",
+        // Port Automations (Network 11.1), as UniFi's form names them.
+        ["port_profile_id"] = "Port Profile", ["vendor_ids"] = "Vendors", ["mac_ouis"] = "Custom MAC OUI",
+        ["switch_macs"] = "Switches", ["device_tag_ids"] = "Device Tags", ["from_port"] = "First Port", ["to_port"] = "Last Port",
         ["source"] = "Source", ["destination"] = "Destination", ["schedule"] = "Schedule", ["logging"] = "Logging",
         ["protocol"] = "Protocol", ["ip_version"] = "IP Version", ["channel"] = "Channel", ["ht"] = "Channel Width",
         ["tx_power_mode"] = "TX Power", ["tx_power"] = "TX Power", ["min_rssi"] = "Min RSSI", ["min_rssi_enabled"] = "Min RSSI",
@@ -91,6 +94,7 @@ public static partial class ChangeDescriber
         ["slaac"] = "SLAAC", ["ra"] = "RA", ["pd"] = "PD", ["pppoe"] = "PPPoE", ["mss"] = "MSS", ["arp"] = "ARP",
         ["tftp"] = "TFTP", ["wins"] = "WINS", ["ptp"] = "PTP", ["dtim"] = "DTIM", ["bss"] = "BSS", ["uapsd"] = "U-APSD",
         ["sae"] = "SAE", ["psk"] = "PSK", ["wpa3"] = "WPA3", ["ssl"] = "SSL",
+        ["icmpv6"] = "ICMPv6", ["esp"] = "ESP", ["ah"] = "AH", ["sctp"] = "SCTP",
     };
 
     // Kept lowercase inside a title ("Lock Port to UniFi Device").
@@ -147,6 +151,8 @@ public static partial class ChangeDescriber
         }
         var leaf = path.Split('.')[^1];
         var head = path.Split('.')[0];
+        // On a WAN (Network 11.1+), tagged_networkconf_ids lists the VLAN Only Networks the ISP's VLANs pass through to.
+        if (path == "tagged_networkconf_ids" && (after ?? before)?["purpose"]?.ToString() == "wan") return "Passthrough VLANs";
         if (Labels.TryGetValue(leaf, out var label)) return label;
         if (head != leaf && Labels.TryGetValue(head, out var headLabel)) return $"{headLabel} {Humanize(leaf)}";
         return Humanize(leaf);
@@ -203,6 +209,9 @@ public static partial class ChangeDescriber
         if (string.IsNullOrEmpty(value)) return value;
         if (path != null && FieldValues.TryGetValue(path.Split('.')[^1], out var options) && options.TryGetValue(value, out var option))
             return option;
+        // A protocol as UniFi Network shows it: TCP, UDP, TCP/UDP, ICMP.
+        if (path != null && path.Split('.')[^1] is "protocol" or "protocol_v6" or "proto" && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            return value.Equals("tcp_udp", StringComparison.OrdinalIgnoreCase) ? "TCP/UDP" : Title(value.Replace('_', ' ').ToLowerInvariant());
         // Text a person typed (a port's name, a note) is shown exactly as written; only an empty one reads None.
         if (path != null && FreeText.Contains(path.Split('.')[^1]))
             return string.Equals(value, "none", StringComparison.Ordinal) ? "None" : value;

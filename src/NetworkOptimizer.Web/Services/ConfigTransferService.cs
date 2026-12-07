@@ -341,25 +341,9 @@ public class ConfigTransferService : IConfigTransferService
                 _logger.LogDebug("DB after history preservation: {Size} bytes (was {OriginalSize})", afterHistorySize, importedDbSize);
             }
 
-            // Replace files - must delete WAL/SHM BEFORE replacing the DB file.
-            // SQLite WAL contains page-level operations from the old database; if
-            // present when the new DB is opened, SQLite replays them against wrong
-            // pages and corrupts the schema.
             var targetDbPath = Path.Combine(_dataDirectory, "network_optimizer.db");
             _logger.LogDebug("Replacing DB: {Target}", targetDbPath);
-            var walPath = targetDbPath + "-wal";
-            var shmPath = targetDbPath + "-shm";
-            if (File.Exists(walPath))
-            {
-                File.Delete(walPath);
-                _logger.LogDebug("Deleted stale WAL file");
-            }
-            if (File.Exists(shmPath))
-            {
-                File.Delete(shmPath);
-                _logger.LogDebug("Deleted stale SHM file");
-            }
-            File.Copy(importedDbPath, targetDbPath, overwrite: true);
+            ReplaceDatabaseFile(importedDbPath, targetDbPath);
             _logger.LogDebug("DB replaced successfully");
 
             // Restore per-site databases from the archive (multi-site installs). Sites
@@ -473,11 +457,23 @@ public class ConfigTransferService : IConfigTransferService
     private static IEnumerable<string> TablesToPrune(ExportType type) =>
         type == ExportType.SettingsOnly ? CacheTables.Concat(HistoryTables) : CacheTables;
 
-    private async Task PruneTablesAsync(string dbPath, IEnumerable<string> tables)
+    /// <summary>
+    /// Connection string for a temp or staged copy that this service reads or deletes with File IO next.
+    /// Never pooled: a pooled connection keeps its write handle after dispose, and on Windows that
+    /// handle makes the next File.OpenRead or File.Delete of the file fail with a sharing violation.
+    /// </summary>
+    internal static string UnpooledConnectionString(string dbPath, bool readOnly = false) =>
+        new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Pooling = false,
+            Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate
+        }.ToString();
+
+    internal async Task PruneTablesAsync(string dbPath, IEnumerable<string> tables)
     {
         _logger.LogDebug("Pruning tables from temp DB copy: {Path}", dbPath);
-        var connStr = $"Data Source={dbPath}";
-        await using var conn = new SqliteConnection(connStr);
+        await using var conn = new SqliteConnection(UnpooledConnectionString(dbPath));
         await conn.OpenAsync();
 
         // Switch out of WAL mode so VACUUM produces a single clean file
@@ -575,10 +571,34 @@ public class ConfigTransferService : IConfigTransferService
                 await PreserveHistoryAsync(importedDbPath, targetDbPath);
 
             Directory.CreateDirectory(targetDir);
-            try { File.Delete(targetDbPath + "-wal"); } catch { /* ignore */ }
-            try { File.Delete(targetDbPath + "-shm"); } catch { /* ignore */ }
-            File.Copy(importedDbPath, targetDbPath, overwrite: true);
+            ReplaceDatabaseFile(importedDbPath, targetDbPath);
             _logger.LogDebug("Restored site DB: {Slug}", slug);
+        }
+    }
+
+    /// <summary>
+    /// Puts a staged database in place of a live one the app still has open. The copy lands beside the target first;
+    /// only then go the target's WAL and SHM (SQLite would replay the old WAL onto the new file). Deleted before a copy
+    /// that then failed, they left the running app without its WAL: disk I/O errors and uncheckpointed writes lost.
+    /// Outside Windows the copy is renamed over the target, since on macOS File.Copy over it needs an exclusive lock
+    /// that the app's own SQLite locks refuse. Windows refuses a rename over an open file, so it copies in place.
+    /// </summary>
+    internal static void ReplaceDatabaseFile(string sourcePath, string targetPath)
+    {
+        var staged = targetPath + ".importing";
+        File.Copy(sourcePath, staged, overwrite: true);
+        try
+        {
+            File.Delete(targetPath + "-wal");
+            File.Delete(targetPath + "-shm");
+            if (OperatingSystem.IsWindows())
+                File.Copy(staged, targetPath, overwrite: true);
+            else
+                File.Move(staged, targetPath, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(staged); } catch { /* ignore */ }
         }
     }
 
@@ -596,13 +616,12 @@ public class ConfigTransferService : IConfigTransferService
         await cmd.ExecuteNonQueryAsync();
     }
 
-    private async Task PreserveHistoryAsync(string importedDbPath, string currentDbPath)
+    internal async Task PreserveHistoryAsync(string importedDbPath, string currentDbPath)
     {
         _logger.LogDebug("Preserving history: attaching current DB {CurrentDb} to imported DB {ImportedDb}",
             currentDbPath, importedDbPath);
-        var connStr = $"Data Source={importedDbPath}";
 
-        await using var conn = new SqliteConnection(connStr);
+        await using var conn = new SqliteConnection(UnpooledConnectionString(importedDbPath));
         await conn.OpenAsync();
 
         // Attach the current database
@@ -642,7 +661,7 @@ public class ConfigTransferService : IConfigTransferService
     {
         var tableCounts = new Dictionary<string, int>();
 
-        using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
+        using var conn = new SqliteConnection(UnpooledConnectionString(dbPath, readOnly: true));
         conn.Open();
 
         // Get all user tables

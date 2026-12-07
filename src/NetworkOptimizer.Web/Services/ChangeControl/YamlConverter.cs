@@ -69,7 +69,9 @@ public static partial class YamlConverter
     {
         var segments = new List<(ConfigCollectionDef Def, StringBuilder Text)>();
         StringBuilder? current = null;
-        foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+        var lines = text.Replace("\r\n", "\n").Split('\n');
+        // The file's final newline ends its last line; it is not one more, empty line.
+        foreach (var line in lines.Length > 0 && lines[^1].Length == 0 ? lines[..^1] : lines)
         {
             if (line.Length > 0 && !char.IsWhiteSpace(line[0]) && line[0] is not ('#' or '-') && line.Contains(':'))
             {
@@ -238,8 +240,7 @@ public static partial class YamlConverter
         {
             // A group's heading survives its skipped fields and prints before its first written one.
             pending = heading ?? pending;
-            if (top && (key is "_id" or "id" or "site_id" || key == ConfigCollections.DeviceMetaField || def.IsReadOnly(o, key) && key is not "key")) continue;
-            if (top && def.HiddenInYaml?.Invoke(o, key) == true) continue;
+            if (top && !WritesTopField(def, o, key)) continue;
             if (ConfigDiffEngine.IsChurnField(key)) continue;
             // Never above the object's first field (the id: line of an ambiguous object does not count).
             if (pending != null && anyField) sb.Append(' ', indent).Append("# ").Append(pending).Append('\n');
@@ -260,6 +261,14 @@ public static partial class YamlConverter
         }
         if (first) { Prefix(); sb.Append("{}\n"); }
     }
+
+    /// <summary>The top-level fields an object's YAML writes, in no particular order.</summary>
+    public static IEnumerable<string> WrittenFields(ConfigCollectionDef def, JsonObject o) =>
+        o.Select(p => p.Key).Where(k => WritesTopField(def, o, k) && !ConfigDiffEngine.IsChurnField(k));
+
+    private static bool WritesTopField(ConfigCollectionDef def, JsonObject o, string key) =>
+        !(key is "_id" or "id" or "site_id" || key == ConfigCollections.DeviceMetaField || def.IsReadOnly(o, key) && key is not "key")
+        && def.HiddenInYaml?.Invoke(o, key) != true;
 
     /// <summary>
     /// An object's fields in YAML order, each with the heading of the group it starts (null inside a
@@ -799,9 +808,12 @@ public static partial class YamlConverter
                 continue;
             }
             var name = $"{def.Noun} {ConfigState.DisplayName(def, before)}";
-            result.Problems.Add(new YamlProblem("Error", fileName, Line(node), who == "UniFi"
-                ? $"{name} is managed by UniFi and cannot be edited here."
-                : $"{name} belongs to {who} and cannot be edited here."));
+            result.Problems.Add(new YamlProblem("Error", fileName, Line(node), who switch
+            {
+                "UniFi" => $"{name} is managed by UniFi and cannot be edited here.",
+                ConfigCollections.SiteManager => $"{name} is centrally managed by the Fabric and cannot be edited locally. Change it in Site Manager.",
+                _ => $"{name} belongs to {who} and cannot be edited here.",
+            }));
         }
 
         // An object removed from the file is deleted. Say what that does: nothing in a collection
@@ -853,6 +865,14 @@ public static partial class YamlConverter
                 if (DeleteCascade.CannotDelete(def, removed))
                 {
                     result.Problems.Add(new YamlProblem("Error", fileName, 1, $"{name} is built into UniFi and cannot be deleted."));
+                    continue;
+                }
+                // A Fabric pushes it back at the next sync, whatever its lock state (UniFi's wording, as PlanBuilder's note).
+                if (ConfigCollections.FabricTemplate(removed) != null)
+                {
+                    result.Problems.Add(new YamlProblem("Error", fileName, 1, ConfigCollections.FabricLocked(removed)
+                        ? $"{name}: created through Site Manager. Remove it from Site Manager, or it reappears after the next sync."
+                        : $"{name}: created through Site Manager. To permanently delete it, remove it from Site Manager."));
                     continue;
                 }
                 var id = ConfigState.IdOf(removed);

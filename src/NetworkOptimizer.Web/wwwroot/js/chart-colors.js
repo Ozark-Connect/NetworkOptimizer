@@ -19,3 +19,9 @@ export const eventColor = (severity) =>
             : resolve('--text-muted', '#5c5c66');
 
 export const chartSurfaceColor = () => resolve('--bg-tertiary', '#232326');
+
+// Wi-Fi band colors, the same ones the band badges use. Keyed "2g" / "5g" / "6g".
+export const bandColor = (band) =>
+    band === '2g' ? resolve('--band-24-color', '#fbbf24')
+        : band === '6g' ? resolve('--band-6-color', '#a855f7')
+            : resolve('--band-5-color', '#3b82f6');

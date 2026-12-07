@@ -6,6 +6,7 @@ using NetworkOptimizer.Audit.Dns;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Core;
 using NetworkOptimizer.UniFi.Models;
+using DynamicFirewallGroups = NetworkOptimizer.UniFi.DynamicFirewallGroups;
 
 namespace NetworkOptimizer.Web.Services.ChangeControl;
 
@@ -136,12 +137,28 @@ public static class ZonePaths
 
     private const int FirstCustomIndex = 10000;
 
-    /// <summary>The state's firewall groups by ID, typed as the Audit reads them. A console can list one twice; the first stands.</summary>
+    /// <summary>
+    /// The state's firewall groups by ID, typed as the Audit reads them, each dynamic Network List with the members the
+    /// live read resolved for it (<see cref="ConfigState.DynamicListMembers"/>). A console can list one twice; the first stands.
+    /// </summary>
     public static Dictionary<string, UniFiFirewallGroup> FirewallGroups(ConfigState state)
     {
         var groups = new Dictionary<string, UniFiFirewallGroup>();
-        foreach (var group in ImpactAnalyzer.Typed<UniFiFirewallGroup>(state, "firewallgroup") ?? [])
+        foreach (var group in WithDynamicMembers(state, ImpactAnalyzer.Typed<UniFiFirewallGroup>(state, "firewallgroup") ?? []))
             if (group.Id.Length > 0) groups.TryAdd(group.Id, group);
+        return groups;
+    }
+
+    /// <summary>
+    /// Fills each dynamic Network List in <paramref name="groups"/> from <see cref="ConfigState.DynamicListMembers"/>, by
+    /// type and URL: a list whose URL a plan changes gets none, since its new addresses are unknown.
+    /// </summary>
+    public static List<UniFiFirewallGroup> WithDynamicMembers(ConfigState state, List<UniFiFirewallGroup> groups)
+    {
+        if (state.DynamicListMembers.Count == 0) return groups;
+        foreach (var group in groups.Where(DynamicFirewallGroups.NeedsMembers))
+            if (state.DynamicListMembers.TryGetValue(ConfigState.DynamicListKey(group.GroupType, group.Url!), out var members))
+                group.GroupMembers = [.. members];
         return groups;
     }
 
@@ -165,12 +182,15 @@ public static class ZonePaths
     /// DNS coverage per network (port 53, DoT, DoQ, DoH, DNAT) for a config, by the Audit's DNS analysis
     /// (<see cref="DnsSecurityAnalyzer.AnalyzeCoverage"/>): what its DNS findings count, without its probes.
     /// </summary>
-    public static DnsSecurityResult DnsCoverage(ConfigState state, bool allowGuestPublicDns)
+    public static DnsSecurityResult DnsCoverage(ConfigState state, bool allowGuestPublicDns, DnsCheckExclusions? exclusions = null)
     {
         var external = state.Get("firewall_zone").FirstOrDefault(z => Str(z["zone_key"]) == "external") is { } e ? ConfigState.IdOf(e) : null;
         using var nat = JsonDocument.Parse(new JsonArray(state.Get("nat").Select(n => (JsonNode?)n.DeepClone()).ToArray()).ToJsonString());
+        exclusions ??= DnsCheckExclusions.None;
+        static List<int>? Ids(IReadOnlySet<int> set) => set.Count > 0 ? set.ToList() : null;
         return DnsSecurityAnalyzer.AnalyzeCoverage(Parse(state, state.Get("firewall_policy")).Keys.ToList(), Networks(state), nat.RootElement,
-            external, ZoneLookup(state), FirewallGroups(state), allowGuestPublicDns: allowGuestPublicDns);
+            external, ZoneLookup(state), FirewallGroups(state), dnatExcludedVlanIds: Ids(exclusions.Dnat), allowGuestPublicDns: allowGuestPublicDns,
+            dohExcludedVlanIds: Ids(exclusions.Doh), dotDoqExcludedVlanIds: Ids(exclusions.DotDoq));
     }
 
     /// <summary>One network as the Audit reads it (<see cref="VlanAnalyzer.NetworkInfoFromConfig"/>), in the zone given.</summary>

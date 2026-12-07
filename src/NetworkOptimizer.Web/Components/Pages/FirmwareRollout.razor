@@ -36,6 +36,26 @@
 else if (_active != null && !_wizardOpen)
 {
     @* ---- Live / scheduled rollout view ---- *@
+    @if (HealthHold is { } hold)
+    {
+        <div class="connection-banner pwa-banner">
+            <div class="banner-content">
+                <span class="banner-icon" style="background: var(--info-color); color: white;"><AppIcon Name="clock" /></span>
+                <div class="banner-text">
+                    <strong style="color: var(--info-color);">Firmware Rollout Postponed</strong>
+                    <span style="color: var(--text-secondary);">The rollout did not start because @hold.Reason. It will try again at @LocalTime(_active.ScheduledStartAt)@SiteAside(_active.ScheduledStartAt ?? DateTime.UtcNow).</span>
+                </div>
+                @if (hold.Source is RolloutHealthSource.CriticalAlert)
+                {
+                    <div class="banner-actions"><a href="/alerts?tab=active" class="btn-pwa-action">View Active Alerts</a></div>
+                }
+                else if (hold.Source is RolloutHealthSource.LanHealth)
+                {
+                    <div class="banner-actions"><a href="/monitoring?tab=lan-health" class="btn-pwa-action">View LAN Health</a></div>
+                }
+            </div>
+        </div>
+    }
     <div class="card" data-tour="firmware-rollout">
         <div class="card-header">
             <h2 class="card-title">@ActiveTitle</h2>
@@ -2250,6 +2270,13 @@ else
     // ---- Active plan controls ----
 
     private bool WaitingApproval => _active?.Plan.WaitingApprovalWave is > 0;
+
+    /// <summary>The health hold behind the current start, while the plan still waits for the start it set.</summary>
+    private (string Reason, RolloutHealthSource? Source)? HealthHold =>
+        _active is { Status: FirmwareRolloutStatus.Scheduled or FirmwareRolloutStatus.Announced } a && !Starting
+            && a.Plan.HealthHoldReasonFor(a.ScheduledStartAt) is { } reason
+            ? (reason, a.Plan.HealthPostponeSource)
+            : null;
 
     private int PreviewTotalScope => _preview == null ? 0 : RolloutScopeCopy.TotalScope(_preview.Plan);
     private int PreviewTotalWaves => _preview == null ? 0 : RolloutScopeCopy.TotalWaves(_preview.Plan);

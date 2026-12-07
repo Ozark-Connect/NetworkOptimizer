@@ -54,6 +54,10 @@ public static class FloorPlanEndpoints
                 b.Name,
                 b.CenterLatitude,
                 b.CenterLongitude,
+                b.RoofShape,
+                b.RoofCovering,
+                b.Gutters,
+                b.ElevationM,
                 b.CreatedAt,
                 Floors = b.Floors.Select(f => new
                 {
@@ -68,6 +72,9 @@ public static class FloorPlanEndpoints
                     f.Opacity,
                     f.WallsJson,
                     f.FloorMaterial,
+                    f.HeightM,
+                    f.StairsJson,
+                    f.CabinetsJson,
                     HasImage = !string.IsNullOrEmpty(f.ImagePath),
                     f.CreatedAt,
                     f.UpdatedAt
@@ -116,6 +123,9 @@ public static class FloorPlanEndpoints
                 f.Opacity,
                 f.WallsJson,
                 f.FloorMaterial,
+                f.HeightM,
+                f.StairsJson,
+                f.CabinetsJson,
                 HasImage = !string.IsNullOrEmpty(f.ImagePath),
                 f.CreatedAt,
                 f.UpdatedAt
@@ -138,7 +148,8 @@ public static class FloorPlanEndpoints
             if (request == null) return Results.BadRequest(new { error = "Request body is required" });
             var floor = await floorAdmin.UpdateFloorAsync(id,
                 request.SwLatitude, request.SwLongitude, request.NeLatitude, request.NeLongitude,
-                request.Opacity, request.WallsJson, request.Label, floorMaterial: request.FloorMaterial);
+                request.Opacity, request.WallsJson, request.Label, floorMaterial: request.FloorMaterial,
+                stairsJson: request.StairsJson, cabinetsJson: request.CabinetsJson);
             await heatmapCache.InvalidateAndReloadAsync(svc, apMapSvc, plannedApSvc);
             return floor != null ? Results.Ok(new { success = true }) : Results.NotFound();
         });
@@ -189,6 +200,7 @@ public static class FloorPlanEndpoints
                 i.Opacity,
                 i.RotationDeg,
                 i.CropJson,
+                i.Mirrored,
                 i.SortOrder,
                 HasFile = !string.IsNullOrEmpty(i.ImagePath)
             }));
@@ -224,6 +236,7 @@ public static class FloorPlanEndpoints
                 image.Opacity,
                 image.RotationDeg,
                 image.CropJson,
+                image.Mirrored,
                 image.SortOrder,
                 HasFile = true
             });
@@ -254,7 +267,7 @@ public static class FloorPlanEndpoints
         admin.MapPut("/api/floor-plan/images/{imageId:int}", async (int imageId, FloorImageUpdateRequest req, IFloorPlanAdminService floorAdmin, FloorPlanService svc) =>
         {
             var image = await floorAdmin.UpdateFloorImageAsync(imageId, req.SwLatitude, req.SwLongitude,
-                req.NeLatitude, req.NeLongitude, req.Opacity, req.RotationDeg, req.CropJson, req.Label);
+                req.NeLatitude, req.NeLongitude, req.Opacity, req.RotationDeg, req.CropJson, req.Label, req.Mirrored);
             if (image == null) return Results.NotFound();
             return Results.Ok(new
             {
@@ -268,6 +281,7 @@ public static class FloorPlanEndpoints
                 image.Opacity,
                 image.RotationDeg,
                 image.CropJson,
+                image.Mirrored,
                 image.SortOrder
             });
         });
@@ -311,6 +325,7 @@ public static class FloorPlanEndpoints
                         Floor = a.Floor ?? 1,
                         OrientationDeg = a.OrientationDeg,
                         MountType = a.MountType,
+                        HeightM = a.HeightM,
                         AntennaMode = radio.AntennaMode,
                         TxPowerDbm = radio.TxPowerDbm ?? 20,
                         AntennaGainDbi = (radio.Eirp ?? 23) - (radio.TxPowerDbm ?? 20)
@@ -378,10 +393,21 @@ public static class FloorPlanEndpoints
                 var disabled = new HashSet<string>(request.DisabledMacs, StringComparer.OrdinalIgnoreCase);
                 placedAps.RemoveAll(ap => disabled.Contains(ap.Mac));
             }
+            if (!string.IsNullOrEmpty(request.ApMac))
+                placedAps.RemoveAll(ap => !string.Equals(ap.Mac, request.ApMac, StringComparison.OrdinalIgnoreCase));
+            var clientTx = NetworkOptimizer.WiFi.Services.PropagationService.ClientTransmitPowerDbm(bandFilter);
+            double? uplinkOffset = request.Uplink && !string.IsNullOrEmpty(request.ApMac) && placedAps.Count == 1
+                ? placedAps[0].TxPowerDbm - clientTx : null;
+            if (request.Uplink)
+                foreach (var ap in placedAps) ap.TxPowerDbm = clientTx;
 
             var result = propagationSvc.ComputeHeatmap(
                 request.SwLat.Value, request.SwLng.Value, request.NeLat.Value, request.NeLng.Value,
-                request.Band, placedAps, cached.WallsByFloor, activeFloor, request.GridResolutionMeters, cached.BuildingFloorInfos);
+                request.Band, placedAps, cached.WallsByFloor, activeFloor, request.GridResolutionMeters, cached.BuildingFloorInfos,
+                Math.Clamp(request.ReceiverHeightM ?? 1.0, 0.0, 10.0));
+            result.UplinkOffsetDb = uplinkOffset;
+            result.Stops = NetworkOptimizer.WiFi.Helpers.SignalClassification.GetSignalGradient(request.Band)
+                .Select(s => new NetworkOptimizer.WiFi.Models.HeatmapStop { Dbm = s.Dbm, Hex = s.Hex }).ToList();
 
             // Apply calibration adjustment from real-world signal measurements if provided.
             // Filter to measurements matching the active heatmap band.

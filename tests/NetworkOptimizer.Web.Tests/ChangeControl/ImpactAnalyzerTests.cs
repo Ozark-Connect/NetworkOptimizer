@@ -142,6 +142,25 @@ public class ImpactAnalyzerTests
         ImpactAnalyzer.BuildInputs(before, live).MapClientIp.Should().BeNull();
     }
 
+    [Fact]
+    public void DynamicNetworkList_TakesLiveMembers_WhileItsUrlIsUnchanged()
+    {
+        const string url = "https://example.com/doh.txt";
+        var state = State(
+            ("firewallgroup", $$"""{"_id":"g1","name":"DoH","group_type":"address-group","source":"dynamic","url":"{{url}}"}"""),
+            ("firewallgroup", """{"_id":"g2","name":"Moved","group_type":"address-group","source":"dynamic","url":"https://example.com/new.txt"}"""));
+        var live = new List<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup>
+        {
+            new() { Id = "g1", Name = "DoH", GroupType = "address-group", Source = "dynamic", Url = url, GroupMembers = ["192.0.2.1", "192.0.2.2"] },
+            new() { Id = "g2", Name = "Moved", GroupType = "address-group", Source = "dynamic", Url = "https://example.com/old.txt", GroupMembers = ["192.0.2.9"] },
+        };
+
+        var groups = ImpactAnalyzer.BuildInputs(state, """{"meta":{"rc":"ok"},"data":[]}""", live).FirewallGroups!;
+
+        groups.Single(g => g.Id == "g1").GroupMembers.Should().Equal("192.0.2.1", "192.0.2.2");
+        groups.Single(g => g.Id == "g2").GroupMembers.Should().BeEmpty("a plan that changes the URL would block other addresses");
+    }
+
     private static AuditIssue Issue(string title, AuditSeverity severity, string? network = null) => new()
     {
         Title = title, Severity = severity, Category = "Firewall", Description = "d", CurrentNetwork = network,

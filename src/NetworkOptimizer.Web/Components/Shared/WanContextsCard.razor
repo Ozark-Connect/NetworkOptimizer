@@ -1022,9 +1022,7 @@
     /// probes that leave by the wrong WAN look identical here and only differ there.
     /// </summary>
     private static string VerifyUrl(WanContext context) =>
-        context.AgentId is int id
-            ? $"/network-tools?from=agent:{id}:{context.Id}"
-            : $"/network-tools?from={NetworkOptimizer.Web.Services.Monitoring.ProbeVantages.ServerKey}";
+        $"/network-tools?from={NetworkOptimizer.Web.Services.Monitoring.ProbeVantages.KeyFor(context.AgentId, context.Id)}";
 
     private string AgentLabel(int? agentId)
     {

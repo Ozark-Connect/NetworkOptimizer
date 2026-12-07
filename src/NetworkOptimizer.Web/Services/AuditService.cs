@@ -61,6 +61,7 @@ public partial class AuditService : IAuditScanService
     private readonly SiteTunnelRouting? _tunnelRouting;
     private readonly Ssh.IGatewaySshService? _gatewaySsh;
     private readonly NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist? _gatewayBlocklist;
+    private readonly Gates.IAuditContext? _auditContext;
 
     public AuditService(
         ILogger<AuditService> logger,
@@ -79,8 +80,10 @@ public partial class AuditService : IAuditScanService
         SiteTunnelRouting? tunnelRouting = null,
         Alerts.Interfaces.INotificationTimeZoneResolver? timeZones = null,
         Ssh.IGatewaySshService? gatewaySsh = null,
-        NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist? gatewayBlocklist = null)
+        NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist? gatewayBlocklist = null,
+        Gates.IAuditContext? auditContext = null)
     {
+        _auditContext = auditContext;
         _gatewaySsh = gatewaySsh;
         _gatewayBlocklist = gatewayBlocklist;
         _timeZones = timeZones;
@@ -204,6 +207,8 @@ public partial class AuditService : IAuditScanService
             var mediaPlayers = await _settingsRepository.GetSystemSettingAsync("audit:allowMediaPlayersOnMainNetwork");
             var printers = await _settingsRepository.GetSystemSettingAsync("audit:allowPrintersOnMainNetwork");
             var dnatExcludedVlans = await _settingsRepository.GetSystemSettingAsync("audit:dnatExcludedVlans");
+            var dohExcludedVlans = await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.DohExcludedVlansKey);
+            var dotDoqExcludedVlans = await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.DotDoqExcludedVlansKey);
             var piholeEndpoint = await _settingsRepository.GetSystemSettingAsync("audit:piholeManagementPort");
             var trustedDnsTargets = await _settingsRepository.GetSystemSettingAsync("audit:trustedDnsRedirectTargets");
             var allowGuestPublicDns = await _settingsRepository.GetSystemSettingAsync(AuditOptions.AllowGuestPublicDnsKey);
@@ -219,6 +224,8 @@ public partial class AuditService : IAuditScanService
             options.AllowPrintersOnMainNetwork = printers == null || printers.ToLower() == "true";
             // DNAT excluded VLANs (parse comma-separated VLAN IDs)
             options.DnatExcludedVlanIds = ParseVlanIds(dnatExcludedVlans);
+            options.DohExcludedVlanIds = ParseVlanIds(dohExcludedVlans);
+            options.DotDoqExcludedVlanIds = ParseVlanIds(dotDoqExcludedVlans);
             // Third-party DNS endpoint (Pi-hole, AdGuard Home, etc.) - null means auto-detect
             if (int.TryParse(piholeEndpoint, out var port) && port > 0)
             {
@@ -476,6 +483,28 @@ public partial class AuditService : IAuditScanService
         return new();
     }
 
+    /// <summary>The VLANs excluded from each DNS check, as Settings - Security & Alerts saved them.</summary>
+    public Task<DnsCheckExclusions> GetDnsCheckExclusionsAsync() =>
+        DnsCheckExclusions.LoadAsync(key => _settingsRepository.GetSystemSettingAsync(key));
+
+    /// <inheritdoc />
+    public async Task SaveDnsCheckExclusionAsync(int vlanId, DnsCheck check, bool excluded, string? networkName = null)
+    {
+        if (!AuditSettingsValidation.TryParseVlanId(vlanId.ToString(), out _))
+            throw new ArgumentOutOfRangeException(nameof(vlanId), "VLAN ID must be between 1 and 4094.");
+        var key = DnsCheckExclusions.KeyOf(check);
+        var current = await _settingsRepository.GetSystemSettingAsync(key);
+        if (DnsCheckExclusions.Parse(current).Contains(vlanId) == excluded)
+        {
+            _auditContext?.SuppressNoChange();
+            return;
+        }
+        await _settingsRepository.SaveSystemSettingAsync(key, DnsCheckExclusions.With(current, vlanId, excluded));
+        _auditContext?.SetTarget(vlanId.ToString(), networkName is { Length: > 0 } ? $"{networkName} (VLAN {vlanId})" : $"VLAN {vlanId}");
+        _auditContext?.SetDetails(new { vlan = vlanId, check = DnsCheckExclusions.LabelOf(check), excluded });
+        _logger.LogInformation("DNS check exclusion: VLAN {VlanId} {Action} {Check}", vlanId, excluded ? "excluded from" : "checked for", check);
+    }
+
     /// <summary>
     /// Save a network purpose override. If purpose is null or empty, removes the override for that network.
     /// </summary>
@@ -696,6 +725,21 @@ public partial class AuditService : IAuditScanService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to persist audit result to database");
+        }
+    }
+
+    private async Task TrimOldAuditsAsync()
+    {
+        try
+        {
+            var days = AuditSettingsValidation.ReportRetentionDays(
+                await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.ReportRetentionDaysKey));
+            var keptIds = await _auditRepository.TrimOldAuditsAsync(DateTime.UtcNow.AddDays(-days));
+            _pdfStorageService.CleanupOldPdfs(keptIds);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to trim old audit reports");
         }
     }
 
@@ -1507,6 +1551,7 @@ public partial class AuditService : IAuditScanService
             try
             {
                 firewallGroups = await _connectionService.Client.GetFirewallGroupsAsync();
+                await _connectionService.Client.ResolveDynamicFirewallGroupsAsync(firewallGroups);
                 if (firewallGroups.Count > 0)
                 {
                     _logger.LogInformation("Fetched {Count} firewall groups for rule flattening", firewallGroups.Count);
@@ -1730,6 +1775,17 @@ public partial class AuditService : IAuditScanService
                 _logger.LogWarning(ex, "Failed to fetch firewall zones for zone validation");
             }
 
+            // Port Automations (Network 11.1+): which port profiles a vendor or MAC OUI can claim.
+            List<NetworkOptimizer.UniFi.Models.UniFiPortAutomation>? portAutomations = null;
+            try
+            {
+                portAutomations = await _connectionService.Client.GetPortAutomationsAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to fetch Port Automations");
+            }
+
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
             List<Audit.Models.GatewayWanPath>? gatewayWans = null;
@@ -1814,6 +1870,8 @@ public partial class AuditService : IAuditScanService
                 UniFiDeviceClientMacs = unifiDeviceClientMacs,
                 ClientName = "Network Audit",
                 DnatExcludedVlanIds = options.DnatExcludedVlanIds,
+                DohExcludedVlanIds = options.DohExcludedVlanIds,
+                DotDoqExcludedVlanIds = options.DotDoqExcludedVlanIds,
                 PiholeManagementPort = options.PiholeManagementPort,
                 PiholeManagementUrl = options.PiholeManagementUrl,
                 // A site reached through its agent is probed from inside its network, not from here.
@@ -1827,6 +1885,7 @@ public partial class AuditService : IAuditScanService
                 ConsoleApiKeys = consoleApiKeys,
                 ConnectedUsername = _connectionService.Client?.SignInUsername,
                 FirewallZones = firewallZones,
+                PortAutomations = portAutomations,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
                 ThreatContext = threatContext,
                 GatewayFirewall = gatewayFirewall,
@@ -1863,6 +1922,9 @@ public partial class AuditService : IAuditScanService
 
             // Publish alert events for audit results
             await PublishAuditAlertsAsync(webResult, options.IsScheduled, options.AlertedFindingKeys, options.IncidentKey);
+
+            // After the alerts: they compare against the previous audit's findings.
+            await TrimOldAuditsAsync();
 
             return webResult;
         }
@@ -2149,7 +2211,8 @@ public partial class AuditService : IAuditScanService
                 DnatProvidesFullCoverage = dns.DnatProvidesFullCoverage,
                 DnatRedirectTarget = dns.DnatRedirectTarget,
                 DnatCoveredNetworks = dns.DnatCoveredNetworks.ToList(),
-                DnatUncoveredNetworks = dns.DnatUncoveredNetworks.ToList()
+                DnatUncoveredNetworks = dns.DnatUncoveredNetworks.ToList(),
+                GuestPublicDnsNetworks = dns.GuestPublicDnsNetworks.ToList()
             };
         }
 
@@ -2221,7 +2284,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.AllowSubvertsDeny or Audit.IssueTypes.AllowExceptionPattern or Audit.IssueTypes.DenyShadowsAllow or
         Audit.IssueTypes.PermissiveRule or Audit.IssueTypes.BroadRule or Audit.IssueTypes.OrphanedRule or
         Audit.IssueTypes.MissingIsolation or Audit.IssueTypes.IsolationBypassed or
-        Audit.IssueTypes.GatewayManagementExposed or Audit.IssueTypes.GatewayWanManagementExposed => "Firewall Rules",
+        Audit.IssueTypes.GatewayManagementExposed or Audit.IssueTypes.GatewayWanManagementExposed or
+        Audit.IssueTypes.WanPassthroughVlan => "Firewall Rules",
         var t when t.StartsWith("FW-") => "Firewall Rules",
 
         // VLAN security issues (includes device placement - putting devices on correct VLAN)
@@ -2236,7 +2300,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.InfraNotOnMgmt => "VLAN Security",
 
         // Port security issues
-        Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" => "Port Security",
+        Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" or
+        Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Security",
 
         // DNS security issues
         Audit.IssueTypes.DnsLeakage or Audit.IssueTypes.DnsSharedServers or Audit.IssueTypes.DnsNoDoh or Audit.IssueTypes.DnsDohAuto or Audit.IssueTypes.DnsNo53Block or
@@ -2370,6 +2435,8 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.UpnpPortsExposed => "UPnP: Ports Exposed",
             Audit.IssueTypes.StaticPortForward => "Port Forwards: Static Rules",
             Audit.IssueTypes.StaticPrivilegedPort => "Port Forwards: Privileged Ports",
+            Audit.IssueTypes.WanPassthroughVlan => "WAN: Passthrough VLANs Bypass the Firewall",
+            Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Automation: Trusted Network by Vendor or MAC OUI",
 
             // Threat Intelligence
             Audit.IssueTypes.ThreatExposedPortForward => "Threat: Actively Targeted Port Forward",
@@ -2448,16 +2515,8 @@ public partial class AuditService : IAuditScanService
 
     private static List<int>? ParseVlanIds(string? commaSeparated)
     {
-        if (string.IsNullOrWhiteSpace(commaSeparated))
-            return null;
-
-        var ids = new List<int>();
-        foreach (var part in commaSeparated.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (AuditSettingsValidation.TryParseVlanId(part, out var vlanId))
-                ids.Add(vlanId);
-        }
-        return ids.Count > 0 ? ids : null;
+        var ids = DnsCheckExclusions.Parse(commaSeparated);
+        return ids.Count > 0 ? ids.Order().ToList() : null;
     }
 
     /// <summary>
@@ -2541,6 +2600,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.UpnpPortsExposed => "Review UPnP mappings periodically in the UPnP Inspector.",
         Audit.IssueTypes.StaticPortForward => "Review static port forwards periodically to ensure they are still needed.",
         Audit.IssueTypes.StaticPrivilegedPort => "Ensure these privileged ports are intentionally exposed and properly secured.",
+        Audit.IssueTypes.WanPassthroughVlan => "Keep each passthrough VLAN to the ISP service it carries, tagged only on that equipment's ports.",
+        Audit.IssueTypes.PortAutomationTrustedNetwork => "Point the automation at a restricted network, and set ports on trusted networks by hand.",
         _ => "Review the configuration and apply security best practices."
     };
 }
@@ -2569,6 +2630,8 @@ public class AuditOptions
     public string? IncidentKey { get; set; }
 
     public List<int>? DnatExcludedVlanIds { get; set; }
+    public List<int>? DohExcludedVlanIds { get; set; }
+    public List<int>? DotDoqExcludedVlanIds { get; set; }
     public int? PiholeManagementPort { get; set; }
     public string? PiholeManagementUrl { get; set; }
     public List<string>? TrustedDnsRedirectTargets { get; set; }
@@ -2665,6 +2728,8 @@ public class DnsSecurityReference
     public string? DnatRedirectTarget { get; set; }
     public List<string> DnatCoveredNetworks { get; set; } = new();
     public List<string> DnatUncoveredNetworks { get; set; } = new();
+    /// <summary>Guest and Hotspot networks left out of every DNS check (Settings: Allow Guest / Hotspot Public DNS).</summary>
+    public List<string> GuestPublicDnsNetworks { get; set; } = new();
 }
 
 public class ThirdPartyDnsNetworkReference

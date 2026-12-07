@@ -177,6 +177,60 @@ public class AuditRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task TrimOldAuditsAsync_DropsReportDataFromOldAuditsAndKeepsRows()
+    {
+        _context.AuditResults.AddRange(
+            new AuditResult { DeviceId = "old", DeviceName = "Audit", AuditDate = DateTime.UtcNow.AddDays(-100), FindingsJson = "[]", ReportDataJson = "{}", ComplianceScore = 70 },
+            new AuditResult { DeviceId = "recent", DeviceName = "Audit", AuditDate = DateTime.UtcNow.AddDays(-10), FindingsJson = "[]", ReportDataJson = "{}" }
+        );
+        await _context.SaveChangesAsync();
+
+        var keptIds = await _repository.TrimOldAuditsAsync(DateTime.UtcNow.AddDays(-90));
+
+        var rows = await _context.AuditResults.AsNoTracking().ToListAsync();
+        rows.Should().HaveCount(2);
+        var old = rows.Single(a => a.DeviceId == "old");
+        old.FindingsJson.Should().BeNull();
+        old.ReportDataJson.Should().BeNull();
+        old.ComplianceScore.Should().Be(70);
+        var recent = rows.Single(a => a.DeviceId == "recent");
+        recent.ReportDataJson.Should().Be("{}");
+        keptIds.Should().Equal(recent.Id);
+    }
+
+    [Fact]
+    public async Task TrimOldAuditsAsync_KeepsNewestAuditWholeWhenAllAreOld()
+    {
+        _context.AuditResults.AddRange(
+            new AuditResult { DeviceId = "older", DeviceName = "Audit", AuditDate = DateTime.UtcNow.AddDays(-200), FindingsJson = "[]", ReportDataJson = "{}" },
+            new AuditResult { DeviceId = "newest", DeviceName = "Audit", AuditDate = DateTime.UtcNow.AddDays(-120), FindingsJson = "[]", ReportDataJson = "{}" }
+        );
+        await _context.SaveChangesAsync();
+
+        var keptIds = await _repository.TrimOldAuditsAsync(DateTime.UtcNow.AddDays(-90));
+
+        var rows = await _context.AuditResults.AsNoTracking().ToListAsync();
+        var newest = rows.Single(a => a.DeviceId == "newest");
+        newest.FindingsJson.Should().Be("[]");
+        newest.ReportDataJson.Should().Be("{}");
+        rows.Single(a => a.DeviceId == "older").ReportDataJson.Should().BeNull();
+        keptIds.Should().Equal(newest.Id);
+    }
+
+    [Fact]
+    public async Task TrimOldAuditsAsync_TrimsMoreThanOneBatch()
+    {
+        for (var i = 0; i < 120; i++)
+            _context.AuditResults.Add(new AuditResult { DeviceId = $"a{i}", DeviceName = "Audit", AuditDate = DateTime.UtcNow.AddDays(-100 - i), ReportDataJson = "{}" });
+        _context.AuditResults.Add(new AuditResult { DeviceId = "current", DeviceName = "Audit", AuditDate = DateTime.UtcNow, ReportDataJson = "{}" });
+        await _context.SaveChangesAsync();
+
+        await _repository.TrimOldAuditsAsync(DateTime.UtcNow.AddDays(-90));
+
+        (await _context.AuditResults.CountAsync(a => a.ReportDataJson != null)).Should().Be(1);
+    }
+
+    [Fact]
     public async Task GetLatestAuditResultAsync_ReturnsNewestResult()
     {
         _context.AuditResults.AddRange(

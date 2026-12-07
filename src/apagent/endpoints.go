@@ -49,8 +49,10 @@ type RadiosPayload struct {
 	Ap          ApInfo       `json:"ap"`
 	Count       int          `json:"count"`
 	Radios      []RadioState `json:"radios"`
-	Sources     TierStatus   `json:"sources"`
-	CollectedAt time.Time    `json:"collected_at"`
+	// Thermal is the SoC zones and per-radio sensors; absent before the first slow-tier pass.
+	Thermal     *ThermalState `json:"thermal,omitempty"`
+	Sources     TierStatus    `json:"sources"`
+	CollectedAt time.Time     `json:"collected_at"`
 }
 
 // ScanPayload is GET /scan: what each radio hears, from mca-dump's own scan and spectrum tables.
@@ -197,6 +199,7 @@ func (s *State) radiosPayload(*http.Request) (any, error) {
 		Ap:          table.Ap(),
 		Count:       len(radios),
 		Radios:      radios,
+		Thermal:     table.Thermal(),
 		Sources:     table.Tiers(),
 		CollectedAt: time.Now().UTC(),
 	}, nil

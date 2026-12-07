@@ -134,7 +134,7 @@ public class UpstreamUnansweredTargetsTests : IDisposable
         foreach (var hours in new[] { 0, 6, 12 }) await RunAsync(HopState(answered: false), hours);
 
         var tracked = await _db.MonitoringTargets.FirstAsync(t => t.Id == row.Id);
-        tracked.Enabled = true;
+        tracked.MarkResumed(byUser: true);   // what Resume in Latency Targets does
         await _db.SaveChangesAsync();
 
         foreach (var hours in new[] { 18, 24, 30, 36 })

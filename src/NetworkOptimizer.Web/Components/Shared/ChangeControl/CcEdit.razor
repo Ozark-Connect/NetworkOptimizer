@@ -282,6 +282,8 @@
     private Dictionary<string, int> _counts = [];
     private readonly Dictionary<string, string> _edited = [];
     private readonly Dictionary<string, string> _original = [];
+    // Each group as Download writes it (no IDs, secrets as <keep current>): an upload's edit marks diff against this.
+    private readonly Dictionary<string, string> _fileOriginal = [];
     private readonly Dictionary<string, string> _schemas = [];
     // Groups that came from Upload YAML: a collection in the file replaces the whole collection.
     private readonly HashSet<string> _uploaded = [];
@@ -335,6 +337,11 @@
     private static IEnumerable<ConfigCollectionDef> Defs(string group) => ConfigCollections.All.Where(d => d.Group == group);
     private static string FileName(string group) => Defs(group).FirstOrDefault() is { } d ? YamlConverter.FileName(d) : "";
     private int GroupCount(string group) => Defs(group).Sum(d => _counts.GetValueOrDefault(d.Key));
+    // An uploaded group's marks compare it with the config in the form the file was written in: against the editor's
+    // own form, every object's missing id: line and every <keep current> secret read as an edit.
+    private string? MarkBase(string group) =>
+        _uploaded.Contains(group) && _fileOriginal.TryGetValue(group, out var file) ? file : _original.GetValueOrDefault(group);
+
     private int EditedCount(string group) =>
         _validation.EditedByCollection is { } by ? Defs(group).Sum(d => by.GetValueOrDefault(d.Key)) : 0;
 
@@ -440,15 +447,17 @@
     private async Task<string> LoadGroupAsync(string group)
     {
         var sb = new StringBuilder();
+        var file = new StringBuilder();
         var collections = new JsonObject();
         var refs = new JsonObject();
         foreach (var def in LoadDefs(group))
         {
-            var (yaml, counts, schema) = TemplateId is { } templateId
+            var (yaml, counts, schema, fileYaml) = TemplateId is { } templateId
                 ? await Templates.GetEditBaseAsync(templateId, def.Key)
                 : await Site.GetEditBaseAsync(SnapshotId, def.Key);
             _counts = counts;
             sb.Append(yaml);
+            file.Append(fileYaml);
             if (JsonNode.Parse(schema) is JsonObject parsed)
             {
                 foreach (var (k, v) in parsed["collections"] as JsonObject ?? []) collections[k] = v?.DeepClone();
@@ -461,6 +470,7 @@
             if (collections[YamlConverter.YamlName(def)] is not JsonObject shape) collections[YamlConverter.YamlName(def)] = shape = new JsonObject();
             shape["add"] = NewObjects.Label(def);
         }
+        _fileOriginal[group] = file.ToString();
         _schemas[group] = new JsonObject { ["collections"] = collections, ["refs"] = refs }.ToJsonString();
         return sb.ToString();
     }
@@ -491,7 +501,7 @@
             _pushText = false;
             try
             {
-                await _editor.InvokeVoidAsync("setText", _host, _text, EditKey, FoldScope, _original.GetValueOrDefault(_group));
+                await _editor.InvokeVoidAsync("setText", _host, _text, EditKey, FoldScope, MarkBase(_group));
                 await _editor.InvokeVoidAsync("setSchema", _host, _schemas.GetValueOrDefault(_group, "{}"));
                 await PushProblemsAsync();
                 if (_goToLine is { } line)
@@ -851,6 +861,12 @@
             if (Defs(group).Any(d => _validation.EditedByCollection.ContainsKey(d.Key)) || withProblems.Contains(FileName(group))) continue;
             _edited.Remove(group);
             _uploaded.Remove(group);
+            // The open group drops back to the config as it is, or it keeps showing the file with no edit to count.
+            if (group == _group && _original.TryGetValue(group, out var original))
+            {
+                _text = original;
+                _pushText = true;
+            }
         }
         StateHasChanged();
     }
@@ -878,6 +894,7 @@
         _uploaded.Clear();
         _edited.Clear();
         _original.Clear();
+        _fileOriginal.Clear();
         _schemas.Clear();
         _validation = new YamlValidation();
         await OpenGroupAsync(_group);

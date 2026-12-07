@@ -530,6 +530,7 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
                 {
                     var stored = await _influx.QueryCableModemLogEventsAsync(cmId, now - EventSeedLookback, now);
                     known.UnionWith(stored.Select(e => e.Raw));
+                    known.UnionWith(stored.Select(e => EventKey(e.At, e.Text)));
                 }
                 catch (Exception ex)
                 {
@@ -539,26 +540,47 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
                 }
             }
 
+            var current = new HashSet<string>(StringComparer.Ordinal);
+            var perSecond = new Dictionary<DateTime, int>();
             foreach (var entry in stats.Events)
             {
+                current.Add(entry.Raw);
                 // No trustworthy time (logged before the modem synced its clock): table only.
-                if (entry.Time is not { } at || known.Contains(entry.Raw))
+                if (entry.Time is not { } at)
                     continue;
 
-                await _influx.WriteCableModemLogEventAsync(cmId, config.Name, entry.Level, entry.Kind, entry.Text, entry.Raw, at);
+                // A modem can rewrite its whole log on another clock (UTC, then local), which changes
+                // every line's text but not the instant it resolves to: either identity means seen.
+                var key = EventKey(at, entry.Text);
+                current.Add(key);
+                // Lines logged in the same second would share one InfluxDB point: each gets its own microsecond.
+                var second = TruncateToSecond(at);
+                var nth = perSecond.TryGetValue(second, out var n) ? n : 0;
+                perSecond[second] = nth + 1;
+                if (known.Contains(entry.Raw) || known.Contains(key))
+                    continue;
+
+                await _influx.WriteCableModemLogEventAsync(cmId, config.Name, entry.Level, entry.Kind, entry.Text, entry.Raw, at.AddTicks(nth * 10));
                 if (entry.Kind != null && now - at <= EventAlertWindow && at <= now.AddMinutes(5))
                     await _alertEvaluator.PublishDocsisEventAsync(config.Id, config.Name, entry);
             }
 
             // Once an entry scrolls out of the modem's log it never comes back, so the current log is
             // the whole of what needs remembering.
-            _knownEventLines[config.Id] = stats.Events.Select(e => e.Raw).ToHashSet(StringComparer.Ordinal);
+            _knownEventLines[config.Id] = current;
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Error processing DOCSIS events for cable modem {Name}", config.Name);
         }
     }
+
+    /// <summary>A logged event's identity by when it happened, to the second, and what it says.</summary>
+    internal static string EventKey(DateTime at, string text) =>
+        $"{TruncateToSecond(at.ToUniversalTime()):yyyy-MM-ddTHH:mm:ss}Z|{text}";
+
+    private static DateTime TruncateToSecond(DateTime at) =>
+        new(at.Ticks - at.Ticks % TimeSpan.TicksPerSecond, at.Kind);
 
     /// <summary>
     /// No-op. Owned by ModemMonitorRegistry but scope-forwarded, so the DI

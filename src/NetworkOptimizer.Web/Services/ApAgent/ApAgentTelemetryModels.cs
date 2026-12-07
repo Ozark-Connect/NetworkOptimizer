@@ -119,6 +119,24 @@ public static class ApAgentEventTypes
 
     /// <summary>A serving radio moved channel, width, or block; about a radio, not a client.</summary>
     public const string ChannelChange = "channel_change";
+
+    /// <summary>The access point's wired link went down (kernel PHY line); about an interface, not a client.</summary>
+    public const string LinkDown = "link_down";
+
+    /// <summary>The access point's wired link came back; the detail carries the speed in Mbps.</summary>
+    public const string LinkUp = "link_up";
+
+    /// <summary>The wired uplink's carrier_changes and receive CRC count moved.</summary>
+    public const string UplinkCounters = "uplink_counters";
+
+    /// <summary>A provision re-up of the uplink, which explains a relink beside it.</summary>
+    public const string UplinkReconfigure = "uplink_reconfigure";
+
+    /// <summary>uplink-monitor could not find the uplink.</summary>
+    public const string UplinkLost = "uplink_lost";
+
+    /// <summary>The access point failed to inform the UniFi Console.</summary>
+    public const string InformFailed = "inform_failed";
 }
 
 /// <summary>One membership fact from an access point's hostapd control socket.</summary>
@@ -163,6 +181,16 @@ public sealed class ApAgentEvent
     [JsonPropertyName("channel")]
     public ApAgentChannelChange? Channel { get; set; }
 
+    /// <summary>The wired interface a LAN Health event is about; null on client events.</summary>
+    [JsonPropertyName("iface")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleScalarStringConverter))]
+    public string? Iface { get; set; }
+
+    /// <summary>The uplink counters on an uplink_counters event; null otherwise.</summary>
+    [JsonPropertyName("counters")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleObjectConverter<ApAgentUplinkCounters>))]
+    public ApAgentUplinkCounters? Counters { get; set; }
+
     /// <summary>When the agent recorded it.</summary>
     [JsonPropertyName("collected_at")]
     public DateTime CollectedAt { get; set; }
@@ -170,6 +198,35 @@ public sealed class ApAgentEvent
     /// <summary>The access-point-side instant, preferring the source's own clock where it has one.</summary>
     [JsonIgnore]
     public DateTime At => (EventTime ?? CollectedAt).ToUniversalTime();
+}
+
+/// <summary>A wired interface's link counters as the agent read them.</summary>
+public sealed class ApAgentUplinkCounters
+{
+    /// <summary>/sys/class/net carrier_changes: two per drop, plus one for the boot link-up.</summary>
+    [JsonPropertyName("carrier_changes")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? CarrierChanges { get; set; }
+
+    /// <summary>The NIC's receive CRC count from ethtool -S.</summary>
+    [JsonPropertyName("rx_crc_errors")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? RxCrcErrors { get; set; }
+
+    /// <summary>A mesh child's own transmit retries toward its parent, summed over its vwiresta links.</summary>
+    [JsonPropertyName("mesh_tx_retries")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? MeshTxRetries { get; set; }
+
+    /// <summary>A mesh child's own transmit attempts toward its parent.</summary>
+    [JsonPropertyName("mesh_tx_attempts")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? MeshTxAttempts { get; set; }
+
+    /// <summary>Frames the mesh child dropped toward its parent after retries.</summary>
+    [JsonPropertyName("mesh_tx_dropped")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? MeshTxDropped { get; set; }
 }
 
 /// <summary>A radio move as the agent saw it, within one mca-dump pass of the radio moving.</summary>
@@ -584,6 +641,78 @@ public sealed class ApAgentRadiosPayload
     /// <summary>One entry per radio.</summary>
     [JsonPropertyName("radios")]
     public List<ApAgentRadio> Radios { get; set; } = new();
+
+    /// <summary>SoC thermal zones and per-radio sensors; absent from older agents.</summary>
+    [JsonPropertyName("thermal")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleObjectConverter<ApAgentThermal>))]
+    public ApAgentThermal? Thermal { get; set; }
+}
+
+/// <summary>The AP's temperature readings from one agent pass.</summary>
+public sealed class ApAgentThermal
+{
+    /// <summary>The SoC's device tree compatible, e.g. "qcom,ipq5332".</summary>
+    [JsonPropertyName("soc")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleScalarStringConverter))]
+    public string? Soc { get; set; }
+
+    /// <summary>Kernel thermal zones.</summary>
+    [JsonPropertyName("zones")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleObjectListConverter<ApAgentThermalZone>))]
+    public List<ApAgentThermalZone>? Zones { get; set; }
+
+    /// <summary>Per-radio sensors and TX throttle state.</summary>
+    [JsonPropertyName("radios")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleObjectListConverter<ApAgentRadioThermal>))]
+    public List<ApAgentRadioThermal>? Radios { get; set; }
+
+    /// <summary>When the agent read them.</summary>
+    [JsonPropertyName("collected_at")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleDateTimeOffsetConverter))]
+    public DateTimeOffset? CollectedAt { get; set; }
+}
+
+/// <summary>One kernel thermal zone.</summary>
+public sealed class ApAgentThermalZone
+{
+    /// <summary>Zone type, e.g. "tsens_tz_sensor14".</summary>
+    [JsonPropertyName("name")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleScalarStringConverter))]
+    public string? Name { get; set; }
+
+    /// <summary>TSENS sensor index when the zone type carries one.</summary>
+    [JsonPropertyName("sensor")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleIntConverter))]
+    public int? Sensor { get; set; }
+
+    /// <summary>Temperature in millidegrees Celsius.</summary>
+    [JsonPropertyName("temp_mc")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? MilliC { get; set; }
+}
+
+/// <summary>One radio's sensor and the driver's TX thermal throttle state.</summary>
+public sealed class ApAgentRadioThermal
+{
+    /// <summary>Interface name, e.g. "wifi0".</summary>
+    [JsonPropertyName("radio")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleScalarStringConverter))]
+    public string? Radio { get; set; }
+
+    /// <summary>Sensor reading in degrees Celsius; absent for a radio with no sensor.</summary>
+    [JsonPropertyName("temp_c")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleIntConverter))]
+    public int? TempC { get; set; }
+
+    /// <summary>Current throttle level; 0 is unthrottled.</summary>
+    [JsonPropertyName("level")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleIntConverter))]
+    public int? Level { get; set; }
+
+    /// <summary>Entries into any throttling level since the driver loaded.</summary>
+    [JsonPropertyName("entries")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? Entries { get; set; }
 }
 
 /// <summary>
@@ -642,4 +771,12 @@ public sealed class ApAgentRadio
     /// <summary>Seconds the deltas span.</summary>
     [JsonPropertyName("delta_seconds")]
     public double DeltaSeconds { get; set; }
+
+    /// <summary>
+    /// When the agent read the counters. Absent from older agents. The agent serves one reading
+    /// across several polls, so this is what tells a new reading from a repeat.
+    /// </summary>
+    [JsonPropertyName("counters_at")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleDateTimeOffsetConverter))]
+    public DateTimeOffset? CountersAt { get; set; }
 }

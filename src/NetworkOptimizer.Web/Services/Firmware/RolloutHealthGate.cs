@@ -4,16 +4,26 @@ using NetworkOptimizer.Core.Enums;
 
 namespace NetworkOptimizer.Web.Services.Firmware;
 
+/// <summary>What held a rollout's start, so the page can link to it.</summary>
+public enum RolloutHealthSource
+{
+    /// <summary>An open critical alert (Alerts &amp; Schedule - Active Alerts).</summary>
+    CriticalAlert,
+    /// <summary>A fabric link well below its usual score (Monitoring - LAN Health).</summary>
+    LanHealth,
+}
+
 /// <summary>Whether the site is in a fit state to start taking devices down.</summary>
 /// <param name="Healthy">True when nothing objects to starting.</param>
 /// <param name="Reason">What is wrong, for the postpone alert.</param>
-public sealed record RolloutHealthVerdict(bool Healthy, string? Reason = null)
+/// <param name="Source">What objected, when something did.</param>
+public sealed record RolloutHealthVerdict(bool Healthy, string? Reason = null, RolloutHealthSource? Source = null)
 {
     /// <summary>Nothing objects.</summary>
     public static RolloutHealthVerdict Ok() => new(true);
 
     /// <summary>Something objects.</summary>
-    public static RolloutHealthVerdict Blocked(string reason) => new(false, reason);
+    public static RolloutHealthVerdict Blocked(string reason, RolloutHealthSource source) => new(false, reason, source);
 }
 
 /// <summary>
@@ -41,18 +51,22 @@ public class RolloutHealthGate : IRolloutHealthGate
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<RolloutHealthGate> _logger;
     private readonly string _siteSlug;
+    private readonly Monitoring.LanHealth.LanHealthRegistry? _lanHealth;
 
     /// <param name="scopeFactory">DI scope factory.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="siteSlug">Site to evaluate.</param>
+    /// <param name="lanHealth">LAN Health, whose out-of-character fabric links also hold a start.</param>
     public RolloutHealthGate(
         IServiceScopeFactory scopeFactory,
         ILogger<RolloutHealthGate> logger,
-        string siteSlug = SiteManagementService.DefaultSiteSlug)
+        string siteSlug = SiteManagementService.DefaultSiteSlug,
+        Monitoring.LanHealth.LanHealthRegistry? lanHealth = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
         _siteSlug = string.IsNullOrEmpty(siteSlug) ? SiteManagementService.DefaultSiteSlug : siteSlug;
+        _lanHealth = lanHealth;
     }
 
     /// <inheritdoc />
@@ -66,7 +80,11 @@ public class RolloutHealthGate : IRolloutHealthGate
                 scope.ServiceProvider, FirmwareRolloutRepositoryAccessor.SystemActor);
 
             var alerts = scope.ServiceProvider.GetRequiredService<IAlertRepository>();
-            return Judge(await alerts.GetActiveAlertsAsync(cancellationToken), openedSince);
+            var verdict = Judge(await alerts.GetActiveAlertsAsync(cancellationToken), openedSince);
+            if (!verdict.Healthy || _lanHealth == null) return verdict;
+            // One more input to the same gate: a fabric link far below its own usual.
+            var links = await _lanHealth.GetFor(_siteSlug).GetOutOfCharacterFabricLinksAsync(cancellationToken);
+            return JudgeLan(links.Select(l => (l.Link.Name, l.Score)).ToList());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -75,6 +93,21 @@ public class RolloutHealthGate : IRolloutHealthGate
             _logger.LogWarning(ex, "Could not read active alerts for the rollout health gate on site {Site}", _siteSlug);
             return RolloutHealthVerdict.Ok();
         }
+    }
+
+    /// <summary>
+    /// The verdict over LAN Health's out-of-character fabric links: blocked by any, worst first in
+    /// the reason. Muted links count; excluded access ports never reach here.
+    /// </summary>
+    /// <param name="unhealthy">Fabric links well below their own usual score.</param>
+    public static RolloutHealthVerdict JudgeLan(IReadOnlyList<(string Name, double Score)> unhealthy)
+    {
+        if (unhealthy.Count == 0) return RolloutHealthVerdict.Ok();
+        var worst = unhealthy.OrderBy(l => l.Score).First();
+        return RolloutHealthVerdict.Blocked(unhealthy.Count == 1
+            ? $"LAN Health shows {worst.Name} at {worst.Score:0}, well below its normal score"
+            : $"LAN Health shows {unhealthy.Count} fabric links well below their normal scores (including {worst.Name} at {worst.Score:0})",
+            RolloutHealthSource.LanHealth);
     }
 
     /// <summary>
@@ -100,6 +133,6 @@ public class RolloutHealthGate : IRolloutHealthGate
         var reason = criticals.Count == 1
             ? $"a critical alert is open ({first})"
             : $"{criticals.Count} critical alerts are open (including {first})";
-        return RolloutHealthVerdict.Blocked(reason);
+        return RolloutHealthVerdict.Blocked(reason, RolloutHealthSource.CriticalAlert);
     }
 }

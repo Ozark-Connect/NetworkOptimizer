@@ -784,6 +784,43 @@ public class DnsSecurityAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public async Task Analyze_WithDynamicNetworkList_CreditedOnceItsMembersAreResolved()
+    {
+        // A dynamic Network List (URL-sourced) arrives with no members; the console's preview supplies them.
+        var firewall = JsonDocument.Parse(@"[
+            {
+                ""name"": ""Block DoH (Dynamic List)"",
+                ""enabled"": true,
+                ""action"": ""drop"",
+                ""protocol"": ""tcp_udp"",
+                ""destination"": {
+                    ""port"": ""443"",
+                    ""matching_target"": ""IP"",
+                    ""matching_target_type"": ""OBJECT"",
+                    ""ip_group_id"": ""dynamic-doh""
+                }
+            }
+        ]").RootElement;
+        var list = new UniFiFirewallGroup
+        {
+            Id = "dynamic-doh", Name = "DoH List", GroupType = "address-group",
+            Source = "dynamic", Url = "https://example.com/lists/doh.txt",
+        };
+
+        var unresolved = await _analyzer.AnalyzeAsync(null, ParseFirewallRules(firewall, [list]), null, null, null, null, null);
+        unresolved.HasDohBlockRule.Should().BeFalse("a list with no known members cannot be credited");
+
+        await new NetworkOptimizer.UniFi.DynamicFirewallGroups((_, _, _) => Task.FromResult<IReadOnlyList<string>?>(
+            ["1.0.0.1", "1.1.1.1", "3.33.139.32", "8.8.4.4", "8.8.8.8", "9.9.9.9", "149.112.112.112",
+             "208.67.220.220", "208.67.222.222"])).ResolveAsync([list]);
+        var result = await _analyzer.AnalyzeAsync(null, ParseFirewallRules(firewall, [list]), null, null, null, null, null);
+
+        result.HasDohBlockRule.Should().BeTrue();
+        result.HasDoh3BlockRule.Should().BeTrue();
+        result.DohRuleName.Should().Be("Block DoH (Dynamic List)");
+    }
+
+    [Fact]
     public async Task Analyze_WithIpBasedDohRule_OnlyOneIpFromKnownProvider_DoesNotDetect()
     {
         // 3+ IPs but only 1 is a known DoH provider IP. Below MinDohIpMatches.

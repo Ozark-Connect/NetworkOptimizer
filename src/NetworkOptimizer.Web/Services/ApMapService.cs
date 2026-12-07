@@ -108,6 +108,7 @@ public class ApMapService : IApMapAdminService
                 Latitude = savedLocation?.Latitude,
                 Longitude = savedLocation?.Longitude,
                 Floor = savedLocation?.Floor,
+                HeightM = savedLocation?.HeightM,
                 OrientationDeg = savedLocation?.OrientationDeg ?? 0,
                 MountType = MountTypeHelper.Resolve(savedLocation?.MountType, ap.Model),
                 IsOnline = ap.IsOnline,

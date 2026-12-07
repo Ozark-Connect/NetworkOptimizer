@@ -11,8 +11,10 @@ import * as THREE from 'three';
 /** Slab thickness as a share of the device's longest side. */
 export const DEPTH = { accessPoint: 0.20, wallPlate: 0.14, chassis: 0.60, panel: 0.24, client: 0.10, clientMid: 0.30 };
 
-// Width in texels of the solid body-colour strip beside the icon. Sides and back sample it.
+// Width in texels of the solid body-colour strip beside the icon. Sides and back sample it; a grey-backed body's back
+// samples the second strip, BACK_GREY.
 const STRIP = 8;
+const BACK_GREY = 'rgb(92,94,100)';
 
 const _cache = new Map();   // key -> { state: 'loading' | 'ready' | 'failed', promise, entry }
 
@@ -32,6 +34,12 @@ export function isPanelModel(model) {
     return /^(u-?lte|u5g)/.test((model || '').toLowerCase().replace(/ /g, '-'));
 }
 
+/** Whether an access point model is an outdoor one (white all around, no grey mounting back). */
+export function isOutdoorApModel(model) {
+    const m = (model || '').toLowerCase().replace(/ /g, '-');
+    return !m.includes('indoor') && /outdoor|mesh|industrial|^uap-ac-m(-pro)?$|^e7-(campus|audience)/.test(m);
+}
+
 /** Whether a model is a slim plate (the UDB Device Bridges): the map counts it as a switch, but it is no chassis. */
 export function isSlimModel(model) {
     return /^udb/.test((model || '').toLowerCase().replace(/ /g, '-'));
@@ -46,6 +54,15 @@ const COMPACT_MODEL = /^(ucg|uxg-(fiber|lite|max)|usg$|usg-3p|uck|udb|usw-(flex|
  * anything else is hand-sized (0.2). Nothing goes below hand-sized on purpose: a palm-sized
  * device drawn in true proportion is too small to find (TJ, 2026-11-17).
  */
+/**
+ * Whether a model is a rack-mount switch or gateway, by name alone (no icon needed): its cables are
+ * structured cabling, run through the ceiling or under the floor, never along the room's walls.
+ */
+export function isRackModel(model) {
+    const m = (model || '').toLowerCase().replace(/ /g, '-');
+    return /^(usw-|us-|udm-(pro|se|beast)|uxg-(pro|enterprise)|efg|ecs)/.test(m) && !COMPACT_MODEL.test(m);
+}
+
 export function estimateRealSizeM(entry, model) {
     const m = (model || '').toLowerCase().replace(/ /g, '-');
     const size = entry.bounds.getSize(new THREE.Vector3());
@@ -126,7 +143,7 @@ export function poseQuaternion(mount, headingDeg, { round = false, stand = false
 }
 
 function _key(url, shape) {
-    return `${url}|${shape?.round ? 'round' : (shape?.depth ?? DEPTH.client)}`;
+    return `${url}|${shape?.round ? 'round' : (shape?.depth ?? DEPTH.client)}${shape?.greyBack ? '|grey' : ''}${shape?.screen ? '|screen' : ''}`;
 }
 
 function _loadImage(url) {
@@ -142,7 +159,7 @@ function _build(img, shape) {
     const w = img.naturalWidth, h = img.naturalHeight;
     if (!w || !h) return null;
     const canvas = document.createElement('canvas');
-    canvas.width = w + STRIP;
+    canvas.width = w + STRIP * 2;
     canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0);
@@ -167,31 +184,49 @@ function _build(img, shape) {
     }
     if (rows.length < 4 || sn === 0 || x1 - x0 < 4) return null;
 
-    // Texture: the icon over its mean body colour (so the soft edge pixels blend into the body,
+    // A screen (shape.screen, a TV) takes its body colour from the 2 px just inside its silhouette (each row's ends, the
+    // top and bottom rows): its bezel. The mean of every opaque pixel took its picture, and its sides and soft edges
+    // drew a halo in the on-screen colour. Every other body keeps that mean: an edge ring is a dark outline on a
+    // colourful device (a Nanoleaf, a Raspberry Pi) and edge shading on a white one. The shape comes from alpha alone.
+    const ring = shape?.screen ? Math.max(1, Math.round(Math.max(w, h) / 128)) : 0;
+    let rr = 0, rg = 0, rb = 0, rn = 0;
+    for (const { y, l, r } of ring ? rows : []) {
+        const all = y - y0 < ring || y1 - 1 - y < ring;
+        for (let x = l; x < r; x++) {
+            if (!all && x - l >= ring && r - 1 - x >= ring) { x = r - ring - 1; continue; }
+            const i = (y * w + x) * 4;
+            if (data[i + 3] > 200) { rr += data[i]; rg += data[i + 1]; rb += data[i + 2]; rn++; }
+        }
+    }
+    if (rn >= 20) { sr = rr; sg = rg; sb = rb; sn = rn; }
+
+    // Texture: the icon over its body colour (so the soft edge pixels blend into the body,
     // not into black), plus a solid strip of that colour for the sides and back.
     const body = `rgb(${Math.round(sr / sn)},${Math.round(sg / sn)},${Math.round(sb / sn)})`;
     ctx.globalCompositeOperation = 'destination-over';
     ctx.fillStyle = body;
     ctx.fillRect(0, 0, w + STRIP, h);
     ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = BACK_GREY;
+    ctx.fillRect(w + STRIP, 0, STRIP, h);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
 
     const s = { rows: rows.filter((_, i) => i % 2 === 0 || i === rows.length - 1), w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) };
-    const geometry = shape?.round ? _lathe(s) : _slab(s, shape?.depth ?? DEPTH.client);
+    const geometry = shape?.round ? _lathe(s) : _slab(s, shape?.depth ?? DEPTH.client, !!shape?.greyBack);
 
     geometry.computeBoundingBox();
     return { geometry, texture, bounds: geometry.boundingBox.clone() };
 }
 
-// UV of a point on the icon plane; `plain` sends it to the body-colour strip instead.
+// UV of a point on the icon plane; `plain` sends it to the body-colour strip instead, 'back' to the grey one.
 function _setUv(uv, i, s, x, y, plain) {
     if (plain) {
-        uv[i * 2] = (s.w + STRIP / 2) / (s.w + STRIP);
+        uv[i * 2] = (s.w + (plain === 'back' ? STRIP * 1.5 : STRIP / 2)) / (s.w + STRIP * 2);
         uv[i * 2 + 1] = 0.5;
     } else {
-        uv[i * 2] = (x * s.size + s.cx) / (s.w + STRIP);
+        uv[i * 2] = (x * s.size + s.cx) / (s.w + STRIP * 2);
         uv[i * 2 + 1] = 1 - (s.cy - y * s.size) / s.h;
     }
 }
@@ -207,7 +242,7 @@ function _fixNormals(geo, fallback) {
     }
 }
 
-function _slab(s, depth) {
+function _slab(s, depth, greyBack) {
     const X = x => (x - s.cx) / s.size, Y = y => (s.cy - y) / s.size;
     const ring = [];
     s.rows.forEach((r, i) => ring.push([X(r.l), i === 0 ? Y(r.y) : Y(r.y + 0.5)]));
@@ -233,8 +268,9 @@ function _slab(s, depth) {
     const uv = new Float32Array(pos.count * 2);
     const caps = geo.groups.find(g => g.materialIndex === 0);
     for (let i = 0; i < pos.count; i++) {
-        const front = caps && i >= caps.start && i < caps.start + caps.count && pos.getZ(i) > 0;
-        _setUv(uv, i, s, pos.getX(i), pos.getY(i), !front);
+        const cap = caps && i >= caps.start && i < caps.start + caps.count;
+        const front = cap && pos.getZ(i) > 0;
+        _setUv(uv, i, s, pos.getX(i), pos.getY(i), front ? false : cap && greyBack ? 'back' : true);
     }
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.clearGroups();

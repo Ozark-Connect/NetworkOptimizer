@@ -93,7 +93,7 @@
                                 var utilClass = GetUtilizationClass(utilPct);
                                 <div class="radio-util-row">
                                     <div class="radio-info">
-                                        <span class="radio-band @GetBandCssClass(radio.Band)">@radio.Band.ToDisplayString()</span>
+                                        <span class="radio-band @BandBadge.CssClass(radio.Band)">@radio.Band.ToDisplayString()</span>
                                         <span class="radio-channel">Ch @radio.Channel</span>
                                     </div>
                                     <div class="radio-util-bar-container">
@@ -209,7 +209,7 @@
                                 </div>
                                 <div class="client-detail">
                                     <span class="detail-label">Band</span>
-                                    <span class="detail-value @GetBandCssClass(client.Band)">@client.Band.ToDisplayString()</span>
+                                    <span class="detail-value @BandBadge.CssClass(client.Band)">@client.Band.ToDisplayString()</span>
                                 </div>
                                 <div class="client-detail">
                                     <span class="detail-label">Signal</span>
@@ -244,7 +244,7 @@
                         <div class="retry-row">
                             <div class="retry-ap-info">
                                 <span class="ap-name"><DeviceIcon Model="@ap.Model" Size="md" /> @ap.Name</span>
-                                <span class="radio-band @GetBandCssClass(radio.Band)">@radio.Band.ToDisplayString()</span>
+                                <span class="radio-band @BandBadge.CssClass(radio.Band)">@radio.Band.ToDisplayString()</span>
                             </div>
                             <div class="retry-bar-container">
                                 <div class="retry-bar @retryClass" style="width: @Math.Min(100, retryPct * 2)%"></div>
@@ -387,12 +387,11 @@
             .ToList();
 
         // Identify high airtime clients
-        // Criteria: legacy protocol, weak signal, or on 2.4GHz with weak signal
+        // Criteria: legacy protocol, or weak signal for the client's band
         _highAirtimeClientsList = onlineClients
             .Where(c =>
                 (c.WifiGeneration.HasValue && c.WifiGeneration <= 4) ||
-                (c.Signal.HasValue && c.Signal < -75) ||
-                (c.Band == RadioBand.Band2_4GHz && c.Signal.HasValue && c.Signal < -70))
+                IsWeak(c))
             .OrderBy(c => c.WifiGeneration ?? 4)
             .ThenBy(c => c.Signal ?? 0)
             .ToList();
@@ -442,9 +441,12 @@
         var gen = client.WifiGeneration ?? 4;
         if (gen <= 3) return "High Impact";
         if (gen == 4) return "Moderate Impact";
-        if (client.Signal.HasValue && client.Signal < -75) return "Weak Signal";
+        if (IsWeak(client)) return "Weak Signal";
         return "Review";
     }
+
+    private static bool IsWeak(WirelessClientSnapshot c) =>
+        c.Signal.HasValue && SignalClassification.IsWeakSignal(c.Signal.Value, c.Band);
 
     private string GetAirtimeReason(WirelessClientSnapshot client)
     {
@@ -453,7 +455,7 @@
         if (client.WifiGeneration.HasValue && client.WifiGeneration <= 4)
             reasons.Add($"Wi-Fi {client.WifiGeneration} - slower protocol");
 
-        if (client.Signal.HasValue && client.Signal < -75)
+        if (IsWeak(client))
             reasons.Add($"Weak signal ({client.Signal} dBm) - lower data rates");
 
         if (client.Band == RadioBand.Band2_4GHz && client.Capabilities.Supports5GHz)
@@ -466,7 +468,7 @@
     {
         var gen = client.WifiGeneration ?? 4;
         if (gen <= 3) return "airtime-high";
-        if (gen == 4 || (client.Signal.HasValue && client.Signal < -75)) return "airtime-medium";
+        if (gen == 4 || IsWeak(client)) return "airtime-medium";
         return "";
     }
 
@@ -482,14 +484,6 @@
         > 20 => "retry-high",
         > 10 => "retry-medium",
         _ => "retry-low"
-    };
-
-    private string GetBandCssClass(RadioBand band) => band switch
-    {
-        RadioBand.Band2_4GHz => "band-2ghz",
-        RadioBand.Band5GHz => "band-5ghz",
-        RadioBand.Band6GHz => "band-6ghz",
-        _ => ""
     };
 
     private string GetGenCssClass(int generation) => generation switch

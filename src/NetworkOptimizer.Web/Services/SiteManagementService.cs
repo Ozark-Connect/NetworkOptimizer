@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Interfaces;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
@@ -117,10 +116,11 @@ public class SiteManagementService : ISiteManagementService
         // Always notify: toggling multi-site changes what the Licensing card shows even
         // when the license snapshot is unchanged (e.g. the main site was already covered),
         // so force subscribers to reload rather than relying on a snapshot diff.
+        // Role caches clear first: subscribers reload the site list from them.
+        _siteRoles.InvalidateAll();
         await _licenseState.RecomputeAsync(alwaysNotify: true);
         // The no-console flag applies only while multi-site is on, where it can be cleared.
         await _siteConnections.GetDefault().RefreshNoConsoleAsync();
-        _siteRoles.InvalidateAll();
         _changeNotifier.NotifySitesChanged();
         _logger.LogInformation("Multi-site management {State}", enabled ? "enabled" : "disabled");
     }
@@ -137,10 +137,21 @@ public class SiteManagementService : ISiteManagementService
     /// limit with no active licensing, otherwise the summed allowance of the
     /// active license keys. Keys in their post-expiry grace period grant no
     /// headroom for creating new sites (their already-assigned sites keep
-    /// working through grace).
+    /// working through grace). Declared personal use adds the free-tier
+    /// slots on top of the keys.
     /// </summary>
     public Task<int> GetSiteLimitAsync() => Task.FromResult(
-        _licenseState.AnyKeysActive ? _licenseState.TotalAllowance : FreeSiteLimit);
+        ComputeSiteLimit(_licenseState.AnyKeysActive, _licenseState.TotalAllowance, _licenseState.PersonalUse));
+
+    /// <summary>
+    /// Pure site-limit arithmetic behind <see cref="GetSiteLimitAsync"/>: the free-tier limit with
+    /// no active key, otherwise the active keys' allowance plus the free-tier slots when personal use
+    /// is declared.
+    /// </summary>
+    public static int ComputeSiteLimit(bool anyKeysActive, int totalAllowance, bool personalUse) =>
+        anyKeysActive
+            ? totalAllowance + (personalUse ? FreeSiteLimit : 0)
+            : FreeSiteLimit;
 
     /// <summary>How many more sites may be created before hitting the limit.</summary>
     public async Task<int> RemainingSiteSlotsAsync()
@@ -338,6 +349,7 @@ public class SiteManagementService : ISiteManagementService
         }
         await RemoveAccessGrantsAsync(site.Slug);
         await _siteRepository.DeleteAsync(site.Id);
+        await _activation.ForgetFreeTierSiteAsync(site.Id);
 
         // SQLite connection pooling keeps file handles open after the contexts are
         // disposed; clear the pools so the directory delete doesn't hit locked files.
@@ -380,9 +392,9 @@ public class SiteManagementService : ISiteManagementService
             _logger.LogWarning(ex, "Site {Slug} was removed but its threat settings could not be cleared", site.Slug);
         }
 
-        // Free the site's license seat.
-        await _licenseState.RecomputeAsync();
+        // Free the site's license seat. Role caches clear first: subscribers reload the site list from them.
         _siteRoles.InvalidateAll();
+        await _licenseState.RecomputeAsync();
         _changeNotifier.NotifySitesChanged();
         _logger.LogInformation("Removed site {Slug} (id {Id}) and its data", site.Slug, site.Id);
     }
@@ -468,9 +480,11 @@ public class SiteManagementService : ISiteManagementService
         await _siteRepository.AddAsync(site);
         // Cover the new site with a spare seat if one is available, then recompute so the
         // Licensing card reflects the new site immediately (no manual license refresh needed).
+        // Role caches clear before the recompute: the card reloads the site list through them,
+        // and a cached authorized-site set has no entry for a site that did not exist yet.
         await _activation.AutoAssignAsync();
-        await _licenseState.RecomputeAsync();
         _siteRoles.InvalidateAll();
+        await _licenseState.RecomputeAsync();
         _changeNotifier.NotifySitesChanged();
         return site;
     }

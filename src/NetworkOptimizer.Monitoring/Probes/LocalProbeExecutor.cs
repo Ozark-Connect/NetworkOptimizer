@@ -594,6 +594,16 @@ public class LocalProbeExecutor : IProbeExecutor
         int? probesPerHop = null,
         CancellationToken ct = default)
     {
+        var result = await TracerouteCoreAsync(target, maxHops, perHopTimeout, totalDeadline, probesPerHop, ipv4Only: false, ct);
+        return TracerouteOutputParser.NoIpv6RouteOnBind(result, target)
+            ? await TracerouteCoreAsync(target, maxHops, perHopTimeout, totalDeadline, probesPerHop, ipv4Only: true, ct)
+            : result;
+    }
+
+    private async Task<TracerouteResult> TracerouteCoreAsync(
+        ProbeTarget target, int maxHops, TimeSpan? perHopTimeout, TimeSpan? totalDeadline, int? probesPerHop,
+        bool ipv4Only, CancellationToken ct)
+    {
         await GetCapabilityAsync(ct);
 
         // Prefer the native traceroute binary on Linux/macOS for every mode (including
@@ -632,7 +642,7 @@ public class LocalProbeExecutor : IProbeExecutor
         }
 
         var (exe, args, buildError) = BuildTracerouteCommand(
-            target with { Mode = mode }, maxHops, perHopTimeout, _tracerouteTraits, probesPerHop);
+            target with { Mode = mode }, maxHops, perHopTimeout, _tracerouteTraits, probesPerHop, ipv4Only: ipv4Only);
         // Mirrors the --back decision BuildTracerouteCommand made, so the parser knows a hop
         // printed without a return count came home by as many hops as it went out.
         var backHops = probesPerHop.HasValue && _tracerouteTraits.ReportsBackHops;
@@ -646,6 +656,9 @@ public class LocalProbeExecutor : IProbeExecutor
         using var deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadlineCts.CancelAfter(deadlineDuration);
         var probeCt = deadlineCts.Token;
+        // Output reads stay on the caller's token: on the deadline the kill closes the pipes and the reads finish with
+        // the hops printed so far. Read on the deadline token, they were canceled with it and the whole trace came back empty.
+        var readCt = ct;
         ct = probeCt;
         try
         {
@@ -671,8 +684,8 @@ public class LocalProbeExecutor : IProbeExecutor
                 };
             }
 
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-            var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(readCt);
+            var stderrTask = proc.StandardError.ReadToEndAsync(readCt);
             try
             {
                 await proc.WaitForExitAsync(ct);
@@ -883,10 +896,11 @@ public class LocalProbeExecutor : IProbeExecutor
     /// <param name="probesPerHop">Probes per TTL; null keeps the two this has always sent. A caller that
     /// asks for a count is reading per-hop behavior, so it also gets <c>--back</c> where the binary has it.</param>
     /// <param name="isWindows">Which platform's traceroute to build for; defaults to this host's.</param>
+    /// <param name="ipv4Only">Resolve and trace over IPv4 (<c>-4</c>): the retry for a bound name the bind cannot reach over IPv6.</param>
     /// <returns>The executable and arguments, or an error explaining why the probe cannot run.</returns>
     internal static (string Exe, string Args, string? Error) BuildTracerouteCommand(
         ProbeTarget target, int maxHops, TimeSpan? perHopTimeout, TracerouteBinaryTraits traits,
-        int? probesPerHop = null, bool? isWindows = null)
+        int? probesPerHop = null, bool? isWindows = null, bool ipv4Only = false)
     {
         var wait = (int)Math.Max(1, (perHopTimeout ?? TimeSpan.FromSeconds(2)).TotalSeconds);
         if (isWindows ?? OperatingSystem.IsWindows())
@@ -928,7 +942,8 @@ public class LocalProbeExecutor : IProbeExecutor
         // cost is bounded by the per-probe deadline anyway.
         var queries = probesPerHop is int q ? Math.Clamp(q, 1, 10) : 2;
         var back = probesPerHop.HasValue && traits.ReportsBackHops ? "--back " : string.Empty;
-        var args = $"-m {maxHops} -q {queries} -w {wait} {back}{protoFlag} {sourceArg}{target.Address}".Trim();
+        var family = ipv4Only ? "-4 " : string.Empty;
+        var args = $"{family}-m {maxHops} -q {queries} -w {wait} {back}{protoFlag} {sourceArg}{target.Address}".Trim();
         return traits.ViaBusyBoxMultiCall ? ("busybox", $"traceroute {args}", null) : ("traceroute", args, null);
     }
 }

@@ -572,6 +572,16 @@ public class UpstreamTracerService
         }
     }
 
+    /// <summary>
+    /// Takes a finished run's candidate state as this tracer's, ready for review or commit. A run sets
+    /// its own state; the scheduler flow tests drive the steps after the traces through this.
+    /// </summary>
+    internal void AdoptCompletedRun(UpstreamTracerState state)
+    {
+        state.Step = TracerStep.ReviewingResults;
+        State = state;
+    }
+
     /// <summary>Resets state back to Idle. Used by the re-discovery scheduler when a sweep matched committed targets.</summary>
     public void ResetToIdle()
     {
@@ -622,7 +632,8 @@ public class UpstreamTracerService
                 await using var planDb = await CreateDbAsync(ct);
                 var reviewPlan = await ResolveProbePlanAsync(
                     planDb, _binding?.WanInterface ?? State.WanInterface ?? "wan", ct);
-                ApplyAutoEnableBudget(State, reviewPlan.MaxAutoEnabled);
+                ApplyAutoEnableBudget(State, reviewPlan.MaxAutoEnabled,
+                    _binding?.WanInterface ?? State.WanInterface ?? "wan", _binding == null);
                 if (reviewPlan.Rung > 0)
                     _logger.LogInformation(
                         "Metered WAN {Wan} (rung {Rung}): {Max} target(s) pre-selected at {Interval}s",
@@ -651,6 +662,8 @@ public class UpstreamTracerService
                     _logger.LogWarning(ex, "Could not keep monitored targets checked after a busy run");
                 }
             }
+
+            await RefreshReviewBaselineAsync(ct);
 
             State.Step = TracerStep.ReviewingResults;
             State.CurrentActivity = "Review the discovered upstream path. Confirm to commit.";
@@ -723,6 +736,8 @@ public class UpstreamTracerService
         string? wanUplinkIfName = null;
         string? wanIp = null;
 
+        _wanGeoAsn = null;
+        _wanGeoName = null;
         using (var doc = System.Text.Json.JsonDocument.Parse(deviceJson))
         {
             var root = doc.RootElement;
@@ -831,7 +846,11 @@ public class UpstreamTracerService
                             primaryNg, wanInterfaceName);
                 }
 
-                if (wanInterfaceName != null) break;
+                if (wanInterfaceName != null)
+                {
+                    (_wanGeoAsn, _wanGeoName) = ReadWanGeo(device, GatewayWanHelper.WanNetworkGroupFromKey(wanInterfaceName));
+                    break;
+                }
             }
         }
 
@@ -1195,6 +1214,11 @@ public class UpstreamTracerService
     // name. Used by the curated-fallback injection for labeling.
     private string? _accessAsnName;
 
+    // UniFi's geo-IP lookup of the traced WAN's public egress address (stat/device geo_info), for a WAN whose own
+    // address is CGNAT or private. Null when the gateway reports none for this WAN.
+    private int? _wanGeoAsn;
+    private string? _wanGeoName;
+
     // Destination (CDN endpoint) ASNs and org names from the rotation, resolved once per
     // run during the access step (they gate the access-ISP pick) and reused by the transit
     // step. Transit-probe endpoints are excluded on purpose - their ASN is allowed to
@@ -1372,7 +1396,24 @@ public class UpstreamTracerService
         // WAN IP's ASN with per-trace voting instead.
         var asnByIp = BuildAsnByIpMap();
         var traceSequences = BuildTraceSequences();
-        var accessAsn = DetermineAccessAsn(traceSequences, asnByIp, wanIpAsn?.Asn, _destinationAsns);
+        var votedAsn = DetermineAccessAsn(traceSequences, asnByIp, wanIpAsn?.Asn, _destinationAsns);
+        var accessAsn = votedAsn;
+
+        // A CGNAT or private WAN address has no ASN of its own, so the pick above is a vote, and behind an ISP whose
+        // first mile is unannounced the first attributed hop is its transit. UniFi's geo-IP lookup of the public
+        // egress address names the ISP; it wins unless the voted ASN is the same organization.
+        if (wanIpAsn == null && _wanGeoAsn is > 0
+            && !string.IsNullOrEmpty(State.WanIpAddress) && !NetworkUtilities.IsPublicIpAddress(State.WanIpAddress))
+        {
+            var votedName = votedAsn is int v ? candidateHops.FirstOrDefault(h => h.Asn?.Asn == v)?.Asn?.Name : null;
+            accessAsn = PreferGeoAccessAsn(votedAsn, _wanGeoAsn, votedName, _wanGeoName);
+            if (accessAsn != votedAsn)
+                _logger.LogInformation(
+                    "Tracer: {Wan} is on a non-public address; the gateway's geo-IP ASN {GeoAsn} ({GeoName}) replaces the voted access ASN {VotedAsn} ({VotedName})",
+                    State.WanInterface, _wanGeoAsn, _wanGeoName, votedAsn, votedName);
+        }
+        var geoOverride = accessAsn != votedAsn;
+
         // Remember it so the reachability step can reach for a curated fallback endpoint
         // even when the access pool ends up empty or entirely unreachable.
         _accessAsn = accessAsn;
@@ -1388,13 +1429,16 @@ public class UpstreamTracerService
                 .Where(h => h.Asn?.Asn == accessAsn.Value)
                 .ToList();
         }
-        else
+        if (!accessAsn.HasValue || (geoOverride && !votedAsn.HasValue))
         {
-            _accessHopsResolved = LeadingUnattributedAccessHops(
+            // No attributed hop to anchor on (and, with a geo ASN, none of the ISP's own): the leading run of
+            // unattributed hops is the first mile.
+            var leading = LeadingUnattributedAccessHops(
                 candidateHops.Select(h => (h.Address, h.Asn != null)).ToList(),
                 _traceEndpoints.Select(e => e.Address))
                 .Select(a => candidateHops.First(h => h.Address == a))
                 .ToList();
+            _accessHopsResolved = leading.Concat(_accessHopsResolved).ToList();
         }
 
         // Unannounced first-mile hops: an ISP like Bell (#984) numbers its aggregation
@@ -1405,12 +1449,15 @@ public class UpstreamTracerService
         // RFC1918 prefix hops stay excluded (a bridged CPE's LAN address or a double-NAT
         // middlebox is not ISP infra); the reachability gate later disables any of these
         // that don't answer ping.
-        if (accessAsn.HasValue)
+        // With a geo ASN in place of the vote, the ISP's own hops carry no attribution, so the prefix runs up to the
+        // voted ASN: the transit the first mile hands off to.
+        var prefixBorderAsn = geoOverride && votedAsn.HasValue ? votedAsn : accessAsn;
+        if (prefixBorderAsn.HasValue)
         {
             var alreadyIncluded = new HashSet<string>(
                 _accessHopsResolved.Select(h => h.Address), StringComparer.OrdinalIgnoreCase);
             var unannounced = CollectUnannouncedAccessAddresses(
-                    traceSequences, asnByIp, accessAsn.Value, _gatewayIps, _minRttByIp)
+                    traceSequences, asnByIp, prefixBorderAsn.Value, _gatewayIps, _minRttByIp)
                 .Where(a => !alreadyIncluded.Contains(a) && !_gatewayIps.Contains(a) && byIp.ContainsKey(a))
                 .Select(a => byIp[a])
                 .OrderBy(h => h.HopNumber)
@@ -1470,7 +1517,8 @@ public class UpstreamTracerService
         // Access org display name: from an attributed access hop when one exists, else
         // from the WAN IP lookup (a fully silent/unannounced first mile still labels).
         var accessAsnRawName = _accessHopsResolved.FirstOrDefault(h => h.Asn != null)?.Asn?.Name
-                               ?? (accessAsn.HasValue && accessAsn.Value == wanIpAsn?.Asn ? wanIpAsn.Name : null);
+                               ?? (accessAsn.HasValue && accessAsn.Value == wanIpAsn?.Asn ? wanIpAsn.Name : null)
+                               ?? (accessAsn.HasValue && accessAsn.Value == _wanGeoAsn ? _wanGeoName : null);
         var orgName = CleanAsnName(accessAsnRawName);
         _accessAsnName = string.IsNullOrEmpty(orgName) ? null : orgName;
         // Which hop the WAN-side vendor evidence can speak for: the box on the other end of the
@@ -1860,42 +1908,21 @@ public class UpstreamTracerService
             .ToListAsync(ct);
         // Deliberately NOT scoped to this run's WAN. A twin is the same host reached over another
         // WAN, and the chart pairs twins by NAME to draw them in one color - so inheriting the name
-        // across WANs is what keeps that pairing, and the checkbox carries a decision the user has
-        // already made about the host. Never narrow this to the running WAN.
+        // across WANs is what keeps that pairing. Never narrow this to the running WAN. The checkbox is
+        // this WAN's own row's; another WAN's row lends it only for a path-end host a person paused
+        // (see ReconcileTransitCandidates).
         //
         // Grouped, not first-wins: one address can hold several rows probed different ways, and the
         // review has to reconcile against the one the commit will actually match - a row checking
         // this host another way is a different target, so pre-checking and renaming the candidate
         // after it would describe a merge that never happens.
-        var existingByAddress = allExisting
-            .Where(t => !string.IsNullOrEmpty(t.Address))
-            .GroupBy(t => t.Address, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-        foreach (var c in candidates)
-        {
-            var addr = c.HopAddress ?? c.PathProxyTarget;
-            if (string.IsNullOrEmpty(addr)) continue;
-            if (existingByAddress.TryGetValue(addr, out var rows)
-                && rows.FirstOrDefault(t => c.RespondedTo == null || t.ProbeMode == c.RespondedTo) is { } existing)
-            {
-                c.Enabled = existing.Enabled;
-                c.PreservedFromExisting = true;
-                if (!string.IsNullOrEmpty(existing.Name))
-                    c.Label = existing.Name;
-            }
-        }
+        var existingByAddress = GroupSavedByAddress(allExisting);
+        var reconcileWan = _binding?.WanInterface ?? State.WanInterface ?? "wan";
+        ReconcileTransitCandidates(candidates, existingByAddress, reconcileWan, _binding == null);
         AssignFallbackNumbers(numbered, allExisting);
         foreach (var hop in State.AccessHops)
         {
-            var existing = existingByAddress.TryGetValue(hop.Address, out var rows)
-                ? ReviewRowForAccessHop(rows, hop)
-                : null;
-            if (existing != null)
-            {
-                hop.Enabled = existing.Enabled;
-                if (!string.IsNullOrEmpty(existing.Name))
-                    hop.Label = existing.Name;
-            }
+            var existing = ReconcileAccessHop(hop, existingByAddress, reconcileWan, _binding == null);
             _logger.LogDebug("Review access hop {Address} (found by {Mode}): {Match}",
                 hop.Address, hop.RespondedTo,
                 existing == null ? "no saved row, proposed checked"
@@ -1909,6 +1936,98 @@ public class UpstreamTracerService
         State.CurrentActivity = candidates.Count > 0
             ? $"Discovered {transitCount} transit ASN(s) and {proxyCount} path-end target(s)."
             : "No transit ASNs or path-end targets identified.";
+    }
+
+    /// <summary>Saved targets by address, every row kept: one address can be probed several ways.</summary>
+    internal static Dictionary<string, List<MonitoringTarget>> GroupSavedByAddress(IEnumerable<MonitoringTarget> saved) =>
+        saved.Where(t => !string.IsNullOrEmpty(t.Address))
+            .GroupBy(t => t.Address, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Gives each candidate with a saved row (matched by target id, then address and probe) that row's
+    /// name and checkbox, and marks it preserved so later selection steps leave it alone. With
+    /// <paramref name="wanInterface"/>, this WAN's own row wins; a row only on another WAN lends its
+    /// name, and its checkbox only for a path-end host a person paused (<see cref="CarriesAcrossWans"/>).
+    /// </summary>
+    internal static void ReconcileTransitCandidates(IEnumerable<TransitAsnCandidate> candidates,
+        IReadOnlyDictionary<string, List<MonitoringTarget>> existingByAddress, string? wanInterface = null, bool isUnboundRun = true)
+    {
+        foreach (var c in candidates)
+        {
+            var addr = c.HopAddress ?? c.PathProxyTarget;
+            if (string.IsNullOrEmpty(addr) || !existingByAddress.TryGetValue(addr, out var rows)) continue;
+            // The row the commit writes: its target id, else the address with ICMP and UDP as one
+            // probe (ping has no UDP mode), as access hops match.
+            MonitoringTarget? Match(IEnumerable<MonitoringTarget> pool) =>
+                pool.FirstOrDefault(t => t.TargetId == c.TargetId)
+                ?? (c.TargetId is { } id && wanInterface != null ? pool.FirstOrDefault(t => t.TargetId == WanQualifiedTargetId(id, wanInterface)) : null)
+                ?? pool.FirstOrDefault(t => c.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode));
+            var own = wanInterface == null ? null : Match(rows.Where(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)));
+            if ((own ?? Match(rows)) is not { } existing) continue;
+            if (!string.IsNullOrEmpty(existing.Name)) c.Label = existing.Name;
+            if (own == null && wanInterface != null && !CarriesAcrossWans(existing)) continue;
+            c.Enabled = existing.Enabled;
+            c.PreservedFromExisting = true;
+            c.PreservedRowWan = existing.WanInterface;
+        }
+    }
+
+    /// <summary>
+    /// Whether another WAN's row decides this WAN's checkbox when this WAN has no row of its own: only
+    /// a path-end host a person paused (or whose pause predates the record), since people pick the
+    /// hosts that matter to them. A transit or access hop is a router on that WAN's path, and a
+    /// counter's pause is about that path, so neither carries.
+    /// </summary>
+    internal static bool CarriesAcrossWans(MonitoringTarget row) =>
+        PathEndTwins.IsPathEnd(row) && !row.Enabled && row.PauseOrigin is null or TargetPauseOrigin.User;
+
+    /// <summary>Reconciles candidates added after the main reconcile (transit witness, curated access fallback).</summary>
+    internal async Task ReconcileInjectedAsync(List<TransitAsnCandidate> transits, List<AccessHopCandidate> accessHops,
+        CancellationToken ct)
+    {
+        if (transits.Count == 0 && accessHops.Count == 0) return;
+        await using var db = await CreateDbAsync(ct);
+        var addresses = transits.Select(t => t.HopAddress ?? t.PathProxyTarget).Concat(accessHops.Select(h => h.Address))
+            .Where(a => !string.IsNullOrEmpty(a)).ToList();
+        var saved = GroupSavedByAddress(await db.MonitoringTargets.AsNoTracking()
+            .Where(t => addresses.Contains(t.Address)).ToListAsync(ct));
+        var wan = _binding?.WanInterface ?? State.WanInterface ?? "wan";
+        ReconcileTransitCandidates(transits, saved, wan, _binding == null);
+        foreach (var hop in accessHops)
+        {
+            var row = ReconcileAccessHop(hop, saved, wan, _binding == null);
+            if (row != null)
+                _logger.LogDebug("Injected {Address} matches saved row {TargetId} ({State})",
+                    hop.Address, row.TargetId, row.Enabled ? "on" : "off");
+        }
+        foreach (var t in transits.Where(t => t.PreservedFromExisting))
+            _logger.LogDebug("Injected {Address} matches a saved row ({State})", t.HopAddress, t.Enabled ? "on" : "off");
+    }
+
+    /// <summary>
+    /// The access-hop counterpart of <see cref="ReconcileTransitCandidates"/>; returns the row whose
+    /// checkbox it took. With <paramref name="wanInterface"/>, only this WAN's own row decides it: an
+    /// access hop is on one WAN's path, so another WAN's row lends only its name.
+    /// </summary>
+    internal static MonitoringTarget? ReconcileAccessHop(AccessHopCandidate hop,
+        IReadOnlyDictionary<string, List<MonitoringTarget>> existingByAddress, string? wanInterface = null, bool isUnboundRun = true)
+    {
+        if (!existingByAddress.TryGetValue(hop.Address, out var rows)) return null;
+        var existing = wanInterface == null
+            ? ReviewRowForAccessHop(rows, hop)
+            : ReviewRowForAccessHop(rows.Where(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)).ToList(), hop);
+        if (existing == null)
+        {
+            if (wanInterface != null && ReviewRowForAccessHop(rows, hop) is { Name.Length: > 0 } other) hop.Label = other.Name;
+            return null;
+        }
+        hop.Enabled = existing.Enabled;
+        hop.PreservedFromExisting = true;
+        hop.PreservedRowWan = existing.WanInterface;
+        if (!string.IsNullOrEmpty(existing.Name))
+            hop.Label = existing.Name;
+        return existing;
     }
 
     /// <summary>RTT clumps monitored per transit ASN (near ingress + far egress).</summary>
@@ -2026,6 +2145,34 @@ public class UpstreamTracerService
     private Task<PingProbeResult> ProbeReachabilityAsync(string address, ProbeMode mode, CancellationToken ct, int count = ReachabilityPingCount) =>
         _traceExecutor.PingAsync(new ProbeTarget(address, mode, Port: null, SourceInterface: _binding?.Source),
             count: count, perPingTimeout: TimeSpan.FromSeconds(2), ct: ct);
+
+    /// <summary>
+    /// Direct-ping minimum RTT of each address, bound as this run was, or null where it answered fewer
+    /// times than the reachability gate requires. For committed targets the run's trace did not reach.
+    /// </summary>
+    internal async Task<Dictionary<string, double?>> PingCommittedTargetsAsync(
+        IReadOnlyList<(string Address, ProbeMode Mode)> targets, CancellationToken ct)
+    {
+        var minSuccesses = RequiredReachabilitySuccesses(State.AccessTechnology);
+        var results = await Task.WhenAll(targets.Select(async t =>
+            (t.Address, Result: await ProbeReachabilityAsync(t.Address, t.Mode, ct))));
+        var byAddress = new Dictionary<string, double?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (address, result) in results)
+            byAddress[address] = result.Received >= minSuccesses ? result.RttMinMs ?? result.RttAvgMs : null;
+        return byAddress;
+    }
+
+    /// <summary>
+    /// Adds a monitoring target for one of this run's transit candidates, on the run's WAN and context
+    /// at its probe plan's cadence. Does not SaveChanges; the caller's does.
+    /// </summary>
+    internal async Task AddTransitTargetAsync(NetworkOptimizerDbContext db, TransitAsnCandidate candidate, CancellationToken ct)
+    {
+        var wanInterface = _binding?.WanInterface ?? State.WanInterface ?? "wan";
+        var plan = await ResolveProbePlanAsync(db, wanInterface, ct);
+        await UpsertTransitTargetAsync(db, candidate, wanInterface, _binding?.WanContextId, ct,
+            enabled: true, plan.PollIntervalSeconds, isUnboundRun: _binding == null);
+    }
 
     /// <summary>Pings per address when measuring the floors the customer-premises check compares.</summary>
     private const int FloorPingCount = 10;
@@ -2169,11 +2316,18 @@ public class UpstreamTracerService
         // anycast witness (4.2.2.2) as a transit target - alongside any real routers, not only as a
         // fallback - so ISP Health always has a stable Lumen transit anchor even when the real hops
         // vary POP-to-POP across runs or start deprioritizing ICMP.
+        var transitBefore = State.TransitAsns.Count;
         await InjectTransitWitnessesAsync(minSuccesses, ct);
 
         // If the access ASN is one we have curated endpoints for and none of its first-mile
         // hops cleared the gate, adopt the lowest-RTT reachable curated endpoint as the access target.
+        var accessBefore = State.AccessHops.Count;
         await InjectAccessIspFallbackAsync(minSuccesses, ct);
+
+        // Injected after the reconcile, so they take their saved row's checkbox here: without it a
+        // witness or fallback the user paused came back checked and the commit turned it back on.
+        await ReconcileInjectedAsync(State.TransitAsns.Skip(transitBefore).ToList(),
+            State.AccessHops.Skip(accessBefore).ToList(), ct);
 
         State.CurrentActivity = (unreachable, offPath) switch
         {
@@ -2395,6 +2549,9 @@ public class UpstreamTracerService
     // (nearest edge), hence the "transit witness" label; it hits a more distant POP than the closest
     // real hop, which is why the real hops are kept, never replaced. Extend this table to add
     // witnesses for other transit ASNs (e.g. AS7018 AT&T).
+    /// <summary>TargetId prefix of a curated transit witness row; it is stored as a DirectRouter target.</summary>
+    internal const string TransitWitnessIdPrefix = "transit-witness-";
+
     private static readonly (int Asn, string Address, string Name, string Label)[] TransitWitnesses =
     {
         (3356, "4.2.2.2", "Level 3", "Level 3 DNS (transit witness)")
@@ -2590,7 +2747,7 @@ public class UpstreamTracerService
                 AsnName = name,
                 Label = label,
                 Method = DiscoveryMethod.DirectRouter,
-                TargetId = $"transit-witness-as{asn}-{NormalizeMacForId(address)}",
+                TargetId = $"{TransitWitnessIdPrefix}as{asn}-{NormalizeMacForId(address)}",
                 HopAddress = address,
                 RespondedTo = ProbeMode.Icmp,
                 VerifiedRttMs = result.RttAvgMs,
@@ -2911,9 +3068,15 @@ public class UpstreamTracerService
     /// to answer for. Nothing is removed and nothing is disabled that the operator ticked - this
     /// only decides what arrives ticked, and the review is still theirs to change.
     /// </summary>
-    internal static void ApplyAutoEnableBudget(UpstreamTracerState state, int? budget)
+    internal static void ApplyAutoEnableBudget(UpstreamTracerState state, int? budget,
+        string wanInterface = "wan", bool isUnboundRun = true)
     {
         if (budget is not int max) return;
+
+        // A saved row keeps its checkbox, and this WAN's enabled rows spend the budget. A candidate
+        // that only copied an enabled row on another WAN competes like a new one: it is not this WAN's yet.
+        bool Kept(bool preserved, bool enabled, string? rowWan) =>
+            preserved && (!enabled || OwnsTargetRow(rowWan, wanInterface, isUnboundRun));
 
         // Three buckets, taken one at a time in rotation. Access hops used to be taken first and
         // in full, which on a first mile that answers with a dozen ECMP addresses spent nearly the
@@ -2930,16 +3093,18 @@ public class UpstreamTracerService
         // the rejected ones keep the Enabled=false the gate gave them.
         var buckets = new List<Action<bool>>[]
         {
-            state.AccessHops.Where(h => !h.Unreachable).OrderBy(h => h.HopNumber)
+            state.AccessHops.Where(h => !h.Unreachable && !Kept(h.PreservedFromExisting, h.Enabled, h.PreservedRowWan)).OrderBy(h => h.HopNumber)
                 .Select(h => (Action<bool>)(on => h.Enabled = on)).ToList(),
-            state.TransitAsns.Where(t => t.Method != DiscoveryMethod.PathProxy && !t.Unreachable)
+            state.TransitAsns.Where(t => t.Method != DiscoveryMethod.PathProxy && !t.Unreachable && !Kept(t.PreservedFromExisting, t.Enabled, t.PreservedRowWan))
                 .Select(t => (Action<bool>)(on => t.Enabled = on)).ToList(),
-            state.TransitAsns.Where(t => t.Method == DiscoveryMethod.PathProxy && !t.Unreachable)
+            state.TransitAsns.Where(t => t.Method == DiscoveryMethod.PathProxy && !t.Unreachable && !Kept(t.PreservedFromExisting, t.Enabled, t.PreservedRowWan))
                 .Select(t => (Action<bool>)(on => t.Enabled = on)).ToList(),
         };
 
         var cursors = new int[buckets.Length];
-        var remaining = max;
+        var remaining = max
+            - state.AccessHops.Count(h => h.Enabled && Kept(h.PreservedFromExisting, h.Enabled, h.PreservedRowWan))
+            - state.TransitAsns.Count(t => t.Enabled && Kept(t.PreservedFromExisting, t.Enabled, t.PreservedRowWan));
         bool tookAny;
         do
         {
@@ -2967,11 +3132,16 @@ public class UpstreamTracerService
     /// <summary>
     /// Commits the reviewed candidates as monitoring targets for this run's WAN.
     /// <paramref name="automatic"/> is true for a commit the app makes with no review: it never pauses
-    /// an existing row on one run's reachability alone.
+    /// an existing row on one run's verdict, never re-enables a paused one, and never pauses a
+    /// hand-added target. Returns the targets it added, paused, and resumed, for the caller's audit.
     /// </summary>
-    public async Task CommitResultsAsync(bool automatic, CancellationToken ct = default)
+    /// <param name="automatic">True for the scheduler's commit; false for an operator's.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <param name="actorName">The operator a non-automatic commit's pauses are recorded against.</param>
+    public async Task<UpstreamCommitChanges> CommitResultsAsync(bool automatic, CancellationToken ct = default, string? actorName = null)
     {
-        if (State.Step != TracerStep.ReviewingResults) return;
+        if (State.Step != TracerStep.ReviewingResults) return new UpstreamCommitChanges();
+        var pausedBy = automatic ? TargetPauseRecord.SystemActor : actorName ?? "a user";
 
         await using var db = await CreateDbAsync(ct);
 
@@ -2999,7 +3169,7 @@ public class UpstreamTracerService
         // ASN so the same change doesn't re-prompt every run.
         if (State.IspChange is { Confirmed: true } confirmedChange)
         {
-            var paused = await UpstreamRediscoveryService.ApplyIspChangeResetAsync(db, wanInterface, ct);
+            var paused = await UpstreamRediscoveryService.ApplyIspChangeResetAsync(db, wanInterface, ct, pausedBy);
             _logger.LogInformation("Commit: ISP change AS{Old} -> AS{New} confirmed; paused {Count} upstream target(s) on {Wan} for a fresh baseline",
                 confirmedChange.OldAsnNumber, confirmedChange.NewAsnNumber, paused, wanInterface);
         }
@@ -3014,16 +3184,12 @@ public class UpstreamTracerService
         {
             _logger.LogDebug("Commit access hop: id={TargetId} label='{Label}' addr={Address} found by {Mode}, checked",
                 hop.TargetId, hop.Label, hop.Address, hop.RespondedTo);
-            await UpsertTargetAsync(db, hop, wanInterface, wanContextId, ct, probePlan.PollIntervalSeconds, isUnboundRun);
+            await UpsertTargetAsync(db, hop, wanInterface, wanContextId, ct, probePlan.PollIntervalSeconds, isUnboundRun, automatic);
         }
         foreach (var hop in State.AccessHops.Where(h => !h.Enabled))
             await PauseUnselectedAccessHopAsync(db, hop, wanInterface, isUnboundRun, automatic, ct,
                 wanContextId, probePlan.PollIntervalSeconds);
-        var seenOnTraces = _lastTraces
-            .SelectMany(t => t.Hops)
-            .Where(h => h.Responded && !string.IsNullOrEmpty(h.Address))
-            .Select(h => h.Address!)
-            .ToList();
+        var seenOnTraces = SeenOnTraces();
         var unproposed = await PauseUnproposedAccessRowsAsync(db, State.AccessHops.Select(h => h.Address).ToList(),
             seenOnTraces, wanInterface, isUnboundRun, automatic, ct);
         if (unproposed > 0)
@@ -3034,7 +3200,7 @@ public class UpstreamTracerService
             _logger.LogDebug("Commit transit: id={TargetId} label='{Label}' addr={Address} method={Method}",
                 transit.TargetId, transit.Label, transit.HopAddress ?? transit.PathProxyTarget, transit.Method);
             await UpsertTransitTargetAsync(db, transit, wanInterface, wanContextId, ct,
-                pollIntervalSeconds: probePlan.PollIntervalSeconds, isUnboundRun: isUnboundRun);
+                pollIntervalSeconds: probePlan.PollIntervalSeconds, isUnboundRun: isUnboundRun, automatic: automatic);
         }
         foreach (var transit in State.TransitAsns.Where(t => !t.Enabled))
         {
@@ -3045,7 +3211,8 @@ public class UpstreamTracerService
             if (transit.Method == DiscoveryMethod.PathProxy)
             {
                 // An automatic commit leaves an enabled path-end that only failed to answer as it is.
-                if (!PausesExistingRow(transit.Unreachable, transit.OffPath, automatic)
+                if (!PausesExistingRow(transit.Unreachable, customerPremises: false, automatic,
+                        CheckboxFromOtherWan(transit.PreservedFromExisting, transit.PreservedRowWan, wanInterface, isUnboundRun))
                     && await HasEnabledOwnedRowAsync(db, transit.HopAddress ?? transit.PathProxyTarget, wanInterface, isUnboundRun, ct))
                     continue;
                 await UpsertTransitTargetAsync(db, transit, wanInterface, wanContextId, ct, enabled: false,
@@ -3059,6 +3226,7 @@ public class UpstreamTracerService
         // target in the ASN - auto-discovered AND hand-added - since the ISP no longer routes
         // through it, so they're false targets skewing ISP Health. Paused (Enabled=false), never
         // deleted. Auto targets are scoped to this WAN; UserProvided ones are WAN-agnostic.
+        // An automatic commit has nobody confirming, so it leaves hand-added targets on and names them.
         if (State.RemovedTransitAsns.Count > 0)
         {
             foreach (var removed in State.RemovedTransitAsns.Where(r => !r.Keep))
@@ -3068,10 +3236,16 @@ public class UpstreamTracerService
                         && t.AsnNumber == removed.AsnNumber
                         && (t.DiscoveryMethod == DiscoveryMethod.UserProvided || t.WanInterface == wanInterface))
                     .ToListAsync(ct);
-                foreach (var t in stale) t.Enabled = false;
-                if (stale.Count > 0)
-                    _logger.LogInformation("Commit: paused {Count} off-path transit target(s) for AS{Asn} ({Name})",
-                        stale.Count, removed.AsnNumber, removed.AsnName);
+                var handAdded = automatic ? stale.Where(t => t.DiscoveryMethod == DiscoveryMethod.UserProvided).ToList() : [];
+                foreach (var t in stale.Except(handAdded))
+                    t.MarkPaused(automatic ? TargetPauseOrigin.NetworkLeftPath : TargetPauseOrigin.User, pausedBy,
+                        TargetPauseRecord.NetworkLeftPathReason, DateTime.UtcNow);
+                if (stale.Count > handAdded.Count)
+                    _logger.LogInformation("Commit: paused {Count} off-path transit target(s) for AS{Asn} ({Name}) on {Wan}",
+                        stale.Count - handAdded.Count, removed.AsnNumber, removed.AsnName, wanInterface);
+                foreach (var t in handAdded)
+                    _logger.LogInformation("Commit: left hand-added target {Name} ({Address}) on although AS{Asn} left the path of {Wan}; an automatic commit never pauses a hand-added target",
+                        t.Name, t.Address, removed.AsnNumber, wanInterface);
             }
 
             // Clear the surfaced ASNs' miss counters - kept AND paused. A kept ASN would otherwise
@@ -3144,7 +3318,13 @@ public class UpstreamTracerService
                 repaced.Count, candidates.Count, probePlan.PollIntervalSeconds);
         }
 
+        var changes = TargetPauseRecord.StampCommit(db, automatic, pausedBy, DateTime.UtcNow);
+        foreach (var row in changes.Paused.Where(r => r.PauseOrigin == null))
+            _logger.LogInformation("Commit: an automatic commit paused {Name} ({Address}) on {Wan} with no recorded reason",
+                row.Name, row.Address, wanInterface);
         await db.SaveChangesAsync(ct);
+        _logger.LogDebug("Commit on {Wan} ({Kind}): added {Added}, paused {Paused}, resumed {Resumed}",
+            wanInterface, automatic ? "automatic" : $"by {pausedBy}", changes.Added.Count, changes.Paused.Count, changes.Resumed.Count);
 
         // Persist same-path hop ordering so ISP Health can confirm a farther transit
         // cluster routes through a nearer one before assimilating its jitter.
@@ -3160,15 +3340,22 @@ public class UpstreamTracerService
 
         State.Step = TracerStep.Done;
         State.CurrentActivity = "Targets committed. The agent will start probing on the next latency-tier cycle.";
+        return changes;
     }
 
     /// <summary>
-    /// Whether committing a candidate left unchecked pauses its existing row. An automatic commit
-    /// skips a candidate whose only reason is that it did not answer: the scheduler's unanswered
-    /// counter pauses a target that stays unanswered across runs (UpstreamRediscoveryService).
+    /// Whether committing a candidate left unchecked pauses its existing row. An automatic commit never
+    /// pauses on one run's verdict (not answering, off path, which sets unreachable too, or customer
+    /// premises): the scheduler's counters pause only when it holds across runs. Nor on a checkbox the
+    /// review's cross-WAN reconcile copied from another WAN's row, or one WAN's counter would pause the
+    /// host's twin on another WAN with no record. An operator's commit pauses on what they saved.
     /// </summary>
-    internal static bool PausesExistingRow(bool unreachable, bool offPath, bool automatic) =>
-        !(automatic && unreachable && !offPath);
+    internal static bool PausesExistingRow(bool unreachable, bool customerPremises, bool automatic, bool fromOtherWan) =>
+        !(automatic && (unreachable || customerPremises || fromOtherWan));
+
+    /// <summary>Whether a candidate's checkbox came from a saved row on another WAN (see <see cref="PausesExistingRow"/>).</summary>
+    internal static bool CheckboxFromOtherWan(bool preserved, string? rowWan, string wanInterface, bool isUnboundRun) =>
+        preserved && !OwnsTargetRow(rowWan, wanInterface, isUnboundRun);
 
     /// <summary>Whether this WAN owns an enabled row at the address.</summary>
     internal static async Task<bool> HasEnabledOwnedRowAsync(NetworkOptimizerDbContext db, string? address,
@@ -3188,9 +3375,11 @@ public class UpstreamTracerService
         int? wanContextId = null, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds)
     {
         // With per-WAN twin rows an address can have several rows; pause only the one this
-        // WAN owns (another WAN's row - and its measuring - is that WAN's to manage).
+        // WAN owns (another WAN's row - and its measuring - is that WAN's to manage), for the same
+        // probe: a hand-made TCP target at the address is a different target.
         var existing = (await db.MonitoringTargets.Where(t => t.Address == hop.Address).ToListAsync(ct))
-            .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
+            .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)
+                && SameHopProbe(t.ProbeMode, hop.RespondedTo));
         if (existing == null)
         {
             // A new hop the operator unchecked is saved paused, as path-end hosts are, so the next
@@ -3203,9 +3392,87 @@ public class UpstreamTracerService
             if (added != null) added.Enabled = false;
             return;
         }
-        if (PausesExistingRow(hop.Unreachable, offPath: false, automatic)) existing.Enabled = false;
+        if (PausesExistingRow(hop.Unreachable, hop.CustomerPremises, automatic,
+                CheckboxFromOtherWan(hop.PreservedFromExisting, hop.PreservedRowWan, wanInterface, isUnboundRun)))
+            existing.Enabled = false;
         existing.Name = hop.Label;
         if (!string.IsNullOrEmpty(hop.AsnName)) existing.AsnName = CleanAsnName(hop.AsnName);
+    }
+
+    /// <summary>
+    /// Re-reads the saved targets the review's diff compares against. Runs as the review opens, and
+    /// again after a scheduled run's counters have paused or resumed rows, so the diff shows only
+    /// what Save itself changes.
+    /// </summary>
+    public async Task RefreshReviewBaselineAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var db = await CreateDbAsync(ct);
+            await SnapshotReviewBaselineAsync(db, State, _binding?.WanInterface ?? State.WanInterface ?? "wan",
+                _binding == null, SeenOnTraces(), ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the saved targets for the review's diff; the review shows none");
+            State.ReviewHasBaseline = false;
+        }
+    }
+
+    private List<string> SeenOnTraces() => _lastTraces
+        .SelectMany(t => t.Hops)
+        .Where(h => h.Responded && !string.IsNullOrEmpty(h.Address))
+        .Select(h => h.Address!)
+        .ToList();
+
+    /// <summary>
+    /// Records, for the review's diff, the saved target on this WAN that Save would update for each
+    /// candidate (matched as <see cref="UpsertTargetAsync"/> and <see cref="UpsertTransitTargetAsync"/>
+    /// match), whether this WAN has any saved upstream target, and the access rows Save would pause as
+    /// filed as something else (<see cref="PauseUnproposedAccessRowsAsync"/>).
+    /// </summary>
+    internal static async Task SnapshotReviewBaselineAsync(NetworkOptimizerDbContext db, UpstreamTracerState state,
+        string wanInterface, bool isUnboundRun, IReadOnlyCollection<string> seenAddresses, CancellationToken ct)
+    {
+        var owned = (await db.MonitoringTargets.AsNoTracking()
+                .Where(t => t.TargetType == MonitoringTargetType.AccessIsp || t.TargetType == MonitoringTargetType.Transit
+                    || t.TargetType == MonitoringTargetType.InternetService)
+                .ToListAsync(ct))
+            .Where(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun))
+            .ToList();
+        state.ReviewHasBaseline = owned.Any(t => t.TargetType != MonitoringTargetType.InternetService
+            || t.DiscoveryMethod == DiscoveryMethod.PathProxy);
+
+        foreach (var hop in state.AccessHops)
+        {
+            var twinId = WanQualifiedTargetId(hop.TargetId, wanInterface);
+            var row = owned.FirstOrDefault(t => t.TargetId == hop.TargetId)
+                ?? owned.FirstOrDefault(t => t.TargetId == twinId)
+                ?? owned.FirstOrDefault(t => t.Address == hop.Address && SameHopProbe(t.ProbeMode, hop.RespondedTo));
+            hop.SavedEnabled = row?.Enabled;
+        }
+        foreach (var transit in state.TransitAsns)
+        {
+            var address = transit.HopAddress ?? transit.PathProxyTarget;
+            var twinId = transit.TargetId is { } id ? WanQualifiedTargetId(id, wanInterface) : null;
+            var row = owned.FirstOrDefault(t => t.TargetId == transit.TargetId)
+                ?? owned.FirstOrDefault(t => t.TargetId == twinId)
+                ?? owned.FirstOrDefault(t => address != null && t.Address == address
+                    && (transit.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode)));
+            transit.SavedEnabled = row?.Enabled;
+        }
+
+        state.ReviewUnproposedAccess.Clear();
+        if (state.AccessHops.Count > 0)
+        {
+            var proposed = state.AccessHops.Select(h => h.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var seen = seenAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            state.ReviewUnproposedAccess.AddRange(owned
+                .Where(t => t.TargetType == MonitoringTargetType.AccessIsp && t.Enabled && t.AutoDiscovered
+                    && !proposed.Contains(t.Address) && seen.Contains(t.Address))
+                .Select(t => string.IsNullOrEmpty(t.Name) ? t.Address : t.Name));
+        }
     }
 
     /// <summary>
@@ -3240,11 +3507,15 @@ public class UpstreamTracerService
     {
         var addr = transit.HopAddress ?? transit.PathProxyTarget;
         if (string.IsNullOrEmpty(addr)) return;
-        // Same per-WAN row selection as the access-hop pause.
+        // This WAN's row for the same probe: a hand-made TCP target at the address is a different
+        // target, and unchecking the ICMP hop must not pause or rename it.
         var existing = (await db.MonitoringTargets.Where(t => t.Address == addr).ToListAsync(ct))
-            .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
+            .FirstOrDefault(t => OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun)
+                && (transit.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode)));
         if (existing == null) return;
-        if (PausesExistingRow(transit.Unreachable, transit.OffPath, automatic)) existing.Enabled = false;
+        if (PausesExistingRow(transit.Unreachable, customerPremises: false, automatic,
+                CheckboxFromOtherWan(transit.PreservedFromExisting, transit.PreservedRowWan, wanInterface, isUnboundRun)))
+            existing.Enabled = false;
         existing.Name = transit.Label ?? transit.AsnName;
         if (!string.IsNullOrEmpty(transit.AsnName)) existing.AsnName = transit.AsnName;
     }
@@ -3484,6 +3755,26 @@ public class UpstreamTracerService
         => $"{baseTargetId}@{NetworkOptimizer.UniFi.GatewayWanHelper.WanInterfaceKeyFromKey(wanInterface)}";
 
     /// <summary>
+    /// How an access or transit hop is pinged. A UDP traceroute surfaces a hop, but ping has no UDP
+    /// mode (every prober falls back to an ICMP echo), so a hop found by UDP is an ICMP Target.
+    /// </summary>
+    internal static ProbeMode HopPingMode(ProbeMode respondedTo) =>
+        respondedTo == ProbeMode.Udp ? ProbeMode.Icmp : respondedTo;
+
+    /// <summary>Whether two probe modes ping a host the same way (ICMP and UDP do).</summary>
+    internal static bool SameHopProbe(ProbeMode a, ProbeMode b) => HopPingMode(a) == HopPingMode(b);
+
+    /// <summary>
+    /// The saved row the review shows a proposed access hop as, so its checkbox carries that row's
+    /// state: the one the commit (<see cref="UpsertTargetAsync"/>) writes to, by target id first,
+    /// then by address and probe. Matching by exact probe mode alone showed a hop found by ICMP as
+    /// new and checked, and the commit then turned the operator's paused UDP row back on.
+    /// </summary>
+    internal static MonitoringTarget? ReviewRowForAccessHop(IReadOnlyList<MonitoringTarget> rowsForAddress, AccessHopCandidate hop) =>
+        rowsForAddress.FirstOrDefault(t => string.Equals(t.TargetId, hop.TargetId, StringComparison.OrdinalIgnoreCase))
+        ?? rowsForAddress.FirstOrDefault(t => SameHopProbe(t.ProbeMode, hop.RespondedTo));
+
+    /// <summary>
     /// Creates or re-validates the monitoring target for a discovered access hop, stamped with
     /// the WAN it was discovered on and - on a context run - the context whose agent probes it.
     /// Test-visible (internal, see InternalsVisibleTo) because the double stamping and the
@@ -3496,27 +3787,7 @@ public class UpstreamTracerService
     /// <param name="ct">Cancellation.</param>
     /// <param name="pollIntervalSeconds">Cadence new rows are created at.</param>
     /// <param name="isUnboundRun">Whether this is the unbound (primary) run - see OwnsTargetRow.</param>
-    /// <summary>
-    /// How an access hop is pinged. A UDP traceroute surfaces a hop, but ping has no UDP mode (every
-    /// prober falls back to an ICMP echo), so a hop found by UDP is an ICMP Target.
-    /// </summary>
-    internal static ProbeMode AccessPingMode(ProbeMode respondedTo) =>
-        respondedTo == ProbeMode.Udp ? ProbeMode.Icmp : respondedTo;
-
-    /// <summary>Whether two probe modes ping a host the same way (ICMP and UDP do).</summary>
-    internal static bool SameAccessProbe(ProbeMode a, ProbeMode b) => AccessPingMode(a) == AccessPingMode(b);
-
-    /// <summary>
-    /// The saved row the review shows a proposed access hop as, so its checkbox carries that row's
-    /// state: the one the commit (<see cref="UpsertTargetAsync"/>) writes to, by target id first,
-    /// then by address and probe. Matching by exact probe mode alone showed a hop found by ICMP as
-    /// new and checked, and the commit then turned the operator's paused UDP row back on.
-    /// </summary>
-    internal static MonitoringTarget? ReviewRowForAccessHop(IReadOnlyList<MonitoringTarget> rowsForAddress, AccessHopCandidate hop) =>
-        rowsForAddress.FirstOrDefault(t => string.Equals(t.TargetId, hop.TargetId, StringComparison.OrdinalIgnoreCase))
-        ?? rowsForAddress.FirstOrDefault(t => SameAccessProbe(t.ProbeMode, hop.RespondedTo));
-
-    internal static async Task UpsertTargetAsync(NetworkOptimizerDbContext db, AccessHopCandidate hop, string wanInterface, int? wanContextId, CancellationToken ct, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true)
+    internal static async Task UpsertTargetAsync(NetworkOptimizerDbContext db, AccessHopCandidate hop, string wanInterface, int? wanContextId, CancellationToken ct, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true, bool automatic = false)
     {
         // UniFi's WAN SLA probe targets (1.1.1.1 / 8.8.8.8) are public DNS resolvers, not
         // ISP first-mile infrastructure. They never belong as an Access ISP target; drop any
@@ -3543,7 +3814,7 @@ public class UpstreamTracerService
             // Matched on address alone, so the probe has to agree too: a TCP row checks this host a
             // different way, and merging the two rewrites one probe's history as the other's. ICMP
             // and UDP are one probe (see AccessPingMode).
-            ?? rows.FirstOrDefault(t => SameAccessProbe(t.ProbeMode, hop.RespondedTo)
+            ?? rows.FirstOrDefault(t => SameHopProbe(t.ProbeMode, hop.RespondedTo)
                 && OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
         var claimedByOtherWan = existing == null && rows.Count > 0;
         if (existing == null)
@@ -3553,7 +3824,7 @@ public class UpstreamTracerService
                 TargetId = claimedByOtherWan ? twinId : hop.TargetId,
                 Name = hop.Label,
                 Address = hop.Address,
-                ProbeMode = AccessPingMode(hop.RespondedTo),
+                ProbeMode = HopPingMode(hop.RespondedTo),
                 DiscoveredProbeMode = hop.RespondedTo,
                 TargetType = MonitoringTargetType.AccessIsp,
                 AsnNumber = hop.AsnNumber,
@@ -3578,14 +3849,15 @@ public class UpstreamTracerService
             // preservation per locked decision 6b). Backfill ASN fields whenever a
             // current run resolves them - rows committed before the GeoLite2 fix
             // landed have nulls and never refreshed without this.
-            existing.Enabled = true;
+            // An automatic commit never re-enables a paused row: only its own counters resume one.
+            if (!automatic) existing.Enabled = true;
             // Retyped in place, never re-created: the target_id, and the history filed under it, stay.
             // A hand-added row keeps the type its owner gave it.
             if (existing.AutoDiscovered) existing.TargetType = MonitoringTargetType.AccessIsp;
             existing.Address = hop.Address;
             // Never the trace mode that found the hop this run: that flipped rows between ICMP and
             // UDP and broke the review's match. A TCP row was set that way on purpose and keeps it.
-            if (existing.ProbeMode != ProbeMode.Tcp) existing.ProbeMode = AccessPingMode(hop.RespondedTo);
+            if (existing.ProbeMode != ProbeMode.Tcp) existing.ProbeMode = HopPingMode(hop.RespondedTo);
             existing.WanInterface = wanInterface;
             // Written, never cleared: a target the user assigned to a context by hand keeps
             // that assignment when the primary run re-verifies it.
@@ -3611,7 +3883,7 @@ public class UpstreamTracerService
     /// <param name="enabled">Whether the target is committed enabled (a declined path-end is saved paused).</param>
     /// <param name="pollIntervalSeconds">Cadence new rows are created at.</param>
     /// <param name="isUnboundRun">Whether this is the unbound (primary) run - see OwnsTargetRow.</param>
-    internal static async Task UpsertTransitTargetAsync(NetworkOptimizerDbContext db, TransitAsnCandidate transit, string wanInterface, int? wanContextId, CancellationToken ct, bool enabled = true, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true)
+    internal static async Task UpsertTransitTargetAsync(NetworkOptimizerDbContext db, TransitAsnCandidate transit, string wanInterface, int? wanContextId, CancellationToken ct, bool enabled = true, int pollIntervalSeconds = MeteredProbePolicy.DefaultIntervalSeconds, bool isUnboundRun = true, bool automatic = false)
     {
         if (transit.Method == DiscoveryMethod.Unresolved || string.IsNullOrEmpty(transit.TargetId)) return;
 
@@ -3631,7 +3903,7 @@ public class UpstreamTracerService
             ?? rows.FirstOrDefault(t => t.TargetId == twinId)
             // Same probe agreement as UpsertTargetAsync's address-only match. A trace that never
             // established what it answered on has nothing to disagree with, so it still adopts.
-            ?? rows.FirstOrDefault(t => (transit.RespondedTo == null || t.ProbeMode == transit.RespondedTo)
+            ?? rows.FirstOrDefault(t => (transit.RespondedTo is not { } mode || SameHopProbe(t.ProbeMode, mode))
                 && OwnsTargetRow(t.WanInterface, wanInterface, isUnboundRun));
         var claimedByOtherWan = existing == null && rows.Count > 0;
         if (existing == null)
@@ -3641,7 +3913,7 @@ public class UpstreamTracerService
                 TargetId = claimedByOtherWan ? twinId : transit.TargetId,
                 Name = transit.Label ?? transit.AsnName,
                 Address = transit.HopAddress ?? transit.PathProxyTarget ?? "0.0.0.0",
-                ProbeMode = transit.RespondedTo ?? NetworkOptimizer.Core.Enums.ProbeMode.Icmp,
+                ProbeMode = HopPingMode(transit.RespondedTo ?? ProbeMode.Icmp),
                 DiscoveredProbeMode = transit.RespondedTo,
                 TargetType = targetType,
                 AsnNumber = transit.AsnNumber,
@@ -3661,13 +3933,17 @@ public class UpstreamTracerService
         }
         else
         {
-            existing.Enabled = enabled;
+            // An automatic commit never re-enables a paused row: only its own counters resume one.
+            if (!(automatic && enabled && !existing.Enabled)) existing.Enabled = enabled;
             // Retyped in place, as UpsertTargetAsync does: an earlier run's access row for this host
             // becomes the transit or path-end target it is, with its history.
             if (existing.AutoDiscovered) existing.TargetType = targetType;
             existing.Name = transit.Label ?? transit.AsnName;
             existing.Address = transit.HopAddress ?? transit.PathProxyTarget ?? existing.Address;
-            existing.ProbeMode = transit.RespondedTo ?? existing.ProbeMode;
+            // Never the trace mode that found the hop this run (it flipped rows between ICMP and UDP and
+            // broke the review's match); a TCP row was set that way on purpose and keeps it.
+            if (existing.ProbeMode != ProbeMode.Tcp && transit.RespondedTo is { } found)
+                existing.ProbeMode = HopPingMode(found);
             if (!string.IsNullOrEmpty(transit.HopHostname)) existing.PtrHostname = transit.HopHostname;
             existing.DiscoveryMethod = transit.Method;
             existing.WanInterface = wanInterface;
@@ -3890,6 +4166,64 @@ public class UpstreamTracerService
             result.Add(address);
         }
         return result;
+    }
+
+    /// <summary>
+    /// The gateway's geo-IP lookup for one WAN (stat/device <c>geo_info</c>, keyed by WAN network group): the ASN of
+    /// its public egress address and the ISP's organization name. Nulls when the gateway reports none; an ASN of 0
+    /// means unknown.
+    /// </summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "stat/device geo_info: per-WAN geo-IP with asn, isp_name, isp_organization")]
+    internal static (int? Asn, string? Name) ReadWanGeo(System.Text.Json.JsonElement device, string networkGroup)
+    {
+        if (!device.TryGetProperty("geo_info", out var geoInfo) || geoInfo.ValueKind != System.Text.Json.JsonValueKind.Object
+            || !geoInfo.TryGetProperty(networkGroup, out var geo) || geo.ValueKind != System.Text.Json.JsonValueKind.Object)
+            return (null, null);
+
+        int? asn = null;
+        if (geo.TryGetProperty("asn", out var asnProp))
+        {
+            if (asnProp.ValueKind == System.Text.Json.JsonValueKind.Number && asnProp.TryGetInt32(out var n)) asn = n;
+            else if (asnProp.ValueKind == System.Text.Json.JsonValueKind.String && int.TryParse(asnProp.GetString(), out var s)) asn = s;
+        }
+        string? Str(string name) =>
+            geo.TryGetProperty(name, out var p) && p.ValueKind == System.Text.Json.JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(p.GetString()) ? p.GetString() : null;
+        return (asn is > 0 ? asn : null, Str("isp_organization") ?? Str("isp_name"));
+    }
+
+    /// <summary>
+    /// The access ASN for a WAN on a CGNAT or private address, given the voted one and the gateway's geo-IP ASN. The
+    /// geo ASN wins unless the vote already agrees, or the voted ASN's name shares a word with the geo organization (a
+    /// sibling ASN of the same ISP, whose routers answer under one number and whose customers egress under another).
+    /// </summary>
+    internal static int? PreferGeoAccessAsn(int? votedAsn, int? geoAsn, string? votedName, string? geoName)
+    {
+        if (geoAsn is not > 0 || votedAsn == geoAsn) return votedAsn;
+        if (votedAsn == null) return geoAsn;
+        return SameOrganization(votedName, geoName) ? votedAsn : geoAsn;
+    }
+
+    private static readonly HashSet<string> OrgNameNoise = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "inc", "llc", "ltd", "corp", "corporation", "company", "co", "the", "of", "and", "communications",
+        "communication", "networks", "network", "telecom", "telephone", "cable", "internet", "services", "service",
+        "technologies", "technology", "broadband", "wireless", "group", "holdings", "limited", "as", "isp",
+        "usa", "mobility", "enterprises", "systems",
+    };
+
+    /// <summary>
+    /// Whether two organization names share a distinctive word of three characters or more. Words split on spaces,
+    /// commas and hyphens, and keep inner punctuation out, so "AT&amp;T" is one word ("att"). Numbers are not words.
+    /// </summary>
+    internal static bool SameOrganization(string? a, string? b)
+    {
+        static HashSet<string> Words(string? s) =>
+            new(Regex.Split(s ?? "", @"[\s,\-_/().]+")
+                .Select(w => Regex.Replace(w, "[^A-Za-z0-9]", "").ToLowerInvariant())
+                .Where(w => w.Length >= 3 && !w.All(char.IsDigit) && !OrgNameNoise.Contains(w)));
+        var words = Words(a);
+        return words.Count > 0 && Words(b).Overlaps(words);
     }
 
     /// <summary>
@@ -4282,7 +4616,8 @@ public class UpstreamTracerService
             await using var db = await CreateDbAsync(ct);
             var plan = await ResolveProbePlanAsync(
                 db, _binding?.WanInterface ?? State.WanInterface ?? "wan", ct);
-            ApplyAutoEnableBudget(State, plan.MaxAutoEnabled);
+            ApplyAutoEnableBudget(State, plan.MaxAutoEnabled,
+                _binding?.WanInterface ?? State.WanInterface ?? "wan", _binding == null);
         }
         catch (Exception ex)
         {

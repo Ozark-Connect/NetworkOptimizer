@@ -2,16 +2,17 @@
 // filter badges, poll interval scaling) into a shared module so latency-charts,
 // device-health-charts, and future chart sets share one implementation.
 import ApexCharts from '/_content/Blazor-ApexCharts/js/apexcharts.esm.js';
-import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=10';
+import { computeStats, renderStatsTable as renderTable } from './chart-stats.js?v=14';
 import { valueSortedTooltip, tooltipHeld, alignedPoints } from './chart-tooltip.js?v=22';
-import { renderFilterReset, isFiltered } from './chart-filter.js?v=6';
+import { renderFilterReset, isFiltered, attachSeriesFocus } from './chart-filter.js?v=7';
 import { createMarkLayer } from './chart-event-marks.js?v=14';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
-import { downloadColor, uploadColor } from './chart-colors.js?v=2';
-import { formatBps, formatBpsAxis } from './chart-format.js?v=2';
+import { downloadColor, uploadColor, bandColor } from './chart-colors.js?v=3';
+import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
+import { createReveal } from './chart-reveal.js?v=1';
 
 // Storage scope for this tab's remembered time window.
 const WINDOW_TAB = 'device-health';
@@ -54,6 +55,13 @@ let fanChart = null;
 // container, and a hidden card has no width to size to.
 let wanChart = null;
 let wanChartRendering = null;
+// Each AP's radio temperatures, shown only while every device on screen is an access point.
+// Built and destroyed on the same terms as the WAN chart.
+let radioChart = null;
+let radioChartRendering = null;
+// Bumped by every mount and unmount, so a render that outlived its mount discards its chart
+// instead of adopting it into the next one.
+let mountGen = 0;
 let customCharts = {};
 let customFieldDefs = [];
 // Health check charts, keyed by the check's Influx field. Below the custom OID ones; each carries
@@ -71,6 +79,37 @@ let containerId = null;
 let fetchController = null;
 let deviceMeta = [];
 let visibility = {};
+// The type tab and search beside the time controls (the Dashboard Device Status filters) pick the
+// category; the chips and the stats table list only its devices, and select among them. filterMatch
+// is null with no filter in force, else each device's mac mapped to whether it is in the category.
+let filterType = null;
+let filterQuery = '';
+let filterMatch = null;
+// Each keystroke would redraw every chart; the search applies once typing pauses.
+const FILTER_DEBOUNCE_MS = 250;
+let filterTimer = null;
+
+// In the category the filters picked (every device with none in force).
+function inFilter(mac) {
+    return !filterMatch || filterMatch[mac] === true;
+}
+
+// On screen: in the category and not switched off on its chip.
+function isShown(mac) {
+    return inFilter(mac) && visibility[mac] !== false;
+}
+
+// The devices the chips and the stats table list.
+function candidateMeta() {
+    return deviceMeta.filter(d => inFilter(d.mac));
+}
+
+// The visibility map with the category applied, for the consumers that take a map.
+function effectiveVisibility() {
+    const vis = {};
+    for (const d of deviceMeta) if (!isShown(d.mac)) vis[d.mac] = false;
+    return vis;
+}
 let visibilityObserver = null;
 let isInViewport = true;
 let lastData = null;
@@ -137,12 +176,93 @@ function buildQueryParams() {
     }
     // Asked for only when it will be drawn, so the other selections cost no WAN query.
     if (gatewaySolo()) params += '&wanThroughput=true';
+    if (radiosOnly()) params += '&radioTemps=true';
     return params;
+}
+
+// True when every device on screen has Wi-Fi radios (an access point, or a gateway with built-in
+// Wi-Fi), which is when Radio Temperatures shows.
+function radiosOnly() {
+    const shown = deviceMeta.filter(d => isShown(d.mac));
+    return shown.length > 0 && shown.every(d => d.hasRadios);
+}
+
+const RADIO_BANDS = [['2g', '2.4 GHz'], ['5g', '5 GHz'], ['6g', '6 GHz']];
+// With several APs each keeps its device color, and the band reads from the dash instead.
+const RADIO_DASH = { '2g': 2, '5g': 0, '6g': 6 };
+
+function radioSeries() {
+    const devices = (lastData?.devices || []).filter(d => d.hasRadios && isShown(d.mac));
+    const solo = devices.length === 1;
+    const series = [];
+    for (const d of devices) {
+        for (const [band, label] of RADIO_BANDS) {
+            const pts = d.radios?.[band];
+            if (!pts?.length) continue;
+            series.push({
+                name: solo ? label : `${d.name} ${label}`,
+                color: solo ? bandColor(band) : hashColor(d.name),
+                data: alignedPoints(pts, p => p.value, 'time', GAP_BRIDGE_MS),
+                band,
+            });
+        }
+    }
+    return series;
+}
+
+// Dashes follow the series order, so they are rebuilt with every series update.
+function radioStroke(series) {
+    const solo = (lastData?.devices || []).filter(d => d.hasRadios && isShown(d.mac)).length === 1;
+    return { curve: 'smooth', width: 2, dashArray: series.map(s => (solo ? 0 : RADIO_DASH[s.band] ?? 0)) };
+}
+
+async function syncRadioChart() {
+    const container = document.getElementById(containerId);
+    const card = container?.querySelector('.health-radio-card');
+    const el = container?.querySelector('.health-radio-chart');
+    if (!card || !el) {
+        // Unmounted while the chart rendered: nothing else will destroy it.
+        if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
+        return;
+    }
+
+    const series = radiosOnly() && lastData?.radioTemps ? radioSeries() : [];
+    if (series.length === 0) {
+        card.style.display = 'none';
+        if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
+        return;
+    }
+    card.style.display = '';
+    if (radioChart) {
+        radioChart.updateOptions({ stroke: radioStroke(series) }, false, false, false);
+        radioChart.updateSeries(padFirst(series), false);
+        return;
+    }
+    if (radioChartRendering) return;
+
+    const gen = mountGen;
+    radioChartRendering = (async () => {
+        const chart = new ApexCharts(el, {
+            ...baseOpts(200, '°C', v => v != null ? v.toFixed(0) + ' °C' : ''),
+            stroke: radioStroke(series),
+            series: padFirst(series), colors: PALETTE,
+        });
+        await chart.render();
+        // A remount or unmount while this rendered owns the tab now; this chart sits on a dead element.
+        if (gen !== mountGen || !el.isConnected) { chart.destroy(); return; }
+        radioChart = chart;
+        chartEls.radio = el;
+    })();
+    try { await radioChartRendering; } finally { radioChartRendering = null; }
+    // The selection, the data, or the mount may have moved on while it rendered; this settles it
+    // either way. After an unmount there is no container, so it returns at once.
+    await syncRadioChart();
+    applyAnnotations();
 }
 
 // True when the gateway is the only device on screen, which is when its WAN traffic belongs here.
 function gatewaySolo() {
-    const shown = deviceMeta.filter(d => visibility[d.mac] !== false);
+    const shown = deviceMeta.filter(d => isShown(d.mac));
     return shown.length === 1 && shown[0].isGateway;
 }
 
@@ -204,6 +324,7 @@ async function fetchData() {
         if (!resp.ok) return null;
         const data = await resp.json();
         data.wanAsked = params.includes('wanThroughput=true');
+        data.radioAsked = params.includes('radioTemps=true');
         return data;
     } catch (e) {
         if (e.name === 'AbortError') return null;
@@ -214,8 +335,15 @@ async function fetchData() {
 function renderBadges(container) {
     const el = container.querySelector('.health-filter-badges');
     if (!el) return;
-    if (deviceMeta.length <= 1) { el.innerHTML = ''; return; }
-    el.innerHTML = deviceMeta.map(d => {
+    attachSeriesFocus(container, {
+        chips: el, chipKey: 'mac', stats: () => container.querySelector('.health-stats-table'),
+        ids: () => candidateMeta().map(m => m.mac),
+        seriesOf: id => { const m = deviceMeta.find(x => String(x.mac) === String(id)); return m ? [m.name] : []; },
+        isShown: id => isShown(id),
+    });
+    const listed = candidateMeta();
+    if (listed.length <= 1) { el.innerHTML = ''; return; }
+    el.innerHTML = listed.map(d => {
         const vis = visibility[d.mac] !== false;
         return `<button class="wan-filter-badge ${vis ? 'active' : 'inactive'}" data-mac="${d.mac}">
             <span class="wan-badge-dot" style="background-color: ${d.color}"></span>
@@ -228,15 +356,17 @@ function renderBadges(container) {
             const btn = e.target.closest('button[data-mac]');
             if (!btn) return;
             const mac = btn.dataset.mac;
+            // Solo and select-all work within the category the filters picked.
+            const listed = candidateMeta();
 
             if (e.ctrlKey || e.metaKey) {
                 visibility[mac] = visibility[mac] === false ? undefined : false;
             } else {
-                const allVis = deviceMeta.every(d => visibility[d.mac] !== false);
+                const allVis = listed.every(d => visibility[d.mac] !== false);
                 const onlyThis = visibility[mac] !== false
-                    && deviceMeta.filter(d => d.mac !== mac).every(d => visibility[d.mac] === false);
+                    && listed.filter(d => d.mac !== mac).every(d => visibility[d.mac] === false);
                 if (onlyThis) { visibility = {}; }
-                else if (allVis) { deviceMeta.forEach(d => visibility[d.mac] = d.mac === mac); }
+                else if (allVis) { listed.forEach(d => visibility[d.mac] = d.mac === mac); }
                 else { visibility[mac] = visibility[mac] === false; }
             }
             updateVisibility();
@@ -246,7 +376,7 @@ function renderBadges(container) {
     }
 
     // Last: the chip rebuild above wipes the row, so the reset is re-added after it.
-    renderFilterReset(el, isFiltered(visibility), () => { visibility = {}; updateVisibility(); renderBadges(container); });
+    renderFilterReset(el, isFiltered(visibility), () => { visibility = {}; updateVisibility(); renderBadges(container); renderStatsTable(container, false); });
 }
 
 // Draws exactly the devices that should be on screen, in one update per chart.
@@ -255,7 +385,7 @@ function renderBadges(container) {
 // redraw - so one chip click cost a redraw per device it changed, on each of temp, CPU, memory and
 // every custom chart. Colors are hashed off the device name, so filtering never re-colors a line.
 function drawSeries() {
-    const devices = (lastData?.devices || []).filter(d => visibility[d.mac] !== false);
+    const devices = (lastData?.devices || []).filter(d => isShown(d.mac));
     const makeSeries = (field) => devices.map(d => ({
         name: d.name,
         color: hashColor(d.name),
@@ -266,6 +396,7 @@ function drawSeries() {
     if (memChart) memChart.updateSeries(padFirst(makeSeries('mem')), false);
     if (fanChart) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
     syncWanChart();
+    syncRadioChart();
     for (const [field, chart] of Object.entries(customCharts)) {
         if (!chart) continue;
         chart.updateSeries(padFirst(devices.map(d => ({
@@ -319,6 +450,8 @@ function updateVisibility() {
     // Narrowed to the gateway on a response that did not carry its WAN rates: fetch them now
     // rather than leave the card waiting for the next poll.
     if (gatewaySolo() && lastData && !lastData.wanAsked) loadAndUpdate();
+    // Same for the radio temperatures once the selection narrows to access points.
+    else if (radiosOnly() && lastData && !lastData.radioAsked) loadAndUpdate();
 }
 
 // Every chart on the tab paired with the element it rendered into, which is what the mark
@@ -329,6 +462,7 @@ function chartEntries() {
         [cpuChart, chartEls.cpu],
         [memChart, chartEls.mem],
         [wanChart, chartEls.wan],
+        [radioChart, chartEls.radio],
         [fanChart, chartEls.fan],
         ...Object.keys(customCharts).map(k => [customCharts[k], chartEls[`custom:${k}`]]),
         ...Object.keys(checkCharts).map(k => [checkCharts[k], chartEls[`check:${k}`]]),
@@ -339,7 +473,7 @@ const markLayer = createMarkLayer({ charts: chartEntries });
 const axisDate = createAxisDateCaption({ charts: chartEntries, window: effectiveWindow });
 
 function applyAnnotations() {
-    markLayer.apply(lastEvents, visibility);
+    markLayer.apply(lastEvents, effectiveVisibility());
 }
 
 
@@ -352,11 +486,114 @@ function onMarkResize() {
 
 const fmtCustom = v => v != null ? (Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)) : '-';
 
-async function loadAndUpdate() {
+// The loading overlay counts every load; the load itself is untouched (see chart-reveal.js).
+const reveal = createReveal();
+function loadAndUpdate() { return reveal.track(loadAndUpdateCore()); }
+
+/** The page's deep-link framing is done: the overlay drops once the newest load settles. */
+export function armReveal() { reveal.arm(); }
+
+/** Overlay back up for framing the page runs after the first reveal; armReveal() ends it. */
+export function holdReveal() { reveal.hold(); }
+
+function effectiveFilterType() {
+    return filterType && (lastData?.types || []).some(t => t.type === filterType) ? filterType : null;
+}
+
+function filterTokens() {
+    return filterQuery.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function filterActive() {
+    return effectiveFilterType() != null || filterTokens().length > 0;
+}
+
+// The Dashboard's match (DeviceStatusFilter.Matches): the type, then every word either inside a
+// field or starting one of the type's words, so "AP" finds access points and "usw" switches.
+function matchesDeviceFilter(d, type, tokens) {
+    if (type && d.type !== type) return false;
+    return tokens.every(tok => (d.terms || []).some(s => s.toLowerCase().includes(tok))
+        || (d.typeWords || []).some(w => w.toLowerCase().startsWith(tok)));
+}
+
+function computeFilterMatch() {
+    const type = effectiveFilterType();
+    const tokens = filterTokens();
+    const byMac = new Map((lastData?.devices || []).map(d => [d.mac, d]));
+    const vis = {};
+    for (const m of deviceMeta) vis[m.mac] = matchesDeviceFilter(byMac.get(m.mac) || {}, type, tokens);
+    return vis;
+}
+
+// A new category starts with all of its devices selected.
+function applyDeviceFilter(container) {
+    filterMatch = filterActive() ? computeFilterMatch() : null;
+    visibility = {};
+    updateVisibility();
+    renderBadges(container);
+    renderStatsTable(container, false);
+    renderDeviceFilters(container);
+}
+
+function renderDeviceFilters(container, resetInput = false) {
+    const el = container?.querySelector('.health-device-filters');
+    if (!el) return;
+    el.style.display = deviceMeta.length > 1 ? '' : 'none';
+    const search = el.querySelector('.device-status-search');
+    const input = search.querySelector('input');
+    const clear = search.querySelector('.lt-search-clear');
+    if (resetInput) input.value = filterQuery;
+    const typed = filterQuery.trim() !== '';
+    search.classList.toggle('is-active', typed);
+    clear.style.display = typed ? '' : 'none';
+
+    const tabs = el.querySelector('.device-type-tabs');
+    const types = lastData?.types || [];
+    const active = effectiveFilterType();
+    tabs.style.display = types.length > 1 ? '' : 'none';
+    tabs.innerHTML = types.length > 1
+        ? types.map(t => `<button type="button" class="time-btn ${active === t.type ? 'active' : ''}" data-type="${escapeHtml(t.type)}">`
+            + `${escapeHtml(t.label)}<span class="wan-pill-token">${t.count}</span></button>`).join('')
+            + `<button type="button" class="time-btn ${active == null ? 'active' : ''}" data-type="">All</button>`
+        : '';
+
+    if (el._wired) return;
+    el._wired = true;
+    const reset = () => { clearTimeout(filterTimer); filterQuery = ''; input.value = ''; applyDeviceFilter(container); };
+    input.addEventListener('input', () => {
+        // The clear button follows the text at once; the charts wait for the pause.
+        const typed = input.value.trim() !== '';
+        search.classList.toggle('is-active', typed);
+        clear.style.display = typed ? '' : 'none';
+        clearTimeout(filterTimer);
+        filterTimer = setTimeout(() => {
+            filterTimer = null;
+            if (!container.isConnected) return;
+            filterQuery = input.value;
+            applyDeviceFilter(container);
+        }, FILTER_DEBOUNCE_MS);
+    });
+    // Applies what is typed now, without waiting out the pause.
+    const flush = () => { clearTimeout(filterTimer); filterTimer = null; filterQuery = input.value; };
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && input.value) { e.preventDefault(); reset(); }
+        else if (e.key === 'Enter') { e.preventDefault(); flush(); applyDeviceFilter(container); }
+    });
+    clear.addEventListener('click', () => { reset(); input.focus(); });
+    tabs.addEventListener('click', e => {
+        const btn = e.target.closest('button[data-type]');
+        if (!btn) return;
+        filterType = btn.dataset.type || null;
+        flush();
+        applyDeviceFilter(container);
+    });
+}
+
+async function loadAndUpdateCore() {
     const data = await fetchData();
     if (!data?.devices) return;
     deviceMeta = data.devices.map(d => ({
-        name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway,
+        name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway, hasRadios: !!d.hasRadios,
     }));
     groupExtents = extentsOf((data.devices || []).map(d => d.data || []));
     // Set before updateVisibility below, which is what draws the marks.
@@ -365,6 +602,8 @@ async function loadAndUpdate() {
     const container = document.getElementById(containerId);
     // Before updateVisibility, which draws from it.
     lastData = data;
+    // A device that appears while a filter is in force is matched like the rest.
+    filterMatch = filterActive() ? computeFilterMatch() : null;
     const hasFan = data.devices.some(d => (d.data || []).some(p => p.fan != null));
     const fanCard = container?.querySelector('.health-fan-card');
     if (fanCard) fanCard.style.display = hasFan ? '' : 'none';
@@ -377,6 +616,7 @@ async function loadAndUpdate() {
     if (container) {
         renderBadges(container);
         renderStatsTable(container);
+        renderDeviceFilters(container);
     }
 }
 
@@ -441,7 +681,7 @@ async function syncCheckCharts(container, devices, defs) {
     }
 
     for (const def of defs) {
-        const series = checkSeries(def, devices.filter(d => visibility[d.mac] !== false));
+        const series = checkSeries(def, devices.filter(d => isShown(d.mac)));
         const fmt = v => v != null ? `${fmtCustom(v)}${def.unit || ''}` : '-';
 
         if (checkCharts[def.fieldName]) {
@@ -505,7 +745,10 @@ function renderStatsTable(container, showAll) {
         { header: 'Fan Mean', format: fmtRpm }, { header: 'Fan Min', format: fmtRpm }, { header: 'Fan Max', format: fmtRpm },
     ] : [];
 
-    const rows = lastData.devices.map(d => {
+    const listed = lastData.devices.filter(d => inFilter(d.mac));
+    // A search that matches nothing leaves no rows; the charts already say there is no data.
+    if (!listed.length) { el.innerHTML = ''; return; }
+    const rows = listed.map(d => {
         const pts = d.data || [];
         const temp = computeStats(pts.map(p => p.temp).filter(v => v != null));
         const cpu = computeStats(pts.map(p => p.cpu).filter(v => v != null));
@@ -532,7 +775,7 @@ function renderStatsTable(container, showAll) {
         }
 
         return { id: d.mac, label: d.name, color: hashColor(d.name),
-            visible: deviceMeta.some(dm => dm.mac === d.mac) && visibility[d.mac] !== false,
+            visible: deviceMeta.some(dm => dm.mac === d.mac) && isShown(d.mac),
             values: baseValues };
     });
 
@@ -546,7 +789,7 @@ function renderStatsTable(container, showAll) {
             ...customCols,
             ...checkCols,
         ],
-        filter: { meta: () => deviceMeta, key: 'mac', visibility: () => visibility,
+        filter: { meta: () => candidateMeta(), key: 'mac', visibility: () => visibility,
             resetVisibility: () => { visibility = {}; },
             onChanged: (c) => { updateVisibility(); renderBadges(c); renderStatsTable(c, true); } },
     });
@@ -696,6 +939,7 @@ function readerChoseWindow() {
 
 export async function mount(elId, dotNetRef) {
     containerId = elId;
+    mountGen++;
     pageRef = dotNetRef || null;
     window.__healthCharts = { unmount };
     // Read before the await, so the decision is made against the URL this mount was called
@@ -708,6 +952,7 @@ export async function mount(elId, dotNetRef) {
     if (!container) return;
     // A second mount while this one waited owns the tab now.
     if (containerId !== elId) return;
+    reveal.attach(container);
 
     if (restoredHours !== null) markActiveRange(container, restoredHours);
 
@@ -722,6 +967,7 @@ export async function mount(elId, dotNetRef) {
     if (memChart) { memChart.destroy(); memChart = null; }
     if (fanChart) { fanChart.destroy(); fanChart = null; }
     if (wanChart) { wanChart.destroy(); wanChart = null; }
+    if (radioChart) { radioChart.destroy(); radioChart = null; }
 
     chartEls = { temp: tempEl, cpu: cpuEl, mem: memEl };
 
@@ -870,13 +1116,18 @@ export function soloDevice(mac) {
     if (!deviceMeta.length) return;
     const match = deviceMeta.find(d => d.mac === mac);
     if (!match) return;
+    filterType = null;
+    filterQuery = '';
+    filterMatch = null;
     deviceMeta.forEach(d => { visibility[d.mac] = d.mac === mac; });
     updateVisibility();
     const container = document.getElementById(containerId);
-    if (container) { renderBadges(container); renderStatsTable(container, false); }
+    if (container) { renderBadges(container); renderStatsTable(container, false); renderDeviceFilters(container, true); }
 }
 
 export function unmount() {
+    mountGen++;
+    reveal.detach();
     pageRef = null;
     stopPoll();
     window.removeEventListener('resize', onMarkResize);
@@ -889,6 +1140,7 @@ export function unmount() {
     if (memChart) { memChart.destroy(); memChart = null; }
     if (fanChart) { fanChart.destroy(); fanChart = null; }
     if (wanChart) { wanChart.destroy(); wanChart = null; }
+    if (radioChart) { radioChart.destroy(); radioChart = null; }
     for (const chart of Object.values(customCharts)) chart.destroy();
     customCharts = {};
     customFieldDefs = [];
@@ -899,6 +1151,11 @@ export function unmount() {
     containerId = null;
     deviceMeta = [];
     visibility = {};
+    filterType = null;
+    filterQuery = '';
+    filterMatch = null;
+    clearTimeout(filterTimer);
+    filterTimer = null;
     lastData = null;
     lastEvents = [];
     markLayer.reset();

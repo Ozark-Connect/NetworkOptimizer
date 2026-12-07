@@ -90,6 +90,51 @@ public sealed class UniFiConnectionServiceAutoReconnectTests
     }
 
     [Fact]
+    public async Task AgentTunnelsOpeningTogether_SignInOnce()
+    {
+        await using var console = new FakeUniFiConsole(HttpStatusCode.BadGateway);
+        var service = NewService(console);
+        try
+        {
+            await WaitForInitializedAsync(service);
+            service.IsConnected.Should().BeFalse();
+            console.LoginStatus = HttpStatusCode.OK;
+            var before = console.LoginAttempts;
+
+            // One reconnect per agent tunnel, as a site with three agents sees after a restart.
+            var results = await Task.WhenAll(
+                service.ReconnectForAgentTunnelAsync(),
+                service.ReconnectForAgentTunnelAsync(),
+                service.ReconnectForAgentTunnelAsync());
+
+            results.Should().AllBeEquivalentTo(true);
+            service.IsConnected.Should().BeTrue();
+            console.LoginAttempts.Should().Be(before + 1,
+                "a reconnect queued behind one that connected must not replace its client");
+        }
+        finally { service.DisposeOwned(); }
+    }
+
+    [Fact]
+    public async Task AnExplicitReconnect_StillReplacesAConnectedClient()
+    {
+        await using var console = new FakeUniFiConsole(HttpStatusCode.BadGateway);
+        var service = NewService(console);
+        try
+        {
+            await WaitForInitializedAsync(service);
+            console.LoginStatus = HttpStatusCode.OK;
+            (await service.ReconnectAsync()).Should().BeTrue();
+            var before = console.LoginAttempts;
+
+            (await service.ReconnectAsync()).Should().BeTrue();
+
+            console.LoginAttempts.Should().Be(before + 1);
+        }
+        finally { service.DisposeOwned(); }
+    }
+
+    [Fact]
     public async Task ARejectedSavedPassword_HoldsTheBackgroundReconnectToo()
     {
         await using var console = new FakeUniFiConsole(HttpStatusCode.Unauthorized);

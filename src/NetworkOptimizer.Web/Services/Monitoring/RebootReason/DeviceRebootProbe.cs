@@ -136,7 +136,7 @@ public class DeviceRebootProbe
     /// platform that keeps no pstore; callers fall back to the UniFi Network event), and the
     /// device's own uptime when SSH reached it.
     /// </returns>
-    public async Task<DeviceRebootProbeResult> ProbeAsync(
+    public virtual async Task<DeviceRebootProbeResult> ProbeAsync(
         string deviceMac,
         string host,
         DeviceType deviceType,
