@@ -493,7 +493,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     /// Parse SB8200 HTML. DS table is the second table, US table is the third.
     /// The HTML often contains malformed extra &lt;/tr&gt; tags after "Bonded Channels" text.
     /// </summary>
-    private CableModemStats ParseSb8200(string html, CmPollContext context)
+    internal CableModemStats ParseSb8200(string html, CmPollContext context)
     {
         // Fix malformed HTML: strip extra </tr> after "Bonded Channels"
         html = FixMalformedHtml(html);
@@ -527,7 +527,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     /// <summary>
     /// Parse SB6183 HTML. DS table is the third table, US table is the fourth.
     /// </summary>
-    private CableModemStats ParseSb6183(string html, CmPollContext context)
+    internal CableModemStats ParseSb6183(string html, CmPollContext context)
     {
         var doc = new HtmlDocument();
         doc.LoadHtml(html);
@@ -577,7 +577,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         // The page lists bonded channels only and has no lock column, so a listed channel is locked.
         if (FindTable(tables, "Downstream") is { } ds)
         {
-            var codewords = FindTable(tables, "Signal Stats") is { } cw ? CodewordsByChannel(cw) : new();
+            var codewords = FindTable(tables, "Signal Stat") is { } cw ? CodewordsByChannel(cw) : new();
             var ids = Row(ds, "Channel ID");
             for (int i = 0; i < ids.Count; i++)
             {
@@ -779,32 +779,29 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     private static string CleanText(string text) =>
         Regex.Replace(HtmlEntity.DeEntitize(text).Replace('\u00A0', ' '), @"\s+", " ").Trim();
 
-    private void ParseDownstreamTable(HtmlNode table, CableModemStats stats)
+    // Column layouts differ by model: the SB8200 upstream leads with a Channel counter, and the
+    // SB6183 puts Channel ID fourth. These defaults apply only when a table has no header row.
+    private static readonly string[] DefaultDownstreamColumns =
+        { "channelid", "lockstatus", "modulation", "frequency", "power", "snr", "corrected", "uncorrectables" };
+    private static readonly string[] DefaultUpstreamColumns =
+        { "channelid", "lockstatus", "uschanneltype", "frequency", "power" };
+
+    private static void ParseDownstreamTable(HtmlNode table, CableModemStats stats)
     {
-        var rows = table.SelectNodes(".//tr[position()>1]");
-        if (rows == null) return;
-
-        foreach (var row in rows)
+        foreach (var row in ReadChannelRows(table, DefaultDownstreamColumns))
         {
-            var cells = row.SelectNodes("td");
-            if (cells == null || cells.Count < 8) continue;
-
-            // Skip header-like rows
-            var firstCell = cells[0].InnerText.Trim();
-            if (!int.TryParse(firstCell, out _) &&
-                !firstCell.Contains("Channel", StringComparison.OrdinalIgnoreCase))
-                continue;
-
+            var modulation = Column(row, "modulation");
             var channel = new DsChannel
             {
-                ChannelId = CmValues.ParseInt(cells[0].InnerText),
-                LockStatus = cells[1].InnerText.Trim(),
-                Modulation = cells[2].InnerText.Trim(),
-                Frequency = CmValues.ParseFrequencyHz(cells[3].InnerText),
-                Power = CmValues.ParseDouble(cells[4].InnerText),
-                Snr = CmValues.ParseDouble(cells[5].InnerText),
-                Correctables = CmValues.ParseLong(cells[6].InnerText),
-                Uncorrectables = CmValues.ParseLong(cells[7].InnerText),
+                ChannelId = CmValues.ParseInt(Column(row, "channelid")),
+                LockStatus = Column(row, "lockstatus"),
+                // The SB8200 lists its OFDM channel with modulation "Other".
+                Modulation = modulation.Equals("Other", StringComparison.OrdinalIgnoreCase) ? "OFDM" : modulation,
+                Frequency = CmValues.ParseFrequencyHz(Column(row, "frequency")),
+                Power = CmValues.ParseDouble(Column(row, "power")),
+                Snr = CmValues.ParseDouble(Column(row, "snr")),
+                Correctables = CmValues.ParseLong(Column(row, "corrected")),
+                Uncorrectables = CmValues.ParseLong(Column(row, "uncorrectables")),
             };
 
             if (channel.ChannelId > 0 || !string.IsNullOrWhiteSpace(channel.LockStatus))
@@ -812,35 +809,80 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         }
     }
 
-    private void ParseUpstreamTable(HtmlNode table, CableModemStats stats)
+    private static void ParseUpstreamTable(HtmlNode table, CableModemStats stats)
     {
-        var rows = table.SelectNodes(".//tr[position()>1]");
-        if (rows == null) return;
-
-        foreach (var row in rows)
+        foreach (var row in ReadChannelRows(table, DefaultUpstreamColumns))
         {
-            var cells = row.SelectNodes("td");
-            if (cells == null || cells.Count < 5) continue;
-
-            // Skip header-like rows
-            var firstCell = cells[0].InnerText.Trim();
-            if (!int.TryParse(firstCell, out _) &&
-                !firstCell.Contains("Channel", StringComparison.OrdinalIgnoreCase))
-                continue;
-
+            var symbolRate = Column(row, "symbolrate");
             var channel = new UsChannel
             {
-                ChannelId = CmValues.ParseInt(cells[0].InnerText),
-                LockStatus = cells[1].InnerText.Trim(),
-                ChannelType = cells[2].InnerText.Trim(),
-                Frequency = CmValues.ParseFrequencyHz(cells[3].InnerText),
-                Power = CmValues.ParseDouble(cells[4].InnerText) ?? 0,
+                ChannelId = CmValues.ParseInt(Column(row, "channelid")),
+                LockStatus = Column(row, "lockstatus"),
+                ChannelType = Column(row, "uschanneltype"),
+                Frequency = CmValues.ParseFrequencyHz(Column(row, "frequency")),
+                Power = CmValues.ParseDouble(Column(row, "power")) ?? 0,
+                SymbolRate = symbolRate.Length > 0 ? ParseSymbolRatePerSecond(symbolRate) : 0,
             };
 
             if (channel.ChannelId > 0 || !string.IsNullOrWhiteSpace(channel.LockStatus))
                 stats.UpstreamChannels.Add(channel);
         }
     }
+
+    /// <summary>
+    /// Read a channel table into one column-to-value map per channel row, keyed by the table's
+    /// header row ("Lock Status" marks it) or, without one, by <paramref name="defaultColumns"/>.
+    /// The SB8200 omits the header row's opening &lt;tr&gt;, which leaves its header cells
+    /// directly under the table, outside any row.
+    /// </summary>
+    private static List<Dictionary<string, string>> ReadChannelRows(HtmlNode table, string[] defaultColumns)
+    {
+        var result = new List<Dictionary<string, string>>();
+        string[]? columns = HeaderColumns(table.SelectNodes("./td"));
+        foreach (var row in table.SelectNodes(".//tr") ?? Enumerable.Empty<HtmlNode>())
+        {
+            var cells = row.SelectNodes("td");
+            if (cells == null)
+                continue;
+
+            if (HeaderColumns(cells) is { } header)
+            {
+                columns = header;
+                continue;
+            }
+
+            var texts = cells.Select(c => CleanText(c.InnerText)).ToList();
+
+            var layout = columns ?? defaultColumns;
+            if (texts.Count < layout.Length || !int.TryParse(texts[0], out _))
+                continue;
+
+            var map = new Dictionary<string, string>();
+            for (int i = 0; i < layout.Length; i++)
+                map.TryAdd(layout[i], texts[i]);
+            result.Add(map);
+        }
+        return result;
+    }
+
+    /// <summary>The column keys when <paramref name="cells"/> are a header row ("Lock Status" marks one), else null.</summary>
+    private static string[]? HeaderColumns(HtmlNodeCollection? cells)
+    {
+        var texts = cells?.Select(c => CleanText(c.InnerText)).ToList();
+        return texts != null && texts.Any(t => t.Equals("Lock Status", StringComparison.OrdinalIgnoreCase))
+            ? texts.Select(ColumnKey).ToArray()
+            : null;
+    }
+
+    /// <summary>Header text to a column key: "SNR/MER" and "SNR" both read as "snr".</summary>
+    private static string ColumnKey(string header)
+    {
+        var key = header.Replace(" ", "").ToLowerInvariant();
+        return key.StartsWith("snr", StringComparison.Ordinal) ? "snr" : key;
+    }
+
+    private static string Column(Dictionary<string, string> row, string key) =>
+        row.TryGetValue(key, out var value) ? value : "";
 
     /// <summary>
     /// Fix malformed HTML from SB8200: remove extra &lt;/tr&gt; tags after "Bonded Channels" text.

@@ -351,7 +351,7 @@ public class PhysicalLinkResolver
             LockedDsChannels = lockedDs,
             PeakDsChannels = peakDs > 0 ? peakDs : null,
             OfdmaActive = live != null
-                ? live.UpstreamChannels.Any(ch => (ch.ChannelType ?? "").Contains("OFDMA", StringComparison.OrdinalIgnoreCase))
+                ? live.UpstreamChannels.Any(ch => ch.IsOfdma())
                 : null,
             ModemModel = string.IsNullOrWhiteSpace(live?.DeviceModel) ? null : live!.DeviceModel,
             WindowDays = (windowEnd - windowStart).TotalDays

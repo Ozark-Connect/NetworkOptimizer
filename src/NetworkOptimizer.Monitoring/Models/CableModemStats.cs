@@ -75,14 +75,11 @@ public class CableModemStats
             var locked = UpstreamChannels
                 .Where(c => c.LockStatus.Equals("Locked", StringComparison.OrdinalIgnoreCase) && c.Power.HasValue)
                 .ToList();
-            var singleCarrier = locked.Where(c => !IsOfdma(c)).ToList();
+            var singleCarrier = locked.Where(c => !c.IsOfdma()).ToList();
             var counted = singleCarrier.Count > 0 ? singleCarrier : locked;
             return counted.Count > 0 ? counted.Average(c => c.Power!.Value) : null;
         }
     }
-
-    private static bool IsOfdma(UsChannel channel) =>
-        channel.ChannelType?.Contains("OFDMA", StringComparison.OrdinalIgnoreCase) == true;
 
     public long TotalCorrectables => DownstreamChannels.Sum(c => c.Correctables);
 
@@ -126,6 +123,12 @@ public class UsChannel
 
     /// <summary>Channel capacity the modem reports, in Mbps, for providers that report it.</summary>
     public double? ReportedSpeedMbps { get; set; }
+
+    /// <summary>
+    /// True for an OFDMA channel. Vendors label it "OFDMA", "OFDM Upstream", or "OFDM"; any OFDM
+    /// on the upstream is OFDMA. A method, so it never enters the serialized channel.
+    /// </summary>
+    public bool IsOfdma() => ChannelType?.Contains("OFDM", StringComparison.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>

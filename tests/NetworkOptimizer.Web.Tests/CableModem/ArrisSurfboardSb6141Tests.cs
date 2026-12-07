@@ -40,6 +40,21 @@ public class ArrisSurfboardSb6141Tests
     // ----- Parser -----
 
     [Fact]
+    public void ParseSb6141_SignalStatusTitleStillJoinsCodewords()
+    {
+        // Firmware that titles the codeword table "Signal Status (Codewords)" (fixture derived from
+        // a capture published by solentlabs/cable_modem_monitor, MIT).
+        var stats = ArrisSurfboardHttpProvider.ParseSb6141(Fixture("arris-sb6141-signal-status.html"), null, null, Context());
+
+        stats.DownstreamChannels.Should().HaveCount(8);
+        var ch45 = stats.DownstreamChannels.Single(c => c.ChannelId == 45);
+        ch45.Correctables.Should().Be(140);
+        ch45.Uncorrectables.Should().Be(3122);
+        stats.TotalCorrectables.Should().Be(260);
+        stats.TotalUncorrectables.Should().Be(13615);
+    }
+
+    [Fact]
     public void ParseSb6141_ReadsDownstreamColumnsJoinedToCodewords()
     {
         var stats = ArrisSurfboardHttpProvider.ParseSb6141(Signal, Index, Help, Context());
