@@ -98,12 +98,18 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     /// <summary>
     /// Stops every running loader of a port: the background boot run, a retry, or a hold watcher.
     /// Matches argv[1] exactly against the script path, so the SSH shell running this (argv[1] "-c")
-    /// never matches itself, which a pkill -f on the script name would.
+    /// never matches itself, which a pkill -f on the script name would. Its direct children go too:
+    /// a sleep inherits the loader's lock fd and holds the lock for up to an hour (recovery budget).
     /// </summary>
     internal static string StopSfpLoaderCommand(SfpPort port) =>
-        "for p in /proc/[0-9]*; do " +
-        $"[ \"$(tr '\\0' '\\n' < $p/cmdline 2>/dev/null | sed -n 2p)\" = \"{OnBootDir}/{port.ScriptName}\" ] && kill \"${{p#/proc/}}\" 2>/dev/null; " +
-        "done; ";
+        "k=''; for p in /proc/[0-9]*; do " +
+        $"[ \"$(tr '\\0' '\\n' < $p/cmdline 2>/dev/null | sed -n 2p)\" = \"{OnBootDir}/{port.ScriptName}\" ] && k=\"$k ${{p#/proc/}}\"; " +
+        "done; " +
+        // Children first: once a loader dies its children reparent to init and no longer match.
+        "if [ -n \"$k\" ]; then c=''; for p in /proc/[0-9]*; do " +
+        "pp=$(sed 's/.*) //' $p/stat 2>/dev/null | cut -d' ' -f2); " +
+        "case \" $k \" in *\" $pp \"*) c=\"$c ${p#/proc/}\" ;; esac; " +
+        "done; kill $k $c 2>/dev/null; fi; ";
 
     // Additional boot scripts a tweak deploys beyond its primary, for out-of-date
     // detection. mongodb-ssd deploys 07 as a backup companion (see DeployTweakAsync),

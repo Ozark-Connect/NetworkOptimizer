@@ -172,6 +172,9 @@ public class PerfTweaksSfpTests : IDisposable
 
         cmd.Should().NotContain("pkill");
         cmd.Should().Contain("sed -n 2p)\" = \"/data/on_boot.d/20-sfp-sgmiiplus.sh\" ]");
+        // A sleeping child holds the loader's lock fd: children are collected (by PPid) before any kill.
+        cmd.Should().Contain("$p/stat");
+        cmd.IndexOf("$p/stat", StringComparison.Ordinal).Should().BeLessThan(cmd.IndexOf("kill", StringComparison.Ordinal));
     }
 
     [Fact]
