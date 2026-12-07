@@ -34,6 +34,8 @@ Device Restart lets you restart a Device from its Dashboard card: now, at a time
 
 Plus Access Point CPU and Radio temperatures with AP Telemetry (UniFi Network shows none for an Access Point), floor plans that snap to your walls on the Signal Map, data caps on the Cellular Stats card, and a long list of fixes.
 
+Further out: [Add-ons](https://github.com/Ozark-Connect/NetworkOptimizer/issues/1413), one catalog for gateway mods, integrations, audit checks, alerts, and templates, from us and the community, all installed, updated, and health-checked in one place (feedback welcome on the issue).
+
 ## New: Live Traffic
 
 Available on the latest release: see every flow through your Gateway as it happens, ranked by what's using your internet right now, with the app, its destination (down to the ISP cache or the other site it's hitting), the DNS lookup behind it, and the Firewall Policy that let it through. Where It's Going maps it all from client to app to the WAN it takes, History lets you go back and search earlier flows, and you can name any app UniFi Network doesn't recognize. Live DNS shows every lookup as it happens, flags blocked ones and clients going around your DNS, and catches the attempts your Gateway DNATs. Client Performance gets the same live view for any single client.
@@ -216,7 +218,11 @@ Define traffic classes by source, destination, port, or protocol, assign them to
 
 If you're on cable, DSL, or cellular, you know bufferbloat. That lag spike when someone starts a download or joins a video call. SQM fixes it, but setting the bandwidth limits correctly is a guessing game; too high and SQM can't shape traffic effectively, too low and you're leaving speed on the table.
 
-Network Optimizer handles this automatically. It supports dual-WAN with independent configuration per interface, connection profiles tuned for DOCSIS, fiber, wireless, Starlink, and cellular (each has different characteristics that matter). Scheduled speedtests adjust your rates based on actual measured performance. Latency monitoring backs off when congestion appears. One-click deployment pushes the configuration to your UDM or UCG gateway with persistence through reboots.
+Network Optimizer handles this automatically. It supports dual-WAN with independent configuration per interface, connection profiles tuned for DOCSIS, fiber, wireless, Starlink, and cellular (each has different characteristics that matter). Scheduled speedtests adjust your rates based on actual measured performance. Latency monitoring backs off when congestion appears. Better yet, it learns your line's own congestion pattern: a week of brief hourly speed tests, taken only while the WAN is quiet, builds a weekly curve, and the shaping rate drops during your real peak hours instead of a generic guess for your connection type. One-click deployment pushes the configuration to your UDM or UCG gateway with persistence through reboots.
+
+### Performance Tweaks
+
+Gateway tweaks Ubiquiti doesn't ship, for the UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max. The big one: SGMII+ 2.5 Gig SFP support on the Fiber models, so a GPON ONT stick (or a MoCA adapter) finally links at 2.5 Gig instead of getting stuck at 1 Gig. Also fan setpoints that keep the gateway running cooler, MongoDB and PostgreSQL moved onto an NVMe SSD (UCG-Fiber and UCG-Max), and logging moved to RAM to spare the eMMC. Each one deploys in a click, survives reboots, and gets its own health check.
 
 ### WAN Speed Testing
 
