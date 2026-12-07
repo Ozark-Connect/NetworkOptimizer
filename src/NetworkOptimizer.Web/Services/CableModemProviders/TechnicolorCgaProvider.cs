@@ -515,6 +515,8 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
             });
         }
 
+        ApplyErrorTable(data, stats.DownstreamChannels);
+
         foreach (var channel in EnumerateFirstArray(data, "upstream", "USTbl"))
         {
             stats.UpstreamChannels.Add(BuildUpstream(channel, defaultType: null));
@@ -586,6 +588,26 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
             Power = ParseLevel(GetString(channel, "power", "PowerLevel")),
             SymbolRate = (long)GetNumber(channel, "SymbolRate", "symbolrate"),
         };
+    }
+
+    /// <summary>
+    /// The modem family keeps codeword counters in ErrTbl, one row per downstream channel in
+    /// DSTbl then exDSTbl order, not in the channel rows. Read only when the counts line up.
+    /// </summary>
+    private static void ApplyErrorTable(JsonElement data, List<DsChannel> downstream)
+    {
+        var errors = EnumerateFirstArray(data, "ErrTbl").ToList();
+        if (errors.Count == 0 || errors.Count != downstream.Count)
+            return;
+
+        for (var i = 0; i < errors.Count; i++)
+        {
+            var channel = downstream[i];
+            if (channel.Correctables != 0 || channel.Uncorrectables != 0)
+                continue;
+            channel.Correctables = (long)GetNumber(errors[i], "Correcteds");
+            channel.Uncorrectables = (long)GetNumber(errors[i], "Uncorrectables");
+        }
     }
 
     private static IEnumerable<JsonElement> EnumerateFirstArray(JsonElement parent, params string[] names)

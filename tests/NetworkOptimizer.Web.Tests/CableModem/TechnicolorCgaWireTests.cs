@@ -420,6 +420,43 @@ public class TechnicolorCgaWireTests
     }
 
     [Fact]
+    public void ParseDocsis_RealCga437aTch4Reply_TakesCodewordsFromTheErrorTable()
+    {
+        var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CableModem", "Fixtures", "technicolor-cga437atch4-modem.json"));
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var context = new CmPollContext { Id = 1, Name = "Cable Modem", Host = "192.0.2.10" };
+
+        var stats = TechnicolorCgaProvider.ParseDocsis(doc.RootElement, context, "CGA437ATCH4");
+
+        stats.DownstreamChannels.Should().HaveCount(25);
+        stats.DownstreamChannels[0].Should().BeEquivalentTo(new
+        {
+            ChannelId = 5, LockStatus = "Locked", Modulation = "256-QAM", Frequency = 298_000_000L,
+            Power = 6.1, Snr = 42.7, Correctables = 69L, Uncorrectables = 0L,
+        });
+        stats.DownstreamChannels[^1].Should().BeEquivalentTo(new
+        {
+            ChannelId = 159, Frequency = 189_000_000L, Correctables = 2_471_879_577L, Uncorrectables = 144L,
+        });
+        stats.UpstreamChannels.Should().HaveCount(5);
+        stats.UpstreamChannels[0].Should().BeEquivalentTo(new { ChannelId = 1, Frequency = 31_800_000L, Power = 46.3, SymbolRate = 5_120_000L });
+        stats.UpstreamChannels[^1].ChannelType.Should().Be("OFDMA");
+    }
+
+    [Fact]
+    public void ParseDocsis_ErrorTableThatDoesNotLineUp_IsIgnored()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("""
+            {"data":{"DSTbl":[{"__id":"1","ChannelID":"1","Frequency":"298 MHz"},{"__id":"2","ChannelID":"2","Frequency":"306 MHz"}],
+                     "ErrTbl":[{"__id":"1","Correcteds":"5","Uncorrectables":"1"}]}}
+            """);
+
+        var stats = TechnicolorCgaProvider.ParseDocsis(doc.RootElement, new CmPollContext { Id = 1, Name = "Cable Modem", Host = "192.0.2.10" }, "CGA");
+
+        stats.DownstreamChannels.Should().OnlyContain(c => c.Correctables == 0 && c.Uncorrectables == 0);
+    }
+
+    [Fact]
     public void ParseEventLog_NoLogTable_IsEmpty()
     {
         using var doc = System.Text.Json.JsonDocument.Parse("""{"error":"ok","data":{"DSTbl":[]}}""");
