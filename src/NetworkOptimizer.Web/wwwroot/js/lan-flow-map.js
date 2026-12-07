@@ -497,6 +497,8 @@ const WHEEL_WALK = 0.0005;
 // A finger's tilt (up and down) as a share of its sideways turn: a vertical swipe tipped the view too far.
 const TOUCH_TILT = 0.75;
 const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
+// CSS pixels two fingers move before Map mode decides pinch or turn (_classifyTwo).
+const TWO_FINGER_SLOP_PX = 12;
 // A Map mode pinch stops this many meters short of the point it zooms toward (_pinchDolly).
 const PINCH_NEAREST_M = 1;
 const PINCH_GROUND = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -823,34 +825,39 @@ export class LanFlowMap {
         // closed 8% from where they started. Each finger's move is its own event, so the span is read only once both
         // have moved: one finger's step alone narrows or widens it for an event.
         const span = new Map(), moved = new Set();
-        let startSpan = 0, pinch = null;
-        const endPinch = () => { if (pinch) { pinch = null; this.controls.enableRotate = true; } };
+        let startSpan = 0, two = null;
+        // Map mode's two-finger gesture (_classifyTwo): undecided, then a pinch or a turn until the fingers lift.
+        const endTwo = () => { two = null; this.controls.enableRotate = true; };
         this.stage.addEventListener('pointerdown', (e) => {
             this.controls.zoomToCursor = false;
-            if (e.pointerType !== 'mouse') { span.set(e.pointerId, e); startSpan = 0; moved.clear(); endPinch(); }
+            if (e.pointerType === 'mouse') return;
+            span.set(e.pointerId, e); startSpan = 0; moved.clear(); endTwo();
+            if (span.size === 2) {
+                const [a, b] = [...span.values()];
+                two = { d0: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), mx0: (a.clientX + b.clientX) / 2, my0: (a.clientY + b.clientY) / 2, kind: null };
+            }
         }, true);
         this.stage.addEventListener('pointermove', (e) => {
             if (!span.has(e.pointerId)) return;
             span.set(e.pointerId, e);
             moved.add(e.pointerId);
+            // Undecided, the view holds still: OrbitControls set its turn start as the fingers landed, so a turn
+            // decided later picks up the movement so far rather than jumping.
+            const map = this._controlMode === 'map';
+            if (map && two && !two.kind) this.controls.enableRotate = false;
             if (span.size !== 2 || moved.size !== 2) return;
             moved.clear();
             const [a, b] = [...span.values()];
             const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
             if (!startSpan) startSpan = d;
-            if (this._controlMode === 'map') {
-                // Once the fingers have spread or closed 8%, the gesture is a pinch until they lift: no turn or tilt,
-                // and the camera and pivot close on the point under the fingers as the span grows (_pinchDolly).
-                if (!pinch && this._mapArmed() && Math.abs(d / startSpan - 1) > 0.08) {
-                    pinch = { anchor: this._pinchAnchor((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2), last: d };
-                    this.controls.enableRotate = false;
-                }
-                if (pinch) { this._pinchDolly(pinch.anchor, pinch.last / d); pinch.last = d; }
+            if (map) {
+                if (two && !two.kind) this._classifyTwo(two, a, b, d);
+                if (two?.kind === 'pinch') { this._pinchDolly(two.anchor, two.last / d); two.last = d; }
                 return;
             }
             if (!this.controls.zoomToCursor && Math.abs(d / startSpan - 1) > 0.08) this.controls.zoomToCursor = true;
         }, true);
-        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; moved.clear(); endPinch(); } };
+        const spanLift = (e) => { if (span.delete(e.pointerId)) { startSpan = 0; moved.clear(); endTwo(); } };
         document.addEventListener('pointerup', spanLift, true);
         document.addEventListener('pointercancel', spanLift, true);
         this._spanLift = spanLift;
@@ -5683,6 +5690,24 @@ export class LanFlowMap {
         this._camUser = true;
         this.controls.update();
         this.controls.dispatchEvent({ type: 'change' });
+    }
+
+    // Decides a Map mode two-finger gesture once it has moved TWO_FINGER_SLOP_PX, and keeps that for the gesture: a pinch
+    // if the span between the fingers changed more than their midpoint moved (fingers apart or together), else a turn
+    // (fingers together in one direction). A percentage of the span let a wide grip turn far before a pinch counted,
+    // and a turn's drift in span flipped it to a pinch mid-turn.
+    _classifyTwo(two, a, b, d) {
+        const spanMove = Math.abs(d - two.d0);
+        const midMove = Math.hypot((a.clientX + b.clientX) / 2 - two.mx0, (a.clientY + b.clientY) / 2 - two.my0);
+        if (Math.max(spanMove, midMove) < TWO_FINGER_SLOP_PX) return;
+        if (spanMove > midMove && this._mapArmed()) {
+            two.kind = 'pinch';
+            two.anchor = this._pinchAnchor(two.mx0, two.my0);
+            two.last = two.d0;
+        } else {
+            two.kind = 'turn';
+            this.controls.enableRotate = true;
+        }
     }
 
     // The point a Map mode pinch zooms toward: the nearest shown building surface under the fingers, else the ground,
