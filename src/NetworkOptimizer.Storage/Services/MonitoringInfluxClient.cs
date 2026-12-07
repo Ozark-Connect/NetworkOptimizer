@@ -2663,6 +2663,89 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
     /// <summary>Event type tag for health check remedy records on the <c>events</c> measurement.</summary>
     public const string HealthCheckEventType = "health_check";
 
+    /// <summary>Event type tag for an access point radio entering TX thermal throttling.</summary>
+    public const string RadioThermalThrottleEventType = "radio_thermal_throttle";
+
+    /// <summary>
+    /// Records that an access point radio started TX thermal throttling. Long-term, like reboots:
+    /// the mark on Device Health has to reach a 30d view.
+    /// </summary>
+    /// <param name="deviceMac">Access point MAC.</param>
+    /// <param name="deviceType">Device type, matching the <c>device_health</c> tag values.</param>
+    /// <param name="radio">Interface name, e.g. "wifi1".</param>
+    /// <param name="band">Band label ("5 GHz"), or null when unknown.</param>
+    /// <param name="level">Throttle level at onset; 1 is the first.</param>
+    /// <param name="tempC">Radio temperature at onset, when the radio reported one.</param>
+    /// <param name="detail">One sentence for the tooltip.</param>
+    /// <param name="at">When the throttling was seen.</param>
+    public Task WriteRadioThrottleEventAsync(
+        string deviceMac, string deviceType, string radio, string? band, int level, int? tempC,
+        string detail, DateTime at)
+    {
+        if (!IsConfigured) return Task.CompletedTask;
+
+        var point = PointData.Measurement("events")
+            .Tag("device_mac", NormalizeMac(deviceMac))
+            .Tag("event_type", RadioThermalThrottleEventType)
+            .Tag("severity", "warning")
+            .Tag("device_type", deviceType.ToLowerInvariant())
+            .Timestamp(at.ToUniversalTime(), WritePrecision.Ns)
+            .Field("detail", detail)
+            .Field("radio", radio)
+            .Field("level", level);
+        if (!string.IsNullOrEmpty(band)) point = point.Field("band", band);
+        if (tempC.HasValue) point = point.Field("temp_c", tempC.Value);
+
+        Enqueue(point, longterm: true);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>A stored radio thermal throttle onset.</summary>
+    public class RadioThrottleEventPoint
+    {
+        public string DeviceMac { get; init; } = "";
+        public string Radio { get; init; } = "";
+        public string? Band { get; init; }
+        public int? Level { get; init; }
+        public double? TempC { get; init; }
+        public string? Detail { get; init; }
+        public DateTime At { get; init; }
+    }
+
+    /// <summary>Every radio thermal throttle onset in the window, across all devices, oldest first.</summary>
+    public async Task<IReadOnlyList<RadioThrottleEventPoint>> QueryRadioThrottleEventsAsync(
+        DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(_longtermBucket))
+            return Array.Empty<RadioThrottleEventPoint>();
+
+        var flux = $@"
+from(bucket: {FluxLiteral.Quote(_longtermBucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""events"")
+  |> filter(fn: (r) => r.event_type == {FluxLiteral.Quote(RadioThermalThrottleEventType)})
+  |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")
+";
+        var results = new List<RadioThrottleEventPoint>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            var deviceMac = record.GetValueByKey("device_mac") as string ?? "";
+            if (deviceMac.Length == 0) continue;
+            results.Add(new RadioThrottleEventPoint
+            {
+                DeviceMac = deviceMac,
+                Radio = record.GetValueByKey("radio") as string ?? "",
+                Band = record.GetValueByKey("band") as string,
+                Level = AsIntOrNull(record.GetValueByKey("level")),
+                TempC = AsDoubleOrNull(record.GetValueByKey("temp_c")),
+                Detail = record.GetValueByKey("detail") as string,
+                At = ToUtc(record.GetTimeInDateTime() ?? DateTime.UtcNow),
+            });
+        }
+        results.Sort((a, b) => a.At.CompareTo(b.At));
+        return results;
+    }
+
     /// <summary>Event type tag for cable modem DOCSIS event log entries on the <c>events</c> measurement.</summary>
     public const string CableModemLogEventType = "cable_modem_log";
 

@@ -641,6 +641,78 @@ public sealed class ApAgentRadiosPayload
     /// <summary>One entry per radio.</summary>
     [JsonPropertyName("radios")]
     public List<ApAgentRadio> Radios { get; set; } = new();
+
+    /// <summary>SoC thermal zones and per-radio sensors; absent from older agents.</summary>
+    [JsonPropertyName("thermal")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleObjectConverter<ApAgentThermal>))]
+    public ApAgentThermal? Thermal { get; set; }
+}
+
+/// <summary>The AP's temperature readings from one agent pass.</summary>
+public sealed class ApAgentThermal
+{
+    /// <summary>The SoC's device tree compatible, e.g. "qcom,ipq5332".</summary>
+    [JsonPropertyName("soc")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleScalarStringConverter))]
+    public string? Soc { get; set; }
+
+    /// <summary>Kernel thermal zones.</summary>
+    [JsonPropertyName("zones")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleObjectListConverter<ApAgentThermalZone>))]
+    public List<ApAgentThermalZone>? Zones { get; set; }
+
+    /// <summary>Per-radio sensors and TX throttle state.</summary>
+    [JsonPropertyName("radios")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleObjectListConverter<ApAgentRadioThermal>))]
+    public List<ApAgentRadioThermal>? Radios { get; set; }
+
+    /// <summary>When the agent read them.</summary>
+    [JsonPropertyName("collected_at")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleDateTimeOffsetConverter))]
+    public DateTimeOffset? CollectedAt { get; set; }
+}
+
+/// <summary>One kernel thermal zone.</summary>
+public sealed class ApAgentThermalZone
+{
+    /// <summary>Zone type, e.g. "tsens_tz_sensor14".</summary>
+    [JsonPropertyName("name")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleScalarStringConverter))]
+    public string? Name { get; set; }
+
+    /// <summary>TSENS sensor index when the zone type carries one.</summary>
+    [JsonPropertyName("sensor")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleIntConverter))]
+    public int? Sensor { get; set; }
+
+    /// <summary>Temperature in millidegrees Celsius.</summary>
+    [JsonPropertyName("temp_mc")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? MilliC { get; set; }
+}
+
+/// <summary>One radio's sensor and the driver's TX thermal throttle state.</summary>
+public sealed class ApAgentRadioThermal
+{
+    /// <summary>Interface name, e.g. "wifi0".</summary>
+    [JsonPropertyName("radio")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleScalarStringConverter))]
+    public string? Radio { get; set; }
+
+    /// <summary>Sensor reading in degrees Celsius; absent for a radio with no sensor.</summary>
+    [JsonPropertyName("temp_c")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleIntConverter))]
+    public int? TempC { get; set; }
+
+    /// <summary>Current throttle level; 0 is unthrottled.</summary>
+    [JsonPropertyName("level")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleIntConverter))]
+    public int? Level { get; set; }
+
+    /// <summary>Entries into any throttling level since the driver loaded.</summary>
+    [JsonPropertyName("entries")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableLongConverter))]
+    public long? Entries { get; set; }
 }
 
 /// <summary>

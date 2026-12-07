@@ -229,6 +229,8 @@ type Table struct {
 	scansAt   time.Time
 	ap        ApInfo
 	tiers     TierStatus
+	// thermal is replaced whole on each slow-tier pass and never mutated, so readers share it.
+	thermal *ThermalState
 
 	// prevCounters survives ApplySlow, which replaces the radio table wholesale. Without it the
 	// delta window would reset on every pass and the CCA wedge would never be visible.
@@ -1073,6 +1075,20 @@ func (t *Table) Ap() ApInfo {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.ap
+}
+
+// SetThermal holds the latest temperature pass for /radios.
+func (t *Table) SetThermal(state *ThermalState) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.thermal = state
+}
+
+// Thermal returns the latest temperature pass, or nil before the first slow-tier pass.
+func (t *Table) Thermal() *ThermalState {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.thermal
 }
 
 func (t *Table) Tiers() TierStatus {

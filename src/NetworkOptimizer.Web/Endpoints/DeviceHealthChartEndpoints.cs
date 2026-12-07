@@ -5,6 +5,7 @@ using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.Web.Services;
+using NetworkOptimizer.Web.Services.ApAgent;
 using NetworkOptimizer.Web.Services.Authorization;
 using NetworkOptimizer.Web.Services.Monitoring;
 using NetworkOptimizer.Web.Services.Monitoring.HealthChecks;
@@ -32,6 +33,7 @@ public static class DeviceHealthChartEndpoints
             DateTime? from,
             DateTime? to,
             bool? wanThroughput,
+            bool? radioTemps,
             CancellationToken ct) =>
         {
             DateTime queryFrom, queryTo;
@@ -103,10 +105,16 @@ public static class DeviceHealthChartEndpoints
             // knows when it is the only device selected. Its summed WAN rates are read only when the
             // chart asks: it shows them only then.
             string? gatewayKey = null;
+            // Access points by role, so the chart knows when every device on screen is one: that is
+            // when Radio Temperatures shows, and the only time its fields are queried.
+            var apKeys = new HashSet<string>(StringComparer.Ordinal);
             try
             {
-                var gw = NetworkOptimizer.UniFi.UniFiDiscovery.SiteGateway(await connectionService.GetDiscoveredDevicesAsync(ct));
+                var discovered = await connectionService.GetDiscoveredDevicesAsync(ct);
+                var gw = NetworkOptimizer.UniFi.UniFiDiscovery.SiteGateway(discovered);
                 if (!string.IsNullOrEmpty(gw?.Mac)) gatewayKey = NormalizeMac(gw.Mac);
+                foreach (var d in discovered)
+                    if (d.Type == DeviceType.AccessPoint && !string.IsNullOrEmpty(d.Mac)) apKeys.Add(NormalizeMac(d.Mac));
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
 
@@ -154,11 +162,21 @@ public static class DeviceHealthChartEndpoints
                     checkData = await influx.QueryCustomOidFieldsAsync(
                         t.DeviceMac, deviceCheckFields, queryFrom, queryTo, ct: ct);
 
+                var isAp = apKeys.Contains(NormalizeMac(t.DeviceMac));
+                Dictionary<string, List<(DateTime Time, double Value)>>? radioData = null;
+                if (radioTemps == true && isAp)
+                    radioData = await influx.QueryCustomOidFieldsAsync(
+                        t.DeviceMac, ApAgentThermalReader.RadioTempFields, queryFrom, queryTo, ct: ct);
+
                 result.Add(new
                 {
                     name = t.Name,
                     mac = t.DeviceMac,
                     isGateway = gatewayKey != null && NormalizeMac(t.DeviceMac) == gatewayKey,
+                    isAp,
+                    radios = radioData?.ToDictionary(
+                        kvp => kvp.Key[ApAgentThermalReader.RadioTempFieldPrefix.Length..],
+                        kvp => kvp.Value.Select(v => new { time = v.Time.ToString("o"), value = v.Value })),
                     data = points.Select(p => new
                     {
                         time = p.Time.ToString("o"),
@@ -186,7 +204,7 @@ public static class DeviceHealthChartEndpoints
 
             var events = await BuildAnnotationsAsync(influx, db, macsByNormalized, queryFrom, queryTo, ct);
 
-            return Results.Ok(new { devices = result, customFields = customFieldDefs, healthChecks = healthCheckDefs, events, wanThroughput = wanRates });
+            return Results.Ok(new { devices = result, customFields = customFieldDefs, healthChecks = healthCheckDefs, events, wanThroughput = wanRates, radioTemps = radioTemps == true });
         });
     }
 
@@ -197,7 +215,11 @@ public static class DeviceHealthChartEndpoints
     /// not just the ones recent enough to alert on.
     /// </summary>
     private static readonly HashSet<string> AlertTypesCoveredElsewhere =
-        new(StringComparer.OrdinalIgnoreCase) { DeviceRebootAlertEvaluator.RebootEventType, HealthCheckAlertTypes.Action };
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            DeviceRebootAlertEvaluator.RebootEventType, HealthCheckAlertTypes.Action,
+            RadioHealthAlertEvaluator.ThrottleEventType,
+        };
 
     /// <summary>Short label for a health check remedy mark: the check, then what it did.</summary>
     internal static string ActionLabel(string checkName, string remedy)
@@ -299,6 +321,25 @@ public static class DeviceHealthChartEndpoints
                 title = ActionLabel(action.CheckName, action.Remedy),
                 detail = action.Detail,
                 reading = action.Value?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+            }));
+        }
+
+        // Radio thermal throttling. Long-term like reboots; the alert announcing it is filtered out
+        // below so one episode is not marked twice.
+        foreach (var throttle in await influx.QueryRadioThrottleEventsAsync(from, to, ct))
+        {
+            if (!macsByNormalized.TryGetValue(NormalizeMac(throttle.DeviceMac), out var series)) continue;
+            var radio = string.IsNullOrEmpty(throttle.Band) ? throttle.Radio : throttle.Band;
+            events.Add((throttle.At, new
+            {
+                key = series.Key,
+                device = series.Name,
+                time = throttle.At.ToString("o"),
+                kind = "alert",
+                severity = "warning",
+                title = $"{radio} radio thermal throttling",
+                detail = throttle.Detail,
+                reading = throttle.TempC?.ToString("0", System.Globalization.CultureInfo.InvariantCulture) is { } c ? $"{c} °C" : null,
             }));
         }
 

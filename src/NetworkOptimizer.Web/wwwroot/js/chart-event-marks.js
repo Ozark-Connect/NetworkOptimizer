@@ -11,7 +11,7 @@
 //     title, detail, device, port?, color? }
 // color overrides the severity color, for a kind that is not a health event (a speed test).
 
-import { eventColor, chartSurfaceColor } from './chart-colors.js?v=2';
+import { eventColor, chartSurfaceColor } from './chart-colors.js?v=3';
 
 // The glyph says which kind it is and the colour says how bad, so the two read independently -
 // a planned firmware restart and a panic are both ↻, in different colours, which is the

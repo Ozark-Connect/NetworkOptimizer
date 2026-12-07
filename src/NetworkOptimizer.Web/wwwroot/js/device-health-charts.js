@@ -10,7 +10,7 @@ import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { syncIdentity, extentsOf, spanTo } from './chart-sync.js?v=9';
 import { awaitContainer } from './chart-mount.js?v=1';
 import { loadWindowHours, saveWindowHours, markActiveRange } from './chart-window.js?v=3';
-import { downloadColor, uploadColor } from './chart-colors.js?v=2';
+import { downloadColor, uploadColor, bandColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createReveal } from './chart-reveal.js?v=1';
 
@@ -55,6 +55,13 @@ let fanChart = null;
 // container, and a hidden card has no width to size to.
 let wanChart = null;
 let wanChartRendering = null;
+// Each AP's radio temperatures, shown only while every device on screen is an access point.
+// Built and destroyed on the same terms as the WAN chart.
+let radioChart = null;
+let radioChartRendering = null;
+// Bumped by every mount and unmount, so a render that outlived its mount discards its chart
+// instead of adopting it into the next one.
+let mountGen = 0;
 let customCharts = {};
 let customFieldDefs = [];
 // Health check charts, keyed by the check's Influx field. Below the custom OID ones; each carries
@@ -138,7 +145,87 @@ function buildQueryParams() {
     }
     // Asked for only when it will be drawn, so the other selections cost no WAN query.
     if (gatewaySolo()) params += '&wanThroughput=true';
+    if (apsOnly()) params += '&radioTemps=true';
     return params;
+}
+
+// True when every device on screen is an access point, which is when Radio Temperatures shows.
+function apsOnly() {
+    const shown = deviceMeta.filter(d => visibility[d.mac] !== false);
+    return shown.length > 0 && shown.every(d => d.isAp);
+}
+
+const RADIO_BANDS = [['2g', '2.4 GHz'], ['5g', '5 GHz'], ['6g', '6 GHz']];
+// With several APs each keeps its device color, and the band reads from the dash instead.
+const RADIO_DASH = { '2g': 2, '5g': 0, '6g': 6 };
+
+function radioSeries() {
+    const devices = (lastData?.devices || []).filter(d => d.isAp && visibility[d.mac] !== false);
+    const solo = devices.length === 1;
+    const series = [];
+    for (const d of devices) {
+        for (const [band, label] of RADIO_BANDS) {
+            const pts = d.radios?.[band];
+            if (!pts?.length) continue;
+            series.push({
+                name: solo ? label : `${d.name} ${label}`,
+                color: solo ? bandColor(band) : hashColor(d.name),
+                data: alignedPoints(pts, p => p.value, 'time', GAP_BRIDGE_MS),
+                band,
+            });
+        }
+    }
+    return series;
+}
+
+// Dashes follow the series order, so they are rebuilt with every series update.
+function radioStroke(series) {
+    const solo = (lastData?.devices || []).filter(d => d.isAp && visibility[d.mac] !== false).length === 1;
+    return { curve: 'smooth', width: 2, dashArray: series.map(s => (solo ? 0 : RADIO_DASH[s.band] ?? 0)) };
+}
+
+async function syncRadioChart() {
+    const container = document.getElementById(containerId);
+    const card = container?.querySelector('.health-radio-card');
+    const el = container?.querySelector('.health-radio-chart');
+    if (!card || !el) {
+        // Unmounted while the chart rendered: nothing else will destroy it.
+        if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
+        return;
+    }
+
+    const series = apsOnly() && lastData?.radioTemps ? radioSeries() : [];
+    if (series.length === 0) {
+        card.style.display = 'none';
+        if (radioChart) { radioChart.destroy(); radioChart = null; delete chartEls.radio; }
+        return;
+    }
+    card.style.display = '';
+    if (radioChart) {
+        radioChart.updateOptions({ stroke: radioStroke(series) }, false, false, false);
+        radioChart.updateSeries(padFirst(series), false);
+        return;
+    }
+    if (radioChartRendering) return;
+
+    const gen = mountGen;
+    radioChartRendering = (async () => {
+        const chart = new ApexCharts(el, {
+            ...baseOpts(200, '°C', v => v != null ? v.toFixed(0) + ' °C' : ''),
+            stroke: radioStroke(series),
+            series: padFirst(series), colors: PALETTE,
+        });
+        await chart.render();
+        // A remount or unmount while this rendered owns the tab now; this chart sits on a dead element.
+        if (gen !== mountGen || !el.isConnected) { chart.destroy(); return; }
+        radioChart = chart;
+        chartEls.radio = el;
+    })();
+    try { await radioChartRendering; } finally { radioChartRendering = null; }
+    // The selection, the data, or the mount may have moved on while it rendered; this settles it
+    // either way. After an unmount there is no container, so it returns at once.
+    await syncRadioChart();
+    applyAnnotations();
 }
 
 // True when the gateway is the only device on screen, which is when its WAN traffic belongs here.
@@ -205,6 +292,7 @@ async function fetchData() {
         if (!resp.ok) return null;
         const data = await resp.json();
         data.wanAsked = params.includes('wanThroughput=true');
+        data.radioAsked = params.includes('radioTemps=true');
         return data;
     } catch (e) {
         if (e.name === 'AbortError') return null;
@@ -273,6 +361,7 @@ function drawSeries() {
     if (memChart) memChart.updateSeries(padFirst(makeSeries('mem')), false);
     if (fanChart) fanChart.updateSeries(padFirst(makeSeries('fan')), false);
     syncWanChart();
+    syncRadioChart();
     for (const [field, chart] of Object.entries(customCharts)) {
         if (!chart) continue;
         chart.updateSeries(padFirst(devices.map(d => ({
@@ -326,6 +415,8 @@ function updateVisibility() {
     // Narrowed to the gateway on a response that did not carry its WAN rates: fetch them now
     // rather than leave the card waiting for the next poll.
     if (gatewaySolo() && lastData && !lastData.wanAsked) loadAndUpdate();
+    // Same for the radio temperatures once the selection narrows to access points.
+    else if (apsOnly() && lastData && !lastData.radioAsked) loadAndUpdate();
 }
 
 // Every chart on the tab paired with the element it rendered into, which is what the mark
@@ -336,6 +427,7 @@ function chartEntries() {
         [cpuChart, chartEls.cpu],
         [memChart, chartEls.mem],
         [wanChart, chartEls.wan],
+        [radioChart, chartEls.radio],
         [fanChart, chartEls.fan],
         ...Object.keys(customCharts).map(k => [customCharts[k], chartEls[`custom:${k}`]]),
         ...Object.keys(checkCharts).map(k => [checkCharts[k], chartEls[`check:${k}`]]),
@@ -373,7 +465,7 @@ async function loadAndUpdateCore() {
     const data = await fetchData();
     if (!data?.devices) return;
     deviceMeta = data.devices.map(d => ({
-        name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway,
+        name: d.name, mac: d.mac, color: hashColor(d.name), isGateway: !!d.isGateway, isAp: !!d.isAp,
     }));
     groupExtents = extentsOf((data.devices || []).map(d => d.data || []));
     // Set before updateVisibility below, which is what draws the marks.
@@ -713,6 +805,7 @@ function readerChoseWindow() {
 
 export async function mount(elId, dotNetRef) {
     containerId = elId;
+    mountGen++;
     pageRef = dotNetRef || null;
     window.__healthCharts = { unmount };
     // Read before the await, so the decision is made against the URL this mount was called
@@ -740,6 +833,7 @@ export async function mount(elId, dotNetRef) {
     if (memChart) { memChart.destroy(); memChart = null; }
     if (fanChart) { fanChart.destroy(); fanChart = null; }
     if (wanChart) { wanChart.destroy(); wanChart = null; }
+    if (radioChart) { radioChart.destroy(); radioChart = null; }
 
     chartEls = { temp: tempEl, cpu: cpuEl, mem: memEl };
 
@@ -895,6 +989,7 @@ export function soloDevice(mac) {
 }
 
 export function unmount() {
+    mountGen++;
     reveal.detach();
     pageRef = null;
     stopPoll();
@@ -908,6 +1003,7 @@ export function unmount() {
     if (memChart) { memChart.destroy(); memChart = null; }
     if (fanChart) { fanChart.destroy(); fanChart = null; }
     if (wanChart) { wanChart.destroy(); wanChart = null; }
+    if (radioChart) { radioChart.destroy(); radioChart = null; }
     for (const chart of Object.values(customCharts)) chart.destroy();
     customCharts = {};
     customFieldDefs = [];

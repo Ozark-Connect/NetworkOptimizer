@@ -374,6 +374,11 @@ func (c *Collector) runSlow(ctx context.Context) {
 		c.noteSilentRadios(radios, counters, now)
 	}
 	c.table.SetRadioCounters(counters, sources, now)
+
+	// Temperatures ride the same cadence: sysfs reads plus one thermaltool ioctl per radio. Every
+	// radio is asked, including ones the counter tools left silent, since an off radio still has a sensor.
+	thermal := collectThermal(ctx, c.currentRadios(), now)
+	c.table.SetThermal(&thermal)
 }
 
 // A radio turned off in the console stays in the radio list and answers nothing on every pass. After

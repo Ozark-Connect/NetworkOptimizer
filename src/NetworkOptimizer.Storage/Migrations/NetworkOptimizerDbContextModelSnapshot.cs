@@ -3697,6 +3697,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<double?>("AeTxPowerHighDbm")
                         .HasColumnType("REAL");
 
+                    b.Property<double?>("ApTempHighC")
+                        .HasColumnType("REAL");
+
                     b.Property<bool>("CmErrorCountersLast24h")
                         .HasColumnType("INTEGER");
 

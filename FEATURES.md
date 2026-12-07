@@ -306,9 +306,10 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 
 - **Device Health** charts - temperature, CPU, memory, and fan speed for every device on one screen
 - **WAN Throughput** chart - total download and upload across every WAN, when the gateway is the only device selected
+- **Radio Temperatures** chart - each access point radio's temperature by band, when only access points are selected (AP Telemetry); a mark where a radio throttled its transmit to shed heat
 - Custom OID and Health Check charts
 - UniFi power appliances (UPS) shown as Smart Power
-- **Temperature Alert Thresholds** for switches and gateways
+- **Temperature Alert Thresholds** for switches, gateways, and access points
 
 ### SFP Stats
 
@@ -654,6 +655,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - Never redeployed to an access point while Firmware Rollout is flashing it
 - Creates a site's missing InfluxDB buckets when the shared token can, and otherwise warns with a link to Monitoring
 - Radio health, neighbor scans every 30 seconds, and channel move detection
+- CPU and per-radio temperatures for [Device Stats](#device-stats); an alert when a radio starts thermal throttling
 - Used by: [Client Performance](#client-performance), [Live View](#live-view), [Health Issues](#overview),
   [RF Environment](#metrics-rf-environment-and-environment), [Channel Recommendation](#channels-channel-recommendation),
   and [radio alerts](#alerts--schedule)
@@ -879,7 +881,7 @@ Requires Gateway SSH.
   - WAN, LAN, and client speed test regressions
   - UniFi Console and On-Site Agent connection loss; an On-Site Agent tunnel that keeps reconnecting
   - Monitoring target offline, sustained loss, full and partial WAN outages
-  - SFP levels; Wi-Fi radio stopped transmitting or resetting ([AP Telemetry](#ap-telemetry))
+  - SFP levels; Wi-Fi radio stopped transmitting, resetting, or thermal throttling ([AP Telemetry](#ap-telemetry))
   - Device offline, rebooted, high temperature, gateway CPU and memory; Custom Health Check results
   - Cable modem, ONT, cellular, and Starlink signal and error conditions
   - Data usage warnings and caps; scheduled task failures; Wi-Fi congestion

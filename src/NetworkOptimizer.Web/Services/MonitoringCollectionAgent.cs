@@ -1014,6 +1014,10 @@ public class MonitoringCollectionAgent : BackgroundService
                 double? mem = ss != null ? ParseJsonDouble(ss.Mem) : null;
                 long? uptime = ss != null ? (long?)ParseJsonDouble(ss.Uptime) : null;
                 double? temp = ParseDeviceTemperature(device);
+                // The AP Agent supplies this access point's CPU temperature; a console reading would
+                // interleave a second sensor on the same line.
+                if (temp != null && device.DeviceType == NetworkOptimizer.Core.Enums.DeviceType.AccessPoint
+                    && _apAgentTelemetry.ReportsCpuTemperature(mac)) temp = null;
 
                 // SNMP devices that actually returned health data: only supplement
                 // temp for switches and gateways. Some gateways (e.g., the UDM family)
@@ -2765,10 +2769,12 @@ public class MonitoringCollectionAgent : BackgroundService
 
     // Per-device-type high-temperature alert threshold (Celsius). Null falls back to
     // DeviceHealthAlertEvaluator.DefaultDeviceTempHighC inside the evaluator.
-    private static double? ResolveTempThreshold(MonitoringSettings settings, NetworkOptimizer.Core.Enums.DeviceType type) =>
-        type == NetworkOptimizer.Core.Enums.DeviceType.Gateway
-            ? settings.GatewayTempHighC
-            : settings.SwitchTempHighC;
+    private static double? ResolveTempThreshold(MonitoringSettings settings, NetworkOptimizer.Core.Enums.DeviceType type) => type switch
+    {
+        NetworkOptimizer.Core.Enums.DeviceType.Gateway => settings.GatewayTempHighC,
+        NetworkOptimizer.Core.Enums.DeviceType.AccessPoint => settings.ApTempHighC,
+        _ => settings.SwitchTempHighC,
+    };
 
     /// <summary>
     /// Seeds the live SFP cache from the latest persisted <c>sfp</c> points (last 6 h)

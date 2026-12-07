@@ -16,10 +16,12 @@ public sealed class ApAgentInsightsRegistry : ISiteScopedRegistry
     /// <param name="Roams">Reads the event rings and persists roam records.</param>
     /// <param name="RadioHealth">Differences the radio counters and alerts on the wedge.</param>
     /// <param name="ChannelMoves">Logs radio moves as the agent reports them and measures where they landed.</param>
+    /// <param name="Thermal">Writes CPU and radio temperatures and records radio thermal throttling.</param>
     public sealed record SiteApAgentInsights(
         ApAgentRoamCollector Roams,
         ApAgentRadioHealthCollector RadioHealth,
-        ApAgentChannelMoveCollector ChannelMoves);
+        ApAgentChannelMoveCollector ChannelMoves,
+        ApAgentThermalCollector Thermal);
 
     private readonly IServiceProvider _serviceProvider;
     private readonly ConcurrentDictionary<string, SiteApAgentInsights> _instances = new(StringComparer.OrdinalIgnoreCase);
@@ -41,7 +43,8 @@ public sealed class ApAgentInsightsRegistry : ISiteScopedRegistry
                 ActivatorUtilities.CreateInstance<ApAgentRoamCollector>(_serviceProvider, s, moves,
                     ActivatorUtilities.CreateInstance<ApAgentLinkEventSink>(_serviceProvider, s)),
                 ActivatorUtilities.CreateInstance<ApAgentRadioHealthCollector>(_serviceProvider, s),
-                moves);
+                moves,
+                ActivatorUtilities.CreateInstance<ApAgentThermalCollector>(_serviceProvider, s));
         });
 
     /// <summary>The default site's collectors.</summary>

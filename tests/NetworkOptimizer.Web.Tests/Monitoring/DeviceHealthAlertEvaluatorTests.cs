@@ -128,6 +128,32 @@ public class DeviceHealthAlertEvaluatorTests
     }
 
     [Fact]
+    public async Task AccessPoint_Temperature_UsesApDefault()
+    {
+        var (evaluator, bus) = Build();
+
+        await evaluator.EvaluateAsync(Mac, "Kitchen", "ap", null, null, temperatureC: 88);
+        bus.Published.Should().BeEmpty("88 C is under the 90 C access point default");
+
+        await evaluator.EvaluateAsync(Mac, "Kitchen", "ap", null, null, temperatureC: 91);
+        var evt = bus.Published.Should().ContainSingle().Subject;
+        evt.EventType.Should().Be(DeviceHealthAlertEvaluator.HighTemperatureEventType);
+        evt.ThresholdValue.Should().Be(DeviceHealthAlertEvaluator.DefaultApTempHighC);
+        evt.Message.Should().StartWith("Access point Kitchen");
+    }
+
+    [Fact]
+    public async Task AccessPoint_NeverRaisesCpuOrMemory()
+    {
+        var (evaluator, bus) = Build();
+
+        for (var i = 0; i < 5; i++)
+            await evaluator.EvaluateAsync(Mac, "Kitchen", "ap", 99, 99);
+
+        bus.Published.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task NoScopeFactory_UsesDefaults()
     {
         var bus = new CapturingBus();

@@ -110,9 +110,16 @@ public class MonitoringSettings
 
     // User-configurable high-temperature alert thresholds (Celsius). Null means
     // use the built-in default (DeviceHealthAlertEvaluator.DefaultDeviceTempHighC).
-    // Switches and gateways are configured independently.
+    // Switches, gateways, and access points are configured independently.
     public double? SwitchTempHighC { get; set; }
     public double? GatewayTempHighC { get; set; }
+
+    /// <summary>
+    /// Access point CPU high-temperature threshold (Celsius). Null means
+    /// DeviceHealthAlertEvaluator.DefaultApTempHighC, which sits above the switch default because
+    /// an access point's SoC idles in the 60s and 70s.
+    /// </summary>
+    public double? ApTempHighC { get; set; }
 
     // User-configurable SFP DDM alert thresholds, per transceiver category. Null
     // means use the built-in default (PonThresholds). PON and Active Ethernet

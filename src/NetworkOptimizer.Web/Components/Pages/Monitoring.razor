@@ -808,6 +808,11 @@
                     <div class="chart-header"><h3 class="chart-title">Temperature</h3></div>
                     <div class="health-temp-chart"></div>
                 </div>
+                @* Shown by device-health-charts.js only while every device on screen is an access point. *@
+                <div class="chart-card health-radio-card" style="display:none">
+                    <div class="chart-header"><h3 class="chart-title">Radio Temperatures</h3></div>
+                    <div class="health-radio-chart"></div>
+                </div>
                 <div class="chart-card">
                     <div class="chart-header"><h3 class="chart-title">CPU</h3></div>
                     <div class="health-cpu-chart"></div>
@@ -852,7 +857,7 @@
             <div class="card-body">
                 <p class="page-description">
                     Raise a <a href="/alerts?tab=rules">Device: Temperature High</a> alert when a device runs above these limits.
-                    Leave blank to use the default of @DefaultTempPlaceholder&deg;C. Hot-running models (e.g. high-PoE switches) may need a higher value to avoid noise.
+                    Leave blank to use the default shown in each field. Hot-running models (e.g. high-PoE switches) may need a higher value to avoid noise.
                 </p>
                 @* Save below is Site Operator, so the fields are too. Disabled as a set rather than
                    one attribute per input, so a field added later stays covered. *@
@@ -867,6 +872,11 @@
                         <label class="form-label">Gateway high temperature (&deg;C)</label>
                         <input type="number" class="form-control" min="40" max="120" step="1"
                                placeholder="@DefaultTempPlaceholder" @bind="_gatewayTempThresholdInput" @bind:after="ResetThresholdSavedFlags" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Access point high temperature (&deg;C)</label>
+                        <input type="number" class="form-control" min="40" max="120" step="1"
+                               placeholder="@DefaultApTempPlaceholder" @bind="_apTempThresholdInput" @bind:after="ResetThresholdSavedFlags" />
                     </div>
                 </div>
                 </fieldset>
@@ -3618,6 +3628,7 @@
         await RefreshInfluxStateAsync(settings);
         _switchTempThresholdInput = settings.SwitchTempHighC;
         _gatewayTempThresholdInput = settings.GatewayTempHighC;
+        _apTempThresholdInput = settings.ApTempHighC;
         _showCmTab = settings.ShowCmTab;
         _showOntTab = settings.ShowOntTab;
         _showCellularTab = settings.ShowCellularTab;
@@ -3826,6 +3837,7 @@
 
     private double? _switchTempThresholdInput;
     private double? _gatewayTempThresholdInput;
+    private double? _apTempThresholdInput;
     private bool _savingTempThresholds;
     private bool _tempThresholdsSaved;
     private bool _deviceTempCollapsed = true;
@@ -3859,6 +3871,9 @@
     private static string DefaultTempPlaceholder =>
         NetworkOptimizer.Web.Services.Monitoring.DeviceHealthAlertEvaluator.DefaultDeviceTempHighC.ToString("0");
 
+    private static string DefaultApTempPlaceholder =>
+        NetworkOptimizer.Web.Services.Monitoring.DeviceHealthAlertEvaluator.DefaultApTempHighC.ToString("0");
+
     // Blank/zero/negative entries mean "use the built-in default" (stored as null).
     private async Task SaveTempThresholdsAsync()
     {
@@ -3868,9 +3883,10 @@
         try
         {
             var settings = await MonitoringSettings.SaveTempThresholdsAsync(
-                _switchTempThresholdInput, _gatewayTempThresholdInput);
+                _switchTempThresholdInput, _gatewayTempThresholdInput, _apTempThresholdInput);
             _switchTempThresholdInput = settings.SwitchTempHighC;
             _gatewayTempThresholdInput = settings.GatewayTempHighC;
+            _apTempThresholdInput = settings.ApTempHighC;
             _tempThresholdsSaved = true;
         }
         finally

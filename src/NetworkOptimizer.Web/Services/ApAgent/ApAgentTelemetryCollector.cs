@@ -166,6 +166,9 @@ public sealed class ApAgentTelemetryCollector
     /// </summary>
     public bool CoversAp(string apMac) => _coverage.Covers(apMac, DateTime.UtcNow);
 
+    /// <summary>Whether this access point's CPU temperature is coming from its AP Agent.</summary>
+    public bool ReportsCpuTemperature(string apMac) => _insights.Thermal.ReportsCpuTemperature(apMac);
+
     /// <summary>
     /// The agent verdict on whether a client is associated right now, for the Console entry
     /// points. Unknown wherever the agent path cannot vouch, which hands back to the Console rules.
@@ -787,6 +790,7 @@ public sealed class ApAgentTelemetryCollector
             foreach (var r in payload.Radios.Where(r => !r.ScanRadio && !r.CounterOnly))
                 _noiseFloors.Record(target.Mac, r.Name, r.NoiseFloor, at);
             await _insights.RadioHealth.RecordAsync(target.Mac, target.Name, radios, ct);
+            await _insights.Thermal.RecordAsync(target, payload, ct);
             _insights.ChannelMoves.NoteRadios(target.Mac, target.Name, radios);
 
             foreach (var r in payload.Radios)

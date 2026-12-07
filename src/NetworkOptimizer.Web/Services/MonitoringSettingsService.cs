@@ -59,17 +59,19 @@ public class MonitoringSettingsService : IMonitoringSettingsService
 
     /// <inheritdoc />
     public Task<MonitoringSettings> SaveTempThresholdsAsync(double? switchHighC, double? gatewayHighC,
-        CancellationToken ct = default) =>
+        double? apHighC = null, CancellationToken ct = default) =>
         SaveAsync(ct, s =>
         {
-            var before = (s.SwitchTempHighC, s.GatewayTempHighC);
+            var before = (s.SwitchTempHighC, s.GatewayTempHighC, s.ApTempHighC);
             s.SwitchTempHighC = NormalizeTemp(switchHighC);
             s.GatewayTempHighC = NormalizeTemp(gatewayHighC);
-            var after = (s.SwitchTempHighC, s.GatewayTempHighC);
+            s.ApTempHighC = NormalizeTemp(apHighC);
+            var after = (s.SwitchTempHighC, s.GatewayTempHighC, s.ApTempHighC);
             return before == after ? null : new
             {
                 switchTempHighC = new { from = before.SwitchTempHighC, to = after.SwitchTempHighC },
-                gatewayTempHighC = new { from = before.GatewayTempHighC, to = after.GatewayTempHighC }
+                gatewayTempHighC = new { from = before.GatewayTempHighC, to = after.GatewayTempHighC },
+                apTempHighC = new { from = before.ApTempHighC, to = after.ApTempHighC }
             };
         });
 

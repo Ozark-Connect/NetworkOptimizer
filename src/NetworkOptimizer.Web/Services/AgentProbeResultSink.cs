@@ -2028,7 +2028,9 @@ public class AgentProbeResultSink
                     health.DeviceMac, deviceName, health.DeviceType,
                     cpu, mem,
                     temperatureC: temp,
-                    tempHighThresholdC: isGateway ? settings?.GatewayTempHighC : settings?.SwitchTempHighC,
+                    tempHighThresholdC: isGateway ? settings?.GatewayTempHighC
+                        : string.Equals(health.DeviceType, "ap", StringComparison.OrdinalIgnoreCase) ? settings?.ApTempHighC
+                        : settings?.SwitchTempHighC,
                     ct: ct);
             }
             catch (Exception ex)

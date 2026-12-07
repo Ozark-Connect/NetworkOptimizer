@@ -1,0 +1,15 @@
+Thermal level for wifi0 is 5
+Thermal config for wifi0
+  enable: 1, dc: 100, dc_per_event: 2
+  level: 0, low thresold: -100, high thresold: 102, dcoffpercent: 0, queue priority: 7, policy: 1, pout[0.25db]: 0
+  level: 1, low thresold: 97, high thresold: 103, dcoffpercent: 50, queue priority: 7, policy: 1, pout[0.25db]: 0
+  level: 2, low thresold: 98, high thresold: 119, dcoffpercent: 95, queue priority: 7, policy: 1, pout[0.25db]: 0
+  level: 3, low thresold: 110, high thresold: 120, dcoffpercent: 100, queue priority: 7, policy: 1, pout[0.25db]: 0
+  level: 4, low thresold: 110, high thresold: 120, dcoffpercent: 100, queue priority: 7, policy: 1, pout[0.25db]: 0
+Thermal stats for wifi0
+  sensor temperature: 25, current level: 0
+  level: 0, entry count: 0, duty cycle spent: 215174
+  level: 1, entry count: 0, duty cycle spent: 0
+  level: 2, entry count: 0, duty cycle spent: 0
+  level: 3, entry count: 0, duty cycle spent: 0
+  level: 4, entry count: 0, duty cycle spent: 0

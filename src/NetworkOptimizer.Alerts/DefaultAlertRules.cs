@@ -586,6 +586,15 @@ public static class DefaultAlertRules
             MinSeverity = AlertSeverity.Warning,
             CooldownSeconds = 21600 // 6 hours - this is a slow warning, not an incident
         },
+        new AlertRule
+        {
+            Name = "Wi-Fi: Radio Thermal Throttling",
+            IsEnabled = true,
+            EventTypePattern = "monitoring.radio_thermal_throttle",
+            Source = "monitoring",
+            MinSeverity = AlertSeverity.Warning,
+            CooldownSeconds = 3600 // 1 hour - the tracker fires once per episode; this covers a radio flapping at its threshold
+        },
 
         // --- Device health checks (enabled - only fires where a check is configured) ---
         new AlertRule
