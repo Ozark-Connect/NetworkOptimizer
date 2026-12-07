@@ -388,6 +388,9 @@ public class WanOutageEvaluator
 
     private async Task RefreshContextAsync(DateTime now, List<TargetLiveState> fresh, CancellationToken ct)
     {
+        // The carrier modems are read in the background, so the first answer lands after the load that asked.
+        if (_context.CarrierModemMacByWan == null && _contextSource.CarrierModems(_siteSlug) is { } carriers)
+            _context = _context with { CarrierModemMacByWan = carriers };
         if (now - _contextLoadedUtc < TimeSpan.FromSeconds(ContextTtlSeconds)) return;
         try
         {

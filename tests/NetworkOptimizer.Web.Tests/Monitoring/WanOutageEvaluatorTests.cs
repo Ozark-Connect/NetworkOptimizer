@@ -87,10 +87,11 @@ public class WanOutageEvaluatorTests
     }
 
     private MonitoringAlertEvaluator BuildEvaluator(WanOutageContext context,
-        RolloutSuppressionRegistry? rolloutWindows = null, IServiceScopeFactory? stored = null)
+        RolloutSuppressionRegistry? rolloutWindows = null, IServiceScopeFactory? stored = null,
+        FakeContextSource? source = null)
     {
         var wanOutages = new WanOutageEvaluator(_bus, NullLogger<WanOutageEvaluator>.Instance,
-            new FakeContextSource(context), rolloutWindows: rolloutWindows, timeProvider: _time, scopeFactory: stored);
+            source ?? new FakeContextSource(context), rolloutWindows: rolloutWindows, timeProvider: _time, scopeFactory: stored);
         return new MonitoringAlertEvaluator(_bus, NullLogger<MonitoringAlertEvaluator>.Instance,
             new DeviceTransitionTracker(), wanOutages, new DeviceOfflineDeduplicator(), rolloutWindows: rolloutWindows,
             scopeFactory: stored);
@@ -626,6 +627,34 @@ public class WanOutageEvaluatorTests
     }
 
     /// <summary>
+    /// The carrier modems are read in the background, so the answer can land after the context
+    /// load that asked for it. The evaluator takes it on the next pass, not at the next reload.
+    /// </summary>
+    [Fact]
+    public async Task CarrierModemsThatLandAfterTheContextLoad_QuietTheWanOnTheNextPass()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        var source = new FakeContextSource(BuildContext());
+        var evaluator = BuildEvaluator(BuildContext(), registry, source: source);
+
+        foreach (var target in WanTargets.Concat(Wan2Targets))
+            await evaluator.EvaluateAsync(target, Probe(target, success: true));
+        _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+
+        source.Carriers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["wan2"] = Wan2ModemMac };
+        for (var round = 0; round < RoundsToConfirm; round++)
+        {
+            registry.RefreshCarrier("main", Wan2ModemMac, _time.GetUtcNow().UtcDateTime);
+            foreach (var target in Wan2Targets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: false));
+            foreach (var target in WanTargets)
+                await evaluator.EvaluateAsync(target, Probe(target, success: true));
+            _time.Advance(TimeSpan.FromSeconds(SecondsPerPass));
+        }
+        _bus.Published.Should().BeEmpty();
+    }
+
+    /// <summary>
     /// The modem's window lapses once the step stops refreshing it. An outage still running after
     /// that is the carrier's, and opens.
     /// </summary>
@@ -871,6 +900,11 @@ public class WanOutageEvaluatorTests
         internal override Task<WanOutageContext> LoadAsync(string siteSlug,
             IReadOnlyCollection<string> wanKeysInUse, CancellationToken ct = default) =>
             Task.FromResult(_context);
+
+        /// <summary>What a background console read has produced so far; null until one lands.</summary>
+        public IReadOnlyDictionary<string, string>? Carriers { get; set; }
+
+        internal override IReadOnlyDictionary<string, string>? CarrierModems(string siteSlug) => Carriers;
     }
 
     private sealed class FakeTimeProvider : TimeProvider
