@@ -52,11 +52,13 @@ public class DnsSecurityAnalyzer
     /// </summary>
     public static DnsSecurityResult AnalyzeCoverage(List<FirewallRule>? firewallRules, List<NetworkInfo>? networks, JsonElement? natRulesData,
         string? externalZoneId, Services.FirewallZoneLookup? zoneLookup, Dictionary<string, UniFiFirewallGroup>? firewallGroups,
-        List<int>? dnatExcludedVlanIds = null, bool allowGuestPublicDns = false, ILogger<DnsSecurityAnalyzer>? logger = null)
+        List<int>? dnatExcludedVlanIds = null, bool allowGuestPublicDns = false, ILogger<DnsSecurityAnalyzer>? logger = null,
+        List<int>? dohExcludedVlanIds = null, List<int>? dotDoqExcludedVlanIds = null)
     {
         var analyzer = new DnsSecurityAnalyzer(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DnsSecurityAnalyzer>.Instance);
         var result = new DnsSecurityResult();
-        var (_, coverageNetworks) = analyzer.ApplyCoverage(result, firewallRules, networks, externalZoneId, zoneLookup, allowGuestPublicDns);
+        var (_, coverageNetworks) = analyzer.ApplyCoverage(result, firewallRules, networks, externalZoneId, zoneLookup, allowGuestPublicDns,
+            dohExcludedVlanIds, dotDoqExcludedVlanIds);
         // DNAT coverage is set before its redirect targets are validated, so it needs no third-party detection.
         if (natRulesData.HasValue && coverageNetworks?.Any() == true)
             analyzer.AnalyzeDnatDnsRules(natRulesData.Value, coverageNetworks, result, dnatExcludedVlanIds, firewallGroups, trustedDnsRedirectTargets: null);
@@ -65,24 +67,57 @@ public class DnsSecurityAnalyzer
 
     /// <summary>
     /// The firewall coverage steps of the analysis, in order: UniFi's Hotspot authorization blocks left out, guests left
-    /// out when allowed public DNS, then each rule's coverage. Returns the rules and networks the later steps use (DNAT
-    /// coverage among them, which runs after third-party detection in the full analysis: its redirect checks read it).
+    /// out when allowed public DNS, then each rule's coverage, then the networks excluded from the DoH and DoT / DoQ
+    /// checks. Returns the rules and networks the later steps use (DNAT coverage among them, which runs after
+    /// third-party detection in the full analysis: its redirect checks read it).
     /// </summary>
     private (List<FirewallRule>? Rules, List<NetworkInfo>? CoverageNetworks) ApplyCoverage(DnsSecurityResult result, List<FirewallRule>? firewallRules,
-        List<NetworkInfo>? networks, string? externalZoneId, Services.FirewallZoneLookup? zoneLookup, bool allowGuestPublicDns)
+        List<NetworkInfo>? networks, string? externalZoneId, Services.FirewallZoneLookup? zoneLookup, bool allowGuestPublicDns,
+        List<int>? dohExcludedVlanIds, List<int>? dotDoqExcludedVlanIds)
     {
         firewallRules = WithoutHotspotAuthorizationBlocks(firewallRules, zoneLookup);
         // The networks DNS coverage is checked for; the rest of the analysis still sees every network.
         var coverageNetworks = allowGuestPublicDns ? networks?.Where(n => !IsGuestOrHotspot(n, zoneLookup)).ToList() : networks;
         if (allowGuestPublicDns && networks != null)
-            result.ExcludedFromCoverageNetworks.AddRange(networks.Where(n => IsGuestOrHotspot(n, zoneLookup) && !string.IsNullOrEmpty(n.Name)).Select(n => n.Name));
+        {
+            var guests = networks.Where(n => IsGuestOrHotspot(n, zoneLookup) && !string.IsNullOrEmpty(n.Name)).Select(n => n.Name).ToList();
+            result.ExcludedFromCoverageNetworks.AddRange(guests);
+            result.GuestPublicDnsNetworks.AddRange(guests);
+        }
 
         if (firewallRules != null)
             AnalyzeFirewallRules(firewallRules, coverageNetworks, result, externalZoneId);
         else
             _logger.LogWarning("No firewall rules available for DNS security analysis");
 
+        ApplyCheckExclusions(result, coverageNetworks, dohExcludedVlanIds, dotDoqExcludedVlanIds);
         return (firewallRules, coverageNetworks);
+    }
+
+    /// <summary>
+    /// Takes the networks excluded from the DoH check, and from the DoT / DoQ check, out of that check's uncovered list, so
+    /// its finding neither names nor scores them. Any coverage they have still counts. A check whose every network is
+    /// excluded is excluded as a whole: its no-rule finding stays quiet too.
+    /// </summary>
+    private static void ApplyCheckExclusions(DnsSecurityResult result, List<NetworkInfo>? networks, List<int>? dohExcludedVlanIds, List<int>? dotDoqExcludedVlanIds)
+    {
+        if (networks == null || networks.Count == 0) return;
+        bool Exclude(List<int>? vlans, List<string> uncovered, List<string> excluded)
+        {
+            if (vlans is not { Count: > 0 }) return false;
+            var set = vlans.ToHashSet();
+            var names = networks.Where(n => set.Contains(n.VlanId) && !string.IsNullOrEmpty(n.Name)).Select(n => n.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            excluded.AddRange(names);
+            uncovered.RemoveAll(names.Contains);
+            return networks.All(n => set.Contains(n.VlanId));
+        }
+
+        result.DohExcludedEverywhere = Exclude(dohExcludedVlanIds, result.DohUncoveredNetworks, result.DohExcludedNetworks);
+        result.DotExcludedEverywhere = Exclude(dotDoqExcludedVlanIds, result.DotUncoveredNetworks, result.DotExcludedNetworks);
+        result.DoqExcludedEverywhere = Exclude(dotDoqExcludedVlanIds, result.DoqUncoveredNetworks, result.DoqExcludedNetworks);
+        if (result.HasDohBlockRule) result.DohProvidesFullCoverage = result.DohUncoveredNetworks.Count == 0;
+        if (result.HasDotBlockRule) result.DotProvidesFullCoverage = result.DotUncoveredNetworks.Count == 0;
+        if (result.HasDoqBlockRule) result.DoqProvidesFullCoverage = result.DoqUncoveredNetworks.Count == 0;
     }
 
     /// <summary>
@@ -121,7 +156,9 @@ public class DnsSecurityAnalyzer
     /// <param name="trustedDnsRedirectTargets">Optional additional IPs to accept as valid DNAT redirect targets (e.g., keepalived VIPs)</param>
     /// <param name="allowGuestPublicDns">Leave Guest and Hotspot networks out of DNS coverage checks (Settings: Allow Guest / Hotspot Public DNS). Off by default: guest DNS is checked like any other network's.</param>
     /// <param name="dialer">Optional dialer that opens the third-party DNS probes' connections inside the site's network</param>
-    public async Task<DnsSecurityResult> AnalyzeAsync(JsonElement? settingsData, List<FirewallRule>? firewallRules, List<SwitchInfo>? switches, List<NetworkInfo>? networks, JsonElement? deviceData, int? customDnsManagementPort, JsonElement? natRulesData, List<int>? dnatExcludedVlanIds = null, string? externalZoneId = null, Services.FirewallZoneLookup? zoneLookup = null, Dictionary<string, UniFiFirewallGroup>? firewallGroups = null, string? customDnsManagementUrl = null, List<UniFiNetworkConfig>? networkConfigs = null, List<string>? trustedDnsRedirectTargets = null, IDeviceDialer? dialer = null, bool allowGuestPublicDns = false)
+    /// <param name="dohExcludedVlanIds">Optional VLAN IDs to exclude from the DoH blocking check (Settings: DoH Blocking: Excluded VLANs)</param>
+    /// <param name="dotDoqExcludedVlanIds">Optional VLAN IDs to exclude from the DoT and DoQ blocking checks (Settings: DoT / DoQ Blocking: Excluded VLANs)</param>
+    public async Task<DnsSecurityResult> AnalyzeAsync(JsonElement? settingsData, List<FirewallRule>? firewallRules, List<SwitchInfo>? switches, List<NetworkInfo>? networks, JsonElement? deviceData, int? customDnsManagementPort, JsonElement? natRulesData, List<int>? dnatExcludedVlanIds = null, string? externalZoneId = null, Services.FirewallZoneLookup? zoneLookup = null, Dictionary<string, UniFiFirewallGroup>? firewallGroups = null, string? customDnsManagementUrl = null, List<UniFiNetworkConfig>? networkConfigs = null, List<string>? trustedDnsRedirectTargets = null, IDeviceDialer? dialer = null, bool allowGuestPublicDns = false, List<int>? dohExcludedVlanIds = null, List<int>? dotDoqExcludedVlanIds = null)
     {
         var result = new DnsSecurityResult();
 
@@ -156,7 +193,8 @@ public class DnsSecurityAnalyzer
         }
 
         // Firewall coverage (DNAT coverage follows third-party detection below)
-        (firewallRules, var coverageNetworks) = ApplyCoverage(result, firewallRules, networks, externalZoneId, zoneLookup, allowGuestPublicDns);
+        (firewallRules, var coverageNetworks) = ApplyCoverage(result, firewallRules, networks, externalZoneId, zoneLookup, allowGuestPublicDns,
+            dohExcludedVlanIds, dotDoqExcludedVlanIds);
 
         // Analyze device DNS configuration - using raw device data to include APs
         if (deviceData.HasValue && networks != null)
@@ -1833,7 +1871,7 @@ public class DnsSecurityAnalyzer
         }
 
         // Issue: No DoT (853) blocking or partial coverage
-        if (!result.HasDotBlockRule)
+        if (!result.HasDotBlockRule && !result.DotExcludedEverywhere)
         {
             result.Issues.Add(new AuditIssue
             {
@@ -1857,12 +1895,17 @@ public class DnsSecurityAnalyzer
                 RecommendedAction = "Extend DoT blocking rule to cover all networks, or create additional rules for uncovered networks.",
                 RuleId = "DNS-LEAK-002",
                 ScoreImpact = 4,
-                CoveringRules = BuildCoveringRules(result.DotRuleCoverage)
+                CoveringRules = BuildCoveringRules(result.DotRuleCoverage),
+                Metadata = new Dictionary<string, object>
+                {
+                    { "uncovered_networks", result.DotUncoveredNetworks.ToList() },
+                    { "configurable_setting", "Exclude VLANs from coverage checks in Settings → Audit Settings → DoT / DoQ Blocking: Excluded VLANs" }
+                }
             });
         }
 
         // Issue: No DoH bypass blocking
-        if (!result.HasDohBlockRule && result.DohConfigured)
+        if (!result.HasDohBlockRule && result.DohConfigured && !result.DohExcludedEverywhere)
         {
             result.Issues.Add(new AuditIssue
             {
@@ -1890,12 +1933,17 @@ public class DnsSecurityAnalyzer
                 RecommendedAction = "Extend the DoH blocking rule to cover all networks, or create additional rules for uncovered networks.",
                 RuleId = "DNS-LEAK-003",
                 ScoreImpact = 3,
-                CoveringRules = BuildCoveringRules(result.DohRuleCoverage)
+                CoveringRules = BuildCoveringRules(result.DohRuleCoverage),
+                Metadata = new Dictionary<string, object>
+                {
+                    { "uncovered_networks", result.DohUncoveredNetworks.ToList() },
+                    { "configurable_setting", "Exclude VLANs from coverage checks in Settings → Audit Settings → DoH Blocking: Excluded VLANs" }
+                }
             });
         }
 
         // Issue: No DoQ (DNS over QUIC) bypass blocking or partial coverage
-        if (!result.HasDoqBlockRule && result.DohConfigured)
+        if (!result.HasDoqBlockRule && result.DohConfigured && !result.DoqExcludedEverywhere)
         {
             result.Issues.Add(new AuditIssue
             {
@@ -1919,7 +1967,12 @@ public class DnsSecurityAnalyzer
                 RecommendedAction = "Extend DoQ blocking rule to cover all networks, or create additional rules for uncovered networks.",
                 RuleId = "DNS-LEAK-004",
                 ScoreImpact = 3,
-                CoveringRules = BuildCoveringRules(result.DoqRuleCoverage)
+                CoveringRules = BuildCoveringRules(result.DoqRuleCoverage),
+                Metadata = new Dictionary<string, object>
+                {
+                    { "uncovered_networks", result.DoqUncoveredNetworks.ToList() },
+                    { "configurable_setting", "Exclude VLANs from coverage checks in Settings → Audit Settings → DoT / DoQ Blocking: Excluded VLANs" }
+                }
             });
         }
 
@@ -3237,6 +3290,9 @@ public class DnsSecurityAnalyzer
         }
 
         var ipv4DnatCoveredNames = new HashSet<string>(result.DnatCoveredNetworks, StringComparer.OrdinalIgnoreCase);
+        var dotExcluded = result.DotExcludedNetworks.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var doqExcluded = result.DoqExcludedNetworks.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var dohExcluded = result.DohExcludedNetworks.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var network in ipv6Networks)
         {
             var dns53OverIpv4 = result.Dns53CoveredNetworkIds.Contains(network.Id) || ipv4DnatCoveredNames.Contains(network.Name);
@@ -3244,17 +3300,19 @@ public class DnsSecurityAnalyzer
             if (dns53OverIpv4 && !dns53OverIpv6)
                 result.Ipv6Dns53UncoveredNetworks.Add(network.Name);
 
-            if (result.DotCoveredNetworkIds.Contains(network.Id) && !ipv6.DotCoveredNetworkIds.Contains(network.Id))
+            if (result.DotCoveredNetworkIds.Contains(network.Id) && !ipv6.DotCoveredNetworkIds.Contains(network.Id) && !dotExcluded.Contains(network.Name))
                 result.Ipv6DotUncoveredNetworks.Add(network.Name);
 
-            if (result.DoqCoveredNetworkIds.Contains(network.Id) && !ipv6.DoqCoveredNetworkIds.Contains(network.Id))
+            if (result.DoqCoveredNetworkIds.Contains(network.Id) && !ipv6.DoqCoveredNetworkIds.Contains(network.Id) && !doqExcluded.Contains(network.Name))
                 result.Ipv6DoqUncoveredNetworks.Add(network.Name);
         }
 
-        result.Ipv6DohUnblocked = result.HasDohBlockRule && !ipv6.HasDohBlockRule;
+        // Networks excluded from the DoH check take no part in it over IPv6 either.
+        var dohChecked = ipv6Networks.Where(n => !dohExcluded.Contains(n.Name)).ToList();
+        result.Ipv6DohUnblocked = result.HasDohBlockRule && !ipv6.HasDohBlockRule && dohChecked.Count > 0;
         // With no IPv6 DoH block at all, the site-wide finding says it; otherwise name the networks it misses.
         if (!result.Ipv6DohUnblocked)
-            foreach (var network in ipv6Networks)
+            foreach (var network in dohChecked)
                 if (result.DohCoveredNetworkIds.Contains(network.Id) && !ipv6.DohCoveredNetworkIds.Contains(network.Id))
                     result.Ipv6DohUncoveredNetworks.Add(network.Name);
 
@@ -3980,6 +4038,22 @@ public class DnsSecurityResult
     /// These are carved out of all DNS coverage findings so an excluded VLAN never reads as exposed.
     /// </summary>
     public List<string> ExcludedFromCoverageNetworks { get; } = new();
+
+    /// <summary>Guest and Hotspot networks left out of every DNS coverage check (Settings: Allow Guest / Hotspot Public DNS).</summary>
+    public List<string> GuestPublicDnsNetworks { get; } = new();
+
+    /// <summary>Networks excluded from the DoH check (Settings: DoH Blocking: Excluded VLANs).</summary>
+    public List<string> DohExcludedNetworks { get; } = new();
+    /// <summary>Networks excluded from the DoT check (Settings: DoT / DoQ Blocking: Excluded VLANs).</summary>
+    public List<string> DotExcludedNetworks { get; } = new();
+    /// <summary>Networks excluded from the DoQ check (Settings: DoT / DoQ Blocking: Excluded VLANs).</summary>
+    public List<string> DoqExcludedNetworks { get; } = new();
+    /// <summary>True when every network checked is excluded from the DoH check, so it has nothing to report.</summary>
+    public bool DohExcludedEverywhere { get; set; }
+    /// <summary>True when every network checked is excluded from the DoT check.</summary>
+    public bool DotExcludedEverywhere { get; set; }
+    /// <summary>True when every network checked is excluded from the DoQ check.</summary>
+    public bool DoqExcludedEverywhere { get; set; }
 
     // DNAT Redirect Destination Validation
     public bool DnatRedirectTargetIsValid { get; set; } = true;

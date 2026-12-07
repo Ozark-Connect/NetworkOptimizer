@@ -58,15 +58,18 @@ public static class DnsFixes
     /// <param name="issueType">The finding's issue type.</param>
     /// <param name="dohDomains">DoH provider hostnames for a new DoH block; the analyzer's registry by default.</param>
     /// <param name="allowGuestPublicDns">Leave Guest and Hotspot networks alone (Settings: Allow Guest / Hotspot Public DNS).</param>
-    public static DnsFix? Build(ConfigState live, string issueType, IReadOnlyList<string>? dohDomains = null, bool allowGuestPublicDns = false)
+    /// <param name="exclusions">Leave the VLANs excluded from the finding's DNS check alone (Settings: the Excluded VLANs fields).</param>
+    public static DnsFix? Build(ConfigState live, string issueType, IReadOnlyList<string>? dohDomains = null, bool allowGuestPublicDns = false,
+        DnsCheckExclusions? exclusions = null)
     {
+        exclusions ??= DnsCheckExclusions.None;
         if (KindOf(issueType) is not { } kind || live.Get("firewall_zone").Count == 0) return null;
         var desired = live.Clone();
         desired.Collections["firewall_policy"] = desired.Get("firewall_policy").Select(p => (JsonObject)p.DeepClone()).ToList();
         desired.Collections["nat"] = desired.Get("nat").Select(p => (JsonObject)p.DeepClone()).ToList();
         var notes = new List<string>();
-        var scope = Scope(live, kind, notes, allowGuestPublicDns);
-        var coverage = ZonePaths.DnsCoverage(live, allowGuestPublicDns);
+        var scope = Scope(live, kind, notes, allowGuestPublicDns, exclusions);
+        var coverage = ZonePaths.DnsCoverage(live, allowGuestPublicDns, exclusions);
         var uncovered = scope.Where(n => !Covered(coverage, kind, ConfigState.IdOf(n))).ToList();
         if (uncovered.Count == 0) return null;
 
@@ -82,11 +85,12 @@ public static class DnsFixes
     /// <summary>
     /// The LAN networks a fix may touch. Out: VPN and WAN networks; the network that holds a LAN resolver (a block
     /// there can cut its upstream; a gateway resolver's upstream leaves from the Gateway zone, so it excludes nothing);
-    /// Hotspot and guest networks only when the operator allows them public DNS; and, for port 53, a network whose
-    /// DHCP DNS is a public resolver, which a port 53 block would cut off.
+    /// Hotspot and guest networks only when the operator allows them public DNS; a VLAN the operator excluded from the
+    /// finding's check; and, for port 53, a network whose DHCP DNS is a public resolver, which a port 53 block would cut off.
     /// </summary>
-    private static List<JsonObject> Scope(ConfigState live, Kind kind, List<string> notes, bool allowGuestPublicDns)
+    private static List<JsonObject> Scope(ConfigState live, Kind kind, List<string> notes, bool allowGuestPublicDns, DnsCheckExclusions exclusions)
     {
+        var excludedVlans = exclusions.For(CheckOf(kind));
         var zoneOf = ZonePaths.ZoneOfNetwork(live);
         var zones = live.Get("firewall_zone").ToDictionary(ConfigState.IdOf, z => Str(z["zone_key"]) ?? "", StringComparer.OrdinalIgnoreCase);
         var networks = live.Get("networkconf").Where(n => Str(n["ip_subnet"]) is { Length: > 0 } && zoneOf.TryGetValue(ConfigState.IdOf(n), out var z)
@@ -115,6 +119,11 @@ public static class DnsFixes
                 notes.Add($"{name}: a guest network, left alone (Allow Guest / Hotspot Public DNS is on in Settings).");
                 continue;
             }
+            if (excludedVlans.Contains(VlanOf(n)))
+            {
+                notes.Add($"{name}: excluded from this DNS check in Settings, so it is left alone.");
+                continue;
+            }
             if (kind == Kind.Port53 && DhcpDns(n).Any(ip => !Lan(ip) && !gateways.Contains(ip)))
             {
                 notes.Add($"{name}: hands out a public DNS server, which a port 53 block would cut off; left alone.");
@@ -124,6 +133,17 @@ public static class DnsFixes
         }
         return scope;
     }
+
+    /// <summary>The setting a finding's exclusions come from: port 53 findings share the DNAT list, as the audit reads it.</summary>
+    private static DnsCheck CheckOf(Kind kind) => kind switch
+    {
+        Kind.Dnat or Kind.Port53 => DnsCheck.Dnat,
+        Kind.Doh => DnsCheck.Doh,
+        _ => DnsCheck.DotDoq,
+    };
+
+    /// <summary>A network's VLAN as the audit reads it: the untagged native network is VLAN 1.</summary>
+    private static int VlanOf(JsonObject n) => int.TryParse(Str(n["vlan"]), out var vlan) && vlan > 0 ? vlan : 1;
 
     private static List<string> DhcpDns(JsonObject n) => Str(n["dhcpd_dns_enabled"]) is "true" or "True"
         ? new[] { "dhcpd_dns_1", "dhcpd_dns_2", "dhcpd_dns_3", "dhcpd_dns_4" }.Select(f => Str(n[f])).OfType<string>().Where(s => Readdressing.ParseIp(s) != null).ToList()

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using NetworkOptimizer.Audit;
+using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ChangeControl;
 using Xunit;
 
@@ -140,6 +141,51 @@ public class DnsFixesTests
         fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
             .Select(p => p["source"]!["zone_id"]!.ToString()).Should().Equal("z-mgmt");
         fix.Notes.Should().Contain("Guest: a guest network, left alone (Allow Guest / Hotspot Public DNS is on in Settings).");
+    }
+
+    private static DnsCheckExclusions Excluding(int[]? dnat = null, int[]? doh = null, int[]? dotDoq = null) =>
+        new((dnat ?? []).ToHashSet(), (doh ?? []).ToHashSet(), (dotDoq ?? []).ToHashSet());
+
+    [Fact]
+    public void AVlanExcludedFromDotDoq_IsLeftAlone()
+    {
+        var fix = DnsFixes.Build(PerZoneSite(), IssueTypes.DnsNoDotBlock, exclusions: Excluding(dotDoq: [100]))!;
+
+        fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Select(p => p["source"]!["zone_id"]!.ToString()).Should().Equal("z-mgmt");
+        fix.Notes.Should().Contain("Guest: excluded from this DNS check in Settings, so it is left alone.");
+    }
+
+    [Fact]
+    public void TheNativeNetwork_IsVlan1_ForExclusions()
+    {
+        var fix = DnsFixes.Build(PerZoneSite(), IssueTypes.DnsNoDoqBlock, exclusions: Excluding(dotDoq: [1]))!;
+
+        fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Select(p => p["source"]!["zone_id"]!.ToString()).Should().Equal("z-hot");
+    }
+
+    [Fact]
+    public void ADohExclusion_DoesNotNarrowTheDotFix()
+    {
+        var fix = DnsFixes.Build(PerZoneSite(), IssueTypes.DnsNoDotBlock, exclusions: Excluding(doh: [1, 100]))!;
+
+        fix.Desired.Get("firewall_policy").Where(p => p["_id"]!.ToString().StartsWith("fix-"))
+            .Select(p => p["source"]!["zone_id"]!.ToString()).Should().BeEquivalentTo(["z-mgmt", "z-hot"]);
+    }
+
+    [Fact]
+    public void Dnat_AVlanExcludedFromDnat_LeavesNothingToFix() =>
+        DnsFixes.Build(PerZoneSite(), IssueTypes.DnsDnatPartialCoverage, exclusions: Excluding(dnat: [100]))
+            .Should().BeNull("Guest, the only network without a redirect, is excluded");
+
+    [Fact]
+    public void ExclusionList_AddsAndRemovesOneVlan_Sorted()
+    {
+        DnsCheckExclusions.With("200, 30", 100, excluded: true).Should().Be("30, 100, 200");
+        DnsCheckExclusions.With("30, 100, 200", 100, excluded: false).Should().Be("30, 200");
+        DnsCheckExclusions.With(null, 5, excluded: true).Should().Be("5");
+        DnsCheckExclusions.With("30, junk, 5000", 30, excluded: false).Should().Be("", "invalid entries are dropped, as the audit drops them");
     }
 
     [Fact]

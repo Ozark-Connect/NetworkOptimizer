@@ -682,6 +682,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
 - **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
+  - Per-network exclusions for each check (DNAT / port 53, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
 - **Console Access** - API Keys and Local Admin accounts unused for 7+ days (when the UniFi Console Connection can read them)
 - **Gateway Firewall** - checks the gateway enforces your configuration: WANs and networks in their zones, every enabled policy present, disabled ones gone (Gateway SSH)
   - Automatic Blocking on the gateway's [On-Site Agent](#on-site-agent): rules hooked in once, unchanged, and holding the blocklist

@@ -204,6 +204,8 @@ public partial class AuditService : IAuditScanService
             var mediaPlayers = await _settingsRepository.GetSystemSettingAsync("audit:allowMediaPlayersOnMainNetwork");
             var printers = await _settingsRepository.GetSystemSettingAsync("audit:allowPrintersOnMainNetwork");
             var dnatExcludedVlans = await _settingsRepository.GetSystemSettingAsync("audit:dnatExcludedVlans");
+            var dohExcludedVlans = await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.DohExcludedVlansKey);
+            var dotDoqExcludedVlans = await _settingsRepository.GetSystemSettingAsync(AuditSettingsValidation.DotDoqExcludedVlansKey);
             var piholeEndpoint = await _settingsRepository.GetSystemSettingAsync("audit:piholeManagementPort");
             var trustedDnsTargets = await _settingsRepository.GetSystemSettingAsync("audit:trustedDnsRedirectTargets");
             var allowGuestPublicDns = await _settingsRepository.GetSystemSettingAsync(AuditOptions.AllowGuestPublicDnsKey);
@@ -219,6 +221,8 @@ public partial class AuditService : IAuditScanService
             options.AllowPrintersOnMainNetwork = printers == null || printers.ToLower() == "true";
             // DNAT excluded VLANs (parse comma-separated VLAN IDs)
             options.DnatExcludedVlanIds = ParseVlanIds(dnatExcludedVlans);
+            options.DohExcludedVlanIds = ParseVlanIds(dohExcludedVlans);
+            options.DotDoqExcludedVlanIds = ParseVlanIds(dotDoqExcludedVlans);
             // Third-party DNS endpoint (Pi-hole, AdGuard Home, etc.) - null means auto-detect
             if (int.TryParse(piholeEndpoint, out var port) && port > 0)
             {
@@ -474,6 +478,21 @@ public partial class AuditService : IAuditScanService
             _logger.LogWarning(ex, "Failed to load network purpose overrides");
         }
         return new();
+    }
+
+    /// <summary>The VLANs excluded from each DNS check, as Settings - Security & Alerts saved them.</summary>
+    public Task<DnsCheckExclusions> GetDnsCheckExclusionsAsync() =>
+        DnsCheckExclusions.LoadAsync(key => _settingsRepository.GetSystemSettingAsync(key));
+
+    /// <inheritdoc />
+    public async Task SaveDnsCheckExclusionAsync(int vlanId, DnsCheck check, bool excluded)
+    {
+        if (!AuditSettingsValidation.TryParseVlanId(vlanId.ToString(), out _))
+            throw new ArgumentOutOfRangeException(nameof(vlanId), "VLAN ID must be between 1 and 4094.");
+        var key = DnsCheckExclusions.KeyOf(check);
+        var list = DnsCheckExclusions.With(await _settingsRepository.GetSystemSettingAsync(key), vlanId, excluded);
+        await _settingsRepository.SaveSystemSettingAsync(key, list);
+        _logger.LogInformation("DNS check exclusion: VLAN {VlanId} {Action} {Check}", vlanId, excluded ? "excluded from" : "checked for", check);
     }
 
     /// <summary>
@@ -1841,6 +1860,8 @@ public partial class AuditService : IAuditScanService
                 UniFiDeviceClientMacs = unifiDeviceClientMacs,
                 ClientName = "Network Audit",
                 DnatExcludedVlanIds = options.DnatExcludedVlanIds,
+                DohExcludedVlanIds = options.DohExcludedVlanIds,
+                DotDoqExcludedVlanIds = options.DotDoqExcludedVlanIds,
                 PiholeManagementPort = options.PiholeManagementPort,
                 PiholeManagementUrl = options.PiholeManagementUrl,
                 // A site reached through its agent is probed from inside its network, not from here.
@@ -2180,7 +2201,8 @@ public partial class AuditService : IAuditScanService
                 DnatProvidesFullCoverage = dns.DnatProvidesFullCoverage,
                 DnatRedirectTarget = dns.DnatRedirectTarget,
                 DnatCoveredNetworks = dns.DnatCoveredNetworks.ToList(),
-                DnatUncoveredNetworks = dns.DnatUncoveredNetworks.ToList()
+                DnatUncoveredNetworks = dns.DnatUncoveredNetworks.ToList(),
+                GuestPublicDnsNetworks = dns.GuestPublicDnsNetworks.ToList()
             };
         }
 
@@ -2483,16 +2505,8 @@ public partial class AuditService : IAuditScanService
 
     private static List<int>? ParseVlanIds(string? commaSeparated)
     {
-        if (string.IsNullOrWhiteSpace(commaSeparated))
-            return null;
-
-        var ids = new List<int>();
-        foreach (var part in commaSeparated.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (AuditSettingsValidation.TryParseVlanId(part, out var vlanId))
-                ids.Add(vlanId);
-        }
-        return ids.Count > 0 ? ids : null;
+        var ids = DnsCheckExclusions.Parse(commaSeparated);
+        return ids.Count > 0 ? ids.Order().ToList() : null;
     }
 
     /// <summary>
@@ -2606,6 +2620,8 @@ public class AuditOptions
     public string? IncidentKey { get; set; }
 
     public List<int>? DnatExcludedVlanIds { get; set; }
+    public List<int>? DohExcludedVlanIds { get; set; }
+    public List<int>? DotDoqExcludedVlanIds { get; set; }
     public int? PiholeManagementPort { get; set; }
     public string? PiholeManagementUrl { get; set; }
     public List<string>? TrustedDnsRedirectTargets { get; set; }
@@ -2702,6 +2718,8 @@ public class DnsSecurityReference
     public string? DnatRedirectTarget { get; set; }
     public List<string> DnatCoveredNetworks { get; set; } = new();
     public List<string> DnatUncoveredNetworks { get; set; } = new();
+    /// <summary>Guest and Hotspot networks left out of every DNS check (Settings: Allow Guest / Hotspot Public DNS).</summary>
+    public List<string> GuestPublicDnsNetworks { get; set; } = new();
 }
 
 public class ThirdPartyDnsNetworkReference

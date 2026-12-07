@@ -2843,10 +2843,30 @@
             <div class="form-group" style="margin-top: 1.5rem;">
                 <label class="form-label">DNAT DNS Coverage: Excluded VLANs (optional)</label>
                 <input type="text" class="form-control" @bind="dnatExcludedVlans" @bind:event="oninput" @bind:after="() => auditFieldErrors.Remove(AuditSettingsValidation.DnatExcludedVlansKey)" placeholder="e.g., 100, 200" style="width: 240px;" />
-                <small class="form-help">Comma-separated VLAN IDs to exclude from DNAT DNS coverage checks. Use this for networks that intentionally bypass DNS redirection (e.g., management VLANs).</small>
+                <small class="form-help">Comma-separated VLAN IDs to exclude from DNAT and port 53 DNS coverage checks and from Fix it for me. Use this for networks that intentionally bypass DNS redirection (e.g., management VLANs).</small>
                 @if (auditFieldErrors.TryGetValue(AuditSettingsValidation.DnatExcludedVlansKey, out var dnatExcludedVlansError))
                 {
                     <div class="form-error">@dnatExcludedVlansError</div>
+                }
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">DoH Blocking: Excluded VLANs (optional)</label>
+                <input type="text" class="form-control" @bind="dohExcludedVlans" @bind:event="oninput" @bind:after="() => auditFieldErrors.Remove(AuditSettingsValidation.DohExcludedVlansKey)" placeholder="e.g., 100, 200" style="width: 240px;" />
+                <small class="form-help">Comma-separated VLAN IDs to exclude from DoH blocking checks and from Fix it for me. Use this for networks whose managed devices bring their own encrypted DNS (e.g., a work laptop with a corporate DNS agent).</small>
+                @if (auditFieldErrors.TryGetValue(AuditSettingsValidation.DohExcludedVlansKey, out var dohExcludedVlansError))
+                {
+                    <div class="form-error">@dohExcludedVlansError</div>
+                }
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">DoT / DoQ Blocking: Excluded VLANs (optional)</label>
+                <input type="text" class="form-control" @bind="dotDoqExcludedVlans" @bind:event="oninput" @bind:after="() => auditFieldErrors.Remove(AuditSettingsValidation.DotDoqExcludedVlansKey)" placeholder="e.g., 100, 200" style="width: 240px;" />
+                <small class="form-help">Comma-separated VLAN IDs to exclude from DoT and DoQ (port 853) blocking checks and from Fix it for me. You can also set all three per network in the DNS Exclusions column of Security Audit - Network Reference.</small>
+                @if (auditFieldErrors.TryGetValue(AuditSettingsValidation.DotDoqExcludedVlansKey, out var dotDoqExcludedVlansError))
+                {
+                    <div class="form-error">@dotDoqExcludedVlansError</div>
                 }
             </div>
 
@@ -5808,6 +5828,8 @@
     private bool allowMediaPlayersOnMainNetwork = false;
     private bool allowPrintersOnMainNetwork = true;
     private string dnatExcludedVlans = "";
+    private string dohExcludedVlans = "";
+    private string dotDoqExcludedVlans = "";
     private string? piholeManagementEndpoint;
     private string trustedDnsRedirectTargets = "";
     private readonly Dictionary<string, string> auditFieldErrors = new();
@@ -8966,6 +8988,8 @@
             var mediaPlayers = await SystemSettings.GetAsync(SiteContext.Slug, "audit:allowMediaPlayersOnMainNetwork");
             var printers = await SystemSettings.GetAsync(SiteContext.Slug, "audit:allowPrintersOnMainNetwork");
             var excludedVlans = await SystemSettings.GetAsync(SiteContext.Slug, "audit:dnatExcludedVlans");
+            var dohExcluded = await SystemSettings.GetAsync(SiteContext.Slug, AuditSettingsValidation.DohExcludedVlansKey);
+            var dotDoqExcluded = await SystemSettings.GetAsync(SiteContext.Slug, AuditSettingsValidation.DotDoqExcludedVlansKey);
             var piholePort = await SystemSettings.GetAsync(SiteContext.Slug, "audit:piholeManagementPort");
             var trustedTargets = await SystemSettings.GetAsync(SiteContext.Slug, "audit:trustedDnsRedirectTargets");
             var guestPublicDns = await SystemSettings.GetAsync(SiteContext.Slug, AuditOptions.AllowGuestPublicDnsKey);
@@ -8984,6 +9008,8 @@
             allowPrintersOnMainNetwork = printers == null || printers.ToLower() == "true";
             // DNAT excluded VLANs
             dnatExcludedVlans = excludedVlans ?? "";
+            dohExcludedVlans = dohExcluded ?? "";
+            dotDoqExcludedVlans = dotDoqExcluded ?? "";
             // Third-party DNS endpoint (Pi-hole, AdGuard Home, etc.) - null means auto-detect
             piholeManagementEndpoint = string.IsNullOrWhiteSpace(piholePort) ? null : piholePort;
             // Trusted DNS redirect targets (VIPs, anycast)
@@ -9030,6 +9056,8 @@
                 ["audit:allowMediaPlayersOnMainNetwork"] = allowMediaPlayersOnMainNetwork.ToString().ToLower(),
                 ["audit:allowPrintersOnMainNetwork"] = allowPrintersOnMainNetwork.ToString().ToLower(),
                 ["audit:dnatExcludedVlans"] = dnatExcludedVlans ?? "",
+                [AuditSettingsValidation.DohExcludedVlansKey] = dohExcludedVlans ?? "",
+                [AuditSettingsValidation.DotDoqExcludedVlansKey] = dotDoqExcludedVlans ?? "",
                 ["audit:piholeManagementPort"] = endpoint ?? "",
                 ["audit:trustedDnsRedirectTargets"] = trustedDnsRedirectTargets ?? "",
                 [AuditOptions.AllowGuestPublicDnsKey] = allowGuestPublicDns.ToString().ToLower(),

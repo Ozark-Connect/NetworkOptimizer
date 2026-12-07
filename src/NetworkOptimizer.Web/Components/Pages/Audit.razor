@@ -525,7 +525,7 @@
                             <span class="purpose-rerun-icon">
                                 <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" /></svg>
                             </span>
-                            <span>Purpose changes will take effect on the next audit run.</span>
+                            <span>@(_dnsExclusionsPending ? "Changes" : "Purpose changes") will take effect on the next audit run.</span>
                                                             <button class="btn btn-sm btn-primary" @onclick="RunAudit" disabled="@(isRunning || !ConnectionService.IsConnected)">
                                     Re-run Audit
                                 </button>
@@ -539,6 +539,7 @@
                                 <th>VLAN</th>
                                 <th>Subnet</th>
                                 <th>Purpose</th>
+                                <th>DNS Exclusions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -565,11 +566,34 @@
                                             }
                                         </div>
                                     </td>
+                                    <td>
+                                        @{ var guestPublicDns = IsGuestPublicDns(network.Name); }
+                                        <div class="dns-exclusions-cell" data-tooltip="@(guestPublicDns ? GuestPublicDnsTip : null)">
+                                            @foreach (var (check, label) in _dnsChecks)
+                                            {
+                                                <label class="checkbox-label">
+                                                    <input type="checkbox"
+                                                           checked="@(guestPublicDns || _dnsExclusions.For(check).Contains(network.VlanId))"
+                                                           disabled="@(guestPublicDns || !_canAdmin)"
+                                                           @onchange="e => OnDnsExclusionChanged(network.Id, network.VlanId, check, e.Value is true)" />
+                                                    <span>@label</span>
+                                                </label>
+                                            }
+                                            @if (_dnsSaved.TryGetValue(network.Id, out var dnsSaved) && dnsSaved)
+                                            {
+                                                <span class="purpose-saved">Saved</span>
+                                            }
+                                        </div>
+                                    </td>
                                 </tr>
                             }
                         </tbody>
                     </table>
                     </div>
+                    @if (_dnsExclusionError != null)
+                    {
+                        <div class="alert alert-danger" style="margin-top: 0.75rem;">@_dnsExclusionError</div>
+                    }
                 </div>
             </div>
         }
@@ -998,6 +1022,16 @@
     private Dictionary<string, bool> _purposeSaved = new();
     private Dictionary<string, System.Timers.Timer> _purposeSavedTimers = new();
     private bool _purposeOverridesPending;
+
+    // DNS Exclusions: the VLANs left out of each DNS check, shared with Settings - Security & Alerts
+    private DnsCheckExclusions _dnsExclusions = DnsCheckExclusions.None;
+    private Dictionary<string, bool> _dnsSaved = new();
+    private Dictionary<string, System.Timers.Timer> _dnsSavedTimers = new();
+    private bool _dnsExclusionsPending;
+    private string? _dnsExclusionError;
+    private static readonly (DnsCheck Check, string Label)[] _dnsChecks =
+        [(DnsCheck.Dnat, "DNAT"), (DnsCheck.Doh, "DoH"), (DnsCheck.DotDoq, "DoT / DoQ")];
+    private const string GuestPublicDnsTip = "Left out of every DNS check by Allow Guest / Hotspot Public DNS in Settings.";
     private bool _isStandalone;
 
     private static readonly List<(string Value, string Display)> _purposeOptions =
@@ -1020,11 +1054,16 @@
     /// <summary>True when the caller may operate this site, i.e. may reassign a network's purpose.</summary>
     private bool _canOperate;
 
+    /// <summary>True when the caller is a Site Admin, who may change DNS Exclusions (as in Settings).</summary>
+    private bool _canAdmin;
+
     protected override async Task OnInitializedAsync()
     {
         var user = (await AuthState.GetAuthenticationStateAsync()).User;
         _canOperate = (await Authz.AuthorizeAsync(
             user, SiteContext.Slug, NetworkOptimizer.Web.Services.Authorization.Policies.SiteOperator)).Succeeded;
+        _canAdmin = (await Authz.AuthorizeAsync(
+            user, SiteContext.Slug, NetworkOptimizer.Web.Services.Authorization.Policies.SiteAdmin)).Succeeded;
 
         PtrState.RefreshCallback = async () => { if (hasResults) await RunAudit(); };
         PtrState.NotifyStateChanged = StateHasChanged;
@@ -1063,6 +1102,7 @@
 
         // Load network purpose overrides
         _purposeOverrides = await AuditService.GetNetworkPurposeOverridesAsync();
+        _dnsExclusions = await AuditService.GetDnsCheckExclusionsAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -1140,6 +1180,7 @@
             lastAuditTime = DisplayTime.Now.ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture);
             hasResults = true;
             _purposeOverridesPending = false;
+            _dnsExclusionsPending = false;
         }
         finally
         {
@@ -1613,12 +1654,40 @@
         await AuditScan.SaveNetworkPurposeOverrideAsync(networkId, newPurpose);
 
         // Show "Saved" indicator
-        _purposeSaved[networkId] = true;
         _purposeOverridesPending = true;
+        FlashSaved(_purposeSaved, _purposeSavedTimers, networkId);
+    }
+
+    /// <summary>A Guest or Hotspot network the last audit left out of every DNS check (Allow Guest / Hotspot Public DNS).</summary>
+    private bool IsGuestPublicDns(string networkName) =>
+        lastResult?.DnsSecurity?.GuestPublicDnsNetworks.Contains(networkName, StringComparer.OrdinalIgnoreCase) == true;
+
+    private async Task OnDnsExclusionChanged(string networkId, int vlanId, DnsCheck check, bool excluded)
+    {
+        _dnsExclusionError = null;
+        try
+        {
+            await AuditScan.SaveDnsCheckExclusionAsync(vlanId, check, excluded);
+            _dnsExclusions = await AuditService.GetDnsCheckExclusionsAsync();
+        }
+        catch (Exception ex)
+        {
+            _dnsExclusionError = ex.Message;
+            StateHasChanged();
+            return;
+        }
+        _purposeOverridesPending = true;
+        _dnsExclusionsPending = true;
+        FlashSaved(_dnsSaved, _dnsSavedTimers, networkId);
+    }
+
+    /// <summary>Shows "Saved" beside a network's control for two seconds.</summary>
+    private void FlashSaved(Dictionary<string, bool> saved, Dictionary<string, System.Timers.Timer> timers, string networkId)
+    {
+        saved[networkId] = true;
         StateHasChanged();
 
-        // Clear "Saved" after 2 seconds
-        if (_purposeSavedTimers.TryGetValue(networkId, out var existingTimer))
+        if (timers.TryGetValue(networkId, out var existingTimer))
         {
             existingTimer.Stop();
             existingTimer.Dispose();
@@ -1631,13 +1700,13 @@
             {
                 await InvokeAsync(() =>
                 {
-                    _purposeSaved[networkId] = false;
+                    saved[networkId] = false;
                     StateHasChanged();
                 });
             }
             catch { /* component may be disposed */ }
         };
-        _purposeSavedTimers[networkId] = timer;
+        timers[networkId] = timer;
         timer.Start();
     }
 
@@ -1658,6 +1727,12 @@
             timer.Dispose();
         }
         _purposeSavedTimers.Clear();
+        foreach (var timer in _dnsSavedTimers.Values)
+        {
+            timer.Stop();
+            timer.Dispose();
+        }
+        _dnsSavedTimers.Clear();
     }
 
     // Device name formatting uses shared DisplayFormatters class

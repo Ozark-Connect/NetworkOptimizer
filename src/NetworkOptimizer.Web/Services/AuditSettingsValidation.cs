@@ -10,6 +10,8 @@ namespace NetworkOptimizer.Web.Services;
 public static class AuditSettingsValidation
 {
     public const string DnatExcludedVlansKey = "audit:dnatExcludedVlans";
+    public const string DohExcludedVlansKey = "audit:dohExcludedVlans";
+    public const string DotDoqExcludedVlansKey = "audit:dotDoqExcludedVlans";
     public const string TrustedDnsRedirectTargetsKey = "audit:trustedDnsRedirectTargets";
     public const string DnsManagementEndpointKey = "audit:piholeManagementPort";
     public const string UnusedPortDaysKey = "audit:unusedPortInactivityDays";
@@ -47,7 +49,7 @@ public static class AuditSettingsValidation
     /// <summary>The error for one setting's value, or null when it is valid or not validated here.</summary>
     public static string? ErrorFor(string key, string? value) => key switch
     {
-        DnatExcludedVlansKey => ExcludedVlans(value),
+        DnatExcludedVlansKey or DohExcludedVlansKey or DotDoqExcludedVlansKey => ExcludedVlans(value),
         TrustedDnsRedirectTargetsKey => TrustedDnsRedirectTargets(value),
         DnsManagementEndpointKey => DnsManagementEndpoint(value),
         UnusedPortDaysKey => GraceDays(value, "Unused port grace period"),

@@ -51,6 +51,8 @@ public class ConfigAuditEngine
         public required DeviceAllowanceSettings AllowanceSettings { get; init; }
         public required List<UniFiPortProfile>? PortProfiles { get; init; }
         public List<int>? DnatExcludedVlanIds { get; init; }
+        public List<int>? DohExcludedVlanIds { get; init; }
+        public List<int>? DotDoqExcludedVlanIds { get; init; }
         public int? PiholeManagementPort { get; init; }  // Used for all third-party DNS (Pi-hole, AdGuard Home, etc.)
         public string? PiholeManagementUrl { get; init; }
         public Monitoring.Providers.IDeviceDialer? Dialer { get; init; }
@@ -448,6 +450,8 @@ public class ConfigAuditEngine
             AllowanceSettings = effectiveSettings,
             PortProfiles = request.PortProfiles,
             DnatExcludedVlanIds = request.DnatExcludedVlanIds,
+            DohExcludedVlanIds = request.DohExcludedVlanIds,
+            DotDoqExcludedVlanIds = request.DotDoqExcludedVlanIds,
             PiholeManagementPort = request.PiholeManagementPort,
             PiholeManagementUrl = request.PiholeManagementUrl,
             Dialer = request.Dialer,
@@ -1057,7 +1061,8 @@ public class ConfigAuditEngine
                 .Where(g => !string.IsNullOrEmpty(g.Id))
                 .ToDictionary(g => g.Id, g => g);
             ctx.DnsSecurityResult = await _dnsAnalyzer.AnalyzeAsync(
-                ctx.SettingsData, ctx.FirewallRules, ctx.Switches, ctx.Networks, ctx.DeviceData, ctx.PiholeManagementPort, ctx.NatRulesData, ctx.DnatExcludedVlanIds, ctx.ExternalZoneId, ctx.ZoneLookup, firewallGroupsDict, ctx.PiholeManagementUrl, ctx.NetworkConfigs, ctx.TrustedDnsRedirectTargets, ctx.Dialer, ctx.AllowGuestPublicDns);
+                ctx.SettingsData, ctx.FirewallRules, ctx.Switches, ctx.Networks, ctx.DeviceData, ctx.PiholeManagementPort, ctx.NatRulesData, ctx.DnatExcludedVlanIds, ctx.ExternalZoneId, ctx.ZoneLookup, firewallGroupsDict, ctx.PiholeManagementUrl, ctx.NetworkConfigs, ctx.TrustedDnsRedirectTargets, ctx.Dialer, ctx.AllowGuestPublicDns,
+                ctx.DohExcludedVlanIds, ctx.DotDoqExcludedVlanIds);
             ctx.AllIssues.AddRange(ctx.DnsSecurityResult.Issues);
             ctx.HardeningMeasures.AddRange(ctx.DnsSecurityResult.HardeningNotes);
             _logger.LogInformation("Found {IssueCount} DNS security issues", ctx.DnsSecurityResult.Issues.Count);
@@ -1432,7 +1437,8 @@ public class ConfigAuditEngine
             DnatProvidesFullCoverage = dnsSecurityResult.DnatProvidesFullCoverage,
             DnatRedirectTarget = dnsSecurityResult.DnatRedirectTarget,
             DnatCoveredNetworks = dnsSecurityResult.DnatCoveredNetworks.ToList(),
-            DnatUncoveredNetworks = dnsSecurityResult.DnatUncoveredNetworks.ToList()
+            DnatUncoveredNetworks = dnsSecurityResult.DnatUncoveredNetworks.ToList(),
+            GuestPublicDnsNetworks = dnsSecurityResult.GuestPublicDnsNetworks.ToList()
         };
     }
 
