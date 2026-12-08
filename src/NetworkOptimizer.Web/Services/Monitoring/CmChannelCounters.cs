@@ -21,14 +21,16 @@ public sealed class CmChannelCounters
 
     private readonly Dictionary<Key, Counts> _baselines = new();
     private readonly Dictionary<Key, long> _lastSeenPoll = new();
+    private readonly HashSet<Key> _zeroed = new();
     private long _poll;
     private long? _lastUptimeSeconds;
 
     /// <summary>
     /// Deltas for this poll, then the poll becomes the baseline. A channel seen for the first time adds
     /// nothing. A channel that is missing, or reads 0 on both counters below a non-zero baseline, has
-    /// dropped out: its baseline holds until it returns. A counter that falls otherwise reset and counts
-    /// from its new value. A modem restart (uptime went back, or every known channel fell) starts over.
+    /// dropped out: its baseline holds until it returns, and if it returns below it, it reset and its new
+    /// value counts. A counter that falls otherwise reset and counts from its new value. A modem restart
+    /// (uptime went back, or every known channel with codewords fell) starts over.
     /// </summary>
     public CmCounterDeltas Advance(IReadOnlyList<DsChannel> channels, long? uptimeSeconds)
     {
@@ -42,6 +44,7 @@ public sealed class CmChannelCounters
         {
             _baselines.Clear();
             _lastSeenPoll.Clear();
+            _zeroed.Clear();
         }
         if (uptimeSeconds.HasValue)
             _lastUptimeSeconds = uptimeSeconds;
@@ -51,6 +54,7 @@ public sealed class CmChannelCounters
         {
             _baselines.Remove(stale);
             _lastSeenPoll.Remove(stale);
+            _zeroed.Remove(stale);
         }
 
         long corr = 0, uncorr = 0, ofdmCorr = 0, ofdmUncorr = 0;
@@ -66,10 +70,16 @@ public sealed class CmChannelCounters
             var droppedOut = now is { Correctables: 0, Uncorrectables: 0 }
                 && (prev.Correctables > 0 || prev.Uncorrectables > 0);
             if (droppedOut)
+            {
+                _zeroed.Add(key);
                 continue;
+            }
 
-            var c = Math.Max(0, now.Correctables - prev.Correctables);
-            var u = Math.Max(0, now.Uncorrectables - prev.Uncorrectables);
+            // Back from 0/0 below its baseline: the channel reset while away, so all it reads now is new.
+            var resetWhileZeroed = _zeroed.Remove(key)
+                && (now.Correctables < prev.Correctables || now.Uncorrectables < prev.Uncorrectables);
+            var c = resetWhileZeroed ? now.Correctables : Math.Max(0, now.Correctables - prev.Correctables);
+            var u = resetWhileZeroed ? now.Uncorrectables : Math.Max(0, now.Uncorrectables - prev.Uncorrectables);
             corr += c;
             uncorr += u;
             if (key.Ofdm)
@@ -89,7 +99,10 @@ public sealed class CmChannelCounters
             return up < last;
 
         // No uptime: a restart zeroes every channel at once, while a dropout leaves the others counting.
-        var known = current.Where(kv => _baselines.ContainsKey(kv.Key)).ToList();
+        // A channel whose baseline is 0/0 cannot fall, so it says nothing either way.
+        var known = current
+            .Where(kv => _baselines.TryGetValue(kv.Key, out var b) && (b.Correctables > 0 || b.Uncorrectables > 0))
+            .ToList();
         return known.Count > 0 && known.All(kv =>
         {
             var prev = _baselines[kv.Key];

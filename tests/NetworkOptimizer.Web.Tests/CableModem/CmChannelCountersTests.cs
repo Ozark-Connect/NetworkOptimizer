@@ -52,6 +52,32 @@ public class CmChannelCountersTests
     }
 
     [Fact]
+    public void ZeroedChannelReturnsBelowItsBaseline_CountsItsNewValue()
+    {
+        // Channel 29 relocks while reading 0/0: what it reads after that is all new.
+        var counters = new CmChannelCounters();
+        counters.Advance(Full(), 400_000);
+
+        var dipped = Full();
+        dipped[4] = Ch(29, 0, 0);
+        counters.Advance(dipped, 400_144);
+        var back = Full();
+        back[4] = Ch(29, 10, 600);
+        counters.Advance(back, 400_288).Should().Be(new CmCounterDeltas(10, 600, 0, 0));
+        back[4] = Ch(29, 10, 605);
+        counters.Advance(back, 400_432).Uncorrectables.Should().Be(5);
+    }
+
+    [Fact]
+    public void NoUptime_ChannelsThatNeverCounted_DoNotBlockTheRestart()
+    {
+        var counters = new CmChannelCounters();
+        counters.Advance([Ch(1, 50, 10), Ch(2, 40, 20), Ch(3, 0, 0)], null);
+        counters.Advance([Ch(1, 3, 1), Ch(2, 2, 0), Ch(3, 0, 0)], null).Uncorrectables.Should().Be(0);
+        counters.Advance([Ch(1, 3, 4), Ch(2, 2, 0), Ch(3, 0, 0)], null).Uncorrectables.Should().Be(3);
+    }
+
+    [Fact]
     public void ErrorsWhileAway_CountOnReturn()
     {
         var counters = new CmChannelCounters();
