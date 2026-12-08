@@ -54,6 +54,100 @@ public class ArrisSb8200SignInTests
         return new(LoginPage);
     }
 
+    private static readonly string PhpStatusPage =
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CableModem", "Fixtures", "arris-sb8200-php-connection.html"));
+    private static readonly string PhpEmptyStatusPage =
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CableModem", "Fixtures", "arris-sb8200-php-connection-empty.html"));
+
+    /// <summary>
+    /// The PHP firmware: PUT JSON login, <c>X-CSRF-Token</c> plus PHPSESSID, a status page whose
+    /// tables fill only on its <c>more=1</c> POST, and a PUT logout. A wrong password answers 409.
+    /// </summary>
+    private static HttpTestDevice.Reply PhpFirmware(HttpTestDevice.Request r)
+    {
+        const string session = "PHPSESSID=0123abcd";
+        var signedIn = r.Header("Cookie")?.Contains(session) == true;
+        switch (r.Method, r.Path)
+        {
+            case ("PUT", "/actionHandler/ajaxSet_login.php"):
+                return r.Body == """{"username":"admin","password":"secret","ipAddress":"192.0.2.10"}"""
+                    ? new("", SetCookies: [$"{session}; path=/; secure; HttpOnly"], Headers: new Dictionary<string, string> { ["X-CSRF-Token"] = Token })
+                    : new("Invalid Login Credentials!", 409);
+            case ("PUT", "/actionHandler/ajaxSet_logout.php"):
+                return new("");
+            case (_, "/cmconnectionstatus.php") when signedIn && Query(r) == $"ct_{Token}":
+                return r.Method == "POST" && r.Form.GetValueOrDefault("more") == "1" ? new(PhpStatusPage) : new(PhpEmptyStatusPage);
+            case (_, "/cmconnectionstatus.php"):
+                return new("", 401);
+            default:
+                return new("", 404);
+        }
+    }
+
+    [Fact]
+    public async Task PhpFirmware_SignsInPostsForTheTablesAndLogsOut()
+    {
+        await using var device = new HttpTestDevice(tls: true) { Respond = PhpFirmware };
+
+        var result = await Provider().PollAsync(Context(device));
+
+        result.Success.Should().BeTrue();
+        result.Stats!.DownstreamChannels.Should().HaveCount(21);
+        result.Stats.UpstreamChannels.Should().HaveCount(4);
+        device.Requests.Select(r => $"{r.Method} {r.Target}").Should().Equal(
+            "GET /cmconnectionstatus.html",
+            $"GET /cmconnectionstatus.html?login_{Credentials}",
+            $"GET /cmconnectionstatus.html?{Credentials}",
+            "PUT /actionHandler/ajaxSet_login.php",
+            $"GET /cmconnectionstatus.php?ct_{Token}",
+            $"POST /cmconnectionstatus.php?ct_{Token}",
+            "PUT /actionHandler/ajaxSet_logout.php");
+
+        var login = device.Requests.Single(r => r.Path == "/actionHandler/ajaxSet_login.php");
+        login.Header("X-Requested-With").Should().Be("XMLHttpRequest");
+        login.Header("Content-Type").Should().StartWith("application/json");
+        device.Requests.Single(r => r.Method == "POST").Form.Should().Contain("submit", "Please wait for a few seconds...");
+        device.Requests.Single(r => r.Path == "/actionHandler/ajaxSet_logout.php").Body.Should().Be("""{"DoLogOut":1}""");
+    }
+
+    [Fact]
+    public async Task PhpFirmware_SecondPollSignsInTheWayThatWorked()
+    {
+        await using var device = new HttpTestDevice(tls: true) { Respond = PhpFirmware };
+        var provider = Provider();
+        (await provider.PollAsync(Context(device))).Success.Should().BeTrue();
+        device.Requests.Clear();
+
+        var result = await provider.PollAsync(Context(device));
+
+        result.Success.Should().BeTrue();
+        device.Requests.First().Path.Should().Be("/actionHandler/ajaxSet_login.php");
+        device.Requests.Should().NotContain(r => r.Path == "/logout.html");
+    }
+
+    [Fact]
+    public async Task PhpFirmware_WrongPasswordFailsWithoutReadingTheStatusPage()
+    {
+        await using var device = new HttpTestDevice(tls: true) { Respond = PhpFirmware };
+
+        var result = await Provider().PollAsync(Context(device) with { Password = "wrong" });
+
+        result.Success.Should().BeFalse();
+        device.Requests.Should().NotContain(r => r.Path == "/cmconnectionstatus.php" || r.Path == "/actionHandler/ajaxSet_logout.php");
+    }
+
+    [Fact]
+    public async Task PhpFirmware_TestConnectionSignsInAndLogsOutOnce()
+    {
+        await using var device = new HttpTestDevice(tls: true) { Respond = PhpFirmware };
+
+        var (success, message) = await Provider().TestConnectionAsync(Context(device));
+
+        success.Should().BeTrue(message);
+        device.Requests.Count(r => r.Path == "/actionHandler/ajaxSet_logout.php").Should().Be(1);
+        device.Requests.Should().NotContain(r => r.Path == "/logout.html");
+    }
+
     [Fact]
     public async Task UrlTokenFirmware_SignsInAndReadsTheStatusPage()
     {
