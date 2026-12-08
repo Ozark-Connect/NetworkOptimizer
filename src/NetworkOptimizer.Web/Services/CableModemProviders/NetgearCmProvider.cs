@@ -174,9 +174,9 @@ public sealed class NetgearCmProvider : ICableModemProvider
             {
                 throw;
             }
-            // A refusal the login form states is not retried: another try only repeats it. Any
-            // other 401 (a cached Basic or Genie combo) retries, so the final full matrix runs.
-            catch (HttpRequestException ex) when (attempt < MaxRetries && ex is not SignInRefusedException)
+            // Every 401 retries, a stated refusal included: a modem that allows one admin session
+            // refuses while another holds it, and the next try can succeed.
+            catch (HttpRequestException ex) when (attempt < MaxRetries)
             {
                 _logger.LogDebug(
                     ex, "Transient error polling Netgear CM {Name} (attempt {Attempt}/{Max})",
@@ -254,6 +254,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
     {
         var attempts = ResolveAttempts(context, fullMatrix);
         var hasCreds = !string.IsNullOrEmpty(context.Username) && !string.IsNullOrEmpty(context.Password);
+        // A login form that refused the credentials is the answer to report, not a later combo's 404.
+        SignInRefusedException? refused = null;
 
         for (int i = 0; i < attempts.Count; i++)
         {
@@ -280,16 +282,19 @@ public sealed class NetgearCmProvider : ICableModemProvider
                 }
 
                 if (isLast)
-                    return html;
+                    return refused != null ? throw refused : html;
 
                 _logger.LogDebug(
                     "Netgear CM {Name}: {Path} (auth={Auth}) returned a non-status page; trying next attempt",
                     context.Name, path, auth);
             }
-            // A stated refusal ends the matrix: the modem that answered is a login-form model, so
-            // no later path or auth style can succeed.
-            catch (HttpRequestException ex) when (!isLast && ex is not SignInRefusedException)
+            catch (HttpRequestException ex) when (isLast && refused != null && ex is not SignInRefusedException)
             {
+                throw refused;
+            }
+            catch (HttpRequestException ex) when (!isLast)
+            {
+                refused ??= ex as SignInRefusedException;
                 // Advance on any HTTP status error (404/403/5xx) or transport error (connection
                 // reset/closed, where StatusCode is null). Netgear firmware signals an
                 // unavailable path inconsistently - the wrong extension 404s on some models and
@@ -1128,8 +1133,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
 
     /// <summary>
     /// A login form's own refusal of the credentials (the form login landing on <c>/Login.htm</c>,
-    /// or the Genie login that does not open the status page). Unlike any other 401 it is not
-    /// retried and it ends the path/auth matrix.
+    /// or the Genie login that does not open the status page). It retries like any other 401; the
+    /// type only lets the matrix report it over a later combo's unrelated failure.
     /// </summary>
     private sealed class SignInRefusedException(string message)
         : HttpRequestException(message, inner: null, statusCode: System.Net.HttpStatusCode.Unauthorized);

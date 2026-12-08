@@ -127,6 +127,11 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     /// <summary>A stated refusal being held, keyed by <see cref="CmPollContext.CacheKey"/>.</summary>
     private readonly ConcurrentDictionary<string, SignInHold> _signInHolds = new();
 
+    // Credentials each modem has accepted, and refusals of them since: one refusal of credentials
+    // that worked is retried on the next poll, as a refusal can be passing (another session).
+    private readonly ConcurrentDictionary<string, string> _acceptedCredentials = new();
+    private readonly ConcurrentDictionary<string, int> _acceptedRefusals = new();
+
     private readonly TimeProvider _time;
 
     /// <summary>
@@ -327,7 +332,11 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
                 _sb8200Styles[context.CacheKey] = attempt.Style;
             _sb8200StyleMisses.TryRemove(context.CacheKey, out _);
             if (attempt.Outcome == Sb8200Outcome.Ok)
+            {
                 _signInHolds.TryRemove(context.CacheKey, out _);
+                _acceptedCredentials[context.CacheKey] = CredentialHash(context);
+                _acceptedRefusals.TryRemove(context.CacheKey, out _);
+            }
         }
         else if (remembered && _sb8200StyleMisses.AddOrUpdate(context.CacheKey, 1, (_, n) => n + 1) >= RememberedStyleMaxMisses)
         {
@@ -387,6 +396,18 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         var (length, message) = outcome == Sb8200Outcome.LockedOut
             ? (LockedOutHold, LockedOutMessage)
             : (RefusedHold, RefusedMessage);
+
+        // A lockout always holds. A first refusal of credentials the modem has accepted does not.
+        if (outcome == Sb8200Outcome.Refused
+            && _acceptedCredentials.TryGetValue(context.CacheKey, out var accepted)
+            && accepted == CredentialHash(context)
+            && _acceptedRefusals.AddOrUpdate(context.CacheKey, 1, (_, n) => n + 1) == 1)
+        {
+            _logger.LogWarning("ARRIS SB8200 {Name} at {Host}: {Message} These credentials worked before, so the next poll signs in again.",
+                context.Name, context.Host, message);
+            return message;
+        }
+
         _signInHolds[context.CacheKey] = new SignInHold(CredentialHash(context), _time.GetUtcNow() + length, message);
         _logger.LogWarning("ARRIS SB8200 {Name} at {Host}: {Message} Not signing in again for {Minutes} minutes.",
             context.Name, context.Host, message, length.TotalMinutes);
@@ -1244,6 +1265,8 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         _sb8200Styles.Clear();
         _sb8200StyleMisses.Clear();
         _signInHolds.Clear();
+        _acceptedCredentials.Clear();
+        _acceptedRefusals.Clear();
         _sb6141Configs.Clear();
     }
 }
