@@ -1,0 +1,121 @@
+{
+  "error": "ok",
+  "message": "all values retrieved",
+  "data": {
+    "IPAddress": "192.0.2.10",
+    "IPAddressRT": "0.0.0.0",
+    "erouter_ipv6": "",
+    "CM_IPV6": "",
+    "EROUTER_MODE": "Bridge",
+    "CM_MODE": "honorMdd",
+    "USTbl": [
+      {
+        "__id": "1",
+        "ChannelID": "1",
+        "Frequency": "37.2 MHz",
+        "PowerLevel": "42.3 dBmV",
+        "ChannelType": "SC-QAM",
+        "SymbolRate": "5120000",
+        "Modulation": "32-qam",
+        "LockStatus": "Locked"
+      },
+      {
+        "__id": "2",
+        "ChannelID": "2",
+        "Frequency": "44.2 MHz",
+        "PowerLevel": "41.8 dBmV",
+        "ChannelType": "SC-QAM",
+        "SymbolRate": "5120000",
+        "Modulation": "32-qam",
+        "LockStatus": "Locked"
+      }
+    ],
+    "DSTbl": [
+      {
+        "__id": "1",
+        "ChannelID": "1",
+        "Frequency": "442 MHz",
+        "PowerLevel": "5.6 dBmV",
+        "SNRLevel": "41.2 dB",
+        "Modulation": "256-QAM",
+        "Octets": "1483608035",
+        "Correcteds": "67",
+        "Uncorrectables": "0",
+        "LockStatus": "Locked",
+        "ChannelType": "SC-QAM"
+      },
+      {
+        "__id": "3",
+        "ChannelID": "3",
+        "Frequency": "458 MHz",
+        "PowerLevel": "5.4 dBmV",
+        "SNRLevel": "41.0 dB",
+        "Modulation": "256-QAM",
+        "Octets": "1488269139",
+        "Correcteds": "325",
+        "Uncorrectables": "29",
+        "LockStatus": "Locked",
+        "ChannelType": "SC-QAM"
+      }
+    ],
+    "exUSTbl": [
+      {
+        "__id": "1",
+        "ChannelID": "5",
+        "ChannelIndex": "3",
+        "StartFrequency": "49.0 MHz",
+        "PowerLevel": "38.2 dBmV",
+        "PLCFrequency": "45.300000 MHz",
+        "CentralFrequency": "55 MHz",
+        "BandWidth": "12 MHz",
+        "FFT": "16-qam",
+        "LockStatus": "Locked",
+        "ChannelType": "OFDMA"
+      }
+    ],
+    "exDSTbl": [
+      {
+        "__id": "1",
+        "ChannelID": "162",
+        "ChannelIndex": "17",
+        "StartFrequency": "125 MHz",
+        "PLCFrequency": "133 MHz",
+        "CentralFrequency": "190 MHz",
+        "BandWidth": "130 MHz",
+        "PowerLevel": "9.5 dBmV",
+        "SNRLevel": "44.69 dB",
+        "FFT": "256-qam/1024-qam/2048-qam/4096-qam",
+        "LockStatus": "Locked",
+        "Profile": "3",
+        "ChannelType": "OFDM"
+      }
+    ],
+    "ErrTbl": [
+      { "__id": "1", "Octets": "1483699101", "Correcteds": "67", "Uncorrectables": "0" },
+      { "__id": "17", "Octets": "3798173516", "Correcteds": "3161439781", "Uncorrectables": "349" }
+    ],
+    "LogTbl": [
+      {
+        "__id": "15",
+        "time": "Thu Nov  5 06:21:14 2026\n",
+        "id": "82000400",
+        "level": "3",
+        "text": "Received Response to Broadcast Maintenance Request, But no Unicast Maintenance opportunities received - T4 time out;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.1;CM-VER=3.1;"
+      },
+      {
+        "__id": "31",
+        "time": "Fri Nov 27 23:47:28 2026\n",
+        "id": "82000600",
+        "level": "3",
+        "text": "Unicast Maintenance Ranging attempted - No response - Retries exhausted;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.1;CM-VER=3.1;"
+      },
+      {
+        "__id": "32",
+        "time": "Fri Nov 27 23:47:28 2026\n",
+        "id": "82000800",
+        "level": "3",
+        "text": "16 consecutive T3 timeouts while trying to range on upstream channel 8;CM-MAC=00:11:22:33:44:55;CMTS-MAC=aa:bb:cc:dd:ee:ff;CM-QOS=1.1;CM-VER=3.1;"
+      }
+    ]
+  }
+}

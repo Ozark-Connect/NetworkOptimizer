@@ -258,7 +258,7 @@ public sealed class FritzBoxCableProvider : ICableModemProvider
                 stats.DownstreamChannels.Add(new DsChannel
                 {
                     ChannelId = id, LockStatus = "Locked", // docInfo lists assigned channels, without a lock flag.
-                    Modulation = ofdm ? "OFDM" : Modulation(Text(row, "modulation")),
+                    Modulation = ofdm ? "OFDM" : CmValues.FormatModulation(Text(row, "modulation")),
                     Frequency = Frequency(Text(row, "frequency")),
                     Power = Number(row, "powerLevel"),
                     Snr = ofdm ? Number(row, "mer") : Number(row, "mse") is { } mse ? Math.Abs(mse) : null,
@@ -275,7 +275,7 @@ public sealed class FritzBoxCableProvider : ICableModemProvider
                 {
                     ChannelId = id, LockStatus = "Locked",
                     ChannelType = ofdm ? "OFDMA" : Text(row, "multiplex") ?? "ATDMA",
-                    Modulation = Modulation(Text(row, "modulation")),
+                    Modulation = CmValues.FormatModulation(Text(row, "modulation")),
                     Frequency = Frequency(Text(row, "frequency")),
                     Power = Number(row, "powerLevel"),
                 });
@@ -322,12 +322,6 @@ public sealed class FritzBoxCableProvider : ICableModemProvider
             center = (start + end) / 2; // Representative spectrum position, not a reported OFDM center.
         }
         return checked((long)decimal.Round(center * 1_000_000));
-    }
-
-    private static string Modulation(string? text)
-    {
-        var value = (text ?? "").Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
-        return value.EndsWith("QAM", StringComparison.Ordinal) ? "QAM" + value[..^3] : value;
     }
 
     private static string? Text(JsonElement element, string key) =>

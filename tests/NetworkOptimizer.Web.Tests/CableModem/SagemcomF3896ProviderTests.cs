@@ -144,4 +144,85 @@ public class SagemcomF3896ProviderTests
     {
         SagemcomF3896Provider.FormatDeviceModel(Json("{}")).Should().Be("Sagemcom");
     }
+
+    [Fact]
+    public void ParseEventLog_ReadsTheRealHubLogOldestFirstInUtc()
+    {
+        // Captured at 08:49 UTC on 21 Sep (the hub's Date header); the stamps carry Z.
+        var capturedAt = new DateTime(2026, 9, 21, 8, 50, 0, DateTimeKind.Utc);
+
+        var events = SagemcomF3896Provider.ParseEventLog(Fixture("sagemcom-f3896lg-eventlog.json"), capturedAt);
+
+        events.Should().HaveCount(34).And.OnlyContain(e => e.Time != null);
+        events.Select(e => e.Time).Should().BeInAscendingOrder();
+        events[0].Time.Should().Be(new DateTime(2026, 9, 16, 2, 53, 55, DateTimeKind.Utc));
+        events[^1].Time.Should().Be(new DateTime(2026, 9, 21, 8, 11, 23, DateTimeKind.Utc));
+        events[^1].Level.Should().Be("Notice");
+        events[^1].Raw.Should().StartWith("2026-09-21T08:11:23.000Z US profile assignment change").And.Contain("CM-MAC=");
+        events.Select(e => e.Level).Distinct().Should().BeEquivalentTo("Notice", "Critical", "Error");
+
+        var exhausted = events.Single(e => e.Text.StartsWith("Unicast Maintenance Ranging attempted"));
+        exhausted.Level.Should().Be("Critical");
+        exhausted.Time.Should().Be(new DateTime(2026, 9, 19, 10, 42, 43, DateTimeKind.Utc));
+        exhausted.Text.Should().NotContain("CM-MAC");
+        exhausted.Kind.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"eventlog":null}""")]
+    [InlineData("""{"eventlog":[{"priority":"notice","time":"2026-09-21T08:11:23.000Z"}]}""")]
+    public void ParseEventLog_NoUsableEntries_IsEmpty(string json)
+    {
+        SagemcomF3896Provider.ParseEventLog(Json(json), DateTime.UtcNow).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ParseEventLog_AnUnparsableTimeStaysUntimed()
+    {
+        var events = SagemcomF3896Provider.ParseEventLog(
+            Json("""{"eventlog":[{"priority":"warning","time":"not a time","message":"Something happened"}]}"""),
+            DateTime.UtcNow);
+
+        events.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Level = "Warning", Text = "Something happened", Time = (DateTime?)null });
+    }
+
+    private static async Task<(PollResult<CableModemStats> Result, HttpTestDevice Device)> PollAsync(bool serveLog)
+    {
+        var device = new HttpTestDevice
+        {
+            Respond = request => request.Path switch
+            {
+                "/rest/v1/cablemodem/downstream" => new(File.ReadAllText(Path.Combine(FixtureDir, "sagemcom-f3896lg-downstream.json"))),
+                "/rest/v1/cablemodem/upstream" => new(File.ReadAllText(Path.Combine(FixtureDir, "sagemcom-f3896lg-upstream.json"))),
+                "/rest/v1/system/localization" => new("""{"localization":{"productName":"Hub 5","modelName":"F3896LG"}}"""),
+                "/rest/v1/cablemodem/eventlog" when serveLog => new(File.ReadAllText(Path.Combine(FixtureDir, "sagemcom-f3896lg-eventlog.json"))),
+                _ => new("", 404),
+            },
+        };
+        var provider = new SagemcomF3896Provider(Microsoft.Extensions.Logging.Abstractions.NullLogger<SagemcomF3896Provider>.Instance);
+        return (await provider.PollAsync(Context() with { Dialer = device }), device);
+    }
+
+    [Fact]
+    public async Task Poll_ReadsTheEventLogBesideTheChannels()
+    {
+        var (result, device) = await PollAsync(serveLog: true);
+        await using var _ = device;
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        result.Stats!.Events.Should().HaveCount(34);
+        device.Requests.Select(r => r.Path).Should().Contain("/rest/v1/cablemodem/eventlog");
+    }
+
+    [Fact]
+    public async Task Poll_WithoutAnEventLog_StillSucceeds()
+    {
+        var (result, device) = await PollAsync(serveLog: false);
+        await using var _ = device;
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        result.Stats!.DownstreamChannels.Should().NotBeEmpty();
+        result.Stats.Events.Should().BeEmpty();
+    }
 }

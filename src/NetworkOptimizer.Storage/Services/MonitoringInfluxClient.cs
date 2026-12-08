@@ -2393,7 +2393,9 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
         long correctablesTotal,
         long uncorrectablesTotal,
         int channelsWithUncorrectables,
-        DateTime timestamp)
+        DateTime timestamp,
+        long? ofdmCorrectablesDelta = null,
+        long? ofdmUncorrectablesDelta = null)
     {
         if (!IsConfigured) return Task.CompletedTask;
         var point = PointData.Measurement("cable_modem")
@@ -2411,6 +2413,9 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
         point = point.Field("correctables_total", correctablesTotal);
         point = point.Field("uncorrectables_total", uncorrectablesTotal);
         point = point.Field("channels_with_uncorrectables", channelsWithUncorrectables);
+        // The OFDM part of the two deltas above; the SC-QAM part is the total minus it.
+        if (ofdmCorrectablesDelta.HasValue) point = point.Field("ofdm_correctables_delta", ofdmCorrectablesDelta.Value);
+        if (ofdmUncorrectablesDelta.HasValue) point = point.Field("ofdm_uncorrectables_delta", ofdmUncorrectablesDelta.Value);
 
         Enqueue(point, longterm: true);
         return Task.CompletedTask;
@@ -4784,7 +4789,7 @@ deltas = from(bucket: {FluxLiteral.Quote(_longtermBucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
   |> filter(fn: (r) => r._measurement == ""cable_modem"")
   {cmFilter}
-  |> filter(fn: (r) => r._field == ""correctables_delta"" or r._field == ""uncorrectables_delta"")
+  |> filter(fn: (r) => r._field == ""correctables_delta"" or r._field == ""uncorrectables_delta"" or r._field == ""ofdm_correctables_delta"" or r._field == ""ofdm_uncorrectables_delta"")
   |> aggregateWindow(every: {winDur}, fn: sum, createEmpty: false)
 
 union(tables: [gauges, deltas])
@@ -4809,6 +4814,8 @@ union(tables: [gauges, deltas])
                 LockedUsChannels = AsIntOrNull(record.GetValueByKey("locked_us_channels")),
                 CorrDelta = AsLongOrNull(record.GetValueByKey("correctables_delta")),
                 UncorrDelta = AsLongOrNull(record.GetValueByKey("uncorrectables_delta")),
+                OfdmCorrDelta = AsLongOrNull(record.GetValueByKey("ofdm_correctables_delta")),
+                OfdmUncorrDelta = AsLongOrNull(record.GetValueByKey("ofdm_uncorrectables_delta")),
             });
         }
         // Order on assembly: the Flux result is NOT globally ordered. pivot emits a separate table
@@ -7204,6 +7211,10 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
         public int? LockedUsChannels { get; init; }
         public long? CorrDelta { get; init; }
         public long? UncorrDelta { get; init; }
+        /// <summary>The OFDM part of <see cref="CorrDelta"/>; null on points written before it was recorded.</summary>
+        public long? OfdmCorrDelta { get; init; }
+        /// <summary>The OFDM part of <see cref="UncorrDelta"/>; null on points written before it was recorded.</summary>
+        public long? OfdmUncorrDelta { get; init; }
     }
 
     public record StarlinkPoint

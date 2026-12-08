@@ -158,10 +158,12 @@ public class UniFiCableInternetTests
         ofdm.Modulation.Should().Be("OFDM");
         ofdm.Frequency.Should().Be(850_000_000);
         ofdm.Snr.Should().Be(42.1);
-        ofdm.Correctables.Should().Be(0, "OFDM codewords run to billions and stay out of the aggregates");
+        // OFDM codewords count in the totals, as on every provider; ISP Health and alerts split them out.
+        (ofdm.Correctables, ofdm.Uncorrectables).Should().Be((4_000_000_000L, 900_000L));
 
-        stats.TotalCorrectables.Should().Be(12);
-        stats.TotalUncorrectables.Should().Be(3);
+        stats.TotalCorrectables.Should().Be(12 + 4_000_000_000L);
+        stats.TotalUncorrectables.Should().Be(3 + 900_000);
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((4_000_000_000L, 900_000L));
         stats.LockedDsChannels.Should().Be(3);
 
         stats.UpstreamChannels.Should().HaveCount(2);
@@ -169,7 +171,8 @@ public class UniFiCableInternetTests
         stats.UpstreamChannels[0].Modulation.Should().Be("QAM64");
         stats.UpstreamChannels[0].Frequency.Should().Be(36_200_000);
         stats.UpstreamChannels[1].ChannelType.Should().Be("OFDMA");
-        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(42.75, 0.001);
+        // OFDMA power is left out while an SC-QAM upstream is locked.
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(44.5, 0.001);
 
         stats.DocsisState.Should().Be(new CmDocsisState("D3.1", "Operational", "POWER_ON"));
     }
@@ -254,7 +257,7 @@ public class UniFiCableInternetTests
     [InlineData("n/a", 0L)]
     public void ParseFrequencyHz_HandlesMhzHzAndUnits(string? text, long expected)
     {
-        UciStatsMapper.ParseFrequencyHz(text).Should().Be(expected);
+        CmValues.ParseFrequencyHz(text).Should().Be(expected);
     }
 
     // ---- Event log ----
@@ -284,10 +287,12 @@ public class UniFiCableInternetTests
     [InlineData("Ranging Request Retries exhausted;CM-MAC=x;", CmEventKinds.RangingFailure)]
     [InlineData("Unicast Ranging Received Abort Response - Re-initializing MAC", CmEventKinds.RangingFailure)]
     [InlineData("No Ranging Response received - T3 time-out", CmEventKinds.T3Timeout)]
+    [InlineData("Unicast Maintenance Ranging attempted - No response - Retries exhausted;CM-MAC=x;", CmEventKinds.RangingFailure)]
+    [InlineData("16 consecutive T3 timeouts while trying to range on upstream channel 8;CM-MAC=x;", CmEventKinds.T3Timeout)]
     [InlineData("SYNC Timing Synchronization failure - Loss of Sync", null)]
     public void Classify_GoesByStandardText(string text, string? expected)
     {
-        UciStatsMapper.Classify(text).Should().Be(expected);
+        CmEventLog.Classify(text).Should().Be(expected);
     }
 
     [Fact]
@@ -448,11 +453,12 @@ public class UniFiCableInternetTests
     [Theory]
     [InlineData(typeof(ArrisSurfboardHnapProvider), CmCredentialRequirement.Required, true)]
     [InlineData(typeof(MotorolaHnapProvider), CmCredentialRequirement.Required, false)]
+    [InlineData(typeof(MotorolaHttpProvider), CmCredentialRequirement.Required, true)]
     [InlineData(typeof(ArrisSurfboardHttpProvider), CmCredentialRequirement.Optional, false)]
     [InlineData(typeof(SagemcomF3896Provider), CmCredentialRequirement.None, false)]
     [InlineData(typeof(FritzBoxCableProvider), CmCredentialRequirement.Required, false)]
-    [InlineData(typeof(HitronCodaProvider), CmCredentialRequirement.Required, false)]
-    [InlineData(typeof(TechnicolorCgaProvider), CmCredentialRequirement.Required, true)]
+    [InlineData(typeof(HitronCodaProvider), CmCredentialRequirement.Optional, false)]
+    [InlineData(typeof(TechnicolorCgaProvider), CmCredentialRequirement.Optional, true)]
     [InlineData(typeof(NetgearCmProvider), CmCredentialRequirement.Optional, false)]
     [InlineData(typeof(VodafoneStationProvider), CmCredentialRequirement.Required, true)]
     [InlineData(typeof(XfinityGatewayProvider), CmCredentialRequirement.Required, false)]

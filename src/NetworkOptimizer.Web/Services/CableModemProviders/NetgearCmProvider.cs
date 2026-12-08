@@ -74,8 +74,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
     // CM700 (and similar) serve DocsisStatus.htm with empty channel tables that the browser
     // fills client-side from a JavaScript tagValueList: a leading channel count followed by
     // pipe-delimited per-channel fields. Capture the live single-quoted assignment for each
-    // table (the placeholder/example assignment in the function is double-quoted and inside a
-    // /* */ comment, so the single-quote match skips it).
+    // table; ParseTagValueTables strips the /* */ sample assignments first.
+    private static readonly Regex BlockCommentRx = new(@"/\*.*?\*/", RegexOptions.Singleline | RegexOptions.Compiled);
     private static readonly Regex DsTagValueListRx =
         new(@"InitDsTableTagValue\s*\(\s*\)\s*\{.*?var\s+tagValueList\s*=\s*'([^']*)'",
             RegexOptions.Singleline | RegexOptions.Compiled);
@@ -174,6 +174,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
             {
                 throw;
             }
+            // Every 401 retries, a stated refusal included: a modem that allows one admin session
+            // refuses while another holds it, and the next try can succeed.
             catch (HttpRequestException ex) when (attempt < MaxRetries)
             {
                 _logger.LogDebug(
@@ -231,13 +233,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
         }
     }
 
-    private static string BuildUrl(CmPollContext context, string path)
-    {
-        var port = context.Port > 0 ? context.Port : 80;
-        var portSuffix = port == 80 ? "" : $":{port}";
-
-        return $"http://{context.Host}{portSuffix}{path}";
-    }
+    // Port 443 is HTTPS: the CM2000 and CM2500 firmware serve the web UI there.
+    private static string BuildUrl(CmPollContext context, string path) => CmHttp.BaseUrl(context) + path;
 
     /// <summary>
     /// Fetch the DOCSIS status page, transparently falling back across both Netgear page
@@ -257,6 +254,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
     {
         var attempts = ResolveAttempts(context, fullMatrix);
         var hasCreds = !string.IsNullOrEmpty(context.Username) && !string.IsNullOrEmpty(context.Password);
+        // A login form that refused the credentials is the answer to report, not a later combo's 404.
+        SignInRefusedException? refused = null;
 
         for (int i = 0; i < attempts.Count; i++)
         {
@@ -283,14 +282,19 @@ public sealed class NetgearCmProvider : ICableModemProvider
                 }
 
                 if (isLast)
-                    return html;
+                    return refused != null ? throw refused : html;
 
                 _logger.LogDebug(
                     "Netgear CM {Name}: {Path} (auth={Auth}) returned a non-status page; trying next attempt",
                     context.Name, path, auth);
             }
+            catch (HttpRequestException ex) when (isLast && refused != null && ex is not SignInRefusedException)
+            {
+                throw refused;
+            }
             catch (HttpRequestException ex) when (!isLast)
             {
+                refused ??= ex as SignInRefusedException;
                 // Advance on any HTTP status error (404/403/5xx) or transport error (connection
                 // reset/closed, where StatusCode is null). Netgear firmware signals an
                 // unavailable path inconsistently - the wrong extension 404s on some models and
@@ -346,7 +350,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
             if (htmPath != null)
                 logins.Add((htmPath, NetgearAuth.FormLogin));
             var aspPath = paths.FirstOrDefault(p => p.EndsWith("DocsisStatus.asp", StringComparison.OrdinalIgnoreCase));
-            if (aspPath != null)
+            // The Genie login runs over raw plain HTTP; no Genie firmware serves HTTPS.
+            if (aspPath != null && BuildUrl(context, aspPath).StartsWith("http:", StringComparison.Ordinal))
                 logins.Add((aspPath, NetgearAuth.GenieLogin));
 
             if (logins.Count == 2 && logins[0].Path == configured)
@@ -417,6 +422,7 @@ public sealed class NetgearCmProvider : ICableModemProvider
             CookieContainer = new System.Net.CookieContainer(),
             UseCookies = true,
             AllowAutoRedirect = true,
+            SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
         };
         using var client = new HttpClient(handler)
         {
@@ -457,6 +463,14 @@ public sealed class NetgearCmProvider : ICableModemProvider
             // case isn't decided here - the status GET below plus the caller's IsStatusPage check
             // reject it.
             loginResponse.EnsureSuccessStatusCode();
+
+            // The CM2000/CM2500/CM3000 answer every login with a 302: index.htm accepted,
+            // Login.htm wrong password, ErrorMsg.htm a stale form id.
+            var landed = loginResponse.RequestMessage?.RequestUri?.AbsolutePath ?? "";
+            if (landed.EndsWith("/Login.htm", StringComparison.OrdinalIgnoreCase))
+                throw new SignInRefusedException("The modem refused the username or password.");
+            if (landed.EndsWith("/ErrorMsg.htm", StringComparison.OrdinalIgnoreCase))
+                throw new HttpRequestException("The modem refused the login form.", null, System.Net.HttpStatusCode.Forbidden);
         }
 
         using var response = await client.GetAsync(statusUrl, cancellationToken);
@@ -537,10 +551,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
                 throw RawStatusError(statusPath, after.StatusCode);
             if (!IsStatusPage(after.Body))
             {
-                throw new HttpRequestException(
-                    "Netgear CM Genie login did not open the status page; the credentials were refused",
-                    inner: null,
-                    statusCode: System.Net.HttpStatusCode.Unauthorized);
+                throw new SignInRefusedException(
+                    "Netgear CM Genie login did not open the status page; the credentials were refused");
             }
 
             return after.Body;
@@ -638,7 +650,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
         {
             return await FetchViaHttpClientAsync(url, dialer, username, password, cancellationToken);
         }
-        catch (HttpRequestException ex) when (LenientHttp.IsMalformedHttpResponse(ex))
+        // The raw reader speaks plain HTTP only.
+        catch (HttpRequestException ex) when (LenientHttp.IsMalformedHttpResponse(ex) && url.StartsWith("http:", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogDebug(
                 ex, "Netgear CM {Url}: HttpClient rejected a malformed HTTP response; retrying via lenient raw-socket reader",
@@ -666,6 +679,7 @@ public sealed class NetgearCmProvider : ICableModemProvider
             CookieContainer = new System.Net.CookieContainer(),
             UseCookies = true,
             AllowAutoRedirect = false,
+            SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
         };
         using var client = new HttpClient(handler)
         {
@@ -872,76 +886,24 @@ public sealed class NetgearCmProvider : ICableModemProvider
             DeviceModel = "Netgear",
         };
 
-        // Parse downstream table using header-based column mapping
-        var dsTable = doc.DocumentNode.SelectSingleNode("//table[@id='dsTable']");
-        if (dsTable != null)
+        foreach (var row in ReadHeaderTable(doc, "dsTable"))
+            stats.DownstreamChannels.Add(ReadDownstreamRow(row));
+        foreach (var row in ReadHeaderTable(doc, "usTable"))
+            stats.UpstreamChannels.Add(ReadUpstreamRow(row));
+
+        // DOCSIS 3.1 tables: the .asp firmware renders them as d31dsTable/d31usTable, the .htm
+        // firmware as dsOfdmTable/usOfdmaTable (usually empty there, filled by script below).
+        foreach (var row in ReadHeaderTable(doc, "d31dsTable").Concat(ReadHeaderTable(doc, "dsOfdmTable")))
         {
-            var rows = dsTable.SelectNodes(".//tr");
-            if (rows is { Count: >= 2 })
-            {
-                var headerCells = rows[0].SelectNodes(".//td | .//th");
-                var headers = headerCells?.Select(c => NormalizeHeader(c.InnerText)).ToList() ?? new();
-
-                for (int i = 1; i < rows.Count; i++)
-                {
-                    var cells = rows[i].SelectNodes(".//td");
-                    if (cells == null || cells.Count != headers.Count) continue;
-
-                    var channel = new DsChannel();
-                    for (int j = 0; j < headers.Count; j++)
-                    {
-                        var val = cells[j].InnerText.Trim();
-                        switch (headers[j])
-                        {
-                            case "channel": channel.ChannelId = ParseInt(val); break;
-                            case "channelid": channel.ChannelId = ParseInt(val); break;
-                            case "lockstatus": channel.LockStatus = val; break;
-                            case "modulation": channel.Modulation = val; break;
-                            case "frequency": channel.Frequency = ParseFrequency(val); break;
-                            case "power": channel.Power = ParseDouble(val); break;
-                            case "snr": case "snr/mer": channel.Snr = ParseDouble(val); break;
-                            case "correctables": case "corrected": channel.Correctables = ParseLong(val); break;
-                            case "uncorrectables": channel.Uncorrectables = ParseLong(val); break;
-                        }
-                    }
-                    stats.DownstreamChannels.Add(channel);
-                }
-            }
+            var channel = ReadDownstreamRow(row);
+            channel.Modulation = "OFDM";
+            stats.DownstreamChannels.Add(channel);
         }
-
-        // Parse upstream table using header-based column mapping
-        var usTable = doc.DocumentNode.SelectSingleNode("//table[@id='usTable']");
-        if (usTable != null)
+        foreach (var row in ReadHeaderTable(doc, "d31usTable").Concat(ReadHeaderTable(doc, "usOfdmaTable")))
         {
-            var rows = usTable.SelectNodes(".//tr");
-            if (rows is { Count: >= 2 })
-            {
-                var headerCells = rows[0].SelectNodes(".//td | .//th");
-                var headers = headerCells?.Select(c => NormalizeHeader(c.InnerText)).ToList() ?? new();
-
-                for (int i = 1; i < rows.Count; i++)
-                {
-                    var cells = rows[i].SelectNodes(".//td");
-                    if (cells == null || cells.Count != headers.Count) continue;
-
-                    var channel = new UsChannel();
-                    for (int j = 0; j < headers.Count; j++)
-                    {
-                        var val = cells[j].InnerText.Trim();
-                        switch (headers[j])
-                        {
-                            case "channel": channel.ChannelId = ParseInt(val); break;
-                            case "channelid": channel.ChannelId = ParseInt(val); break;
-                            case "lockstatus": channel.LockStatus = val; break;
-                            case "uschanneltype": case "channeltype": channel.ChannelType = val; break;
-                            case "frequency": channel.Frequency = ParseFrequency(val); break;
-                            case "power": channel.Power = ParseDouble(val); break;
-                            case "symbolrate": channel.SymbolRate = ParseSymbolRate(val); break;
-                        }
-                    }
-                    stats.UpstreamChannels.Add(channel);
-                }
-            }
+            var channel = ReadUpstreamRow(row);
+            channel.ChannelType = "OFDMA";
+            stats.UpstreamChannels.Add(channel);
         }
 
         // Models that build the tables client-side (e.g. CM700 on DocsisStatus.htm) leave the
@@ -952,12 +914,83 @@ public sealed class NetgearCmProvider : ICableModemProvider
     }
 
     /// <summary>
+    /// Read a table whose first row holds the column headers into one header-to-value map per
+    /// data row. Rows whose cell count differs from the header row are skipped.
+    /// </summary>
+    private static List<Dictionary<string, string>> ReadHeaderTable(HtmlDocument doc, string id)
+    {
+        var result = new List<Dictionary<string, string>>();
+        var rows = doc.DocumentNode.SelectSingleNode($"//table[@id='{id}']")?.SelectNodes(".//tr");
+        if (rows is not { Count: >= 2 })
+            return result;
+
+        var headers = rows[0].SelectNodes(".//td | .//th")?.Select(c => NormalizeHeader(c.InnerText)).ToList() ?? new();
+        for (int i = 1; i < rows.Count; i++)
+        {
+            var cells = rows[i].SelectNodes(".//td");
+            if (cells == null || cells.Count != headers.Count)
+                continue;
+
+            var row = new Dictionary<string, string>();
+            for (int j = 0; j < headers.Count; j++)
+                row.TryAdd(headers[j], cells[j].InnerText.Trim());
+            result.Add(row);
+        }
+        return result;
+    }
+
+    private static DsChannel ReadDownstreamRow(Dictionary<string, string> row)
+    {
+        var channel = new DsChannel();
+        foreach (var (header, val) in row)
+        {
+            switch (header)
+            {
+                case "channel": if (channel.ChannelId == 0) channel.ChannelId = CmValues.ParseInt(val); break;
+                case "channelid": channel.ChannelId = CmValues.ParseInt(val); break;
+                case "lockstatus": channel.LockStatus = val; break;
+                case "modulation": channel.Modulation = val; break;
+                case "frequency": channel.Frequency = CmValues.ParseFrequencyHz(val); break;
+                case "power": channel.Power = CmValues.ParseDouble(val); break;
+                case "snr": case "snr/mer": channel.Snr = CmValues.ParseDouble(val); break;
+                case "correctables": case "corrected": case "correctablecodewords": channel.Correctables = CmValues.ParseLong(val); break;
+                case "uncorrectables": case "uncorrectablecodewords": channel.Uncorrectables = CmValues.ParseLong(val); break;
+            }
+        }
+        return channel;
+    }
+
+    private static UsChannel ReadUpstreamRow(Dictionary<string, string> row)
+    {
+        var channel = new UsChannel();
+        foreach (var (header, val) in row)
+        {
+            switch (header)
+            {
+                case "channel": if (channel.ChannelId == 0) channel.ChannelId = CmValues.ParseInt(val); break;
+                case "channelid": channel.ChannelId = CmValues.ParseInt(val); break;
+                case "lockstatus": channel.LockStatus = val; break;
+                case "uschanneltype": case "channeltype": channel.ChannelType = val; break;
+                // The .asp firmware heads the type column (ATDMA, TDMA) "Modulation".
+                case "modulation": if (channel.ChannelType.Length == 0) channel.ChannelType = val; break;
+                case "frequency": channel.Frequency = CmValues.ParseFrequencyHz(val); break;
+                case "power": channel.Power = CmValues.ParseDouble(val); break;
+                case "symbolrate": channel.SymbolRate = ParseSymbolRate(val); break;
+            }
+        }
+        return channel;
+    }
+
+    /// <summary>
     /// Parse channel data from the JavaScript tagValueList assignments used by models that
     /// render the DOCSIS tables client-side (e.g. CM700). Only runs for tables the
     /// HtmlAgilityPack pass left empty, so it never overrides server-rendered data.
     /// </summary>
     private static void ParseTagValueTables(string html, CableModemStats stats)
     {
+        // Each Init function keeps a sample assignment in a /* */ block ahead of the live one.
+        html = BlockCommentRx.Replace(html, "");
+
         if (stats.DownstreamChannels.Count == 0)
         {
             var match = DsTagValueListRx.Match(html);
@@ -971,12 +1004,12 @@ public sealed class NetgearCmProvider : ICableModemProvider
                     {
                         LockStatus = f[1],
                         Modulation = f[2],
-                        ChannelId = ParseInt(f[3]),
-                        Frequency = ParseFrequency(f[4]),
-                        Power = ParseDouble(f[5]),
-                        Snr = ParseDouble(f[6]),
-                        Correctables = f.Count > 7 ? ParseLong(f[7]) : 0,
-                        Uncorrectables = f.Count > 8 ? ParseLong(f[8]) : 0,
+                        ChannelId = CmValues.ParseInt(f[3]),
+                        Frequency = CmValues.ParseFrequencyHz(f[4]),
+                        Power = CmValues.ParseDouble(f[5]),
+                        Snr = CmValues.ParseDouble(f[6]),
+                        Correctables = f.Count > 7 ? CmValues.ParseLong(f[7]) : 0,
+                        Uncorrectables = f.Count > 8 ? CmValues.ParseLong(f[8]) : 0,
                     });
                 }
             }
@@ -995,10 +1028,10 @@ public sealed class NetgearCmProvider : ICableModemProvider
                     {
                         LockStatus = f[1],
                         ChannelType = f[2],
-                        ChannelId = ParseInt(f[3]),
+                        ChannelId = CmValues.ParseInt(f[3]),
                         SymbolRate = ParseSymbolRate(f[4]),
-                        Frequency = ParseFrequency(f[5]),
-                        Power = ParseDouble(f[6]),
+                        Frequency = CmValues.ParseFrequencyHz(f[5]),
+                        Power = CmValues.ParseDouble(f[6]),
                     });
                 }
             }
@@ -1008,28 +1041,28 @@ public sealed class NetgearCmProvider : ICableModemProvider
         // in their own Init functions. These are separate channels, so they're always appended
         // (a modem with these has its SC-QAM/ATDMA channels populated above already).
         var dsOfdm = DsOfdmTagValueListRx.Match(html);
-        if (dsOfdm.Success)
+        if (dsOfdm.Success && !stats.DownstreamChannels.Any(c => c.Modulation == "OFDM"))
         {
             // Per channel: Channel, Lock Status, Profile IDs, Channel ID, Frequency, Power, SNR/MER,
-            // Active Subcarrier Range, Unerrored, Correctable, Uncorrectable codewords. The OFDM
-            // codeword counts run to the billions and would swamp the SC-QAM correctable/
-            // uncorrectable totals, so they are intentionally left out of the aggregates.
+            // Active Subcarrier Range, Unerrored, Correctable, Uncorrectable codewords.
             foreach (var f in ChunkTagValues(dsOfdm.Groups[1].Value, minPerChannel: 7))
             {
                 stats.DownstreamChannels.Add(new DsChannel
                 {
                     LockStatus = f[1],
                     Modulation = "OFDM",
-                    ChannelId = ParseInt(f[3]),
-                    Frequency = ParseFrequency(f[4]),
-                    Power = ParseDouble(f[5]),
-                    Snr = ParseDouble(f[6]),
+                    ChannelId = CmValues.ParseInt(f[3]),
+                    Frequency = CmValues.ParseFrequencyHz(f[4]),
+                    Power = CmValues.ParseDouble(f[5]),
+                    Snr = CmValues.ParseDouble(f[6]),
+                    Correctables = f.Count > 9 ? CmValues.ParseLong(f[9]) : 0,
+                    Uncorrectables = f.Count > 10 ? CmValues.ParseLong(f[10]) : 0,
                 });
             }
         }
 
         var usOfdma = UsOfdmaTagValueListRx.Match(html);
-        if (usOfdma.Success)
+        if (usOfdma.Success && !stats.UpstreamChannels.Any(c => c.ChannelType == "OFDMA"))
         {
             // Per channel: Channel, Lock Status, Profile IDs, Channel ID, Frequency, Power. OFDMA
             // has no fixed symbol rate.
@@ -1039,9 +1072,9 @@ public sealed class NetgearCmProvider : ICableModemProvider
                 {
                     LockStatus = f[1],
                     ChannelType = "OFDMA",
-                    ChannelId = ParseInt(f[3]),
-                    Frequency = ParseFrequency(f[4]),
-                    Power = ParseDouble(f[5]),
+                    ChannelId = CmValues.ParseInt(f[3]),
+                    Frequency = CmValues.ParseFrequencyHz(f[4]),
+                    Power = CmValues.ParseDouble(f[5]),
                 });
             }
         }
@@ -1090,74 +1123,19 @@ public sealed class NetgearCmProvider : ICableModemProvider
     }
 
     /// <summary>
-    /// Parse integer from text, stripping any non-numeric content.
-    /// </summary>
-    private static int ParseInt(string text)
-    {
-        var cleaned = StripUnits(text);
-        return int.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    /// <summary>
-    /// Parse long from text, stripping any non-numeric content.
-    /// </summary>
-    private static long ParseLong(string text)
-    {
-        var cleaned = StripUnits(text);
-        return long.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    /// <summary>
-    /// Parse double from text, stripping units like dBmV, dB.
-    /// </summary>
-    private static double? ParseDouble(string text)
-    {
-        var cleaned = StripUnits(text);
-        return double.TryParse(cleaned, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var val) ? val : null;
-    }
-
-    /// <summary>
-    /// Parse frequency value, stripping " Hz" suffix and returning as long (Hz).
-    /// </summary>
-    private static long ParseFrequency(string text)
-    {
-        var cleaned = StripUnits(text);
-        return long.TryParse(cleaned, out var val) ? val : 0;
-    }
-
-    /// <summary>
     /// Parse symbol rate, stripping " Ksym/sec" suffix.
     /// </summary>
     private static long ParseSymbolRate(string text)
     {
-        var cleaned = StripUnits(text);
+        var cleaned = CmValues.StripUnits(text);
         return long.TryParse(cleaned, out var val) ? val : 0;
     }
 
     /// <summary>
-    /// Remove common unit suffixes from cable modem values.
-    /// Handles: dBmV, dB, Hz, Ksym/sec, and whitespace.
+    /// A login form's own refusal of the credentials (the form login landing on <c>/Login.htm</c>,
+    /// or the Genie login that does not open the status page). It retries like any other 401; the
+    /// type only lets the matrix report it over a later combo's unrelated failure.
     /// </summary>
-    private static string StripUnits(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return "";
-
-        var cleaned = text.Trim();
-
-        // Remove common unit suffixes (order matters - longer first)
-        string[] units = { "Ksym/sec", "dBmV", "dB", "Hz", "Msym/sec" };
-        foreach (var unit in units)
-        {
-            var idx = cleaned.IndexOf(unit, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                cleaned = cleaned[..idx];
-                break;
-            }
-        }
-
-        return cleaned.Trim();
-    }
+    private sealed class SignInRefusedException(string message)
+        : HttpRequestException(message, inner: null, statusCode: System.Net.HttpStatusCode.Unauthorized);
 }

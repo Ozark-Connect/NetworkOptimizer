@@ -36,7 +36,7 @@
     <Content Include="IspHealth\Fixtures\*.csv">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="CableModem\Fixtures\*.html;CableModem\Fixtures\*.json">
+    <Content Include="CableModem\Fixtures\*.html;CableModem\Fixtures\*.json;CableModem\Fixtures\*.txt;CableModem\Fixtures\*.xml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="OntProviders\Fixtures\*.html;OntProviders\Fixtures\*.json">

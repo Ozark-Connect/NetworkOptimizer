@@ -90,11 +90,13 @@ public class VodafoneStationProviderTests
         stats.LockedUsChannels.Should().Be(2);
         stats.DownstreamPowerAvgDbmv.Should().BeApproximately(0.667, 0.001);
         stats.DownstreamSnrAvgDb.Should().BeApproximately(41.667, 0.001);
-        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(43.65, 0.001);
+        // OFDMA power is left out while an SC-QAM upstream is locked.
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(43.3, 0.001);
     }
 
     [Theory]
     [InlineData("ACTIVE", "Locked")]
+    [InlineData("OPERATE", "Locked")]
     [InlineData("Locked", "Locked")]
     [InlineData("locked", "Locked")]
     [InlineData("NOT_LOCKED", "NOT_LOCKED")]
@@ -230,19 +232,19 @@ public class VodafoneStationProviderTests
 
         var key = Convert.FromHexString("2b7e151628aed2a6abf7158809cf4f3c");
         foreach (var nonceLength in Enumerable.Range(7, 7))
-        foreach (var plaintextLength in new[] { 1, 15, 16, 17, 64, 300 })
-        {
-            var nonce = Enumerable.Range(0, nonceLength).Select(i => (byte)(i * 7 + 1)).ToArray();
-            var plaintext = Enumerable.Range(0, plaintextLength).Select(i => (byte)(i * 13 + 5)).ToArray();
-            var ciphertext = new byte[plaintextLength];
-            var tag = new byte[16];
-            using (var ccm = new System.Security.Cryptography.AesCcm(key))
-                ccm.Encrypt(nonce, plaintext, ciphertext, tag, Encoding.ASCII.GetBytes("loginPassword"));
+            foreach (var plaintextLength in new[] { 1, 15, 16, 17, 64, 300 })
+            {
+                var nonce = Enumerable.Range(0, nonceLength).Select(i => (byte)(i * 7 + 1)).ToArray();
+                var plaintext = Enumerable.Range(0, plaintextLength).Select(i => (byte)(i * 13 + 5)).ToArray();
+                var ciphertext = new byte[plaintextLength];
+                var tag = new byte[16];
+                using (var ccm = new System.Security.Cryptography.AesCcm(key))
+                    ccm.Encrypt(nonce, plaintext, ciphertext, tag, Encoding.ASCII.GetBytes("loginPassword"));
 
-            VodafoneStationProvider.AesCcmEncryptHex(key, nonce, plaintext, "loginPassword")
-                .Should().Be(Convert.ToHexStringLower(ciphertext) + Convert.ToHexStringLower(tag),
-                    $"nonce {nonceLength} bytes, plaintext {plaintextLength} bytes");
-        }
+                VodafoneStationProvider.AesCcmEncryptHex(key, nonce, plaintext, "loginPassword")
+                    .Should().Be(Convert.ToHexStringLower(ciphertext) + Convert.ToHexStringLower(tag),
+                        $"nonce {nonceLength} bytes, plaintext {plaintextLength} bytes");
+            }
     }
 
     [Theory]
@@ -315,5 +317,52 @@ public class VodafoneStationProviderTests
 
         stats.DeviceHost.Should().Be("198.51.100.5");
         stats.DeviceName.Should().Be("Cable Modem");
+    }
+
+    [Fact]
+    public void ParseDocsis_ReadsTheRealTg3442dePage()
+    {
+        // From a TG3442DE capture (firmware AR01.05.063.13): MHz frequencies, OFDM bands as
+        // "791~978", power as "dBmV/dBuV" without units, and numeric SNR.
+        var html = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CableModem", "Fixtures", "vodafone-tg3442de-docsis.html"));
+
+        var stats = VodafoneStationProvider.ParseDocsis(html, Context(), "ARRIS TG3442DE");
+
+        stats.DownstreamChannels.Should().HaveCount(26);
+        stats.DownstreamChannels[0].Should().BeEquivalentTo(new
+        {
+            ChannelId = 25,
+            LockStatus = "Locked",
+            Modulation = "4096QAM",
+            Frequency = 884_500_000L,
+            Power = -1.3,
+            Snr = 40.0,
+        });
+        stats.DownstreamChannels[2].Should().BeEquivalentTo(new
+        {
+            ChannelId = 9,
+            LockStatus = "Locked",
+            Modulation = "256QAM",
+            Frequency = 338_000_000L,
+            Power = 2.4,
+            Snr = 39.0,
+        });
+        // The OFDM rows carry a QAM order as modulation, so the channel type marks them.
+        stats.DownstreamChannels.Count(c => c.IsOfdm()).Should().Be(2);
+        stats.DownstreamChannels[0].IsOfdm().Should().BeTrue();
+        stats.DownstreamChannels[2].IsOfdm().Should().BeFalse();
+        stats.UpstreamChannels.Should().HaveCount(6);
+        stats.UpstreamChannels[0].Should().BeEquivalentTo(new { ChannelId = 7, LockStatus = "Locked", ChannelType = "OFDMA", Frequency = 155_500_000L, Power = 54.7 });
+        stats.LockedUsChannels.Should().Be(6, "the OFDMA upstreams report OPERATE");
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately((37.3 + 37 + 36.8 + 36.5) / 4, 0.0001,
+            "the OFDMA total power (54.7, 44.6 dBmV) stays out while SC-QAM upstreams are locked");
+        stats.UpstreamChannels[^1].Should().BeEquivalentTo(new
+        {
+            ChannelId = 1,
+            LockStatus = "Locked",
+            ChannelType = "SC-QAM",
+            Frequency = 38_000_000L,
+            Power = 36.5,
+        });
     }
 }

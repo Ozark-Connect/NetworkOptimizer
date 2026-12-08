@@ -105,6 +105,15 @@ public class PhysicalLinkInput
     /// <summary>Uncorrectable codeword delta over the window.</summary>
     public long? UncorrectablesDelta { get; init; }
 
+    /// <summary>
+    /// The OFDM part of <see cref="CorrectablesDelta"/>. Null when any point in the window predates
+    /// the OFDM split, so the window scores on the totals alone.
+    /// </summary>
+    public long? OfdmCorrectablesDelta { get; init; }
+
+    /// <summary>The OFDM part of <see cref="UncorrectablesDelta"/>; null on the same terms.</summary>
+    public long? OfdmUncorrectablesDelta { get; init; }
+
     /// <summary>Locked downstream channel count (latest in window).</summary>
     public int? LockedDsChannels { get; init; }
 

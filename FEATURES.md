@@ -209,6 +209,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Factors: Speed vs Plan, Idle Latency, Packet Loss, Loaded Latency, Loaded Loss, Physical Link
   - WAN Speed Test loss feeds Packet Loss and Loaded Loss
   - Physical Link reads ONT optics, DOCSIS RF, cellular signal, or the Starlink dish
+  - DOCSIS uncorrectable errors are judged for SC-QAM and OFDM channels separately, each on its own thresholds
 - **Uptime** and outages, with where the path broke and a per-hop recovery timeline
   - LAN outages kept apart from WAN; **that was me** excludes a self-caused outage
   - On cellular, an outage during a firmware upgrade, restart, power loss, or crash of the scored UniFi modem is not scored
@@ -888,6 +889,7 @@ Requires Gateway SSH.
   - SFP levels; Wi-Fi radio stopped transmitting, resetting, or thermal throttling ([AP Telemetry](#ap-telemetry))
   - Device offline, rebooted, high temperature, gateway CPU and memory; Custom Health Check results
   - Cable modem, ONT, cellular, and Starlink signal and error conditions
+    - Cable modem uncorrectable errors per poll: SC-QAM and OFDM channels each have their own threshold
   - Data usage warnings and caps; scheduled task failures; Wi-Fi congestion
   - Every Firmware Rollout stage, regression, and rollback
 - Fewer false alarms:
@@ -930,13 +932,15 @@ Requires Gateway SSH.
   - Every UniFi gateway, switch, and access point, with or without SNMP support
   - New models are added as Ubiquiti releases them
 - **Cable modems**
-  - ARRIS Surfboard - S33, S34, SB8200, SB6183, SB6141, T25
+  - ARRIS Surfboard - S33, S34, SB8200 (the .html, PHP, and HNAP firmware), SB8200v3 (AC01 firmware), SB6183, SB6141, T25, with the DOCSIS event log on the S33 and the HNAP-firmware SB8200
   - FRITZ!Box Cable - 6690 Cable (FRITZ!OS 8.40)
   - Hitron - CODA-5719 (Mediacom), with OFDM/OFDMA and the DOCSIS event log
-  - Motorola - MB8611, MB8600, MB7621
-  - Netgear - CM600, CM700, CM1000, CM1200, CM2050V (with OFDM/OFDMA)
-  - Sagemcom - F3896LG (Virgin Media Hub 5, Ziggo SmartWifi)
+  - Hitron - CODA56, read without a password, with OFDM/OFDMA
+  - Motorola - MB8611, MB8600 (HNAP), MB7621 (web UI, with the DOCSIS event log)
+  - Netgear - CM600, CM700, CM1000, CM1100, CM1200, CM2000, CM2050V, CM2500, CM3000 (with OFDM/OFDMA on the DOCSIS 3.1 models; HTTP or HTTPS)
+  - Sagemcom - F3896LG (Virgin Media Hub 5, Ziggo SmartWifi), with the DOCSIS event log
   - Technicolor - CGA437A, CGA4233VOO, CGA4322DE, CGA6444VF
+  - Technicolor - CGA437AORB (Orange Belgium), read without a password, with the DOCSIS event log
   - Vodafone Station - ARRIS TG3442DE
   - Xfinity / Cox / Comcast Business - XB7, XB8, XB10, CGM4981, CGA4332 (HTTP or HTTPS)
   - UniFi Cable Internet ([On-Site Agent](#on-site-agent) on the gateway)

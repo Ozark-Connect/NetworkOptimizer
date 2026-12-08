@@ -1,0 +1,13 @@
+{
+  "GetMultipleHNAPsResponse": {
+    "GetCustomerStatusDownstreamChannelInfoResponse": {
+      "CustomerConnDownstreamChannel": "1^Locked^QAM256^24^567000000^3^41^0^0^|+|2^Locked^QAM256^1^423000000^2^40^0^0^|+|3^Locked^QAM256^2^429000000^2^40^0^0^|+|4^Locked^QAM256^3^435000000^2^40^0^0^|+|5^Locked^QAM256^4^441000000^2^40^0^0^|+|6^Locked^QAM256^5^447000000^2^40^0^0^|+|7^Locked^QAM256^6^453000000^2^40^0^0^|+|8^Locked^QAM256^7^459000000^2^40^0^0^|+|9^Locked^QAM256^8^465000000^2^40^0^0^|+|10^Locked^QAM256^9^471000000^2^40^0^0^|+|11^Locked^QAM256^10^477000000^2^40^0^0^|+|12^Locked^QAM256^11^483000000^2^40^0^0^|+|13^Locked^QAM256^12^489000000^2^40^0^0^|+|14^Locked^QAM256^13^495000000^2^40^0^0^|+|15^Locked^QAM256^14^507000000^2^40^0^0^|+|16^Locked^QAM256^15^513000000^2^40^0^0^|+|17^Locked^QAM256^16^519000000^2^40^0^0^|+|18^Locked^QAM256^17^525000000^2^41^0^0^|+|19^Locked^QAM256^18^531000000^2^40^0^0^|+|20^Locked^QAM256^19^537000000^2^41^0^0^|+|21^Locked^QAM256^20^543000000^2^41^0^0^|+|22^Locked^QAM256^21^549000000^2^40^0^0^|+|23^Locked^QAM256^22^555000000^2^41^0^0^|+|24^Locked^QAM256^23^561000000^3^41^0^0^|+|25^Locked^OFDM PLC^159^663000000^3^41^3684625135^0^|+|26^Locked^OFDM PLC^160^807000000^3^41^435128971^0^",
+      "GetCustomerStatusDownstreamChannelInfoResult": "OK"
+    },
+    "GetCustomerStatusUpstreamChannelInfoResponse": {
+      "CustomerConnUpstreamChannel": "1^Locked^SC-QAM^1^6400000^38400000^47.0^|+|2^Locked^SC-QAM^2^6400000^32000000^47.0^|+|3^Locked^SC-QAM^3^6400000^25600000^47.5^|+|4^Locked^SC-QAM^4^6400000^19200000^47.0^|+|5^Locked^OFDMA^7^34000000^41800000^40.0^",
+      "GetCustomerStatusUpstreamChannelInfoResult": "OK"
+    },
+    "GetMultipleHNAPsResult": "OK"
+  }
+}

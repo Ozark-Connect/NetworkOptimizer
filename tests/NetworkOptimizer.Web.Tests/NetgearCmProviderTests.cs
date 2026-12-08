@@ -238,9 +238,8 @@ public class NetgearCmProviderTests
         ofdm.Frequency.Should().Be(690000000);
         ofdm.Power.Should().Be(8.98);
         ofdm.Snr.Should().Be(43.4);
-        // OFDM codeword counts (billions) are intentionally left out of the FEC aggregates.
-        ofdm.Correctables.Should().Be(0);
-        ofdm.Uncorrectables.Should().Be(0);
+        ofdm.Correctables.Should().Be(63946208630);
+        ofdm.Uncorrectables.Should().Be(3923);
     }
 
     [Fact]
@@ -279,11 +278,95 @@ public class NetgearCmProviderTests
         // Averages span SC-QAM + OFDM downstream and ATDMA + OFDMA upstream, locked only.
         stats.DownstreamPowerAvgDbmv.Should().BeApproximately((8.7 + 8 + 8.98) / 3, 0.0001);
         stats.DownstreamSnrAvgDb.Should().BeApproximately((44.1 + 43.9 + 43.4) / 3, 0.0001);
-        stats.UpstreamPowerAvgDbmv.Should().BeApproximately((39.5 + 37.5) / 2, 0.0001);
+        // OFDMA power is left out while an SC-QAM upstream is locked.
+        stats.UpstreamPowerAvgDbmv.Should().BeApproximately(39.5, 0.0001);
 
-        // FEC totals come from the SC-QAM channels only (OFDM counts excluded).
-        stats.TotalCorrectables.Should().Be(336 + 445);
-        stats.TotalUncorrectables.Should().Be(22 + 1004);
+        // FEC totals cover every downstream channel, as the modem's page does; the OFDM part is split out.
+        stats.TotalCorrectables.Should().Be(336 + 445 + 63946208630);
+        stats.TotalUncorrectables.Should().Be(22 + 1004 + 3923);
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((63946208630L, 3923L));
+    }
+
+    // ----- Captured status pages -----
+    // Fixtures derive from captures published by solentlabs/cable_modem_monitor (MIT).
+
+    private static string CapturedPage(string name) =>
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CableModem", "Fixtures", name));
+
+    [Fact]
+    public void ParseDocsisStatus_Cm1200ScriptOfdmSkipsTheCommentedSample()
+    {
+        // Each OFDM Init function holds a single-quoted sample inside /* */ ahead of the live list.
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1200-docsis-status.html"), Context);
+
+        stats.DownstreamChannels.Where(c => c.Modulation == "OFDM" && c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.Frequency, c.Power, c.Snr))
+            .Should().Equal((1, 380_000_000L, (double?)7.7, (double?)44.6));
+        stats.UpstreamChannels.Where(c => c.ChannelType == "OFDMA" && c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.Frequency, c.Power))
+            .Should().Equal((1, 19_725_000L, (double?)44.5));
+        stats.DownstreamChannels.Count(c => c.LockStatus == "Locked").Should().Be(32);
+        // The OFDM channel's codewords match the modem's own page (solentlabs' expected values).
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((6302798190L, 4584L));
+        stats.TotalCorrectables.Should().Be(292189 + 6302798190);
+        stats.TotalUncorrectables.Should().Be(164583 + 4584);
+    }
+
+    [Fact]
+    public void ParseDocsisStatus_Cm2050VWholePageSkipsTheCommentedSample()
+    {
+        // The whole DocsisStatus.htm, commented samples kept: Cm2050VHtml above is trimmed without them.
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm2050v-docsis-status.html"), Context);
+
+        stats.DownstreamChannels.Where(c => c.Modulation == "OFDM" && c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.Frequency, c.Power, c.Snr, c.Correctables, c.Uncorrectables))
+            .Should().Equal(
+                (193, 690_000_000L, (double?)8.98, (double?)43.4, 63946208630L, 3923L),
+                (194, 957_000_000L, (double?)8.98, (double?)40.8, 15756902598L, 118L));
+        stats.UpstreamChannels.Where(c => c.ChannelType == "OFDMA" && c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.Frequency, c.Power))
+            .Should().Equal((41, 36_200_000L, (double?)37.5));
+        // solentlabs' expected output: 34 locked downstream, 5 locked upstream.
+        stats.LockedDsChannels.Should().Be(34);
+        stats.LockedUsChannels.Should().Be(5);
+    }
+
+    [Fact]
+    public void ParseDocsisStatus_Cm1100ReadsCodewordColumns()
+    {
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1100-docsis-status.html"), Context);
+
+        var first = stats.DownstreamChannels[0];
+        (first.ChannelId, first.Frequency, first.Correctables, first.Uncorrectables)
+            .Should().Be((4, 447_000_000L, 13L, 0L));
+        stats.DownstreamChannels.Single(c => c.ChannelId == 5).Uncorrectables.Should().Be(2728);
+    }
+
+    [Fact]
+    public void ParseDocsisStatus_Cm1100ReadsServerRenderedOfdmTables()
+    {
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1100-docsis-status.html"), Context);
+
+        var ofdm = stats.DownstreamChannels.Single(c => c.Modulation == "OFDM" && c.LockStatus == "Locked");
+        (ofdm.ChannelId, ofdm.Frequency, ofdm.Power, ofdm.Snr).Should().Be((193, 957_000_000L, (double?)-5.5, (double?)40.3));
+        (ofdm.Correctables, ofdm.Uncorrectables).Should().Be((17150874220L, 48L));
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((17150874220L, 48L));
+
+        stats.UpstreamChannels.Where(c => c.ChannelType == "OFDMA").Should().OnlyContain(c => c.LockStatus == "Not Locked");
+    }
+
+    [Fact]
+    public void ParseDocsisStatus_Cm1100UpstreamTypeComesFromTheModulationColumn()
+    {
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1100-docsis-status.html"), Context);
+
+        stats.UpstreamChannels.Where(c => c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.ChannelType, c.Frequency, c.Power))
+            .Should().Equal(
+                (17, "ATDMA", 16_400_000L, (double?)55.0),
+                (18, "ATDMA", 22_800_000L, 56.0),
+                (19, "ATDMA", 29_200_000L, 55.8),
+                (20, "ATDMA", 35_600_000L, 55.5));
     }
 
     // ----- Raw-socket fallback (FetchViaRawSocketAsync) -----
@@ -570,6 +653,181 @@ public class NetgearCmProviderTests
         result.Success.Should().BeTrue(result.FailureReason);
         server.Requests.Should().Contain(r => r.Method == "POST" && r.Path == "/goform/Login");
         server.Requests.Should().NotContain(r => r.Path.Contains("Genie"));
+    }
+
+    /// <summary>
+    /// The CM2000/CM2500/CM3000 firmware as captured: HTTPS with a self-signed certificate, the
+    /// login form's ?id= rotating on every page load, and every login outcome a 302 told apart only
+    /// by its Location (index.htm accepted, Login.htm wrong password, ErrorMsg.htm stale id).
+    /// </summary>
+    private sealed class Cm2000Firmware(string origin = "https://192.0.2.10:443")
+    {
+        private int _issued = 124202319;
+        private string? _currentId;
+        public bool SignedIn { get; private set; }
+
+        /// <summary>Refuses this many correct sign-ins first, as while another admin session holds the modem.</summary>
+        public int RefuseCorrectSignIns { get; set; }
+
+        public CableModem.HttpTestDevice.Reply Respond(CableModem.HttpTestDevice.Request r)
+        {
+            switch (r.Method, r.Path)
+            {
+                case ("GET", "/"):
+                case ("GET", "/Login.htm"):
+                    _currentId = (++_issued).ToString();
+                    return new($"<html><form method=\"post\" action=\"/goform/Login?id={_currentId}\"></form></html>",
+                        SetCookies: ["XSRF_TOKEN=1234abcd; Path=/"]);
+                case ("POST", "/goform/Login"):
+                    var id = r.Target.Split("id=").ElementAtOrDefault(1);
+                    if (id == null || id != _currentId)
+                        return new("", 302, Location: $"{origin}/ErrorMsg.htm");
+                    if (r.Form.GetValueOrDefault("loginName") != "admin" || r.Form.GetValueOrDefault("loginPassword") != "secret")
+                        return new("", 302, Location: $"{origin}/Login.htm");
+                    if (RefuseCorrectSignIns > 0)
+                    {
+                        RefuseCorrectSignIns--;
+                        return new("", 302, Location: $"{origin}/Login.htm");
+                    }
+                    SignedIn = true;
+                    return new("", 302, Location: $"{origin}/index.htm");
+                case ("GET", "/index.htm"):
+                case ("GET", "/ErrorMsg.htm"):
+                    return new("<html></html>");
+                case ("GET", "/DocsisStatus.htm"):
+                    // Before sign-in the status URL serves the login page.
+                    return SignedIn ? new(Cm2050VHtml) : Respond(r with { Target = "/" });
+                default:
+                    return new("", 404);
+            }
+        }
+    }
+
+    private static CmPollContext HttpsContext(IDeviceDialer dialer, string password) => new()
+    {
+        Id = 1,
+        Name = "TestModem",
+        Host = "192.0.2.10",
+        Port = 443,
+        Username = "admin",
+        Password = password,
+        Dialer = dialer,
+    };
+
+    [Fact]
+    public async Task PollAsync_Cm2000OverHttps_PostsTheLoginPagesIdAndReadsTheStatusPage()
+    {
+        var firmware = new Cm2000Firmware();
+        await using var device = new CableModem.HttpTestDevice(tls: true) { Respond = firmware.Respond };
+
+        var result = await NewProvider().PollAsync(HttpsContext(device, "secret"));
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        result.Stats!.DownstreamChannels.Should().NotBeEmpty();
+        var login = device.Requests.Should().ContainSingle(r => r.Method == "POST").Subject;
+        login.Header("Cookie").Should().Contain("XSRF_TOKEN=1234abcd");
+        device.Requests.Should().NotContain(r => r.Path.Contains("Genie"));
+    }
+
+    [Fact]
+    public async Task PollAsync_Cm2000OverHttps_WrongPasswordFails()
+    {
+        var firmware = new Cm2000Firmware();
+        await using var device = new CableModem.HttpTestDevice(tls: true) { Respond = firmware.Respond };
+
+        var result = await NewProvider().PollAsync(HttpsContext(device, "wrong"));
+
+        result.Success.Should().BeFalse();
+        result.FailureReason.Should().NotBeNullOrEmpty();
+        firmware.SignedIn.Should().BeFalse();
+        result.FailureReason.Should().Contain("rejected the sign-in");
+        var (tested, message) = await NewProvider().TestConnectionAsync(HttpsContext(device, "wrong"));
+        tested.Should().BeFalse();
+        message.Should().Be("Authentication failed - check username/password");
+    }
+
+    [Fact]
+    public async Task PollAsync_Cm3000OverHttpDefaultPath_WrongPasswordFailsAndNamesTheSignIn()
+    {
+        // CM3000 / CM2050V captures are port 80. A refusal retries like any 401, then the poll
+        // fails naming the sign-in, never reading the login page as an empty status page.
+        var firmware = new Cm2000Firmware("http://192.0.2.10");
+        await using var device = new CableModem.HttpTestDevice { Respond = firmware.Respond };
+        var context = HttpsContext(device, "wrong") with { Port = 80 };
+
+        var result = await NewProvider().PollAsync(context);
+
+        result.Success.Should().BeFalse();
+        result.FailureReason.Should().Contain("rejected the sign-in");
+        device.Requests.Count(r => r.Method == "POST" && r.Path == "/goform/Login").Should().BeGreaterThan(1);
+    }
+
+    [Fact]
+    public async Task PollAsync_FormSignInRefusedWhileAnotherSessionHoldsTheModem_RetriesAndSucceeds()
+    {
+        // A modem that allows one admin session refuses a correct password while another holds it.
+        var firmware = new Cm2000Firmware() { RefuseCorrectSignIns = 1 };
+        await using var device = new CableModem.HttpTestDevice(tls: true) { Respond = firmware.Respond };
+
+        var result = await NewProvider().PollAsync(HttpsContext(device, "secret"));
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        result.Stats!.DownstreamChannels.Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public async Task PollAsync_CachedBasicComboRefusedOnce_RetriesAndSucceeds()
+    {
+        var refuseNext = false;
+        await using var device = new CableModem.HttpTestDevice
+        {
+            Respond = r =>
+            {
+                if (r.Path != "/DocsisStatus.asp" || r.Header("Authorization") == null)
+                    return new("", 404);
+                if (refuseNext)
+                {
+                    refuseNext = false;
+                    return new("", 401);
+                }
+                return new(ServerRenderedHtml);
+            },
+        };
+        var provider = NewProvider();
+        var context = HttpsContext(device, "secret") with { Port = 80 };
+        (await provider.PollAsync(context)).Success.Should().BeTrue();
+        refuseNext = true;
+
+        var result = await provider.PollAsync(context);
+
+        result.Success.Should().BeTrue(result.FailureReason);
+    }
+
+    [Fact]
+    public async Task PollAsync_CachedBasicComboAlwaysRefused_FinalFullMatrixFindsFormLoginAndCachesIt()
+    {
+        var basicWorks = true;
+        var firmware = new Cm2000Firmware("http://192.0.2.10");
+        await using var device = new CableModem.HttpTestDevice
+        {
+            Respond = r =>
+            {
+                if (r.Path == "/DocsisStatus.asp")
+                    return basicWorks && r.Header("Authorization") != null ? new(ServerRenderedHtml) : new("", 401);
+                return firmware.Respond(r);
+            },
+        };
+        var provider = NewProvider();
+        var context = HttpsContext(device, "secret") with { Port = 80 };
+        (await provider.PollAsync(context)).Success.Should().BeTrue();
+        basicWorks = false;
+
+        var result = await provider.PollAsync(context);
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        firmware.SignedIn.Should().BeTrue();
+        provider.ResolveAttempts(context, fullMatrix: false).Should().Equal(
+            ("/DocsisStatus.htm", NetgearCmProvider.NetgearAuth.FormLogin));
     }
 
     [Fact]

@@ -328,6 +328,25 @@ public class PhysicalLinkResolver
         return known.All(s => s == PonLinkState.Operation);
     }
 
+    /// <summary>
+    /// The window's OFDM codeword deltas, or nulls when any counted point lacks them. All or nothing:
+    /// a point from before the OFDM split would put its OFDM codewords in the SC-QAM part.
+    /// </summary>
+    internal static (long? Correctables, long? Uncorrectables) SumOfdmDeltas(IReadOnlyList<MonitoringInfluxClient.CmPoint> pts)
+    {
+        var counted = pts.Where(p => p.CorrDelta.HasValue || p.UncorrDelta.HasValue).ToList();
+        if (counted.Count == 0 || !counted.All(p => p.OfdmCorrDelta.HasValue && p.OfdmUncorrDelta.HasValue))
+            return (null, null);
+        return (counted.Sum(p => p.OfdmCorrDelta!.Value), counted.Sum(p => p.OfdmUncorrDelta!.Value));
+    }
+
+    /// <summary>
+    /// An OFDMA upstream is active only when locked: some modems list unlocked OFDMA placeholder rows
+    /// on plants that run none.
+    /// </summary>
+    internal static bool HasLockedOfdma(IEnumerable<UsChannel> upstream) =>
+        upstream.Any(ch => ch.IsOfdma() && ch.LockStatus.Equals("Locked", StringComparison.OrdinalIgnoreCase));
+
     private async Task<PhysicalLinkInput?> AssembleCableModemAsync(
         Cand c, int cmId, DateTime windowStart, DateTime windowEnd, TimeSpan aggregate, CancellationToken ct)
     {
@@ -338,6 +357,7 @@ public class PhysicalLinkResolver
         var lockedDs = pts.LastOrDefault(p => p.LockedDsChannels.HasValue)?.LockedDsChannels;
         var peakDs = pts.Where(p => p.LockedDsChannels.HasValue).Select(p => p.LockedDsChannels!.Value)
             .DefaultIfEmpty().Max();
+        var (ofdmCorr, ofdmUncorr) = SumOfdmDeltas(pts);
 
         return new PhysicalLinkInput
         {
@@ -348,11 +368,11 @@ public class PhysicalLinkResolver
             UsPowerDbmv = Median(pts.Where(p => p.UsPowerAvgDbmv.HasValue).Select(p => p.UsPowerAvgDbmv!.Value).ToList()),
             CorrectablesDelta = pts.Where(p => p.CorrDelta.HasValue).Sum(p => p.CorrDelta!.Value),
             UncorrectablesDelta = pts.Where(p => p.UncorrDelta.HasValue).Sum(p => p.UncorrDelta!.Value),
+            OfdmCorrectablesDelta = ofdmCorr,
+            OfdmUncorrectablesDelta = ofdmUncorr,
             LockedDsChannels = lockedDs,
             PeakDsChannels = peakDs > 0 ? peakDs : null,
-            OfdmaActive = live != null
-                ? live.UpstreamChannels.Any(ch => (ch.ChannelType ?? "").Contains("OFDMA", StringComparison.OrdinalIgnoreCase))
-                : null,
+            OfdmaActive = live != null ? HasLockedOfdma(live.UpstreamChannels) : null,
             ModemModel = string.IsNullOrWhiteSpace(live?.DeviceModel) ? null : live!.DeviceModel,
             WindowDays = (windowEnd - windowStart).TotalDays
         };

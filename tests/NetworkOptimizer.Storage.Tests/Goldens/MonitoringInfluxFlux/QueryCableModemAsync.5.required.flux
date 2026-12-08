@@ -10,7 +10,7 @@ deltas = from(bucket: "network_monitoring_longterm")
   |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T12:00:00Z)
   |> filter(fn: (r) => r._measurement == "cable_modem")
   
-  |> filter(fn: (r) => r._field == "correctables_delta" or r._field == "uncorrectables_delta")
+  |> filter(fn: (r) => r._field == "correctables_delta" or r._field == "uncorrectables_delta" or r._field == "ofdm_correctables_delta" or r._field == "ofdm_uncorrectables_delta")
   |> aggregateWindow(every: 48s, fn: sum, createEmpty: false)
 
 union(tables: [gauges, deltas])

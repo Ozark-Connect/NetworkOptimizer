@@ -329,31 +329,22 @@ public static class PhysicalLinkScorer
         // moderate ratio with a low rate is normal - only a high rate (or a dominant ratio) drags it.
         if (input.CorrectablesDelta is long corr && input.UncorrectablesDelta is long unc)
         {
-            var denom = corr + unc;
-            var ratio = denom > 0 ? (double)unc / denom : 0.0;
-            var ratioScore = denom <= 0 ? 100.0 : ScoreCurve.Interpolate(ratio,
-                (0, 100), (DocsisHealthThresholds.FecUncorrRatioGood, 90), (DocsisHealthThresholds.FecUncorrRatioPoor, 0));
-
-            var rateGood = isOfdm ? DocsisHealthThresholds.UncorrPerDayGoodOfdm : DocsisHealthThresholds.UncorrPerDayGoodScQam;
-            var ratePoor = isOfdm ? DocsisHealthThresholds.UncorrPerDayPoorOfdm : DocsisHealthThresholds.UncorrPerDayPoorScQam;
-            var uncPerDay = input.WindowDays > 0 ? unc / input.WindowDays : 0.0;
-            var rateScore = ScoreCurve.Interpolate(uncPerDay, (0, 100), (rateGood, 92), (ratePoor, 25), (ratePoor * 10, 0));
-
-            parts.Add((0.5 * ratioScore + 0.5 * rateScore, 0.30));
+            var fec = ScoreFec(corr, unc, input.OfdmCorrectablesDelta, input.OfdmUncorrectablesDelta, input.WindowDays, isOfdm);
+            parts.Add((fec.Score, 0.30));
             detailBits.Add(unc == 0
                 ? "FEC clean"
-                : $"FEC {(ratio * 100).ToString("0.#", CultureInfo.InvariantCulture)}% uncorr (~{uncPerDay.ToString("0", CultureInfo.InvariantCulture)}/day)");
+                : $"FEC {Percent(fec.Ratio)}% uncorr ({fec.RateText})");
 
             // Issue when uncorrectables dominate the errored codewords (>40%) or the rate is clearly high.
-            if (unc > 0 && (ratio > DocsisHealthThresholds.FecUncorrRatioIssue || uncPerDay >= ratePoor))
+            if (unc > 0 && (fec.RatioHigh || fec.RatePoor))
             {
                 transientAnomaly = true;
                 issues.Add(new IspHealthIssue
                 {
                     Severity = IspIssueSeverity.Warning,
                     Title = "DOCSIS: uncorrectable errors",
-                    Description = $"{input.SourceName} uncorrectable codewords are {(ratio * 100).ToString("0.#", CultureInfo.InvariantCulture)}% of errored codewords"
-                                  + (uncPerDay > 0 ? $" (~{uncPerDay.ToString("0", CultureInfo.InvariantCulture)}/day)" : "") + ".",
+                    Description = $"{input.SourceName} uncorrectable codewords are {Percent(fec.Ratio)}% of errored codewords"
+                                  + (fec.AnyRate ? $" ({fec.RateText})" : "") + ".",
                     Recommendation = "Sustained uncorrectables mean data loss; check downstream SNR and the coax/connectors for ingress."
                 });
             }
@@ -444,6 +435,63 @@ public static class PhysicalLinkScorer
         return new PhysicalLinkResult(
             Factor(factorWeight, (int)Math.Round(score), string.Join(", ", valueBits), desc), issues);
     }
+
+    /// <summary>The FEC sub-score and what the description shows for it.</summary>
+    /// <param name="Score">50% ratio half + 50% rate half, 0-100.</param>
+    /// <param name="Ratio">Uncorrectables over errored codewords (SC-QAM only when split).</param>
+    /// <param name="RatioHigh">The ratio is over the issue line, on enough uncorrectables to judge it.</param>
+    /// <param name="RatePoor">A rate reached its poor threshold.</param>
+    /// <param name="AnyRate">Some uncorrectables per day to show.</param>
+    /// <param name="RateText">The per-day figure(s), e.g. "~12/day".</param>
+    internal readonly record struct FecScore(double Score, double Ratio, bool RatioHigh, bool RatePoor, bool AnyRate, string RateText);
+
+    /// <summary>
+    /// FEC sub-score. With the OFDM part known, the ratio half reads SC-QAM only (OFDM's LDPC runs
+    /// billions of correcteds that would hide SC-QAM damage), and each part's rate is scored on its
+    /// own thresholds, the lower winning. Without it (history before the split), the totals score
+    /// on the plant generation's thresholds.
+    /// </summary>
+    internal static FecScore ScoreFec(long corr, long unc, long? ofdmCorr, long? ofdmUnc, double windowDays, bool isOfdm)
+    {
+        var split = ofdmCorr.HasValue && ofdmUnc.HasValue;
+        var scCorr = split ? Math.Max(0, corr - ofdmCorr!.Value) : corr;
+        var scUnc = split ? Math.Max(0, unc - ofdmUnc!.Value) : unc;
+
+        double PerDay(long n) => windowDays > 0 ? n / windowDays : 0.0;
+
+        var denom = scCorr + scUnc;
+        var ratio = denom > 0 ? (double)scUnc / denom : 0.0;
+        // The ratio is judged only from the SC-QAM good rate up: below it the rate already reads fine,
+        // and a quiet or lightly impaired plant sits at 30-60% without anything to fix.
+        var judged = denom > 0 && PerDay(scUnc) >= DocsisHealthThresholds.UncorrPerDayGoodScQam;
+        var ratioScore = !judged ? 100.0 : ScoreCurve.Interpolate(ratio,
+            (0, 100), (DocsisHealthThresholds.FecUncorrRatioGood, 90), (DocsisHealthThresholds.FecUncorrRatioPoor, 0));
+        var ratioHigh = judged && ratio > DocsisHealthThresholds.FecUncorrRatioIssue;
+        static string Day(double perDay) => $"~{perDay.ToString("0", CultureInfo.InvariantCulture)}/day";
+        static double Rate(double perDay, double good, double poor) =>
+            ScoreCurve.Interpolate(perDay, (0, 100), (good, 92), (poor, 25), (poor * 10, 0));
+
+        if (!split)
+        {
+            var good = isOfdm ? DocsisHealthThresholds.UncorrPerDayGoodOfdm : DocsisHealthThresholds.UncorrPerDayGoodScQam;
+            var poor = isOfdm ? DocsisHealthThresholds.UncorrPerDayPoorOfdm : DocsisHealthThresholds.UncorrPerDayPoorScQam;
+            var perDay = PerDay(unc);
+            return new FecScore(0.5 * ratioScore + 0.5 * Rate(perDay, good, poor), ratio, ratioHigh,
+                perDay >= poor, perDay > 0, Day(perDay));
+        }
+
+        var scPerDay = PerDay(scUnc);
+        var ofdmPerDay = PerDay(ofdmUnc!.Value);
+        var rateScore = Math.Min(
+            Rate(scPerDay, DocsisHealthThresholds.UncorrPerDayGoodScQam, DocsisHealthThresholds.UncorrPerDayPoorScQam),
+            Rate(ofdmPerDay, DocsisHealthThresholds.UncorrPerDayGoodOfdm, DocsisHealthThresholds.UncorrPerDayPoorOfdm));
+        var ratePoor = scPerDay >= DocsisHealthThresholds.UncorrPerDayPoorScQam
+                       || ofdmPerDay >= DocsisHealthThresholds.UncorrPerDayPoorOfdm;
+        var text = ofdmUnc.Value > 0 ? $"{Day(scPerDay)} SC-QAM, {Day(ofdmPerDay)} OFDM" : Day(scPerDay);
+        return new FecScore(0.5 * ratioScore + 0.5 * rateScore, ratio, ratioHigh, ratePoor, scPerDay > 0 || ofdmPerDay > 0, text);
+    }
+
+    private static string Percent(double ratio) => (ratio * 100).ToString("0.#", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Plant generation: an active OFDMA upstream channel (live snapshot) is authoritative;

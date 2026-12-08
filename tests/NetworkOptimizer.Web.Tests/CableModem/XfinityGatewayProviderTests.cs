@@ -213,10 +213,41 @@ public class XfinityGatewayProviderTests
         ofdm.Uncorrectables.Should().Be(4183);
     }
 
+    [Fact]
+    public void ParseNetworkSetup_Xb8_ReadsTheRealCgm4981Page()
+    {
+        var stats = CreateProvider()
+            .ParseNetworkSetup(Fixture("xfinity-cgm4981-network-setup.html"), Context());
+
+        stats.DownstreamChannels.Should().HaveCount(34);
+        stats.DownstreamChannels[0].Should().BeEquivalentTo(new
+        {
+            ChannelId = 37,
+            LockStatus = "Locked",
+            Frequency = 189_000_000L,
+            Snr = 41.0,
+            Power = 2.1,
+            Modulation = "256 QAM",
+        });
+        stats.DownstreamChannels.Where(ch => ch.Modulation == "OFDM")
+            .Select(ch => (ch.ChannelId, ch.Frequency))
+            .Should().Equal((159, 300_000_000L), (160, 950_000_000L));
+
+        // Channel 37 is the primary; its codeword column repeats OFDM channel 160's.
+        stats.DownstreamChannels[0].Correctables.Should().Be(0);
+        stats.DownstreamChannels.Single(ch => ch.ChannelId == 160).Correctables.Should().Be(2_268_980_538);
+        stats.DownstreamChannels.Single(ch => ch.ChannelId == 26).Should().BeEquivalentTo(new { Correctables = 50L, Uncorrectables = 36L });
+
+        stats.UpstreamChannels.Should().HaveCount(5);
+        stats.UpstreamChannels[0].Should().BeEquivalentTo(new { ChannelId = 1, Frequency = 17_000_000L, Power = 39.3, SymbolRate = 5120L });
+        stats.UpstreamChannels[^1].Should().BeEquivalentTo(new { ChannelId = 6, ChannelType = "OFDMA", Power = 36.5 });
+    }
+
     [Theory]
     [InlineData("comcast-business-cga4332.html", "CBR (CGA4332COM)")]
     [InlineData("xfinity-xb10-network-setup.html", "XB10 (SG417DBCT)")]
     [InlineData("xfinity-xb7-cgm4331-network-setup.html", "XB7 (CGM4331COM)")]
+    [InlineData("xfinity-cgm4981-network-setup.html", "XB8 (CGM4981COM)")]
     public void ParseNetworkSetup_PairsProductTypeWithTheModelNumber(string fixture, string expected)
     {
         var stats = CreateProvider().ParseNetworkSetup(Fixture(fixture), Context());
@@ -277,6 +308,63 @@ public class XfinityGatewayProviderTests
     [InlineData(443, "https://192.0.2.10")]
     public void BuildBaseUrl_Port443MeansHttps(int port, string expected)
     {
-        XfinityGatewayProvider.BuildBaseUrl(Context(port: port)).Should().Be(expected);
+        CmHttp.BaseUrl(Context(port: port)).Should().Be(expected);
+    }
+
+    // ---- Sign-in, as the XB6/XB8/XB10 captures show it ----
+
+    /// <summary>
+    /// The .jst firmware: the login form posts to check.jst, which answers 302 to the relative
+    /// at_a_glance.jst and sets DUKSID (marked secure on HTTPS). Pages without the session cookie
+    /// serve the login form again.
+    /// </summary>
+    private static Func<HttpTestDevice.Request, HttpTestDevice.Reply> JstFirmware(bool tls)
+    {
+        const string loginForm = "<form action=\"check.jst\" method=\"post\" id=\"pageForm\"></form>";
+        var secure = tls ? "; secure" : "";
+        return r =>
+        {
+            var signedIn = r.Header("Cookie")?.Contains("DUKSID=0123abcd") == true;
+            return (r.Method, r.Path) switch
+            {
+                ("POST", "/check.jst") when r.Form.GetValueOrDefault("username") == "admin"
+                    && r.Form.GetValueOrDefault("password") == "secret"
+                    => new("", 302, SetCookies: [$"DUKSID=0123abcd{secure}; httponly"], Location: "at_a_glance.jst"),
+                ("POST", "/check.jst") => new("", 302, Location: "index.jst"),
+                ("GET", "/network_setup.jst") when signedIn => new(Fixture("xfinity-xb10-network-setup.html")),
+                ("GET", _) when r.Path != "/network_setup.jst" && signedIn => new("<html></html>"),
+                ("GET", _) => new(loginForm),
+                _ => new("", 404),
+            };
+        };
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Poll_SignsInThroughCheckJst_AndReadsNetworkSetup(bool tls)
+    {
+        await using var device = new HttpTestDevice(tls) { Respond = JstFirmware(tls) };
+        var context = Context(port: tls ? 443 : 80) with { Username = "admin", Password = "secret", Dialer = device };
+
+        var result = await CreateProvider().PollAsync(context);
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        result.Stats!.DownstreamChannels.Should().NotBeEmpty();
+        var login = device.Requests.Should().ContainSingle(r => r.Method == "POST").Subject;
+        login.Path.Should().Be("/check.jst");
+        login.Form.Should().Contain("username", "admin").And.Contain("password", "secret");
+        device.Requests.Single(r => r.Path == "/network_setup.jst").Header("Cookie").Should().Contain("DUKSID=0123abcd");
+    }
+
+    [Fact]
+    public async Task Poll_WrongPasswordDoesNotReadTheLoginFormAsData()
+    {
+        await using var device = new HttpTestDevice(tls: true) { Respond = JstFirmware(tls: true) };
+        var context = Context(port: 443) with { Username = "admin", Password = "wrong", Dialer = device };
+
+        var result = await CreateProvider().PollAsync(context);
+
+        result.Success.Should().BeFalse();
     }
 }

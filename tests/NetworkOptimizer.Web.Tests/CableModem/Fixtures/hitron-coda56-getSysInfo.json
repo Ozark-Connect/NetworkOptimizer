@@ -1,0 +1,17 @@
+[
+{
+"hwVersion":"1A",
+"swVersion":"7.3.5.3.2b1",
+"serialNumber":"***SERIAL_NUMBER***",
+"rfMac":"XX:XX:XX:XX:XX:XX",
+"wanIp":"TODO",
+"systemUptime":"479h:40m:38s",
+"systemTime":"Sat Jan 03, 2026, 15:14:22",
+"timezone":"--",
+"WRecPkt":"TODO",
+"WSendPkt":"TODO",
+"lanIp":"TODO",
+"LRecPkt":"TODO",
+"LSendPkt":"TODO"
+}
+]

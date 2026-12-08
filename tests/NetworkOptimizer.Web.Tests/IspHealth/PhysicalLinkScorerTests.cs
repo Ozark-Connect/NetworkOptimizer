@@ -273,6 +273,86 @@ public class PhysicalLinkScorerTests
             WindowDays = windowDays
         }, expectedUp, Weight);
 
+    private static PhysicalLinkResult ScoreDocsisSplit(long scCorr, long scUnc, long ofdmCorr, long ofdmUnc,
+        bool? ofdma = true, double windowDays = 2.0) =>
+        PhysicalLinkScorer.Score(new PhysicalLinkInput
+        {
+            Medium = PhysicalMedium.Docsis,
+            SourceName = "Test CM",
+            DsSnrDb = 40,
+            DsPowerDbmv = 0,
+            UsPowerDbmv = 44,
+            CorrectablesDelta = scCorr + ofdmCorr,
+            UncorrectablesDelta = scUnc + ofdmUnc,
+            OfdmCorrectablesDelta = ofdmCorr,
+            OfdmUncorrectablesDelta = ofdmUnc,
+            LockedDsChannels = 32,
+            PeakDsChannels = 32,
+            OfdmaActive = ofdma,
+            WindowDays = windowDays
+        }, null, Weight);
+
+    private const string FecIssue = "DOCSIS: uncorrectable errors";
+
+    [Fact]
+    public void Docsis_scqam_damage_hidden_behind_ofdm_correcteds_is_found_once_split()
+    {
+        // A CGA437A's day: 2,471,879,577 OFDM correcteds against 21,000 SC-QAM, with 30,000 SC-QAM
+        // uncorrectables. In the totals the ratio is about 0; the SC-QAM part alone is 59%.
+        const long ofdmCorr = 2_471_879_577, scCorr = 21_000, scUnc = 30_000;
+
+        var legacy = ScoreDocsis(corr: scCorr + ofdmCorr, unc: scUnc);
+        var split = ScoreDocsisSplit(scCorr, scUnc, ofdmCorr, ofdmUnc: 0);
+
+        legacy.Issues.Should().NotContain(i => i.Title == FecIssue);
+        split.Issues.Should().ContainSingle(i => i.Title == FecIssue)
+            .Which.Description.Should().Contain("58.8% of errored codewords");
+        split.Factor.Score!.Value.Should().BeLessThan(legacy.Factor.Score!.Value);
+    }
+
+    [Fact]
+    public void Docsis_ofdm_only_uncorrectables_score_on_the_ofdm_thresholds()
+    {
+        // 15,000 OFDM uncorrectables a day is under the OFDM good line (20,000), even on a plant
+        // the scorer reads as 3.0, where the totals would meet the SC-QAM poor line.
+        var split = ScoreDocsisSplit(scCorr: 1_000, scUnc: 0, ofdmCorr: 1_000_000_000, ofdmUnc: 30_000, ofdma: false);
+        var legacy = ScoreDocsis(corr: 1_000_001_000, unc: 30_000, ofdma: false);
+
+        split.Issues.Should().BeEmpty();
+        split.Factor.Description.Should().Contain("~0/day SC-QAM, ~15000/day OFDM");
+        split.Factor.Score!.Value.Should().BeGreaterThan(legacy.Factor.Score!.Value);
+    }
+
+    [Fact]
+    public void Docsis_ofdm_uncorrectables_past_the_ofdm_poor_line_raise_the_issue()
+    {
+        var result = ScoreDocsisSplit(scCorr: 1_000, scUnc: 0, ofdmCorr: 1_000_000_000, ofdmUnc: 500_000);
+
+        result.Issues.Should().ContainSingle(i => i.Title == FecIssue)
+            .Which.Description.Should().Contain("~250000/day OFDM");
+    }
+
+    [Fact]
+    public void Docsis_window_without_the_ofdm_split_scores_on_the_totals()
+    {
+        // History written before the split carries no OFDM part: the totals score as before it.
+        var fec = PhysicalLinkScorer.ScoreFec(1_000_000, 30_000, ofdmCorr: null, ofdmUnc: null, windowDays: 2, isOfdm: true);
+
+        fec.Ratio.Should().BeApproximately(30_000.0 / 1_030_000, 1e-12);
+        fec.RateText.Should().Be("~15000/day");
+        ScoreDocsis(corr: 1_000_000, unc: 30_000).Factor.Description.Should().Contain("FEC 2.9% uncorr (~15000/day)");
+    }
+
+    [Fact]
+    public void Docsis_split_scqam_part_never_goes_negative()
+    {
+        // A counter reset can leave the OFDM part above the total for one window.
+        var fec = PhysicalLinkScorer.ScoreFec(100, 5, ofdmCorr: 200, ofdmUnc: 10, windowDays: 1, isOfdm: true);
+
+        fec.Ratio.Should().Be(0);
+        fec.RateText.Should().Be("~0/day SC-QAM, ~10/day OFDM");
+    }
+
     [Fact]
     public void Docsis_healthy_scores_high_with_no_issues()
     {
@@ -312,9 +392,29 @@ public class PhysicalLinkScorerTests
     }
 
     [Fact]
+    public void Docsis_high_ratio_on_a_handful_of_uncorrectables_is_not_judged()
+    {
+        // 3 SC-QAM uncorrectables against 2 correcteds in 2 days: 60%, but too few to mean anything.
+        var split = ScoreDocsisSplit(scCorr: 2, scUnc: 3, ofdmCorr: 1_000_000_000, ofdmUnc: 0);
+        var legacy = ScoreDocsis(corr: 2, unc: 3, ofdma: false);
+
+        split.Issues.Should().NotContain(i => i.Title == FecIssue);
+        legacy.Issues.Should().NotContain(i => i.Title == FecIssue);
+        PhysicalLinkScorer.ScoreFec(2, 3, 0, 0, windowDays: 2, isOfdm: true).Score.Should().BeGreaterThan(99);
+    }
+
+    [Fact]
+    public void Docsis_high_ratio_below_the_good_rate_is_not_judged()
+    {
+        // A 3.0 plant's ordinary day: ~1,000 uncorrectables at 45%. The rate is under the good line.
+        var result = ScoreDocsis(corr: 2_400, unc: 2_000, ofdma: false);
+        result.Issues.Should().NotContain(i => i.Title == FecIssue);
+    }
+
+    [Fact]
     public void Docsis_uncorrectable_ratio_over_40pct_raises_issue()
     {
-        var result = ScoreDocsis(corr: 400, unc: 600, ofdma: true);   // ratio 60% > 40%
+        var result = ScoreDocsis(corr: 4_000, unc: 6_000, ofdma: true);   // ratio 60% > 40%, ~3,000/day
         result.Issues.Should().Contain(i => i.Title.Contains("uncorrectable"));
     }
 

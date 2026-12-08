@@ -16,7 +16,7 @@ public class ArrisSurfboardHnapProviderTests
         var rows = "1^Locked^256QAM^37^189000000^ 2.9^40.9^0^0^|+|" +
                    "34^Locked^OFDM PLC^159^300000000^ 2.2^43.0^1148144748^12^";
 
-        ArrisSurfboardHnapProvider.ParseDownstreamRows(rows, stats);
+        Hnap.ParseDownstreamRows(rows, stats);
 
         stats.DownstreamChannels.Should().HaveCount(2);
         stats.DownstreamChannels[0].Should().BeEquivalentTo(new DsChannel
@@ -43,7 +43,7 @@ public class ArrisSurfboardHnapProviderTests
                    "5^Not Locked^Unknown^0^0^0^-inf^|+|" +
                    "9^Locked^OFDMA^6^44000000^36800000^30.2^";
 
-        ArrisSurfboardHnapProvider.ParseUpstreamRows(rows, stats);
+        Hnap.ParseUpstreamRows(rows, stats);
 
         stats.UpstreamChannels.Should().HaveCount(3);
         stats.UpstreamChannels[0].Should().BeEquivalentTo(new UsChannel
@@ -162,7 +162,7 @@ public class ArrisSurfboardHnapProviderTests
     [Fact]
     public void HmacMd5Hex_ReturnsUppercaseDigestForS33Hnap()
     {
-        var digest = ArrisSurfboardHnapProvider.HmacMd5Hex("key", "The quick brown fox jumps over the lazy dog");
+        var digest = Hnap.Hmac(Hnap.Digest.Md5, "key", "The quick brown fox jumps over the lazy dog");
 
         digest.Should().Be("80070713463E7749B90C2DC24911E275");
     }

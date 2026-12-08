@@ -50,7 +50,8 @@ const fmtMhz = hz => {
     const mhz = hz / 1e6;
     return Number.isInteger(mhz) ? `${mhz}` : mhz.toFixed(mhz < 100 ? 2 : 1).replace(/0+$/, '').replace(/\.$/, '');
 };
-const isOfdm = c => /^OFDMA?$/i.test(c.mod || '') || /^OFDMA?$/i.test(c.type || '');
+// Vendors label OFDM channels "OFDM", "OFDMA", "OFDM PLC", or "OFDM Upstream".
+const isOfdm = c => /^OFDMA?\b/i.test(c.mod || '') || /^OFDMA?\b/i.test(c.type || '');
 
 // ---- Derived facts ----
 

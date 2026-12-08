@@ -95,7 +95,7 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
 
     private async Task<CableModemStats> FetchStatsAsync(CmPollContext context, CancellationToken cancellationToken)
     {
-        var baseUrl = BuildBaseUrl(context);
+        var baseUrl = CmHttp.BaseUrl(context);
         var basePath = string.IsNullOrWhiteSpace(context.StatusPagePath)
             ? DefaultBasePath
             : context.StatusPagePath.TrimEnd('/');
@@ -105,7 +105,8 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
         var downstreamTask = client.GetStringAsync($"{baseUrl}{basePath}/downstream", cancellationToken);
         var upstreamTask = client.GetStringAsync($"{baseUrl}{basePath}/upstream", cancellationToken);
         var modelTask = ReadDeviceModelAsync(client, baseUrl, context.Name, cancellationToken);
-        await Task.WhenAll(downstreamTask, upstreamTask, modelTask);
+        var logTask = ReadEventLogAsync(client, $"{baseUrl}{basePath}/eventlog", context.Name, cancellationToken);
+        await Task.WhenAll(downstreamTask, upstreamTask, modelTask, logTask);
 
         using var downstream = JsonDocument.Parse(downstreamTask.Result);
         using var upstream = JsonDocument.Parse(upstreamTask.Result);
@@ -115,7 +116,77 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
         if (!HasSection(downstream.RootElement, "downstream") || !HasSection(upstream.RootElement, "upstream"))
             throw new InvalidDataException("Response did not contain DOCSIS channel data");
 
-        return Parse(downstream.RootElement, upstream.RootElement, context, modelTask.Result);
+        var stats = Parse(downstream.RootElement, upstream.RootElement, context, modelTask.Result);
+        stats.Events = logTask.Result is { } log ? ParseEventLog(log, stats.Timestamp) : [];
+        return stats;
+    }
+
+    /// <summary>The event log reply, best effort: a failed read never fails the poll.</summary>
+    private async Task<JsonElement?> ReadEventLogAsync(
+        HttpClient client, string url, string name, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(await client.GetStringAsync(url, cancellationToken));
+            return document.RootElement.Clone();
+        }
+        catch (Exception ex) when ((ex is HttpRequestException or JsonException or TaskCanceledException)
+                                   && !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Sagemcom F3896LG {Name}: could not read the event log", name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// /eventlog: newest first, each entry a priority word ("notice"), an ISO 8601 time the hub
+    /// marks as UTC, and the CableLabs message with its CM-MAC trailer.
+    /// </summary>
+    internal static List<CmEvent> ParseEventLog(JsonElement root, DateTime capturedAt)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("eventlog", out var list) || list.ValueKind != JsonValueKind.Array)
+            return [];
+
+        var events = new List<CmEvent>();
+        var stamps = new List<CmEventLog.WallClock?>();
+        foreach (var entry in list.EnumerateArray())
+        {
+            var message = CmHttp.JsonString(entry, "message");
+            if (entry.ValueKind != JsonValueKind.Object || string.IsNullOrWhiteSpace(message))
+                continue;
+
+            var time = CmHttp.JsonString(entry, "time") ?? "";
+            var text = CmEventLog.StripTrailer(message);
+            events.Add(new CmEvent
+            {
+                Level = LevelName(CmHttp.JsonString(entry, "priority") ?? ""),
+                Text = text,
+                Raw = $"{time} {message}",
+                Kind = CmEventLog.Classify(text),
+            });
+            stamps.Add(DateTime.TryParse(time, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)
+                ? new CmEventLog.WallClock(at.Year, at.Month, at.Day, at.TimeOfDay, Utc: true)
+                : null);
+        }
+
+        var (ordered, times) = CmEventLog.OldestFirst(events, CmEventLog.Resolve(stamps, capturedAt, zone: null));
+        CmEventLog.AssignTimes(ordered, times);
+        return ordered;
+    }
+
+    /// <summary>The priority word in the case the other logs use ("notice" reads Notice).</summary>
+    private static string LevelName(string priority)
+    {
+        for (var level = 1; level <= 8; level++)
+        {
+            var name = CmEventLog.PriorityName(level);
+            if (name.Equals(priority, StringComparison.OrdinalIgnoreCase))
+                return name;
+        }
+
+        return priority;
     }
 
     private static bool HasSection(JsonElement root, string name) =>
@@ -190,7 +261,7 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
             {
                 ChannelId = (int)(GetNumber(channel, "channelId") ?? 0),
                 LockStatus = FormatLockStatus(channel),
-                Modulation = isOfdm ? "OFDM" : FormatModulation(GetString(channel, "modulation")),
+                Modulation = isOfdm ? "OFDM" : CmValues.FormatModulation(GetString(channel, "modulation")),
                 // OFDM has no center frequency here, only a first-active-subcarrier index.
                 Frequency = isOfdm ? 0 : (long)(GetNumber(channel, "frequency") ?? 0),
                 Power = GetNumber(channel, "power") / scale,
@@ -253,10 +324,6 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
             ? "Locked"
             : "Not Locked";
 
-    /// <summary>"qam_256" becomes "QAM256", the spelling the HTML-scraped providers carry.</summary>
-    internal static string FormatModulation(string raw) =>
-        raw.Replace("_", "", StringComparison.Ordinal).ToUpperInvariant();
-
     private static string GetString(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(name, out var value) &&
@@ -291,11 +358,4 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
         return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(TimeoutSeconds) };
     }
 
-    private static string BuildBaseUrl(CmPollContext context)
-    {
-        var port = context.Port > 0 ? context.Port : 80;
-        var scheme = port == 443 ? "https" : "http";
-        var suffix = port is 80 or 443 ? "" : $":{port}";
-        return $"{scheme}://{context.Host}{suffix}";
-    }
 }

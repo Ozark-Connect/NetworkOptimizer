@@ -1,0 +1,522 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<title>Status</title>
+<script type="text/javascript"  src="jquery-1.7.1.min.js"></script>
+<script type="text/javascript"  src="json2.js"></script>
+<script type="text/javascript"  src="main_arris.js"></script>
+
+<script type="text/javascript"  src="htmlheader.js"></script>
+</head>
+
+<body>
+<div id="htmlheader"></div>
+	  <!-- Header Area Begin -->
+<div class="header">
+
+<script type="text/javascript"  src="pageheaderA.js"></script>
+
+         <div id="binnacleWrapper1" class="binnacleItems_hide" style="display:none;">
+            <div id="binnacleWrapper2" class="binnacleItems_hide" style="display:none;">
+                <div id="binnacleWrapperLeft"><img src="px1_Ux.png" alt="" class="binnacleWrapperShim"></div>
+                <div id="binnacleWrapperRight"><img src="px1_Ux.png" alt="" class="binnacleWrapperShim"></div>
+                <div id="binnacleWrapperMiddle">
+                    <div id="binnacleInnards">
+                       <div id="binnacleIndicatorWrap"></div>
+                       <div id="binnacleModelName">
+                        <span id="thisModelNumberIs">
+                          <label id="user"> </label>
+                          <label><script type="text/javascript">document.getElementById("user").innerHTML = localStorage.getItem("username"); </script> </label>
+                          <label id="model">, SB8200</label>
+                        </span>
+                       </div>
+                    </div>
+                </div>
+            <!-- end binnacleWrapper1/2 -->
+            </div>
+        </div>
+
+<div id="pageheaderA"></div>
+
+<div id="tmg1"><div id="tmg2"><div id="tmg3"><div id="tmg4"><div id="tmg5"><div id="tmg6">
+<div id="topMenu"></div>
+</div></div></div></div></div></div>
+
+<div id="bg1"><div id="bg2"><div id="bg3"><div id="bg4">
+
+</div>
+	<!-- End Header -->
+
+	<div class="container">
+		<div class="subHeader">
+			<div class="subHeadcontent">Connection</div>
+		</div>
+	<div class="breadcrumbs">
+	<a href="cmconnectionstatus.html">Status</a>Connection </div>
+
+	<div class="content">
+	<div class="introText">
+		<p>The status listed show the connection state of the cable modem. They are used by your service provider to evaluate the operation of the cable modem.</p>
+	</div>
+
+
+			<center>
+			<table class="chTable">
+
+			<tr>
+		<th colspan="3"><strong>Startup Procedure</strong></th>
+			</tr>
+
+			<tr style="color: #007ac2">
+		<td width="44%" ><strong>Procedure</strong></td>
+		<td width="31%" ><strong>Status</strong></td>
+                <td width="25%" ><strong>Comment</strong></td>
+			</tr>
+			<tr>
+		<td>Acquire Downstream Channel</td>
+                        <td>579000000 Hz</td>
+                        <td>Locked</td>
+			</tr>
+
+			<tr>
+		<td>Connectivity State</td>
+                        <td>OK</td>
+                        <td>Operational</td>
+			</tr>
+
+			<tr>
+		<td>Boot State</td>
+                        <td>OK</td>
+                        <td>Operational</td>
+			</tr>
+
+			<!--% GetRgCfgValue("CmProcedureTable"); %-->
+                        <tr>
+		<td >Configuration File</td>
+                        <td>OK</td>
+                        <td>R500_20-1-CM8200A</td>
+			</tr>
+			<tr>
+		<td >Security</td>
+                        <td>Enabled</td>
+                        <td>BPI+</td>
+			</tr>
+<tr> <td >DOCSIS Network Access Enabled</td>
+                        <td>Allowed</td>
+                        <td></td> </tr>
+		</table>
+        </center>
+
+        <br clear="all" class="clearfloat">
+		<div class="spacer30"></div>
+
+<center>
+<form  action="/cmconnectionstatus.php?ct_AUTH_d353b071" method="post"
+       style="display:none;" >
+        <input type="hidden" name="more" value="1" />
+        <input type="submit" name="submit" value="Show Downstream and Upstream Channel status"
+            onclick="this.value='Please wait for a few seconds...'" />
+</form>
+        <table id="downstreamTable" border='1' cellpadding='4' cellspacing='0'
+               style=""
+        >
+                <tr><th colspan=13><b>Downstream Channel Status</b></th></tr>
+                <tr align='center'>
+                        <td class='hd'>Channel Index</td>
+                        <td class='hd'>Channel ID</td>
+                        <td class='hd'>Lock Status</td>
+<td class='hd'>Channel Type</td>                        <td class='hd'>Bonding Status</td>
+                        <td class='hd'>Center Frequency</td>
+                        <td class='hd'>Width</td>
+                        <td class='hd'>SNR/MER</td>
+                        <td class='hd'>Receive Level</td>
+                        <td class='hd'>Modulation ProfileID</td>
+                        <td class='hd'>Unerrored Codewords</td>
+                        <td class='hd'>Corrected Codewords</td>
+                        <td class='hd'>Uncorrectable Codewords</td>
+                </tr>
+                <tr align='center'>
+                        <td>1</td>
+                        <td>19</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>579000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>39.6 dB</td>
+                        <td>-8.6 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7806074439</td>
+                        <td>0</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>2</td>
+                        <td>1</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>363000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>41.5 dB</td>
+                        <td>-1.5 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805264587</td>
+                        <td>1</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>3</td>
+                        <td>2</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>369000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>41.1 dB</td>
+                        <td>-4.6 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805284256</td>
+                        <td>8</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>4</td>
+                        <td>3</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>375000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>41.1 dB</td>
+                        <td>-4.0 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805299295</td>
+                        <td>0</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>5</td>
+                        <td>4</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>381000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>41.9 dB</td>
+                        <td>-2.5 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805309704</td>
+                        <td>3</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>6</td>
+                        <td>5</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>387000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>41.2 dB</td>
+                        <td>-5.2 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805335411</td>
+                        <td>1</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>7</td>
+                        <td>6</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>393000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>41.1 dB</td>
+                        <td>-5.6 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805355874</td>
+                        <td>4</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>8</td>
+                        <td>7</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>399000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>41.6 dB</td>
+                        <td>-3.3 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805375918</td>
+                        <td>3</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>9</td>
+                        <td>8</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>405000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>40.2 dB</td>
+                        <td>-6.3 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805390522</td>
+                        <td>5</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>10</td>
+                        <td>9</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>411000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>40.2 dB</td>
+                        <td>-6.4 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805411793</td>
+                        <td>11</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>11</td>
+                        <td>10</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>525000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>39.0 dB</td>
+                        <td>-10.0 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805427322</td>
+                        <td>1</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>12</td>
+                        <td>11</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>531000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>39.0 dB</td>
+                        <td>-10.2 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805448606</td>
+                        <td>0</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>13</td>
+                        <td>12</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>537000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>39.3 dB</td>
+                        <td>-9.9 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805464737</td>
+                        <td>0</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>14</td>
+                        <td>13</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>543000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>36.2 dB</td>
+                        <td>-13.9 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805484436</td>
+                        <td>11</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>15</td>
+                        <td>14</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>549000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>35.3 dB</td>
+                        <td>-15.1 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805503888</td>
+                        <td>23</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>16</td>
+                        <td>15</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>555000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>37.2 dB</td>
+                        <td>-12.2 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805518435</td>
+                        <td>1</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>17</td>
+                        <td>16</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>561000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>36.0 dB</td>
+                        <td>-13.4 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805542804</td>
+                        <td>13</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>18</td>
+                        <td>17</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>567000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>35.4 dB</td>
+                        <td>-14.5 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805537155</td>
+                        <td>18</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>19</td>
+                        <td>18</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>573000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>37.1 dB</td>
+                        <td>-12.5 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805570673</td>
+                        <td>1</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>20</td>
+                        <td>20</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Downstream</td>
+                        <td>Bonded</td>
+                        <td>585000000 Hz</td>
+                        <td>6 MHz</td>
+                        <td>39.9 dB</td>
+                        <td>-8.5 dBmV</td>
+                        <td>QAM256</td>
+                        <td>7805603158</td>
+                        <td>0</td>
+                        <td>0</td>
+                </tr>                <tr align='center'>
+                        <td>21</td>
+                        <td>159</td>
+                        <td>Locked</td>
+                        <td>OFDM Downstream</td>
+                        <td>Bonded</td>
+                        <td>681000000 Hz</td>
+                        <td>188.2 MHz</td>
+                        <td>32.8 dB</td>
+                        <td>-13.4 dBmV</td>
+                        <td>Other</td>
+                        <td>15524699029</td>
+                        <td>15523992604</td>
+                        <td>706424</td>
+                </tr>        </table>
+</center>
+
+<br clear="all" class="clearfloat">
+<div class="spacer30"
+     style=""
+></div>
+
+<center>
+        <table border='1' cellpadding='4' cellspacing='0'
+               style=""
+        >
+                <tr><th colspan=9><b>Upstream Channel Status</b></th></tr>
+                <tr align='center'>
+                        <td class='hd'>Channel Index</td>
+                        <td class='hd'>Channel ID</td>
+                        <td class='hd'>Lock Status</td>
+<td class='hd'>Channel Type</td>                        <td class='hd'>Bonding Status</td>
+                        <td class='hd'>Center Frequency</td>
+                        <td class='hd'>Width</td>
+                        <td class='hd'>Transmit Level</td>
+                        <td class='hd'>Modulation ProfileID</td>
+                </tr>
+                <tr align='center'>
+                        <td>1</td>
+                        <td>1</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Upstream</td>
+                        <td>Bonded</td>
+                        <td>36800000 Hz</td>
+                        <td>6.4 MHz</td>
+                        <td>35.8 dBmV</td>
+                        <td>ATDMA</td>
+                </tr>                <tr align='center'>
+                        <td>2</td>
+                        <td>2</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Upstream</td>
+                        <td>Bonded</td>
+                        <td>30350000 Hz</td>
+                        <td>6.4 MHz</td>
+                        <td>37.3 dBmV</td>
+                        <td>ATDMA</td>
+                </tr>                <tr align='center'>
+                        <td>3</td>
+                        <td>3</td>
+                        <td>Locked</td>
+                        <td>SC-QAM Upstream</td>
+                        <td>Bonded</td>
+                        <td>23900000 Hz</td>
+                        <td>6.4 MHz</td>
+                        <td>33.8 dBmV</td>
+                        <td>ATDMA</td>
+                </tr>                <tr align='center'>
+                        <td>4</td>
+                        <td>7</td>
+                        <td>Locked</td>
+                        <td>OFDM Upstream</td>
+                        <td>Bonded</td>
+                        <td>5300000 Hz</td>
+                        <td>148 MHz</td>
+                        <td>11.9 dBmV</td>
+                        <td>Other</td>
+                </tr></table>
+</center>
+
+<br clear="all" class="clearfloat">
+<div class="spacer30"
+     style=""
+></div>
+
+<p id="systime" align="center"><strong>Current System Time:</strong> Thu, 17 Sep 2026 13:01:13 </p>
+
+</div>
+
+<div class="spacer40"></div>
+
+</div></div></div></div>
+<!--gap--><div id="bmtg"><div class="gap1"><div class="gap2"><div class="gap3"><div class="gap4"></div></div></div></div></div>
+
+<center><div id="siteMapBottom"></div></center>
+<script>
+$(document).ready(function(){
+        $("#footer").load("footer.htm");
+});
+</script>
+<div id="footer"></div>
+
+</body>
+</html>
