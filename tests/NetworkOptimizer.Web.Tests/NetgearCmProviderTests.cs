@@ -639,7 +639,7 @@ public class NetgearCmProviderTests
     /// login form's ?id= rotating on every page load, and every login outcome a 302 told apart only
     /// by its Location (index.htm accepted, Login.htm wrong password, ErrorMsg.htm stale id).
     /// </summary>
-    private sealed class Cm2000Firmware
+    private sealed class Cm2000Firmware(string origin = "https://192.0.2.10:443")
     {
         private int _issued = 124202319;
         private string? _currentId;
@@ -657,11 +657,11 @@ public class NetgearCmProviderTests
                 case ("POST", "/goform/Login"):
                     var id = r.Target.Split("id=").ElementAtOrDefault(1);
                     if (id == null || id != _currentId)
-                        return new("", 302, Location: "https://192.0.2.10:443/ErrorMsg.htm");
+                        return new("", 302, Location: $"{origin}/ErrorMsg.htm");
                     if (r.Form.GetValueOrDefault("loginName") != "admin" || r.Form.GetValueOrDefault("loginPassword") != "secret")
-                        return new("", 302, Location: "https://192.0.2.10:443/Login.htm");
+                        return new("", 302, Location: $"{origin}/Login.htm");
                     SignedIn = true;
-                    return new("", 302, Location: "https://192.0.2.10:443/index.htm");
+                    return new("", 302, Location: $"{origin}/index.htm");
                 case ("GET", "/index.htm"):
                 case ("GET", "/ErrorMsg.htm"):
                     return new("<html></html>");
@@ -716,6 +716,78 @@ public class NetgearCmProviderTests
         var (tested, message) = await NewProvider().TestConnectionAsync(HttpsContext(device, "wrong"));
         tested.Should().BeFalse();
         message.Should().Be("Authentication failed - check username/password");
+    }
+
+    [Fact]
+    public async Task PollAsync_Cm3000OverHttpDefaultPath_WrongPasswordFailsWithOneLoginAndNoGenie()
+    {
+        // CM3000 / CM2050V captures are port 80. The default .asp path orders Basic, Basic,
+        // FormLogin, Genie; the form login's refusal must end the poll before the Genie attempt.
+        var firmware = new Cm2000Firmware("http://192.0.2.10");
+        await using var device = new CableModem.HttpTestDevice { Respond = firmware.Respond };
+        var context = HttpsContext(device, "wrong") with { Port = 80 };
+
+        var result = await NewProvider().PollAsync(context);
+
+        result.Success.Should().BeFalse();
+        result.FailureReason.Should().Contain("rejected the sign-in");
+        device.Requests.Count(r => r.Method == "POST" && r.Path == "/goform/Login").Should().Be(1);
+        device.Requests.Should().NotContain(r => r.Path.Contains("Genie"));
+    }
+
+    [Fact]
+    public async Task PollAsync_CachedBasicComboRefusedOnce_RetriesAndSucceeds()
+    {
+        var refuseNext = false;
+        await using var device = new CableModem.HttpTestDevice
+        {
+            Respond = r =>
+            {
+                if (r.Path != "/DocsisStatus.asp" || r.Header("Authorization") == null)
+                    return new("", 404);
+                if (refuseNext)
+                {
+                    refuseNext = false;
+                    return new("", 401);
+                }
+                return new(ServerRenderedHtml);
+            },
+        };
+        var provider = NewProvider();
+        var context = HttpsContext(device, "secret") with { Port = 80 };
+        (await provider.PollAsync(context)).Success.Should().BeTrue();
+        refuseNext = true;
+
+        var result = await provider.PollAsync(context);
+
+        result.Success.Should().BeTrue(result.FailureReason);
+    }
+
+    [Fact]
+    public async Task PollAsync_CachedBasicComboAlwaysRefused_FinalFullMatrixFindsFormLoginAndCachesIt()
+    {
+        var basicWorks = true;
+        var firmware = new Cm2000Firmware("http://192.0.2.10");
+        await using var device = new CableModem.HttpTestDevice
+        {
+            Respond = r =>
+            {
+                if (r.Path == "/DocsisStatus.asp")
+                    return basicWorks && r.Header("Authorization") != null ? new(ServerRenderedHtml) : new("", 401);
+                return firmware.Respond(r);
+            },
+        };
+        var provider = NewProvider();
+        var context = HttpsContext(device, "secret") with { Port = 80 };
+        (await provider.PollAsync(context)).Success.Should().BeTrue();
+        basicWorks = false;
+
+        var result = await provider.PollAsync(context);
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        firmware.SignedIn.Should().BeTrue();
+        provider.ResolveAttempts(context, fullMatrix: false).Should().Equal(
+            ("/DocsisStatus.htm", NetgearCmProvider.NetgearAuth.FormLogin));
     }
 
     [Fact]
