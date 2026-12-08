@@ -90,6 +90,20 @@ public class CmValuesTests
     }
 
     [Theory]
+    [InlineData("QAM256", "QAM256")]
+    [InlineData("64QAM", "QAM64")]
+    [InlineData("256 QAM", "QAM256")]
+    [InlineData("256-QAM", "QAM256")]
+    [InlineData("qam_256", "QAM256")]
+    [InlineData("4096QAM", "QAM4096")]
+    [InlineData("QPSK", "QPSK")]
+    [InlineData("QAM", "QAM")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void FormatModulation_UsesTheSharedSpelling(string? raw, string expected) =>
+        CmValues.FormatModulation(raw).Should().Be(expected);
+
+    [Theory]
     [InlineData(0, "http://192.0.2.10")]
     [InlineData(80, "http://192.0.2.10")]
     [InlineData(443, "https://192.0.2.10")]

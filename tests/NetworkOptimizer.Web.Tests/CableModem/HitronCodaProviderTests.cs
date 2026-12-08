@@ -143,14 +143,6 @@ public class HitronCodaProviderTests
         stats.LockedDsChannels.Should().Be(0);
     }
 
-    [Theory]
-    [InlineData("QAM256", "QAM256")]
-    [InlineData("64QAM", "QAM64")]
-    [InlineData("256 QAM", "QAM256")]
-    [InlineData("", "")]
-    public void FormatModulation_UsesTheSharedSpelling(string raw, string expected) =>
-        HitronCodaProvider.FormatModulation(raw).Should().Be(expected);
-
     // ---- Event log ----
 
     [Fact]

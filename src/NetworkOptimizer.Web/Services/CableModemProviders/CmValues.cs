@@ -75,6 +75,17 @@ internal static partial class CmValues
     private static partial Regex LeadingNumberRx();
 
     /// <summary>
+    /// A QAM order in the shared spelling: "QAM256" stays, and "256QAM", "256 QAM", "256-QAM" and
+    /// "qam_256" become "QAM256". Anything else is uppercased with separators removed.
+    /// </summary>
+    internal static string FormatModulation(string? raw)
+    {
+        var value = (raw ?? "").Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal)
+            .Replace("_", "", StringComparison.Ordinal).ToUpperInvariant();
+        return value.EndsWith("QAM", StringComparison.Ordinal) && value.Length > 3 ? "QAM" + value[..^3] : value;
+    }
+
+    /// <summary>
     /// Uptime as modem status pages write it ("38 days 23h:34m:40s", "12 day(s) 19h:53m:41s",
     /// "0 days 00h:27m:21s", "05h:10m:03s"), in seconds; null for any other shape.
     /// </summary>
