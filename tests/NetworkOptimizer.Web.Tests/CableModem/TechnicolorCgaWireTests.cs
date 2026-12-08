@@ -48,6 +48,9 @@ public class TechnicolorCgaWireTests
         public string? LogTbl { get; init; }
         public bool SessionValid { get; set; }
 
+        /// <summary>Sign-ins for any account but admin answer 503, as a gateway that is busy or restarting.</summary>
+        public bool LanLoginUnavailable { get; set; }
+
         public HttpTestDevice.Reply Answer(HttpTestDevice.Request request)
         {
             var authed = SessionValid && request.Header("X-CSRF-TOKEN") == Token;
@@ -55,6 +58,8 @@ public class TechnicolorCgaWireTests
             {
                 case ("POST", "/api/v1/session/login"):
                     var user = request.Form.GetValueOrDefault("username") ?? "";
+                    if (LanLoginUnavailable && user != "admin")
+                        return new("", 503);
                     if (!Accounts.Contains(user))
                         return new("""{"error":"error","message":"MSG_LOGIN_1","data":{"failedAttempts":1}}""");
                     if (request.Form.GetValueOrDefault("password") == "seeksalthash")
@@ -444,16 +449,74 @@ public class TechnicolorCgaWireTests
     }
 
     [Fact]
-    public void ParseDocsis_ErrorTableThatDoesNotLineUp_IsIgnored()
+    public void ParseDocsis_UnkeyedErrorTableThatDoesNotLineUp_IsIgnored()
     {
         using var doc = System.Text.Json.JsonDocument.Parse("""
-            {"data":{"DSTbl":[{"__id":"1","ChannelID":"1","Frequency":"298 MHz"},{"__id":"2","ChannelID":"2","Frequency":"306 MHz"}],
-                     "ErrTbl":[{"__id":"1","Correcteds":"5","Uncorrectables":"1"}]}}
+            {"data":{"DSTbl":[{"ChannelID":"1","Frequency":"298 MHz"},{"ChannelID":"2","Frequency":"306 MHz"}],
+                     "ErrTbl":[{"Correcteds":"5","Uncorrectables":"1"}]}}
             """);
 
         var stats = TechnicolorCgaProvider.ParseDocsis(doc.RootElement, new CmPollContext { Id = 1, Name = "Cable Modem", Host = "192.0.2.10" }, "CGA");
 
         stats.DownstreamChannels.Should().OnlyContain(c => c.Correctables == 0 && c.Uncorrectables == 0);
+    }
+
+    [Fact]
+    public void ParseDocsis_ErrorTableJoinsByKey_AcrossGapsInTheChannelIds()
+    {
+        // As in the #1467 excerpt: DSTbl ids skip, and the OFDM row's ErrTbl id is exDSTbl.ChannelIndex.
+        using var doc = System.Text.Json.JsonDocument.Parse("""
+            {"data":{"DSTbl":[{"__id":"1","ChannelID":"1","Frequency":"442 MHz"},{"__id":"3","ChannelID":"3","Frequency":"458 MHz"}],
+                     "exDSTbl":[{"__id":"1","ChannelID":"162","ChannelIndex":"17","CentralFrequency":"190 MHz"}],
+                     "ErrTbl":[{"__id":"1","Correcteds":"67","Uncorrectables":"0"},{"__id":"2","Correcteds":"9","Uncorrectables":"9"},
+                               {"__id":"3","Correcteds":"70","Uncorrectables":"1"},{"__id":"17","Correcteds":"3161439781","Uncorrectables":"349"}]}}
+            """);
+
+        var stats = TechnicolorCgaProvider.ParseDocsis(doc.RootElement, new CmPollContext { Id = 1, Name = "Cable Modem", Host = "192.0.2.10" }, "CGA");
+
+        stats.DownstreamChannels.Select(c => (c.ChannelId, c.Correctables, c.Uncorrectables)).Should().Equal(
+            (1, 67L, 0L), (3, 70L, 1L), (162, 3_161_439_781L, 349L));
+    }
+
+    [Fact]
+    public async Task Poll_TransportErrorDuringTheLanAccountFallback_DoesNotBlockTheNextPoll()
+    {
+        var gateway = new Gateway { Accounts = ["user"], MenuRtConfUser1 = "user", LanLoginUnavailable = true };
+        await using var device = await Device(gateway);
+        var provider = Provider();
+
+        (await provider.PollAsync(Context(device))).Success.Should().BeFalse();
+        gateway.LanLoginUnavailable = false;
+
+        var result = await provider.PollAsync(Context(device));
+
+        result.Success.Should().BeTrue(result.FailureReason);
+    }
+
+    [Fact]
+    public async Task Poll_TypedAdminResolvedToTheLanAccount_IsRememberedForTheNextSignIn()
+    {
+        var gateway = new Gateway { Accounts = ["user"], MenuRtConfUser1 = "user" };
+        await using var device = await Device(gateway);
+        var provider = Provider();
+        (await provider.PollAsync(Context(device, username: "admin"))).Success.Should().BeTrue();
+        gateway.SessionValid = false;
+        var before = device.Requests.Count;
+
+        (await provider.PollAsync(Context(device, username: "admin"))).Success.Should().BeTrue();
+
+        device.Requests.Skip(before).Where(r => r.Method == "POST").Select(r => r.Form["username"]).Should().Equal("user", "user");
+    }
+
+    [Fact]
+    public async Task Poll_NoPassword_ATechnicianReplyWithNoChannelsFailsThePoll()
+    {
+        var gateway = new Gateway { Technician = """{"error":"ok","data":{}}""" };
+        await using var device = await Device(gateway);
+
+        var result = await Provider().PollAsync(Context(device, password: null));
+
+        result.Success.Should().BeFalse();
     }
 
     [Fact]
