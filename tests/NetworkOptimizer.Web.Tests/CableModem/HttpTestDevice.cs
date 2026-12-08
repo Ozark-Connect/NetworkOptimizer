@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Tests.CableModem;
 /// </summary>
 internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
 {
-    internal sealed record Request(string Method, string Target, Dictionary<string, string> Headers, Dictionary<string, string> Form)
+    internal sealed record Request(string Method, string Target, Dictionary<string, string> Headers, Dictionary<string, string> Form, string Body)
     {
         /// <summary>The path without the query string.</summary>
         public string Path => Target.Split('?')[0];
@@ -24,7 +24,9 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
         public string? Header(string name) => Headers.TryGetValue(name, out var value) ? value : null;
     }
 
-    internal sealed record Reply(string Body, int Status = 200, IReadOnlyList<string>? SetCookies = null, string? Location = null);
+    internal sealed record Reply(
+        string Body, int Status = 200, IReadOnlyList<string>? SetCookies = null, string? Location = null,
+        IReadOnlyDictionary<string, string>? Headers = null);
 
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
@@ -111,7 +113,7 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
                     form[WebUtility.UrlDecode(pair[0])] = WebUtility.UrlDecode(pair.ElementAtOrDefault(1) ?? "");
                 }
 
-                var request = new Request(line[0], line[1], headers, form);
+                var request = new Request(line[0], line[1], headers, form, new string(body));
                 Requests.Enqueue(request);
                 var reply = Respond(request);
                 var bytes = Encoding.UTF8.GetBytes(reply.Body);
@@ -120,6 +122,8 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
                     head.Append($"Set-Cookie: {cookie}\r\n");
                 if (reply.Location != null)
                     head.Append($"Location: {reply.Location}\r\n");
+                foreach (var (name, value) in reply.Headers ?? new Dictionary<string, string>())
+                    head.Append($"{name}: {value}\r\n");
                 head.Append("\r\n");
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(head.ToString()), _stop.Token);
                 await stream.WriteAsync(bytes, _stop.Token);

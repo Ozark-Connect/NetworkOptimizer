@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using HtmlAgilityPack;
 using NetworkOptimizer.Monitoring.Models;
@@ -33,6 +34,9 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     public bool BlankUsernameMeansAdmin => false;
 
     private const string Sb8200StatusPath = "/cmconnectionstatus.html";
+    private const string Sb8200PhpStatusPath = "/cmconnectionstatus.php";
+    private const string Sb8200PhpLoginPath = "/actionHandler/ajaxSet_login.php";
+    private const string Sb8200PhpLogoutPath = "/actionHandler/ajaxSet_logout.php";
     private const string Sb6183StatusPath = "/RgConnect.asp";
     private const string Sb6141SignalPath = "/cmSignalData.htm";
     private const string Sb6141IndexPath = "/indexData.htm";
@@ -60,6 +64,13 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
 
         /// <summary>GET <c>?{base64}</c>; the body is a token sent back as the <c>credential</c> cookie.</summary>
         CredentialCookie,
+
+        /// <summary>
+        /// The PHP firmware: PUT JSON to <c>/actionHandler/ajaxSet_login.php</c>; the <c>X-CSRF-Token</c>
+        /// reply header goes back as <c>?ct_{token}</c> on <c>/cmconnectionstatus.php</c>, beside the
+        /// PHPSESSID cookie. Its channel tables are filled only by the page's own <c>more=1</c> POST.
+        /// </summary>
+        PhpSession,
     }
 
     /// <summary>The sign-in style that last worked, keyed by <see cref="CmPollContext.CacheKey"/>.</summary>
@@ -108,7 +119,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
                     context.Name, stats.DownstreamChannels.Count, stats.UpstreamChannels.Count);
 
                 // Logout to free the session
-                if (sb8200.Style != Sb8200SignIn.None)
+                if (UsesLogoutPage(sb8200.Style))
                     await LogoutAsync(context, cancellationToken);
                 return PollResult<CableModemStats>.Ok(stats);
             }
@@ -166,7 +177,8 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
             {
                 if (sb8200.Style == Sb8200SignIn.None)
                     return (true, "Connected to ARRIS SB8200 (HTTPS)");
-                await LogoutAsync(context, cancellationToken);
+                if (UsesLogoutPage(sb8200.Style))
+                    await LogoutAsync(context, cancellationToken);
                 return (true, "Connected to ARRIS SB8200 (HTTPS with token auth)");
             }
 
@@ -207,9 +219,13 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
 
         var port = context.Port > 0 ? context.Port : 443;
         var portSuffix = port == 443 ? "" : $":{port}";
-        var statusUrl = $"https://{context.Host}{portSuffix}{statusPath}";
+        var baseUrl = $"https://{context.Host}{portSuffix}";
+        var statusUrl = baseUrl + statusPath;
 
-        var styles = new List<Sb8200SignIn> { Sb8200SignIn.None, Sb8200SignIn.UrlToken, Sb8200SignIn.CredentialCookie };
+        var styles = new List<Sb8200SignIn>
+        {
+            Sb8200SignIn.None, Sb8200SignIn.UrlToken, Sb8200SignIn.CredentialCookie, Sb8200SignIn.PhpSession,
+        };
         if (_sb8200Styles.TryGetValue(context.CacheKey, out var known))
         {
             styles.Remove(known);
@@ -224,7 +240,9 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
             string? html;
             try
             {
-                html = await FetchSb8200Async(client, cookies, statusUrl, style, context, cancellationToken);
+                html = style == Sb8200SignIn.PhpSession
+                    ? await FetchSb8200PhpAsync(client, baseUrl, statusPath, context, cancellationToken)
+                    : await FetchSb8200Async(client, cookies, statusUrl, style, context, cancellationToken);
             }
             catch (HttpRequestException ex)
             {
@@ -287,6 +305,120 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         var html = await response.Content.ReadAsStringAsync(cancellationToken);
         return string.IsNullOrWhiteSpace(html) || IsAuthPage(html) ? null : html;
     }
+
+    /// <summary>
+    /// The PHP firmware, as its login script and status page do it: PUT the credentials, GET the
+    /// status page with the token, POST <c>more=1</c> when its tables are empty, then log out in the
+    /// same session. Returns the page, or null when the sign-in or the fetch fails.
+    /// </summary>
+    private async Task<string?> FetchSb8200PhpAsync(
+        HttpClient client, string baseUrl, string statusPath, CmPollContext context, CancellationToken cancellationToken)
+    {
+        var token = await AuthenticatePhpAsync(client, baseUrl, context, cancellationToken);
+        if (token == null)
+            return null;
+
+        try
+        {
+            // A Status Page Path set for the .html firmware does not apply here.
+            var path = statusPath.EndsWith(".php", StringComparison.OrdinalIgnoreCase) ? statusPath : Sb8200PhpStatusPath;
+            var url = $"{baseUrl}{path}?ct_{token}";
+
+            string html;
+            using (var response = await client.GetAsync(url, cancellationToken))
+            {
+                if (!response.IsSuccessStatusCode)
+                    return null;
+                html = await response.Content.ReadAsStringAsync(cancellationToken);
+            }
+
+            if (!HasChannels(ParseSb8200(html, context)))
+            {
+                // The page's "Show Downstream and Upstream Channel status" form; the firmware takes
+                // about ten seconds to answer it.
+                using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["more"] = "1",
+                    ["submit"] = "Please wait for a few seconds...",
+                });
+                using var response = await client.PostAsync(url, form, cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                    return null;
+                html = await response.Content.ReadAsStringAsync(cancellationToken);
+            }
+
+            return string.IsNullOrWhiteSpace(html) || IsAuthPage(html) ? null : html;
+        }
+        finally
+        {
+            await LogoutPhpAsync(client, baseUrl, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// PHP firmware sign-in: PUT JSON <c>{username, password, ipAddress}</c>. The token is the
+    /// <c>X-CSRF-Token</c> reply header; the firmware answers a wrong password with 409.
+    /// </summary>
+    private async Task<string?> AuthenticatePhpAsync(
+        HttpClient client, string baseUrl, CmPollContext context, CancellationToken cancellationToken)
+    {
+        var body = JsonSerializer.Serialize(new
+        {
+            username = context.Username ?? "admin",
+            password = context.Password ?? "",
+            ipAddress = context.Host,
+        });
+
+        using var request = new HttpRequestMessage(HttpMethod.Put, baseUrl + Sb8200PhpLoginPath)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("X-Requested-With", "XMLHttpRequest");
+
+        using var response = await client.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogDebug("ARRIS SB8200 sign-in (PhpSession) returned {Status} for {Host}",
+                response.StatusCode, context.Host);
+            return null;
+        }
+
+        var token = response.Headers.TryGetValues("X-CSRF-Token", out var values) ? values.FirstOrDefault()?.Trim() : null;
+        if (string.IsNullOrEmpty(token) || !IsBareToken(token))
+        {
+            _logger.LogDebug("ARRIS SB8200 sign-in (PhpSession) returned no token for {Host}", context.Host);
+            return null;
+        }
+
+        return token;
+    }
+
+    /// <summary>PHP firmware logout, in the signed-in session. Best-effort.</summary>
+    private static async Task LogoutPhpAsync(HttpClient client, string baseUrl, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, baseUrl + Sb8200PhpLogoutPath)
+            {
+                Content = new StringContent("{\"DoLogOut\":1}", Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Add("X-Requested-With", "XMLHttpRequest");
+            using var _ = await client.SendAsync(request, cancellationToken);
+        }
+        catch (Exception ex) when (ex is HttpRequestException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            // Logout is best-effort
+        }
+    }
+
+    /// <summary>The styles whose session ends with a GET of <c>/logout.html</c>.</summary>
+    private static bool UsesLogoutPage(Sb8200SignIn style) =>
+        style is Sb8200SignIn.UrlToken or Sb8200SignIn.CredentialCookie;
+
+    /// <summary>A session token: 1-256 characters, no whitespace, no markup.</summary>
+    private static bool IsBareToken(string token) =>
+        token.Length is > 0 and <= 256 && !token.Any(c => char.IsWhiteSpace(c) || c == '<');
 
     /// <summary>
     /// Attempt SB6183 fetch via plain HTTP (no auth required).
@@ -479,7 +611,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         }
 
         var token = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
-        if (token.Length == 0 || token.Length > 256 || token.Any(c => char.IsWhiteSpace(c) || c == '<'))
+        if (!IsBareToken(token))
         {
             _logger.LogDebug("ARRIS SB8200 sign-in ({Style}) returned no token for {Host}", style, context.Host);
             return null;
@@ -902,11 +1034,25 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
             : null;
     }
 
-    /// <summary>Header text to a column key: "SNR/MER" and "SNR" both read as "snr".</summary>
+    /// <summary>
+    /// Header text to a column key: "SNR/MER" and "SNR" both read as "snr", and the PHP firmware's
+    /// longer headers ("Center Frequency", "Receive Level") read as the .html firmware's.
+    /// </summary>
     private static string ColumnKey(string header)
     {
         var key = header.Replace(" ", "").ToLowerInvariant();
-        return key.StartsWith("snr", StringComparison.Ordinal) ? "snr" : key;
+        if (key.StartsWith("snr", StringComparison.Ordinal))
+            return "snr";
+        return key switch
+        {
+            "centerfrequency" => "frequency",
+            "receivelevel" or "transmitlevel" => "power",
+            "modulationprofileid" => "modulation",
+            "correctedcodewords" => "corrected",
+            "uncorrectablecodewords" => "uncorrectables",
+            "channeltype" => "uschanneltype",
+            _ => key,
+        };
     }
 
     private static string Column(Dictionary<string, string> row, string key) =>
