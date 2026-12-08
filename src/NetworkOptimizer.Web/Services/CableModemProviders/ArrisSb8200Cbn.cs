@@ -30,10 +30,11 @@ internal static class ArrisSb8200Cbn
     private const int FunCodewords = 19;
 
     /// <summary>
-    /// Sign in, read every channel table, and log out, as the firmware's own pages do. Returns null
-    /// when the modem is not this firmware or the sign-in fails.
+    /// Sign in, read every channel table, and log out, as the firmware's own pages do. The outcome
+    /// follows <c>Login.js</c>: a sign-in reply without "successful" is a refusal, and one with
+    /// "MaxAttemptReached" is a lockout.
     /// </summary>
-    internal static async Task<CableModemStats?> PollAsync(
+    internal static async Task<(CableModemStats? Stats, ArrisSurfboardHttpProvider.Sb8200Outcome Outcome)> PollAsync(
         HttpClient client, CookieContainer cookies, string baseUrl, CmPollContext context,
         ILogger logger, CancellationToken cancellationToken)
     {
@@ -41,7 +42,7 @@ internal static class ArrisSb8200Cbn
         using (var page = await client.GetAsync(baseUrl + LoginPagePath, cancellationToken))
         {
             if (!page.IsSuccessStatusCode)
-                return null;
+                return (null, ArrisSurfboardHttpProvider.MissFor(page.StatusCode));
         }
 
         // The login script encrypts with the model name from the global settings, readable signed out.
@@ -49,19 +50,25 @@ internal static class ArrisSb8200Cbn
             ?.Root?.Element("HwModel")?.Value.Trim();
         var token = SessionToken(cookies, baseUrl);
         if (string.IsNullOrEmpty(hwModel) || token == null)
-            return null;
+            return (null, ArrisSurfboardHttpProvider.Sb8200Outcome.NotThisFirmware);
 
         var reply = await PostAsync(client, cookies, baseUrl, SetterPath, cancellationToken,
             ("fun", FunLogin.ToString(CultureInfo.InvariantCulture)),
             ("Username", Encrypt(context.Username ?? "admin", token, hwModel)),
             ("Password", Encrypt(context.Password ?? "", token, hwModel)));
-        if (reply == null || !reply.Contains("successful", StringComparison.Ordinal))
+        if (reply == null)
         {
+            logger.LogDebug("ARRIS SB8200 sign-in (Cbn) for {Host}: the setter returned an error status", context.Host);
+            return (null, ArrisSurfboardHttpProvider.Sb8200Outcome.Failed);
+        }
+        if (!reply.Contains("successful", StringComparison.Ordinal))
+        {
+            var lockedOut = reply.Contains("MaxAttemptReached", StringComparison.Ordinal);
             logger.LogDebug("ARRIS SB8200 sign-in (Cbn) failed for {Host}: {Reply}",
-                context.Host, reply?.Contains("MaxAttemptReached", StringComparison.Ordinal) == true
-                    ? "too many attempts, the modem has locked sign-in for a while"
-                    : "rejected");
-            return null;
+                context.Host, lockedOut ? "too many attempts, the modem has locked sign-in for a while" : "rejected");
+            return (null, lockedOut
+                ? ArrisSurfboardHttpProvider.Sb8200Outcome.LockedOut
+                : ArrisSurfboardHttpProvider.Sb8200Outcome.Refused);
         }
 
         // The login script stores the SID from "successful;SID=<n>" as a cookie.
@@ -76,7 +83,7 @@ internal static class ArrisSb8200Cbn
             var downstream = await GetAsync(client, cookies, baseUrl, FunDownstream, cancellationToken);
             var upstream = await GetAsync(client, cookies, baseUrl, FunUpstream, cancellationToken);
             var ofdma = await GetAsync(client, cookies, baseUrl, FunUpstreamOfdma, cancellationToken);
-            return Parse(global, downstream, codewords, ofdm, upstream, ofdma, context);
+            return (Parse(global, downstream, codewords, ofdm, upstream, ofdma, context), ArrisSurfboardHttpProvider.Sb8200Outcome.Ok);
         }
         finally
         {

@@ -79,8 +79,55 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         Cbn,
     }
 
-    /// <summary>The sign-in style that last worked, keyed by <see cref="CmPollContext.CacheKey"/>.</summary>
+    /// <summary>What one SB8200 sign-in style found.</summary>
+    internal enum Sb8200Outcome
+    {
+        /// <summary>Signed in (or needed no sign-in) and read the stats.</summary>
+        Ok,
+
+        /// <summary>The modem does not speak this style: a 404, no login page, no model, no token.</summary>
+        NotThisFirmware,
+
+        /// <summary>The modem stated that it refused the credentials.</summary>
+        Refused,
+
+        /// <summary>The modem stated that it locked sign-in after too many failed attempts.</summary>
+        LockedOut,
+
+        /// <summary>A transport failure, a timeout, or a 5xx: the modem said nothing about the credentials.</summary>
+        Failed,
+    }
+
+    internal const string RefusedMessage = "The ARRIS modem rejected the sign-in. Check the username and password.";
+    internal const string LockedOutMessage =
+        "The ARRIS modem locked sign-in after too many failed attempts. Check the password, then try again later.";
+
+    /// <summary>How long polls wait after a stated refusal before sending the same credentials again.</summary>
+    internal static readonly TimeSpan RefusedHold = TimeSpan.FromMinutes(15);
+
+    /// <summary>How long polls wait after the modem locked sign-in. The firmware does not state its lock time.</summary>
+    internal static readonly TimeSpan LockedOutHold = TimeSpan.FromMinutes(60);
+
+    /// <summary>Consecutive polls the remembered style may miss before the next poll detects the style again.</summary>
+    internal const int RememberedStyleMaxMisses = 3;
+
+    // The PHP firmware takes about ten seconds to answer its more=1 POST (capture: 10.2 s).
+    private const int PhpChannelPostTimeoutSeconds = 45;
+
+    private sealed record Sb8200Attempt(CableModemStats? Stats, Sb8200SignIn Style, Sb8200Outcome Outcome);
+
+    private sealed record SignInHold(string CredentialHash, DateTimeOffset Until, string Message);
+
+    /// <summary>The sign-in style that last worked or was refused, keyed by <see cref="CmPollContext.CacheKey"/>.</summary>
     private readonly ConcurrentDictionary<string, Sb8200SignIn> _sb8200Styles = new();
+
+    /// <summary>Consecutive polls in which the remembered style missed, keyed by <see cref="CmPollContext.CacheKey"/>.</summary>
+    private readonly ConcurrentDictionary<string, int> _sb8200StyleMisses = new();
+
+    /// <summary>A stated refusal being held, keyed by <see cref="CmPollContext.CacheKey"/>.</summary>
+    private readonly ConcurrentDictionary<string, SignInHold> _signInHolds = new();
+
+    private readonly TimeProvider _time;
 
     /// <summary>
     /// Configs whose modem served the SB6141 signal page, keyed by <see cref="CmPollContext.CacheKey"/>.
@@ -89,8 +136,14 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     private readonly ConcurrentDictionary<string, bool> _sb6141Configs = new();
 
     public ArrisSurfboardHttpProvider(ILogger<ArrisSurfboardHttpProvider> logger)
+        : this(logger, TimeProvider.System)
+    {
+    }
+
+    internal ArrisSurfboardHttpProvider(ILogger<ArrisSurfboardHttpProvider> logger, TimeProvider time)
     {
         _logger = logger;
+        _time = time;
     }
 
     /// <inheritdoc/>
@@ -102,6 +155,14 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         {
             _logger.LogWarning("ARRIS Surfboard poll requested but Host is empty (config {Id})", context.Id);
             return PollResult<CableModemStats>.Failed("No address is configured for this device.");
+        }
+
+        // A stated refusal is held: the same credentials are not sent again until the hold ends.
+        if (_signInHolds.TryGetValue(context.CacheKey, out var hold)
+            && hold.CredentialHash == CredentialHash(context)
+            && _time.GetUtcNow() < hold.Until)
+        {
+            return PollResult<CableModemStats>.Failed(hold.Message);
         }
 
         try
@@ -117,7 +178,14 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
             }
 
             // Try SB8200 (HTTPS with token auth) first
-            if (await TrySb8200Async(context, cancellationToken) is { } sb8200)
+            var attempt = await TrySb8200Async(context, cancellationToken);
+            if (attempt.Outcome is Sb8200Outcome.Refused or Sb8200Outcome.LockedOut)
+            {
+                // The modem answered as an SB8200, so the SB6183 and SB6141 fallbacks do not apply.
+                return PollResult<CableModemStats>.Failed(HoldRefusal(context, attempt.Outcome));
+            }
+
+            if (attempt is { Outcome: Sb8200Outcome.Ok, Stats: { } } sb8200)
             {
                 var stats = sb8200.Stats;
                 _logger.LogDebug(
@@ -176,10 +244,17 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         if (string.IsNullOrWhiteSpace(context.Host))
             return (false, "Host is empty");
 
+        // Test Connection always sends the credentials: it clears any hold.
+        _signInHolds.TryRemove(context.CacheKey, out _);
+
         try
         {
             // Try SB8200 first
-            if (await TrySb8200Async(context, cancellationToken) is { } sb8200)
+            var attempt = await TrySb8200Async(context, cancellationToken);
+            if (attempt.Outcome is Sb8200Outcome.Refused or Sb8200Outcome.LockedOut)
+                return (false, HoldRefusal(context, attempt.Outcome));
+
+            if (attempt is { Outcome: Sb8200Outcome.Ok, Stats: { } } sb8200)
             {
                 if (sb8200.Style == Sb8200SignIn.None)
                     return (true, "Connected to ARRIS SB8200 (HTTPS)");
@@ -213,11 +288,12 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     }
 
     /// <summary>
-    /// Attempt the SB8200 over HTTPS. The style that worked last goes first; otherwise the page is
-    /// tried without sign-in, then with each sign-in style. Returns the stats and the style that
-    /// read them, or null when none does.
+    /// Attempt the SB8200 over HTTPS. A remembered style is the only one tried; after
+    /// <see cref="RememberedStyleMaxMisses"/> consecutive misses it is forgotten. Without one, the page
+    /// is tried without sign-in, then with each sign-in style, stopping at the first style that is not
+    /// <see cref="Sb8200Outcome.NotThisFirmware"/>.
     /// </summary>
-    private async Task<(CableModemStats Stats, Sb8200SignIn Style)?> TrySb8200Async(CmPollContext context, CancellationToken cancellationToken)
+    private async Task<Sb8200Attempt> TrySb8200Async(CmPollContext context, CancellationToken cancellationToken)
     {
         var statusPath = string.IsNullOrWhiteSpace(context.StatusPagePath)
             ? Sb8200StatusPath
@@ -228,72 +304,113 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         var baseUrl = $"https://{context.Host}{portSuffix}";
         var statusUrl = baseUrl + statusPath;
 
-        var styles = new List<Sb8200SignIn>
-        {
-            Sb8200SignIn.None, Sb8200SignIn.UrlToken, Sb8200SignIn.CredentialCookie, Sb8200SignIn.PhpSession, Sb8200SignIn.Cbn,
-        };
-        if (_sb8200Styles.TryGetValue(context.CacheKey, out var known))
-        {
-            styles.Remove(known);
-            styles.Insert(0, known);
-        }
+        // Once a firmware is identified, credentials are never sent in another firmware's style.
+        var remembered = _sb8200Styles.TryGetValue(context.CacheKey, out var known);
+        var styles = remembered
+            ? new List<Sb8200SignIn> { known }
+            : new List<Sb8200SignIn>
+            {
+                Sb8200SignIn.None, Sb8200SignIn.UrlToken, Sb8200SignIn.CredentialCookie, Sb8200SignIn.PhpSession, Sb8200SignIn.Cbn,
+            };
 
+        var attempt = new Sb8200Attempt(null, styles[0], Sb8200Outcome.NotThisFirmware);
         foreach (var style in styles)
         {
-            // A fresh cookie jar per style, so one style's cookies never reach the next.
-            var cookies = new CookieContainer();
-            using var client = CreateHttpClient(context.Dialer, ignoreSslErrors: true, cookies);
-            CableModemStats? stats;
-            try
-            {
-                if (style == Sb8200SignIn.Cbn)
-                {
-                    stats = await ArrisSb8200Cbn.PollAsync(client, cookies, baseUrl, context, _logger, cancellationToken);
-                }
-                else
-                {
-                    var html = style == Sb8200SignIn.PhpSession
-                        ? await FetchSb8200PhpAsync(client, baseUrl, statusPath, context, cancellationToken)
-                        : await FetchSb8200Async(client, cookies, statusUrl, style, context, cancellationToken);
-                    stats = html == null ? null : ParseSb8200(html, context);
-                }
-            }
-            catch (HttpRequestException ex)
-            {
-                // No HTTPS here (an SB6183 or SB6141): the other styles would fail the same way.
-                _logger.LogDebug(ex, "ARRIS SB8200 request failed for {Host}", context.Host);
-                return null;
-            }
-
-            if (stats == null)
-                continue;
-
-            // Without sign-in, an auth firmware may serve the page shell with no channel rows.
-            if (style == Sb8200SignIn.None && !HasChannels(stats))
-                continue;
-
-            if (context.Id > 0)
-                _sb8200Styles[context.CacheKey] = style;
-            return (stats, style);
+            attempt = await TryStyleAsync(style, baseUrl, statusPath, statusUrl, context, cancellationToken);
+            if (attempt.Outcome != Sb8200Outcome.NotThisFirmware)
+                break;
         }
 
-        return null;
+        if (attempt.Outcome is Sb8200Outcome.Ok or Sb8200Outcome.Refused or Sb8200Outcome.LockedOut)
+        {
+            if (context.Id > 0)
+                _sb8200Styles[context.CacheKey] = attempt.Style;
+            _sb8200StyleMisses.TryRemove(context.CacheKey, out _);
+            if (attempt.Outcome == Sb8200Outcome.Ok)
+                _signInHolds.TryRemove(context.CacheKey, out _);
+        }
+        else if (remembered && _sb8200StyleMisses.AddOrUpdate(context.CacheKey, 1, (_, n) => n + 1) >= RememberedStyleMaxMisses)
+        {
+            _sb8200Styles.TryRemove(context.CacheKey, out _);
+            _sb8200StyleMisses.TryRemove(context.CacheKey, out _);
+            _logger.LogDebug("ARRIS SB8200 {Name}: the remembered sign-in style missed {Count} polls; detecting again",
+                context.Name, RememberedStyleMaxMisses);
+        }
+
+        return attempt;
     }
 
+    /// <summary>One sign-in style, with a fresh cookie jar so one style's cookies never reach the next.</summary>
+    private async Task<Sb8200Attempt> TryStyleAsync(
+        Sb8200SignIn style, string baseUrl, string statusPath, string statusUrl,
+        CmPollContext context, CancellationToken cancellationToken)
+    {
+        var cookies = new CookieContainer();
+        using var client = CreateHttpClient(context.Dialer, ignoreSslErrors: true, cookies,
+            style == Sb8200SignIn.PhpSession ? PhpChannelPostTimeoutSeconds : TimeoutSeconds);
+        try
+        {
+            if (style == Sb8200SignIn.Cbn)
+            {
+                var (cbnStats, cbnOutcome) = await ArrisSb8200Cbn.PollAsync(client, cookies, baseUrl, context, _logger, cancellationToken);
+                return new(cbnStats, style, cbnOutcome);
+            }
+
+            var (html, outcome) = style == Sb8200SignIn.PhpSession
+                ? await FetchSb8200PhpAsync(client, baseUrl, statusPath, context, cancellationToken)
+                : await FetchSb8200Async(client, cookies, statusUrl, style, context, cancellationToken);
+            if (html == null)
+                return new(null, style, outcome);
+
+            var stats = ParseSb8200(html, context);
+            // Without sign-in, an auth firmware may serve the page shell with no channel rows.
+            if (style == Sb8200SignIn.None && !HasChannels(stats))
+                return new(null, style, Sb8200Outcome.NotThisFirmware);
+            return new(stats, style, Sb8200Outcome.Ok);
+        }
+        catch (Exception ex) when (ex is HttpRequestException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            // No HTTPS here (an SB6183 or SB6141), or a timeout: the other styles would fail the same way.
+            _logger.LogDebug(ex, "ARRIS SB8200 request failed for {Host}", context.Host);
+            return new(null, style, Sb8200Outcome.Failed);
+        }
+    }
+
+    /// <summary>A non-success reply that states nothing about the credentials: a 5xx is a failure, anything else another firmware.</summary>
+    internal static Sb8200Outcome MissFor(HttpStatusCode status) =>
+        (int)status >= 500 ? Sb8200Outcome.Failed : Sb8200Outcome.NotThisFirmware;
+
+    /// <summary>Hold a stated refusal for this modem and these credentials, and return its message.</summary>
+    private string HoldRefusal(CmPollContext context, Sb8200Outcome outcome)
+    {
+        var (length, message) = outcome == Sb8200Outcome.LockedOut
+            ? (LockedOutHold, LockedOutMessage)
+            : (RefusedHold, RefusedMessage);
+        _signInHolds[context.CacheKey] = new SignInHold(CredentialHash(context), _time.GetUtcNow() + length, message);
+        _logger.LogWarning("ARRIS SB8200 {Name} at {Host}: {Message} Not signing in again for {Minutes} minutes.",
+            context.Name, context.Host, message, length.TotalMinutes);
+        return message;
+    }
+
+    private static string CredentialHash(CmPollContext context) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{context.Username ?? "admin"}\n{context.Password ?? ""}")));
+
     /// <summary>
-    /// Sign in with <paramref name="style"/> and fetch the status page. Returns the page, or null when
-    /// the sign-in or the fetch fails or the modem answers with its login page.
+    /// Sign in with <paramref name="style"/> and fetch the status page. Returns the page, or null and
+    /// why when the sign-in or the fetch fails or the modem answers with its login page.
     /// </summary>
-    private async Task<string?> FetchSb8200Async(
+    private async Task<(string? Html, Sb8200Outcome Outcome)> FetchSb8200Async(
         HttpClient client, CookieContainer cookies, string statusUrl, Sb8200SignIn style,
         CmPollContext context, CancellationToken cancellationToken)
     {
         var url = statusUrl;
         if (style != Sb8200SignIn.None)
         {
-            var token = await AuthenticateAsync(client, statusUrl, style, context, cancellationToken);
+            var (token, signIn) = await AuthenticateAsync(client, statusUrl, style, context, cancellationToken);
             if (token == null)
-                return null;
+                return (null, signIn);
 
             if (style == Sb8200SignIn.UrlToken)
             {
@@ -307,30 +424,35 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
                 }
                 catch (CookieException)
                 {
-                    return null;
+                    return (null, Sb8200Outcome.NotThisFirmware);
                 }
             }
         }
 
         using var response = await client.GetAsync(url, cancellationToken);
         if (!response.IsSuccessStatusCode)
-            return null;
+            return (null, MissFor(response.StatusCode));
 
         var html = await response.Content.ReadAsStringAsync(cancellationToken);
-        return string.IsNullOrWhiteSpace(html) || IsAuthPage(html) ? null : html;
+        return string.IsNullOrWhiteSpace(html) || IsAuthPage(html)
+            ? (null, Sb8200Outcome.NotThisFirmware)
+            : (html, Sb8200Outcome.Ok);
     }
 
     /// <summary>
     /// The PHP firmware, as its login script and status page do it: PUT the credentials, GET the
     /// status page with the token, POST <c>more=1</c> when its tables are empty, then log out in the
-    /// same session. Returns the page, or null when the sign-in or the fetch fails.
+    /// same session. Every request but the <c>more=1</c> POST keeps the 15 s timeout.
     /// </summary>
-    private async Task<string?> FetchSb8200PhpAsync(
+    private async Task<(string? Html, Sb8200Outcome Outcome)> FetchSb8200PhpAsync(
         HttpClient client, string baseUrl, string statusPath, CmPollContext context, CancellationToken cancellationToken)
     {
-        var token = await AuthenticatePhpAsync(client, baseUrl, context, cancellationToken);
+        using var shortCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        shortCts.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds));
+
+        var (token, signIn) = await AuthenticatePhpAsync(client, baseUrl, context, shortCts.Token);
         if (token == null)
-            return null;
+            return (null, signIn);
 
         try
         {
@@ -339,17 +461,17 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
             var url = $"{baseUrl}{path}?ct_{token}";
 
             string html;
-            using (var response = await client.GetAsync(url, cancellationToken))
+            using (var response = await client.GetAsync(url, shortCts.Token))
             {
                 if (!response.IsSuccessStatusCode)
-                    return null;
-                html = await response.Content.ReadAsStringAsync(cancellationToken);
+                    return (null, MissFor(response.StatusCode));
+                html = await response.Content.ReadAsStringAsync(shortCts.Token);
             }
 
             if (!HasChannels(ParseSb8200(html, context)))
             {
                 // The page's "Show Downstream and Upstream Channel status" form; the firmware takes
-                // about ten seconds to answer it.
+                // about ten seconds to answer it, so it runs on the client's longer timeout.
                 using var form = new FormUrlEncodedContent(new Dictionary<string, string>
                 {
                     ["more"] = "1",
@@ -357,15 +479,26 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
                 });
                 using var response = await client.PostAsync(url, form, cancellationToken);
                 if (!response.IsSuccessStatusCode)
-                    return null;
+                    return (null, MissFor(response.StatusCode));
                 html = await response.Content.ReadAsStringAsync(cancellationToken);
             }
 
-            return string.IsNullOrWhiteSpace(html) || IsAuthPage(html) ? null : html;
+            return string.IsNullOrWhiteSpace(html) || IsAuthPage(html)
+                ? (null, Sb8200Outcome.NotThisFirmware)
+                : (html, Sb8200Outcome.Ok);
         }
         finally
         {
-            await LogoutPhpAsync(client, baseUrl, cancellationToken);
+            using var logoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            logoutCts.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds));
+            try
+            {
+                await LogoutPhpAsync(client, baseUrl, logoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Logout is best-effort
+            }
         }
     }
 
@@ -373,7 +506,7 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     /// PHP firmware sign-in: PUT JSON <c>{username, password, ipAddress}</c>. The token is the
     /// <c>X-CSRF-Token</c> reply header; the firmware answers a wrong password with 409.
     /// </summary>
-    private async Task<string?> AuthenticatePhpAsync(
+    private async Task<(string? Token, Sb8200Outcome Outcome)> AuthenticatePhpAsync(
         HttpClient client, string baseUrl, CmPollContext context, CancellationToken cancellationToken)
     {
         var body = JsonSerializer.Serialize(new
@@ -394,17 +527,17 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         {
             _logger.LogDebug("ARRIS SB8200 sign-in (PhpSession) returned {Status} for {Host}",
                 response.StatusCode, context.Host);
-            return null;
+            return (null, response.StatusCode == HttpStatusCode.Conflict ? Sb8200Outcome.Refused : MissFor(response.StatusCode));
         }
 
         var token = response.Headers.TryGetValues("X-CSRF-Token", out var values) ? values.FirstOrDefault()?.Trim() : null;
         if (string.IsNullOrEmpty(token) || !IsBareToken(token))
         {
             _logger.LogDebug("ARRIS SB8200 sign-in (PhpSession) returned no token for {Host}", context.Host);
-            return null;
+            return (null, Sb8200Outcome.NotThisFirmware);
         }
 
-        return token;
+        return (token, Sb8200Outcome.Ok);
     }
 
     /// <summary>PHP firmware logout, in the signed-in session. Best-effort.</summary>
@@ -599,8 +732,10 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
     /// SB8200 sign-in: GET the status URL with base64 <c>user:password</c> as the query (after
     /// <c>login_</c> for <see cref="Sb8200SignIn.UrlToken"/>) and as a Basic auth header. The body is
     /// the session token; anything that is not a bare token (empty, or a page) is a failed sign-in.
+    /// No capture of these firmwares holds a refused sign-in, so no reply here counts as a stated
+    /// refusal: a miss moves on to the next style as before.
     /// </summary>
-    private async Task<string?> AuthenticateAsync(
+    private async Task<(string? Token, Sb8200Outcome Outcome)> AuthenticateAsync(
         HttpClient client,
         string statusUrl,
         Sb8200SignIn style,
@@ -621,17 +756,17 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
         {
             _logger.LogDebug("ARRIS SB8200 sign-in ({Style}) returned {Status} for {Host}",
                 style, response.StatusCode, context.Host);
-            return null;
+            return (null, MissFor(response.StatusCode));
         }
 
         var token = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
         if (!IsBareToken(token))
         {
             _logger.LogDebug("ARRIS SB8200 sign-in ({Style}) returned no token for {Host}", style, context.Host);
-            return null;
+            return (null, Sb8200Outcome.NotThisFirmware);
         }
 
-        return token;
+        return (token, Sb8200Outcome.Ok);
     }
 
     /// <summary>
@@ -1083,7 +1218,8 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
                    .Replace("Bonded Channels</td>\n</tr>\n</tr>", "Bonded Channels</td>\n</tr>");
     }
 
-    private HttpClient CreateHttpClient(IDeviceDialer dialer, bool ignoreSslErrors, CookieContainer? cookies = null)
+    private HttpClient CreateHttpClient(
+        IDeviceDialer dialer, bool ignoreSslErrors, CookieContainer? cookies = null, int timeoutSeconds = TimeoutSeconds)
     {
         var handler = new SocketsHttpHandler
         {
@@ -1099,13 +1235,15 @@ public sealed class ArrisSurfboardHttpProvider : ICableModemProvider, IDisposabl
 
         return new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(TimeoutSeconds),
+            Timeout = TimeSpan.FromSeconds(timeoutSeconds),
         };
     }
 
     public void Dispose()
     {
         _sb8200Styles.Clear();
+        _sb8200StyleMisses.Clear();
+        _signInHolds.Clear();
         _sb6141Configs.Clear();
     }
 }

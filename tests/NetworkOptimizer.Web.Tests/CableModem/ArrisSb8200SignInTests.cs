@@ -133,7 +133,39 @@ public class ArrisSb8200SignInTests
         var result = await Provider().PollAsync(Context(device) with { Password = "wrong" });
 
         result.Success.Should().BeFalse();
+        result.FailureReason.Should().Be(ArrisSurfboardHttpProvider.RefusedMessage);
         device.Requests.Should().NotContain(r => r.Path == "/cmconnectionstatus.php" || r.Path == "/actionHandler/ajaxSet_logout.php");
+        // The 409 identifies the PHP firmware: no CBN sign-in follows.
+        device.Requests.Should().NotContain(r => r.Path == "/common_page/login.html" || r.Path.StartsWith("/xml/"));
+    }
+
+    [Fact]
+    public async Task RememberedStyle_A503SendsNoOtherStyle_AndTheThirdMissForgetsIt()
+    {
+        var failing = false;
+        await using var device = new HttpTestDevice(tls: true)
+        {
+            Respond = r => failing ? new("", 503) : UrlTokenFirmware(r),
+        };
+        var provider = Provider();
+        (await provider.PollAsync(Context(device))).Success.Should().BeTrue();
+        failing = true;
+
+        for (var miss = 1; miss <= ArrisSurfboardHttpProvider.RememberedStyleMaxMisses; miss++)
+        {
+            device.Requests.Clear();
+            (await provider.PollAsync(Context(device))).Success.Should().BeFalse();
+            device.Requests.Where(IsStatus).Select(Query).Should().Equal($"login_{Credentials}");
+            device.Requests.Should().NotContain(r => r.Path.StartsWith("/actionHandler") || r.Path == "/common_page/login.html");
+        }
+
+        // The modem now runs the cookie firmware: the forgotten style lets the next poll detect it.
+        device.Respond = CredentialCookieFirmware;
+        device.Requests.Clear();
+        var result = await provider.PollAsync(Context(device));
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        device.Requests.Where(IsStatus).Select(Query).Should().Equal("", $"login_{Credentials}", Credentials, "");
     }
 
     [Fact]

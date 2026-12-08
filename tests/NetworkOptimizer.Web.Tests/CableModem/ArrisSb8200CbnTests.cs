@@ -99,6 +99,10 @@ public class ArrisSb8200CbnTests
         private bool _signedIn;
 
         public string Password { get; init; } = "secret";
+
+        /// <summary>The sign-in reply for wrong credentials; Login.js treats any reply without "successful" as a refusal.</summary>
+        public string RefusalReply { get; init; } = "";
+
         public List<string> Calls { get; } = new();
 
         private string Current => $"tok{_generation}";
@@ -128,7 +132,7 @@ public class ArrisSb8200CbnTests
                 if (r.Path == "/xml/setter.xml" && fun == "15")
                 {
                     _signedIn = Decrypt(r.Form["Username"], token) == "admin" && Decrypt(r.Form["Password"], token) == Password;
-                    return Rotate(_signedIn ? $"successful;SID={Sid}" : "");
+                    return Rotate(_signedIn ? $"successful;SID={Sid}" : RefusalReply);
                 }
                 if (r.Path == "/xml/setter.xml" && fun == "16")
                 {
@@ -204,6 +208,86 @@ public class ArrisSb8200CbnTests
         var result = await Provider().PollAsync(SignedInContext(device));
 
         result.Success.Should().BeFalse();
+        result.FailureReason.Should().Be(ArrisSurfboardHttpProvider.RefusedMessage);
         modem.Calls.Should().Equal("get1", "set15");
+    }
+
+    private static readonly DateTime Start = new(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+
+    private static ArrisSurfboardHttpProvider Provider(TimeProvider time) =>
+        new(NullLogger<ArrisSurfboardHttpProvider>.Instance, time);
+
+    [Fact]
+    public async Task CbnFirmware_RefusedSignIn_IsNotSentAgainDuringTheHold()
+    {
+        var modem = new CbnModem { Password = "other" };
+        await using var device = new HttpTestDevice(tls: true) { Respond = modem.Respond };
+        var time = new Firmware.FakeTimeProvider(Start);
+        var provider = Provider(time);
+
+        (await provider.PollAsync(SignedInContext(device))).FailureReason.Should().Be(ArrisSurfboardHttpProvider.RefusedMessage);
+        var sent = device.Requests.Count;
+
+        time.Advance(TimeSpan.FromMinutes(14));
+        var held = await provider.PollAsync(SignedInContext(device));
+
+        held.FailureReason.Should().Be(ArrisSurfboardHttpProvider.RefusedMessage);
+        device.Requests.Should().HaveCount(sent);
+        modem.Calls.Count(c => c == "set15").Should().Be(1);
+
+        // After the hold, only the CBN style is tried: the firmware is known.
+        time.Advance(TimeSpan.FromMinutes(2));
+        device.Requests.Clear();
+        (await provider.PollAsync(SignedInContext(device))).Success.Should().BeFalse();
+        modem.Calls.Count(c => c == "set15").Should().Be(2);
+        device.Requests.Should().NotContain(r => r.Path == "/cmconnectionstatus.html" || r.Path.StartsWith("/actionHandler"));
+    }
+
+    [Fact]
+    public async Task CbnFirmware_MaxAttemptReached_HoldsSixtyMinutes()
+    {
+        var modem = new CbnModem { Password = "other", RefusalReply = "MaxAttemptReached" };
+        await using var device = new HttpTestDevice(tls: true) { Respond = modem.Respond };
+        var time = new Firmware.FakeTimeProvider(Start);
+        var provider = Provider(time);
+
+        (await provider.PollAsync(SignedInContext(device))).FailureReason.Should().Be(ArrisSurfboardHttpProvider.LockedOutMessage);
+
+        time.Advance(TimeSpan.FromMinutes(59));
+        (await provider.PollAsync(SignedInContext(device))).FailureReason.Should().Be(ArrisSurfboardHttpProvider.LockedOutMessage);
+        modem.Calls.Count(c => c == "set15").Should().Be(1);
+
+        time.Advance(TimeSpan.FromMinutes(2));
+        await provider.PollAsync(SignedInContext(device));
+        modem.Calls.Count(c => c == "set15").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task CbnFirmware_ChangedPassword_BypassesTheHold()
+    {
+        var modem = new CbnModem { Password = "right" };
+        await using var device = new HttpTestDevice(tls: true) { Respond = modem.Respond };
+        var provider = Provider(new Firmware.FakeTimeProvider(Start));
+        (await provider.PollAsync(SignedInContext(device))).Success.Should().BeFalse();
+
+        var result = await provider.PollAsync(SignedInContext(device) with { Password = "right" });
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        modem.Calls.Count(c => c == "set15").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task CbnFirmware_TestConnection_BypassesTheHold()
+    {
+        var modem = new CbnModem { Password = "other" };
+        await using var device = new HttpTestDevice(tls: true) { Respond = modem.Respond };
+        var provider = Provider(new Firmware.FakeTimeProvider(Start));
+        (await provider.PollAsync(SignedInContext(device))).Success.Should().BeFalse();
+
+        var (success, message) = await provider.TestConnectionAsync(SignedInContext(device));
+
+        success.Should().BeFalse();
+        message.Should().Be(ArrisSurfboardHttpProvider.RefusedMessage);
+        modem.Calls.Count(c => c == "set15").Should().Be(2);
     }
 }
