@@ -418,7 +418,7 @@ Business Source License 1.1
 
 **Change License:** Apache License 2.0
 
-For commercial licensing inquiries, contact tj@ozarkconnect.net.
+To buy a commercial license, see [licensing and pricing](https://ozarkconnect.net/network-optimizer/licensing). For other commercial licensing inquiries, contact tj@ozarkconnect.net.
 
 © 2026 Ozark Connect
 
