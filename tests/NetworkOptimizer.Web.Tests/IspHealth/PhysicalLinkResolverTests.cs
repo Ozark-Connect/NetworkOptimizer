@@ -13,6 +13,25 @@ namespace NetworkOptimizer.Web.Tests.IspHealth;
 /// </summary>
 public class PhysicalLinkResolverTests
 {
+    private static MonitoringInfluxClient.CmPoint CmPt(int minute, long? corr, long? unc, long? ofdmCorr = null, long? ofdmUnc = null) =>
+        new() { Time = new DateTime(2026, 1, 1, 0, minute, 0, DateTimeKind.Utc), CorrDelta = corr, UncorrDelta = unc, OfdmCorrDelta = ofdmCorr, OfdmUncorrDelta = ofdmUnc };
+
+    [Fact]
+    public void SumOfdmDeltas_EveryCountedPointSplit_SumsTheOfdmParts()
+    {
+        var pts = new[] { CmPt(0, 10, 1, 7, 1), CmPt(5, 20, 0, 15, 0), CmPt(10, corr: null, unc: null) };
+
+        PhysicalLinkResolver.SumOfdmDeltas(pts).Should().Be(((long?)22, (long?)1));
+    }
+
+    [Fact]
+    public void SumOfdmDeltas_APointFromBeforeTheSplit_LeavesTheWindowOnTheTotals()
+    {
+        var pts = new[] { CmPt(0, 10, 1), CmPt(5, 20, 0, 15, 0) };
+
+        PhysicalLinkResolver.SumOfdmDeltas(pts).Should().Be(((long?)null, (long?)null));
+    }
+
     private static MonitoringInfluxClient.OntPoint Pt(string? status) =>
         new() { Time = System.DateTime.UnixEpoch, PonLinkStatus = status };
 

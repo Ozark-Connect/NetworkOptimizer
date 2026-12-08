@@ -8,8 +8,8 @@ namespace NetworkOptimizer.Web.Services.CableModemProviders.Uci;
 /// <summary>
 /// Maps a decoded UCI inform into the shared <see cref="CableModemStats"/> model, following the
 /// conventions the other providers set: OFDM rows carry <c>Modulation = "OFDM"</c>, OFDMA rows carry
-/// <c>ChannelType = "OFDMA"</c>. This mapper leaves OFDM codeword counters out of the aggregates;
-/// most providers count them, and ISP Health's DOCSIS 3.1 thresholds expect them.
+/// <c>ChannelType = "OFDMA"</c>. OFDM rows carry their codeword counters, which ISP Health judges
+/// apart from SC-QAM.
 /// </summary>
 [VendorSpecific("UniFi", "UCI inform payload to CableModemStats")]
 public static partial class UciStatsMapper
@@ -58,6 +58,8 @@ public static partial class UciStatsMapper
                 Frequency = CmValues.ParseFrequencyHz(row.Frequency),
                 Power = row.Power,
                 Snr = ReportedSnr(row.Snr),
+                Correctables = row.Correctable,
+                Uncorrectables = row.Uncorrectable,
                 ReportedSpeedMbps = row.Speed,
             });
         }

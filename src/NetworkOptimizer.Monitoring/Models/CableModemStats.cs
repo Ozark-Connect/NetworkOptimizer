@@ -81,9 +81,20 @@ public class CableModemStats
         }
     }
 
+    /// <summary>Correctable codewords on every downstream channel, SC-QAM and OFDM, as the modem's own page totals them.</summary>
     public long TotalCorrectables => DownstreamChannels.Sum(c => c.Correctables);
 
+    /// <summary>Uncorrectable codewords on every downstream channel, SC-QAM and OFDM.</summary>
     public long TotalUncorrectables => DownstreamChannels.Sum(c => c.Uncorrectables);
+
+    /// <summary>
+    /// The OFDM part of <see cref="TotalCorrectables"/>. OFDM runs billions of codewords with LDPC, so
+    /// ISP Health and the alerts judge it apart from SC-QAM.
+    /// </summary>
+    public long OfdmCorrectables => DownstreamChannels.Where(c => c.IsOfdm()).Sum(c => c.Correctables);
+
+    /// <summary>The OFDM part of <see cref="TotalUncorrectables"/>.</summary>
+    public long OfdmUncorrectables => DownstreamChannels.Where(c => c.IsOfdm()).Sum(c => c.Uncorrectables);
 
     public int ChannelsWithUncorrectables => DownstreamChannels.Count(c => c.Uncorrectables > 0);
 }
@@ -104,6 +115,20 @@ public class DsChannel
 
     /// <summary>Channel capacity the modem reports, in Mbps, for providers that report it.</summary>
     public double? ReportedSpeedMbps { get; set; }
+
+    /// <summary>
+    /// Channel type ("SC-QAM", "OFDM"), for providers whose OFDM rows carry a modulation other than
+    /// OFDM (a QAM order or an FFT profile list); null otherwise.
+    /// </summary>
+    public string? ChannelType { get; set; }
+
+    /// <summary>
+    /// True for an OFDM channel: the modulation starts with "OFDM" ("OFDM", "OFDM PLC") or the channel
+    /// type names OFDM. A method, so it never enters the serialized channel.
+    /// </summary>
+    public bool IsOfdm() =>
+        Modulation?.StartsWith("OFDM", StringComparison.OrdinalIgnoreCase) == true
+        || ChannelType?.Contains("OFDM", StringComparison.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>

@@ -209,6 +209,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Factors: Speed vs Plan, Idle Latency, Packet Loss, Loaded Latency, Loaded Loss, Physical Link
   - WAN Speed Test loss feeds Packet Loss and Loaded Loss
   - Physical Link reads ONT optics, DOCSIS RF, cellular signal, or the Starlink dish
+  - DOCSIS uncorrectable errors are judged for SC-QAM and OFDM channels separately, each on its own thresholds
 - **Uptime** and outages, with where the path broke and a per-hop recovery timeline
   - LAN outages kept apart from WAN; **that was me** excludes a self-caused outage
   - On cellular, an outage during a firmware upgrade, restart, power loss, or crash of the scored UniFi modem is not scored
@@ -888,6 +889,7 @@ Requires Gateway SSH.
   - SFP levels; Wi-Fi radio stopped transmitting, resetting, or thermal throttling ([AP Telemetry](#ap-telemetry))
   - Device offline, rebooted, high temperature, gateway CPU and memory; Custom Health Check results
   - Cable modem, ONT, cellular, and Starlink signal and error conditions
+    - Cable modem uncorrectable errors per poll: SC-QAM and OFDM channels each have their own threshold
   - Data usage warnings and caps; scheduled task failures; Wi-Fi congestion
   - Every Firmware Rollout stage, regression, and rollback
 - Fewer false alarms:

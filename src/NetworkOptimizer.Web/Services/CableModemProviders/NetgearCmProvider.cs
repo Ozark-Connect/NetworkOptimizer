@@ -888,14 +888,10 @@ public sealed class NetgearCmProvider : ICableModemProvider
 
         // DOCSIS 3.1 tables: the .asp firmware renders them as d31dsTable/d31usTable, the .htm
         // firmware as dsOfdmTable/usOfdmaTable (usually empty there, filled by script below).
-        // OFDM codeword counts run to the billions and would swamp the SC-QAM totals, so they
-        // are left out, as on the script path.
         foreach (var row in ReadHeaderTable(doc, "d31dsTable").Concat(ReadHeaderTable(doc, "dsOfdmTable")))
         {
             var channel = ReadDownstreamRow(row);
             channel.Modulation = "OFDM";
-            channel.Correctables = 0;
-            channel.Uncorrectables = 0;
             stats.DownstreamChannels.Add(channel);
         }
         foreach (var row in ReadHeaderTable(doc, "d31usTable").Concat(ReadHeaderTable(doc, "usOfdmaTable")))
@@ -1043,9 +1039,7 @@ public sealed class NetgearCmProvider : ICableModemProvider
         if (dsOfdm.Success && !stats.DownstreamChannels.Any(c => c.Modulation == "OFDM"))
         {
             // Per channel: Channel, Lock Status, Profile IDs, Channel ID, Frequency, Power, SNR/MER,
-            // Active Subcarrier Range, Unerrored, Correctable, Uncorrectable codewords. The OFDM
-            // codeword counts run to the billions and would swamp the SC-QAM correctable/
-            // uncorrectable totals, so they are intentionally left out of the aggregates.
+            // Active Subcarrier Range, Unerrored, Correctable, Uncorrectable codewords.
             foreach (var f in ChunkTagValues(dsOfdm.Groups[1].Value, minPerChannel: 7))
             {
                 stats.DownstreamChannels.Add(new DsChannel
@@ -1056,6 +1050,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
                     Frequency = CmValues.ParseFrequencyHz(f[4]),
                     Power = CmValues.ParseDouble(f[5]),
                     Snr = CmValues.ParseDouble(f[6]),
+                    Correctables = f.Count > 9 ? CmValues.ParseLong(f[9]) : 0,
+                    Uncorrectables = f.Count > 10 ? CmValues.ParseLong(f[10]) : 0,
                 });
             }
         }

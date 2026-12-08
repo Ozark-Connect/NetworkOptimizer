@@ -27,6 +27,12 @@ public class CableModemAlertEvaluator
 
     private const long UncorrectablesDeltaThreshold = 500;
 
+    /// <summary>
+    /// OFDM runs about ten times the SC-QAM codeword volume, so its per-poll limit is ten times
+    /// higher, the ratio <see cref="DocsisHealthThresholds"/> uses for ISP Health.
+    /// </summary>
+    private const long OfdmUncorrectablesDeltaThreshold = 5000;
+
     private const int ChannelDropThreshold = 4;
 
     private readonly IAlertEventBus _eventBus;
@@ -54,6 +60,7 @@ public class CableModemAlertEvaluator
         double? dsSnrAvgDb, double? dsPowerAvgDbmv, double? usPowerAvgDbmv,
         int lockedDsChannels, int lockedUsChannels,
         long uncorrectablesDelta,
+        long ofdmUncorrectablesDelta = 0,
         CancellationToken ct = default)
     {
         var key = cmId.ToString();
@@ -68,8 +75,14 @@ public class CableModemAlertEvaluator
         if (usPowerAvgDbmv.HasValue)
             await EvaluateUsPower(state, cmId, cmName, usPowerAvgDbmv.Value, ct);
 
-        if (uncorrectablesDelta > UncorrectablesDeltaThreshold)
-            await PublishUncorrectables(cmId, cmName, uncorrectablesDelta, ct);
+        // The total covers every downstream channel; the SC-QAM part is the total minus the OFDM part.
+        var scQamUncorrectables = Math.Max(0, uncorrectablesDelta - ofdmUncorrectablesDelta);
+        var scQamBreached = scQamUncorrectables > UncorrectablesDeltaThreshold;
+        var ofdmBreached = ofdmUncorrectablesDelta > OfdmUncorrectablesDeltaThreshold;
+        if (scQamBreached || ofdmBreached)
+            await PublishUncorrectables(cmId, cmName,
+                scQamBreached ? scQamUncorrectables : null,
+                ofdmBreached ? ofdmUncorrectablesDelta : null, ct);
 
         if (lockedDsChannels > 0)
             await EvaluateChannelLoss(state, cmId, cmName, lockedDsChannels, ct);
@@ -173,9 +186,19 @@ public class CableModemAlertEvaluator
         }
     }
 
-    private async ValueTask PublishUncorrectables(int cmId, string cmName, long delta, CancellationToken ct)
+    private async ValueTask PublishUncorrectables(int cmId, string cmName, long? scQamDelta, long? ofdmDelta, CancellationToken ct)
     {
-        _logger.LogDebug("Cable modem uncorrectable errors: {CmName} delta={Delta}", cmName, delta);
+        _logger.LogDebug("Cable modem uncorrectable errors: {CmName} scqam={ScQam} ofdm={Ofdm}", cmName, scQamDelta, ofdmDelta);
+
+        var detail = (scQamDelta, ofdmDelta) switch
+        {
+            (long sc, long of) => $"{sc:N0} uncorrectable FEC errors on its SC-QAM channels and {of:N0} on its OFDM channels since the last poll, exceeding the {UncorrectablesDeltaThreshold:N0} and {OfdmUncorrectablesDeltaThreshold:N0} thresholds.",
+            (long sc, null) => $"{sc:N0} uncorrectable FEC errors on its SC-QAM channels since the last poll, exceeding the {UncorrectablesDeltaThreshold:N0} threshold.",
+            _ => $"{ofdmDelta:N0} uncorrectable FEC errors on its OFDM channels since the last poll, exceeding the {OfdmUncorrectablesDeltaThreshold:N0} threshold.",
+        };
+        // The SC-QAM part leads when both breach: its threshold is the tighter one.
+        var delta = scQamDelta ?? ofdmDelta!.Value;
+        var threshold = scQamDelta.HasValue ? UncorrectablesDeltaThreshold : OfdmUncorrectablesDeltaThreshold;
 
         await _eventBus.PublishAsync(new AlertEvent
         {
@@ -183,15 +206,15 @@ public class CableModemAlertEvaluator
             Source = "cable_modem",
             Severity = AlertSeverity.Warning,
             Title = $"{cmName} uncorrectable errors{_siteSuffix}",
-            Message = $"Cable modem {cmName} had {delta:N0} uncorrectable FEC errors since the last poll, exceeding the {UncorrectablesDeltaThreshold} threshold.",
+            Message = $"Cable modem {cmName} had {detail}",
             MetricValue = delta,
-            ThresholdValue = UncorrectablesDeltaThreshold,
+            ThresholdValue = threshold,
             SourceUrl = MonitoringLinks.HardwareStats("cm", DateTime.UtcNow),
             Tags = ["cable_modem", "uncorrectables"],
             Context = new Dictionary<string, string>
             {
                 ["cm_id"] = cmId.ToString(),
-                ["metric"] = "uncorrectables_delta"
+                ["metric"] = scQamDelta.HasValue ? "uncorrectables_delta" : "ofdm_uncorrectables_delta"
             }
         }, ct);
     }

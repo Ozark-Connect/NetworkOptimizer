@@ -420,6 +420,7 @@ public sealed partial class VodafoneStationProvider : ICableModemProvider, IDisp
                 ChannelId = (int)GetChannelNumber(channel, "ChannelID"),
                 LockStatus = NormalizeLockStatus(GetChannelString(channel, "LockStatus")),
                 Modulation = modulation,
+                ChannelType = type.Contains("OFDM", StringComparison.OrdinalIgnoreCase) ? "OFDM" : null,
                 Frequency = ParseFrequencyHz(GetChannelString(channel, "Frequency")),
                 Power = ParsePowerDbmv(GetChannelString(channel, "PowerLevel")),
                 Snr = CmValues.LeadingNumber(GetChannelString(channel, "SNRLevel")),
