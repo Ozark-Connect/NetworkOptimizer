@@ -930,7 +930,7 @@ Requires Gateway SSH.
   - Every UniFi gateway, switch, and access point, with or without SNMP support
   - New models are added as Ubiquiti releases them
 - **Cable modems**
-  - ARRIS Surfboard - S33, S34, SB8200 (the .html, PHP, and HNAP firmware), SB6183, SB6141, T25, with the DOCSIS event log on the S33 and the HNAP-firmware SB8200
+  - ARRIS Surfboard - S33, S34, SB8200 (the .html, PHP, and HNAP firmware), SB8200v3 (AC01 firmware), SB6183, SB6141, T25, with the DOCSIS event log on the S33 and the HNAP-firmware SB8200
   - FRITZ!Box Cable - 6690 Cable (FRITZ!OS 8.40)
   - Hitron - CODA-5719 (Mediacom), with OFDM/OFDMA and the DOCSIS event log
   - Motorola - MB8611, MB8600 (HNAP), MB7621 (web UI, with the DOCSIS event log)
