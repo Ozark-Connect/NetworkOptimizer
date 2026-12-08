@@ -174,8 +174,9 @@ public sealed class NetgearCmProvider : ICableModemProvider
             {
                 throw;
             }
-            // A refused password is not retried: another try only repeats the refusal.
-            catch (HttpRequestException ex) when (attempt < MaxRetries && ex.StatusCode != System.Net.HttpStatusCode.Unauthorized)
+            // A refusal the login form states is not retried: another try only repeats it. Any
+            // other 401 (a cached Basic or Genie combo) retries, so the final full matrix runs.
+            catch (HttpRequestException ex) when (attempt < MaxRetries && ex is not SignInRefusedException)
             {
                 _logger.LogDebug(
                     ex, "Transient error polling Netgear CM {Name} (attempt {Attempt}/{Max})",
@@ -285,7 +286,9 @@ public sealed class NetgearCmProvider : ICableModemProvider
                     "Netgear CM {Name}: {Path} (auth={Auth}) returned a non-status page; trying next attempt",
                     context.Name, path, auth);
             }
-            catch (HttpRequestException ex) when (!isLast)
+            // A stated refusal ends the matrix: the modem that answered is a login-form model, so
+            // no later path or auth style can succeed.
+            catch (HttpRequestException ex) when (!isLast && ex is not SignInRefusedException)
             {
                 // Advance on any HTTP status error (404/403/5xx) or transport error (connection
                 // reset/closed, where StatusCode is null). Netgear firmware signals an
@@ -460,7 +463,7 @@ public sealed class NetgearCmProvider : ICableModemProvider
             // Login.htm wrong password, ErrorMsg.htm a stale form id.
             var landed = loginResponse.RequestMessage?.RequestUri?.AbsolutePath ?? "";
             if (landed.EndsWith("/Login.htm", StringComparison.OrdinalIgnoreCase))
-                throw new HttpRequestException("The modem refused the username or password.", null, System.Net.HttpStatusCode.Unauthorized);
+                throw new SignInRefusedException("The modem refused the username or password.");
             if (landed.EndsWith("/ErrorMsg.htm", StringComparison.OrdinalIgnoreCase))
                 throw new HttpRequestException("The modem refused the login form.", null, System.Net.HttpStatusCode.Forbidden);
         }
@@ -543,10 +546,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
                 throw RawStatusError(statusPath, after.StatusCode);
             if (!IsStatusPage(after.Body))
             {
-                throw new HttpRequestException(
-                    "Netgear CM Genie login did not open the status page; the credentials were refused",
-                    inner: null,
-                    statusCode: System.Net.HttpStatusCode.Unauthorized);
+                throw new SignInRefusedException(
+                    "Netgear CM Genie login did not open the status page; the credentials were refused");
             }
 
             return after.Body;
@@ -1129,4 +1130,11 @@ public sealed class NetgearCmProvider : ICableModemProvider
         return long.TryParse(cleaned, out var val) ? val : 0;
     }
 
+    /// <summary>
+    /// A login form's own refusal of the credentials (the form login landing on <c>/Login.htm</c>,
+    /// or the Genie login that does not open the status page). Unlike any other 401 it is not
+    /// retried and it ends the path/auth matrix.
+    /// </summary>
+    private sealed class SignInRefusedException(string message)
+        : HttpRequestException(message, inner: null, statusCode: System.Net.HttpStatusCode.Unauthorized);
 }
