@@ -44,7 +44,7 @@ public class SqmConfiguration
     public bool RateProportionalDownloadBurst { get; set; } = false;
 
     /// <summary>
-    /// Opt-in, experimental: replace UniFi's download HTB tree on the IFB with a CAKE root that
+    /// Opt-in: replace UniFi's download HTB tree on the IFB with a CAKE root that
     /// Adaptive SQM installs and keeps re-installing after UniFi rebuilds the tree. Per-device
     /// fairness behind NAT and per-packet overhead accounting; UniFi download QoS classes and the
     /// download burst setting do not apply while it is on. Upload stays HTB and fq_codel.
