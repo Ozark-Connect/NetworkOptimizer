@@ -238,9 +238,8 @@ public class NetgearCmProviderTests
         ofdm.Frequency.Should().Be(690000000);
         ofdm.Power.Should().Be(8.98);
         ofdm.Snr.Should().Be(43.4);
-        // OFDM codeword counts (billions) are intentionally left out of the FEC aggregates.
-        ofdm.Correctables.Should().Be(0);
-        ofdm.Uncorrectables.Should().Be(0);
+        ofdm.Correctables.Should().Be(63946208630);
+        ofdm.Uncorrectables.Should().Be(3923);
     }
 
     [Fact]
@@ -282,9 +281,10 @@ public class NetgearCmProviderTests
         // OFDMA power is left out while an SC-QAM upstream is locked.
         stats.UpstreamPowerAvgDbmv.Should().BeApproximately(39.5, 0.0001);
 
-        // FEC totals come from the SC-QAM channels only (OFDM counts excluded).
-        stats.TotalCorrectables.Should().Be(336 + 445);
-        stats.TotalUncorrectables.Should().Be(22 + 1004);
+        // FEC totals cover every downstream channel, as the modem's page does; the OFDM part is split out.
+        stats.TotalCorrectables.Should().Be(336 + 445 + 63946208630);
+        stats.TotalUncorrectables.Should().Be(22 + 1004 + 3923);
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((63946208630L, 3923L));
     }
 
     // ----- Captured status pages -----
@@ -306,8 +306,10 @@ public class NetgearCmProviderTests
             .Select(c => (c.ChannelId, c.Frequency, c.Power))
             .Should().Equal((1, 19_725_000L, (double?)44.5));
         stats.DownstreamChannels.Count(c => c.LockStatus == "Locked").Should().Be(32);
-        stats.TotalCorrectables.Should().Be(292189);
-        stats.TotalUncorrectables.Should().Be(164583);
+        // The OFDM channel's codewords match the modem's own page (solentlabs' expected values).
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((6302798190L, 4584L));
+        stats.TotalCorrectables.Should().Be(292189 + 6302798190);
+        stats.TotalUncorrectables.Should().Be(164583 + 4584);
     }
 
     [Fact]
@@ -328,8 +330,8 @@ public class NetgearCmProviderTests
 
         var ofdm = stats.DownstreamChannels.Single(c => c.Modulation == "OFDM" && c.LockStatus == "Locked");
         (ofdm.ChannelId, ofdm.Frequency, ofdm.Power, ofdm.Snr).Should().Be((193, 957_000_000L, (double?)-5.5, (double?)40.3));
-        // OFDM codewords stay out of the totals, as on the script path.
-        (ofdm.Correctables, ofdm.Uncorrectables).Should().Be((0L, 0L));
+        (ofdm.Correctables, ofdm.Uncorrectables).Should().Be((17150874220L, 48L));
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((17150874220L, 48L));
 
         stats.UpstreamChannels.Where(c => c.ChannelType == "OFDMA").Should().OnlyContain(c => c.LockStatus == "Not Locked");
     }

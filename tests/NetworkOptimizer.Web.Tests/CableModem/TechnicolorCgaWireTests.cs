@@ -443,6 +443,9 @@ public class TechnicolorCgaWireTests
         {
             ChannelId = 159, Frequency = 189_000_000L, Correctables = 2_471_879_577L, Uncorrectables = 144L,
         });
+        // The OFDM row's modulation is its FFT profile list, so the channel type marks it.
+        stats.DownstreamChannels.Where(c => c.IsOfdm()).Select(c => c.ChannelId).Should().Equal(159);
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((2_471_879_577L, 144L));
         stats.UpstreamChannels.Should().HaveCount(5);
         stats.UpstreamChannels[0].Should().BeEquivalentTo(new { ChannelId = 1, Frequency = 31_800_000L, Power = 46.3, SymbolRate = 5_120_000L });
         stats.UpstreamChannels[^1].ChannelType.Should().Be("OFDMA");

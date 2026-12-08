@@ -519,6 +519,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
                 ChannelId = (int)GetNumber(channel, "channelid_ofdm", "channelid", "ChannelID"),
                 LockStatus = NormalizeLockStatus(GetString(channel, "locked", "LockStatus")),
                 Modulation = string.IsNullOrWhiteSpace(modulation) ? "OFDM" : modulation,
+                ChannelType = "OFDM",
                 Frequency = ParseFrequencyHz(GetString(channel, "CentralFrequency_ofdm", "CentralFrequency")),
                 Power = ParseLevel(GetString(channel, "power_ofdm", "power", "PowerLevel")),
                 Snr = ParseSnr(GetString(channel, "SNR_ofdm", "SNR", "SNRLevel")),

@@ -158,10 +158,12 @@ public class UniFiCableInternetTests
         ofdm.Modulation.Should().Be("OFDM");
         ofdm.Frequency.Should().Be(850_000_000);
         ofdm.Snr.Should().Be(42.1);
-        ofdm.Correctables.Should().Be(0, "OFDM codewords run to billions and stay out of the aggregates");
+        // OFDM codewords count in the totals, as on every provider; ISP Health and alerts split them out.
+        (ofdm.Correctables, ofdm.Uncorrectables).Should().Be((4_000_000_000L, 900_000L));
 
-        stats.TotalCorrectables.Should().Be(12);
-        stats.TotalUncorrectables.Should().Be(3);
+        stats.TotalCorrectables.Should().Be(12 + 4_000_000_000L);
+        stats.TotalUncorrectables.Should().Be(3 + 900_000);
+        (stats.OfdmCorrectables, stats.OfdmUncorrectables).Should().Be((4_000_000_000L, 900_000L));
         stats.LockedDsChannels.Should().Be(3);
 
         stats.UpstreamChannels.Should().HaveCount(2);

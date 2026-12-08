@@ -347,6 +347,10 @@ public class VodafoneStationProviderTests
             Power = 2.4,
             Snr = 39.0,
         });
+        // The OFDM rows carry a QAM order as modulation, so the channel type marks them.
+        stats.DownstreamChannels.Count(c => c.IsOfdm()).Should().Be(2);
+        stats.DownstreamChannels[0].IsOfdm().Should().BeTrue();
+        stats.DownstreamChannels[2].IsOfdm().Should().BeFalse();
         stats.UpstreamChannels.Should().HaveCount(6);
         stats.UpstreamChannels[0].Should().BeEquivalentTo(new { ChannelId = 7, LockStatus = "Locked", ChannelType = "OFDMA", Frequency = 155_500_000L, Power = 54.7 });
         stats.LockedUsChannels.Should().Be(6, "the OFDMA upstreams report OPERATE");
