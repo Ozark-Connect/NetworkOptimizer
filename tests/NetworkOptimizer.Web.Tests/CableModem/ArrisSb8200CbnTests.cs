@@ -98,7 +98,7 @@ public class ArrisSb8200CbnTests
         private int _generation;
         private bool _signedIn;
 
-        public string Password { get; init; } = "secret";
+        public string Password { get; set; } = "secret";
 
         /// <summary>The sign-in reply for wrong credentials; Login.js treats any reply without "successful" as a refusal.</summary>
         public string RefusalReply { get; init; } = "";
@@ -241,6 +241,39 @@ public class ArrisSb8200CbnTests
         (await provider.PollAsync(SignedInContext(device))).Success.Should().BeFalse();
         modem.Calls.Count(c => c == "set15").Should().Be(2);
         device.Requests.Should().NotContain(r => r.Path == "/cmconnectionstatus.html" || r.Path.StartsWith("/actionHandler"));
+    }
+
+    [Fact]
+    public async Task CbnFirmware_OneRefusalOfCredentialsThatWorked_SignsInAgainOnTheNextPoll()
+    {
+        var modem = new CbnModem();
+        await using var device = new HttpTestDevice(tls: true) { Respond = modem.Respond };
+        var provider = Provider(new Firmware.FakeTimeProvider(Start));
+
+        (await provider.PollAsync(SignedInContext(device))).Success.Should().BeTrue();
+        modem.Password = "other";
+        (await provider.PollAsync(SignedInContext(device))).FailureReason.Should().Be(ArrisSurfboardHttpProvider.RefusedMessage);
+        modem.Password = "secret";
+
+        (await provider.PollAsync(SignedInContext(device))).Success.Should().BeTrue();
+        modem.Calls.Count(c => c == "set15").Should().Be(3);
+    }
+
+    [Fact]
+    public async Task CbnFirmware_SecondRefusalInARowOfCredentialsThatWorked_Holds()
+    {
+        var modem = new CbnModem();
+        await using var device = new HttpTestDevice(tls: true) { Respond = modem.Respond };
+        var provider = Provider(new Firmware.FakeTimeProvider(Start));
+
+        (await provider.PollAsync(SignedInContext(device))).Success.Should().BeTrue();
+        modem.Password = "other";
+        await provider.PollAsync(SignedInContext(device));
+        await provider.PollAsync(SignedInContext(device));
+        var sent = modem.Calls.Count(c => c == "set15");
+
+        (await provider.PollAsync(SignedInContext(device))).FailureReason.Should().Be(ArrisSurfboardHttpProvider.RefusedMessage);
+        modem.Calls.Count(c => c == "set15").Should().Be(sent);
     }
 
     [Fact]

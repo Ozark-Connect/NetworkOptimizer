@@ -647,6 +647,9 @@ public class NetgearCmProviderTests
         private string? _currentId;
         public bool SignedIn { get; private set; }
 
+        /// <summary>Refuses this many correct sign-ins first, as while another admin session holds the modem.</summary>
+        public int RefuseCorrectSignIns { get; set; }
+
         public CableModem.HttpTestDevice.Reply Respond(CableModem.HttpTestDevice.Request r)
         {
             switch (r.Method, r.Path)
@@ -662,6 +665,11 @@ public class NetgearCmProviderTests
                         return new("", 302, Location: $"{origin}/ErrorMsg.htm");
                     if (r.Form.GetValueOrDefault("loginName") != "admin" || r.Form.GetValueOrDefault("loginPassword") != "secret")
                         return new("", 302, Location: $"{origin}/Login.htm");
+                    if (RefuseCorrectSignIns > 0)
+                    {
+                        RefuseCorrectSignIns--;
+                        return new("", 302, Location: $"{origin}/Login.htm");
+                    }
                     SignedIn = true;
                     return new("", 302, Location: $"{origin}/index.htm");
                 case ("GET", "/index.htm"):
@@ -713,18 +721,17 @@ public class NetgearCmProviderTests
         result.Success.Should().BeFalse();
         result.FailureReason.Should().NotBeNullOrEmpty();
         firmware.SignedIn.Should().BeFalse();
-        // The refusal ends the poll; the login page is never read as the status page.
-        device.Requests.Count(r => r.Method == "POST").Should().Be(1);
+        result.FailureReason.Should().Contain("rejected the sign-in");
         var (tested, message) = await NewProvider().TestConnectionAsync(HttpsContext(device, "wrong"));
         tested.Should().BeFalse();
         message.Should().Be("Authentication failed - check username/password");
     }
 
     [Fact]
-    public async Task PollAsync_Cm3000OverHttpDefaultPath_WrongPasswordFailsWithOneLoginAndNoGenie()
+    public async Task PollAsync_Cm3000OverHttpDefaultPath_WrongPasswordFailsAndNamesTheSignIn()
     {
-        // CM3000 / CM2050V captures are port 80. The default .asp path orders Basic, Basic,
-        // FormLogin, Genie; the form login's refusal must end the poll before the Genie attempt.
+        // CM3000 / CM2050V captures are port 80. A refusal retries like any 401, then the poll
+        // fails naming the sign-in, never reading the login page as an empty status page.
         var firmware = new Cm2000Firmware("http://192.0.2.10");
         await using var device = new CableModem.HttpTestDevice { Respond = firmware.Respond };
         var context = HttpsContext(device, "wrong") with { Port = 80 };
@@ -733,8 +740,20 @@ public class NetgearCmProviderTests
 
         result.Success.Should().BeFalse();
         result.FailureReason.Should().Contain("rejected the sign-in");
-        device.Requests.Count(r => r.Method == "POST" && r.Path == "/goform/Login").Should().Be(1);
-        device.Requests.Should().NotContain(r => r.Path.Contains("Genie"));
+        device.Requests.Count(r => r.Method == "POST" && r.Path == "/goform/Login").Should().BeGreaterThan(1);
+    }
+
+    [Fact]
+    public async Task PollAsync_FormSignInRefusedWhileAnotherSessionHoldsTheModem_RetriesAndSucceeds()
+    {
+        // A modem that allows one admin session refuses a correct password while another holds it.
+        var firmware = new Cm2000Firmware() { RefuseCorrectSignIns = 1 };
+        await using var device = new CableModem.HttpTestDevice(tls: true) { Respond = firmware.Respond };
+
+        var result = await NewProvider().PollAsync(HttpsContext(device, "secret"));
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        result.Stats!.DownstreamChannels.Should().NotBeEmpty();
     }
 
     [Fact]
