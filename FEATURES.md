@@ -933,6 +933,7 @@ Requires Gateway SSH.
   - ARRIS Surfboard - S33, S34, SB8200 (the .html, PHP, and HNAP firmware), SB8200v3 (AC01 firmware), SB6183, SB6141, T25, with the DOCSIS event log on the S33 and the HNAP-firmware SB8200
   - FRITZ!Box Cable - 6690 Cable (FRITZ!OS 8.40)
   - Hitron - CODA-5719 (Mediacom), with OFDM/OFDMA and the DOCSIS event log
+  - Hitron - CODA56, read without a password, with OFDM/OFDMA
   - Motorola - MB8611, MB8600 (HNAP), MB7621 (web UI, with the DOCSIS event log)
   - Netgear - CM600, CM700, CM1000, CM1100, CM1200, CM2000, CM2050V, CM2500, CM3000 (with OFDM/OFDMA on the DOCSIS 3.1 models)
   - Sagemcom - F3896LG (Virgin Media Hub 5, Ziggo SmartWifi), with the DOCSIS event log
