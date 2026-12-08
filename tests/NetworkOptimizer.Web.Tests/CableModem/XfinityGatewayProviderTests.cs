@@ -310,4 +310,61 @@ public class XfinityGatewayProviderTests
     {
         CmHttp.BaseUrl(Context(port: port)).Should().Be(expected);
     }
+
+    // ---- Sign-in, as the XB6/XB8/XB10 captures show it ----
+
+    /// <summary>
+    /// The .jst firmware: the login form posts to check.jst, which answers 302 to the relative
+    /// at_a_glance.jst and sets DUKSID (marked secure on HTTPS). Pages without the session cookie
+    /// serve the login form again.
+    /// </summary>
+    private static Func<HttpTestDevice.Request, HttpTestDevice.Reply> JstFirmware(bool tls)
+    {
+        const string loginForm = "<form action=\"check.jst\" method=\"post\" id=\"pageForm\"></form>";
+        var secure = tls ? "; secure" : "";
+        return r =>
+        {
+            var signedIn = r.Header("Cookie")?.Contains("DUKSID=0123abcd") == true;
+            return (r.Method, r.Path) switch
+            {
+                ("POST", "/check.jst") when r.Form.GetValueOrDefault("username") == "admin"
+                    && r.Form.GetValueOrDefault("password") == "secret"
+                    => new("", 302, SetCookies: [$"DUKSID=0123abcd{secure}; httponly"], Location: "at_a_glance.jst"),
+                ("POST", "/check.jst") => new("", 302, Location: "index.jst"),
+                ("GET", "/network_setup.jst") when signedIn => new(Fixture("xfinity-xb10-network-setup.html")),
+                ("GET", _) when r.Path != "/network_setup.jst" && signedIn => new("<html></html>"),
+                ("GET", _) => new(loginForm),
+                _ => new("", 404),
+            };
+        };
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Poll_SignsInThroughCheckJst_AndReadsNetworkSetup(bool tls)
+    {
+        await using var device = new HttpTestDevice(tls) { Respond = JstFirmware(tls) };
+        var context = Context(port: tls ? 443 : 80) with { Username = "admin", Password = "secret", Dialer = device };
+
+        var result = await CreateProvider().PollAsync(context);
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        result.Stats!.DownstreamChannels.Should().NotBeEmpty();
+        var login = device.Requests.Should().ContainSingle(r => r.Method == "POST").Subject;
+        login.Path.Should().Be("/check.jst");
+        login.Form.Should().Contain("username", "admin").And.Contain("password", "secret");
+        device.Requests.Single(r => r.Path == "/network_setup.jst").Header("Cookie").Should().Contain("DUKSID=0123abcd");
+    }
+
+    [Fact]
+    public async Task Poll_WrongPasswordDoesNotReadTheLoginFormAsData()
+    {
+        await using var device = new HttpTestDevice(tls: true) { Respond = JstFirmware(tls: true) };
+        var context = Context(port: 443) with { Username = "admin", Password = "wrong", Dialer = device };
+
+        var result = await CreateProvider().PollAsync(context);
+
+        result.Success.Should().BeFalse();
+    }
 }

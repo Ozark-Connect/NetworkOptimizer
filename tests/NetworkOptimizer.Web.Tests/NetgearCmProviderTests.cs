@@ -634,6 +634,90 @@ public class NetgearCmProviderTests
         server.Requests.Should().NotContain(r => r.Path.Contains("Genie"));
     }
 
+    /// <summary>
+    /// The CM2000/CM2500/CM3000 firmware as captured: HTTPS with a self-signed certificate, the
+    /// login form's ?id= rotating on every page load, and every login outcome a 302 told apart only
+    /// by its Location (index.htm accepted, Login.htm wrong password, ErrorMsg.htm stale id).
+    /// </summary>
+    private sealed class Cm2000Firmware
+    {
+        private int _issued = 124202319;
+        private string? _currentId;
+        public bool SignedIn { get; private set; }
+
+        public CableModem.HttpTestDevice.Reply Respond(CableModem.HttpTestDevice.Request r)
+        {
+            switch (r.Method, r.Path)
+            {
+                case ("GET", "/"):
+                case ("GET", "/Login.htm"):
+                    _currentId = (++_issued).ToString();
+                    return new($"<html><form method=\"post\" action=\"/goform/Login?id={_currentId}\"></form></html>",
+                        SetCookies: ["XSRF_TOKEN=1234abcd; Path=/"]);
+                case ("POST", "/goform/Login"):
+                    var id = r.Target.Split("id=").ElementAtOrDefault(1);
+                    if (id == null || id != _currentId)
+                        return new("", 302, Location: "https://192.0.2.10:443/ErrorMsg.htm");
+                    if (r.Form.GetValueOrDefault("loginName") != "admin" || r.Form.GetValueOrDefault("loginPassword") != "secret")
+                        return new("", 302, Location: "https://192.0.2.10:443/Login.htm");
+                    SignedIn = true;
+                    return new("", 302, Location: "https://192.0.2.10:443/index.htm");
+                case ("GET", "/index.htm"):
+                case ("GET", "/ErrorMsg.htm"):
+                    return new("<html></html>");
+                case ("GET", "/DocsisStatus.htm"):
+                    // Before sign-in the status URL serves the login page.
+                    return SignedIn ? new(Cm2050VHtml) : Respond(r with { Target = "/" });
+                default:
+                    return new("", 404);
+            }
+        }
+    }
+
+    private static CmPollContext HttpsContext(IDeviceDialer dialer, string password) => new()
+    {
+        Id = 1,
+        Name = "TestModem",
+        Host = "192.0.2.10",
+        Port = 443,
+        Username = "admin",
+        Password = password,
+        Dialer = dialer,
+    };
+
+    [Fact]
+    public async Task PollAsync_Cm2000OverHttps_PostsTheLoginPagesIdAndReadsTheStatusPage()
+    {
+        var firmware = new Cm2000Firmware();
+        await using var device = new CableModem.HttpTestDevice(tls: true) { Respond = firmware.Respond };
+
+        var result = await NewProvider().PollAsync(HttpsContext(device, "secret"));
+
+        result.Success.Should().BeTrue(result.FailureReason);
+        result.Stats!.DownstreamChannels.Should().NotBeEmpty();
+        var login = device.Requests.Should().ContainSingle(r => r.Method == "POST").Subject;
+        login.Header("Cookie").Should().Contain("XSRF_TOKEN=1234abcd");
+        device.Requests.Should().NotContain(r => r.Path.Contains("Genie"));
+    }
+
+    [Fact]
+    public async Task PollAsync_Cm2000OverHttps_WrongPasswordFails()
+    {
+        var firmware = new Cm2000Firmware();
+        await using var device = new CableModem.HttpTestDevice(tls: true) { Respond = firmware.Respond };
+
+        var result = await NewProvider().PollAsync(HttpsContext(device, "wrong"));
+
+        result.Success.Should().BeFalse();
+        result.FailureReason.Should().NotBeNullOrEmpty();
+        firmware.SignedIn.Should().BeFalse();
+        // The refusal ends the poll; the login page is never read as the status page.
+        device.Requests.Count(r => r.Method == "POST").Should().Be(1);
+        var (tested, message) = await NewProvider().TestConnectionAsync(HttpsContext(device, "wrong"));
+        tested.Should().BeFalse();
+        message.Should().Be("Authentication failed - check username/password");
+    }
+
     [Fact]
     public async Task FetchViaGenieLoginAsync_StatusPageMissing_ThrowsItsStatusWithoutProbingLogin()
     {

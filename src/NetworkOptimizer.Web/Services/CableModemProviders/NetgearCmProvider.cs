@@ -174,7 +174,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
             {
                 throw;
             }
-            catch (HttpRequestException ex) when (attempt < MaxRetries)
+            // A refused password is not retried: another try only repeats the refusal.
+            catch (HttpRequestException ex) when (attempt < MaxRetries && ex.StatusCode != System.Net.HttpStatusCode.Unauthorized)
             {
                 _logger.LogDebug(
                     ex, "Transient error polling Netgear CM {Name} (attempt {Attempt}/{Max})",
@@ -231,13 +232,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
         }
     }
 
-    private static string BuildUrl(CmPollContext context, string path)
-    {
-        var port = context.Port > 0 ? context.Port : 80;
-        var portSuffix = port == 80 ? "" : $":{port}";
-
-        return $"http://{context.Host}{portSuffix}{path}";
-    }
+    // Port 443 is HTTPS: the CM2000 and CM2500 firmware serve the web UI there.
+    private static string BuildUrl(CmPollContext context, string path) => CmHttp.BaseUrl(context) + path;
 
     /// <summary>
     /// Fetch the DOCSIS status page, transparently falling back across both Netgear page
@@ -346,7 +342,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
             if (htmPath != null)
                 logins.Add((htmPath, NetgearAuth.FormLogin));
             var aspPath = paths.FirstOrDefault(p => p.EndsWith("DocsisStatus.asp", StringComparison.OrdinalIgnoreCase));
-            if (aspPath != null)
+            // The Genie login runs over raw plain HTTP; no Genie firmware serves HTTPS.
+            if (aspPath != null && BuildUrl(context, aspPath).StartsWith("http:", StringComparison.Ordinal))
                 logins.Add((aspPath, NetgearAuth.GenieLogin));
 
             if (logins.Count == 2 && logins[0].Path == configured)
@@ -417,6 +414,7 @@ public sealed class NetgearCmProvider : ICableModemProvider
             CookieContainer = new System.Net.CookieContainer(),
             UseCookies = true,
             AllowAutoRedirect = true,
+            SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
         };
         using var client = new HttpClient(handler)
         {
@@ -457,6 +455,14 @@ public sealed class NetgearCmProvider : ICableModemProvider
             // case isn't decided here - the status GET below plus the caller's IsStatusPage check
             // reject it.
             loginResponse.EnsureSuccessStatusCode();
+
+            // The CM2000/CM2500/CM3000 answer every login with a 302: index.htm accepted,
+            // Login.htm wrong password, ErrorMsg.htm a stale form id.
+            var landed = loginResponse.RequestMessage?.RequestUri?.AbsolutePath ?? "";
+            if (landed.EndsWith("/Login.htm", StringComparison.OrdinalIgnoreCase))
+                throw new HttpRequestException("The modem refused the username or password.", null, System.Net.HttpStatusCode.Unauthorized);
+            if (landed.EndsWith("/ErrorMsg.htm", StringComparison.OrdinalIgnoreCase))
+                throw new HttpRequestException("The modem refused the login form.", null, System.Net.HttpStatusCode.Forbidden);
         }
 
         using var response = await client.GetAsync(statusUrl, cancellationToken);
@@ -638,7 +644,8 @@ public sealed class NetgearCmProvider : ICableModemProvider
         {
             return await FetchViaHttpClientAsync(url, dialer, username, password, cancellationToken);
         }
-        catch (HttpRequestException ex) when (LenientHttp.IsMalformedHttpResponse(ex))
+        // The raw reader speaks plain HTTP only.
+        catch (HttpRequestException ex) when (LenientHttp.IsMalformedHttpResponse(ex) && url.StartsWith("http:", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogDebug(
                 ex, "Netgear CM {Url}: HttpClient rejected a malformed HTTP response; retrying via lenient raw-socket reader",
@@ -666,6 +673,7 @@ public sealed class NetgearCmProvider : ICableModemProvider
             CookieContainer = new System.Net.CookieContainer(),
             UseCookies = true,
             AllowAutoRedirect = false,
+            SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
         };
         using var client = new HttpClient(handler)
         {
