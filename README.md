@@ -18,9 +18,9 @@
 
 We're coming on a year now, wow... over 1400 stars, nearly 1M Docker image pulls. I'm floored by the amount of involvement, support, interest, and just overwhelmingly positive feedback and love this community has given. Thank you, genuinely. I don't plan on stopping or slowing down any time soon, so keep those feature requests and bug reports coming. Here are some of the latest features in NO (sorry in advance for the long readme, but trust me it's worth it):
 
-## Coming Soon: LAN Health, a 3D Wi-Fi Propagation Simulator, and Device Restart
+## New: LAN Health, a 3D Wi-Fi Propagation Simulator, and Device Restart
 
-v2.12.0 is in preview right now. Grab the newest `v2.12.0-preview` from the [Releases page](https://github.com/Ozark-Connect/NetworkOptimizer/releases), or point Docker at the rolling `:preview` tag once and every new build arrives on pull. Something broke, or need a hand switching over? Tell me in `#previews` on the [Discord](https://discord.gg/pHrmzbBCY3).
+v2.12.0 is out! Grab the newest release from the [Releases page](https://github.com/Ozark-Connect/NetworkOptimizer/releases). Something broke, or need a hand getting everything set up? Tell me on the [Discord](https://discord.gg/pHrmzbBCY3).
 
 LAN Health is the headliner. UniFi Network counts port anomalies, but it misses the short drops (an AP uplink down for three seconds, a few times a day) and never ties what it counts to anything else. LAN Health scores every wired and mesh link between your UniFi Devices, plus every wired port, and lines up both ends so you can see when the trouble started and which end it's on. Flapping links, errors on one end only, speed downshifts, loops and broadcast storms, weak SFP optics, PoE power loss, a flaky mesh backhaul... it catches all of it, and checks your STP, VLAN, and LACP setup while it's at it. It also knows what else happened on the Site, so a reboot, a Firmware Rollout, a Change Control Change, or a PC asleep on its port gets explained instead of scored. Each link's Next Steps tell you what to try, down to a port swap that tells a bad port from a bad Device. And it doesn't start from zero: on first start it builds 14 days of history from what Network Optimizer has already recorded.
 
@@ -72,7 +72,7 @@ Whether you run an MSP with a book of client networks, a few business locations,
 
 Already run a site-to-site VPN to a location? Onboard it with no agent and still get security audits, Wi-Fi and channel optimization, performance tweaks, Adaptive SQM, WAN steering, and SNMP device health, straight over the VPN. Add the agent when you want that site's ISP Health, path discovery, latency and loss, and speed tests. It's light enough (~50 MB in practice) to run on the site's UniFi Gateway, so a site doesn't even need a separate box.
 
-**Licensing and firewalls:** Personal, non-commercial use on up to 3 sites is free - no key, nothing phones home. Commercial use or more than 3 sites requires a license key (Settings > Application > Licensing); see [licensing details and pricing](https://ozarkconnect.net/network-optimizer/licensing), then contact tj@ozarkconnect.net for a license or trial key. Activating a key makes an outbound HTTPS request to `licensing.ozarkconnect.net`, so allow HTTPS (443) to that hostname if you run strict egress rules. A license server outage never disables your sites - entitlements are cached and verified locally.
+**Licensing and firewalls:** Personal, non-commercial use on up to 3 sites is free - no key, nothing phones home. Commercial use or more than 3 sites requires a license key (Settings > Application > Licensing); buy one on the [licensing and pricing](https://ozarkconnect.net/network-optimizer/licensing) page, or contact tj@ozarkconnect.net for a trial key. Activating a key makes an outbound HTTPS request to `licensing.ozarkconnect.net`, so allow HTTPS (443) to that hostname if you run strict egress rules. A license server outage never disables your sites - entitlements are cached and verified locally.
 
 ## New: AP Telemetry
 
@@ -418,7 +418,7 @@ Business Source License 1.1
 
 **Change License:** Apache License 2.0
 
-For commercial licensing inquiries, contact tj@ozarkconnect.net.
+To buy a commercial license, see [licensing and pricing](https://ozarkconnect.net/network-optimizer/licensing). For other commercial licensing inquiries, contact tj@ozarkconnect.net.
 
 © 2026 Ozark Connect
 
