@@ -178,6 +178,9 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
             return null;
 
         var stats = ParseDocsis(payload.RootElement, context, "Technicolor CGA");
+        // A reply with no channel at all ({"error":"ok","data":{}}) is not the report: fail the poll.
+        if (stats.DownstreamChannels.Count == 0 && stats.UpstreamChannels.Count == 0)
+            return null;
         stats.Events = ParseEventLog(payload.RootElement, stats.Timestamp, _siteZones.Cached(context.SiteSlug));
         return stats;
     }
@@ -193,8 +196,9 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
     private async Task<CgaSession?> LoginAsync(CmPollContext context, CancellationToken cancellationToken)
     {
         var baseUrl = CmHttp.BaseUrl(context);
-        var blankUsername = string.IsNullOrWhiteSpace(context.Username);
-        var username = blankUsername
+        // A blank or typed default account that resolved to the LAN account signs in as that account.
+        var defaultAccount = string.IsNullOrWhiteSpace(context.Username) || context.Username == DefaultUsername;
+        var username = defaultAccount
             ? _resolvedUsernames.GetValueOrDefault(context.CacheKey, DefaultUsername)
             : context.Username!;
         var password = context.Password ?? "";
@@ -214,7 +218,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         // menu (rtConf.User1, "user" on Orange Belgium firmware), which its own sign-in page uses.
         var passwordHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(password)));
         var usedFallback = false;
-        if (IsRefused(saltResponse) && (blankUsername || username == DefaultUsername)
+        if (IsRefused(saltResponse) && defaultAccount
             && !(_fallbackFailedFor.TryGetValue(context.CacheKey, out var failedHash) && failedHash == passwordHash)
             && await ReadLanAccountAsync(client, baseUrl, context.Name, cancellationToken) is { } lanAccount
             && lanAccount != username)
@@ -224,10 +228,12 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
                 context.Name, username, lanAccount);
             username = lanAccount;
             usedFallback = true;
-            // Marked failed until the sign-in below succeeds; every early return keeps the mark.
-            _fallbackFailedFor[context.CacheKey] = passwordHash;
             saltResponse = await PostFormAsync(
                 client, baseUrl + LoginPath, username, SaltRequestPassword, cancellationToken);
+            // Only a refusal the gateway states stops later polls retrying the LAN account with this
+            // password; a null reply or a transport error leaves no mark.
+            if (IsRefused(saltResponse))
+                _fallbackFailedFor[context.CacheKey] = passwordHash;
         }
 
         using var saltLease = saltResponse;
@@ -265,6 +271,8 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         if (!string.IsNullOrEmpty(error) && !error.Equals("ok", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogWarning("Technicolor CGA {Name}: login rejected ({Error})", context.Name, error);
+            if (usedFallback)
+                _fallbackFailedFor[context.CacheKey] = passwordHash;
             return null;
         }
 
@@ -283,8 +291,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         if (usedFallback)
         {
             _fallbackFailedFor.TryRemove(context.CacheKey, out _);
-            if (blankUsername)
-                _resolvedUsernames[context.CacheKey] = username;
+            _resolvedUsernames[context.CacheKey] = username;
         }
 
         using var authedClient = CreateClient(context.Dialer, cookies, baseUrl, token);
@@ -482,10 +489,14 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         // Channel arrays live under "data" on current firmware and at the root on older builds.
         var data = root.TryGetProperty("data", out var wrapped) ? wrapped : root;
 
+        // ErrTbl rows key on DSTbl.__id and exDSTbl.ChannelIndex; kept parallel to the channel list.
+        var errorKeys = new List<string>();
+
         // CGA437A uses downstream/ofdm_downstream/upstream/ofdma_upstream.
         // CGA4233 (VOO) uses DSTbl/exDSTbl/USTbl/exUSTbl.
         foreach (var channel in EnumerateFirstArray(data, "downstream", "DSTbl"))
         {
+            errorKeys.Add(GetString(channel, "__id").Trim());
             stats.DownstreamChannels.Add(new DsChannel
             {
                 ChannelId = (int)GetNumber(channel, "channelid", "ChannelID"),
@@ -502,6 +513,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
         foreach (var channel in EnumerateFirstArray(data, "ofdm_downstream", "exDSTbl"))
         {
             var modulation = GetString(channel, "FFT_ofdm", "FFT");
+            errorKeys.Add(GetString(channel, "ChannelIndex").Trim());
             stats.DownstreamChannels.Add(new DsChannel
             {
                 ChannelId = (int)GetNumber(channel, "channelid_ofdm", "channelid", "ChannelID"),
@@ -515,7 +527,7 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
             });
         }
 
-        ApplyErrorTable(data, stats.DownstreamChannels);
+        ApplyErrorTable(data, stats.DownstreamChannels, errorKeys);
 
         foreach (var channel in EnumerateFirstArray(data, "upstream", "USTbl"))
         {
@@ -591,23 +603,43 @@ public sealed class TechnicolorCgaProvider : ICableModemProvider, IDisposable
     }
 
     /// <summary>
-    /// The modem family keeps codeword counters in ErrTbl, one row per downstream channel in
-    /// DSTbl then exDSTbl order, not in the channel rows. Read only when the counts line up.
+    /// The modem family keeps codeword counters in ErrTbl, not in the channel rows. A row's
+    /// <c>__id</c> is the DSTbl <c>__id</c> or the exDSTbl <c>ChannelIndex</c>, so rows join by that
+    /// key; without keys they join by position (DSTbl then exDSTbl) when the counts line up. A
+    /// channel row that carries its own counters keeps them.
     /// </summary>
-    private static void ApplyErrorTable(JsonElement data, List<DsChannel> downstream)
+    private static void ApplyErrorTable(JsonElement data, List<DsChannel> downstream, List<string> channelKeys)
     {
         var errors = EnumerateFirstArray(data, "ErrTbl").ToList();
-        if (errors.Count == 0 || errors.Count != downstream.Count)
+        if (errors.Count == 0)
             return;
 
-        for (var i = 0; i < errors.Count; i++)
+        var errorKeys = errors.Select(e => GetString(e, "__id").Trim()).ToList();
+        if (channelKeys.Count == downstream.Count && channelKeys.All(k => k.Length > 0) && errorKeys.All(k => k.Length > 0))
         {
-            var channel = downstream[i];
-            if (channel.Correctables != 0 || channel.Uncorrectables != 0)
-                continue;
-            channel.Correctables = (long)GetNumber(errors[i], "Correcteds");
-            channel.Uncorrectables = (long)GetNumber(errors[i], "Uncorrectables");
+            var byKey = new Dictionary<string, JsonElement>();
+            for (var i = 0; i < errors.Count; i++)
+                byKey.TryAdd(errorKeys[i], errors[i]);
+            for (var i = 0; i < downstream.Count; i++)
+            {
+                if (byKey.TryGetValue(channelKeys[i], out var row))
+                    ApplyErrorRow(downstream[i], row);
+            }
+            return;
         }
+
+        if (errors.Count != downstream.Count)
+            return;
+        for (var i = 0; i < errors.Count; i++)
+            ApplyErrorRow(downstream[i], errors[i]);
+    }
+
+    private static void ApplyErrorRow(DsChannel channel, JsonElement row)
+    {
+        if (channel.Correctables != 0 || channel.Uncorrectables != 0)
+            return;
+        channel.Correctables = (long)GetNumber(row, "Correcteds");
+        channel.Uncorrectables = (long)GetNumber(row, "Uncorrectables");
     }
 
     private static IEnumerable<JsonElement> EnumerateFirstArray(JsonElement parent, params string[] names)
