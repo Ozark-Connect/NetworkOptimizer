@@ -32,6 +32,16 @@ public class PhysicalLinkResolverTests
         PhysicalLinkResolver.SumOfdmDeltas(pts).Should().Be(((long?)null, (long?)null));
     }
 
+    [Fact]
+    public void HasLockedOfdma_UnlockedPlaceholderRows_AreNotAnActiveOfdma()
+    {
+        UsChannel Us(string type, string lockStatus) => new() { ChannelType = type, LockStatus = lockStatus };
+        var placeholders = new[] { Us("ATDMA", "Locked"), Us("OFDMA", "Not Locked"), Us("OFDMA", "Not Locked") };
+
+        PhysicalLinkResolver.HasLockedOfdma(placeholders).Should().BeFalse();
+        PhysicalLinkResolver.HasLockedOfdma([.. placeholders, Us("OFDMA", "Locked")]).Should().BeTrue();
+    }
+
     private static MonitoringInfluxClient.OntPoint Pt(string? status) =>
         new() { Time = System.DateTime.UnixEpoch, PonLinkStatus = status };
 

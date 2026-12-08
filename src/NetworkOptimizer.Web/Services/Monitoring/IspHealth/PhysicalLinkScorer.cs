@@ -336,7 +336,7 @@ public static class PhysicalLinkScorer
                 : $"FEC {Percent(fec.Ratio)}% uncorr ({fec.RateText})");
 
             // Issue when uncorrectables dominate the errored codewords (>40%) or the rate is clearly high.
-            if (unc > 0 && (fec.Ratio > DocsisHealthThresholds.FecUncorrRatioIssue || fec.RatePoor))
+            if (unc > 0 && (fec.RatioHigh || fec.RatePoor))
             {
                 transientAnomaly = true;
                 issues.Add(new IspHealthIssue
@@ -439,10 +439,11 @@ public static class PhysicalLinkScorer
     /// <summary>The FEC sub-score and what the description shows for it.</summary>
     /// <param name="Score">50% ratio half + 50% rate half, 0-100.</param>
     /// <param name="Ratio">Uncorrectables over errored codewords (SC-QAM only when split).</param>
+    /// <param name="RatioHigh">The ratio is over the issue line, on enough uncorrectables to judge it.</param>
     /// <param name="RatePoor">A rate reached its poor threshold.</param>
     /// <param name="AnyRate">Some uncorrectables per day to show.</param>
     /// <param name="RateText">The per-day figure(s), e.g. "~12/day".</param>
-    internal readonly record struct FecScore(double Score, double Ratio, bool RatePoor, bool AnyRate, string RateText);
+    internal readonly record struct FecScore(double Score, double Ratio, bool RatioHigh, bool RatePoor, bool AnyRate, string RateText);
 
     /// <summary>
     /// FEC sub-score. With the OFDM part known, the ratio half reads SC-QAM only (OFDM's LDPC runs
@@ -456,12 +457,14 @@ public static class PhysicalLinkScorer
         var scCorr = split ? Math.Max(0, corr - ofdmCorr!.Value) : corr;
         var scUnc = split ? Math.Max(0, unc - ofdmUnc!.Value) : unc;
 
+        double PerDay(long n) => windowDays > 0 ? n / windowDays : 0.0;
+
         var denom = scCorr + scUnc;
         var ratio = denom > 0 ? (double)scUnc / denom : 0.0;
-        var ratioScore = denom <= 0 ? 100.0 : ScoreCurve.Interpolate(ratio,
+        var judged = denom > 0 && PerDay(scUnc) >= DocsisHealthThresholds.FecRatioMinUncorrPerDay;
+        var ratioScore = !judged ? 100.0 : ScoreCurve.Interpolate(ratio,
             (0, 100), (DocsisHealthThresholds.FecUncorrRatioGood, 90), (DocsisHealthThresholds.FecUncorrRatioPoor, 0));
-
-        double PerDay(long n) => windowDays > 0 ? n / windowDays : 0.0;
+        var ratioHigh = judged && ratio > DocsisHealthThresholds.FecUncorrRatioIssue;
         static string Day(double perDay) => $"~{perDay.ToString("0", CultureInfo.InvariantCulture)}/day";
         static double Rate(double perDay, double good, double poor) =>
             ScoreCurve.Interpolate(perDay, (0, 100), (good, 92), (poor, 25), (poor * 10, 0));
@@ -471,7 +474,7 @@ public static class PhysicalLinkScorer
             var good = isOfdm ? DocsisHealthThresholds.UncorrPerDayGoodOfdm : DocsisHealthThresholds.UncorrPerDayGoodScQam;
             var poor = isOfdm ? DocsisHealthThresholds.UncorrPerDayPoorOfdm : DocsisHealthThresholds.UncorrPerDayPoorScQam;
             var perDay = PerDay(unc);
-            return new FecScore(0.5 * ratioScore + 0.5 * Rate(perDay, good, poor), ratio,
+            return new FecScore(0.5 * ratioScore + 0.5 * Rate(perDay, good, poor), ratio, ratioHigh,
                 perDay >= poor, perDay > 0, Day(perDay));
         }
 
@@ -483,7 +486,7 @@ public static class PhysicalLinkScorer
         var ratePoor = scPerDay >= DocsisHealthThresholds.UncorrPerDayPoorScQam
                        || ofdmPerDay >= DocsisHealthThresholds.UncorrPerDayPoorOfdm;
         var text = ofdmUnc.Value > 0 ? $"{Day(scPerDay)} SC-QAM, {Day(ofdmPerDay)} OFDM" : Day(scPerDay);
-        return new FecScore(0.5 * ratioScore + 0.5 * rateScore, ratio, ratePoor, scPerDay > 0 || ofdmPerDay > 0, text);
+        return new FecScore(0.5 * ratioScore + 0.5 * rateScore, ratio, ratioHigh, ratePoor, scPerDay > 0 || ofdmPerDay > 0, text);
     }
 
     private static string Percent(double ratio) => (ratio * 100).ToString("0.#", CultureInfo.InvariantCulture);

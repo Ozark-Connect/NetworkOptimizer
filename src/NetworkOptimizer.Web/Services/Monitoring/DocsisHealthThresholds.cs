@@ -47,6 +47,11 @@ public static class DocsisHealthThresholds
     public const double FecUncorrRatioPoor = 0.90;
     /// <summary>Uncorrectable fraction above which an issue is raised regardless of rate.</summary>
     public const double FecUncorrRatioIssue = 0.40;
+    /// <summary>
+    /// Uncorrectables/day (SC-QAM part when split) below which the ratio is not judged: a handful of
+    /// errored codewords gives a ratio but no texture, and quiet SC-QAM channels often read 60%+.
+    /// </summary>
+    public const double FecRatioMinUncorrPerDay = 100.0;
     // Uncorrectable codewords per day - the magnitude gate. DOCSIS 3.1 OFDM runs ~10x the throughput
     // of 3.0 SC-QAM, so it processes ~10x the codewords and a healthy 3.1 link logs proportionally
     // more absolute uncorrectables; its allowable rate scales up accordingly.

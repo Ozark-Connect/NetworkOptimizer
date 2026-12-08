@@ -340,6 +340,13 @@ public class PhysicalLinkResolver
         return (counted.Sum(p => p.OfdmCorrDelta!.Value), counted.Sum(p => p.OfdmUncorrDelta!.Value));
     }
 
+    /// <summary>
+    /// An OFDMA upstream is active only when locked: some modems list unlocked OFDMA placeholder rows
+    /// on plants that run none.
+    /// </summary>
+    internal static bool HasLockedOfdma(IEnumerable<UsChannel> upstream) =>
+        upstream.Any(ch => ch.IsOfdma() && ch.LockStatus.Equals("Locked", StringComparison.OrdinalIgnoreCase));
+
     private async Task<PhysicalLinkInput?> AssembleCableModemAsync(
         Cand c, int cmId, DateTime windowStart, DateTime windowEnd, TimeSpan aggregate, CancellationToken ct)
     {
@@ -365,9 +372,7 @@ public class PhysicalLinkResolver
             OfdmUncorrectablesDelta = ofdmUncorr,
             LockedDsChannels = lockedDs,
             PeakDsChannels = peakDs > 0 ? peakDs : null,
-            OfdmaActive = live != null
-                ? live.UpstreamChannels.Any(ch => ch.IsOfdma())
-                : null,
+            OfdmaActive = live != null ? HasLockedOfdma(live.UpstreamChannels) : null,
             ModemModel = string.IsNullOrWhiteSpace(live?.DeviceModel) ? null : live!.DeviceModel,
             WindowDays = (windowEnd - windowStart).TotalDays
         };

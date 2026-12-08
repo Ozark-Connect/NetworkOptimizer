@@ -392,6 +392,18 @@ public class PhysicalLinkScorerTests
     }
 
     [Fact]
+    public void Docsis_high_ratio_on_a_handful_of_uncorrectables_is_not_judged()
+    {
+        // 3 SC-QAM uncorrectables against 2 correcteds in 2 days: 60%, but too few to mean anything.
+        var split = ScoreDocsisSplit(scCorr: 2, scUnc: 3, ofdmCorr: 1_000_000_000, ofdmUnc: 0);
+        var legacy = ScoreDocsis(corr: 2, unc: 3, ofdma: false);
+
+        split.Issues.Should().NotContain(i => i.Title == FecIssue);
+        legacy.Issues.Should().NotContain(i => i.Title == FecIssue);
+        PhysicalLinkScorer.ScoreFec(2, 3, 0, 0, windowDays: 2, isOfdm: true).Score.Should().BeGreaterThan(99);
+    }
+
+    [Fact]
     public void Docsis_uncorrectable_ratio_over_40pct_raises_issue()
     {
         var result = ScoreDocsis(corr: 400, unc: 600, ofdma: true);   // ratio 60% > 40%
