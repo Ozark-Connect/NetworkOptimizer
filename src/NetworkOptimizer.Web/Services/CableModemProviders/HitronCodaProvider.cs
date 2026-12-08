@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -28,7 +29,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
     public string DisplayName => "Hitron CODA (HTTP)";
 
     /// <inheritdoc/>
-    public CmCredentialRequirement Credentials => CmCredentialRequirement.Required;
+    public CmCredentialRequirement Credentials => CmCredentialRequirement.Optional;
 
     /// <inheritdoc/>
     public bool BlankUsernameMeansAdmin => false;
@@ -67,7 +68,22 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
 
         /// <summary>The modem serves the <c>/data/*.asp</c> pages (CODA56 firmware), not the REST API.</summary>
         public bool DataPages { get; set; }
+
+        /// <summary>The origin built from the configured host and port.</summary>
+        public Uri? ConfiguredOrigin { get; set; }
+
+        /// <summary>The origin the modem is reached at: HTTPS once an HTTP request was redirected there.</summary>
+        public Uri? Origin { get; set; }
     }
+
+    /// <summary>An HTTP sign-in was redirected to HTTPS.</summary>
+    private sealed class HttpsRedirectException(Uri origin) : Exception
+    {
+        public Uri Origin { get; } = origin;
+    }
+
+    /// <summary>Why the <c>/data</c> pages gave no stats: null <see cref="Unreachable"/> means the modem does not serve them.</summary>
+    private sealed record DataPagesRead(CableModemStats? Stats, Exception? Unreachable);
 
     private sealed record SessionIdentity(Uri Origin, string Username, string PasswordHash);
 
@@ -132,33 +148,77 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
             throw new InvalidOperationException("No address is configured for this device.");
 
         var port = context.Port > 0 ? context.Port : 80;
-        var baseUri = new UriBuilder(port == 443 ? "https" : "http", context.Host, port).Uri;
+        var configured = new UriBuilder(port == 443 ? "https" : "http", context.Host, port).Uri;
 
         var dataSession = _sessions.GetOrAdd(context.CacheKey, _ => new Session());
+        if (dataSession.ConfiguredOrigin != configured)
+        {
+            dataSession.ConfiguredOrigin = configured;
+            dataSession.Origin = configured;
+        }
+
         if (dataSession.DataPages || string.IsNullOrEmpty(context.Password))
         {
-            if (await ReadDataPagesAsync(baseUri, context, ct) is { } dataStats)
+            var read = await ReadDataPagesAsync(dataSession, context, ct);
+            if (read.Stats is { } dataStats)
             {
                 dataSession.DataPages = true;
                 return dataStats;
             }
             dataSession.DataPages = false;
             if (string.IsNullOrEmpty(context.Password))
+            {
+                // Only a modem that answered without the pages needs a password; an unreachable one
+                // reports why it could not be reached.
+                if (read.Unreachable is { } transport)
+                    ExceptionDispatchInfo.Throw(transport);
                 throw new InvalidOperationException("Enter the Hitron modem's password in Settings.");
+            }
         }
 
         try
         {
-            return await FetchRestStatsAsync(context, baseUri, honorRejectedHold, ct);
+            return await FetchRestOrDataPagesAsync(dataSession, context, honorRejectedHold, ct);
+        }
+        catch (HttpsRedirectException redirect) when (dataSession.Origin!.Scheme == Uri.UriSchemeHttp)
+        {
+            // The modem serves HTTPS only and redirected the sign-in there: repeat it once at HTTPS.
+            dataSession.Origin = redirect.Origin;
+            return await FetchRestOrDataPagesAsync(dataSession, context, honorRejectedHold, ct);
+        }
+    }
+
+    private async Task<CableModemStats> FetchRestOrDataPagesAsync(
+        Session dataSession, CmPollContext context, bool honorRejectedHold, CancellationToken ct)
+    {
+        try
+        {
+            return await FetchRestStatsAsync(context, dataSession.Origin!, honorRejectedHold, ct);
         }
         catch (Exception ex) when (IsNotRestFirmware(ex))
         {
             // No /1/Device/CM API here: the CODA56 firmware serves /data/*.asp instead.
-            if (await ReadDataPagesAsync(baseUri, context, ct) is not { } dataStats)
+            if ((await ReadDataPagesAsync(dataSession, context, ct)).Stats is not { } dataStats)
                 throw;
             dataSession.DataPages = true;
             return dataStats;
         }
+    }
+
+    /// <summary>
+    /// The HTTPS origin an HTTP request was redirected to, or null when the reply is not such a
+    /// redirect. A relative <c>Location</c> resolves against the request's origin.
+    /// </summary>
+    internal static Uri? HttpsRedirectOrigin(HttpResponseMessage response, Uri requestOrigin)
+    {
+        if ((int)response.StatusCode is < 300 or >= 400 || response.Headers.Location is not { } location
+            || requestOrigin.Scheme != Uri.UriSchemeHttp)
+        {
+            return null;
+        }
+
+        var target = location.IsAbsoluteUri ? location : new Uri(requestOrigin, location);
+        return target.Scheme == Uri.UriSchemeHttps ? new Uri(target.GetLeftPart(UriPartial.Authority)) : null;
     }
 
     /// <summary>The REST sign-in found no API: a 404 or 405, or a reply that is not JSON.</summary>
@@ -248,6 +308,8 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         });
         using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["model"] = model });
         using var response = await client.PostAsync(LoginPath, content, ct);
+        if (HttpsRedirectOrigin(response, baseUri) is { } https)
+            throw new HttpsRedirectException(https);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadAsStringAsync(ct);
 
@@ -381,10 +443,13 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
     /// <summary>
     /// The CODA56 firmware: sign in as its home page does (the guest account, user and password
     /// "nologin"), then read the <c>/data/*.asp</c> pages its DOCSIS screen reads. Null when the modem
-    /// does not serve them.
+    /// does not serve them (no stats, no <see cref="DataPagesRead.Unreachable"/>) or could not be
+    /// reached. An HTTP sign-in redirected to HTTPS moves the session's origin there.
     /// </summary>
-    private async Task<CableModemStats?> ReadDataPagesAsync(Uri baseUri, CmPollContext context, CancellationToken ct)
+    private async Task<DataPagesRead> ReadDataPagesAsync(Session session, CmPollContext context, CancellationToken ct)
     {
+        var notServed = new DataPagesRead(null, null);
+        var baseUri = session.Origin!;
         try
         {
             var cookies = new CookieContainer();
@@ -400,33 +465,35 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
                 using (var response = await client.PostAsync("/goform/home", signIn, ct))
                 {
                     // The firmware serves HTTPS only; plain HTTP redirects there.
-                    if (response.Headers.Location is { Scheme: "https" } location
-                        && (int)response.StatusCode is >= 300 and < 400 && baseUri.Scheme == "http")
+                    if (HttpsRedirectOrigin(response, baseUri) is { } https)
                     {
                         client.Dispose();
-                        baseUri = new Uri(location.GetLeftPart(UriPartial.Authority));
+                        baseUri = https;
+                        session.Origin = https;
                         client = CreateClient(context.Dialer, cookies, baseUri, DataPagesReferer);
                         using var retry = await client.PostAsync("/goform/home", signIn, ct);
                         if (!retry.IsSuccessStatusCode)
-                            return null;
+                            return notServed;
                     }
                     else if (!response.IsSuccessStatusCode)
                     {
-                        return null;
+                        return notServed;
                     }
                 }
 
                 using var ds = await GetDataPageAsync(client, "dsinfo.asp", ct);
                 using var us = await GetDataPageAsync(client, "usinfo.asp", ct);
                 if (ds?.RootElement.ValueKind != JsonValueKind.Array || us?.RootElement.ValueKind != JsonValueKind.Array)
-                    return null;
+                    return notServed;
 
                 using var dsOfdm = await GetDataPageAsync(client, "dsofdminfo.asp", ct);
                 using var usOfdm = await GetDataPageAsync(client, "usofdminfo.asp", ct);
                 using var sysInfo = await GetDataPageAsync(client, "getSysInfo.asp", ct);
                 using var model = await GetDataPageAsync(client, "system_model.asp", ct);
-                return ParseDataPages(ds.RootElement, us.RootElement, dsOfdm?.RootElement, usOfdm?.RootElement,
-                    sysInfo?.RootElement, model?.RootElement, context);
+                return new DataPagesRead(
+                    ParseDataPages(ds.RootElement, us.RootElement, dsOfdm?.RootElement, usOfdm?.RootElement,
+                        sysInfo?.RootElement, model?.RootElement, context),
+                    null);
             }
             finally
             {
@@ -436,7 +503,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             _logger.LogDebug("Hitron CODA {Name}: /data pages unavailable ({FailureType})", context.Name, ex.GetType().Name);
-            return null;
+            return new DataPagesRead(null, ex);
         }
     }
 

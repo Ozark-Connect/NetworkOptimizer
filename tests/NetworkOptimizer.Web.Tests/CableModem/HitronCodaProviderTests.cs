@@ -405,6 +405,75 @@ public class HitronCodaProviderTests
         http.Requests.Select(r => r.Path).Should().Equal("/goform/home");
     }
 
+    [Fact]
+    public async Task Poll_Coda56OnPort80WithAPassword_FollowsTheSignInRedirectToTheDataPages()
+    {
+        await using var https = new HttpTestDevice(tls: true) { Respond = Coda56Firmware };
+        await using var http = new HttpTestDevice
+        {
+            Respond = r => new("", 302, Location: $"https://192.0.2.10{r.Target}"),
+        };
+        var dialer = new PortDialer(new() { [80] = http, [443] = https });
+        var provider = Provider();
+
+        var first = await provider.PollAsync(Context(dialer));
+        http.Requests.Clear();
+        var second = await provider.PollAsync(Context(dialer));
+
+        first.Success.Should().BeTrue(first.FailureReason);
+        first.Stats!.UpstreamChannels.Should().HaveCount(6);
+        second.Success.Should().BeTrue(second.FailureReason);
+        // The HTTPS origin is remembered: the next poll goes straight there.
+        http.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Poll_WithoutAPassword_AnUnreachableModemReportsTheConnectionError()
+    {
+        var result = await Provider().PollAsync(Context(new RefusingDialer()) with { Password = "" });
+
+        result.Success.Should().BeFalse();
+        result.FailureReason.Should().Contain("refused the connection");
+    }
+
+    [Fact]
+    public async Task Poll_ARelativeRedirectFromTheGuestSignIn_DoesNotThrow()
+    {
+        await using var device = new HttpTestDevice { Respond = _ => new("", 302, Location: "/home.html") };
+
+        var result = await Provider().PollAsync(Context(device) with { Password = "" });
+
+        result.FailureReason.Should().Be("Enter the Hitron modem's password in Settings.");
+    }
+
+    [Theory]
+    [InlineData("http://192.0.2.10/", 302, "https://192.0.2.10:8443/home.html", "https://192.0.2.10:8443/")]
+    [InlineData("http://192.0.2.10/", 302, "/home.html", null)]
+    [InlineData("http://192.0.2.10/", 200, "https://192.0.2.10/", null)]
+    [InlineData("https://192.0.2.10/", 302, "https://192.0.2.10/x", null)]
+    public void HttpsRedirectOrigin_OnlyForAnHttpRequestRedirectedToHttps(string origin, int status, string location, string? expected)
+    {
+        using var response = new HttpResponseMessage((HttpStatusCode)status);
+        response.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute);
+
+        HitronCodaProvider.HttpsRedirectOrigin(response, new Uri(origin))?.ToString().Should().Be(expected);
+        if (expected == null)
+            HitronCodaProvider.HttpsRedirectOrigin(response, new Uri(origin)).Should().BeNull();
+    }
+
+    [Fact]
+    public void Credentials_AreOptional() =>
+        Provider().Credentials.Should().Be(CmCredentialRequirement.Optional);
+
+    /// <summary>Every connection is refused, as by a host with nothing listening.</summary>
+    private sealed class RefusingDialer : IDeviceDialer
+    {
+        public ValueTask<Stream> DialAsync(string host, int port, CancellationToken ct) =>
+            throw new SocketException((int)SocketError.ConnectionRefused);
+
+        public Task<(string Host, int Port)> ResolveAsync(string host, int port) => throw new NotSupportedException();
+    }
+
     /// <summary>Routes each connection to the device serving its port.</summary>
     private sealed class PortDialer(Dictionary<int, IDeviceDialer> byPort) : IDeviceDialer
     {
