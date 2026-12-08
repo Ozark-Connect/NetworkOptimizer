@@ -261,7 +261,7 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
             {
                 ChannelId = (int)(GetNumber(channel, "channelId") ?? 0),
                 LockStatus = FormatLockStatus(channel),
-                Modulation = isOfdm ? "OFDM" : FormatModulation(GetString(channel, "modulation")),
+                Modulation = isOfdm ? "OFDM" : CmValues.FormatModulation(GetString(channel, "modulation")),
                 // OFDM has no center frequency here, only a first-active-subcarrier index.
                 Frequency = isOfdm ? 0 : (long)(GetNumber(channel, "frequency") ?? 0),
                 Power = GetNumber(channel, "power") / scale,
@@ -323,10 +323,6 @@ public sealed class SagemcomF3896Provider : ICableModemProvider
         }
             ? "Locked"
             : "Not Locked";
-
-    /// <summary>"qam_256" becomes "QAM256", the spelling the HTML-scraped providers carry.</summary>
-    internal static string FormatModulation(string raw) =>
-        raw.Replace("_", "", StringComparison.Ordinal).ToUpperInvariant();
 
     private static string GetString(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object &&

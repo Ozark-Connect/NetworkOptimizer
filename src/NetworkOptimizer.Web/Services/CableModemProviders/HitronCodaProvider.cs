@@ -369,7 +369,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
             {
                 ChannelId = (int)(Number(row, "channelId") ?? 0),
                 LockStatus = "Locked",
-                Modulation = FormatModulation(Text(row, "modulation")),
+                Modulation = CmValues.FormatModulation(Text(row, "modulation")),
                 Frequency = frequency,
                 Power = Number(row, "signalStrength"),
                 Snr = Number(row, "snr"),
@@ -415,7 +415,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
                 ChannelId = channelId,
                 LockStatus = "Locked",
                 ChannelType = "SC-QAM",
-                Modulation = FormatModulation(Text(row, "modulationType")),
+                Modulation = CmValues.FormatModulation(Text(row, "modulationType")),
                 Frequency = frequency,
                 Power = Number(row, "signalStrength"),
                 // Reported in ksym/s (5120); stored in sym/s like every other provider.
@@ -514,12 +514,6 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         return (start, end);
     }
 
-    /// <summary>"QAM256" stays; "64QAM" becomes "QAM64", the spelling the other providers carry.</summary>
-    internal static string FormatModulation(string raw)
-    {
-        var value = raw.Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal).ToUpperInvariant();
-        return value.EndsWith("QAM", StringComparison.Ordinal) && value.Length > 3 ? "QAM" + value[..^3] : value;
-    }
 
     private static IEnumerable<JsonElement> Rows(JsonElement root, string listName)
     {
