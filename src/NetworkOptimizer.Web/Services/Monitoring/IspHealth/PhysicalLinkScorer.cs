@@ -461,7 +461,9 @@ public static class PhysicalLinkScorer
 
         var denom = scCorr + scUnc;
         var ratio = denom > 0 ? (double)scUnc / denom : 0.0;
-        var judged = denom > 0 && PerDay(scUnc) >= DocsisHealthThresholds.FecRatioMinUncorrPerDay;
+        // The ratio is judged only from the SC-QAM good rate up: below it the rate already reads fine,
+        // and a quiet or lightly impaired plant sits at 30-60% without anything to fix.
+        var judged = denom > 0 && PerDay(scUnc) >= DocsisHealthThresholds.UncorrPerDayGoodScQam;
         var ratioScore = !judged ? 100.0 : ScoreCurve.Interpolate(ratio,
             (0, 100), (DocsisHealthThresholds.FecUncorrRatioGood, 90), (DocsisHealthThresholds.FecUncorrRatioPoor, 0));
         var ratioHigh = judged && ratio > DocsisHealthThresholds.FecUncorrRatioIssue;

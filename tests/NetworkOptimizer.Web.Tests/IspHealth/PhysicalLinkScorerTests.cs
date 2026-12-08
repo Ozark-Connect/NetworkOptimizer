@@ -404,9 +404,17 @@ public class PhysicalLinkScorerTests
     }
 
     [Fact]
+    public void Docsis_high_ratio_below_the_good_rate_is_not_judged()
+    {
+        // A 3.0 plant's ordinary day: ~1,000 uncorrectables at 45%. The rate is under the good line.
+        var result = ScoreDocsis(corr: 2_400, unc: 2_000, ofdma: false);
+        result.Issues.Should().NotContain(i => i.Title == FecIssue);
+    }
+
+    [Fact]
     public void Docsis_uncorrectable_ratio_over_40pct_raises_issue()
     {
-        var result = ScoreDocsis(corr: 400, unc: 600, ofdma: true);   // ratio 60% > 40%
+        var result = ScoreDocsis(corr: 4_000, unc: 6_000, ofdma: true);   // ratio 60% > 40%, ~3,000/day
         result.Issues.Should().Contain(i => i.Title.Contains("uncorrectable"));
     }
 
