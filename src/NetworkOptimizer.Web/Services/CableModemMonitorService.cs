@@ -35,10 +35,7 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
 
     private readonly ConcurrentDictionary<int, CableModemStats> _statsCache = new();
     private volatile bool _hasPrimedOnce;
-    private readonly ConcurrentDictionary<int, long> _previousTotalCorrectables = new();
-    private readonly ConcurrentDictionary<int, long> _previousTotalUncorrectables = new();
-    private readonly ConcurrentDictionary<int, long> _previousOfdmCorrectables = new();
-    private readonly ConcurrentDictionary<int, long> _previousOfdmUncorrectables = new();
+    private readonly ConcurrentDictionary<int, NetworkOptimizer.Web.Services.Monitoring.CmChannelCounters> _channelCounters = new();
 
     // Raw lines of each modem's event log as last seen: an entry not in here is new. Seeded from
     // InfluxDB on the first poll after startup so a restart does not re-write the whole log.
@@ -186,10 +183,7 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
         await repo.DeleteCmConfigurationAsync(id);
 
         _statsCache.TryRemove(id, out _);
-        _previousTotalCorrectables.TryRemove(id, out _);
-        _previousTotalUncorrectables.TryRemove(id, out _);
-        _previousOfdmCorrectables.TryRemove(id, out _);
-        _previousOfdmUncorrectables.TryRemove(id, out _);
+        _channelCounters.TryRemove(id, out _);
         _knownEventLines.TryRemove(id, out _);
         _alertEvaluator.Forget(id);
 
@@ -216,14 +210,11 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
 
         if (!enabled)
         {
-            // Drop the correctable/uncorrectable running totals (as DeleteCmAsync does) so
+            // Drop the per-channel correctable/uncorrectable baselines (as DeleteCmAsync does) so
             // the first poll after re-enabling starts a fresh delta. Otherwise the errors
             // accumulated by the modem while paused land in one poll as a huge spike and
             // can trip the uncorrectables alert the moment the CM is resumed.
-            _previousTotalCorrectables.TryRemove(id, out _);
-            _previousTotalUncorrectables.TryRemove(id, out _);
-            _previousOfdmCorrectables.TryRemove(id, out _);
-            _previousOfdmUncorrectables.TryRemove(id, out _);
+            _channelCounters.TryRemove(id, out _);
         }
     }
 
@@ -444,8 +435,8 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
     }
 
     /// <summary>
-    /// Write cable modem metrics to InfluxDB. Computes correctable/uncorrectable deltas
-    /// since last poll; negative delta (modem reset) is reported as 0.
+    /// Write cable modem metrics to InfluxDB. Correctable/uncorrectable deltas since the last poll
+    /// come from per-channel baselines (<see cref="NetworkOptimizer.Web.Services.Monitoring.CmChannelCounters"/>).
     /// </summary>
     private void WriteToInflux(CmConfiguration config, CableModemStats stats)
     {
@@ -454,10 +445,14 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
             var currentCorrectables = stats.TotalCorrectables;
             var currentUncorrectables = stats.TotalUncorrectables;
 
-            var deltaCorrectables = CounterDelta(_previousTotalCorrectables, config.Id, currentCorrectables);
-            var deltaUncorrectables = CounterDelta(_previousTotalUncorrectables, config.Id, currentUncorrectables);
-            var deltaOfdmCorrectables = CounterDelta(_previousOfdmCorrectables, config.Id, stats.OfdmCorrectables);
-            var deltaOfdmUncorrectables = CounterDelta(_previousOfdmUncorrectables, config.Id, stats.OfdmUncorrectables);
+            var counters = _channelCounters.GetOrAdd(config.Id, _ => new NetworkOptimizer.Web.Services.Monitoring.CmChannelCounters());
+            NetworkOptimizer.Web.Services.Monitoring.CmCounterDeltas deltas;
+            lock (counters)
+                deltas = counters.Advance(stats.DownstreamChannels, stats.UptimeSeconds);
+            var deltaCorrectables = deltas.Correctables;
+            var deltaUncorrectables = deltas.Uncorrectables;
+            var deltaOfdmCorrectables = deltas.OfdmCorrectables;
+            var deltaOfdmUncorrectables = deltas.OfdmUncorrectables;
 
             _ = _alertEvaluator.EvaluateAsync(
                 config.Id, config.Name,
@@ -497,17 +492,6 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
         {
             _logger.LogDebug(ex, "Error computing InfluxDB write for cable modem {Name}", config.Name);
         }
-    }
-
-    /// <summary>
-    /// The counter's rise since the last poll, and records the new value. The first poll, and a
-    /// counter that went down (modem reset), report 0.
-    /// </summary>
-    private static long CounterDelta(ConcurrentDictionary<int, long> previous, int id, long current)
-    {
-        var delta = previous.TryGetValue(id, out var prev) ? Math.Max(0, current - prev) : 0;
-        previous[id] = current;
-        return delta;
     }
 
     /// <summary>
