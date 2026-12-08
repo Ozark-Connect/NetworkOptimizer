@@ -313,6 +313,25 @@ public class NetgearCmProviderTests
     }
 
     [Fact]
+    public void ParseDocsisStatus_Cm2050VWholePageSkipsTheCommentedSample()
+    {
+        // The whole DocsisStatus.htm, commented samples kept: Cm2050VHtml above is trimmed without them.
+        var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm2050v-docsis-status.html"), Context);
+
+        stats.DownstreamChannels.Where(c => c.Modulation == "OFDM" && c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.Frequency, c.Power, c.Snr, c.Correctables, c.Uncorrectables))
+            .Should().Equal(
+                (193, 690_000_000L, (double?)8.98, (double?)43.4, 63946208630L, 3923L),
+                (194, 957_000_000L, (double?)8.98, (double?)40.8, 15756902598L, 118L));
+        stats.UpstreamChannels.Where(c => c.ChannelType == "OFDMA" && c.LockStatus == "Locked")
+            .Select(c => (c.ChannelId, c.Frequency, c.Power))
+            .Should().Equal((41, 36_200_000L, (double?)37.5));
+        // solentlabs' expected output: 34 locked downstream, 5 locked upstream.
+        stats.LockedDsChannels.Should().Be(34);
+        stats.LockedUsChannels.Should().Be(5);
+    }
+
+    [Fact]
     public void ParseDocsisStatus_Cm1100ReadsCodewordColumns()
     {
         var stats = NetgearCmProvider.ParseDocsisStatus(CapturedPage("netgear-cm1100-docsis-status.html"), Context);

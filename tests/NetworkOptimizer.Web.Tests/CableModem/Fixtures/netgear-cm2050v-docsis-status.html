@@ -1,0 +1,1353 @@
+<!DOCTYPE HTML>
+<html>
+<head>
+<META name="description" content="CM2050V">
+<META http-equiv="Content-Type" content="text/html; charset=utf-8">
+<META http-equiv="Content-Style-Type" content="text/css">
+<META http-equiv="Pragma" content="no-cache">
+<META HTTP-equiv="Cache-Control" content="no-cache">
+<META HTTP-EQUIV="Expires" CONTENT="Mon, 06 Jan 1990 00:00:01 GMT">
+
+
+<title>NETGEAR Modem eMTA CM2050V</title>
+<link rel="stylesheet" href="css/table_noh.css">
+<link rel="stylesheet" href="css/scrollbar.css">
+<link rel="stylesheet" href="css/button.css">
+
+<script src="jquery.js"></script>
+<script src="script/jquery.mousewheel.js"></script>
+<script type="text/javascript" src="script/jquery.jscrollpane.min.js"></script>
+
+<script src="script/script.js"></script>
+<script type="text/javascript" src="utility.js"></script>
+<link rel="stylesheet" href="form.css">
+<STYLE TYPE="text/javascript">
+    classes.num.all.fontFamily = "Courier";
+    classes.num.all.fontSize = "10pt" ;
+</style>
+<script language="javascript" type="text/javascript" src="func.js"></script>
+<script language="javascript" type="text/javascript" src="msg.js"></script>
+<script language="javascript" type="text/javascript" src="utility.js"></script>
+<script language="javascript" type="text/javascript" src="browser.js"></script>
+<script language="javascript" type="text/javascript" src="md5.js"></script>
+<script language="javascript" type="text/javascript" src="wep.js"></script>
+
+<script language="javascript" type="text/javascript">
+<!-- hide script from old browsers
+var vApply = "Apply";
+var vCancel = "Cancel";
+var vLocked = "Locked";
+var vOperational = "Operational";
+var vDisabled = "Disabled";
+var vNotLockedl = "Not Locked";
+var vUnknown = "Unknown";
+var gExtUsPower = "";
+
+    $(document).ready(function()
+    {
+        $("#target").submit(function() {
+            buttonFilter();
+        });
+
+        $('#action_Refresh').click(function(ev){
+            location.href = "DocsisOffline.htm";
+            itemOnclickCssSetting("basic-int");  
+        });
+    });
+
+    function setHelpIframeVisible(){
+        $('.help-frame-div').css("visibility","visible");
+    }
+
+    function showHelpIframe()
+    {
+        var imgSrc=document.getElementById('help-button');
+
+        if(imgSrc.src.search("up")>=0)
+        {
+            $(".help-frame-div").show();
+            window.frames["helpframe"].$('#content').jScrollPane({showArrows:true});
+            imgSrc.src="img/helparrowdown-icon.png";
+        }
+        else
+        {
+            $(".help-frame-div").hide();
+            imgSrc.src="img/helparrowup-icon.png";
+            setTimeout(setHelpIframeVisible,500);
+        }
+        if((navigator.appName.indexOf("Internet Explorer")==-1) ||
+           (navigator.appVersion.indexOf("MSIE 9")==-1))
+             change_size();
+
+    }
+
+function loadhelp(fname,anchname)
+{
+    var pane = window.frames["helpframe"].$('#content');
+    var imgSrc=document.getElementById('help-button');
+    if(imgSrc.src.search("up")<0)
+    {
+        $(".help-frame-div").show();
+        pane.jScrollPane({showArrows:true});
+
+        if ((loadhelp.arguments.length == 1 ) || (anchname == "" ))
+        {
+            window.frames["helpframe"].location.href=fname+"_h.htm";
+            $(".help-frame-div").show();
+        }
+        else
+        {
+            window.frames["helpframe"].location.href=fname+"_h.htm#" + anchname;
+            $(".help-frame-div").show();
+        }
+
+        $(".help-frame-div").show();
+        pane.jScrollPane({showArrows:true});
+    }
+}
+
+function resize() {
+    if(get_browser()=="Chrome")
+        $(".scroll-pane").css("margin-top","-17px");
+}
+
+function itemOnclickCssSetting(itemId)
+{
+    parent.$('#page').width(parent.page_contain_width - 50);
+    parent.$('#page').height(parent.page_contain_height);
+    parent.$('#page').css("margin-top","0");
+    parent.$('#page').css("margin-left","30");
+     
+    parent.$('.menuActive').removeClass('menuActive');
+    parent.$('#'+itemId).addClass('menuActive');
+    parent.$('#page').css("visibility","hidden");
+    parent.$('#page_contain').addClass('main-page-contain-loading');
+}
+
+function InitCableDiagTagValue()
+{
+    var tagValueList = "0|0|0|0|0|0|0|1||<br>Your setup looks fine. If you can't access the internet, make sure you properly activated the modem. If modem has been activated and you still can't access the internet, contact your service provider for troubleshooting help.<br>If you can access the internet but has other internet issue, the Netgear Cable Knowledge Base can provide additional troubleshooting info.";
+
+    return tagValueList.split("|");
+}
+
+function InitTagValue()
+{
+/*
+  Acquire Downstream Channel (text) | Acquire Downstream Channel Comment (text) |
+  Connectivity State (text) | Connectivity State Comment (text) |
+  Boot State (text) | Boot State Comment (text) |
+  Configuration File (text) | Configuration File Comment (text) |
+  Security (text) | Security Comment (text) |
+  Current System Time (text)
+*/
+    var tagValueList = '459000000|Locked|OK|Operational|OK|Operational|&nbsp;|&nbsp;|Enabled|BPI+|Tue Feb 10 21:21:29 2026|0|0|0|65 days 20:18:58|0|1|';
+
+    return tagValueList.split("|");
+}
+
+function InitUpdateView(tagValues)
+{
+    for (i =0; i < tagValues.length; i++)
+    {
+        if (tagValues[i] == "Apply")
+            tagValues[i] = vApply;
+        else if (tagValues[i] == "Cancel")
+            tagValues[i] = vCancel;
+        else if (tagValues[i] == "Locked")
+            tagValues[i] = vLocked;
+        else if (tagValues[i] == "Operational")
+            tagValues[i] = vOperational;
+        else if (tagValues[i] == "Disabled")
+            tagValues[i] = vDisabled;
+        else if (tagValues[i] == "Not Locked")
+            tagValues[i] = vNotLockedl;
+        else if (tagValues[i] == "Unknown")
+            tagValues[i] = vUnknown;
+    }
+    document.getElementById("AcquireDsChanelStatus").innerHTML = tagValues[0] + " Hz";
+    document.getElementById("AcquireDsChanelComment").innerHTML = tagValues[1];
+    document.getElementById("ConnectivityStateStatus").innerHTML = tagValues[2];
+    document.getElementById("ConnectivityStateComment").innerHTML = tagValues[3];
+    document.getElementById("BootStateStatus").innerHTML = tagValues[4];
+    document.getElementById("BootStateComment").innerHTML = tagValues[5];
+    document.getElementById("SecurityStatus").innerHTML = tagValues[8];
+    document.getElementById("SecurityComment").innerHTML = tagValues[9];
+    document.getElementById("CurrentSystemTime").innerHTML = 'Current System Time:' + tagValues[10];
+    document.getElementById("SystemUpTime").innerHTML = 'System Up Time:' + tagValues[14];
+    $("#Startupfreq").val(tagValues[11]);   //20120525 jeffery implement goto freq
+    if( tagValues[12] == 0 )
+    {
+        document.getElementById("DownstreamBondedChannels").innerHTML = 'Downstream Bonded Channels';
+    }
+    else
+    {
+        document.getElementById("DownstreamBondedChannels").innerHTML = 'Downstream Bonded Channels' + ' (Partial Service)';
+    }
+    if( tagValues[13] == 0 )
+    {
+        document.getElementById("UpstreamBondedChannels").innerHTML = 'Upstream Bonded Channels';
+    }
+    else
+    {
+        document.getElementById("UpstreamBondedChannels").innerHTML = 'Upstream Bonded Channels' + ' (Partial Service)';
+    }
+    document.getElementsByName("extUsPower")[0].value = tagValues[15];
+
+    if(tagValues[16] == "1")
+    {
+        $("#cableDiagTable").show();
+        $('#helpframe').attr('src', 'DocsisStatusAdv_h.htm');
+    }
+}
+
+function InitUsTableTagValue()
+{
+/*
+  Channel (text) | Lock Status (text) | US Channel Type (text) | Channel ID (text) | Symbol Rate (text) | Frequency (text) | Power (text)
+*/
+/*
+    var tagValueList = "4" +
+        "|1|Not Locked|Unknown|0|0|0|0.0" + 
+        "|2|Not Locked|Unknown|0|0|0|0.0" + 
+        "|3|Not Locked|Unknown|0|0|0|0.0" + 
+        "|4|Not Locked|Unknown|0|0|0|0.0";
+*/
+    var tagValueList = '8|1|Locked|ATDMA|1|5120 Ksym/sec|16400000 Hz|39.5 dBmV|2|Locked|ATDMA|2|5120 Ksym/sec|22800000 Hz|40.3 dBmV|3|Locked|ATDMA|3|5120 Ksym/sec|29200000 Hz|41.5 dBmV|4|Locked|ATDMA|4|5120 Ksym/sec|35600000 Hz|41.3 dBmV|5|Not Locked|Unknown|0|0|0|0.0|6|Not Locked|Unknown|0|0|0|0.0|7|Not Locked|Unknown|0|0|0|0.0|8|Not Locked|Unknown|0|0|0|0.0|';
+
+    return tagValueList.split("|");
+}
+
+function onAddUsRowCB(newRow, rowId, firstCellIdx, tags)
+{
+    for (i =0; i < tags.length; i++)
+    {
+        if (tags[i] == "Apply")
+            tags[i] = vApply;
+        else if (tags[i] == "Cancel")
+            tags[i] = vCancel;
+        else if (tags[i] == "Locked")
+            tags[i] = vLocked;
+        else if (tags[i] == "Operational")
+            tags[i] = vOperational;
+        else if (tags[i] == "Disabled")
+            tags[i] = vDisabled;
+        else if (tags[i] == "Not Locked")
+            tags[i] = vNotLockedl;
+        else if (tags[i] == "Unknown")
+            tags[i] = vUnknown;
+    }
+    var cellsArray = new Array();
+
+    cellsArray [0] = tags[firstCellIdx + 0];
+    cellsArray [1] = tags[firstCellIdx + 1];
+    cellsArray [2] = tags[firstCellIdx + 2];
+    cellsArray [3] = tags[firstCellIdx + 3];
+    cellsArray [4] = tags[firstCellIdx + 4];
+    cellsArray [5] = tags[firstCellIdx + 5];
+    var us_power = parseFloat(tags[firstCellIdx + 6]);
+    cellsArray [6] = us_power.toFixed(1) + " dBmV";
+
+    return cellsArray;
+}
+
+function InitDsTableTagValue()
+{
+/*
+  Channel (text) | Lock Status (text) | Modulation (text) | Channel ID (text) | Frequency (text) | Power (text) | SNR (text) | Correctables (text) | Uncorrectables (text)
+*/
+/*
+    var tagValueList = "8" +
+        "|1|Locked|Unknown|0|809500000|-61.6|0.0|11|0" + 
+        "|2|Not Locked|Unknown|0|0|0.0|0.0|0|0" + 
+        "|3|Not Locked|Unknown|0|0|0.0|0.0|0|0" + 
+        "|4|Not Locked|Unknown|0|0|0.0|0.0|0|0" + 
+        "|5|Not Locked|Unknown|0|0|0.0|0.0|0|0" + 
+        "|6|Not Locked|Unknown|0|0|0.0|0.0|0|0" + 
+        "|7|Not Locked|Unknown|0|0|0.0|0.0|0|0" + 
+        "|8|Not Locked|Unknown|0|0|0.0|0.0|0|0";
+*/
+    var tagValueList = '32|1|Locked|QAM256|12|459000000 Hz|8.7|44.1|336|22|2|Locked|QAM256|1|393000000 Hz|8|43.9|445|1004|3|Locked|QAM256|2|399000000 Hz|7.8|43.8|613|1005|4|Locked|QAM256|3|405000000 Hz|7.8|43.7|728|1016|5|Locked|QAM256|4|411000000 Hz|8.1|43.4|548|1016|6|Locked|QAM256|5|417000000 Hz|8.3|44|742|999|7|Locked|QAM256|6|423000000 Hz|8.4|44|662|1010|8|Locked|QAM256|7|429000000 Hz|8.2|44|662|1043|9|Locked|QAM256|8|435000000 Hz|8.2|43.9|594|1018|10|Locked|QAM256|9|441000000 Hz|8.2|44|666|1067|11|Locked|QAM256|10|447000000 Hz|8.7|44.1|600|1064|12|Locked|QAM256|11|453000000 Hz|8.7|44.2|673|1043|13|Locked|QAM256|13|465000000 Hz|8.4|44.1|574|1048|14|Locked|QAM256|14|471000000 Hz|8.5|44.1|564|1028|15|Locked|QAM256|15|477000000 Hz|8.8|44.1|536|1046|16|Locked|QAM256|16|483000000 Hz|9|44.2|508|1068|17|Locked|QAM256|17|489000000 Hz|9|44.2|501|942|18|Locked|QAM256|18|495000000 Hz|8.8|44.2|409|980|19|Locked|QAM256|19|501000000 Hz|8.7|44.1|458|969|20|Locked|QAM256|20|507000000 Hz|8.9|44.2|466|954|21|Locked|QAM256|21|513000000 Hz|9.2|44.4|525|1022|22|Locked|QAM256|22|519000000 Hz|9.3|44.4|665|1507|23|Locked|QAM256|23|525000000 Hz|9.4|44.4|508|1026|24|Locked|QAM256|24|531000000 Hz|9.4|44.4|500|1041|25|Locked|QAM256|25|537000000 Hz|9.4|44.4|438|969|26|Locked|QAM256|26|543000000 Hz|9.3|44.3|446|936|27|Locked|QAM256|27|549000000 Hz|9.3|44.3|440|932|28|Locked|QAM256|28|555000000 Hz|9.4|44.3|453|967|29|Locked|QAM256|29|561000000 Hz|9.7|44.4|493|1032|30|Locked|QAM256|30|567000000 Hz|9.9|44.4|476|1052|31|Locked|QAM256|31|573000000 Hz|9.7|44.3|616|1485|32|Locked|QAM256|32|579000000 Hz|9.6|44.3|562|1492|';
+
+    return tagValueList.split("|");
+}
+
+function InitCmIpProvModeTag()
+{
+/*
+  Is Retail (bool) | IP Provisioning Mode (text) | MIB Value (text) 
+*/
+    //var tagValueList = "1|Honor MDD|honorMdd(4)|"
+    var tagValueList = '1|Honor MDD|IPv6 only|';
+
+    return tagValueList.split("|");
+}
+function onAddDsRowCB(newRow, rowId, firstCellIdx, tags)
+{
+    for (i =0; i < tags.length; i++)
+    {
+        if (tags[i] == "Apply")
+            tags[i] = vApply;
+        else if (tags[i] == "Cancel")
+            tags[i] = vCancel;
+        else if (tags[i] == "Locked")
+            tags[i] = vLocked;
+        else if (tags[i] == "Operational")
+            tags[i] = vOperational;
+        else if (tags[i] == "Disabled")
+            tags[i] = vDisabled;
+        else if (tags[i] == "Not Locked")
+            tags[i] = vNotLockedl;
+        else if (tags[i] == "Unknown")
+            tags[i] = vUnknown;
+    }
+    var cellsArray = new Array();
+
+    cellsArray [0] = tags[firstCellIdx + 0];
+    cellsArray [1] = tags[firstCellIdx + 1];
+    cellsArray [2] = tags[firstCellIdx + 2];
+    cellsArray [3] = tags[firstCellIdx + 3];
+    cellsArray [4] = tags[firstCellIdx + 4];
+    var ds_power = parseFloat(tags[firstCellIdx + 5]);
+    cellsArray [5] = ds_power.toFixed(1) + " dBmV";
+    var ds_snr = parseFloat(tags[firstCellIdx + 6]);
+    cellsArray [6] = ds_snr.toFixed(1) + " dB";
+    cellsArray [7] = tags[firstCellIdx + 7];
+    cellsArray [8] = tags[firstCellIdx + 8];
+
+    return cellsArray;
+}
+
+function InitUsTableUpdateView(tagValues)
+{
+    /* draw table and insert content value */
+    drawTable('usTable', tagValues, onAddUsRowCB);
+}
+
+function InitDsTableUpdateView(tagValues)
+{
+    /* draw table and insert content value */
+    drawTable('dsTable', tagValues, onAddDsRowCB);
+}
+
+function InitProvRateTableUpdateView(tagValues)
+{
+    if(tagValues["IsGenie"] == "1") // is genie! Provisioned Rate only available on genie gui
+    {
+        document.getElementById("prov_rate_hr").style.display = "table-row";
+        document.getElementById("prov_rate_subtitle").style.display = "table-row";
+        document.getElementById("prov_rate_table").style.display = "table-row";
+        document.getElementById("ds_prov_rate").innerHTML = formatProvisionedRate(tagValues["ds_prov_rate"]);
+        document.getElementById("us_prov_rate").innerHTML = formatProvisionedRate(tagValues["us_prov_rate"]);
+    }
+}
+
+function InitCmIpProvModeUpdateView(tagValues)
+{
+    if(tagValues[0] == "1") // Retail
+    {
+        document.getElementById("IpProvModeStatus").innerHTML = tagValues[1];
+        document.getElementById("IpProvModeComment").innerHTML = tagValues[2];
+    }
+    else
+    {
+        $('#CmIpProvMode').hide();
+    }
+}
+
+function InitUsOfdmaTableTagValue()
+{
+    /*
+    var tagValueList = '2'
+        + '|1||Success|1300000 Hz|74~1673|18|30.8 dBmV'
+        + '|2||Success|41300000 Hz|74~1673|18|30.5 dBmV';
+    */
+    var tagValueList = '2|1|Locked|12 ,13|41|36200000 Hz|37.5 dBmV|2|Not Locked|0|0|0 Hz|0 dBmV';
+
+    return tagValueList.split("|");
+}
+
+function onAddUsOfdmaRowCB(newRow, rowId, firstCellIdx, tags)
+{
+    var cellsArray = new Array();
+
+    cellsArray [0] = tags[firstCellIdx + 0];
+    cellsArray [1] = tags[firstCellIdx + 1];
+    cellsArray [2] = tags[firstCellIdx + 2];
+    cellsArray [3] = tags[firstCellIdx + 3];
+    cellsArray [4] = tags[firstCellIdx + 4];
+    cellsArray [5] = tags[firstCellIdx + 5];
+
+    return cellsArray;
+}
+
+function InitUsOfdmaTableUpdateView(tagValues)
+{
+    drawTable('usOfdmaTable', tagValues, onAddUsOfdmaRowCB);
+}
+
+function InitDsOfdmTableTagValue()
+{
+    /*
+    var tagValueList = '2'
+        + '|1|66|Primary|297600000 Hz|148~3947|0|0'
+        + '|2|99|Backup Primary|495600000 Hz|148~3947|0|0';
+    */
+    var tagValueList = '2|1|Locked|0 ,1 ,2 ,3|193|690000000 Hz|8.98 dBmV|43.4 dB|508 ~ 3587|80153994898|63946208630|3923|2|Locked|0 ,1 ,2 ,3|194|957000000 Hz|8.98 dBmV|40.8 dB|148 ~ 3947|16911190422|15756902598|118|';
+
+    return tagValueList.split("|");
+}
+
+function onAddDsOfdmRowCB(newRow, rowId, firstCellIdx, tags)
+{
+    var cellsArray = new Array();
+
+    cellsArray [0] = tags[firstCellIdx + 0];
+    cellsArray [1] = tags[firstCellIdx + 1];
+    cellsArray [2] = tags[firstCellIdx + 2];
+    cellsArray [3] = tags[firstCellIdx + 3];
+    cellsArray [4] = tags[firstCellIdx + 4];
+    cellsArray [5] = tags[firstCellIdx + 5];
+    cellsArray [6] = tags[firstCellIdx + 6];
+    cellsArray [7] = tags[firstCellIdx + 7];
+    cellsArray [8] = tags[firstCellIdx + 8];
+    cellsArray [9] = tags[firstCellIdx + 9];
+    cellsArray [10] = tags[firstCellIdx + 10];
+
+    return cellsArray;
+}
+
+function InitDsOfdmTableUpdateView(tagValues)
+{
+    drawTable('dsOfdmTable', tagValues, onAddDsOfdmRowCB);
+}
+
+function BodyInit()
+{
+    InitUpdateView(InitTagValue());
+    InitUsTableUpdateView(InitUsTableTagValue());
+    InitDsTableUpdateView(InitDsTableTagValue());
+    InitCmIpProvModeUpdateView(InitCmIpProvModeTag());
+    InitUsOfdmaTableUpdateView(InitUsOfdmaTableTagValue());
+    InitDsOfdmTableUpdateView(InitDsOfdmTableTagValue());
+    InitCableDiagUpdateView(InitCableDiagTagValue());
+    InitMsgUpdateView(InitMsgTagValue());
+}
+
+function checkData()
+{
+    var extUsPower = document.getElementsByName("extUsPower")[0].value;
+    var reply;
+    if(extUsPower != "3")
+    {
+        if(extUsPower == "1" && document.getElementById("ext_us_power").checked == false ||
+            extUsPower == "2" && document.getElementById("ext_us_power").checked == true)
+        {
+            reply = confirm("Device will reboot after the change of Extended Upstream Transmit Power setting. Please confirm if you want to proceed.");
+            if (!reply)
+            {
+                loadSettings();
+                return false;
+            }
+       }
+    }
+    return true;
+}
+
+function loadSettings()
+{
+    var extUsPower = document.getElementsByName("extUsPower")[0].value;
+    if(extUsPower == "0")
+    {
+        $("#ext_us_pwr_line").hide();
+        $("#ext_us_pwr_title").hide();
+        $("#ext_us_pwr_checkbox").hide();
+    }
+    if(extUsPower == "3")
+    {
+        document.getElementById("ext_us_power").checked = true;
+        document.getElementById("ext_us_power").disabled = true;
+    }
+    else
+    {
+        document.getElementById("ext_us_power").disabled = false;
+        if(extUsPower == "1")
+        {
+            document.getElementById("ext_us_power").checked = true;
+        }
+        else
+        {
+            document.getElementById("ext_us_power").checked = false;
+        }
+    }
+}
+
+function changed_freq()
+{
+    document.forms[0].freq_changed.value = 'changed';
+}
+
+function InitMsgTagValue()
+{
+    var tagValueList = "Cable modem is in partial service mode. Your service provider might be under maintenance. Most of the time it won't affect your traffic and will automatically clear when work is complete.|Downstream power is poor (9.9dBmV). The recommended level is between -10dBmV to 10dBmV.|Downstream SNR (signal to noise ratio) is poor (43.4dB). The recommended level is greater than 30dB.|Upstream power is poor (39.5dBmV). The recommended level is from 30 to 55dBmV.";
+
+    return tagValueList.split("|");
+}
+
+function InitMsgUpdateView(tagValues)
+{
+    $("#ds_ps_msg_text").html(tagValues[0]);
+    $("#us_ps_msg_text").html(tagValues[0]);
+    $("#dsPower_msg_text").html(tagValues[1]);
+    $("#dsSNR_msg_text").html(tagValues[2]);
+    $("#usPower_msg_text").html(tagValues[3]);
+}
+
+function InitCableDiagUpdateView(tagValues)
+{
+    var allGood = 1;
+    var dsStatus = 0;
+    var usStatus = 0;
+
+    if(tagValues[0] == "1")
+    {
+        $("#internetSvg").css("fill", "green");
+    }
+    else
+    {
+        $("#internetSvg").css("fill", "red");
+        if(tagValues[6] != "0")
+        {
+            allGood = 0;
+        }
+    }
+
+    if(tagValues[1] == "0")
+    {
+        $("#dsPowerSvg").css("fill", "green");
+    }
+    else if(tagValues[1] == "1")
+    {
+        $("#dsPowerSvg").css("fill", "#FFBF00");
+        allGood = 0;
+        if(dsStatus == 0)
+        {
+            dsStatus = 1;
+        }
+    }
+    else if(tagValues[1] == "2")
+    {
+        $("#dsPowerSvg").css("fill", "red");
+        allGood = 0;
+        dsStatus = 2;
+    }
+
+    if(tagValues[2] == "0")
+    {
+        $("#dsSNRSvg").css("fill", "green");
+    }
+    else if(tagValues[2] == "1")
+    {
+        $("#dsSNRSvg").css("fill", "#FFBF00");
+        $("#dsSNR_msg").show();
+        allGood = 0;
+        if(dsStatus == 0)
+        {
+            dsStatus = 1;
+        }
+    }
+    else if(tagValues[2] == "2")
+    {
+        $("#dsSNRSvg").css("fill", "red");
+        allGood = 0;
+        dsStatus = 2;
+    }
+
+    if(tagValues[3] == "0")
+    {
+        $("#usPowerSvg").css("fill", "green");
+    }
+    else if(tagValues[3] == "1")
+    {
+        $("#usPowerSvg").css("fill", "#FFBF00");
+        $("#usPower_msg").show();
+        allGood = 0;
+        if(usStatus == 0)
+        {
+            usStatus = 1;
+        }
+    }
+    else if(tagValues[3] == "2")
+    {
+        $("#usPowerSvg").css("fill", "red");
+        allGood = 0;
+        usStatus = 2;
+    }
+
+    if(tagValues[1] != "0")
+    {
+        $("#dsPower_msg").show();
+    }
+
+    if(tagValues[2] != "0")
+    {
+        $("#dsSNR_msg").show();
+    }
+
+    if(tagValues[3] != "0")
+    {
+        $("#usPower_msg").show();
+    }
+
+    if(tagValues[4] == "1")
+    {
+        $("#ds_partial_service").show();
+        $("#DsPartialServiceSvg").css("fill", "#FFBF00");
+        $("#ds_ps_msg").show();
+        allGood = 0;
+        if(dsStatus == 0)
+        {
+            dsStatus = 1;
+        }
+    }
+
+    if(tagValues[5] == "1")
+    {
+        $("#us_partial_service").show();
+        $("#UsPartialServiceSvg").css("fill", "#FFBF00");
+        $("#us_ps_msg").show();
+        allGood = 0;
+        if(usStatus == 0)
+        {
+            usStatus = 1;
+        }
+    }
+
+    if(tagValues[6] == "0")
+    {
+        $("#internetTR").hide();
+        $("#cmTR").show();
+    }
+
+    if(tagValues[7] == "1")
+    {
+        $("#cmSvg").css("fill", "green");
+    }
+    else
+    {
+        $("#cmSvg").css("fill", "red");
+        allGood = 0;
+    }
+
+    $("#msg").html(tagValues[8]);
+    if(tagValues[8].length == 0)
+    {
+        $("#internetTR").removeClass("pointer");
+        $("#internetTR").removeAttr("title");
+        $("#cmTR").removeClass("pointer");
+        $("#cmTR").removeAttr("title");
+    }
+
+    if(tagValues[9].length > 0)
+    {
+        $("#actionTr").show();
+        $("#actionMsg").html(actionMsgParser(tagValues[9]));
+    }
+
+    if(dsStatus == 0)
+    {
+        $("#DownstreamStatusSvg").css("fill", "green");
+    }
+    else if(dsStatus == 1)
+    {
+        $("#DownstreamStatusSvg").css("fill", "#FFBF00");
+    }
+    else if(dsStatus == 2)
+    {
+        $("#DownstreamStatusSvg").css("fill", "red");
+    }
+
+    if(usStatus == 0)
+    {
+        $("#UpstreamStatusSvg").css("fill", "green");
+    }
+    else if(usStatus == 1)
+    {
+        $("#UpstreamStatusSvg").css("fill", "#FFBF00");
+    }
+    else if(usStatus == 2)
+    {
+        $("#UpstreamStatusSvg").css("fill", "red");
+    }
+
+    if(allGood)
+    {
+        $("#statusMsg").html("Good");
+    }
+    else
+    {
+        $("#statusMsg").html("Poor");
+        if(tagValues[7] == "0")
+        {
+            $("#statusMsg").html("Bad");
+        }
+
+        if(tagValues[6] != "0" && tagValues[0] == "0")
+        {
+            $("#statusMsg").html("Bad");
+        }
+    }
+}
+
+function showMsg()
+{
+    if($("#msgTR").css('display') == "none" && $("#msg").html().length > 0)
+    {
+        $("#msgTR").show();
+    }
+    else
+    {
+        $("#msgTR").hide();
+    }
+}
+
+function showDsDetail()
+{
+    if($("#dsDetail_tr").css('display') == "none")
+    {
+        $("#dsDetail_tr").show();
+    }
+    else
+    {
+        $("#dsDetail_tr").hide();
+    }
+}
+
+function showUsDetail()
+{
+    if($("#usDetail_tr").css('display') == "none")
+    {
+        $("#usDetail_tr").show();
+    }
+    else
+    {
+        $("#usDetail_tr").hide();
+    }
+}
+
+function actionMsgParser(msg)
+{
+    var splitter = "<a href=\"#\" onClick=\"window.open('splitter.htm', '_blank', 'height=300,width=425')\" style=\"text-decoration:underline;\">splitter</a>";
+    var splitters = "<a href=\"#\" onClick=\"window.open('splitter.htm', '_blank', 'height=300,width=425')\" style=\"text-decoration:underline;\">splitters</a>";
+    var trafficMeter = "<a href=\"TrafficMeter.htm\" style=\"text-decoration:underline;\">Traffic Meter</a>";
+    var netgearKB = "<a href=\"https://kb.netgear.com/000061156\" target=\"_blank\" style=\"text-decoration:underline;\">Netgear Cable Knowledge Base</a>";
+    var internetSetup = "<a href=\"BasicSettingsBottom.htm\" style=\"text-decoration:underline;\">Internet Setup</a>";
+
+    var res = "";
+    if((res = msg.replace(/splitters/g, splitters)) != msg)
+    {
+        return res;
+    }
+    if((res = msg.replace(/splitter/g, splitter)) != msg)
+    {
+        return res;
+    }
+    if((res = msg.replace(/Traffic Meter/g, trafficMeter)) != msg)
+    {
+        return res;
+    }
+    if((res = msg.replace(/Netgear Cable Knowledge Base/g, netgearKB)) != msg)
+    {
+        return res;
+    }
+    if((res = msg.replace(/Internet Setup/g, internetSetup)) != msg)
+    {
+        return res;
+    }
+    return msg;
+}
+
+//-->
+</script>
+<link href="css/custom.css" rel="stylesheet" type="text/css">
+<style>
+.pointer {cursor: pointer;}
+</style>
+</head>
+<body  onload="change_size();BodyInit();loadSettings();resize();" class="page-body"  onResize="change_size();resize();" >
+    <img class="cover-image" src="img/cover-image_noh.gif">
+    <!--<img class="body-image" src="img/subhead2-background_noh.jpg">-->
+    <div id="full-page-container">
+        <form id="target" name="gotodsfreq" method="POST" action='/goform/DocsisStatus?id=1692920039'>
+            <input type="hidden" name="buttonHit"><input type="hidden" name="buttonValue">
+            <img class="subtop-image" src="img/subhead2-top_noh.gif">
+            <div class="subhead2">Cable Connection</div>
+            <table border="0"    style="height:370px"  class="subhead2-table main_bas">
+                <tr align="left" valign="middle">
+                    <td colspan="2" class="table-seperate-border">
+                    <div class="fix_button">
+                        <button value="Cancel" onclick="buttonClick(this,'Cancel');loadSettings();" type="submit" name="Cancel" id="cancel" class="button-cancel cancel_bt" >Cancel</button>
+                        <button value="Apply"  onclick="buttonClick(this,'Apply');return checkData();" type="submit" name="Apply" id="apply" class="button-apply apply_bt" >Apply</button>
+                        </div>
+                       </td>
+                </tr>
+                <tr><td class="scrollpane-table-seperate-border scroll_container" colspan="2"><div class="scroll-pane" style="height:365px;width:620px;overflow:auto;scrolling:auto">
+                <table style="border-collapse:collapse;width:97%">
+                    <tr>
+                        <td>
+                            <table id="cableDiagTable" style="display:none; width:100%">
+                                <tr>
+                                    <td style="font-weight:bold">
+                                        Cable Diagnostic
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td colspan="2">
+                                        <span>Status:&nbsp;&nbsp;</span>
+                                        <span id="statusMsg">
+                                        </span>
+                                    </td>
+                                </tr>
+                                <tr id="actionTr" style="display:none">
+                                    <td colspan="2">
+                                        <span>Action:&nbsp;&nbsp;</span>
+                                        <span id="actionMsg">
+                                        </span>
+                                    </td>
+                                </tr>
+                                <tr id="internetTR"  class="pointer" onclick="showMsg()" title="Click for more info.">
+                                    <td colspan="2">
+                                        Internet Access:
+                                        <span>
+                                            <svg width="30" height="30" transform="translate(0,10)">
+                                                <rect id="internetSvg" x="10" y="8" width="15" height="15" fill="green"/>
+                                            </svg>
+                                        </span>
+                                    </td>
+                                </tr>
+                                <tr id="cmTR" style="display:none"  class="pointer" onclick="showMsg()" title="Click for more info.">
+                                    <td colspan="2">
+                                        CM Status:
+                                        <svg width="30" height="30" transform="translate(0,10)">
+                                            <rect id="cmSvg" x="10" y="8" width="15" height="15" fill="green"/>
+                                        </svg>
+                                    </td>
+                                </tr>
+                                <tr id="msgTR" style="display:none">
+                                    <td id="msg">
+                                    </td>
+                                </tr>
+                                <tr id="ds_status" class="pointer" onclick="showDsDetail()" title="Click for more info.">
+                                    <td colspan="2">
+                                        Downstream Status:
+                                        <svg width="30" height="30" transform="translate(0,10)">
+                                            <rect id="DownstreamStatusSvg" x="10" y="8" width="15" height="15" fill="green" />
+                                        </svg>
+                                    </td>
+                                </tr>
+                                <tr id="dsDetail_tr" style="display:none">
+                                    <td>
+                                        <table style="margin-left: 50px;">
+                                            <tr id="ds_partial_service" style="display:none">
+                                                <td colspan="2">Partial Service:
+                                                    <svg width="30" height="30" transform="translate(0,10)">
+                                                        <rect id="DsPartialServiceSvg" x="10" y="8" width="15" height="15" fill="green" />
+                                                    </svg>
+                                                </td>
+                                            </tr>
+                                            <tr id="ds_ps_msg" style="display:none">
+                                                <td></td>
+                                                <td id="ds_ps_msg_text">
+                                                </td>
+                                            </tr>
+                                            <tr id="dsPower_tr">
+                                                <td colspan="2">Downstream Power Level:
+                                                    <svg width="30" height="30" transform="translate(0,10)">
+                                                        <rect id="dsPowerSvg" x="10" y="8" width="15" height="15" fill="green" />
+                                                    </svg>
+                                                </td>
+                                            </tr>
+                                            <tr id="dsPower_msg" style="display:none">
+                                                <td></td>
+                                                <td id="dsPower_msg_text">
+                                                </td>
+                                            </tr>
+                                            <tr id="dsSNR_tr">
+                                                <td colspan="2">Downstream SNR:
+                                                    <svg width="30" height="30" transform="translate(0,10)">
+                                                        <rect id="dsSNRSvg" x="10" y="8" width="15" height="15" fill="green" />
+                                                    </svg>
+                                                </td>
+                                            </tr>
+                                            <tr id="dsSNR_msg" style="display:none">
+                                                <td></td>
+                                                <td id="dsSNR_msg_text">
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                                <tr id="us_status" class="pointer" onclick="showUsDetail()" title="Click for more info.">
+                                    <td colspan="2">
+                                        Upstream Status:
+                                        <svg width="30" height="30" transform="translate(0,10)">
+                                            <rect id="UpstreamStatusSvg" x="10" y="8" width="15" height="15" fill="green" />
+                                        </svg>
+                                    </td>
+                                </tr>
+                                <tr id="usDetail_tr" style="display:none">
+                                    <td>
+                                        <table style="margin-left: 50px;">
+                                            <tr id="us_partial_service" style="display:none">
+                                                <td colspan="2">Partial Service:
+                                                    <svg width="30" height="30"  transform="translate(0,10)">
+                                                        <rect id="UsPartialServiceSvg" x="10" y="8" width="15" height="15" fill="green" />
+                                                    </svg>
+                                                </td>
+                                            </tr>
+                                            <tr id="us_ps_msg" style="display:none">
+                                                <td></td>
+                                                <td id="us_ps_msg_text">
+                                                </td>
+                                            </tr>
+                                            <tr id="usPower_tr">
+                                                <td colspan="2">Upstream Power Level:
+                                                    <svg width="30" height="30" transform="translate(0,10)">
+                                                        <rect id="usPowerSvg" x="10" y="8" width="15" height="15" fill="green" />
+                                                    </svg>
+                                                </td>
+                                            </tr>
+                                            <tr id="usPower_msg" style="display:none">
+                                                <td></td>
+                                                <td id="usPower_msg_text">
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        &nbsp;
+                                    </td>
+                                    <td>
+                                        <button type="button" value="Refresh" id="action_Refresh" class="button-sty1">Refresh</button>
+                                        <button type="button" value="Save" id="action_Save" class="button-sty1" onclick="buttonClick(this,'Save');window.location.href = 'CableInfo.txt'">Save Cable Diagnostic Info</button>
+                                    </td>
+                                </tr>
+                                <tr><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+                                <tr>
+                                    <td style="font-weight:bold">
+                                            Advanced Information
+                                    </td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                                <tr>
+                                    <td>
+                                            Frequency Start Value
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        This field below allows you to modify the frequency the cable modem start with its scan during initialization and registration. Enter the new start frequency and restart the cable modem for it to take effect.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <table border="1" cellpadding="2" cellspacing="0" width="250px" class="tbWhite cmn-table-2">
+                                            <tr>
+                                                <td>
+                                                    Starting Frequency
+                                                </td>
+                                                <td>
+                                                    <input type="text" name="Startupfreq" size="10" maxlength="9" id="Startupfreq" onfocus="this.value='';changed_freq()">
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                <tr><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+
+
+                <tr>
+                                    <td>
+                                        Startup Procedure
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <table id="Internet-condition" border="1" cellpadding="2" cellspacing="0" width="450px" class="tbWhite cmn-table-2">
+                                            <tr>
+                                                <td>
+                                                    <span class="thead">
+                                                            Procedure
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Status
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Comment
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td class="style1">
+                                                    Acquire Downstream Channel
+                                                </td>
+                                                <td id="AcquireDsChanelStatus">
+                                                </td>
+                                                <td id="AcquireDsChanelComment">
+                                                    &nbsp;
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td class="style1">
+                                                    Connectivity State
+                                                </td>
+                                                <td id="ConnectivityStateStatus">
+                                                </td>
+                                                <td id="ConnectivityStateComment">
+                                                    &nbsp;
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td class="style1">
+                                                    Boot State
+                                                </td>
+                                                <td id="BootStateStatus">
+                                                </td>
+                                                <td id="BootStateComment">
+                                                    &nbsp;
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td class="style1">
+                                                    Security
+                                                </td>
+                                                <td id="SecurityStatus">
+                                                </td>
+                                                <td id="SecurityComment">
+                                                    &nbsp;
+                                                </td>
+                                            </tr>
+                                            <tr id="CmIpProvMode">
+                                                <td class="style1">
+                                                    IP Provisioning Mode
+                                                </td>
+                                                <td id="IpProvModeStatus">
+                                                </td>
+                                                <td id="IpProvModeComment">
+                                                    &nbsp;
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                                <tr><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+
+                                <tr>
+                                    <td id="DownstreamBondedChannels">
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <table border="1" cellpadding="2" cellspacing="0" id="dsTable" width="100%" class="tbWhite cmn-table-2">
+                                            <tr>
+                                                <td>
+                                                    <span class="thead">
+                                                        Channel
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Lock Status
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Modulation
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Channel ID
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Frequency
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Power
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        SNR
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Correctables
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Uncorrectables
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                            <!--<tr><td>1</td><td>Locked</td><td>unknown</td><td>0</td><td>809500000 Hz</td><td>-61.6 dBmV</td><td> 0.0 dB</td><td>0</td><td>0</td></tr>
+                                            <tr><td>2</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td> 0.0 dBmV</td><td> 0.0 dB</td><td>0</td><td>0</td></tr>
+                                            <tr><td>3</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td> 0.0 dBmV</td><td> 0.0 dB</td><td>0</td><td>0</td></tr>
+                                            <tr><td>4</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td> 0.0 dBmV</td><td> 0.0 dB</td><td>0</td><td>0</td></tr>
+                                            <tr><td>5</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td> 0.0 dBmV</td><td> 0.0 dB</td><td>0</td><td>0</td></tr>
+                                            <tr><td>6</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td> 0.0 dBmV</td><td> 0.0 dB</td><td>0</td><td>0</td></tr>
+                                            <tr><td>7</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td> 0.0 dBmV</td><td> 0.0 dB</td><td>0</td><td>0</td></tr>
+                                            <tr><td>8</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Hz</td><td> 0.0 dBmV</td><td> 0.0 dB</td><td>0</td><td>0</td></tr>-->
+                                            
+                                        </table>
+                                        <!-- <table border>
+                                        <tr><td colspan="4"><b>Downstream Channel 0</b></td></tr>
+                                        <tr><td>Lock Status</td><td>In Progress</td><td>Modulation</td><td>Unknown</td></tr>
+                                        <tr><td>Channel ID</td><td>0</td><td>Symbol rate</td><td>0 sym/sec</td></tr>
+                                        <tr><td>Downstream Frequency</td><td>0 Hz</td><td>Downstream Power</td><td>0 dBmV</td></tr>
+                                        <tr><td>SNR</td><td>0 dBmV</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+                                        </table>
+                                        -->
+                                    </td>
+                                </tr>
+                                <tr><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+
+                                <tr>
+                                    <td id="UpstreamBondedChannels">
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <table border="1" cellpadding="2" cellspacing="0" id="usTable" width="100%" class="tbWhite cmn-table-2">
+                                            <tr>
+                                                <td>
+                                                    <span class="thead">
+                                                        Channel
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Lock Status
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        US Channel Type
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Channel ID
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Symbol Rate
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Frequency
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Power
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                            <!--<tr><td>1</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Ksym/sec</td><td>0 Hz</td><td> 0.0 dBmV</td></tr>
+                                            <tr><td>2</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Ksym/sec</td><td>0 Hz</td><td> 0.0 dBmV</td></tr>
+                                            <tr><td>3</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Ksym/sec</td><td>0 Hz</td><td> 0.0 dBmV</td></tr>
+                                            <tr><td>4</td><td>Not Locked</td><td>Unknown</td><td>0</td><td>0 Ksym/sec</td><td>0 Hz</td><td> 0.0 dBmV</td></tr>-->
+                                            
+                                        </table>
+                                        <!-- <table border>
+                                        <tr><td colspan="4"><b>Upstream Channel</b></td></tr>
+                                        <tr><td>Lock Status</td><td>Not Locked</td><td>Modulation</td><td>QPSK</td></tr>
+                                        <tr><td>Channel ID</td><td>2152232456</td><td>Symbol rate</td><td>0 Ksym/sec</td></tr>
+                                        <tr><td>Upstream Frequency</td><td>-2142734840 Hz</td><td>Upstream Power</td><td>0 dBmV</td></tr>
+                                        </table>
+                                        -->
+                                    </td>
+                                </tr>
+                                <tr><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+
+                                <tr>
+                                    <td>
+                                        Downstream OFDM Channels
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <table border="1" cellpadding="2" cellspacing="0" id="dsOfdmTable" width="100%" class="tbWhite cmn-table-2">
+                                            <tr>
+                                                <td>
+                                                    <span class="thead">
+                                                        Channel
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Lock Status
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Profile ID
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Channel ID
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Frequency
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Power
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        SNR / MER
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Active Subcarrier <br>Number Range
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Unerrored <br>Codewords
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Correctable <br>Codewords
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Uncorrectable <br>Codewords
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                                <tr><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+
+                                <tr>
+                                    <td>
+                                        Upstream OFDMA Channels
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <table border="1" cellpadding="2" cellspacing="0" id="usOfdmaTable" width="100%" class="tbWhite cmn-table-2">
+                                            <tr>
+                                                <td>
+                                                    <span class="thead">
+                                                        Channel
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Lock Status
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Modulation / Profile ID
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Channel ID
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Frequency
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class="thead">
+                                                        Power
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                                <tr id="ext_us_pwr_line"><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+                                <tr id="ext_us_pwr_title">
+                                    <td>
+                                            Extended Upstream Transmit Power
+                                    </td>
+                                </tr>
+                                <tr id="ext_us_pwr_checkbox">
+                                    <td>
+                                        <label class="checkbox-container">
+                                            <input type="checkbox" id="ext_us_power" name="ext_us_power" value="ext_us_power">Enable Extended Upstream Transmit Power
+                                            <span class="checkbox-checkmark"></span> 
+                                        </label>
+                                    </td>
+                                </tr>
+                                <tr><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+
+                                <tr>
+                                    <td id="CurrentSystemTime" style="font-size:13px;font-family:Helvetica;font-weight:bold">
+                                            Current System Time:
+                                        --- --- -- --:--:-- ----
+                                        <br>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td id="SystemUpTime" style="font-size:13px;font-family:Helvetica;font-weight:bold">
+                                            System Up Time:
+                                        00:00:00
+                                        <br>
+                                    </td>
+                                </tr>
+                                <tr><td>&nbsp;</td></tr>
+                                <tr><td colspan="2" height="12" class="pb-15" ><div style="background-image:url('seprator.gif');width:100%;background-repeat:repeat-x;">&nbsp;</div></td></tr>
+
+                </table></div></td></tr>
+                <tr valign="middle" align="center"><td class="table-seperate-border" colspan="2" style="padding-left:0px"><div class="help-frame-div" > <iframe id="helpframe"  src="DocsisStatus_h.htm" class="help-iframe" scrolling="no" name="helpframe" frameborder="0" onload="showHelpIframe();"></iframe> </div> </td> </tr>
+            </table>
+             <!--<img class="subfooter-image" src="img/subhead2-bottom.gif">-->
+            <div class="subhead2-bottom" >
+              <span  class="help_ico"><img src="img/help-icon.png" onmouseover="changeCursorPointer();" onclick="showHelpIframe();" onmouseout="changeCursorDefault();"></span>
+              <span class="subhead2-text help_center_text"  onclick="showHelpIframe();" onmouseover="changeCursorPointer();" onmouseout="changeCursorDefault();"> Help Center </span>
+              <span class="button-help-arrow">
+              <img src="img/helparrowdown-icon.png" id="help-button" onclick="showHelpIframe();" onmouseover="changeCursorPointer();" onmouseout="changeCursorDefault();" ></span>
+              <span class="subhead2-text help_right_text" onclick="showHelpIframe();" onmouseover="changeCursorPointer();" onmouseout="changeCursorDefault();"> Show/Hide Help Center </span>
+              </div>
+            <input type="hidden" name="extUsPower" value="">
+            <input type="hidden" name="freq_changed" value="">
+        </form>
+    </div>
+</body>
+</html>
+
