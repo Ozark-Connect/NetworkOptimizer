@@ -52,6 +52,14 @@ public static class LanHealthDetectors
     /// <summary>Share of the backhaul's usable rate an hour's mean traffic must pass, in this many hours, to call it saturated.</summary>
     public const double MeshDemandShare = 0.5;
     public const int MeshDemandHours = 3;
+    /// <summary>
+    /// MLO Imbalance: each MLO link against its own normal on the same band, channel, and width, never against its
+    /// partner (band, width, and power set each link's rate). The recent hours' median peak below
+    /// <see cref="MeshRateShare"/> of normal, while every other link holds this share of its own, is an imbalance.
+    /// </summary>
+    public const double MloHealthyShare = 0.8;
+    public const int MloRecentHours = 3;
+    public const int MloNormalMinHours = 24;
 
     /// <summary>Runs every per-link detector.</summary>
     public static List<LinkFinding> Run(LinkEvidence ev, IReadOnlyList<LinkIncident> incidents, FindingText text)
@@ -583,14 +591,38 @@ public static class LanHealthDetectors
         if (usualMembers > 1 && nowMembers > 0 && nowMembers < usualMembers)
             yield return MeshFinding(ev, "MLO Member Lost", $"The MLO backhaul is running on {nowMembers} of its normal {usualMembers} links.", 15);
 
-        if (ev.Link.Mlo.Count > 1)
-        {
-            var signals = ev.Link.Mlo.Select(m => m.SignalDbm).OfType<int>().ToList();
-            if (signals.Count > 1 && signals.Max() - signals.Min() >= 15)
-                yield return MeshFinding(ev, "MLO Imbalance", $"One MLO link's signal is {signals.Max() - signals.Min()} dB weaker than the other's.", 0);
-        }
+        if (MloImbalance(ev) is { } imbalance)
+            yield return MeshFinding(ev, "MLO Imbalance", imbalance, 0);
         if (ev.Link.UplinkDepth is > 1)
             yield return MeshFinding(ev, "Mesh Depth", $"This AP is {ev.Link.UplinkDepth} mesh hops from the wired network. Each hop shares airtime, so throughput drops with every hop.", 0, Detectors.MeshDepth);
+    }
+
+    /// <summary>The MLO Imbalance body, or null when every MLO link runs near its own normal, or all fell together.</summary>
+    internal static string? MloImbalance(LinkEvidence ev)
+    {
+        var hours = ev.MeshBaseline.Concat(ev.Mesh).Where(m => m.MloRates is { Count: > 0 }).OrderBy(m => m.At).ToList();
+        if (hours.Count == 0) return null;
+        var recent = ev.Mesh.Where(m => m.MloRates is { Count: > 0 }).OrderBy(m => m.At).TakeLast(MloRecentHours).ToList();
+        if (recent.Count < MloRecentHours) return null;
+        var since = recent[0].At;
+        var links = new List<(string Radio, double Now, double Normal)>();
+        foreach (var radio in recent[^1].MloRates!.Select(r => r.Radio).Distinct())
+        {
+            var last = recent[^1].MloRates!.First(r => r.Radio == radio);
+            bool Same(MloRate r) => r.Radio == radio && r.Channel == last.Channel && r.WidthMhz == last.WidthMhz;
+            var now = Median(recent.SelectMany(m => m.MloRates!).Where(Same).Select(r => (double)r.PeakKbps));
+            var before = hours.Where(m => m.At < since).SelectMany(m => m.MloRates!).Where(Same).Select(r => (double)r.PeakKbps).ToList();
+            if (now is not double n || before.Count < MloNormalMinHours || Median(before) is not double normal || normal <= 0) continue;
+            links.Add((radio, n, normal));
+        }
+        if (links.Count < 2) return null;
+        var low = links.Where(l => l.Now < l.Normal * MeshRateShare).ToList();
+        if (low.Count != 1 || links.Except(low).Any(l => l.Now < l.Normal * MloHealthyShare)) return null;
+        var (lowRadio, lowNow, lowNormal) = low[0];
+        var others = links.Where(l => l.Radio != lowRadio).Select(l => BandLabel(SignalBand(l.Radio))).ToList();
+        static string Rate(double kbps) => DisplayFormatters.FormatLinkSpeed((int)(kbps / 1000));
+        return $"The {BandLabel(SignalBand(lowRadio))} link runs at {Rate(lowNow)}, {lowNow / lowNormal * 100:0}% of its normal {Rate(lowNormal)}. "
+            + $"The {string.Join(" and ", others)} {(others.Count == 1 ? "link is" : "links are")} at {(others.Count == 1 ? "its" : "their")} normal.";
     }
 
     /// <summary>The backhaul's own quality: weak signal for its band, probe loss and RTT beyond its parent's, and retries.</summary>

@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 34;
+    public const int Version = 35;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -357,7 +357,10 @@ public sealed class LanHealthEngine
         var devicesTask = influx.QueryLanDeviceFieldsAsync(hour, to, TimeSpan.FromHours(1), LanHealthEvidenceBuilder.DeviceFields, ct);
         // A day back, so the reboot-loop guard can count a device's earlier boots.
         var rebootsTask = influx.QueryDeviceRebootsInRangeAsync(hour - RebootLoopWindow, to, ct);
-        await Task.WhenAll(portsTask, eventsTask, lossTask, probesTask, devicesTask, rebootsTask);
+        var peaksTask = topology.Links.Any(l => l.Kind == LinkKind.FabricMeshMlo)
+            ? influx.QueryLanDevicePeaksAsync(hour, to, TimeSpan.FromHours(1), LanHealthEvidenceBuilder.DevicePeakFields, ct)
+            : Task.FromResult<IReadOnlyList<(DateTime, string, string, double)>>([]);
+        await Task.WhenAll(portsTask, eventsTask, lossTask, probesTask, devicesTask, rebootsTask, peaksTask);
 
         var explain = await ExplainWindowsAsync(hour, to, topology, eventsTask.Result, rebootsTask.Result, ct);
         explain.AddRange(await ClientChangeWindowsAsync(hour, topology, ct));
@@ -375,6 +378,7 @@ public sealed class LanHealthEngine
             Loss = lossTask.Result,
             Probes = probesTask.Result,
             Devices = devicesTask.Result,
+            DevicePeaks = peaksTask.Result,
             TargetDevices = topology.TargetDevices,
             NameMap = topology.NameMap,
             Explain = explain,
