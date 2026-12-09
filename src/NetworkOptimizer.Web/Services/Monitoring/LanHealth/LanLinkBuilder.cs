@@ -88,6 +88,7 @@ public static class LanLinkBuilder
                     ClientsBehind = behind,
                     DevicesBehind = subtree.Count,
                     Mlo = mlo,
+                    MeshFirmware = string.IsNullOrWhiteSpace(d.Version) ? null : d.Version,
                     MeshSignalDbm = up.Signal,
                     MeshRadio = up.RadioBand,
                     MeshTxRateKbps = up.TxRate > 0 ? up.TxRate : null,
