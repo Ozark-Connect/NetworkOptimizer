@@ -774,6 +774,14 @@ public class WiFiOptimizerService : IWiFiScanService
             scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_siteSlug);
             var apMapService = scope.ServiceProvider.GetRequiredService<ApMapService>();
             var cached = await _heatmapCache.GetOrLoadAsync(_floorPlanService, apMapService, _plannedApService);
+            // The cache keeps the AP list it loaded with, and one loaded while the console was down or restarting
+            // lacks APs it has now: those would read as unplaced and lose the distance check. Reload when one is missing.
+            var cachedMacs = cached.ApMarkers.Select(m => m.Mac).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (aps.Any(ap => !cachedMacs.Contains(ap.Mac)))
+            {
+                _heatmapCache.Invalidate();
+                cached = await _heatmapCache.GetOrLoadAsync(_floorPlanService, apMapService, _plannedApService);
+            }
             var placedAps = cached.ApMarkers
                 .Where(a => a.Latitude.HasValue && a.Longitude.HasValue)
                 .ToList();
