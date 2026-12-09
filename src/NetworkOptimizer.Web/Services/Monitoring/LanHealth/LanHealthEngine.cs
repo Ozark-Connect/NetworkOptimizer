@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 36;
+    public const int Version = 37;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -357,10 +357,14 @@ public sealed class LanHealthEngine
         var devicesTask = influx.QueryLanDeviceFieldsAsync(hour, to, TimeSpan.FromHours(1), LanHealthEvidenceBuilder.DeviceFields, ct);
         // A day back, so the reboot-loop guard can count a device's earlier boots.
         var rebootsTask = influx.QueryDeviceRebootsInRangeAsync(hour - RebootLoopWindow, to, ct);
-        var peaksTask = topology.Links.Any(l => l.Kind == LinkKind.FabricMeshMlo)
+        var hasMlo = topology.Links.Any(l => l.Kind == LinkKind.FabricMeshMlo);
+        var peaksTask = hasMlo
             ? influx.QueryLanDevicePeaksAsync(hour, to, TimeSpan.FromHours(1), LanHealthEvidenceBuilder.DevicePeakFields, ct)
             : Task.FromResult<IReadOnlyList<(DateTime, string, string, double)>>([]);
-        await Task.WhenAll(portsTask, eventsTask, lossTask, probesTask, devicesTask, rebootsTask, peaksTask);
+        var movedTask = hasMlo
+            ? influx.QueryLanDeviceFieldChangesAsync(hour, to, TimeSpan.FromHours(1), LanHealthEvidenceBuilder.MloStateFields, ct)
+            : Task.FromResult<IReadOnlyList<(DateTime, string, string)>>([]);
+        await Task.WhenAll(portsTask, eventsTask, lossTask, probesTask, devicesTask, rebootsTask, peaksTask, movedTask);
 
         var explain = await ExplainWindowsAsync(hour, to, topology, eventsTask.Result, rebootsTask.Result, ct);
         explain.AddRange(await ClientChangeWindowsAsync(hour, topology, ct));
@@ -379,6 +383,7 @@ public sealed class LanHealthEngine
             Probes = probesTask.Result,
             Devices = devicesTask.Result,
             DevicePeaks = peaksTask.Result,
+            DeviceFieldChanges = movedTask.Result,
             TargetDevices = topology.TargetDevices,
             NameMap = topology.NameMap,
             Explain = explain,
