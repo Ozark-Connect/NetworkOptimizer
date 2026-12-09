@@ -88,8 +88,9 @@ export function renderTimeline(elId, buckets, changesMs) {
             y: { formatter: (v, o) => o && o.seriesIndex === 2 ? `${o.w.config.series[2].data[o.dataPointIndex]?.c ?? 0}` : `${Math.round(v ?? 0)}` } },
         dataLabels: { enabled: false },
         legend: { show: true, labels: { colors: '#a0a0a8' }, position: 'top', horizontalAlign: 'left', clusterGroupedSeries: false },
+        // No label background: ApexCharts offsets it by the column padding on a datetime axis, leaving an empty box on the bar.
         annotations: { xaxis: (changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4,
-            label: { text: 'Change', style: { background: '#232326', color: '#a0a0a8', fontSize: '11px' } } })) },
+            label: { text: 'Change', borderWidth: 0, style: { background: 'transparent', color: '#a0a0a8', fontSize: '11px' } } })) },
     };
     const existing = charts.get(elId);
     if (existing && existing.el === el) { existing.updateOptions(opts, true, false); return; }
