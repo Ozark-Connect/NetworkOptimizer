@@ -23,6 +23,7 @@
 @using NetworkOptimizer.Web.Services.Ssh
 @using NetworkOptimizer.Web.Services.SqmLearning
 @inject IDisplayTimeZone DisplayTime
+@inject WanDataUsageService DataUsageService
 
 <PageTitle>Adaptive SQM - Network Optimizer</PageTitle>
 
@@ -649,14 +650,14 @@
                     <label class="form-label">Evening Speedtest</label>
                     <div class="time-input">
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-hour"
-                               value="@wan1Config.EveningHour.ToString("D2")"
+                               value="@wan1Config.EveningHour.ToString("D2")" disabled="@(CapGb(wan1Config) != null)"
                                @onchange="@(e => wan1Config.EveningHour = ParseTimeValue(e.Value?.ToString(), 0, 23))" />
                         <span class="time-separator">:</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-minute"
-                               value="@wan1Config.EveningMinute.ToString("D2")"
+                               value="@wan1Config.EveningMinute.ToString("D2")" disabled="@(CapGb(wan1Config) != null)"
                                @onchange="@(e => wan1Config.EveningMinute = ParseTimeValue(e.Value?.ToString(), 0, 59))" />
                     </div>
-                    <small class="form-hint">Daily speedtest time (24h format)</small>
+                    <small class="form-hint">@(EveningOffHint(wan1Config) ?? "Daily speedtest time (24h format)")</small>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Speedtest Boot Delay <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Seconds to wait after gateway boot before running the first speedtest. Useful for connections that take time to stabilize (Starlink, cellular, GPON/XGS-PON SFP ONTs). Leave blank for default (5 seconds).">?</span></label>
@@ -838,14 +839,14 @@
                     <label class="form-label">Evening Speedtest</label>
                     <div class="time-input">
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-hour"
-                               value="@wan2Config.EveningHour.ToString("D2")"
+                               value="@wan2Config.EveningHour.ToString("D2")" disabled="@(CapGb(wan2Config) != null)"
                                @onchange="@(e => wan2Config.EveningHour = ParseTimeValue(e.Value?.ToString(), 0, 23))" />
                         <span class="time-separator">:</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-minute"
-                               value="@wan2Config.EveningMinute.ToString("D2")"
+                               value="@wan2Config.EveningMinute.ToString("D2")" disabled="@(CapGb(wan2Config) != null)"
                                @onchange="@(e => wan2Config.EveningMinute = ParseTimeValue(e.Value?.ToString(), 0, 59))" />
                     </div>
-                    <small class="form-hint">Staggered from WAN1 to avoid conflicts</small>
+                    <small class="form-hint">@(EveningOffHint(wan2Config) ?? "Staggered from WAN1 to avoid conflicts")</small>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Speedtest Boot Delay <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Seconds to wait after gateway boot before running the first speedtest. Useful for connections that take time to stabilize (Starlink, cellular, GPON/XGS-PON SFP ONTs). When both WANs are enabled, defaults to 50 seconds to stagger after WAN1.">?</span></label>
@@ -2238,6 +2239,20 @@
     // WAN interfaces from controller
     private List<WanInterfaceInfo> wanInterfaces = new();
 
+    // Data Usage settings, for the data cap that drops a WAN's evening speed test.
+    private List<NetworkOptimizer.Storage.Models.WanDataUsageConfig> _dataUsageConfigs = new();
+    private double? CapGb(WanConfigModel model) => SqmSpeedtestSchedule.CapGb(model.Interface, wanInterfaces, _dataUsageConfigs);
+
+    /// <summary>Why the evening speed test is off for a WAN with a data cap; null when it runs.</summary>
+    private string? EveningOffHint(WanConfigModel model) =>
+        CapGb(model) is double cap ? $"Off: {model.Name} has a {cap:0.#} GB data cap in Data Usage" : null;
+
+    private async Task LoadDataUsageConfigsAsync()
+    {
+        try { _dataUsageConfigs = await DataUsageService.GetAllConfigsAsync(); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Adaptive SQM could not read the Data Usage settings"); }
+    }
+
     // WANs with Smart Queues enabled (eligible for Adaptive SQM)
     private List<WanInterfaceInfo> sqmEligibleWans => wanInterfaces.Where(w => w.SmartqEnabled).ToList();
 
@@ -3196,6 +3211,7 @@
                     // WAN detection failed, keep defaults
                     wanInterfaces = new();
                 }
+                await LoadDataUsageConfigsAsync();
 
                 // Update cache - always update when gateway connected
                 _cachedGatewayConfigured = gatewayConfigured;
@@ -3416,6 +3432,7 @@
             deploymentSteps.Add("Checking Smart Queue configuration...");
             await ScrollDeploymentLog();
             wanInterfaces = await SqmService.GetWanInterfacesFromControllerAsync();
+            await LoadDataUsageConfigsAsync();
             TrackSmartqTransitions(SiteContext.Slug, CachedWanInterfacesFor(SiteContext.Slug), wanInterfaces);
             _cachedWanInterfaces = wanInterfaces;
             _cachedWanInterfacesSlug = SiteContext.Slug;
@@ -3899,12 +3916,9 @@
             CakeDownload = model.CakeDownload,
             PingHost = model.PingHost,
             PreferredSpeedtestServerId = model.SpeedtestServerId,
-            // Use user-configured schedule times
-            SpeedtestSchedule = new List<string>
-            {
-                $"{model.MorningMinute} {model.MorningHour} * * *",
-                $"{model.EveningMinute} {model.EveningHour} * * *"
-            }
+            // The user's schedule times; a WAN with a data cap runs the morning test only.
+            SpeedtestSchedule = SqmSpeedtestSchedule.Cron(model.MorningHour, model.MorningMinute,
+                model.EveningHour, model.EveningMinute, CapGb(model) != null)
         };
 
         config.ApplyProfileSettings(model.EffectiveLinkSpeedMbps);
