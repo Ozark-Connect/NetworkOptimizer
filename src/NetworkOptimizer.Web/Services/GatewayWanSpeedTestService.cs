@@ -21,7 +21,8 @@ namespace NetworkOptimizer.Web.Services;
 /// </summary>
 public class GatewayWanSpeedTestService : IGatewayWanSpeedTestService
 {
-    private const string RemoteBinaryPath = "/data/uwnspeedtest";
+    private const string RemoteBinaryPath = NetworkOptimizer.Sqm.ScriptGenerator.UwnSpeedtestPath;
+    private const string StagedBinaryPath = RemoteBinaryPath + ".new";
     private const string LocalBinaryName = "uwnspeedtest-linux-arm64";
 
     private readonly ILogger<GatewayWanSpeedTestService> _logger;
@@ -171,6 +172,15 @@ public class GatewayWanSpeedTestService : IGatewayWanSpeedTestService
         return Convert.ToHexStringLower(hash);
     }
 
+    public async Task<(bool Success, bool Updated, string? Error)> EnsureBinaryAsync(CancellationToken ct = default)
+    {
+        var (deployed, needsUpdate) = await CheckBinaryStatusAsync();
+        if (deployed && !needsUpdate)
+            return (true, false, null);
+        var (ok, error) = await DeployBinaryAsync(ct);
+        return (ok, ok, error);
+    }
+
     /// <summary>
     /// Deploy or update the uwnspeedtest binary to the gateway via SFTP.
     /// </summary>
@@ -200,22 +210,23 @@ public class GatewayWanSpeedTestService : IGatewayWanSpeedTestService
             if (connection == null)
                 return (false, "Gateway SSH not configured");
 
+            // Upload beside the live binary and rename over it: Adaptive SQM's calibration runs it
+            // from cron, and an in-place write could hand that run a partial file (or fail on a busy one).
             _logger.LogInformation("Deploying uwnspeedtest binary to gateway {Host}", settings.Host);
-            await _sshClient.UploadBinaryAsync(connection, localPath, RemoteBinaryPath, ct);
+            await _sshClient.UploadBinaryAsync(connection, localPath, StagedBinaryPath, ct);
 
-            // Make executable
             var chmodResult = await _gatewaySsh.RunCommandAsync(
-                $"chmod +x {RemoteBinaryPath}", TimeSpan.FromSeconds(10), ct);
+                $"chmod +x {StagedBinaryPath}", TimeSpan.FromSeconds(10), ct);
 
             if (!chmodResult.success)
             {
                 _logger.LogWarning("Failed to chmod uwnspeedtest: {Output}", chmodResult.output);
+                await _gatewaySsh.RunCommandAsync($"rm -f {StagedBinaryPath}", TimeSpan.FromSeconds(10), ct);
                 return (false, $"Failed to set binary permissions: {chmodResult.output}");
             }
 
-            // Verify
             var versionResult = await _gatewaySsh.RunCommandAsync(
-                $"{RemoteBinaryPath} -version", TimeSpan.FromSeconds(10), ct);
+                $"{StagedBinaryPath} -version && mv -f {StagedBinaryPath} {RemoteBinaryPath}", TimeSpan.FromSeconds(10), ct);
 
             if (versionResult.success)
             {
@@ -223,6 +234,7 @@ public class GatewayWanSpeedTestService : IGatewayWanSpeedTestService
                 return (true, null);
             }
 
+            await _gatewaySsh.RunCommandAsync($"rm -f {StagedBinaryPath}", TimeSpan.FromSeconds(10), ct);
             return (false, $"Binary deployed but version check failed: {versionResult.output}");
         }
         catch (Exception ex)

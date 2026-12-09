@@ -24,6 +24,7 @@
 @using NetworkOptimizer.Web.Services.SqmLearning
 @inject IDisplayTimeZone DisplayTime
 @inject WanDataUsageService DataUsageService
+@inject IGatewayWanSpeedTestService GatewayWanSpeedTest
 
 <PageTitle>Adaptive SQM - Network Optimizer</PageTitle>
 
@@ -142,6 +143,13 @@
                         <div class="alert alert-danger alert-with-tooltip" style="margin-top: 1rem;">
                             <span class="alert-text"><strong>Connection Error:</strong> @deploymentStatus.Error</span>
                             <SshTroubleshootingTooltip Context="gateway" />
+                        </div>
+                    }
+
+                    @if (OoklaScriptsWithoutServer() is { Count: > 0 } onOokla)
+                    {
+                        <div class="alert alert-warning" style="margin-top: 1rem;">
+                            <strong>Redeploy recommended:</strong> calibration on @string.Join(", ", onOokla) still runs the Ookla speed test. Redeploy to calibrate without Ookla, using less data.
                         </div>
                     }
 
@@ -628,8 +636,8 @@
 
             <div class="form-group">
                 <label class="form-label">Speedtest Server ID</label>
-                <input type="text" class="form-control" @bind="wan1Config.SpeedtestServerId" placeholder="@(wan1Config.ConnectionType == ConnectionType.Starlink ? "59762 (default)" : "Auto-select")" />
-                <small class="form-hint">Optional Ookla server ID override</small>
+                <input type="text" class="form-control" @bind="wan1Config.SpeedtestServerId" placeholder="None" />
+                <small class="form-hint">Enter an Ookla server ID to test with Ookla</small>
             </div>
 
             <div class="form-row">
@@ -647,7 +655,7 @@
                                value="@wan1Config.MorningMinute.ToString("D2")" disabled="@(!wan1Config.MorningEnabled)"
                                @onchange="@(e => wan1Config.MorningMinute = ParseTimeValue(e.Value?.ToString(), 0, 59))" />
                     </div>
-                    <small class="form-hint">@(BothOffHint(wan1Config) ?? "Daily speedtest time (24h format)")</small>
+                    <small class="form-hint">@(BothOffHint(wan1Config) ?? UsageEstimateHint(wan1Config) ?? "Daily speedtest time (24h format)")</small>
                 </div>
                 <div class="form-group">
                     <label class="checkbox-label form-label">
@@ -823,8 +831,8 @@
 
             <div class="form-group">
                 <label class="form-label">Speedtest Server ID</label>
-                <input type="text" class="form-control" @bind="wan2Config.SpeedtestServerId" placeholder="@(wan2Config.ConnectionType == ConnectionType.Starlink ? "59762 (default)" : "Auto-select")" />
-                <small class="form-hint">Optional Ookla server ID override</small>
+                <input type="text" class="form-control" @bind="wan2Config.SpeedtestServerId" placeholder="None" />
+                <small class="form-hint">Enter an Ookla server ID to test with Ookla</small>
             </div>
 
             <div class="form-row">
@@ -842,7 +850,7 @@
                                value="@wan2Config.MorningMinute.ToString("D2")" disabled="@(!wan2Config.MorningEnabled)"
                                @onchange="@(e => wan2Config.MorningMinute = ParseTimeValue(e.Value?.ToString(), 0, 59))" />
                     </div>
-                    <small class="form-hint">@(BothOffHint(wan2Config) ?? "Staggered from WAN1 to avoid conflicts")</small>
+                    <small class="form-hint">@(BothOffHint(wan2Config) ?? UsageEstimateHint(wan2Config) ?? "Staggered from WAN1 to avoid conflicts")</small>
                 </div>
                 <div class="form-group">
                     <label class="checkbox-label form-label">
@@ -940,13 +948,17 @@
                         <strong>Disclaimer:</strong> Using Adaptive SQM may affect your ability to receive tech support from Ubiquiti. If tech support ever needs a support file, you may be required to factory reset and restore from a backup. We've tested this on several device combinations, but deploy at your own risk. If you encounter errors or unexpected behavior, use Remove Adaptive SQM to ensure normal gateway performance.
                     </div>
 
-                    <div class="alert alert-warning" style="margin: 0 0 1.5rem;">
-                        <strong>Ookla Speedtest:</strong> For home/personal use only. By deploying, you accept Ookla's
-                        <a href="https://www.speedtest.net/about/eula" target="_blank" rel="noopener noreferrer">EULA</a>,
-                        <a href="https://www.speedtest.net/about/terms" target="_blank" rel="noopener noreferrer">Terms</a>, and
-                        <a href="https://www.speedtest.net/about/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
-                        EU users: see <a href="https://www.speedtest.net/gdpr-dpa" target="_blank" rel="noopener noreferrer">GDPR DPA</a>.
-                    </div>
+                    @* Ookla's terms apply only to a WAN that calibrates on an Ookla server. *@
+                    @if (UsesOokla(wan1Config) || (wan2Config.Enabled && UsesOokla(wan2Config)))
+                    {
+                        <div class="alert alert-warning" style="margin: 0 0 1.5rem;">
+                            <strong>Ookla Speedtest:</strong> For home/personal use only. By deploying, you accept Ookla's
+                            <a href="https://www.speedtest.net/about/eula" target="_blank" rel="noopener noreferrer">EULA</a>,
+                            <a href="https://www.speedtest.net/about/terms" target="_blank" rel="noopener noreferrer">Terms</a>, and
+                            <a href="https://www.speedtest.net/about/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
+                            EU users: see <a href="https://www.speedtest.net/gdpr-dpa" target="_blank" rel="noopener noreferrer">GDPR DPA</a>.
+                        </div>
+                    }
                 }
 
                 @* Deploying settings, including enabling or disabling a WAN, is Operator: it adjusts a
@@ -2260,16 +2272,53 @@
     // WAN interfaces from controller
     private List<WanInterfaceInfo> wanInterfaces = new();
 
-    // Data Usage settings, for the data cap that drops a WAN's evening speed test.
+    // Data Usage settings, for the data cap that marks a WAN metered.
     private List<NetworkOptimizer.Storage.Models.WanDataUsageConfig> _dataUsageConfigs = new();
     private double? CapGb(WanConfigModel model) => SqmSpeedtestSchedule.CapGb(model.Interface, wanInterfaces, _dataUsageConfigs);
 
-    private bool EveningRuns(WanConfigModel model) => SqmSpeedtestSchedule.EveningRuns(model.EveningEnabled, CapGb(model) != null);
+    private static bool UsesOokla(WanConfigModel model) => !string.IsNullOrWhiteSpace(model.SpeedtestServerId);
 
-    /// <summary>Why the evening speed test is off by default: the WAN's data cap. Null once the user chose.</summary>
-    private string? EveningOffHint(WanConfigModel model) =>
-        model.EveningEnabled == null && CapGb(model) is double cap
-            ? $"Off by default: {model.Name} has a {cap:0.#} GB data cap in Data Usage" : null;
+    /// <summary>
+    /// Deployed WANs whose speedtest script still runs Ookla though no Ookla server is saved for them
+    /// (an earlier build calibrated every WAN with Ookla). Matched on the script name the deploy derives
+    /// from the WAN name.
+    /// </summary>
+    private List<string> OoklaScriptsWithoutServer()
+    {
+        var scripts = deploymentStatus?.OoklaScripts;
+        if (scripts is not { Count: > 0 }) return new();
+        return new[] { wan1Config, wan2Config }
+            .Where(w => w.Enabled && !UsesOokla(w) && !string.IsNullOrEmpty(w.Name)
+                && scripts.Contains(NetworkOptimizer.Sqm.InputSanitizer.SanitizeConnectionName(w.Name)))
+            .Select(w => w.Name)
+            .ToList();
+    }
+
+    private bool IsMetered(WanConfigModel model) => SqmSpeedtestSchedule.IsMetered(model.ConnectionType, CapGb(model));
+
+    private bool EveningRuns(WanConfigModel model) => SqmSpeedtestSchedule.EveningRuns(model.EveningEnabled, IsMetered(model));
+
+    /// <summary>Why the evening speed test is off by default: a data cap, else a cellular WAN. Null once the user chose.</summary>
+    private string? EveningOffHint(WanConfigModel model)
+    {
+        if (model.EveningEnabled != null) return null;
+        if (CapGb(model) is double cap) return $"Off by default: {model.Name} has a {cap:0.#} GB data cap in Data Usage";
+        return model.ConnectionType == ConnectionType.CellularHome
+            ? $"Off by default: {model.Name} is a {ConnectionProfile.GetConnectionTypeName(ConnectionType.CellularHome)} connection" : null;
+    }
+
+    /// <summary>
+    /// The scheduled tests' share of the WAN's data cap, from the lean run's byte budget. Null without a
+    /// cap under 1 TB, with an Ookla server (its runs have no budget), or with no test scheduled.
+    /// </summary>
+    private string? UsageEstimateHint(WanConfigModel model)
+    {
+        if (CapGb(model) is not double cap || !string.IsNullOrWhiteSpace(model.SpeedtestServerId)) return null;
+        var tests = (model.MorningEnabled ? 1 : 0) + (EveningRuns(model) ? 1 : 0);
+        if (tests == 0) return null;
+        var gb = SqmSpeedtestSchedule.MonthlyCalibrationGb(tests);
+        return $"Up to {gb:0.#} GB a month, {SqmSpeedtestSchedule.ShareOfCap(gb, cap):0.#}% of the {cap:0.#} GB cap";
+    }
 
     /// <summary>What is left when both scheduled speed tests are off; null while one runs.</summary>
     private string? BothOffHint(WanConfigModel model) =>
@@ -3063,7 +3112,6 @@
             config.ConnectionType = ConnectionType.Starlink;
             config.NominalDownload = 400;
             config.NominalUpload = 40;
-            config.SpeedtestServerId = "59762";
         }
         else if (name.Contains("LTE", StringComparison.OrdinalIgnoreCase) ||
                  name.Contains("5G", StringComparison.OrdinalIgnoreCase) ||
@@ -3533,6 +3581,8 @@
                 }
             }
 
+            await EnsureCalibrationBinaryAsync(new[] { wan1Config, wan2Config }.Where(w => w.Enabled));
+
             // Clean ALL existing SQM scripts and cron entries first (handles renamed connections)
             deploymentSteps.Add("Cleaning existing SQM scripts and cron entries...");
             await ScrollDeploymentLog();
@@ -3943,6 +3993,39 @@
         }
     }
 
+    /// <summary>
+    /// Puts the current uwnspeedtest on the gateway when a deploying WAN calibrates with it (no Ookla
+    /// server set). A failure only warns: the scripts fall back to the firmware's ui-speed.
+    /// </summary>
+    private async Task EnsureCalibrationBinaryAsync(IEnumerable<WanConfigModel> deploying)
+    {
+        if (deploying.All(w => !string.IsNullOrWhiteSpace(w.SpeedtestServerId)))
+            return;
+
+        deploymentSteps.Add("Checking uwnspeedtest on the gateway...");
+        await ScrollDeploymentLog();
+        string? error;
+        try
+        {
+            (var ok, var updated, error) = await GatewayWanSpeedTest.EnsureBinaryAsync();
+            if (ok)
+            {
+                deploymentSteps.Add(updated ? "uwnspeedtest deployed" : "uwnspeedtest is current");
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Adaptive SQM could not deploy uwnspeedtest");
+            error = ex.Message;
+        }
+
+        var warning = $"uwnspeedtest could not be deployed ({error}); calibration falls back to UniFi's ui-speed";
+        deploymentWarnings.Add(warning);
+        deploymentSteps.Add($"{SqmDeploymentService.StepWarningMark}{warning}");
+        await ScrollDeploymentLog();
+    }
+
     private SqmConfig CreateSqmConfiguration(WanConfigModel model)
     {
         var config = new SqmConfig
@@ -3957,7 +4040,8 @@
             CakeDownload = model.CakeDownload,
             PingHost = model.PingHost,
             PreferredSpeedtestServerId = model.SpeedtestServerId,
-            // The user's schedule; the evening test is off by default on a WAN with a data cap.
+            LeanCalibration = IsMetered(model),
+            // The user's schedule; the evening test is off by default on a metered WAN.
             SpeedtestSchedule = SqmSpeedtestSchedule.Cron(model.MorningHour, model.MorningMinute, model.MorningEnabled,
                 model.EveningHour, model.EveningMinute, EveningRuns(model))
         };

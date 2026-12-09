@@ -195,6 +195,18 @@ public class SqmConfiguration
     public string? PreferredSpeedtestServerId { get; set; }
 
     /// <summary>
+    /// Calibration runs the Ookla CLI only when the user set an Ookla server ID; otherwise it runs
+    /// uwnspeedtest, falling back to the firmware's ui-speed.
+    /// </summary>
+    public bool UsesOokla => !string.IsNullOrWhiteSpace(PreferredSpeedtestServerId);
+
+    /// <summary>
+    /// Metered WAN (Fixed LTE/5G, or a Data Usage cap under 1 TB): each calibration run is held to
+    /// <see cref="ScriptGenerator.LeanCalibrationMaxBytes"/> with a short warmup.
+    /// </summary>
+    public bool LeanCalibration { get; set; }
+
+    /// <summary>
     /// Baseline blending weight when within 10% threshold (baseline portion)
     /// </summary>
     public double BlendingWeightWithin { get; set; } = 0.60;
@@ -275,9 +287,6 @@ public class SqmConfiguration
         BlendingWeightWithin = withinWeight;
         BlendingWeightBelow = belowWeight;
         SafetyCapPercent = profile.SafetyCapPercent;
-
-        // Apply default speedtest server if not specified
-        PreferredSpeedtestServerId ??= profile.PreferredSpeedtestServerId;
     }
 
     /// <summary>

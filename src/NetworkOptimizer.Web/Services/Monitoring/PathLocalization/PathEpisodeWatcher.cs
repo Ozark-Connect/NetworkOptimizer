@@ -779,8 +779,8 @@ public sealed class PathEpisodeWatcher
             if (key != null)
             {
                 var wanKey = GatewayWanHelper.WanInterfaceKeyFromKey(key);
-                var caps = await db.WanDataUsageConfigs.AsNoTracking().Where(c => c.DataCapGb > 0).Select(c => c.WanKey).ToListAsync();
-                capped = caps.Any(k => string.Equals(GatewayWanHelper.WanInterfaceKeyFromKey(k), wanKey, StringComparison.OrdinalIgnoreCase));
+                var configs = await db.WanDataUsageConfigs.AsNoTracking().ToListAsync();
+                capped = configs.Any(c => c.IsMetered && string.Equals(GatewayWanHelper.WanInterfaceKeyFromKey(c.WanKey), wanKey, StringComparison.OrdinalIgnoreCase));
             }
             return MeteredProbePolicy.For(technology, capped).Rung > 0;
         }

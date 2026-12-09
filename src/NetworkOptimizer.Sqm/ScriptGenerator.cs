@@ -26,6 +26,18 @@ public class ScriptGenerator
     public const string ManagedSpeedtestX86_64DebSha256 = "35e084567a6388631fb10cf01e5e0d6b57a67d34ede2b72ba111b3d9164c8b94";
     public const string ManagedSpeedtestX86_64BinarySha256 = "31f1124c5ab8acdae6b9fe1741e704df420f9f2e7d429679fabe62075453c051";
 
+    /// <summary>Where the app deploys uwnspeedtest on the gateway (shared with WAN Speed Test).</summary>
+    public const string UwnSpeedtestPath = "/data/uwnspeedtest";
+    /// <summary>UniFi's own speed test CLI, shipped in gateway firmware: the fallback engine.</summary>
+    public const string UiSpeedPath = "/usr/sbin/ui-speed";
+    /// <summary>Byte budget for one lean calibration run, warmup included.</summary>
+    public const long LeanCalibrationMaxBytes = 100_000_000;
+    /// <summary>
+    /// Lean-run warmup. On a 5G WAN at 65 ms RTT, 20 streams reached a steady rate in about 0.3 s
+    /// (research/sqm-calibration-engine/plan.md, ramp measurement).
+    /// </summary>
+    private const string LeanWarmupSeconds = "0.5";
+
     private readonly SqmConfiguration _config;
     private readonly string _name; // Normalized name for files (e.g., "wan1", "wan2")
     private readonly int _initialDelaySeconds; // Delay before first speedtest (for staggering multiple WANs)
@@ -99,15 +111,18 @@ public class ScriptGenerator
         sb.AppendLine("LOG_FILE=\"/var/log/sqm-${SQM_NAME}.log\"");
         // udm-boot runs on_boot.d without HOME, and the Ookla CLI aborts on --version without it.
         sb.AppendLine("export HOME=\"${HOME:-/root}\"");
-        sb.AppendLine($"SPEEDTEST_BIN=\"{ManagedSpeedtestPath}\"");
-        sb.AppendLine($"SPEEDTEST_RELEASE=\"{ManagedSpeedtestArchiveRelease}\"");
-        sb.AppendLine($"SPEEDTEST_CLI_VERSION=\"{ManagedSpeedtestCliVersion}\"");
-        sb.AppendLine($"SPEEDTEST_BUILD_ID=\"{ManagedSpeedtestBuildId}\"");
-        sb.AppendLine();
-        sb.AppendLine("log_speedtest_install_error() {");
-        sb.AppendLine("    echo \"[$(date)] ERROR: $*\" >> \"$LOG_FILE\"");
-        sb.AppendLine("    echo \"ERROR: $*\" >&2");
-        sb.AppendLine("}");
+        if (_config.UsesOokla)
+        {
+            sb.AppendLine($"SPEEDTEST_BIN=\"{ManagedSpeedtestPath}\"");
+            sb.AppendLine($"SPEEDTEST_RELEASE=\"{ManagedSpeedtestArchiveRelease}\"");
+            sb.AppendLine($"SPEEDTEST_CLI_VERSION=\"{ManagedSpeedtestCliVersion}\"");
+            sb.AppendLine($"SPEEDTEST_BUILD_ID=\"{ManagedSpeedtestBuildId}\"");
+            sb.AppendLine();
+            sb.AppendLine("log_speedtest_install_error() {");
+            sb.AppendLine("    echo \"[$(date)] ERROR: $*\" >> \"$LOG_FILE\"");
+            sb.AppendLine("    echo \"ERROR: $*\" >&2");
+            sb.AppendLine("}");
+        }
         sb.AppendLine();
         // Rotate log on boot/deploy: keep last 2000 lines (~1.5 days at 1 min ping interval)
         sb.AppendLine("# Rotate log to prevent unbounded growth");
@@ -123,120 +138,8 @@ public class ScriptGenerator
         sb.AppendLine("# Section 1: Install Dependencies");
         sb.AppendLine("# ============================================");
         sb.AppendLine();
-        sb.AppendLine("case \"$(uname -m)\" in");
-        sb.AppendLine("    aarch64|arm64)");
-        sb.AppendLine("        SPEEDTEST_ARCH=\"aarch64\"");
-        sb.AppendLine($"        SPEEDTEST_ARCHIVE_SHA256=\"{ManagedSpeedtestAarch64ArchiveSha256}\"");
-        sb.AppendLine("        SPEEDTEST_DEB_ARCH=\"arm64\"");
-        sb.AppendLine($"        SPEEDTEST_DEB_SHA256=\"{ManagedSpeedtestAarch64DebSha256}\"");
-        sb.AppendLine($"        SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestAarch64BinarySha256}\"");
-        sb.AppendLine("        ;;");
-        sb.AppendLine("    armv7l|armv7)");
-        sb.AppendLine("        SPEEDTEST_ARCH=\"armhf\"");
-        sb.AppendLine($"        SPEEDTEST_ARCHIVE_SHA256=\"{ManagedSpeedtestArmhfArchiveSha256}\"");
-        sb.AppendLine("        SPEEDTEST_DEB_ARCH=\"armhf\"");
-        sb.AppendLine($"        SPEEDTEST_DEB_SHA256=\"{ManagedSpeedtestArmhfDebSha256}\"");
-        sb.AppendLine($"        SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestArmhfBinarySha256}\"");
-        sb.AppendLine("        ;;");
-        sb.AppendLine("    x86_64|amd64)");
-        sb.AppendLine("        SPEEDTEST_ARCH=\"x86_64\"");
-        sb.AppendLine($"        SPEEDTEST_ARCHIVE_SHA256=\"{ManagedSpeedtestX86_64ArchiveSha256}\"");
-        sb.AppendLine("        SPEEDTEST_DEB_ARCH=\"amd64\"");
-        sb.AppendLine($"        SPEEDTEST_DEB_SHA256=\"{ManagedSpeedtestX86_64DebSha256}\"");
-        sb.AppendLine($"        SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestX86_64BinarySha256}\"");
-        sb.AppendLine("        ;;");
-        sb.AppendLine("    *)");
-        sb.AppendLine("        SPEEDTEST_ARCH=\"unsupported\"");
-        sb.AppendLine("        SPEEDTEST_ARCHIVE_SHA256=\"unsupported\"");
-        sb.AppendLine("        SPEEDTEST_BINARY_SHA256=\"unsupported\"");
-        sb.AppendLine("        ;;");
-        sb.AppendLine("esac");
-        sb.AppendLine("SPEEDTEST_URL=\"https://install.speedtest.net/app/cli/ookla-speedtest-${SPEEDTEST_RELEASE}-linux-${SPEEDTEST_ARCH}.tgz\"");
-        // Ookla publishes the same executable separately on Packagecloud; no repository setup or package install.
-        sb.AppendLine("SPEEDTEST_DEB_URL=\"https://packagecloud.io/ookla/speedtest-cli/packages/debian/bookworm/speedtest_${SPEEDTEST_CLI_VERSION}-1.${SPEEDTEST_BUILD_ID}_${SPEEDTEST_DEB_ARCH}.deb/download.deb\"");
-        sb.AppendLine();
-        sb.AppendLine("speedtest_is_valid() {");
-        sb.AppendLine("    [ \"$SPEEDTEST_BINARY_SHA256\" != \"unsupported\" ] && command -v sha256sum >/dev/null 2>&1 \\");
-        sb.AppendLine("        && [ -f \"$SPEEDTEST_BIN\" ] && [ ! -L \"$SPEEDTEST_BIN\" ] && [ -x \"$SPEEDTEST_BIN\" ] \\");
-        sb.AppendLine("        && printf '%s  %s\\n' \"$SPEEDTEST_BINARY_SHA256\" \"$SPEEDTEST_BIN\" | sha256sum -c - >/dev/null 2>&1 \\");
-        sb.AppendLine("        && \"$SPEEDTEST_BIN\" --version 2>/dev/null | head -n 1 | grep -Fq \"Speedtest by Ookla ${SPEEDTEST_CLI_VERSION} (${SPEEDTEST_BUILD_ID})\"");
-        sb.AppendLine("}");
-        sb.AppendLine();
-        sb.AppendLine("install_managed_speedtest() (");
-        sb.AppendLine("    for required_command in curl tar sha256sum; do");
-        sb.AppendLine("        if ! command -v \"$required_command\" >/dev/null 2>&1; then");
-        sb.AppendLine("            log_speedtest_install_error \"required command not found: $required_command\"");
-        sb.AppendLine("            return 1");
-        sb.AppendLine("        fi");
-        sb.AppendLine("    done");
-        sb.AppendLine("    if [ \"$SPEEDTEST_ARCH\" = \"unsupported\" ]; then");
-        sb.AppendLine("        log_speedtest_install_error \"unsupported gateway architecture: $(uname -m)\"");
-        sb.AppendLine("        return 1");
-        sb.AppendLine("    fi");
-        sb.AppendLine("    SPEEDTEST_DIR=$(dirname \"$SPEEDTEST_BIN\")");
-        sb.AppendLine("    if ! mkdir -p \"$SPEEDTEST_DIR\"; then");
-        sb.AppendLine("        log_speedtest_install_error \"could not create speedtest directory\"");
-        sb.AppendLine("        return 1");
-        sb.AppendLine("    fi");
-        sb.AppendLine("    SPEEDTEST_STAGE=$(mktemp -d \"${SPEEDTEST_DIR}/.speedtest-install.XXXXXX\") || {");
-        sb.AppendLine("        log_speedtest_install_error \"could not create speedtest staging directory\"");
-        sb.AppendLine("        return 1");
-        sb.AppendLine("    }");
-        sb.AppendLine("    cleanup_speedtest_stage() {");
-        sb.AppendLine("        rm -rf \"$SPEEDTEST_STAGE\"");
-        sb.AppendLine("        rm -f \"${SPEEDTEST_BIN}.new\"");
-        sb.AppendLine("    }");
-        sb.AppendLine("    trap cleanup_speedtest_stage EXIT");
-        sb.AppendLine("    trap 'exit 1' HUP INT TERM");
-        sb.AppendLine("    if SPEEDTEST_HTTP_STATUS=$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4194304 --write-out '%{http_code}' \"$SPEEDTEST_URL\" -o \"$SPEEDTEST_STAGE/speedtest.tgz\"); then");
-        sb.AppendLine("        printf '%s  %s\\n' \"$SPEEDTEST_ARCHIVE_SHA256\" \"$SPEEDTEST_STAGE/speedtest.tgz\" | sha256sum -c - >/dev/null 2>&1 \\");
-        sb.AppendLine("            || { log_speedtest_install_error \"Ookla speedtest archive checksum mismatch\"; return 1; }");
-        sb.AppendLine("        tar -xzf \"$SPEEDTEST_STAGE/speedtest.tgz\" -C \"$SPEEDTEST_STAGE\" speedtest \\");
-        sb.AppendLine("            || { log_speedtest_install_error \"failed to extract Ookla speedtest\"; return 1; }");
-        sb.AppendLine("    else");
-        // install.speedtest.net answers 403, not 404, for a release it no longer hosts.
-        // 000 is no HTTP response at all (DNS filter, refused, timeout), which may not affect Packagecloud.
-        sb.AppendLine("        case \"$SPEEDTEST_HTTP_STATUS\" in");
-        sb.AppendLine("            000|403|404|410) ;;");
-        sb.AppendLine("            *) log_speedtest_install_error \"failed to download Ookla speedtest (HTTP $SPEEDTEST_HTTP_STATUS)\"; return 1 ;;");
-        sb.AppendLine("        esac");
-        sb.AppendLine("        echo \"[$(date)] Ookla archive unavailable (HTTP $SPEEDTEST_HTTP_STATUS); trying the verified Packagecloud package\" >> \"$LOG_FILE\"");
-        sb.AppendLine("        command -v dpkg-deb >/dev/null 2>&1 \\");
-        sb.AppendLine("            || { log_speedtest_install_error \"dpkg-deb is required for the Ookla package fallback\"; return 1; }");
-        sb.AppendLine("        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4194304 \"$SPEEDTEST_DEB_URL\" -o \"$SPEEDTEST_STAGE/speedtest.deb\" \\");
-        sb.AppendLine("            || { log_speedtest_install_error \"failed to download Ookla speedtest fallback\"; return 1; }");
-        sb.AppendLine("        printf '%s  %s\\n' \"$SPEEDTEST_DEB_SHA256\" \"$SPEEDTEST_STAGE/speedtest.deb\" | sha256sum -c - >/dev/null 2>&1 \\");
-        sb.AppendLine("            || { log_speedtest_install_error \"Ookla speedtest package checksum mismatch\"; return 1; }");
-        sb.AppendLine("        dpkg-deb --extract \"$SPEEDTEST_STAGE/speedtest.deb\" \"$SPEEDTEST_STAGE/package\" \\");
-        sb.AppendLine("            || { log_speedtest_install_error \"failed to extract Ookla speedtest package\"; return 1; }");
-        sb.AppendLine("        [ -f \"$SPEEDTEST_STAGE/package/usr/bin/speedtest\" ] && [ ! -L \"$SPEEDTEST_STAGE/package/usr/bin/speedtest\" ] \\");
-        sb.AppendLine("            || { log_speedtest_install_error \"Ookla package did not contain a regular binary\"; return 1; }");
-        sb.AppendLine("        cp \"$SPEEDTEST_STAGE/package/usr/bin/speedtest\" \"$SPEEDTEST_STAGE/speedtest\" \\");
-        sb.AppendLine("            || { log_speedtest_install_error \"could not stage Ookla speedtest from package\"; return 1; }");
-        sb.AppendLine("    fi");
-        sb.AppendLine("    [ -f \"$SPEEDTEST_STAGE/speedtest\" ] && [ ! -L \"$SPEEDTEST_STAGE/speedtest\" ] \\");
-        sb.AppendLine("        || { log_speedtest_install_error \"Ookla speedtest archive did not contain a regular binary\"; return 1; }");
-        sb.AppendLine("    chmod 0755 \"$SPEEDTEST_STAGE/speedtest\" \\");
-        sb.AppendLine("        || { log_speedtest_install_error \"could not make Ookla speedtest executable\"; return 1; }");
-        sb.AppendLine("    printf '%s  %s\\n' \"$SPEEDTEST_BINARY_SHA256\" \"$SPEEDTEST_STAGE/speedtest\" | sha256sum -c - >/dev/null 2>&1 \\");
-        sb.AppendLine("        || { log_speedtest_install_error \"Ookla speedtest binary checksum mismatch\"; return 1; }");
-        sb.AppendLine("    mv -f \"$SPEEDTEST_STAGE/speedtest\" \"${SPEEDTEST_BIN}.new\" \\");
-        sb.AppendLine("        || { log_speedtest_install_error \"could not stage Ookla speedtest\"; return 1; }");
-        sb.AppendLine("    mv -f \"${SPEEDTEST_BIN}.new\" \"$SPEEDTEST_BIN\" \\");
-        sb.AppendLine("        || { log_speedtest_install_error \"could not activate Ookla speedtest\"; return 1; }");
-        sb.AppendLine("    speedtest_is_valid \\");
-        sb.AppendLine("        || { log_speedtest_install_error \"installed Ookla speedtest failed validation\"; return 1; }");
-        sb.AppendLine(")");
-        sb.AppendLine();
-        sb.AppendLine("# A missing calibration CLI should not prevent the SQM scripts and cron entries from deploying.");
-        sb.AppendLine("if ! speedtest_is_valid; then");
-        sb.AppendLine("    echo \"[$(date)] Installing Ookla speedtest ${SPEEDTEST_CLI_VERSION}...\" >> \"$LOG_FILE\"");
-        sb.AppendLine("    if ! install_managed_speedtest; then");
-        sb.AppendLine("        echo \"[$(date)] WARNING: Ookla speedtest installation failed; continuing without adaptive calibration\" >> \"$LOG_FILE\"");
-        sb.AppendLine("        echo \"WARNING: Ookla speedtest installation failed; continuing without adaptive calibration\" >&2");
-        sb.AppendLine("    fi");
-        sb.AppendLine("fi");
-        sb.AppendLine();
+        if (_config.UsesOokla)
+            AppendOoklaInstall(sb);
         // Refresh the package index once if jq is missing, so a console with
         // stale/empty apt lists can still resolve it.
         sb.AppendLine("# Refresh package lists once if a base dependency is missing");
@@ -362,6 +265,128 @@ public class ScriptGenerator
     }
 
     /// <summary>
+    /// Installs the pinned Ookla CLI for a WAN calibrating on a server the user set. Other WANs
+    /// never download it, and a binary an earlier deploy installed stays where it is.
+    /// </summary>
+    private static void AppendOoklaInstall(StringBuilder sb)
+    {
+        sb.AppendLine("case \"$(uname -m)\" in");
+        sb.AppendLine("    aarch64|arm64)");
+        sb.AppendLine("        SPEEDTEST_ARCH=\"aarch64\"");
+        sb.AppendLine($"        SPEEDTEST_ARCHIVE_SHA256=\"{ManagedSpeedtestAarch64ArchiveSha256}\"");
+        sb.AppendLine("        SPEEDTEST_DEB_ARCH=\"arm64\"");
+        sb.AppendLine($"        SPEEDTEST_DEB_SHA256=\"{ManagedSpeedtestAarch64DebSha256}\"");
+        sb.AppendLine($"        SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestAarch64BinarySha256}\"");
+        sb.AppendLine("        ;;");
+        sb.AppendLine("    armv7l|armv7)");
+        sb.AppendLine("        SPEEDTEST_ARCH=\"armhf\"");
+        sb.AppendLine($"        SPEEDTEST_ARCHIVE_SHA256=\"{ManagedSpeedtestArmhfArchiveSha256}\"");
+        sb.AppendLine("        SPEEDTEST_DEB_ARCH=\"armhf\"");
+        sb.AppendLine($"        SPEEDTEST_DEB_SHA256=\"{ManagedSpeedtestArmhfDebSha256}\"");
+        sb.AppendLine($"        SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestArmhfBinarySha256}\"");
+        sb.AppendLine("        ;;");
+        sb.AppendLine("    x86_64|amd64)");
+        sb.AppendLine("        SPEEDTEST_ARCH=\"x86_64\"");
+        sb.AppendLine($"        SPEEDTEST_ARCHIVE_SHA256=\"{ManagedSpeedtestX86_64ArchiveSha256}\"");
+        sb.AppendLine("        SPEEDTEST_DEB_ARCH=\"amd64\"");
+        sb.AppendLine($"        SPEEDTEST_DEB_SHA256=\"{ManagedSpeedtestX86_64DebSha256}\"");
+        sb.AppendLine($"        SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestX86_64BinarySha256}\"");
+        sb.AppendLine("        ;;");
+        sb.AppendLine("    *)");
+        sb.AppendLine("        SPEEDTEST_ARCH=\"unsupported\"");
+        sb.AppendLine("        SPEEDTEST_ARCHIVE_SHA256=\"unsupported\"");
+        sb.AppendLine("        SPEEDTEST_BINARY_SHA256=\"unsupported\"");
+        sb.AppendLine("        ;;");
+        sb.AppendLine("esac");
+        sb.AppendLine("SPEEDTEST_URL=\"https://install.speedtest.net/app/cli/ookla-speedtest-${SPEEDTEST_RELEASE}-linux-${SPEEDTEST_ARCH}.tgz\"");
+        // Ookla publishes the same executable separately on Packagecloud; no repository setup or package install.
+        sb.AppendLine("SPEEDTEST_DEB_URL=\"https://packagecloud.io/ookla/speedtest-cli/packages/debian/bookworm/speedtest_${SPEEDTEST_CLI_VERSION}-1.${SPEEDTEST_BUILD_ID}_${SPEEDTEST_DEB_ARCH}.deb/download.deb\"");
+        sb.AppendLine();
+        sb.AppendLine("speedtest_is_valid() {");
+        sb.AppendLine("    [ \"$SPEEDTEST_BINARY_SHA256\" != \"unsupported\" ] && command -v sha256sum >/dev/null 2>&1 \\");
+        sb.AppendLine("        && [ -f \"$SPEEDTEST_BIN\" ] && [ ! -L \"$SPEEDTEST_BIN\" ] && [ -x \"$SPEEDTEST_BIN\" ] \\");
+        sb.AppendLine("        && printf '%s  %s\\n' \"$SPEEDTEST_BINARY_SHA256\" \"$SPEEDTEST_BIN\" | sha256sum -c - >/dev/null 2>&1 \\");
+        sb.AppendLine("        && \"$SPEEDTEST_BIN\" --version 2>/dev/null | head -n 1 | grep -Fq \"Speedtest by Ookla ${SPEEDTEST_CLI_VERSION} (${SPEEDTEST_BUILD_ID})\"");
+        sb.AppendLine("}");
+        sb.AppendLine();
+        sb.AppendLine("install_managed_speedtest() (");
+        sb.AppendLine("    for required_command in curl tar sha256sum; do");
+        sb.AppendLine("        if ! command -v \"$required_command\" >/dev/null 2>&1; then");
+        sb.AppendLine("            log_speedtest_install_error \"required command not found: $required_command\"");
+        sb.AppendLine("            return 1");
+        sb.AppendLine("        fi");
+        sb.AppendLine("    done");
+        sb.AppendLine("    if [ \"$SPEEDTEST_ARCH\" = \"unsupported\" ]; then");
+        sb.AppendLine("        log_speedtest_install_error \"unsupported gateway architecture: $(uname -m)\"");
+        sb.AppendLine("        return 1");
+        sb.AppendLine("    fi");
+        sb.AppendLine("    SPEEDTEST_DIR=$(dirname \"$SPEEDTEST_BIN\")");
+        sb.AppendLine("    if ! mkdir -p \"$SPEEDTEST_DIR\"; then");
+        sb.AppendLine("        log_speedtest_install_error \"could not create speedtest directory\"");
+        sb.AppendLine("        return 1");
+        sb.AppendLine("    fi");
+        sb.AppendLine("    SPEEDTEST_STAGE=$(mktemp -d \"${SPEEDTEST_DIR}/.speedtest-install.XXXXXX\") || {");
+        sb.AppendLine("        log_speedtest_install_error \"could not create speedtest staging directory\"");
+        sb.AppendLine("        return 1");
+        sb.AppendLine("    }");
+        sb.AppendLine("    cleanup_speedtest_stage() {");
+        sb.AppendLine("        rm -rf \"$SPEEDTEST_STAGE\"");
+        sb.AppendLine("        rm -f \"${SPEEDTEST_BIN}.new\"");
+        sb.AppendLine("    }");
+        sb.AppendLine("    trap cleanup_speedtest_stage EXIT");
+        sb.AppendLine("    trap 'exit 1' HUP INT TERM");
+        sb.AppendLine("    if SPEEDTEST_HTTP_STATUS=$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4194304 --write-out '%{http_code}' \"$SPEEDTEST_URL\" -o \"$SPEEDTEST_STAGE/speedtest.tgz\"); then");
+        sb.AppendLine("        printf '%s  %s\\n' \"$SPEEDTEST_ARCHIVE_SHA256\" \"$SPEEDTEST_STAGE/speedtest.tgz\" | sha256sum -c - >/dev/null 2>&1 \\");
+        sb.AppendLine("            || { log_speedtest_install_error \"Ookla speedtest archive checksum mismatch\"; return 1; }");
+        sb.AppendLine("        tar -xzf \"$SPEEDTEST_STAGE/speedtest.tgz\" -C \"$SPEEDTEST_STAGE\" speedtest \\");
+        sb.AppendLine("            || { log_speedtest_install_error \"failed to extract Ookla speedtest\"; return 1; }");
+        sb.AppendLine("    else");
+        // install.speedtest.net answers 403, not 404, for a release it no longer hosts.
+        // 000 is no HTTP response at all (DNS filter, refused, timeout), which may not affect Packagecloud.
+        sb.AppendLine("        case \"$SPEEDTEST_HTTP_STATUS\" in");
+        sb.AppendLine("            000|403|404|410) ;;");
+        sb.AppendLine("            *) log_speedtest_install_error \"failed to download Ookla speedtest (HTTP $SPEEDTEST_HTTP_STATUS)\"; return 1 ;;");
+        sb.AppendLine("        esac");
+        sb.AppendLine("        echo \"[$(date)] Ookla archive unavailable (HTTP $SPEEDTEST_HTTP_STATUS); trying the verified Packagecloud package\" >> \"$LOG_FILE\"");
+        sb.AppendLine("        command -v dpkg-deb >/dev/null 2>&1 \\");
+        sb.AppendLine("            || { log_speedtest_install_error \"dpkg-deb is required for the Ookla package fallback\"; return 1; }");
+        sb.AppendLine("        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4194304 \"$SPEEDTEST_DEB_URL\" -o \"$SPEEDTEST_STAGE/speedtest.deb\" \\");
+        sb.AppendLine("            || { log_speedtest_install_error \"failed to download Ookla speedtest fallback\"; return 1; }");
+        sb.AppendLine("        printf '%s  %s\\n' \"$SPEEDTEST_DEB_SHA256\" \"$SPEEDTEST_STAGE/speedtest.deb\" | sha256sum -c - >/dev/null 2>&1 \\");
+        sb.AppendLine("            || { log_speedtest_install_error \"Ookla speedtest package checksum mismatch\"; return 1; }");
+        sb.AppendLine("        dpkg-deb --extract \"$SPEEDTEST_STAGE/speedtest.deb\" \"$SPEEDTEST_STAGE/package\" \\");
+        sb.AppendLine("            || { log_speedtest_install_error \"failed to extract Ookla speedtest package\"; return 1; }");
+        sb.AppendLine("        [ -f \"$SPEEDTEST_STAGE/package/usr/bin/speedtest\" ] && [ ! -L \"$SPEEDTEST_STAGE/package/usr/bin/speedtest\" ] \\");
+        sb.AppendLine("            || { log_speedtest_install_error \"Ookla package did not contain a regular binary\"; return 1; }");
+        sb.AppendLine("        cp \"$SPEEDTEST_STAGE/package/usr/bin/speedtest\" \"$SPEEDTEST_STAGE/speedtest\" \\");
+        sb.AppendLine("            || { log_speedtest_install_error \"could not stage Ookla speedtest from package\"; return 1; }");
+        sb.AppendLine("    fi");
+        sb.AppendLine("    [ -f \"$SPEEDTEST_STAGE/speedtest\" ] && [ ! -L \"$SPEEDTEST_STAGE/speedtest\" ] \\");
+        sb.AppendLine("        || { log_speedtest_install_error \"Ookla speedtest archive did not contain a regular binary\"; return 1; }");
+        sb.AppendLine("    chmod 0755 \"$SPEEDTEST_STAGE/speedtest\" \\");
+        sb.AppendLine("        || { log_speedtest_install_error \"could not make Ookla speedtest executable\"; return 1; }");
+        sb.AppendLine("    printf '%s  %s\\n' \"$SPEEDTEST_BINARY_SHA256\" \"$SPEEDTEST_STAGE/speedtest\" | sha256sum -c - >/dev/null 2>&1 \\");
+        sb.AppendLine("        || { log_speedtest_install_error \"Ookla speedtest binary checksum mismatch\"; return 1; }");
+        sb.AppendLine("    mv -f \"$SPEEDTEST_STAGE/speedtest\" \"${SPEEDTEST_BIN}.new\" \\");
+        sb.AppendLine("        || { log_speedtest_install_error \"could not stage Ookla speedtest\"; return 1; }");
+        sb.AppendLine("    mv -f \"${SPEEDTEST_BIN}.new\" \"$SPEEDTEST_BIN\" \\");
+        sb.AppendLine("        || { log_speedtest_install_error \"could not activate Ookla speedtest\"; return 1; }");
+        sb.AppendLine("    speedtest_is_valid \\");
+        sb.AppendLine("        || { log_speedtest_install_error \"installed Ookla speedtest failed validation\"; return 1; }");
+        sb.AppendLine(")");
+        sb.AppendLine();
+        sb.AppendLine("# A missing calibration CLI should not prevent the SQM scripts and cron entries from deploying.");
+        sb.AppendLine("if ! speedtest_is_valid; then");
+        sb.AppendLine("    echo \"[$(date)] Installing Ookla speedtest ${SPEEDTEST_CLI_VERSION}...\" >> \"$LOG_FILE\"");
+        sb.AppendLine("    if ! install_managed_speedtest; then");
+        sb.AppendLine("        echo \"[$(date)] WARNING: Ookla speedtest installation failed; continuing without adaptive calibration\" >> \"$LOG_FILE\"");
+        sb.AppendLine("        echo \"WARNING: Ookla speedtest installation failed; continuing without adaptive calibration\" >&2");
+        sb.AppendLine("    fi");
+        sb.AppendLine("fi");
+        sb.AppendLine();
+    }
+
+    /// <summary>
     /// Generate the speedtest adjustment script content (embedded in boot script)
     /// </summary>
     private string GenerateSpeedtestScript(Dictionary<string, string> baseline, Dictionary<string, string>? uploadBaseline)
@@ -400,15 +425,24 @@ public class ScriptGenerator
         sb.AppendLine($"LINK_SPEED_HEADROOM=\"0.98\"");
         sb.AppendLine($"RESULT_FILE=\"/data/sqm/{_name}-result.txt\"");
         sb.AppendLine($"LOG_FILE=\"/var/log/sqm-{_name}.log\"");
-        sb.AppendLine($"SPEEDTEST_BIN=\"{ManagedSpeedtestPath}\"");
-        sb.AppendLine($"SPEEDTEST_CLI_VERSION=\"{ManagedSpeedtestCliVersion}\"");
-        sb.AppendLine($"SPEEDTEST_BUILD_ID=\"{ManagedSpeedtestBuildId}\"");
-        sb.AppendLine("case \"$(uname -m)\" in");
-        sb.AppendLine($"    aarch64|arm64) SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestAarch64BinarySha256}\" ;;");
-        sb.AppendLine($"    armv7l|armv7) SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestArmhfBinarySha256}\" ;;");
-        sb.AppendLine($"    x86_64|amd64) SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestX86_64BinarySha256}\" ;;");
-        sb.AppendLine("    *) SPEEDTEST_BINARY_SHA256=\"unsupported\" ;;");
-        sb.AppendLine("esac");
+        if (_config.UsesOokla)
+        {
+            sb.AppendLine($"SPEEDTEST_BIN=\"{ManagedSpeedtestPath}\"");
+            sb.AppendLine($"SPEEDTEST_CLI_VERSION=\"{ManagedSpeedtestCliVersion}\"");
+            sb.AppendLine($"SPEEDTEST_BUILD_ID=\"{ManagedSpeedtestBuildId}\"");
+            sb.AppendLine("case \"$(uname -m)\" in");
+            sb.AppendLine($"    aarch64|arm64) SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestAarch64BinarySha256}\" ;;");
+            sb.AppendLine($"    armv7l|armv7) SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestArmhfBinarySha256}\" ;;");
+            sb.AppendLine($"    x86_64|amd64) SPEEDTEST_BINARY_SHA256=\"{ManagedSpeedtestX86_64BinarySha256}\" ;;");
+            sb.AppendLine("    *) SPEEDTEST_BINARY_SHA256=\"unsupported\" ;;");
+            sb.AppendLine("esac");
+        }
+        else
+        {
+            sb.AppendLine($"UWN_BIN=\"{UwnSpeedtestPath}\"");
+            sb.AppendLine($"UI_SPEED_BIN=\"{UiSpeedPath}\"");
+            sb.AppendLine($"LEAN_RUN={(_config.LeanCalibration ? "1" : "0")}");
+        }
         sb.AppendLine();
 
         // Baseline data
@@ -445,15 +479,22 @@ public class ScriptGenerator
         sb.AppendLine("done");
         sb.AppendLine();
 
-        // Check for speedtest
-        sb.AppendLine("# Validate the exact managed speedtest build before changing TC rates");
-        sb.AppendLine("if [ \"$SPEEDTEST_BINARY_SHA256\" = \"unsupported\" ] \\");
-        sb.AppendLine("    || [ ! -f \"$SPEEDTEST_BIN\" ] || [ -L \"$SPEEDTEST_BIN\" ] || [ ! -x \"$SPEEDTEST_BIN\" ] \\");
-        sb.AppendLine("    || ! printf '%s  %s\\n' \"$SPEEDTEST_BINARY_SHA256\" \"$SPEEDTEST_BIN\" | sha256sum -c - >/dev/null 2>&1 \\");
-        sb.AppendLine("    || ! \"$SPEEDTEST_BIN\" --version 2>/dev/null | head -n 1 | grep -Fq \"Speedtest by Ookla ${SPEEDTEST_CLI_VERSION} (${SPEEDTEST_BUILD_ID})\"; then");
-        sb.AppendLine("    echo \"[$(date)] ERROR: managed speedtest binary is missing or failed validation\" >> $LOG_FILE");
-        sb.AppendLine("    exit 1");
-        sb.AppendLine("fi");
+        // Engine checks run before the probe-rate lift: bailing here leaves tc untouched.
+        if (_config.UsesOokla)
+        {
+            sb.AppendLine("# Validate the exact managed speedtest build before changing TC rates");
+            sb.AppendLine("if [ \"$SPEEDTEST_BINARY_SHA256\" = \"unsupported\" ] \\");
+            sb.AppendLine("    || [ ! -f \"$SPEEDTEST_BIN\" ] || [ -L \"$SPEEDTEST_BIN\" ] || [ ! -x \"$SPEEDTEST_BIN\" ] \\");
+            sb.AppendLine("    || ! printf '%s  %s\\n' \"$SPEEDTEST_BINARY_SHA256\" \"$SPEEDTEST_BIN\" | sha256sum -c - >/dev/null 2>&1 \\");
+            sb.AppendLine("    || ! \"$SPEEDTEST_BIN\" --version 2>/dev/null | head -n 1 | grep -Fq \"Speedtest by Ookla ${SPEEDTEST_CLI_VERSION} (${SPEEDTEST_BUILD_ID})\"; then");
+            sb.AppendLine("    echo \"[$(date)] ERROR: managed speedtest binary is missing or failed validation\" >> $LOG_FILE");
+            sb.AppendLine("    exit 1");
+            sb.AppendLine("fi");
+        }
+        else
+        {
+            sb.AppendLine(GetEngineSelection());
+        }
         sb.AppendLine();
 
         sb.AppendLine("echo \"[$(date)] Starting speedtest adjustment on $INTERFACE...\" >> $LOG_FILE");
@@ -477,6 +518,8 @@ public class ScriptGenerator
         // TC update function
         sb.AppendLine(GetTcUpdateFunction());
         sb.AppendLine();
+        sb.AppendLine(RestoreLastGoodRateFunction);
+        sb.AppendLine();
 
         // Set probe rate slightly above max shaping rate before speedtest so TC never engages
         sb.AppendLine("# Set SQM to probe rate (3% above max shaping rate) before speedtest for unshaped measurement");
@@ -492,29 +535,43 @@ public class ScriptGenerator
         sb.AppendLine("fi");
         sb.AppendLine();
 
-        // Run speedtest
-        var serverIdArg = string.IsNullOrEmpty(_config.PreferredSpeedtestServerId)
-            ? ""
-            : $" --server-id={_config.PreferredSpeedtestServerId}";
-        sb.AppendLine("# Run speedtest");
-        sb.AppendLine($"speedtest_output=$(\"$SPEEDTEST_BIN\" --accept-license --accept-gdpr --format=json --interface=$INTERFACE{serverIdArg})");
+        // Run speedtest. Each engine leaves measured_mbps empty on a failed run, never 0: the floor
+        // below would turn a 0 into a valid-looking rate.
+        sb.AppendLine("measured_mbps=\"\"");
+        sb.AppendLine("schedule_only=0");
+        if (_config.UsesOokla)
+        {
+            sb.AppendLine("# Run speedtest (Ookla, on the server the user set)");
+            sb.AppendLine($"speedtest_output=$(\"$SPEEDTEST_BIN\" --accept-license --accept-gdpr --format=json --interface=$INTERFACE --server-id={_config.PreferredSpeedtestServerId})");
+            sb.AppendLine("engine=\"Ookla\"");
+            sb.AppendLine("download_speed_bytes=$(echo \"$speedtest_output\" | jq -r '.download.bandwidth // empty' 2>/dev/null)");
+            sb.AppendLine("if rate_is_valid \"$download_speed_bytes\"; then");
+            sb.AppendLine("    measured_mbps=$(num_i \"$download_speed_bytes * 8 / 1000000\")");
+            sb.AppendLine("fi");
+        }
+        else
+        {
+            sb.AppendLine(GetEngineRun());
+        }
         sb.AppendLine();
-        sb.AppendLine("# Parse download speed (bytes/sec to Mbps)");
-        sb.AppendLine("download_speed_bytes=$(echo \"$speedtest_output\" | jq .download.bandwidth)");
-        sb.AppendLine("download_speed_mbps=$(num_i \"$download_speed_bytes * 8 / 1000000\")");
-        sb.AppendLine();
-        sb.AppendLine("echo \"[$(date)] Measured: $download_speed_mbps Mbps\" >> $LOG_FILE");
-        sb.AppendLine();
+        sb.AppendLine("if [ \"$schedule_only\" = \"1\" ]; then");
+        sb.AppendLine("    echo \"[$(date)] Byte budget ended the run before 1s of measurement, keeping the schedule rate\" >> $LOG_FILE");
+        sb.AppendLine("elif ! rate_is_valid \"$measured_mbps\"; then");
+        sb.AppendLine("    restore_last_good_rate \"$engine speedtest failed\"");
+        sb.AppendLine("    exit 1");
+        sb.AppendLine("fi");
+        sb.AppendLine("download_speed_mbps=$measured_mbps");
+        sb.AppendLine("if [ \"$schedule_only\" != \"1\" ]; then");
+        // "Measured: N Mbps" is parsed by Live SQM Status and by the deployed SQM Monitor: keep the prefix.
+        sb.AppendLine($"    echo \"[$(date)] Measured: $download_speed_mbps Mbps{(_config.UsesOokla ? " (Ookla)" : "")}\" >> $LOG_FILE");
         if (_config.MeasuredToShapedFactor != 1.0)
         {
-            sb.AppendLine("# Learned profile: the schedule is in shaper rates, so convert the payload figure first");
-            sb.AppendLine("download_speed_mbps=$(num_i \"$download_speed_mbps * $MEASURED_TO_SHAPED\")");
-            sb.AppendLine();
+            sb.AppendLine("    # Learned profile: the schedule is in shaper rates, so convert the payload figure first");
+            sb.AppendLine("    download_speed_mbps=$(num_i \"$download_speed_mbps * $MEASURED_TO_SHAPED\")");
         }
-
-        // Apply floor
-        sb.AppendLine("# Apply minimum floor");
-        sb.AppendLine("download_speed_mbps=$((download_speed_mbps < MIN_DOWNLOAD_SPEED ? MIN_DOWNLOAD_SPEED : download_speed_mbps))");
+        sb.AppendLine("    # Apply minimum floor");
+        sb.AppendLine("    download_speed_mbps=$((download_speed_mbps < MIN_DOWNLOAD_SPEED ? MIN_DOWNLOAD_SPEED : download_speed_mbps))");
+        sb.AppendLine("fi");
         sb.AppendLine();
 
         // Baseline blending
@@ -551,14 +608,7 @@ public class ScriptGenerator
         // than exit and leave download unshaped.
         sb.AppendLine("# Refuse an unusable rate, and restore rather than leave the probe rate in place");
         sb.AppendLine("if ! rate_is_valid \"$download_speed_mbps\"; then");
-        sb.AppendLine("    echo \"[$(date)] ERROR: computed rate '$download_speed_mbps' is unusable, not applying\" >> $LOG_FILE");
-        sb.AppendLine("    previous_rate=$(awk '{print $4}' \"$RESULT_FILE\" 2>/dev/null)");
-        sb.AppendLine("    if rate_is_valid \"$previous_rate\"; then");
-        sb.AppendLine("        echo \"[$(date)] Restoring last good rate $previous_rate Mbps\" >> $LOG_FILE");
-        sb.AppendLine("        update_all_tc_classes $IFB_DEVICE $previous_rate $DOWNLOAD_BURST_MODE");
-        sb.AppendLine("    else");
-        sb.AppendLine("        echo \"[$(date)] ERROR: no last good rate to restore, download left at probe rate $SPEEDTEST_PROBE_RATE Mbps\" >> $LOG_FILE");
-        sb.AppendLine("    fi");
+        sb.AppendLine("    restore_last_good_rate \"computed rate '$download_speed_mbps' is unusable, not applying\"");
         sb.AppendLine("    exit 1");
         sb.AppendLine("fi");
         sb.AppendLine();
@@ -1213,6 +1263,84 @@ tune_tc_performance() {
 }";
 
     /// <summary>
+    /// Puts the download shaper back on the last rate a calibration applied, from the result file
+    /// the ping script also reads. Needed on every failure after the probe-rate lift, which would
+    /// otherwise leave download unshaped.
+    /// </summary>
+    internal const string RestoreLastGoodRateFunction =
+        @"restore_last_good_rate() {
+    echo ""[$(date)] ERROR: $1"" >> $LOG_FILE
+    local previous_rate
+    previous_rate=$(awk '{print $4}' ""$RESULT_FILE"" 2>/dev/null)
+    if rate_is_valid ""$previous_rate""; then
+        echo ""[$(date)] Restoring last good rate $previous_rate Mbps"" >> $LOG_FILE
+        update_all_tc_classes $IFB_DEVICE $previous_rate $DOWNLOAD_BURST_MODE
+    else
+        echo ""[$(date)] ERROR: no last good rate to restore, download left at probe rate $SPEEDTEST_PROBE_RATE Mbps"" >> $LOG_FILE
+    fi
+}";
+
+    /// <summary>
+    /// Picks the calibration engine before tc is touched: uwnspeedtest (deployed with Adaptive SQM),
+    /// else the firmware's ui-speed. A lean run needs uwnspeedtest's byte budget, so a binary
+    /// without -max-bytes hands it to ui-speed; flags are feature-detected because version strings
+    /// differ by build path.
+    /// </summary>
+    private static string GetEngineSelection() =>
+        $@"# Pick the calibration engine before changing TC rates
+UWN_ARGS=""-interface $INTERFACE -download-only -no-loss -streams 20 -servers 4 -duration 6""
+UI_SPEED_ARGS=""test -d down -o json --report=false --ipstats=false --durMin 3 --durMax 6 --intf $INTERFACE""
+engine=""""
+if [ -x ""$UWN_BIN"" ]; then
+    if [ ""$LEAN_RUN"" != ""1"" ]; then
+        engine=""uwnspeedtest""
+    elif ""$UWN_BIN"" -help 2>&1 | grep -q -- '-max-bytes'; then
+        engine=""uwnspeedtest""
+        UWN_ARGS=""$UWN_ARGS -warmup {LeanWarmupSeconds} -max-bytes {LeanCalibrationMaxBytes}""
+    fi
+fi
+if [ -z ""$engine"" ] && [ -x ""$UI_SPEED_BIN"" ]; then
+    engine=""ui-speed""
+fi
+# Lean run, no ui-speed, and a uwnspeedtest too old for the byte budget: a normal run beats none
+if [ -z ""$engine"" ] && [ -x ""$UWN_BIN"" ]; then
+    engine=""uwnspeedtest""
+fi
+if [ -z ""$engine"" ]; then
+    echo ""[$(date)] ERROR: neither $UWN_BIN nor $UI_SPEED_BIN is available, leaving tc untouched"" >> $LOG_FILE
+    exit 1
+fi";
+
+    /// <summary>
+    /// Runs the engine picked by <see cref="GetEngineSelection"/>, setting measured_mbps on success.
+    /// A uwnspeedtest run the byte budget capped sets schedule_only instead and is not retried; any
+    /// other uwnspeedtest failure falls through to ui-speed.
+    /// </summary>
+    private static string GetEngineRun() =>
+        @"if [ ""$engine"" = ""uwnspeedtest"" ]; then
+    speedtest_output=$(""$UWN_BIN"" $UWN_ARGS 2>/dev/null)
+    if [ ""$(echo ""$speedtest_output"" | jq -r '.download.capped // false' 2>/dev/null)"" = ""true"" ]; then
+        schedule_only=1
+    elif [ ""$(echo ""$speedtest_output"" | jq -r '.success // false' 2>/dev/null)"" = ""true"" ]; then
+        download_bps=$(echo ""$speedtest_output"" | jq -r '.download.bps // empty' 2>/dev/null)
+        if rate_is_valid ""$download_bps""; then
+            measured_mbps=$(num_i ""$download_bps / 1000000"")
+        fi
+    fi
+    if [ ""$schedule_only"" != ""1"" ] && ! rate_is_valid ""$measured_mbps"" && [ -x ""$UI_SPEED_BIN"" ]; then
+        echo ""[$(date)] uwnspeedtest returned no usable result, trying ui-speed"" >> $LOG_FILE
+        engine=""ui-speed""
+    fi
+fi
+if [ ""$engine"" = ""ui-speed"" ]; then
+    # JSON lines while it runs; the state 6 line is the finished result, down in bits per second
+    download_bps=$(""$UI_SPEED_BIN"" $UI_SPEED_ARGS 2>/dev/null | jq -rs '[.[] | select(.state == 6)] | last | .down // empty' 2>/dev/null)
+    if rate_is_valid ""$download_bps""; then
+        measured_mbps=$(num_i ""$download_bps / 1000000"")
+    fi
+fi";
+
+    /// <summary>
     /// Get baseline blending logic for speedtest script
     /// </summary>
     private string GetBaselineBlendingLogic()
@@ -1250,6 +1378,11 @@ if [ -n ""$baseline_speed"" ] && [ -n ""$next_baseline_speed"" ]; then
     weight=$(( quarter * 25 ))
     baseline_speed=$(( (baseline_speed * (100 - weight) + next_baseline_speed * weight) / 100 ))
     if [ ""$baseline_speed"" -lt 5 ]; then baseline_speed=5; fi
+fi
+
+# A run the byte budget capped measured nothing: blend the schedule rate with itself
+if [ ""$schedule_only"" = ""1"" ]; then
+    download_speed_mbps=$baseline_speed
 fi
 
 if [ -n ""$baseline_speed"" ]; then
