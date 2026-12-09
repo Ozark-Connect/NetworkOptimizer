@@ -21342,6 +21342,8 @@ tr.stats-row-filtered {
 .lan-health .card-body > p.lan-health-sub { margin: 0 0 0.75rem; }
 /* The Speed Tests card's call to action: body size, so it reads as the thing to do, not a footnote. */
 .lan-health .lan-health-test-suggestion { color: var(--text-secondary); font-size: 0.875rem; margin: 0; }
+/* Under the newest-in-30-days table, the same room the lead line leaves above it. */
+.lan-health .table-responsive + .lan-health-test-suggestion { margin-top: 0.75rem; }
 .lan-health .lan-health-footer { color: var(--text-secondary); font-size: 0.8125rem; margin: 0.75rem 0 0; }
 .lan-health .lan-health-cards { display: none; flex-direction: column; gap: 0.75rem; }
 .lan-health .lan-health-coverage { min-width: 0; }
