@@ -49,4 +49,23 @@ public static class PathMapScope
     /// <summary>An Internet or Custom target: its route ends at the target, so a pass traces it.</summary>
     public static bool IsDestination(MonitoringTarget t) =>
         t.TargetType is MonitoringTargetType.InternetService or MonitoringTargetType.Custom;
+
+    /// <summary>
+    /// Whether the trace loop traces the target on its own: a destination always; an ISP or Transit router only
+    /// when discovery gave it a row and no destination's latest route crosses it. The map waits only for these.
+    /// </summary>
+    /// <param name="crossed">Every address on the destinations' latest routes (<see cref="CrossedAddresses"/>).</param>
+    /// <param name="routerRows">Target ids discovery gave a row to.</param>
+    public static bool TracedAlone(MonitoringTarget t, IReadOnlySet<string> crossed, IReadOnlySet<int> routerRows) =>
+        IsDestination(t) || (!crossed.Contains(t.Address) && routerRows.Contains(t.Id));
+
+    /// <summary>Every hop address on the destinations' latest stored routes, for <see cref="TracedAlone"/>.</summary>
+    public static HashSet<string> CrossedAddresses(IEnumerable<MonitoringTarget> targets, IReadOnlyDictionary<int, StoredRouteState> routes)
+    {
+        var destinationIds = targets.Where(IsDestination).Select(t => t.Id).ToHashSet();
+        return routes.Where(r => destinationIds.Contains(r.Key))
+            .SelectMany(r => r.Value.Latest.Hops.Select(h => h.Address))
+            .Where(a => a != null).Select(a => a!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
 }
