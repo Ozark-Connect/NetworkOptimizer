@@ -254,6 +254,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Reboots (including one with no known cause), device upgrades and provisioning, Firmware Rollout waves, Change Control changes, and sleeping clients explain a relink instead of scoring it; a third reboot in a day with no known cause scores again, so a reboot loop still shows
 - An end client that keeps restarting (same speed back, no errors) reads as restarts at a small cost and opens no alert; a mesh backhaul to a lone device or Device Bridge flaps as Info
 - Link page: **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, and the last port change); a drop UniFi Network's own count missed names Link Debounce when it is on
+  - A link no speed test crossed in the window shows the newest test that did in 30 days, judged against its normal but not scored
   - A link no speed test crossed links the test that would: [LAN Speed Test](#lan-speed-test) to the device behind it, preselected, or a [Client Speed Test](#client-speed-test) from the right side
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
 - Alerts: **Link Flapping**, **Link Speed Degraded**, **Link Errors**, **Broadcast Storm**, **Unusual Link Utilization**; **Link Problems After Upgrade** when a clean link starts dropping or erroring after Firmware Rollout upgrades a device on it
