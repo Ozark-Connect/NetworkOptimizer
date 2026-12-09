@@ -1,3 +1,4 @@
+using NetworkOptimizer.Storage.Services;
 using FluentAssertions;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Web.Services.Monitoring.LanHealth;
@@ -333,7 +334,7 @@ public class LinkDetectorTests
     }
 
     [Fact]
-    public void Mesh_ParentChangesMloLossImbalanceAndDepth()
+    public void Mesh_ParentChangesMloLossAndDepth()
     {
         var mlo = new List<MloMember> { new("6e", 5, -40, 4_323_600, 4_323_600), new("na", 40, -62, 2_161_800, 1_729_400) };
         var ev = Ev(MeshLink(depth: 2, mlo: mlo), s =>
@@ -342,10 +343,95 @@ public class LinkDetectorTests
             s.Mesh.AddRange([new(T0, -45, 6_000_000, 2, "p1"), new(T0.AddHours(1), -45, 6_000_000, 2, "p2"), new(T0.AddHours(2), -45, 6_000_000, 1, "p1")]);
         });
         var f = LanHealthDetectors.Mesh(ev).ToList();
-        f.Select(x => x.Class).Should().Equal("Mesh Parent Change", "MLO Member Lost", "MLO Imbalance", "Mesh Depth");
+        f.Select(x => x.Class).Should().Equal(["Mesh Parent Change", "MLO Member Lost", "Mesh Depth"], "a 22 dB signal gap between bands is no imbalance");
         f[0].Body.Should().Be("The mesh backhaul switched parent APs 2 times in this window.");
         f[1].Body.Should().Be("The MLO backhaul is running on 1 of its normal 2 links.");
-        f[2].Points.Should().Be(0, "imbalance is information");
+    }
+
+    // Two MLO links, each at its own rate: 5 GHz on 160 MHz, 6 GHz on 320 MHz.
+    private static List<MloRate> Rates(long naKbps, long sixKbps, int sixWidth = 320, int sixChannel = 5) =>
+        [new("na", 40, 160, naKbps), new("6e", sixChannel, sixWidth, sixKbps)];
+
+    private static LinkEvidence MloEv(Func<int, List<MloRate>> recent, Func<int, List<MloRate>>? normal = null, int normalHours = 24) =>
+        Ev(MeshLink(mlo: [new("6e", 5, -56, 4_323_600, 4_323_600, 320), new("na", 40, -42, 2_161_800, 2_161_800, 160)]), s =>
+        {
+            s.MeshBaseline.AddRange(Enumerable.Range(1, normalHours).Select(i =>
+                new MeshReading(T0.AddHours(-i), -45, 4_323_600, 2, "p1", (normal ?? (_ => Rates(2_161_800, 4_323_600)))(i))));
+            s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -45, 4_323_600, 2, "p1", recent(i))));
+        });
+
+    [Fact]
+    public void MloImbalance_EachLinkAtItsOwnNormal_IsBalancedWhateverTheBandGap()
+    {
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 4_323_600))).Should().BeNull();
+        // A narrower 6 GHz link with a lower rate than its partner is still at its own normal.
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 1_200_000, 80), _ => Rates(2_161_800, 1_200_000, 80))).Should().BeNull();
+    }
+
+    [Fact]
+    public void MloImbalance_OneLinkFallsWhileItsPartnerHolds_NamesIt()
+    {
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 1_300_000))).Should()
+            .Be("The 6 GHz link runs at 1.3 Gbps, 30% of its normal 4.3 Gbps. The 5 GHz link is at its normal.");
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(650_000, 4_323_600))).Should()
+            .Be("The 5 GHz link runs at 650 Mbps, 30% of its normal 2.2 Gbps. The 6 GHz link is at its normal.");
+    }
+
+    [Fact]
+    public void MloImbalance_NeedsAFallBelowHalfAndAHealthyPartner()
+    {
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 2_400_000))).Should().BeNull("55% of normal is not below half");
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(1_080_000, 2_161_800))).Should().BeNull("both fell together: Mesh Signal Drop covers it");
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(1_600_000, 1_300_000))).Should().BeNull("the partner at 74% is not at its normal");
+    }
+
+    [Fact]
+    public void MloImbalance_OneLowHourIsNotEnough()
+    {
+        LanHealthDetectors.MloImbalance(MloEv(i => i == 2 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600))).Should().BeNull();
+    }
+
+    [Fact]
+    public void MloImbalance_ANewChannelOrWidthStartsANewNormal()
+    {
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 2_000_000, 160))).Should().BeNull("320 to 160 MHz has no normal yet");
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 1_300_000, sixChannel: 37))).Should().BeNull("a new channel has no normal yet");
+        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 1_300_000), normalHours: 23)).Should().BeNull("under a day of normal");
+    }
+
+    [Fact]
+    public void MloRates_TakeEachLinksPeakInEitherDirection_WithItsChannelAndTheParentsWidth()
+    {
+        const string child = "aa:bb:cc:00:00:20";
+        var link = MeshLink(mlo: [new("na", 40, -42, 0, 0, 160), new("6e", 5, -56, 0, 0, 320)]);
+        var x = new LanHealthEvidenceBuilder.HourInputs
+        {
+            Hour = T0,
+            Devices =
+            [
+                (T0, child, InfluxFieldNames.UplinkMloField(0, "radio"), null, "na", null, T0),
+                (T0, child, InfluxFieldNames.UplinkMloField(0, "channel"), 40, 40L, 40, T0),
+                (T0, child, InfluxFieldNames.UplinkMloField(1, "radio"), null, "6e", null, T0),
+                (T0, child, InfluxFieldNames.UplinkMloField(1, "channel"), 5, 5L, 5, T0),
+            ],
+            DevicePeaks =
+            [
+                (T0, child, InfluxFieldNames.UplinkMloField(0, "tx_rate_kbps"), 1_921_600),
+                (T0, child, InfluxFieldNames.UplinkMloField(0, "rx_rate_kbps"), 2_161_800),
+                (T0, child, InfluxFieldNames.UplinkMloField(1, "tx_rate_kbps"), 4_323_600),
+                (T0, "aa:bb:cc:00:00:99", InfluxFieldNames.UplinkMloField(1, "rx_rate_kbps"), 9_000_000),
+            ],
+        };
+        LanHealthEvidenceBuilder.MloRates(link, x).Should().Equal(new MloRate("na", 40, 160, 2_161_800), new MloRate("6e", 5, 320, 4_323_600));
+    }
+
+    [Fact]
+    public void MloRateJson_RoundTrips()
+    {
+        var rates = Rates(2_161_800, 4_323_600);
+        MloRateJson.Deserialize(MloRateJson.Serialize(rates)).Should().Equal(rates);
+        MloRateJson.Serialize([]).Should().BeNull();
+        MloRateJson.Deserialize("not json").Should().BeEmpty();
     }
 
     private static LinkIncident Relink(DateTime at, ExplainReason? why) =>

@@ -3130,6 +3130,10 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<int?>("MloMembers")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("MloRatesJson")
+                        .HasMaxLength(400)
+                        .HasColumnType("TEXT");
+
                     b.Property<double?>("MulticastPps")
                         .HasColumnType("REAL");
 
