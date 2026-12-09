@@ -443,7 +443,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Fan Control Tuning** - lower fan-temperature setpoints
 - **MongoDB on SSD** and **PostgreSQL on SSD** - move the database to NVMe (UCG-Fiber, UCG-Max)
 - **Logging Offload** - journald to RAM, fewer eMMC writes
-- **SFP+ 2.5 Gig SGMII+ Patch** for port 6 or port 7 (Fiber models) - 2.5 Gig links for GPON ONT sticks and MoCA adapters
+- **SFP+ 2.5 Gig SGMII+ Patch** for port 6, port 7, or both (Fiber models) - 2.5 Gig links for GPON ONT sticks and MoCA adapters; live Update to the v5 module; module version, hold mode, and PPPoE WAN in the health checks
 - Deploy, update, redeploy, remove, or mark as manually deployed; health checks per tweak
 - Mutes standard alerts while a deploy step restarts UniFi Network
 - **Install UDM Boot**; firmware upgrade impact notes; GPON stick compatibility guide

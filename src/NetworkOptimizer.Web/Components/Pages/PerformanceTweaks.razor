@@ -9,6 +9,7 @@
 @inject SiteContextService SiteContext
 @inject ILogger<PerformanceTweaks> Logger
 @inject PullToRefreshState PtrState
+@inject IJSRuntime JS
 @rendermode InteractiveServer
 @using NetworkOptimizer.Web.Services.Ssh
 
@@ -188,7 +189,7 @@
     </div>
 
     <!-- Firmware Notes -->
-    @if (!_isLoading && _gatewayConnected && _status?.IsSupportedGateway == true && _activeTweakCount > 0)
+    @if ((!_isLoading || _keepCards) && _gatewayConnected && _status?.IsSupportedGateway == true && _activeTweakCount > 0)
     {
         <div class="card">
             <div class="card-header" style="cursor: pointer;" @onclick="() => _showFirmwareNotes = !_showFirmwareNotes">
@@ -231,39 +232,20 @@
         </div>
     }
 
-    @if (!string.IsNullOrEmpty(_deployMessage))
+    @if (_messageTweakId == null)
     {
-        <div class="alert alert-danger pt-multiline">
-            @_deployMessage
-        </div>
-    }
-
-    @if (!string.IsNullOrEmpty(_deployNotice))
-    {
-        <div class="alert alert-warning pt-multiline">
-            @_deployNotice
-        </div>
-    }
-
-    @if (!string.IsNullOrEmpty(_removeMessage))
-    {
-        <div class="alert alert-warning pt-multiline">
-            @_removeMessage
-        </div>
+        @ResultMessages
     }
 
     <!-- Tweak Cards -->
-    @if (!_isLoading && _gatewayConnected && _status?.IsSupportedGateway == true)
+    @if ((!_isLoading || _keepCards) && _gatewayConnected && _status?.IsSupportedGateway == true)
     {
         @foreach (var def in _compatibleTweaks)
         {
             var tweakStatus = _status?.Tweaks.GetValueOrDefault(def.Id);
             var effectiveStatus = GetEffectiveStatus(tweakStatus, def.Id);
-            var exclusiveOtherActive = def.MutuallyExclusiveWith != null
-                && _status?.Tweaks.TryGetValue(def.MutuallyExclusiveWith, out var otherTweak) == true
-                && (otherTweak.IsActive || otherTweak.IsManuallyDeployed);
 
-            <div class="card pt-tweak-card">
+            <div class="card pt-tweak-card" id="pt-card-@def.Id" data-tour="@(def.Id == "sfp-sgmiiplus-port6" ? "sfp-sgmiiplus" : null)">
                 <div class="card-header">
                     <div class="pt-tweak-header">
                         <h2 class="card-title">@def.Title</h2>
@@ -395,21 +377,13 @@
                         </div>
                     }
 
-                    @if (exclusiveOtherActive && effectiveStatus == TweakDisplayStatus.NotDeployed)
-                    {
-                        var otherDef = _tweakDefs.FirstOrDefault(d => d.Id == def.MutuallyExclusiveWith);
-                        <div class="alert alert-danger" style="margin-top: 0.75rem;">
-                            <strong>Cannot deploy:</strong> @(otherDef?.Title ?? def.MutuallyExclusiveWith) is currently active. Only one SFP+ SGMII+ patch can be loaded at a time - each module saves and restores the MAC sync polling loop's port bitmap independently, so loading both would corrupt the restore state. Remove the other patch first.
-                        </div>
-                    }
-
                     <!-- Action Buttons -->
                     <div class="pt-actions">
                         @if (effectiveStatus == TweakDisplayStatus.NotDeployed)
                         {
                             <SiteAdminOnly>
                                 <button class="btn btn-primary btn-sm"
-                                    disabled="@(!_canDeploy || _deployingTweakId == def.Id || exclusiveOtherActive || (def.Id == "sfp-sgmiiplus" && _status?.SfpModuleAlreadyLoaded == true) || (def.Id == "sfp-sgmiiplus-port6" && _status?.SfpPort6ModuleAlreadyLoaded == true) || ((def.Id == "sfp-sgmiiplus" || def.Id == "sfp-sgmiiplus-port6") && _status?.SfpQcaSsdkMissing == true) || (def.Id is "mongodb-ssd" or "postgresql-ssd" && _status?.SsdAvailable != true) || (def.Id == "postgresql-ssd" && _status?.PgOtherDatabases > 0) || IsLicenseRestricted)"
+                                    disabled="@(!_canDeploy || _deployingTweakId == def.Id || (def.Id == "sfp-sgmiiplus" && _status?.SfpModuleAlreadyLoaded == true) || (def.Id == "sfp-sgmiiplus-port6" && _status?.SfpPort6ModuleAlreadyLoaded == true) || ((def.Id == "sfp-sgmiiplus" || def.Id == "sfp-sgmiiplus-port6") && _status?.SfpQcaSsdkMissing == true) || (def.Id is "mongodb-ssd" or "postgresql-ssd" && _status?.SsdAvailable != true) || (def.Id == "postgresql-ssd" && _status?.PgOtherDatabases > 0) || IsLicenseRestricted)"
                                     @onclick="() => ShowDeployConfirmation(def.Id)"
                                     data-tooltip="@(!_canDeploy ? (_status?.FirmwareSupported != true ? "Unsupported firmware" : "Install UDM Boot first") : def.Id == "postgresql-ssd" && _status?.PgOtherDatabases > 0 ? "Shared PostgreSQL cluster: not supported" : null)">
                                 @if (_deployingTweakId == def.Id)
@@ -451,8 +425,16 @@
                                     </SiteAdminOnly>
                                 </SiteAdminOnly>
                             }
-                            <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_isLoading">
-                                Check Status
+                            <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
+                                @if (_refreshingTweakId == def.Id)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Checking...</span>
+                                }
+                                else
+                                {
+                                    <span>Check Status</span>
+                                }
                             </button>
                             @if (tweakStatus?.IsManuallyDeployed != true)
                             {
@@ -475,8 +457,16 @@
                         }
                         else if (effectiveStatus == TweakDisplayStatus.Manual)
                         {
-                            <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_isLoading">
-                                Check Status
+                            <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
+                                @if (_refreshingTweakId == def.Id)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Checking...</span>
+                                }
+                                else
+                                {
+                                    <span>Check Status</span>
+                                }
                             </button>
                             <SiteAdminOnly>
                                 <button class="btn btn-sm btn-outline-primary" @onclick="() => UnmarkManual(def.Id)">
@@ -493,8 +483,16 @@
                                 </button>
                                 </SiteAdminOnly>
                             </SiteAdminOnly>
-                            <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_isLoading">
-                                Check Status
+                            <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
+                                @if (_refreshingTweakId == def.Id)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Checking...</span>
+                                }
+                                else
+                                {
+                                    <span>Check Status</span>
+                                }
                             </button>
                         }
                         else if (effectiveStatus == TweakDisplayStatus.Issue)
@@ -514,8 +512,16 @@
                                 </button>
                                 </SiteAdminOnly>
                             </SiteAdminOnly>
-                            <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_isLoading">
-                                Check Status
+                            <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
+                                @if (_refreshingTweakId == def.Id)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Checking...</span>
+                                }
+                                else
+                                {
+                                    <span>Check Status</span>
+                                }
                             </button>
                             <SiteAdminOnly>
                                 <SiteAdminOnly>
@@ -544,6 +550,12 @@
                                 <div>@step</div>
                             }
                         </div>
+                    }
+
+                    <!-- Deploy / Remove result, in the card that ran it -->
+                    @if (_messageTweakId == def.Id)
+                    {
+                        <div style="margin-top: 0.75rem;">@ResultMessages</div>
                     }
                 </div>
             </div>
@@ -581,6 +593,13 @@
                     <input type="checkbox" @bind="_confirmRisk" />
                     <span>I understand that while these tweaks have been tested across multiple gateways and sites, <strong>some risk remains</strong>, particularly with newer firmware versions</span>
                 </label>
+
+                @if (_pendingDeployTweakId != null && _status?.SfpPppoeTweakIds.Contains(_pendingDeployTweakId) == true)
+                {
+                    <div class="alert alert-warning" style="margin-top: 0.75rem;">
+                        <strong>PPPoE WAN on this port:</strong> The WAN redials during the switch and usually gets a new IPv4 address and IPv6 prefix.
+                    </div>
+                }
             </div>
             <div class="pt-modal-footer">
                 <button class="btn btn-secondary btn-sm" @onclick="CancelDeploy">Cancel</button>
@@ -1110,38 +1129,11 @@ ls -la /var/config/run-syslog.sh</code></pre>
     private bool BackendIndeterminate => _status is { Error: null, IsSupportedGateway: true, DatabaseBackend: DatabaseBackend.Indeterminate }
         && _tweakDefs.Any(d => d.Id is "mongodb-ssd" or "postgresql-ssd" && d.IsCompatibleWith(_status.GatewayModel));
 
-    // TODO: Remove deduplication when simultaneous SFP port support is working -
-    // at that point each SFP tweak should count independently.
-    private int _compatibleTweakSlotCount => _compatibleTweaks
-        .Where(d => d.MutuallyExclusiveWith == null
-            || string.Compare(d.Id, d.MutuallyExclusiveWith, StringComparison.Ordinal) < 0)
-        .Count();
+    // Both SFP ports may run the SGMII+ patch at once (v5), so each tweak counts on its own.
+    private int _compatibleTweakSlotCount => _compatibleTweaks.Count;
 
-    private int _activeTweakCount
-    {
-        get
-        {
-            if (_status == null) return 0;
-            var activeIds = _status.Tweaks.Values
-                .Where(t => (t.IsActive || t.IsManuallyDeployed)
-                    && _compatibleTweaks.Any(d => d.Id == t.Id))
-                .Select(t => t.Id)
-                .ToHashSet();
-
-            // TODO: Remove deduplication when simultaneous SFP port support is working
-            var counted = new HashSet<string>();
-            var count = 0;
-            foreach (var id in activeIds)
-            {
-                var def = _compatibleTweaks.FirstOrDefault(d => d.Id == id);
-                if (def?.MutuallyExclusiveWith != null && counted.Contains(def.MutuallyExclusiveWith))
-                    continue;
-                counted.Add(id);
-                count++;
-            }
-            return count;
-        }
-    }
+    private int _activeTweakCount => _status == null ? 0 : _status.Tweaks.Values
+        .Count(t => (t.IsActive || t.IsManuallyDeployed) && _compatibleTweaks.Any(d => d.Id == t.Id));
 
     private static readonly List<TweakDefinition> _tweakDefs = new()
     {
@@ -1160,11 +1152,9 @@ ls -la /var/config/run-syslog.sh</code></pre>
             CompatibleModels: new[] { "ucg-fiber", "ucgf", "ucgfiber", "uxg-fiber", "uxgfiber", "ucg-max", "ucgmax", "uxg-max", "uxgmax" }),
         new("sfp-sgmiiplus-port6", "SFP+ 2.5 G SGMII+ Patch (Port 6)",
             "Loads a kernel module that forces the 1st SFP+ port (Port 6 / eth5) from SGMII 1 G to SGMII+ (HSGMII) 2.5 G for GPON ONT SFP modules. Sets uniphy2 clock to 312.5 MHz, updates SerDes registers, and excludes the port from MAC sync polling to prevent speed reversion.",
-            MutuallyExclusiveWith: "sfp-sgmiiplus",
             CompatibleModels: new[] { "ucg-fiber", "ucgf", "ucgfiber", "uxg-fiber", "uxgfiber" }),
         new("sfp-sgmiiplus", "SFP+ 2.5 G SGMII+ Patch (Port 7)",
             "Loads a kernel module that forces the 2nd SFP+ port (Port 7 / eth6) from SGMII 1 G to SGMII+ (HSGMII) 2.5 G for GPON ONT SFP modules. Sets uniphy1 clock to 312.5 MHz, updates SerDes registers, and excludes the port from MAC sync polling to prevent speed reversion.",
-            MutuallyExclusiveWith: "sfp-sgmiiplus-port6",
             CompatibleModels: new[] { "ucg-fiber", "ucgf", "ucgfiber", "uxg-fiber", "uxgfiber" })
     };
 
@@ -1244,9 +1234,38 @@ ls -la /var/config/run-syslog.sh</code></pre>
         }
     }
 
-    private async Task RefreshStatus()
+    private async Task RefreshStatus() => await RefreshCardStatus(null);
+
+    // A card's refresh keeps the cards on screen (other loads show the spinner), then brings the
+    // card that started it back into view: its rows and result can change height above the fold.
+    private string? _scrollToTweakId;
+
+    // Only a card's own refresh (Check Status, Deploy, Remove) keeps the cards: any other reload may
+    // be for another gateway, whose stale cards must not stay clickable.
+    private bool _keepCards;
+    private string? _refreshingTweakId;
+
+    private async Task RefreshCardStatus(string? tweakId)
     {
-        await LoadStatusAsync();
+        _scrollToTweakId = tweakId;
+        _keepCards = tweakId != null && _status != null;
+        // The cards stay, so the spinner moves to the card's Check Status button (Deploy and Remove keep their own).
+        _refreshingTweakId = _deployingTweakId == null && _removingTweakId == null ? tweakId : null;
+        try { await LoadStatusAsync(); }
+        finally { _keepCards = false; _refreshingTweakId = null; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_scrollToTweakId == null || _isLoading) return;
+        var id = $"pt-card-{_scrollToTweakId}";
+        _scrollToTweakId = null;
+        try
+        {
+            await JS.InvokeVoidAsync("eval",
+                $"document.getElementById('{id}')?.scrollIntoView({{ behavior: 'smooth', block: 'nearest' }})");
+        }
+        catch (JSDisconnectedException) { }
     }
 
     // While UniFi Network upgrades the backend reads as unknown; re-probe until it settles.
@@ -1298,13 +1317,40 @@ ls -la /var/config/run-syslog.sh</code></pre>
         _showDeployConfirm = true;
     }
 
-    private async Task ConfirmDeploy()
+    private RenderFragment ResultMessages => __builder =>
     {
+        @if (!string.IsNullOrEmpty(_deployMessage))
+        {
+            <div class="alert alert-danger pt-multiline">
+                @_deployMessage
+            </div>
+        }
+        @if (!string.IsNullOrEmpty(_deployNotice))
+        {
+            <div class="alert alert-warning pt-multiline">
+                @_deployNotice
+            </div>
+        }
+        @if (!string.IsNullOrEmpty(_removeMessage))
+        {
+            <div class="alert alert-warning pt-multiline">
+                @_removeMessage
+            </div>
+        }
+    };
+
+    // The tweak whose card shows the deploy/remove result; null shows it at the top of the page.
+    private string? _messageTweakId;
+
+    private async Task ConfirmDeploy()    {
         if (!_allConfirmed) return;
         _showDeployConfirm = false;
         // The firmware and UDM Boot gates cover new deploys only; an installed tweak stays updatable.
         if (!_pendingDeployIsUpdate && !_canDeploy)
+        {
+            ClearResultMessages(_pendingDeployTweakId);
             _deployMessage = _status?.FirmwareSupported != true ? "Unsupported firmware" : "Install UDM Boot first";
+        }
         else if (_pendingDeployTweakId != null)
             await DeployTweak(_pendingDeployTweakId);
         _pendingDeployTweakId = null;
@@ -1339,8 +1385,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
     private async Task DeployTweak(string tweakId)
     {
         _deployingTweakId = tweakId;
-        _deployMessage = null;
-        _deployNotice = null;
+        ClearResultMessages(tweakId);
         _deploySteps.Clear();
         StateHasChanged();
 
@@ -1360,11 +1405,12 @@ ls -la /var/config/run-syslog.sh</code></pre>
                     _sfpDeployTimes[tweakId] = DateTime.UtcNow;
                 if (result.message != "Deployed successfully")
                     _deployNotice = result.message;
-                await LoadStatusAsync();
+                await RefreshCardStatus(tweakId);
             }
             else
             {
                 _deployMessage = result.message;
+                _scrollToTweakId = tweakId;
             }
         }
         finally
@@ -1374,10 +1420,19 @@ ls -la /var/config/run-syslog.sh</code></pre>
         }
     }
 
+    // One result at a time, so a message never sits in one card while another card's result shows.
+    private void ClearResultMessages(string? tweakId)
+    {
+        _deployMessage = null;
+        _deployNotice = null;
+        _removeMessage = null;
+        _messageTweakId = tweakId;
+    }
+
     private async Task RemoveTweak(string tweakId)
     {
         _removingTweakId = tweakId;
-        _removeMessage = null;
+        ClearResultMessages(tweakId);
         StateHasChanged();
 
         try
@@ -1385,7 +1440,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
             var result = await DeployService.RemoveTweakAsync(tweakId, _status);
             if (result.message != "Removed")
                 _removeMessage = result.message;
-            await LoadStatusAsync();
+            await RefreshCardStatus(tweakId);
         }
         finally
         {
@@ -1443,7 +1498,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
 
     private enum TweakDisplayStatus { NotDeployed, Active, Manual, Detected, Issue }
 
-    private record TweakDefinition(string Id, string Title, string Description, string? ExtraNote = null, string? MutuallyExclusiveWith = null, string[]? CompatibleModels = null)
+    private record TweakDefinition(string Id, string Title, string Description, string? ExtraNote = null, string[]? CompatibleModels = null)
     {
         public bool IsCompatibleWith(string? model)
         {
