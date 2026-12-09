@@ -70,6 +70,15 @@ public static class LanHealthEvidenceBuilder
         InfluxFieldNames.UplinkMloField(0, "signal_dbm"), InfluxFieldNames.UplinkMloField(0, "radio"),
         InfluxFieldNames.UplinkMloField(1, "signal_dbm"), InfluxFieldNames.UplinkMloField(1, "radio"),
         InfluxFieldNames.UplinkMloField(2, "signal_dbm"), InfluxFieldNames.UplinkMloField(2, "radio"),
+        InfluxFieldNames.UplinkMloField(0, "channel"), InfluxFieldNames.UplinkMloField(1, "channel"), InfluxFieldNames.UplinkMloField(2, "channel"),
+    ];
+
+    /// <summary>device_health fields the roll-up reads the hour's peak of: each MLO link's PHY rates.</summary>
+    public static readonly string[] DevicePeakFields =
+    [
+        InfluxFieldNames.UplinkMloField(0, "tx_rate_kbps"), InfluxFieldNames.UplinkMloField(0, "rx_rate_kbps"),
+        InfluxFieldNames.UplinkMloField(1, "tx_rate_kbps"), InfluxFieldNames.UplinkMloField(1, "rx_rate_kbps"),
+        InfluxFieldNames.UplinkMloField(2, "tx_rate_kbps"), InfluxFieldNames.UplinkMloField(2, "rx_rate_kbps"),
     ];
 
     /// <summary>events the roll-up reads.</summary>
@@ -91,6 +100,8 @@ public static class LanHealthEvidenceBuilder
         public IReadOnlyList<ProbeLossPoint> Loss { get; init; } = [];
         public IReadOnlyDictionary<string, (int Samples, double MeanLoss, double? RttMs)> Probes { get; init; } = new Dictionary<string, (int, double, double?)>();
         public IReadOnlyList<(DateTime WindowStart, string DeviceMac, string Field, double? Mean, object? Last, double? First, DateTime? LastAt)> Devices { get; init; } = [];
+        /// <summary>The hour's highest reading of each <see cref="DevicePeakFields"/> field.</summary>
+        public IReadOnlyList<(DateTime WindowStart, string DeviceMac, string Field, double Max)> DevicePeaks { get; init; } = [];
         /// <summary>Fabric target id to device MAC.</summary>
         public IReadOnlyDictionary<string, string> TargetDevices { get; init; } = new Dictionary<string, string>();
         /// <summary>(device MAC, SNMP if_name) to port number, from InterfaceNameMaps.</summary>
@@ -418,6 +429,7 @@ public static class LanHealthEvidenceBuilder
             MeshSignalDbm = mesh.Signal,
             MeshTxRateKbps = mesh.Rate,
             MloMembers = mesh.Members,
+            MloRatesJson = link.Kind == LinkKind.FabricMeshMlo ? MloRateJson.Serialize(MloRates(link, x)) : null,
             ParentMac = mesh.Parent,
             ProbeLossPct = lossPct,
             ProbeRttMs = rttMs is double rv ? Math.Round(rv, 3) : null,
@@ -670,6 +682,35 @@ public static class LanHealthEvidenceBuilder
             CounterRise(childRetries.First, childRetries.Last), CounterRise(childAttempts.First, childAttempts.Last), CounterRise(childDropped.First, childDropped.Last));
     }
 
+    /// <summary>
+    /// Each MLO link's peak PHY rate in the hour, the higher of its two directions, with its band and channel from the
+    /// hour's last reading. The width is the parent radio's now: Influx keeps no history of it.
+    /// </summary>
+    internal static List<MloRate> MloRates(LinkRecord link, HourInputs x)
+    {
+        var mac = link.Downstream.DeviceMac;
+        bool Mine(string m) => string.Equals(m, mac, StringComparison.OrdinalIgnoreCase);
+        var rows = x.Devices.Where(d => Mine(d.DeviceMac)).ToList();
+        var result = new List<MloRate>();
+        for (var i = 0; i < 3; i++)
+        {
+            if (rows.FirstOrDefault(r => r.Field == InfluxFieldNames.UplinkMloField(i, "radio")).Last is not string { Length: > 0 } radio) continue;
+            var tx = InfluxFieldNames.UplinkMloField(i, "tx_rate_kbps");
+            var rx = InfluxFieldNames.UplinkMloField(i, "rx_rate_kbps");
+            var peak = x.DevicePeaks.Where(p => Mine(p.DeviceMac) && (p.Field == tx || p.Field == rx)).Select(p => p.Max).DefaultIfEmpty(0).Max();
+            if (peak <= 0) continue;
+            int? channel = rows.FirstOrDefault(r => r.Field == InfluxFieldNames.UplinkMloField(i, "channel")).Last switch
+            {
+                long l => (int)l,
+                double d => (int)d,
+                _ => null,
+            };
+            var width = link.Mlo.FirstOrDefault(m => m.Radio == radio)?.WidthMhz;
+            result.Add(new MloRate(radio, channel, width, (long)peak));
+        }
+        return result;
+    }
+
     private static (int? Signal, long? Rate, int? Members, string? Parent) MeshFor(LinkRecord link, HourInputs x)
     {
         if (!link.IsMesh) return (null, null, null, null);
@@ -691,6 +732,28 @@ public static class LanHealthEvidenceBuilder
     }
 
     private static string? Trim(string? s, int max) => s == null ? null : s.Length <= max ? s : s[..max];
+}
+
+/// <summary>The compact JSON a link hour stores its MLO rates in.</summary>
+public static class MloRateJson
+{
+    private sealed record Dto(string R, int? C, int? W, long K);
+
+    public static string? Serialize(IReadOnlyList<MloRate> rates) => rates.Count == 0 ? null
+        : JsonSerializer.Serialize(rates.Take(3).Select(r => new Dto(r.Radio, r.Channel, r.WidthMhz, r.PeakKbps)));
+
+    public static List<MloRate> Deserialize(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return [];
+        try
+        {
+            return JsonSerializer.Deserialize<List<Dto>>(json)?.Select(d => new MloRate(d.R, d.C, d.W, d.K)).ToList() ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
 }
 
 /// <summary>The compact JSON a link hour stores its incidents and coverage in.</summary>

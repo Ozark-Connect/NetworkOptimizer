@@ -264,6 +264,29 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     }
 
     /// <summary>
+    /// The highest reading per window of numeric <c>device_health</c> fields. A PHY rate steps down while a link idles,
+    /// so its peak, not its mean, is what the link can carry.
+    /// </summary>
+    public async Task<IReadOnlyList<(DateTime WindowStart, string DeviceMac, string Field, double Max)>> QueryLanDevicePeaksAsync(
+        DateTime from, DateTime to, TimeSpan window, IReadOnlyList<string> fields, CancellationToken ct = default)
+    {
+        if (!IsConfigured || fields.Count == 0) return Array.Empty<(DateTime, string, string, double)>();
+        var fieldFilter = string.Join(" or ", fields.Select(f => $"r._field == {FluxLiteral.Quote(f)}"));
+        var flux = $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""device_health"")
+  |> filter(fn: (r) => {fieldFilter})
+  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: max, createEmpty: false, timeSrc: ""_start"")
+";
+        var result = new List<(DateTime, string, string, double)>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+            if (AsDoubleOrNull(record.GetValue()) is double v)
+                result.Add((ToUtc(record.GetTimeInDateTime() ?? DateTime.UtcNow), record.GetValueByKey("device_mac") as string ?? "", record.GetField() ?? "", v));
+        return result;
+    }
+
+    /// <summary>
     /// The mesh children that recorded <paramref name="parentMac"/> as their uplink parent between the two times: what a
     /// parent's reboot moves, including a child that failed over to another parent meanwhile. Bounded by the caller to minutes.
     /// </summary>

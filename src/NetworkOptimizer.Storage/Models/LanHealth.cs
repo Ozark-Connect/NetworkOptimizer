@@ -106,6 +106,9 @@ public class LanHealthLinkHour
     /// </summary>
     [MaxLength(20)]
     public string? MeshSignalBasis { get; set; }
+    /// <summary>Each MLO mesh link's band, channel, width, and peak PHY rate in the hour, as compact JSON.</summary>
+    [MaxLength(400)]
+    public string? MloRatesJson { get; set; }
     public double? PoeWattsMin { get; set; }
     public double? PoeWattsMax { get; set; }
     public int Reboots { get; set; }
