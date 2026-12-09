@@ -43,10 +43,19 @@ public sealed record MeshReading(DateTime At, int? SignalDbm, long? TxRateKbps, 
 public sealed record LinkSpeedTest(DateTime At, double DownMbps, double UpMbps, int? Retransmits, string Shape, string Kind, double? NormDownMbps, double? NormUpMbps, bool DuringIncident,
     int ResultId = 0, string? Device = null, NetworkOptimizer.Storage.Models.SpeedTestDirection Direction = NetworkOptimizer.Storage.Models.SpeedTestDirection.ServerToDevice)
 {
-    /// <summary>The better of the two directions against its norm (as the Slow Speed Tests finding reads it), or null without a norm.</summary>
-    public double? ShareOfNorm => NormDownMbps is > 0
-        ? Math.Max(DownMbps / NormDownMbps.Value, NormUpMbps is > 0 ? UpMbps / NormUpMbps.Value : 0)
-        : null;
+    /// <summary>The worse of the two directions against its norm (as the Slow Speed Tests finding reads it), or null without a norm.</summary>
+    public double? ShareOfNorm => Share(DownMbps, UpMbps, NormDownMbps, NormUpMbps);
+
+    /// <summary>
+    /// The worse direction's share of its norm, so one slow direction is never hidden by the other. A direction
+    /// the test did not run (0) or with no norm is skipped; null when neither direction counts.
+    /// </summary>
+    public static double? Share(double downMbps, double upMbps, double? normDownMbps, double? normUpMbps)
+    {
+        double? down = normDownMbps is > 0 && downMbps > 0 ? downMbps / normDownMbps.Value : null;
+        double? up = normUpMbps is > 0 && upMbps > 0 ? upMbps / normUpMbps.Value : null;
+        return down is double d && up is double u ? Math.Min(d, u) : down ?? up;
+    }
 }
 
 /// <summary>Everything known about one link over the scoring window, from every source.</summary>

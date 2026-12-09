@@ -284,11 +284,29 @@ public class LinkDetectorTests
     [Fact]
     public void SpeedTestBelowNorm_AveragesTestsOutsideIncidents()
     {
-        LinkSpeedTest Test(double down, bool during = false) => new(T0, down, 100, null, "wired-1hop", "ServerToDevice", 900, 900, during);
+        LinkSpeedTest Test(double down, bool during = false, double up = 900) => new(T0, down, up, null, "wired-1hop", "ServerToDevice", 900, 900, during);
         LanHealthDetectors.SpeedTestBelowNorm(Ev(Fabric(), s => s.Tests.AddRange([Test(300), Test(350)])))!
             .Body.Should().Be("2 speed tests across this link averaged 36% of what similar paths normally get.");
         LanHealthDetectors.SpeedTestBelowNorm(Ev(Fabric(), s => s.Tests.AddRange([Test(300), Test(100, during: true)]))).Should().BeNull("one test left outside incidents");
         LanHealthDetectors.SpeedTestBelowNorm(Ev(Fabric(), s => s.Tests.AddRange([Test(800), Test(850)]))).Should().BeNull();
+        LanHealthDetectors.SpeedTestBelowNorm(Ev(Fabric(), s => s.Tests.AddRange([Test(900, up: 300), Test(900, up: 350)])))!
+            .Body.Should().Be("2 speed tests across this link averaged 36% of what similar paths normally get.", "a normal download never hides a slow upload");
+    }
+
+    [Theory]
+    [InlineData(2300, 1200, 2300, 2300, 0.5217)]
+    [InlineData(1200, 2300, 2300, 2300, 0.5217)]
+    [InlineData(2300, 0, 2300, 2300, 1.0)]
+    [InlineData(0, 1150, 2300, 2300, 0.5)]
+    [InlineData(1150, 2300, 2300, 0, 0.5)]
+    public void ShareOfNorm_IsTheWorseDirectionThatRan(double down, double up, double normDown, double normUp, double expected) =>
+        LinkSpeedTest.Share(down, up, normDown, normUp)!.Value.Should().BeApproximately(expected, 0.001);
+
+    [Fact]
+    public void ShareOfNorm_NullWithoutANormForADirectionThatRan()
+    {
+        LinkSpeedTest.Share(900, 900, null, null).Should().BeNull();
+        LinkSpeedTest.Share(0, 900, 900, null).Should().BeNull();
     }
 
     // ---- Mesh, against its own normal ----

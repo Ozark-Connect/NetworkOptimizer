@@ -86,14 +86,11 @@ public static class LanHealthSpeedTests
     public static (int Tests, double RatioToNorm)? GatewayForwarding(IReadOnlyList<Test> tests, DateTime from, DateTime to)
     {
         var norms = Norms(tests.Where(t => t.At < from).ToList());
-        var recent = tests.Where(t => t.Routed && t.At >= from && t.At < to && norms.ContainsKey(t.Shape)).ToList();
-        if (recent.Count == 0) return null;
-        var ratio = recent.Average(t =>
-        {
-            var n = norms[t.Shape];
-            return Math.Max(n.Down > 0 ? t.DownMbps / n.Down : 0, n.Up > 0 ? t.UpMbps / n.Up : 0);
-        });
-        return (recent.Count, ratio);
+        var shares = tests.Where(t => t.Routed && t.At >= from && t.At < to && norms.ContainsKey(t.Shape))
+            .Select(t => LinkSpeedTest.Share(t.DownMbps, t.UpMbps, norms[t.Shape].Down, norms[t.Shape].Up))
+            .OfType<double>().ToList();
+        if (shares.Count == 0) return null;
+        return (shares.Count, shares.Average());
     }
 
     /// <summary>
