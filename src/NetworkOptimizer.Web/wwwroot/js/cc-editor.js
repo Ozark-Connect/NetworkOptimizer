@@ -1033,11 +1033,17 @@ export function collectionEnds(doc) {
     for (let n = 1; n <= doc.lines; n++) {
         const m = /^([A-Za-z0-9_]+):/.exec(doc.line(n).text);
         if (!m) continue;
-        if (open) ends.push({ collection: open.collection, line: lastContent(doc, open.line, n - 1) });
+        if (open) ends.push({ collection: open.collection, line: lastTyped(doc, open.line, n - 1) });
         open = { collection: m[1], line: n };
     }
-    if (open) ends.push({ collection: open.collection, line: lastContent(doc, open.line, doc.lines) });
+    if (open) ends.push({ collection: open.collection, line: lastTyped(doc, open.line, doc.lines) });
     return ends;
+}
+
+// An indented line still empty of text (Enter just made it) belongs to the block, so "+ Add" stays below it.
+function lastTyped(doc, first, last) {
+    for (let n = last; n > first; n--) if (doc.line(n).text.length) return n;
+    return first;
 }
 
 function lastContent(doc, first, last) {
