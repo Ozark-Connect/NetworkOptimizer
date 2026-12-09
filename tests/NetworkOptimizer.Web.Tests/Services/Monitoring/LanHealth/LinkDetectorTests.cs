@@ -521,6 +521,33 @@ public class LinkDetectorTests
         MeshSignalBasis.ReadsWideband(version).Should().Be(expected);
 
     [Fact]
+    public void MloRates_LeaveOutAMemberThatMovedBandOrChannelInTheHour()
+    {
+        const string child = "aa:bb:cc:00:00:20";
+        var link = MeshLink(mlo: [new("na", 40, -42, 0, 0, 160), new("6e", 5, -56, 0, 0, 320)]);
+        LanHealthEvidenceBuilder.HourInputs Hour(params (DateTime, string, string)[] moved) => new()
+        {
+            Hour = T0,
+            Devices =
+            [
+                (T0, child, InfluxFieldNames.UplinkMloField(0, "radio"), null, "na", null, T0),
+                (T0, child, InfluxFieldNames.UplinkMloField(1, "radio"), null, "6e", null, T0),
+            ],
+            DevicePeaks =
+            [
+                (T0, child, InfluxFieldNames.UplinkMloField(0, "rx_rate_kbps"), 4_804_000),
+                (T0, child, InfluxFieldNames.UplinkMloField(1, "rx_rate_kbps"), 4_804_000),
+            ],
+            DeviceFieldChanges = moved,
+        };
+        LanHealthEvidenceBuilder.MloRates(link, Hour()).Select(r => r.Radio).Should().Equal("na", "6e");
+        // Member 0 carried the 6 GHz link for part of the hour: its 4.8 Gbps peak is not a 5 GHz reading.
+        LanHealthEvidenceBuilder.MloRates(link, Hour((T0, child, InfluxFieldNames.UplinkMloField(0, "radio")))).Select(r => r.Radio).Should().Equal("6e");
+        LanHealthEvidenceBuilder.MloRates(link, Hour((T0, child, InfluxFieldNames.UplinkMloField(1, "channel")))).Select(r => r.Radio).Should().Equal("na");
+        LanHealthEvidenceBuilder.MloRates(link, Hour((T0, "aa:bb:cc:00:00:99", InfluxFieldNames.UplinkMloField(0, "radio")))).Should().HaveCount(2, "another AP's move");
+    }
+
+    [Fact]
     public void MloRateJson_RoundTrips()
     {
         var rates = new List<MloRate> { new("na", 40, 160, 2_161_800, -43), new("6e", 5, 320, 4_323_600, null) };
