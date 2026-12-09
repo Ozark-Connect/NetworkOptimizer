@@ -25,6 +25,9 @@ const theme = EditorView.theme({
     '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--text-muted)', border: 'none' },
     '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--bg-hover) 50%, transparent)' },
     '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text-secondary)' },
+    // A click anywhere in a line's fold gutter toggles it, so its padding widens the caret's hit area.
+    '.cm-foldGutter .cm-gutterElement': { paddingRight: '0.5rem' },
+    '.cm-foldGutter .cm-gutterElement:has(span)': { cursor: 'pointer' },
     '&.cm-focused': { outline: 'none' },
     '&.cm-focused .cm-cursor': { borderLeftColor: 'var(--text-primary)' },
     '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--info-color) 25%, transparent)' },
