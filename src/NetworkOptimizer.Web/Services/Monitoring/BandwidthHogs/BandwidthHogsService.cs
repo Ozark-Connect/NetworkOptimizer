@@ -565,7 +565,7 @@ public class BandwidthHogsService
                     // The coverage heartbeat is bookkeeping, and the unattributed remainder has
                     // no client to be a row for.
                     if (t.ClientMac == MonitoringInfluxClient.ClientWanCoverageMarker
-                        || t.ClientMac == MonitoringInfluxClient.ClientWanUnattributed) continue;
+                        || MonitoringInfluxClient.IsClientWanUnattributed(t.ClientMac)) continue;
                     if (t.DownBytes == 0 && t.UpBytes == 0) continue;
                     var row = RowFor(t.ClientMac);
                     rows[t.ClientMac] = row with
