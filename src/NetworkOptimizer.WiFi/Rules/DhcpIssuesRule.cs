@@ -12,8 +12,11 @@ namespace NetworkOptimizer.WiFi.Rules;
 /// </summary>
 public class DhcpIssuesRule : IWiFiOptimizerRule
 {
-    /// <summary>How long a client must stay without an IP before it counts.</summary>
-    internal static readonly TimeSpan Grace = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// How long a client must stay without an IP before it counts. After a Network application update,
+    /// clients have gone over ten minutes without one.
+    /// </summary>
+    internal static readonly TimeSpan Grace = TimeSpan.FromMinutes(15);
 
     /// <summary>A sighting older than this starts the clock again: the gap says nothing about the time between.</summary>
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(30);
