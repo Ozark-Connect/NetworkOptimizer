@@ -50,8 +50,8 @@ public sealed class PathMapService : IPathMapService
         if (query.Trace && live) _scheduler.NoteViewer(_site.Slug, selection);
 
         await using var db = _siteDb.CreateForSite(_site.Slug, _site.IsDefault);
-        var targets = (await db.MonitoringTargets.AsNoTracking().ToListAsync(ct))
-            .Where(t => PathMapScope.IsMapped(t) && PathMapScope.InView(t, selection))
+        var mapped = (await db.MonitoringTargets.AsNoTracking().ToListAsync(ct)).Where(PathMapScope.IsMapped).ToList();
+        var targets = mapped.Where(t => PathMapScope.InView(t, selection))
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (targets.Count == 0) return PathMapView.Empty(null) with { Live = live, AsOf = live ? null : to };
@@ -61,8 +61,10 @@ public sealed class PathMapService : IPathMapService
             .Where(d => ids.Contains(d.MonitoringTargetId))
             .Select(d => new { Id = d.MonitoringTargetId!.Value, d.RouteJson, d.RouteShiftsJson })
             .ToListAsync(ct);
-        // A router discovery gave no row to is never traced on its own (PathMapTraceScheduler).
-        var withRow = rows.Select(r => r.Id).ToHashSet();
+        // Which targets the trace loop traces on its own, by its own rule (PathMapTraceScheduler): the map waits for no other.
+        var routerRows = (await db.UpstreamDiscoveries.AsNoTracking().Where(d => d.MonitoringTargetId != null)
+            .Select(d => d.MonitoringTargetId!.Value).ToListAsync(ct)).ToHashSet();
+        var crossed = PathMapScope.CrossedAddresses(mapped, await PathMapTraceScheduler.RoutesAsync(db, ct));
         var stored = rows.Where(r => r.RouteJson != null).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First());
         // Every trace the site keeps: a hop silent on one route may have answered on another.
         var history = stored.Values.Select(r => StoredRoutes.ReadState(r.RouteJson)).Where(s => s != null)
@@ -113,7 +115,7 @@ public sealed class PathMapService : IPathMapService
                 wanKey, wan?.FriendlyName, PathMapScope.IsUnpinned(t), t.Address, route, shiftFrom, shiftAt, checkedAt, health,
                 Spark(watcher.WindowsOf(t.TargetId, from, to)),
                 PathEpisodePresentation.RerunUrl(t.Address, vantage, t.WanContextId),
-                Traced: PathMapScope.IsDestination(t) || withRow.Contains(t.Id), ShiftTo: shiftTo,
+                Traced: PathMapScope.TracedAlone(t, crossed, routerRows), ShiftTo: shiftTo,
                 MeteredNoRoute: route == null && meteredDone.Contains(t.Id)));
         }
 

@@ -269,11 +269,7 @@ public sealed class PathMapTraceScheduler : BackgroundService
         }
 
         // ISP and Transit targets ride on the Internet and Custom routes that cross them.
-        var destinationIds = targets.Where(PathMapScope.IsDestination).Select(t => t.Id).ToHashSet();
-        var crossed = routes.Where(r => destinationIds.Contains(r.Key))
-            .SelectMany(r => r.Value.Latest.Hops.Select(h => h.Address))
-            .Where(a => a != null).Select(a => a!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var crossed = PathMapScope.CrossedAddresses(targets, routes);
         var tracedRouterIds = await db.UpstreamDiscoveries.AsNoTracking()
             .Where(d => d.MonitoringTargetId != null).Select(d => d.MonitoringTargetId!.Value).ToListAsync(ct);
         var routerRows = tracedRouterIds.ToHashSet();
@@ -283,7 +279,7 @@ public sealed class PathMapTraceScheduler : BackgroundService
         foreach (var t in targets)
         {
             // A router no route crosses is traced on its own, and only one discovery gave a row to.
-            if (!PathMapScope.IsDestination(t) && (crossed.Contains(t.Address) || !routerRows.Contains(t.Id))) continue;
+            if (!PathMapScope.TracedAlone(t, crossed, routerRows)) continue;
             var viewed = selections.Any(s => PathMapScope.InView(t, s));
             var isUrgent = urgent.Contains(t.TargetId);
             // The later of the stored route and the last attempt: a trace that stores nothing must not keep the
@@ -332,7 +328,7 @@ public sealed class PathMapTraceScheduler : BackgroundService
             .OrderByDescending(c => Age(c, now)).FirstOrDefault();
     }
 
-    private static async Task<Dictionary<int, StoredRouteState>> RoutesAsync(NetworkOptimizerDbContext db, CancellationToken ct)
+    internal static async Task<Dictionary<int, StoredRouteState>> RoutesAsync(NetworkOptimizerDbContext db, CancellationToken ct)
     {
         var rows = await db.UpstreamDiscoveries.AsNoTracking()
             .Where(d => d.MonitoringTargetId != null && d.RouteJson != null)
