@@ -859,6 +859,22 @@ public class HopLocationsTests
     }
 
     [Fact]
+    public void PlaceableWan_ACgnatWanStartsWhereTheSitesPublicWanIs()
+    {
+        WanSummary Wan(string name, string ip, NetworkOptimizer.Core.Helpers.PublicAddressClass cls, bool primary = false) =>
+            new() { WanInterface = name, IpAddress = ip, IpClass = cls, IsPrimary = primary };
+        var cellular = Wan("wan3", "100.64.1.2", NetworkOptimizer.Core.Helpers.PublicAddressClass.Cgnat);
+        var backup = Wan("wan2", "203.0.113.9", NetworkOptimizer.Core.Helpers.PublicAddressClass.PublicIPv4);
+        var primary = Wan("wan", "198.51.100.1", NetworkOptimizer.Core.Helpers.PublicAddressClass.PublicIPv4, primary: true);
+        var wans = new[] { cellular, backup, primary };
+
+        HopLocations.PlaceableWan(cellular, wans).Should().BeSameAs(primary, "the primary public WAN first");
+        HopLocations.PlaceableWan(backup, wans).Should().BeSameAs(backup, "a public WAN places itself");
+        HopLocations.PlaceableWan(cellular, [cellular, backup]).Should().BeSameAs(backup);
+        HopLocations.PlaceableWan(cellular, [cellular]).Should().BeNull("no WAN has a public address");
+    }
+
+    [Fact]
     public void NamesNetwork_ReadsTheOtherHopsDomainAndNetworkName_NotGenericWords()
     {
         HopLocations.NamesNetwork("ae-0.examplenet.lsanca07.us.bb.gin.ntt.net", "mar2.core.examplenet.net", null).Should().BeTrue();
