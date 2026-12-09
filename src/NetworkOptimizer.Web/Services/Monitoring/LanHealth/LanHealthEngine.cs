@@ -954,6 +954,7 @@ public sealed class LanHealthEngine
         var text = Text(zone, format, hours, labelZone);
         var tests = await SpeedTestsAsync(db, ct);
         var attributed = LanHealthSpeedTests.Attribute(tests, topology.Links, from, to);
+        await MarkErrorsDuringTestsAsync(attributed, rows, topology, ct);
         var forwarding = LanHealthSpeedTests.GatewayForwarding(tests, from, to);
         var informFailures = rows.Values.SelectMany(r => r).Where(r => r.InformFailures > 0)
             .GroupBy(r => topology.Links.FirstOrDefault(l => l.Id == r.LinkId)?.Downstream.DeviceMac ?? "")
@@ -1330,6 +1331,55 @@ public sealed class LanHealthEngine
         return now.Links.Where(l => l.Link.IsFabric && l.Score < 70
                 && (before.Links.FirstOrDefault(b => b.Link.Id == l.Link.Id)?.Score ?? 100) - l.Score >= 20)
             .ToList();
+    }
+
+    /// <summary>How many speed tests one report times against their link's raw error counters; the rest keep the hour's Error burst.</summary>
+    internal const int ErrorTimingMaxTests = 50;
+
+    /// <summary>
+    /// Sets <see cref="LinkSpeedTest.ErrorsDuring"/> on each test whose link had an unexplained Error burst in an hour the
+    /// test touches, from the raw receive error counters over the test's own span. The burst spans its whole hour, so
+    /// without this one error anywhere in the hour would mark every test in it.
+    /// </summary>
+    private async Task MarkErrorsDuringTestsAsync(Dictionary<string, List<LinkSpeedTest>> attributed,
+        IReadOnlyDictionary<string, List<LanHealthLinkHour>> rows, Topology topology, CancellationToken ct)
+    {
+        var checks = 0;
+        var influx = _influx();
+        foreach (var (linkId, tests) in attributed)
+        {
+            var errorHours = rows.GetValueOrDefault(linkId)?.Where(r => r.ErrorBursts > 0)
+                .Select(r => DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc)).ToHashSet() ?? [];
+            if (errorHours.Count == 0) continue;
+            var link = topology.Links.FirstOrDefault(l => l.Id == linkId);
+            if (link == null) continue;
+            // The ends ReceiveErrorsRose reads: the downstream end only on a wired fabric link.
+            var macs = new[] { link.Upstream, link.Kind == LinkKind.FabricWired ? link.Downstream : null }
+                .Where(e => e is { IsUniFi: true, DeviceMac.Length: > 0 }).Select(e => e!.DeviceMac).Distinct().ToList();
+            for (var k = 0; k < tests.Count; k++)
+            {
+                var (start, end) = tests[k].Span;
+                if (!errorHours.Contains(FloorHour(start)) && !errorHours.Contains(FloorHour(end))) continue;
+                // Past the cap the test keeps the hour's Error burst, as before this check.
+                if (++checks > ErrorTimingMaxTests) { tests[k] = tests[k] with { ErrorsDuring = true }; continue; }
+                try
+                {
+                    var ports = new List<MonitoringInfluxClient.PortFieldStats>();
+                    foreach (var mac in macs)
+                    {
+                        var raw = await influx.QueryLanPortRawAsync(mac, start, end, LanHealthEvidenceBuilder.ReceiveErrorFields, ct);
+                        ports.AddRange(raw.GroupBy(r => (r.IfName, r.PortId, r.Field)).Select(g => new MonitoringInfluxClient.PortFieldStats(start, mac, g.Key.IfName, g.Key.PortId,
+                            g.Key.Field, g.First().Value, g.Last().Value, g.Min(r => r.Value), g.Max(r => r.Value), null)));
+                    }
+                    tests[k] = tests[k] with { ErrorsDuring = LanHealthEvidenceBuilder.ReceiveErrorsRose(link, ports, topology.NameMap) };
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogDebug(ex, "LAN Health: error counters for a speed test on {Link} failed", linkId);
+                    tests[k] = tests[k] with { ErrorsDuring = true };
+                }
+            }
+        }
     }
 
     internal static DateTime FloorHour(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, 0, 0, DateTimeKind.Utc);

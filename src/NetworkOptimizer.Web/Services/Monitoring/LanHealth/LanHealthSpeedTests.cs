@@ -16,7 +16,7 @@ public static class LanHealthSpeedTests
     /// <param name="ResultId">The stored result, for the link page's jump to it.</param>
     /// <param name="Device">The tested device as the result names it.</param>
     public sealed record Test(DateTime At, double DownMbps, double UpMbps, int Retransmits, string Shape, string Kind, bool Routed, IReadOnlyList<string> HopMacs,
-        int ResultId = 0, string? Device = null, SpeedTestDirection Direction = SpeedTestDirection.ServerToDevice);
+        int ResultId = 0, string? Device = null, SpeedTestDirection Direction = SpeedTestDirection.ServerToDevice, int DurationSeconds = 10);
 
     /// <summary>
     /// Tests from stored results; failed tests, tests without a path, and external tests are dropped. An external test (a
@@ -32,7 +32,7 @@ public static class LanHealthSpeedTests
                 var shape = $"{path.TheoreticalMaxMbps}|{path.Hops.Count}|{r.Direction}|{r.ParallelStreams}|{path.IsRouted}";
                 return new Test(DateTime.SpecifyKind(r.TestTime, DateTimeKind.Utc), r.DownloadBitsPerSecond / 1e6, r.UploadBitsPerSecond / 1e6,
                     r.DownloadRetransmits + r.UploadRetransmits, shape, r.Direction.ToString(), path.IsRouted, macs,
-                    r.Id, string.IsNullOrWhiteSpace(r.DeviceName) ? r.DeviceHost : r.DeviceName, r.Direction);
+                    r.Id, string.IsNullOrWhiteSpace(r.DeviceName) ? r.DeviceHost : r.DeviceName, r.Direction, r.DurationSeconds);
             })
             .ToList();
 
@@ -76,7 +76,7 @@ public static class LanHealthSpeedTests
             {
                 if (!result.TryGetValue(link.Id, out var list)) result[link.Id] = list = [];
                 list.Add(new LinkSpeedTest(t.At, t.DownMbps, t.UpMbps, t.Retransmits, t.Shape, t.Kind, norm?.Item1, norm?.Item2, false,
-                    t.ResultId, t.Device, t.Direction));
+                    t.ResultId, t.Device, t.Direction, t.DurationSeconds));
             }
         }
         return result;
@@ -100,7 +100,7 @@ public static class LanHealthSpeedTests
             foreach (var link in Crossed(t, links))
                 if (linkIds.Contains(link.Id) && !result.ContainsKey(link.Id))
                     result[link.Id] = new LinkSpeedTest(t.At, t.DownMbps, t.UpMbps, t.Retransmits, t.Shape, t.Kind, norm?.Item1, norm?.Item2, false,
-                        t.ResultId, t.Device, t.Direction);
+                        t.ResultId, t.Device, t.Direction, t.DurationSeconds);
             if (result.Count == linkIds.Count) break;
         }
         return result;

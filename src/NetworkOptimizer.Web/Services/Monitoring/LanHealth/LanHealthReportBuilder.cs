@@ -401,6 +401,21 @@ public static class LanHealthReportBuilder
             ?? start.HourStart;
     }
 
+    /// <summary>
+    /// Whether an incident takes a speed test out of the norm comparison. A Discard burst never does: a test at line rate
+    /// makes its own. An Error burst spans its whole hour, so it does only when the link counted errors during the test.
+    /// </summary>
+    internal static bool MarksSpeedTest(LinkIncident i, LinkSpeedTest t)
+    {
+        if (i.IsExplained) return false;
+        return i.Kind switch
+        {
+            IncidentKind.DiscardBurst => false,
+            IncidentKind.ErrorBurst => t.ErrorsDuring && t.Span.Start <= i.End && t.Span.End >= i.Start,
+            _ => t.At >= i.Start.AddMinutes(-1) && t.At <= i.End.AddMinutes(1),
+        };
+    }
+
     /// <summary>The report over [from, to).</summary>
     public static LanHealthReport Build(
         IReadOnlyList<LinkRecord> links,
@@ -434,9 +449,10 @@ public static class LanHealthReportBuilder
             ev.ChronicSince = ChronicSince(linkRows, linkBase);
             // A test that ran during an incident on the link is kept on the link but out of the norm comparison.
             if (speedTests != null && speedTests.TryGetValue(link.Id, out var tests))
-                ev.SpeedTests.AddRange(tests.Select(t => t with
+                ev.SpeedTests.AddRange(tests.Select(t =>
                 {
-                    DuringIncident = incidents.Any(i => !i.IsExplained && t.At >= i.Start.AddMinutes(-1) && t.At <= i.End.AddMinutes(1)),
+                    var marker = incidents.FirstOrDefault(i => MarksSpeedTest(i, t));
+                    return t with { DuringIncident = marker != null, MarkedBy = marker };
                 }));
             evidence[link.Id] = ev;
             var findings = LanHealthDetectors.Run(ev, incidents, text);

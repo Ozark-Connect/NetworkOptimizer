@@ -211,9 +211,7 @@ public static class LanHealthEvidenceBuilder
     {
         var from = x.Hour;
         var to = x.Hour.AddHours(1);
-        var up = SeriesFor(link.Upstream, x.Ports, x.NameMap);
-        var downIf = link.Downstream.IsAccessPoint && link.Kind == LinkKind.FabricWired && string.IsNullOrEmpty(link.Downstream.IfName) ? "eth0" : null;
-        var down = link.Kind == LinkKind.FabricWired ? SeriesFor(link.Downstream, x.Ports, x.NameMap, downIf) : new EndSeries();
+        var (up, down, downIf, chipHere, chipCounts) = Ends(link, x.Ports, x.NameMap);
 
         var events = new List<LinkEvent>();
         var observers = new List<LinkEventAligner.Observer>();
@@ -245,19 +243,7 @@ public static class LanHealthEvidenceBuilder
         var apAgentHere = link.Downstream.IsAccessPoint && (down.Has(InfluxFieldNames.UplinkCarrierChanges)
             || x.Events.Any(e => e.DeviceMac.Equals(link.Downstream.DeviceMac, StringComparison.OrdinalIgnoreCase) && e.EventType.StartsWith("ap_", StringComparison.Ordinal)));
         if (apAgentHere && link.Kind == LinkKind.FabricWired) observers.Add(new(LinkSource.ApKernelLog, hour, CountsDrops: true, CountsErrors: false));
-        // swconfig port N is ethN only where verified; a port whose chip speed disagrees with the port
-        // table's is not this port, and its readings are dropped.
-        var chipSpeed = up.Rows.Where(r => IsChip(r) && r.Field == InfluxFieldNames.ChipLinkSpeedMbps)
-            .Select(r => r.Max).OfType<double>().DefaultIfEmpty(0).Max();
-        var chipHere = up.Rows.Any(r => r.PortId.StartsWith("swchip:", StringComparison.Ordinal))
-            && (chipSpeed <= 0 || link.SpeedMbps is not int ls || (int)chipSpeed == ls);
-        if (!chipHere)
-        {
-            up.Rows.RemoveAll(r => r.PortId.StartsWith("swchip:", StringComparison.Ordinal));
-            events.RemoveAll(e => e.Source == LinkSource.GatewaySwitchChip);
-        }
-        // The chip may follow a port's link without its MAC counters (the agent then stores no chip error fields).
-        var chipCounts = chipHere && up.Has(InfluxFieldNames.ChipRxCrcErrors);
+        if (!chipHere) events.RemoveAll(e => e.Source == LinkSource.GatewaySwitchChip);
         if (chipHere) observers.Add(new(LinkSource.GatewaySwitchChip, hour, true, chipCounts));
 
         // Probe loss bursts: an AP's loss belongs to the deepest link above it that all lossy APs share.
@@ -462,6 +448,42 @@ public static class LanHealthEvidenceBuilder
         };
         var ev = new LinkEvidence { Link = link, From = from, To = to, Events = events, Observers = distinctObservers };
         return new LinkHour(ev, incidents, row);
+    }
+
+    /// <summary>
+    /// A link's two ends from <paramref name="ports"/>. A gateway's switch-chip rows are dropped where they are not
+    /// this port: swconfig port N is ethN only where verified, and a chip speed that disagrees with the port table's
+    /// is another port. <c>ChipCounts</c> is false where the chip follows the link without its MAC counters.
+    /// </summary>
+    internal static (EndSeries Up, EndSeries Down, string? DownIf, bool ChipHere, bool ChipCounts) Ends(
+        LinkRecord link, IReadOnlyList<PortFieldStats> ports, IReadOnlyDictionary<(string, string), int> nameMap)
+    {
+        var up = SeriesFor(link.Upstream, ports, nameMap);
+        var downIf = link.Downstream.IsAccessPoint && link.Kind == LinkKind.FabricWired && string.IsNullOrEmpty(link.Downstream.IfName) ? "eth0" : null;
+        var down = link.Kind == LinkKind.FabricWired ? SeriesFor(link.Downstream, ports, nameMap, downIf) : new EndSeries();
+        var chipSpeed = up.Rows.Where(r => IsChip(r) && r.Field == InfluxFieldNames.ChipLinkSpeedMbps)
+            .Select(r => r.Max).OfType<double>().DefaultIfEmpty(0).Max();
+        var chipHere = up.Rows.Any(r => r.PortId.StartsWith("swchip:", StringComparison.Ordinal))
+            && (chipSpeed <= 0 || link.SpeedMbps is not int ls || (int)chipSpeed == ls);
+        if (!chipHere) up.Rows.RemoveAll(r => r.PortId.StartsWith("swchip:", StringComparison.Ordinal));
+        return (up, down, downIf, chipHere, chipHere && up.Has(InfluxFieldNames.ChipRxCrcErrors));
+    }
+
+    /// <summary>The interface_counters fields <see cref="ReceiveErrorsRose"/> reads.</summary>
+    public static readonly string[] ReceiveErrorFields =
+    [
+        "errors_in", InfluxFieldNames.PortRxErrors, InfluxFieldNames.ChipRxCrcErrors, InfluxFieldNames.ChipLinkSpeedMbps,
+        InfluxFieldNames.UplinkRxCrcErrors,
+    ];
+
+    /// <summary>
+    /// Whether either end of the link counted receive errors across <paramref name="ports"/>, read from the same
+    /// counter per end as the hourly Error burst.
+    /// </summary>
+    internal static bool ReceiveErrorsRose(LinkRecord link, IReadOnlyList<PortFieldStats> ports, IReadOnlyDictionary<(string, string), int> nameMap)
+    {
+        var (up, down, _, _, chipCounts) = Ends(link, ports, nameMap);
+        return BestRx(up, link.Upstream, chipCounts).Rx is > 0 || BestRx(down, link.Downstream, false).Rx is > 0;
     }
 
     private static (double? Rx, LinkSource Source) BestRx(EndSeries s, LinkEnd end, bool chip)
