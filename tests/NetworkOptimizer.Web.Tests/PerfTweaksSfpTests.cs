@@ -155,6 +155,18 @@ public class PerfTweaksSfpTests : IDisposable
     }
 
     [Fact]
+    public void Status_Rows_ModuleFirstThenPortStateThenHandSetFlags()
+    {
+        var status = Parse(Eth6Probe(hold: "Y", globalFlags: "no-pppd-hup",
+            peers: "/etc/ppp/peers/ppp0 eth6.7"));
+
+        status.Tweaks["sfp-sgmiiplus"].HealthChecks.Select(h => h.Label).Should().Equal(
+            "SFP Kernel Module", "Module File", "Module Version", "Last Run", "qca-ssdk",
+            "Clock Rate", "SerDes Register", "SerDes Link", "eth6 Speed",
+            "Hold Mode", "PPPoE WAN", "pppd Hangup");
+    }
+
+    [Fact]
     public void Status_LastRun_TheLatestResultWins()
     {
         var status = Parse(Port6EmptyCageProbe.Replace(
