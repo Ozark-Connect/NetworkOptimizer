@@ -85,6 +85,23 @@ public class LanHealthInputsTests
     }
 
     [Fact]
+    public void NewestSince_TheNewestTestOnEachAskedLink_WithItsNorm()
+    {
+        var tests = new[]
+        {
+            Test(Now.AddDays(-40), 990), Test(Now.AddDays(-9), 900), Test(Now.AddDays(-7), 920), Test(Now.AddDays(-5), 940, hops: [Gw, Sw]),
+            Test(Now.AddDays(-6), 910),
+        };
+        var newest = LanHealthSpeedTests.NewestSince(tests, Links, new HashSet<string> { "gw-sw", "sw-ap" }, Now - LanHealthSpeedTests.TestedWithin);
+        newest["gw-sw"].DownMbps.Should().Be(940, "the 5-day-old test to the switch is the newest across that link");
+        newest["sw-ap"].DownMbps.Should().Be(910);
+        newest["sw-ap"].NormDownMbps.Should().Be(920, "the median of every test of its shape, the 40-day-old one included");
+        LanHealthSpeedTests.NewestSince(tests, Links, new HashSet<string> { "sw-ap" }, Now - LanHealthSpeedTests.TestedWithin).Keys.Should().Equal("sw-ap");
+        LanHealthSpeedTests.NewestSince([Test(Now.AddDays(-40), 990)], Links, new HashSet<string> { "sw-ap" }, Now - LanHealthSpeedTests.TestedWithin)
+            .Should().BeEmpty("a test older than 30 days does not show");
+    }
+
+    [Fact]
     public void Attribute_AHairpinTest_IsOneTestOnEachLinkItCrossesTwice()
     {
         // A routed test from below the AP to a server below it: AP, switch, gateway, switch, AP.

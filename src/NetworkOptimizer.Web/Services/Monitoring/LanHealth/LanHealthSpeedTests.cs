@@ -82,6 +82,30 @@ public static class LanHealthSpeedTests
         return result;
     }
 
+    /// <summary>How far back a test still counts as testing a link: the Untested Link finding and the newest earlier test.</summary>
+    public static readonly TimeSpan TestedWithin = TimeSpan.FromDays(30);
+
+    /// <summary>
+    /// For each of <paramref name="linkIds"/>, the newest test since <paramref name="since"/> that crossed it, with its
+    /// shape's norm. For the Speed Tests card when no test crossed the link in the window; it is never scored.
+    /// </summary>
+    public static Dictionary<string, LinkSpeedTest> NewestSince(IReadOnlyList<Test> tests, IReadOnlyList<LinkRecord> links, IReadOnlySet<string> linkIds, DateTime since)
+    {
+        var result = new Dictionary<string, LinkSpeedTest>();
+        if (linkIds.Count == 0) return result;
+        var norms = Norms(tests);
+        foreach (var t in tests.Where(t => t.At >= since).OrderByDescending(t => t.At))
+        {
+            var norm = norms.TryGetValue(t.Shape, out var n) ? n : ((double, double)?)null;
+            foreach (var link in Crossed(t, links))
+                if (linkIds.Contains(link.Id) && !result.ContainsKey(link.Id))
+                    result[link.Id] = new LinkSpeedTest(t.At, t.DownMbps, t.UpMbps, t.Retransmits, t.Shape, t.Kind, norm?.Item1, norm?.Item2, false,
+                        t.ResultId, t.Device, t.Direction);
+            if (result.Count == linkIds.Count) break;
+        }
+        return result;
+    }
+
     /// <summary>Gateway-routed tests in the window against their norms, for detector 32.</summary>
     public static (int Tests, double RatioToNorm)? GatewayForwarding(IReadOnlyList<Test> tests, DateTime from, DateTime to)
     {
@@ -100,7 +124,7 @@ public static class LanHealthSpeedTests
     public static IEnumerable<LinkFinding> Suggestions(IReadOnlyList<Test> tests, IReadOnlyList<LinkRecord> links, DateTime now,
         Func<string, bool> canRunIperf3)
     {
-        var tested = tests.Where(t => t.At >= now.AddDays(-30)).SelectMany(t => Crossed(t, links)).Select(l => l.Id).ToHashSet();
+        var tested = tests.Where(t => t.At >= now - TestedWithin).SelectMany(t => Crossed(t, links)).Select(l => l.Id).ToHashSet();
         foreach (var l in links.Where(l => l.Kind == LinkKind.FabricWired && !tested.Contains(l.Id)))
         {
             var body = canRunIperf3(l.Downstream.DeviceMac)

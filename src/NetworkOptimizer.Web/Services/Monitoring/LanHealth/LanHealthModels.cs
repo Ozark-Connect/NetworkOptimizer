@@ -499,6 +499,8 @@ public sealed class LinkHealth
 
     /// <summary>The speed tests that crossed the link in the window, latest first, for the Speed Tests card.</summary>
     public List<LinkSpeedTest> SpeedTests { get; set; } = [];
+    /// <summary>When no test crossed the link in the window, the newest that did in 30 days: shown only, never scored.</summary>
+    public LinkSpeedTest? NewestEarlierTest { get; set; }
     /// <summary>The test that would cross the link, for the Speed Tests card when none did.</summary>
     public LanHealthSpeedTests.Suggestion? TestSuggestion { get; set; }
 

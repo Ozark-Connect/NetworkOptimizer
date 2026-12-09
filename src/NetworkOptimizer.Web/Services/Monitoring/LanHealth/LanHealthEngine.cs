@@ -967,6 +967,9 @@ public sealed class LanHealthEngine
             await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct),
             await LinkChangesAsync(db, topology, from, to, ct));
         AddTestSuggestions(report, topology, tests);
+        var untestedInWindow = report.Links.Where(l => l.SpeedTests.Count == 0).Select(l => l.Link.Id).ToHashSet();
+        var newest = LanHealthSpeedTests.NewestSince(tests, topology.Links, untestedInWindow, now - LanHealthSpeedTests.TestedWithin);
+        foreach (var l in report.Links) l.NewestEarlierTest = newest.GetValueOrDefault(l.Link.Id);
         await SuggestLinkTestsAsync(report, topology, db, ct);
         try
         {
