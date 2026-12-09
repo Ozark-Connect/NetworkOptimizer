@@ -1379,6 +1379,12 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     /// <summary>The client_mac tag value for WAN bytes conntrack could not attribute to a client.</summary>
     public const string ClientWanUnattributed = "unattributed";
 
+    /// <summary>
+    /// Whether a client_mac tag is <see cref="ClientWanUnattributed"/>. Never drop "abed": earlier builds ran
+    /// the identity through the MAC strip, which kept only its hex letters, and those rows stay in the buckets.
+    /// </summary>
+    public static bool IsClientWanUnattributed(string? clientMac) => clientMac is ClientWanUnattributed or "abed";
+
     /// <summary>The client_mac tag value of the site-level coverage heartbeat: one point per
     /// aggregated batch whose window_seconds says the feed covered that stretch, traffic or not.</summary>
     public const string ClientWanCoverageMarker = "_coverage";
@@ -1389,7 +1395,7 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     {
         if (!IsConfigured) return Task.CompletedTask;
         var point = PointData.Measurement("client_wan")
-            .Tag("client_mac", clientMac == ClientWanCoverageMarker ? clientMac : NormalizeMac(clientMac))
+            .Tag("client_mac", clientMac is ClientWanCoverageMarker or ClientWanUnattributed ? clientMac : NormalizeMac(clientMac))
             .Field("down_bytes", downBytes)
             .Field("up_bytes", upBytes)
             .Field("window_seconds", (long)windowSeconds)
@@ -7419,8 +7425,8 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
     /// Lowercases and colon-separates a MAC, then drops every character a MAC cannot hold. Read
     /// paths interpolate the result straight into a Flux predicate, so the strip is what keeps a
     /// caller-supplied value from closing the filter and appending its own Flux - stripped, it can
-    /// only ever match nothing. The one non-MAC tag value written here
-    /// (<see cref="ClientWanCoverageMarker"/>) bypasses this by design.
+    /// only ever match nothing. The two non-MAC client_mac tag values written here
+    /// (<see cref="ClientWanCoverageMarker"/>, <see cref="ClientWanUnattributed"/>) bypass this by design.
     /// </summary>
     private static string NormalizeMac(string mac)
     {
