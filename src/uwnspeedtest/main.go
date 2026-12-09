@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -15,39 +16,20 @@ import (
 	"github.com/Ozark-Connect/NetworkOptimizer/src/uwnspeedtest/uwn"
 )
 
-var version = "1.15.0-dev"
+var version = "1.16.0-dev"
 
 func main() {
-	streams := flag.Int("streams", 8, "Concurrent connections")
-	duration := flag.Int("duration", 6, "Seconds per phase")
-	downloadOnly := flag.Bool("download-only", false, "Skip upload")
-	uploadOnly := flag.Bool("upload-only", false, "Skip download")
-	timeout := flag.Int("timeout", 90, "Overall timeout seconds")
-	iface := flag.String("interface", "", "Network interface to bind to (e.g. eth4)")
-	showVersion := flag.Bool("version", false, "Print version")
-	serverCount := flag.Int("servers", 1, "Number of servers to use for throughput")
-	startAt := flag.Int64("start-at", 0, "Unix timestamp to start throughput (for synchronized parallel tests)")
-	lossSecs := flag.Int("loss-duration", 10, "Seconds of idle packet loss probing (0 = skip)")
-	noLoss := flag.Bool("no-loss", false, "Skip all packet loss probing")
-
-	flag.Parse()
-
-	if *showVersion {
-		fmt.Println(version)
+	cfg, showVersion, err := parseConfig(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
 		os.Exit(0)
 	}
+	if err != nil {
+		os.Exit(2)
+	}
 
-	cfg := uwn.UwnConfig{
-		Streams:      *streams,
-		DurationSecs: *duration,
-		Interface:    *iface,
-		ServerCount:  *serverCount,
-		DownloadOnly: *downloadOnly,
-		UploadOnly:   *uploadOnly,
-		TimeoutSecs:  *timeout,
-		StartAt:      *startAt,
-		LossSecs:     *lossSecs,
-		NoLoss:       *noLoss,
+	if showVersion {
+		fmt.Println(version)
+		os.Exit(0)
 	}
 
 	result := run(cfg)
@@ -62,6 +44,44 @@ func main() {
 	if !result.Success {
 		os.Exit(1)
 	}
+}
+
+// parseConfig reads the command line. Every flag's default is the behavior callers that do not
+// pass it rely on (WAN Speed Test, agents, learning samples), so a new flag must default to off.
+func parseConfig(args []string) (uwn.UwnConfig, bool, error) {
+	fs := flag.NewFlagSet("uwnspeedtest", flag.ContinueOnError)
+	streams := fs.Int("streams", 8, "Concurrent connections")
+	duration := fs.Int("duration", 6, "Seconds per phase")
+	downloadOnly := fs.Bool("download-only", false, "Skip upload")
+	uploadOnly := fs.Bool("upload-only", false, "Skip download")
+	timeout := fs.Int("timeout", 90, "Overall timeout seconds")
+	iface := fs.String("interface", "", "Network interface to bind to (e.g. eth4)")
+	showVersion := fs.Bool("version", false, "Print version")
+	serverCount := fs.Int("servers", 1, "Number of servers to use for throughput")
+	startAt := fs.Int64("start-at", 0, "Unix timestamp to start throughput (for synchronized parallel tests)")
+	lossSecs := fs.Int("loss-duration", 10, "Seconds of idle packet loss probing (0 = skip)")
+	noLoss := fs.Bool("no-loss", false, "Skip all packet loss probing")
+	warmup := fs.Float64("warmup", uwn.DefaultWarmup.Seconds(), "Seconds of unmeasured TCP ramp-up before each phase")
+	maxBytes := fs.Int64("max-bytes", 0, "Byte budget per phase, warmup included (0 = none); under 1s measured reports capped")
+
+	if err := fs.Parse(args); err != nil {
+		return uwn.UwnConfig{}, false, err
+	}
+
+	return uwn.UwnConfig{
+		Streams:      *streams,
+		DurationSecs: *duration,
+		Interface:    *iface,
+		ServerCount:  *serverCount,
+		DownloadOnly: *downloadOnly,
+		UploadOnly:   *uploadOnly,
+		TimeoutSecs:  *timeout,
+		StartAt:      *startAt,
+		LossSecs:     *lossSecs,
+		NoLoss:       *noLoss,
+		Warmup:       time.Duration(*warmup * float64(time.Second)),
+		MaxBytes:     *maxBytes,
+	}, *showVersion, nil
 }
 
 func run(cfg uwn.UwnConfig) speedtest.Result {
@@ -228,6 +248,9 @@ func run(cfg uwn.UwnConfig) speedtest.Result {
 			return errorResult("download: " + err.Error())
 		}
 		result.Download = dl
+		if dl.Capped {
+			fmt.Fprintf(os.Stderr, "Download: byte budget ended the test before %s of measurement\n", uwn.MinMeasured)
+		}
 		fmt.Fprintf(os.Stderr, "Download: %.1f Mbps\n", dl.Bps/1_000_000)
 		logLoadedLoss("Download", dl.Loss)
 	}
@@ -240,6 +263,9 @@ func run(cfg uwn.UwnConfig) speedtest.Result {
 			return errorResult("upload: " + err.Error())
 		}
 		result.Upload = ul
+		if ul.Capped {
+			fmt.Fprintf(os.Stderr, "Upload: byte budget ended the test before %s of measurement\n", uwn.MinMeasured)
+		}
 		fmt.Fprintf(os.Stderr, "Upload: %.1f Mbps\n", ul.Bps/1_000_000)
 		logLoadedLoss("Upload", ul.Loss)
 	}
