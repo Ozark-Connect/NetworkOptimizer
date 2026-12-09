@@ -153,6 +153,16 @@
                         </div>
                     }
 
+                    @if (LegacyStarlinkServerWans() is { Count: > 0 } onLegacyServer)
+                    {
+                        <div class="alert alert-warning" style="margin-top: 1rem;">
+                            <strong>Redeploy recommended:</strong> calibration on @string.Join(", ", onLegacyServer.Select(w => w.Name)) uses Ookla server @LegacyStarlinkOoklaServerId, the old Starlink default. Clear its Speedtest Server ID and redeploy to calibrate without Ookla.
+                            <div style="margin-top: 0.5rem;">
+                                <button class="btn btn-secondary btn-sm" @onclick="() => KeepOoklaAsync(onLegacyServer)">Keep Ookla</button>
+                            </div>
+                        </div>
+                    }
+
                     @if (deploymentStatus?.ScriptsUsingBc > 0)
                     {
                         <div class="alert alert-warning" style="margin-top: 1rem;">
@@ -2294,6 +2304,56 @@
             .ToList();
     }
 
+    /// <summary>
+    /// The Ookla server earlier builds filled in for a WAN named like Starlink. It is still saved on those
+    /// WANs and cannot be told apart from a user's own choice, so the page flags it rather than clearing it.
+    /// </summary>
+    private const string LegacyStarlinkOoklaServerId = "59762";
+
+    /// <summary>
+    /// Starlink WANs deployed with <see cref="LegacyStarlinkOoklaServerId"/> that this user has not chosen to keep.
+    /// Reads the deployed snapshots: the form saves on change, so a cleared field is not yet on the gateway.
+    /// </summary>
+    private List<WanConfigSnapshot> LegacyStarlinkServerWans()
+    {
+        if (deploymentStatus?.IsDeployed != true) return new();
+        return new[] { _deployedWan1Snapshot, _deployedWan2Snapshot }
+            .OfType<WanConfigSnapshot>()
+            .Where(w => w.Enabled && w.ConnectionType == ConnectionType.Starlink
+                && string.Equals(w.SpeedtestServerId?.Trim(), LegacyStarlinkOoklaServerId, StringComparison.Ordinal)
+                && !_keptOoklaInterfaces.Contains(w.Interface))
+            .ToList();
+    }
+
+    // WAN interfaces whose legacy Starlink Ookla server this user chose to keep; per user, per site.
+    private readonly HashSet<string> _keptOoklaInterfaces = new(StringComparer.OrdinalIgnoreCase);
+
+    private string KeepOoklaPreferenceKey(string wanInterface) => $"sqm.keep_ookla:{SiteContext.Slug}:{wanInterface}";
+
+    private async Task LoadKeptOoklaAsync()
+    {
+        _keptOoklaInterfaces.Clear();
+        foreach (var iface in new[] { wan1Config.Interface, wan2Config.Interface }.Where(i => !string.IsNullOrEmpty(i)))
+        {
+            try
+            {
+                if (await UserPreferences.GetAsync(KeepOoklaPreferenceKey(iface)) == "true")
+                    _keptOoklaInterfaces.Add(iface);
+            }
+            catch (Exception ex) { Logger.LogDebug(ex, "Could not read the Keep Ookla preference for {Interface}", iface); }
+        }
+    }
+
+    private async Task KeepOoklaAsync(List<WanConfigSnapshot> wans)
+    {
+        foreach (var wan in wans)
+        {
+            _keptOoklaInterfaces.Add(wan.Interface);
+            try { await UserPreferences.SetAsync(KeepOoklaPreferenceKey(wan.Interface), "true"); }
+            catch (Exception ex) { Logger.LogDebug(ex, "Could not save the Keep Ookla preference for {Interface}", wan.Interface); }
+        }
+    }
+
     private bool IsMetered(WanConfigModel model) => SqmSpeedtestSchedule.IsMetered(model.ConnectionType, CapGb(model));
 
     private bool EveningRuns(WanConfigModel model) => SqmSpeedtestSchedule.EveningRuns(model.EveningEnabled, IsMetered(model));
@@ -2730,6 +2790,7 @@
                     _wan2Collapsed = wan2Pref == "true";
             }
             catch (Exception ex) { Logger.LogDebug(ex, "Could not read the WAN2 collapse preference"); }
+            await LoadKeptOoklaAsync();
 
             // Capture loaded state as deployed snapshot (saved configs = deployed state)
             if (wan1HasSavedConfig || wan2HasSavedConfig)
