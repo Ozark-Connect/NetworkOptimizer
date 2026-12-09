@@ -684,7 +684,7 @@ public static class LanHealthEvidenceBuilder
 
     /// <summary>
     /// Each MLO link's peak PHY rate in the hour, the higher of its two directions, with its band and channel from the
-    /// hour's last reading. The width is the parent radio's now: Influx keeps no history of it.
+    /// hour's last reading and its mean signal. The width is the parent radio's now: Influx keeps no history of it.
     /// </summary>
     internal static List<MloRate> MloRates(LinkRecord link, HourInputs x)
     {
@@ -706,7 +706,8 @@ public static class LanHealthEvidenceBuilder
                 _ => null,
             };
             var width = link.Mlo.FirstOrDefault(m => m.Radio == radio)?.WidthMhz;
-            result.Add(new MloRate(radio, channel, width, (long)peak));
+            int? signal = rows.FirstOrDefault(r => r.Field == InfluxFieldNames.UplinkMloField(i, "signal_dbm")).Mean is double s ? (int)Math.Round(s) : null;
+            result.Add(new MloRate(radio, channel, width, (long)peak, signal));
         }
         return result;
     }
@@ -737,17 +738,17 @@ public static class LanHealthEvidenceBuilder
 /// <summary>The compact JSON a link hour stores its MLO rates in.</summary>
 public static class MloRateJson
 {
-    private sealed record Dto(string R, int? C, int? W, long K);
+    private sealed record Dto(string R, int? C, int? W, long K, int? S = null);
 
     public static string? Serialize(IReadOnlyList<MloRate> rates) => rates.Count == 0 ? null
-        : JsonSerializer.Serialize(rates.Take(3).Select(r => new Dto(r.Radio, r.Channel, r.WidthMhz, r.PeakKbps)));
+        : JsonSerializer.Serialize(rates.Take(3).Select(r => new Dto(r.Radio, r.Channel, r.WidthMhz, r.PeakKbps, r.SignalDbm)));
 
     public static List<MloRate> Deserialize(string? json)
     {
         if (string.IsNullOrEmpty(json)) return [];
         try
         {
-            return JsonSerializer.Deserialize<List<Dto>>(json)?.Select(d => new MloRate(d.R, d.C, d.W, d.K)).ToList() ?? [];
+            return JsonSerializer.Deserialize<List<Dto>>(json)?.Select(d => new MloRate(d.R, d.C, d.W, d.K, d.S)).ToList() ?? [];
         }
         catch (JsonException)
         {
