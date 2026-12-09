@@ -15,7 +15,8 @@ public sealed record PathMapView(
     int UntracedTargets,
     string? Notice = null,
     int WaitingTargets = 0,
-    IReadOnlyList<PathMapRouteChange>? RouteChanges = null)
+    IReadOnlyList<PathMapRouteChange>? RouteChanges = null,
+    int MeteredNoRouteTargets = 0)
 {
     public static PathMapView Empty(string? notice) => new(true, null, [], [], [], [], 0, notice);
 }
