@@ -56,7 +56,8 @@ public interface ISqmDeploymentService
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SqmReverted, TargetType = "wan")]
     Task<(bool success, string message, List<string> warnings)> CleanAllSqmScriptsAsync(
-        IReadOnlyCollection<string>? deployInterfaces = null, IReadOnlyCollection<string>? cakeInterfaces = null);
+        IReadOnlyCollection<string>? deployInterfaces = null, IReadOnlyCollection<string>? cakeInterfaces = null,
+        bool keepOoklaCli = true);
 
     /// <summary>
     /// Check if SQM scripts are already deployed on the gateway.

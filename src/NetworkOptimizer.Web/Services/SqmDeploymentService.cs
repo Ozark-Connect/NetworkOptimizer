@@ -12,6 +12,10 @@ namespace NetworkOptimizer.Web.Services;
 /// </summary>
 public class SqmDeploymentService : ISqmDeploymentService
 {
+    /// <summary>Deletes the managed Ookla CLI and any staged copy; uwnspeedtest stays (WAN Speed Test shares it).</summary>
+    internal const string RemoveOoklaCliCommand =
+        $"rm -f {ScriptGenerator.ManagedSpeedtestPath} {ScriptGenerator.ManagedSpeedtestPath}.new";
+
     private readonly ILogger<SqmDeploymentService> _logger;
     private readonly IGatewaySshService _gatewaySsh;
     private readonly IUdmBootService _udmBoot;
@@ -191,6 +195,7 @@ public class SqmDeploymentService : ISqmDeploymentService
             }
 
             status.SpeedtestCliInstalled = result.success && GetSection(sections, "SPEEDTEST_CLI").Contains("installed");
+            status.CalibrationEnginesChecked = result.success;
             var engines = GetSection(sections, "CALIBRATION_ENGINES");
             status.UwnSpeedtestInstalled = result.success && engines.Contains("uwnspeedtest");
             status.UiSpeedAvailable = result.success && engines.Contains("ui-speed");
@@ -228,7 +233,8 @@ public class SqmDeploymentService : ISqmDeploymentService
     /// Call this ONCE before deploying any WANs to handle renamed connections.
     /// </summary>
     public async Task<(bool success, string message, List<string> warnings)> CleanAllSqmScriptsAsync(
-        IReadOnlyCollection<string>? deployInterfaces = null, IReadOnlyCollection<string>? cakeInterfaces = null)
+        IReadOnlyCollection<string>? deployInterfaces = null, IReadOnlyCollection<string>? cakeInterfaces = null,
+        bool keepOoklaCli = true)
     {
         var warnings = new List<string>();
         try
@@ -250,6 +256,10 @@ public class SqmDeploymentService : ISqmDeploymentService
             // Remove all SQM data directories
             await RunCommandAsync(
                 $"rm -rf {SqmDir}/*");
+
+            // Only a WAN with an Ookla server set calibrates on Ookla; its boot script reinstalls the CLI.
+            if (!keepOoklaCli)
+                await RunCommandAsync(RemoveOoklaCliCommand);
 
             var removed = await RemoveCakeRootsAsync(cakeInterfaces ?? Array.Empty<string>());
             var reason = RestoreReason(existing, deployInterfaces, cakeInterfaces ?? Array.Empty<string>(), removed);
@@ -966,6 +976,9 @@ public class SqmDeploymentService : ISqmDeploymentService
             // Remove legacy data files
             await RunCommandAsync(
                 "rm -f /data/sqm-*.sh /data/sqm-*.txt /data/sqm-scripts");
+
+            // The Ookla CLI is installed only for Adaptive SQM calibration
+            await RunCommandAsync(RemoveOoklaCliCommand);
 
             // UniFi's own trees come back on every WAN, CAKE or HTB, so nothing the scripts set stays
             steps.Add("Restoring UniFi's Smart Queues...");
@@ -1735,6 +1748,9 @@ public class SqmDeploymentStatus
 
     /// <summary>Deployed scripts still calculating rates with bc, which every upgrade removes.</summary>
     public int ScriptsUsingBc { get; set; }
+
+    /// <summary>The status read reached the gateway, so the two engine flags below are known, not defaulted.</summary>
+    public bool CalibrationEnginesChecked { get; set; }
 
     /// <summary>uwnspeedtest is on the gateway: the calibration engine for WANs without an Ookla server.</summary>
     public bool UwnSpeedtestInstalled { get; set; }

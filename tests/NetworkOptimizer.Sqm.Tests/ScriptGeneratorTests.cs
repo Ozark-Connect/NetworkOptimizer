@@ -659,6 +659,21 @@ public class ScriptGeneratorTests
         Assert.DoesNotContain("jq .download.bandwidth)", speedtest);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("12345")]
+    public void GenerateBootScript_FailedRunWithNoLastGoodRate_AppliesTheScheduleRate(string? serverId)
+    {
+        var speedtest = ExtractHeredocSection(Generate(serverId: serverId), "SPEEDTEST_EOF");
+
+        // Every deploy clears the result file: a failed first run takes the schedule path, never leaving the probe rate.
+        var fallback = speedtest.IndexOf("there is no last good rate, applying the schedule rate", StringComparison.Ordinal);
+        var blend = speedtest.IndexOf("download_speed_mbps=$baseline_speed", StringComparison.Ordinal);
+        var save = speedtest.IndexOf("> \"$RESULT_FILE\"", StringComparison.Ordinal);
+        Assert.True(fallback >= 0 && fallback < blend && blend < save);
+        Assert.Contains("    schedule_only=1", speedtest);
+    }
+
     [Fact]
     public void Starlink_HasNoDefaultOoklaServer()
     {
