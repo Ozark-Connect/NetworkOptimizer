@@ -323,6 +323,18 @@ tc() {{
         command.Should().NotContain("which speedtest");
     }
 
+    [Fact]
+    public void DeploymentStatus_ChecksTheCalibrationEnginesAndListsScriptsStillOnOokla()
+    {
+        var command = SqmDeploymentService.BuildDeploymentStatusCommand();
+
+        command.Should().Contain("---CALIBRATION_ENGINES---");
+        command.Should().Contain($"test -x '{ScriptGenerator.UwnSpeedtestPath}'");
+        command.Should().Contain($"test -x '{ScriptGenerator.UiSpeedPath}'");
+        command.Should().Contain("---OOKLA_SCRIPTS---");
+        command.Should().Contain("grep -q 'accept-license'");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

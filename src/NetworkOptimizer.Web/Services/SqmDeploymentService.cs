@@ -12,6 +12,10 @@ namespace NetworkOptimizer.Web.Services;
 /// </summary>
 public class SqmDeploymentService : ISqmDeploymentService
 {
+    /// <summary>Deletes the managed Ookla CLI and any staged copy; uwnspeedtest stays (WAN Speed Test shares it).</summary>
+    internal const string RemoveOoklaCliCommand =
+        $"rm -f {ScriptGenerator.ManagedSpeedtestPath} {ScriptGenerator.ManagedSpeedtestPath}.new";
+
     private readonly ILogger<SqmDeploymentService> _logger;
     private readonly IGatewaySshService _gatewaySsh;
     private readonly IUdmBootService _udmBoot;
@@ -131,6 +135,10 @@ public class SqmDeploymentService : ISqmDeploymentService
             "echo '---WATCHDOG_RUNNING---'; crontab -l 2>/dev/null | grep -q sqm-watchdog && echo 'active' || echo 'inactive'; " +
             "echo '---CRON_CHECK---'; crontab -l 2>/dev/null | grep -c sqm || echo '0'; " +
             $"echo '---SPEEDTEST_CLI---'; SPEEDTEST_SHA256=$(case \"$(uname -m)\" in aarch64|arm64) echo '{ScriptGenerator.ManagedSpeedtestAarch64BinarySha256}' ;; armv7l|armv7) echo '{ScriptGenerator.ManagedSpeedtestArmhfBinarySha256}' ;; x86_64|amd64) echo '{ScriptGenerator.ManagedSpeedtestX86_64BinarySha256}' ;; *) echo 'unsupported' ;; esac); test \"$SPEEDTEST_SHA256\" != 'unsupported' && command -v sha256sum >/dev/null 2>&1 && test -f '{ScriptGenerator.ManagedSpeedtestPath}' && test ! -L '{ScriptGenerator.ManagedSpeedtestPath}' && test -x '{ScriptGenerator.ManagedSpeedtestPath}' && printf '%s  %s\\n' \"$SPEEDTEST_SHA256\" '{ScriptGenerator.ManagedSpeedtestPath}' | sha256sum -c - >/dev/null 2>&1 && '{ScriptGenerator.ManagedSpeedtestPath}' --version 2>/dev/null | head -n 1 | grep -Fq 'Speedtest by Ookla {ScriptGenerator.ManagedSpeedtestCliVersion} ({ScriptGenerator.ManagedSpeedtestBuildId})' && echo 'installed' || echo 'missing'; " +
+            $"echo '---CALIBRATION_ENGINES---'; test -x '{ScriptGenerator.UwnSpeedtestPath}' && echo 'uwnspeedtest'; test -x '{ScriptGenerator.UiSpeedPath}' && echo 'ui-speed'; " +
+            // Scripts that calibrate with Ookla, by name. The page flags any whose WAN has no Ookla
+            // server saved: an earlier build ran Ookla on every WAN.
+            $"echo '---OOKLA_SCRIPTS---'; for f in {SqmDir}/*-speedtest.sh; do [ -f \"$f\" ] && grep -q 'accept-license' \"$f\" && basename \"$f\" -speedtest.sh; done; " +
             "echo '---BC_CHECK---'; command -v bc >/dev/null 2>&1 && echo 'installed' || echo 'missing'; " +
             "echo '---JQ_CHECK---'; command -v jq >/dev/null 2>&1 && echo 'installed' || echo 'missing'; " +
             // Scripts from before the awk change compute rates with bc, which every upgrade
@@ -187,6 +195,14 @@ public class SqmDeploymentService : ISqmDeploymentService
             }
 
             status.SpeedtestCliInstalled = result.success && GetSection(sections, "SPEEDTEST_CLI").Contains("installed");
+            status.CalibrationEnginesChecked = result.success;
+            var engines = GetSection(sections, "CALIBRATION_ENGINES");
+            status.UwnSpeedtestInstalled = result.success && engines.Contains("uwnspeedtest");
+            status.UiSpeedAvailable = result.success && engines.Contains("ui-speed");
+            if (result.success)
+                status.OoklaScripts = new HashSet<string>(
+                    GetSection(sections, "OOKLA_SCRIPTS").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                    StringComparer.OrdinalIgnoreCase);
 
             status.BcInstalled = result.success && GetSection(sections, "BC_CHECK").Contains("installed");
             status.JqInstalled = result.success && GetSection(sections, "JQ_CHECK").Contains("installed");
@@ -217,7 +233,8 @@ public class SqmDeploymentService : ISqmDeploymentService
     /// Call this ONCE before deploying any WANs to handle renamed connections.
     /// </summary>
     public async Task<(bool success, string message, List<string> warnings)> CleanAllSqmScriptsAsync(
-        IReadOnlyCollection<string>? deployInterfaces = null, IReadOnlyCollection<string>? cakeInterfaces = null)
+        IReadOnlyCollection<string>? deployInterfaces = null, IReadOnlyCollection<string>? cakeInterfaces = null,
+        bool keepOoklaCli = true)
     {
         var warnings = new List<string>();
         try
@@ -239,6 +256,10 @@ public class SqmDeploymentService : ISqmDeploymentService
             // Remove all SQM data directories
             await RunCommandAsync(
                 $"rm -rf {SqmDir}/*");
+
+            // Only a WAN with an Ookla server set calibrates on Ookla; its boot script reinstalls the CLI.
+            if (!keepOoklaCli)
+                await RunCommandAsync(RemoveOoklaCliCommand);
 
             var removed = await RemoveCakeRootsAsync(cakeInterfaces ?? Array.Empty<string>());
             var reason = RestoreReason(existing, deployInterfaces, cakeInterfaces ?? Array.Empty<string>(), removed);
@@ -955,6 +976,9 @@ public class SqmDeploymentService : ISqmDeploymentService
             // Remove legacy data files
             await RunCommandAsync(
                 "rm -f /data/sqm-*.sh /data/sqm-*.txt /data/sqm-scripts");
+
+            // The Ookla CLI is installed only for Adaptive SQM calibration
+            await RunCommandAsync(RemoveOoklaCliCommand);
 
             // UniFi's own trees come back on every WAN, CAKE or HTB, so nothing the scripts set stays
             steps.Add("Restoring UniFi's Smart Queues...");
@@ -1724,6 +1748,18 @@ public class SqmDeploymentStatus
 
     /// <summary>Deployed scripts still calculating rates with bc, which every upgrade removes.</summary>
     public int ScriptsUsingBc { get; set; }
+
+    /// <summary>The status read reached the gateway, so the two engine flags below are known, not defaulted.</summary>
+    public bool CalibrationEnginesChecked { get; set; }
+
+    /// <summary>uwnspeedtest is on the gateway: the calibration engine for WANs without an Ookla server.</summary>
+    public bool UwnSpeedtestInstalled { get; set; }
+
+    /// <summary>The firmware's ui-speed is on the gateway: the fallback calibration engine.</summary>
+    public bool UiSpeedAvailable { get; set; }
+
+    /// <summary>Deployed speedtest scripts that calibrate with Ookla, by script name (the sanitized connection name).</summary>
+    public HashSet<string> OoklaScripts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// True when the gateway is unreachable only because this site's on-site agent

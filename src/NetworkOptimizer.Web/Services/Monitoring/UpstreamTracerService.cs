@@ -3035,9 +3035,8 @@ public class UpstreamTracerService
     /// the MonitoringTargets table. Becomes the live source the latency tier probes.
     /// </summary>
     /// <summary>
-    /// What this WAN's traffic costs, from its access technology and whether Data Usage has a cap
-    /// configured for it. Any cap above zero counts: setting one is the operator saying the link is
-    /// metered, whatever the toggle beside it is doing.
+    /// What this WAN's traffic costs, from its access technology and whether Data Usage marks it
+    /// metered (<see cref="WanDataUsageConfig.IsMetered"/>: tracking on, a cap under 1 TB).
     /// </summary>
     private async Task<MeteredProbePolicy.Plan> ResolveProbePlanAsync(
         NetworkOptimizerDbContext db, string wanInterface, CancellationToken ct)
@@ -3046,12 +3045,9 @@ public class UpstreamTracerService
         try
         {
             var key = GatewayWanHelper.WanInterfaceKeyFromKey(wanInterface);
-            var configs = await db.WanDataUsageConfigs.AsNoTracking()
-                .Where(c => c.DataCapGb > 0)
-                .Select(c => c.WanKey)
-                .ToListAsync(ct);
-            metered = configs.Any(k => string.Equals(
-                GatewayWanHelper.WanInterfaceKeyFromKey(k), key, StringComparison.OrdinalIgnoreCase));
+            var configs = await db.WanDataUsageConfigs.AsNoTracking().ToListAsync(ct);
+            metered = configs.Any(c => c.IsMetered && string.Equals(
+                GatewayWanHelper.WanInterfaceKeyFromKey(c.WanKey), key, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception ex)
         {

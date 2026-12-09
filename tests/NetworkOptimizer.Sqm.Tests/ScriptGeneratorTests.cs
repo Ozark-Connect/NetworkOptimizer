@@ -497,7 +497,8 @@ public class ScriptGeneratorTests
             MaxDownloadSpeed = 1000,
             MinDownloadSpeed = 100,
             AbsoluteMaxDownloadSpeed = 1100,
-            PingHost = "1.1.1.1"
+            PingHost = "1.1.1.1",
+            PreferredSpeedtestServerId = "12345"
         });
 
         var script = generator.GenerateBootScript(new Dictionary<string, string>());
@@ -528,7 +529,8 @@ public class ScriptGeneratorTests
             MaxDownloadSpeed = 1000,
             MinDownloadSpeed = 100,
             AbsoluteMaxDownloadSpeed = 1100,
-            PingHost = "1.1.1.1"
+            PingHost = "1.1.1.1",
+            PreferredSpeedtestServerId = "12345"
         });
 
         var script = generator.GenerateBootScript(new Dictionary<string, string>());
@@ -574,7 +576,8 @@ public class ScriptGeneratorTests
             MaxDownloadSpeed = 1000,
             MinDownloadSpeed = 100,
             AbsoluteMaxDownloadSpeed = 1100,
-            PingHost = "1.1.1.1"
+            PingHost = "1.1.1.1",
+            PreferredSpeedtestServerId = "12345"
         });
 
         var script = generator.GenerateBootScript(new Dictionary<string, string>());
@@ -583,6 +586,102 @@ public class ScriptGeneratorTests
         Assert.Contains($"SPEEDTEST_BIN=\"{ScriptGenerator.ManagedSpeedtestPath}\"", speedtest);
         Assert.Contains("speedtest_output=$(\"$SPEEDTEST_BIN\" --accept-license", speedtest);
         Assert.DoesNotContain("speedtest_output=$(speedtest ", speedtest);
+    }
+
+    private static string Generate(bool lean = false, string? serverId = null, ConnectionType type = ConnectionType.DocsisCable) =>
+        new ScriptGenerator(new SqmConfiguration
+        {
+            ConnectionType = type,
+            ConnectionName = "WAN",
+            Interface = "eth8.201",
+            MaxDownloadSpeed = 1000,
+            MinDownloadSpeed = 100,
+            AbsoluteMaxDownloadSpeed = 1100,
+            PingHost = "1.1.1.1",
+            PreferredSpeedtestServerId = serverId,
+            LeanCalibration = lean
+        }).GenerateBootScript(new Dictionary<string, string>()).Replace("\r\n", "\n");
+
+    [Fact]
+    public void GenerateBootScript_WithoutOoklaServer_CalibratesWithUwnspeedtestThenUiSpeed()
+    {
+        var script = Generate();
+        var speedtest = ExtractHeredocSection(script, "SPEEDTEST_EOF");
+
+        Assert.Contains($"UWN_BIN=\"{ScriptGenerator.UwnSpeedtestPath}\"", speedtest);
+        Assert.Contains($"UI_SPEED_BIN=\"{ScriptGenerator.UiSpeedPath}\"", speedtest);
+        Assert.Contains("LEAN_RUN=0", speedtest);
+        Assert.Contains("UWN_ARGS=\"-interface $INTERFACE -download-only -no-loss -streams 20 -servers 4 -duration 6\"", speedtest);
+        Assert.Contains("--report=false", speedtest);
+        Assert.Contains("--intf $INTERFACE", speedtest);
+        // Neither the Ookla binary nor its install appears anywhere in the deploy.
+        Assert.DoesNotContain("SPEEDTEST_BIN", script);
+        Assert.DoesNotContain("install_managed_speedtest", script);
+        Assert.DoesNotContain("--accept-license", script);
+    }
+
+    [Fact]
+    public void GenerateBootScript_LeanRun_AddsTheByteBudgetOnlyWhenTheBinarySupportsIt()
+    {
+        var speedtest = ExtractHeredocSection(Generate(lean: true), "SPEEDTEST_EOF");
+
+        Assert.Contains("LEAN_RUN=1", speedtest);
+        Assert.Contains("\"$UWN_BIN\" -help 2>&1 | grep -q -- '-max-bytes'", speedtest);
+        Assert.Contains("-warmup 0.5 -max-bytes 100000000", speedtest);
+        Assert.Contains("schedule_only=1", speedtest);
+    }
+
+    [Fact]
+    public void GenerateBootScript_WithOoklaServer_RunsOnlyOoklaOnThatServer()
+    {
+        var script = Generate(serverId: "12345");
+        var speedtest = ExtractHeredocSection(script, "SPEEDTEST_EOF");
+
+        Assert.Contains("--server-id=12345", speedtest);
+        Assert.Contains("install_managed_speedtest", script);
+        Assert.DoesNotContain("UWN_BIN", speedtest);
+        Assert.DoesNotContain("UI_SPEED_BIN", speedtest);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("12345")]
+    public void GenerateBootScript_FailedRun_RestoresBeforeTheFloorCanMakeItARate(string? serverId)
+    {
+        var speedtest = ExtractHeredocSection(Generate(serverId: serverId), "SPEEDTEST_EOF");
+
+        var restore = speedtest.IndexOf("restore_last_good_rate \"$engine speedtest failed\"", StringComparison.Ordinal);
+        var floor = speedtest.IndexOf("# Apply minimum floor", StringComparison.Ordinal);
+        Assert.True(restore >= 0 && restore < floor);
+        // Live SQM Status and the SQM Monitor parse "Measured: N Mbps"; only Ookla, the exception, is named after it.
+        Assert.Contains(serverId == null ? "Measured: $download_speed_mbps Mbps\"" : "Measured: $download_speed_mbps Mbps (Ookla)\"", speedtest);
+        // A run that produced nothing leaves measured_mbps empty; it is never parsed as 0.
+        Assert.DoesNotContain("jq .download.bandwidth)", speedtest);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("12345")]
+    public void GenerateBootScript_FailedRunWithNoLastGoodRate_AppliesTheScheduleRate(string? serverId)
+    {
+        var speedtest = ExtractHeredocSection(Generate(serverId: serverId), "SPEEDTEST_EOF");
+
+        // Every deploy clears the result file: a failed first run takes the schedule path, never leaving the probe rate.
+        var fallback = speedtest.IndexOf("there is no last good rate, applying the schedule rate", StringComparison.Ordinal);
+        var blend = speedtest.IndexOf("download_speed_mbps=$baseline_speed", StringComparison.Ordinal);
+        var save = speedtest.IndexOf("> \"$RESULT_FILE\"", StringComparison.Ordinal);
+        Assert.True(fallback >= 0 && fallback < blend && blend < save);
+        Assert.Contains("    schedule_only=1", speedtest);
+    }
+
+    [Fact]
+    public void Starlink_HasNoDefaultOoklaServer()
+    {
+        var config = new SqmConfiguration { ConnectionType = ConnectionType.Starlink, NominalDownloadSpeed = 400, NominalUploadSpeed = 40 };
+        config.ApplyProfileSettings();
+
+        Assert.Null(config.PreferredSpeedtestServerId);
+        Assert.False(config.UsesOokla);
     }
 
     [Fact]

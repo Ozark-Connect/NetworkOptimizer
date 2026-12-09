@@ -802,9 +802,12 @@ Requires Gateway SSH and UniFi Smart Queues.
 - **Congestion Schedule** - default or learned profile, range, severity, upload strength
 - **Congestion Profile Learning** - learns your line's weekly congestion pattern over 7 days
   - Samples wait for an idle WAN and stay clear of scheduled SQM speed tests
-- Morning and evening speed tests, boot delay, ping target, Ookla server override, larger download burst
+- Morning and evening speed tests, boot delay, ping target, larger download burst
+  - Calibration runs download-only (20 streams over 4 servers), falling back to the gateway's own ui-speed; a failed run restores the last good rate
+  - Optional Ookla server ID: calibration runs Ookla on that server instead (for a known-BBR server on a congested line)
   - Each scheduled speed test turns on or off per WAN; with both off, calibration runs only at deploy and gateway boot
-  - The evening speed test is off by default on a WAN with a data cap set in Data Usage
+  - Metered WANs (Fixed LTE/5G, or a Data Usage cap under 1 TB) cap each calibration at 100 MB, and their evening speed test is off by default
+  - Monthly calibration data shown as a share of the WAN's data cap
 - **CAKE download shaper** - per WAN, CAKE in place of HTB for download: fair shares per device
 - **Live SQM Status** per WAN; **Run SQM Adjustment** on demand
 - Deploy, deploy settings only, deploy monitor only, remove (restores UniFi's own Smart Queues); persists through reboots

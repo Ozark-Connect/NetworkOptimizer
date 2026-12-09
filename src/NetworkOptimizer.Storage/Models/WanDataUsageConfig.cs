@@ -48,6 +48,19 @@ public class WanDataUsageConfig
     public double DataCapGb { get; set; }
 
     /// <summary>
+    /// Caps at or above this size are not treated as metered. Wireline caps sit here (1 to 1.25 TB),
+    /// where background measurement is a few percent of the plan; cellular and satellite caps sit far below.
+    /// </summary>
+    public const double MeteredCapCeilingGb = 1000;
+
+    /// <summary>
+    /// Whether this WAN's plan is metered enough for background measurement (Adaptive SQM calibration,
+    /// monitoring probes) to hold back: tracking on, and a cap above 0 and under <see cref="MeteredCapCeilingGb"/>.
+    /// Not mapped (get-only); filter loaded rows with it, not an EF query.
+    /// </summary>
+    public bool IsMetered => Enabled && DataCapGb > 0 && DataCapGb < MeteredCapCeilingGb;
+
+    /// <summary>
     /// Percentage of cap at which to fire a warning alert (1-100)
     /// </summary>
     public int WarningThresholdPercent { get; set; } = 80;
