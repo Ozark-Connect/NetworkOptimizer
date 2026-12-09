@@ -25,9 +25,15 @@ const theme = EditorView.theme({
     '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--text-muted)', border: 'none' },
     '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--bg-hover) 50%, transparent)' },
     '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text-secondary)' },
-    // A click anywhere in a line's fold gutter toggles it, so its padding widens the caret's hit area.
-    '.cm-foldGutter .cm-gutterElement': { paddingRight: '0.5rem' },
-    '.cm-foldGutter .cm-gutterElement:has(span)': { cursor: 'pointer' },
+    // A click on a line's fold gutter element toggles it, so an overlay past its right edge widens the caret's hit
+    // area without moving the gutters. Never padding: it widened the gutter and shifted the code.
+    // The gutter must not clip it (CodeMirror sets overflow: hidden), and an error dot beside it stays on top.
+    '.cm-foldGutter': { overflow: 'visible' },
+    '.cm-foldGutter .cm-gutterElement': { position: 'relative' },
+    '.cm-foldGutter .cm-gutterElement:has(span)::after': {
+        content: '""', position: 'absolute', top: 0, bottom: 0, left: '100%', width: '0.5rem', cursor: 'pointer', zIndex: 1,
+    },
+    '.cm-lint-marker': { position: 'relative', zIndex: 2 },
     '&.cm-focused': { outline: 'none' },
     '&.cm-focused .cm-cursor': { borderLeftColor: 'var(--text-primary)' },
     '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--info-color) 25%, transparent)' },
