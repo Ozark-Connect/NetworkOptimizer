@@ -81,6 +81,14 @@ public static class LanHealthEvidenceBuilder
         InfluxFieldNames.UplinkMloField(2, "tx_rate_kbps"), InfluxFieldNames.UplinkMloField(2, "rx_rate_kbps"),
     ];
 
+    /// <summary>Each MLO member's band and channel: a member that moved either in the hour is left out of its MLO rates.</summary>
+    public static readonly string[] MloStateFields =
+    [
+        InfluxFieldNames.UplinkMloField(0, "radio"), InfluxFieldNames.UplinkMloField(0, "channel"),
+        InfluxFieldNames.UplinkMloField(1, "radio"), InfluxFieldNames.UplinkMloField(1, "channel"),
+        InfluxFieldNames.UplinkMloField(2, "radio"), InfluxFieldNames.UplinkMloField(2, "channel"),
+    ];
+
     /// <summary>events the roll-up reads.</summary>
     public static readonly string[] EventTypes =
     [
@@ -102,6 +110,8 @@ public static class LanHealthEvidenceBuilder
         public IReadOnlyList<(DateTime WindowStart, string DeviceMac, string Field, double? Mean, object? Last, double? First, DateTime? LastAt)> Devices { get; init; } = [];
         /// <summary>The hour's highest reading of each <see cref="DevicePeakFields"/> field.</summary>
         public IReadOnlyList<(DateTime WindowStart, string DeviceMac, string Field, double Max)> DevicePeaks { get; init; } = [];
+        /// <summary>The <see cref="MloStateFields"/> fields that held more than one value in the hour.</summary>
+        public IReadOnlyList<(DateTime WindowStart, string DeviceMac, string Field)> DeviceFieldChanges { get; init; } = [];
         /// <summary>Fabric target id to device MAC.</summary>
         public IReadOnlyDictionary<string, string> TargetDevices { get; init; } = new Dictionary<string, string>();
         /// <summary>(device MAC, SNMP if_name) to port number, from InterfaceNameMaps.</summary>
@@ -685,6 +695,7 @@ public static class LanHealthEvidenceBuilder
     /// <summary>
     /// Each MLO link's peak PHY rate in the hour, the higher of its two directions, with its band and channel from the
     /// hour's last reading and its mean signal. The width is the parent radio's now: Influx keeps no history of it.
+    /// A member that moved band or channel in the hour is left out: its hour mixes two links, and members swap places.
     /// </summary>
     internal static List<MloRate> MloRates(LinkRecord link, HourInputs x)
     {
@@ -695,6 +706,9 @@ public static class LanHealthEvidenceBuilder
         for (var i = 0; i < 3; i++)
         {
             if (rows.FirstOrDefault(r => r.Field == InfluxFieldNames.UplinkMloField(i, "radio")).Last is not string { Length: > 0 } radio) continue;
+            var member = i;
+            if (x.DeviceFieldChanges.Any(c => Mine(c.DeviceMac)
+                && (c.Field == InfluxFieldNames.UplinkMloField(member, "radio") || c.Field == InfluxFieldNames.UplinkMloField(member, "channel")))) continue;
             var tx = InfluxFieldNames.UplinkMloField(i, "tx_rate_kbps");
             var rx = InfluxFieldNames.UplinkMloField(i, "rx_rate_kbps");
             var peak = x.DevicePeaks.Where(p => Mine(p.DeviceMac) && (p.Field == tx || p.Field == rx)).Select(p => p.Max).DefaultIfEmpty(0).Max();

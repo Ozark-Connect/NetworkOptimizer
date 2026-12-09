@@ -287,6 +287,31 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     }
 
     /// <summary>
+    /// The windows in which a <c>device_health</c> field held more than one distinct value: an MLO member that moved band
+    /// or channel mid-window, so its window aggregates mix two links.
+    /// </summary>
+    public async Task<IReadOnlyList<(DateTime WindowStart, string DeviceMac, string Field)>> QueryLanDeviceFieldChangesAsync(
+        DateTime from, DateTime to, TimeSpan window, IReadOnlyList<string> fields, CancellationToken ct = default)
+    {
+        if (!IsConfigured || fields.Count == 0) return Array.Empty<(DateTime, string, string)>();
+        var fieldFilter = string.Join(" or ", fields.Select(f => $"r._field == {FluxLiteral.Quote(f)}"));
+        var flux = $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""device_health"")
+  |> filter(fn: (r) => {fieldFilter})
+  |> window(every: {ToFluxDuration(window)})
+  |> distinct()
+  |> count()
+  |> filter(fn: (r) => r._value > 1)
+";
+        var result = new List<(DateTime, string, string)>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+            result.Add((record.GetStart() is { } s ? s.ToDateTimeUtc() : from, record.GetValueByKey("device_mac") as string ?? "", record.GetValueByKey("_field") as string ?? ""));
+        return result;
+    }
+
+    /// <summary>
     /// The mesh children that recorded <paramref name="parentMac"/> as their uplink parent between the two times: what a
     /// parent's reboot moves, including a child that failed over to another parent meanwhile. Bounded by the caller to minutes.
     /// </summary>
