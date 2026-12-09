@@ -150,15 +150,16 @@ public sealed class PathMapService : IPathMapService
 
     /// <summary>
     /// Where each WAN's traces start, as the Route Map draws it (<see cref="HopLocations.Start"/>): the
-    /// city set by hand for the WAN's public IPv4 address, else GeoLite2's. A WAN without one starts at
-    /// its routes' first placed hop.
+    /// city set by hand for the WAN's public IPv4 address, else GeoLite2's. A WAN behind CGNAT starts where
+    /// the site's public WAN is (<see cref="HopLocations.PlaceableWan"/>). With no public WAN at all, a WAN
+    /// starts at its routes' first placed hop.
     /// </summary>
     private Dictionary<string, PathMapStart> Starts(IReadOnlyList<WanSummary> wans, IReadOnlyDictionary<string, HopLocationSetting> overrides)
     {
         var starts = new Dictionary<string, PathMapStart>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in wans)
         {
-            if (w.IpAddress is not { Length: > 0 } ip || w.IpClass != PublicAddressClass.PublicIPv4) continue;
+            if (HopLocations.PlaceableWan(w, wans)?.IpAddress is not { Length: > 0 } ip) continue;
             if (HopLocations.Start(ip, _geo.Enrich, overrides) is { } at)
                 starts[w.WanInterface] = new PathMapStart(at.City, at.CountryCode, at.Latitude, at.Longitude, w.FriendlyName ?? w.WanInterface);
         }

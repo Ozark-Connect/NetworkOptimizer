@@ -304,6 +304,17 @@ public static class HopLocations
     }
 
     /// <summary>
+    /// The WAN whose address places a trace from <paramref name="wan"/>: itself when its address is public
+    /// IPv4, else the site's public WAN (the primary first). A WAN behind CGNAT (cellular, Starlink) has no
+    /// address to place, and the site is where its public WAN is. Null when no WAN has a public IPv4 address.
+    /// </summary>
+    public static WanSummary? PlaceableWan(WanSummary? wan, IEnumerable<WanSummary> wans)
+    {
+        static bool Placeable(WanSummary? w) => w?.IpAddress is { Length: > 0 } && w.IpClass == PublicAddressClass.PublicIPv4;
+        return Placeable(wan) ? wan : wans.Where(Placeable).OrderByDescending(w => w.IsPrimary).FirstOrDefault();
+    }
+
+    /// <summary>
     /// Where a trace from a WAN starts, for a route map's first point: the city set by hand for the
     /// WAN's address, else GeoLite2's city for it. Null when neither gives a city.
     /// </summary>
