@@ -107,6 +107,64 @@ public class PerfTweaksSfpTests : IDisposable
     }
 
     [Fact]
+    public void Status_At2500_ClockAndLastRunAreOk()
+    {
+        var status = Parse(Eth6Probe());
+
+        Row(status, "sfp-sgmiiplus", "Clock Rate").Should().Be(new HealthCheckResult("Clock Rate", "312.5 MHz", HealthCheckStatus.Ok));
+        Row(status, "sfp-sgmiiplus", "eth6 Speed")!.Status.Should().Be(HealthCheckStatus.Ok);
+        Row(status, "sfp-sgmiiplus", "Last Run").Should().Be(new HealthCheckResult("Last Run", "OK", HealthCheckStatus.Ok));
+    }
+
+    // An empty eth5 cage after Deploy, as read on a UCG-Fiber 6.1.7: the module refused (-EBUSY),
+    // the clock still reads 312.5 MHz, and ethtool reports 10000 with no link.
+    private const string Port6EmptyCageProbe = """
+        ---UDM_BOOT_CHECK---
+        installed
+        ---SFP_QCA_SSDK---
+        loaded
+        ---SFP_PORT6_BOOT_SCRIPT---
+        exists
+        ---SFP_PORT6_MODULE_FILE---
+        exists
+        ---SFP_PORT6_MODULE_LOADED---
+        not-loaded
+        ---SFP_PORT6_CLOCK_RATE---
+        312500000
+        ---SFP_PORT6_SERDES_REG---
+        0x00000070
+        ---SFP_PORT6_ETH5_SPEED---
+        10000Mb/s
+        ---SFP_PORT6_ETH5_LINK---
+        no
+        ---SFP_PORT6_LOG---
+        2026-12-08 20:59:00 - Loading force_uniphy2_sgmiiplus (attempt 1/5)...
+        insmod: ERROR: could not insert module /data/sfp-sgmiiplus/force_uniphy2_sgmiiplus.ko: Device or resource busy
+        2026-12-08 20:59:01 - ERROR: insmod failed with exit code 1
+        """;
+
+    [Fact]
+    public void Status_EmptyCageAfterAFailedLoad_ShowsNoLinkAndTheError()
+    {
+        var status = Parse(Port6EmptyCageProbe);
+
+        status.Tweaks["sfp-sgmiiplus-port6"].IsActive.Should().BeFalse();
+        Row(status, "sfp-sgmiiplus-port6", "Clock Rate").Should().Be(new HealthCheckResult("Clock Rate", "312.5 MHz", HealthCheckStatus.Warning));
+        Row(status, "sfp-sgmiiplus-port6", "eth5 Speed").Should().Be(new HealthCheckResult("eth5 Speed", "No link", HealthCheckStatus.Ok));
+        Row(status, "sfp-sgmiiplus-port6", "Last Run").Should().Be(new HealthCheckResult("Last Run", "Error - check log", HealthCheckStatus.Error));
+    }
+
+    [Fact]
+    public void Status_LastRun_TheLatestResultWins()
+    {
+        var status = Parse(Port6EmptyCageProbe.Replace(
+            "2026-12-08 20:59:01 - ERROR: insmod failed with exit code 1",
+            "2026-12-08 20:59:01 - ERROR: insmod failed with exit code 1\n2026-12-08 21:10:00 - Done"));
+
+        Row(status, "sfp-sgmiiplus-port6", "Last Run")!.Value.Should().Be("OK");
+    }
+
+    [Fact]
     public void Status_OlderModuleLoaded_IsOutdatedAndBlocksTheOtherPort()
     {
         var status = Parse(Eth6Probe(version: ""));

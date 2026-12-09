@@ -340,7 +340,9 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 // the same condition the parser reads its value under (boot script or module present).
                 $"echo '---SFP_PORT6_SERDES_REG---'; if [ -f {OnBootDir}/19-sfp-sgmiiplus-eth5.sh ] || lsmod | grep -q force_uniphy2_sgmiiplus; then busybox devmem 0x07A20218 32 2>/dev/null || echo 'N/A'; else echo 'N/A'; fi; " +
                 "echo '---SFP_PORT6_ETH5_SPEED---'; ethtool eth5 2>/dev/null | grep Speed | awk '{print $2}' || echo 'N/A'; " +
-                "echo '---SFP_PORT6_LOG---'; tail -3 /var/log/sfp-sgmiiplus-eth5.log 2>/dev/null || echo 'no log'; " +
+                // ethtool reports a speed (10000 on eth5) with no link, so the speed row needs this too
+                "echo '---SFP_PORT6_ETH5_LINK---'; ethtool eth5 2>/dev/null | awk '/Link detected:/{print $3}'; " +
+                "echo '---SFP_PORT6_LOG---'; tail -5 /var/log/sfp-sgmiiplus-eth5.log 2>/dev/null || echo 'no log'; " +
                 // SFP SGMII+ Port 7 (eth6 / uniphy1)
                 $"echo '---SFP_BOOT_SCRIPT---'; test -f {OnBootDir}/20-sfp-sgmiiplus.sh && echo 'exists' || echo 'missing'; " +
                 $"echo '---SFP_MODULE_FILE---'; test -f {SfpModuleDir}/force_uniphy1_sgmiiplus.ko && echo 'exists' || echo 'missing'; " +
@@ -349,9 +351,10 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 "echo '---SFP_CLOCK_RATE---'; cat /sys/kernel/debug/clk/uniphy1_gcc_tx_clk/clk_rate 2>/dev/null || echo 'N/A'; " +
                 $"echo '---SFP_SERDES_REG---'; if [ -f {OnBootDir}/20-sfp-sgmiiplus.sh ] || lsmod | grep -q force_uniphy1_sgmiiplus; then busybox devmem 0x07A10218 32 2>/dev/null || echo 'N/A'; else echo 'N/A'; fi; " +
                 "echo '---SFP_ETH6_SPEED---'; ethtool eth6 2>/dev/null | grep Speed | awk '{print $2}' || echo 'N/A'; " +
+                "echo '---SFP_ETH6_LINK---'; ethtool eth6 2>/dev/null | awk '/Link detected:/{print $3}'; " +
                 // SGMII+ v5: module build and mode (plain sysfs reads), the on-disk .ko, flags set by hand
                 SfpModuleStatusCommand() +
-                "echo '---SFP_LOG---'; tail -3 /var/log/sfp-sgmiiplus.log 2>/dev/null || echo 'no log'";
+                "echo '---SFP_LOG---'; tail -5 /var/log/sfp-sgmiiplus.log 2>/dev/null || echo 'no log'";
 
             var result = await RunCommandAsync(combinedCommand, TimeSpan.FromSeconds(25));
             if (!result.success)
@@ -416,6 +419,35 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     /// outdated when the on-disk .ko differs from the embedded one, or the loaded module predates
     /// <see cref="EmbeddedSfpModuleVersion"/> (an older module has no version parameter).
     /// </summary>
+    /// <summary>
+    /// Clock, SerDes and speed rows of an SGMII+ card. The uniphy clock idles at 312.5 MHz at stock
+    /// SGMII 1G too, so the clock alone proves nothing: it is green only with the SGMII+ SerDes value.
+    /// ethtool reports a speed with no link (10000 on eth5), so "Link detected: no" wins over it.
+    /// </summary>
+    internal static void AddSfpLinkRows(TweakDeploymentStatus tweak, string iface, string clockRate,
+        string serdesReg, bool isSgmiiPlus, bool isSgmii, string ethSpeed, string linkDetected)
+    {
+        if (clockRate != "N/A")
+        {
+            var clockLabel = clockRate == "312500000" ? "312.5 MHz" : clockRate == "125000000" ? "125 MHz (1 Gbps)" : $"{clockRate} Hz";
+            var clockStatus = clockRate != "312500000" ? HealthCheckStatus.Error
+                : isSgmiiPlus ? HealthCheckStatus.Ok : HealthCheckStatus.Warning;
+            tweak.HealthChecks.Add(new("Clock Rate", clockLabel, clockStatus));
+        }
+
+        if (serdesReg != "n/a")
+        {
+            var regDisplay = FormatHexRegister(serdesReg);
+            var regLabel = isSgmiiPlus ? $"{regDisplay} (SGMII+)" : isSgmii ? $"{regDisplay} (SGMII)" : regDisplay;
+            tweak.HealthChecks.Add(new("SerDes Register", regLabel, isSgmiiPlus ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
+        }
+
+        if (linkDetected == "no" || ethSpeed == "Unknown!")
+            tweak.HealthChecks.Add(new($"{iface} Speed", "No link", HealthCheckStatus.Ok));
+        else if (ethSpeed != "N/A" && ethSpeed.Length > 0)
+            tweak.HealthChecks.Add(new($"{iface} Speed", FormatLinkSpeed(ethSpeed), ethSpeed.Contains("2500") ? HealthCheckStatus.Ok : HealthCheckStatus.Warning));
+    }
+
     private static void ApplySfpModuleStatus(Dictionary<string, string> sections, SfpPort port,
         TweakDeploymentStatus tweak, bool moduleLoaded, bool moduleExists, PerfTweaksStatus status)
     {
@@ -446,6 +478,22 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             tweak.HealthChecks.Add(new("Module Version",
                 outdated ? $"{shown}, update available" : shown,
                 outdated ? HealthCheckStatus.Warning : HealthCheckStatus.Ok));
+        }
+
+        // Our loader's last result; the deploy notice goes away, this row stays. Latest line wins.
+        if (tweak.BootScriptDeployed)
+        {
+            var logTail = GetSection(sections, $"{port.Prefix}LOG").Split('\n');
+            Array.Reverse(logTail);
+            switch (ClassifySfpLoaderLog(string.Join('\n', logTail)).Outcome)
+            {
+                case SfpLoaderOutcome.Failed:
+                    tweak.HealthChecks.Add(new("Last Run", "Error - check log", HealthCheckStatus.Error));
+                    break;
+                case SfpLoaderOutcome.Verified or SfpLoaderOutcome.AlreadyLoaded:
+                    tweak.HealthChecks.Add(new("Last Run", "OK", HealthCheckStatus.Ok));
+                    break;
+            }
         }
 
         var portFlags = GetSection(sections, $"{port.Prefix}FLAGS").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -691,23 +739,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             sfpPort6Status.HealthChecks.Add(new("qca-ssdk", sfpQcaSsdkLoaded ? "Loaded" : "Missing (required)", sfpQcaSsdkLoaded ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
             sfpPort6Status.HealthChecks.Add(new("Module File", sfpPort6ModuleExists ? $"{SfpModuleDir}/" : "Missing", sfpPort6ModuleExists ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
 
-            if (port6ClockRate != "N/A")
-            {
-                var clockLabel = port6ClockRate == "312500000" ? "312.5 MHz (2.5 Gbps)" : port6ClockRate == "125000000" ? "125 MHz (1 Gbps)" : $"{port6ClockRate} Hz";
-                sfpPort6Status.HealthChecks.Add(new("Clock Rate", clockLabel, port6ClockRate == "312500000" ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
-            }
-
-            if (port6SerdesReg != "n/a")
-            {
-                var regDisplay = FormatHexRegister(port6SerdesReg);
-                var regLabel = isSgmiiPlus ? $"{regDisplay} (SGMII+)" : isSgmii ? $"{regDisplay} (SGMII)" : regDisplay;
-                sfpPort6Status.HealthChecks.Add(new("SerDes Register", regLabel, isSgmiiPlus ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
-            }
-
-            if (port6EthSpeed != "N/A" && port6EthSpeed != "Unknown!")
-                sfpPort6Status.HealthChecks.Add(new("eth5 Speed", FormatLinkSpeed(port6EthSpeed), port6EthSpeed.Contains("2500") ? HealthCheckStatus.Ok : HealthCheckStatus.Warning));
-            else if (port6EthSpeed == "Unknown!")
-                sfpPort6Status.HealthChecks.Add(new("eth5 Speed", "No link", HealthCheckStatus.Ok));
+            AddSfpLinkRows(sfpPort6Status, "eth5", port6ClockRate, port6SerdesReg, isSgmiiPlus, isSgmii,
+                port6EthSpeed, GetSection(sections, "SFP_PORT6_ETH5_LINK").Trim());
 
             if (sfpPort6ModuleLoaded && !is25g && port6ClockRate != "N/A")
             {
@@ -739,23 +772,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             sfpStatus.HealthChecks.Add(new("qca-ssdk", sfpQcaSsdkLoaded ? "Loaded" : "Missing (required)", sfpQcaSsdkLoaded ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
             sfpStatus.HealthChecks.Add(new("Module File", sfpModuleExists ? $"{SfpModuleDir}/" : "Missing", sfpModuleExists ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
 
-            if (clockRate != "N/A")
-            {
-                var clockLabel = clockRate == "312500000" ? "312.5 MHz (2.5 Gbps)" : clockRate == "125000000" ? "125 MHz (1 Gbps)" : $"{clockRate} Hz";
-                sfpStatus.HealthChecks.Add(new("Clock Rate", clockLabel, clockRate == "312500000" ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
-            }
-
-            if (serdesReg != "n/a")
-            {
-                var regDisplay = FormatHexRegister(serdesReg);
-                var regLabel = isSgmiiPlus ? $"{regDisplay} (SGMII+)" : isSgmii ? $"{regDisplay} (SGMII)" : regDisplay;
-                sfpStatus.HealthChecks.Add(new("SerDes Register", regLabel, isSgmiiPlus ? HealthCheckStatus.Ok : HealthCheckStatus.Error));
-            }
-
-            if (ethSpeed != "N/A" && ethSpeed != "Unknown!")
-                sfpStatus.HealthChecks.Add(new("eth6 Speed", FormatLinkSpeed(ethSpeed), ethSpeed.Contains("2500") ? HealthCheckStatus.Ok : HealthCheckStatus.Warning));
-            else if (ethSpeed == "Unknown!")
-                sfpStatus.HealthChecks.Add(new("eth6 Speed", "No link", HealthCheckStatus.Ok));
+            AddSfpLinkRows(sfpStatus, "eth6", clockRate, serdesReg, isSgmiiPlus, isSgmii,
+                ethSpeed, GetSection(sections, "SFP_ETH6_LINK").Trim());
 
             if (sfpModuleLoaded && !is25g && clockRate != "N/A")
             {

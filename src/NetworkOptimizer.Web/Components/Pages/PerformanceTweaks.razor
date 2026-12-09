@@ -231,25 +231,9 @@
         </div>
     }
 
-    @if (!string.IsNullOrEmpty(_deployMessage))
+    @if (_messageTweakId == null)
     {
-        <div class="alert alert-danger pt-multiline">
-            @_deployMessage
-        </div>
-    }
-
-    @if (!string.IsNullOrEmpty(_deployNotice))
-    {
-        <div class="alert alert-warning pt-multiline">
-            @_deployNotice
-        </div>
-    }
-
-    @if (!string.IsNullOrEmpty(_removeMessage))
-    {
-        <div class="alert alert-warning pt-multiline">
-            @_removeMessage
-        </div>
+        @ResultMessages
     }
 
     <!-- Tweak Cards -->
@@ -533,6 +517,12 @@
                                 <div>@step</div>
                             }
                         </div>
+                    }
+
+                    <!-- Deploy / Remove result, in the card that ran it -->
+                    @if (_messageTweakId == def.Id)
+                    {
+                        <div style="margin-top: 0.75rem;">@ResultMessages</div>
                     }
                 </div>
             </div>
@@ -1265,13 +1255,40 @@ ls -la /var/config/run-syslog.sh</code></pre>
         _showDeployConfirm = true;
     }
 
-    private async Task ConfirmDeploy()
+    private RenderFragment ResultMessages => __builder =>
     {
+        @if (!string.IsNullOrEmpty(_deployMessage))
+        {
+            <div class="alert alert-danger pt-multiline">
+                @_deployMessage
+            </div>
+        }
+        @if (!string.IsNullOrEmpty(_deployNotice))
+        {
+            <div class="alert alert-warning pt-multiline">
+                @_deployNotice
+            </div>
+        }
+        @if (!string.IsNullOrEmpty(_removeMessage))
+        {
+            <div class="alert alert-warning pt-multiline">
+                @_removeMessage
+            </div>
+        }
+    };
+
+    // The tweak whose card shows the deploy/remove result; null shows it at the top of the page.
+    private string? _messageTweakId;
+
+    private async Task ConfirmDeploy()    {
         if (!_allConfirmed) return;
         _showDeployConfirm = false;
         // The firmware and UDM Boot gates cover new deploys only; an installed tweak stays updatable.
         if (!_pendingDeployIsUpdate && !_canDeploy)
+        {
+            ClearResultMessages(_pendingDeployTweakId);
             _deployMessage = _status?.FirmwareSupported != true ? "Unsupported firmware" : "Install UDM Boot first";
+        }
         else if (_pendingDeployTweakId != null)
             await DeployTweak(_pendingDeployTweakId);
         _pendingDeployTweakId = null;
@@ -1306,8 +1323,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
     private async Task DeployTweak(string tweakId)
     {
         _deployingTweakId = tweakId;
-        _deployMessage = null;
-        _deployNotice = null;
+        ClearResultMessages(tweakId);
         _deploySteps.Clear();
         StateHasChanged();
 
@@ -1341,10 +1357,19 @@ ls -la /var/config/run-syslog.sh</code></pre>
         }
     }
 
+    // One result at a time, so a message never sits in one card while another card's result shows.
+    private void ClearResultMessages(string? tweakId)
+    {
+        _deployMessage = null;
+        _deployNotice = null;
+        _removeMessage = null;
+        _messageTweakId = tweakId;
+    }
+
     private async Task RemoveTweak(string tweakId)
     {
         _removingTweakId = tweakId;
-        _removeMessage = null;
+        ClearResultMessages(tweakId);
         StateHasChanged();
 
         try
