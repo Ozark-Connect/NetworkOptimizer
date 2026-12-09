@@ -887,7 +887,7 @@ public static class LanHealthDetectors
     // ---- Speed tests across the link vs the norm for their path shape ----
     internal static LinkFinding? SpeedTestBelowNorm(LinkEvidence ev)
     {
-        var tests = ev.SpeedTests.Where(t => !t.DuringIncident && t.NormDownMbps is > 0).ToList();
+        var tests = ev.SpeedTests.Where(t => !t.DuringIncident && t.ShareOfNorm != null).ToList();
         if (tests.Count < 2) return null;
         var ratio = tests.Average(t => t.ShareOfNorm!.Value);
         if (ratio >= SlowSpeedTestShare) return null;
