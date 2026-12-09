@@ -493,6 +493,8 @@ public class SpeedTestRepository : ISpeedTestRepository
                 existing.SpeedtestMorningMinute = config.SpeedtestMorningMinute;
                 existing.SpeedtestEveningHour = config.SpeedtestEveningHour;
                 existing.SpeedtestEveningMinute = config.SpeedtestEveningMinute;
+                existing.SpeedtestMorningEnabled = config.SpeedtestMorningEnabled;
+                existing.SpeedtestEveningEnabled = config.SpeedtestEveningEnabled;
                 existing.BaselineLatencyMs = config.BaselineLatencyMs;
                 existing.LatencyThresholdMs = config.LatencyThresholdMs;
                 existing.CongestionSeverity = config.CongestionSeverity;

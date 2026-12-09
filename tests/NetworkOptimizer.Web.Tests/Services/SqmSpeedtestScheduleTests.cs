@@ -5,7 +5,7 @@ using Xunit;
 
 namespace NetworkOptimizer.Web.Tests.Services;
 
-/// <summary>Adaptive SQM's speed test schedule: a WAN with a data cap runs the morning test only.</summary>
+/// <summary>Adaptive SQM's speed test schedule: per-test on/off, and the evening test off by default on a capped WAN.</summary>
 public class SqmSpeedtestScheduleTests
 {
     private static readonly List<WanInterfaceInfo> Wans =
@@ -21,10 +21,22 @@ public class SqmSpeedtestScheduleTests
     ];
 
     [Fact]
-    public void Cron_ACappedWanRunsTheMorningTestOnly()
+    public void Cron_OneEntryPerTestThatRuns()
     {
-        SqmSpeedtestSchedule.Cron(5, 52, 18, 18, capped: false).Should().Equal("52 5 * * *", "18 18 * * *");
-        SqmSpeedtestSchedule.Cron(5, 52, 18, 18, capped: true).Should().Equal("52 5 * * *");
+        SqmSpeedtestSchedule.Cron(5, 52, true, 18, 18, true).Should().Equal("52 5 * * *", "18 18 * * *");
+        SqmSpeedtestSchedule.Cron(5, 52, true, 18, 18, false).Should().Equal("52 5 * * *");
+        SqmSpeedtestSchedule.Cron(5, 52, false, 18, 18, true).Should().Equal("18 18 * * *");
+        SqmSpeedtestSchedule.Cron(5, 52, false, 18, 18, false).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null, false, true)]
+    [InlineData(null, true, false)]   // a capped WAN: off by default
+    [InlineData(true, true, true)]    // the user's choice wins over the cap
+    [InlineData(false, false, false)]
+    public void EveningRuns_UserChoiceElseOffWhenCapped(bool? choice, bool capped, bool runs)
+    {
+        SqmSpeedtestSchedule.EveningRuns(choice, capped).Should().Be(runs);
     }
 
     [Fact]
@@ -34,5 +46,16 @@ public class SqmSpeedtestScheduleTests
         SqmSpeedtestSchedule.CapGb("eth4", Wans, Configs).Should().BeNull("a cap of 0 is no cap");
         SqmSpeedtestSchedule.CapGb("eth9", Wans, Configs).Should().BeNull("an interface the console does not list");
         SqmSpeedtestSchedule.CapGb(null, Wans, Configs).Should().BeNull();
+    }
+
+    [Fact]
+    public void ScheduledSpeedtestTimes_SkipsTestsTurnedOff_KeepsAnAutomaticEvening()
+    {
+        var wan = new SqmWanConfiguration { SpeedtestMorningHour = 6, SpeedtestEveningHour = 18, SpeedtestEveningMinute = 30 };
+        wan.ScheduledSpeedtestTimes().Should().Equal((6, 0), (18, 30));
+
+        wan.SpeedtestMorningEnabled = false;
+        wan.SpeedtestEveningEnabled = false;
+        wan.ScheduledSpeedtestTimes().Should().BeEmpty();
     }
 }

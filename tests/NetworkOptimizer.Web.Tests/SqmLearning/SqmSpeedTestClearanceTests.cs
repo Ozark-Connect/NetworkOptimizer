@@ -54,6 +54,18 @@ public class SqmSpeedTestClearanceTests
     }
 
     [Fact]
+    public void HoldReason_SkipsATestTurnedOff_KeepsAnAutomaticEvening()
+    {
+        var off = new[] { new SqmWanConfiguration { Enabled = true, SpeedtestMorningHour = 6, SpeedtestMorningEnabled = false,
+            SpeedtestEveningHour = 18, SpeedtestEveningMinute = 30, SpeedtestEveningEnabled = false } };
+        var auto = new[] { new SqmWanConfiguration { Enabled = true, SpeedtestEveningHour = 18, SpeedtestEveningMinute = 30 } };
+
+        SqmSpeedTestClearance.HoldReason(At("06:00:00"), off).Should().BeNull();
+        SqmSpeedTestClearance.HoldReason(At("18:30:00"), off).Should().BeNull();
+        SqmSpeedTestClearance.HoldReason(At("18:30:00"), auto).Should().NotBeNull("a cap may or may not have turned it off");
+    }
+
+    [Fact]
     public void Parse_ReadsTimeAndRunningFlag()
     {
         var reading = SqmSpeedTestClearance.Parse("time=05:59:42\nsqm_speedtest=1\n");

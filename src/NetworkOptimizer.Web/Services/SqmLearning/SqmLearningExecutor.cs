@@ -372,17 +372,13 @@ public class SqmLearningExecutor
     }
 
     /// <summary>
-    /// True when one of the WAN's two scheduled Adaptive SQM speed tests (saved as gateway-local
+    /// True when one of the WAN's scheduled Adaptive SQM speed tests (saved as gateway-local
     /// times) is due within <paramref name="windowMinutes"/> of the gateway's clock.
     /// </summary>
     internal static bool ScheduledProbeImminent(int hour, int minute, SqmWanConfiguration wanConfig, int windowMinutes)
     {
         var now = hour * 60 + minute;
-        foreach (var due in new[]
-                 {
-                     wanConfig.SpeedtestMorningHour * 60 + wanConfig.SpeedtestMorningMinute,
-                     wanConfig.SpeedtestEveningHour * 60 + wanConfig.SpeedtestEveningMinute,
-                 })
+        foreach (var due in wanConfig.ScheduledSpeedtestTimes().Select(t => t.Hour * 60 + t.Minute))
         {
             var ahead = ((due - now) % 1440 + 1440) % 1440;
             if (ahead <= windowMinutes) return true;

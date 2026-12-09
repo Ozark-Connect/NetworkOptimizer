@@ -321,6 +321,8 @@ public class ScriptGenerator
             }
         }
         exclusionCheck.Append(" ]; then $PING_SCRIPT >> $LOG_FILE 2>&1; fi");
+        // Never "if [ ]" for an empty schedule: an empty test is false, so the ping adjustment would never run.
+        var pingCommand = _config.SpeedtestSchedule.Count > 0 ? exclusionCheck.ToString() : "$PING_SCRIPT >> $LOG_FILE 2>&1";
 
         // Add speedtest and ping cron jobs
         sb.AppendLine("# Add speedtest and ping cron jobs");
@@ -329,7 +331,7 @@ public class ScriptGenerator
         {
             sb.Append($"; echo \"{schedule} {cronEnv} $SPEEDTEST_SCRIPT >> $LOG_FILE 2>&1\"");
         }
-        sb.Append($"; echo \"*/{_config.PingAdjustmentInterval} * * * * {cronEnv} {exclusionCheck}\"");
+        sb.Append($"; echo \"*/{_config.PingAdjustmentInterval} * * * * {cronEnv} {pingCommand}\"");
         sb.AppendLine(") | crontab -");
         sb.AppendLine("echo \"[$(date)] Cron jobs configured for $SQM_NAME\" >> $LOG_FILE");
         sb.AppendLine();

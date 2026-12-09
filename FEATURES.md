@@ -803,7 +803,8 @@ Requires Gateway SSH and UniFi Smart Queues.
 - **Congestion Profile Learning** - learns your line's weekly congestion pattern over 7 days
   - Samples wait for an idle WAN and stay clear of scheduled SQM speed tests
 - Morning and evening speed tests, boot delay, ping target, Ookla server override, larger download burst
-  - A WAN with a data cap set in Data Usage runs the morning speed test only
+  - Each scheduled speed test turns on or off per WAN; with both off, calibration runs only at deploy and gateway boot
+  - The evening speed test is off by default on a WAN with a data cap set in Data Usage
 - **CAKE download shaper** - per WAN, CAKE in place of HTB for download: fair shares per device
 - **Live SQM Status** per WAN; **Run SQM Adjustment** on demand
 - Deploy, deploy settings only, deploy monitor only, remove (restores UniFi's own Smart Queues); persists through reboots

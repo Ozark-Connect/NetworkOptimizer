@@ -5003,10 +5003,16 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<bool>("RateProportionalDownloadBurst")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("SpeedtestEveningEnabled")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("SpeedtestEveningHour")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("SpeedtestEveningMinute")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("SpeedtestMorningEnabled")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("SpeedtestMorningHour")
