@@ -164,6 +164,34 @@ public sealed class LanHealthEngine
         }
     }
 
+    private string _portState = "";
+
+    /// <summary>
+    /// True when the console's device list (its own 15 s cache) shows a port's speed, negotiation or
+    /// link state, or a device's uplink speed, other than the topology was built from.
+    /// </summary>
+    private async Task<bool> PortsChangedSinceTopologyAsync(CancellationToken ct)
+    {
+        if (_topology == null || _connection().Client is not { } client) return false;
+        try
+        {
+            var devices = await client.GetDevicesAsync(ct);
+            return devices is { Count: > 0 } && PortState(devices) != _portState;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LAN Health: port check failed for {Site}", _slug);
+            return false;
+        }
+    }
+
+    /// <summary>Each device's port speed, autonegotiation and link state, and its uplink speed, as one comparable string.</summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "Reads port_table and uplink speed fields")]
+    internal static string PortState(IEnumerable<UniFiDeviceResponse> devices) => string.Join(';',
+        devices.Where(d => !string.IsNullOrEmpty(d.Mac)).OrderBy(d => LanLinkBuilder.Mac(d.Mac), StringComparer.Ordinal)
+            .Select(d => $"{LanLinkBuilder.Mac(d.Mac)}^{d.Uplink?.Speed}|" + string.Join(',',
+                (d.PortTable ?? []).OrderBy(p => p.PortIdx).Select(p => $"{p.PortIdx}:{p.Speed}:{(p.Autoneg ? 'a' : 'f')}:{(p.Up ? 'u' : 'd')}"))));
+
     /// <summary>Reads the console and the site database for the current topology, cached briefly.</summary>
     public async Task<Topology?> GetTopologyAsync(CancellationToken ct, bool force = false)
     {
@@ -302,6 +330,7 @@ public sealed class LanHealthEngine
             SubtreeAps = subtreeAps,
         };
         _topologyAt = DateTime.UtcNow;
+        _portState = PortState(devices);
         // Wired clients by the port they sit on, named as the links name it ("Switch A Port 3").
         var portName = devices.Where(d => !string.IsNullOrEmpty(d.Mac)).GroupBy(d => LanLinkBuilder.Mac(d.Mac)).ToDictionary(g => g.Key, g => g.First().Name ?? g.Key);
         string PortLabel(string mac, int port) => $"{portName.GetValueOrDefault(LanLinkBuilder.Mac(mac)) ?? mac} Port {port}";
@@ -891,9 +920,9 @@ public sealed class LanHealthEngine
     public async Task<LanHealthReport> GetReportAsync(int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct, bool labelZone = false)
     {
         var key = $"{hours}|{zone.Id}|{format}|{labelZone}";
-        // A Change Control change since the topology was read drops both caches, so a fixed setting
-        // clears its finding on the next reload instead of after the 2-minute console cache.
-        var changed = await ConfigChangedSinceTopologyAsync(ct);
+        // A Change Control change, or a port speed, negotiation or link change made in the console, since
+        // the topology was read drops both caches, so the next reload shows it instead of after the 2-minute cache.
+        var changed = await ConfigChangedSinceTopologyAsync(ct) || await PortsChangedSinceTopologyAsync(ct);
         // A speed test that landed since drops the report too, so it shows on its links on the next reload.
         var newestTest = await NewestSpeedTestIdAsync(ct);
         if (changed || newestTest != _reportsNewestTestId)
