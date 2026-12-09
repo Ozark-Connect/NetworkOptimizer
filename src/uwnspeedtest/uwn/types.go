@@ -1,5 +1,7 @@
 package uwn
 
+import "time"
+
 // Server represents a UWN speed test server from the discovery API.
 type Server struct {
 	URL         string  `json:"url"`
@@ -29,8 +31,10 @@ type UwnConfig struct {
 	DownloadOnly bool
 	UploadOnly   bool
 	TimeoutSecs  int
-	StartAt      int64 // Unix timestamp to synchronize throughput start (0 = start immediately)
-	LossSecs     int   // Idle packet loss phase length (0 = skip)
-	NoLoss       bool  // Skip all packet loss probing
-	LossTarget   string // host:port the loss probes connect to (set after server selection)
+	StartAt      int64         // Unix timestamp to synchronize throughput start (0 = start immediately)
+	LossSecs     int           // Idle packet loss phase length (0 = skip)
+	NoLoss       bool          // Skip all packet loss probing
+	LossTarget   string        // host:port the loss probes connect to (set after server selection)
+	Warmup       time.Duration // Unmeasured TCP ramp-up before each throughput phase (0 = DefaultWarmup)
+	MaxBytes     int64         // Byte budget per throughput phase, warmup included (0 = no budget)
 }

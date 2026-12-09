@@ -41,6 +41,9 @@ type ThroughputResult struct {
 	// Measurement window (after warmup), for matching the WAN's own counters to the test.
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	// Capped: a byte budget ended the run before the minimum measurement window, so Bps is not
+	// a usable rate. Omitted when false, so a run without a budget prints the same JSON as before.
+	Capped bool `json:"capped,omitempty"`
 }
 
 // LossResult holds packet loss measured by a probe burst. For "tcp_connect", a connect that

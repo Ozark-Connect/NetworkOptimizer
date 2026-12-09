@@ -16,7 +16,11 @@ import (
 const (
 	uploadSize   = 2_000_000   // 2 MB per upload request
 	downloadSize = 104_857_600 // 100 MB per download request (matches ui-speed)
-	warmupTime   = 2 * time.Second // TCP ramp-up before measurement starts
+	// DefaultWarmup is the unmeasured TCP ramp-up before each phase when the caller sets none.
+	DefaultWarmup = 2 * time.Second
+	// MinMeasured is the shortest window a byte budget may leave and still report a usable rate.
+	MinMeasured = 1 * time.Second
+	budgetPoll  = 20 * time.Millisecond
 )
 
 // MeasureThroughput runs concurrent download or upload workers distributed
@@ -24,7 +28,11 @@ const (
 // connection pooling and large TCP buffers for high-BDP links.
 func MeasureThroughput(ctx context.Context, isUpload bool, cfg UwnConfig, servers []Server, token string) (*speedtest.ThroughputResult, error) {
 	duration := time.Duration(cfg.DurationSecs) * time.Second
-	ctx, cancel := context.WithTimeout(ctx, warmupTime+duration+5*time.Second)
+	warmup := cfg.Warmup
+	if warmup <= 0 {
+		warmup = DefaultWarmup
+	}
+	ctx, cancel := context.WithTimeout(ctx, warmup+duration+5*time.Second)
 	defer cancel()
 
 	// Shared transport: connection pooling across all workers, large buffers
@@ -50,6 +58,12 @@ func MeasureThroughput(ctx context.Context, isUpload bool, cfg UwnConfig, server
 
 	stopCh := make(chan struct{})
 
+	// Byte budget: totalBytes counts the whole phase, warmup included, and is never reset.
+	budgetCh := make(chan struct{})
+	var budgetOnce sync.Once
+	overBudget := func() bool { return cfg.MaxBytes > 0 && totalBytes.Load() >= cfg.MaxBytes }
+	spendBudget := func() { budgetOnce.Do(func() { close(budgetCh) }) }
+
 	// Launch throughput workers, distributed round-robin across servers
 	for w := 0; w < cfg.Streams; w++ {
 		server := servers[w%len(servers)]
@@ -63,6 +77,8 @@ func MeasureThroughput(ctx context.Context, isUpload bool, cfg UwnConfig, server
 			for {
 				select {
 				case <-stopCh:
+					return
+				case <-budgetCh:
 					return
 				case <-ctx.Done():
 					return
@@ -139,6 +155,11 @@ func MeasureThroughput(ctx context.Context, isUpload bool, cfg UwnConfig, server
 						n, err := resp.Body.Read(buf)
 						if n > 0 {
 							totalBytes.Add(int64(n))
+						}
+						if overBudget() {
+							spendBudget()
+							resp.Body.Close()
+							return
 						}
 						if err != nil {
 							break
@@ -221,16 +242,44 @@ func MeasureThroughput(ctx context.Context, isUpload bool, cfg UwnConfig, server
 
 	// TCP warmup: let connections ramp (slow-start, window scaling) before measuring.
 	// This matches ui-speed behavior where discovery/latency pre-warms connections.
-	select {
-	case <-ctx.Done():
-		close(stopCh)
-		wg.Wait()
-		return nil, ctx.Err()
-	case <-time.After(warmupTime):
+	if cfg.MaxBytes <= 0 {
+		select {
+		case <-ctx.Done():
+			close(stopCh)
+			wg.Wait()
+			return nil, ctx.Err()
+		case <-time.After(warmup):
+		}
+	} else {
+		// Upload bytes are counted outside the workers, so the budget is also polled here.
+		warmupEnd := time.Now().Add(warmup)
+	warmupLoop:
+		for time.Now().Before(warmupEnd) {
+			select {
+			case <-ctx.Done():
+				close(stopCh)
+				wg.Wait()
+				return nil, ctx.Err()
+			case <-budgetCh:
+				break warmupLoop
+			case <-time.After(min(budgetPoll, time.Until(warmupEnd))):
+				if overBudget() {
+					spendBudget()
+				}
+			}
+		}
+		select {
+		case <-budgetCh:
+			// The budget ran out before measurement began: nothing usable to report.
+			close(stopCh)
+			wg.Wait()
+			return &speedtest.ThroughputResult{Capped: true}, nil
+		default:
+		}
 	}
 
-	// Reset counters so measurement starts clean after warmup
-	totalBytes.Store(0)
+	// Measurement starts after warmup; bytes before this point are not reported
+	warmupBytes := totalBytes.Load()
 	latencyMu.Lock()
 	loadedLatencies = loadedLatencies[:0]
 	latencyMu.Unlock()
@@ -259,17 +308,27 @@ func MeasureThroughput(ctx context.Context, isUpload bool, cfg UwnConfig, server
 
 	// Sample throughput at regular intervals
 	var mbpsSamples []float64
-	var lastBytes int64
+	lastBytes := warmupBytes
 	start := time.Now()
 	lastTime := start
+	budgetSpent := false
 
+sampleLoop:
 	for time.Since(start) < duration {
 		select {
 		case <-ctx.Done():
 			close(stopCh)
 			wg.Wait()
 			return nil, ctx.Err()
+		case <-budgetCh:
+			budgetSpent = true
+			break sampleLoop
 		case <-time.After(speedtest.SampleInterval):
+		}
+		if overBudget() {
+			spendBudget()
+			budgetSpent = true
+			break
 		}
 
 		now := time.Now()
@@ -292,7 +351,10 @@ func MeasureThroughput(ctx context.Context, isUpload bool, cfg UwnConfig, server
 	wg.Wait()
 	<-lossDone
 
-	finalBytes := totalBytes.Load()
+	finalBytes := totalBytes.Load() - warmupBytes
+	if budgetSpent {
+		return budgetResult(finalBytes, measuredTo.Sub(measuredFrom), loss, &measuredFrom, &measuredTo), nil
+	}
 	if len(mbpsSamples) == 0 {
 		return &speedtest.ThroughputResult{Bytes: finalBytes, Loss: loss, StartedAt: &measuredFrom, EndedAt: &measuredTo}, nil
 	}
@@ -319,4 +381,15 @@ func MeasureThroughput(ctx context.Context, isUpload bool, cfg UwnConfig, server
 		StartedAt:       &measuredFrom,
 		EndedAt:         &measuredTo,
 	}, nil
+}
+
+// budgetResult reports a phase a byte budget ended early. The rate is bytes over the window it
+// covered; under MinMeasured the window is too short to trust, so the result is marked Capped.
+func budgetResult(bytes int64, window time.Duration, loss *speedtest.LossResult, from, to *time.Time) *speedtest.ThroughputResult {
+	r := &speedtest.ThroughputResult{Bytes: bytes, Loss: loss, StartedAt: from, EndedAt: to}
+	if window > 0 {
+		r.Bps = float64(bytes) * 8.0 / window.Seconds()
+	}
+	r.Capped = window < MinMeasured
+	return r
 }
