@@ -39,8 +39,8 @@ public sealed record SpeedReading(DateTime At, int SpeedMbps, bool? FullDuplex, 
 /// <summary>A mesh backhaul reading at a time; <paramref name="MloRates"/> holds each MLO link's hour.</summary>
 public sealed record MeshReading(DateTime At, int? SignalDbm, long? TxRateKbps, int? MloMembers, string? ParentMac, IReadOnlyList<MloRate>? MloRates = null);
 
-/// <summary>One MLO link's hour: its band, channel, width, and peak PHY rate (Kbps, the higher direction).</summary>
-public sealed record MloRate(string Radio, int? Channel, int? WidthMhz, long PeakKbps);
+/// <summary>One MLO link's hour: its band, channel, width, peak PHY rate (Kbps, the higher direction), and mean signal.</summary>
+public sealed record MloRate(string Radio, int? Channel, int? WidthMhz, long PeakKbps, int? SignalDbm = null);
 
 /// <summary>
 /// A speed test that crossed the link; the result id, device, and direction serve the link page's Speed Tests card.

@@ -293,6 +293,8 @@ public sealed class LinkRecord
     public PortConfig UpstreamPort { get; init; } = new();
     public PortConfig? DownstreamPort { get; init; }
     public List<MloMember> Mlo { get; init; } = [];
+    /// <summary>The mesh child's firmware version: it reads the backhaul signal, and 8.9.x reads MLO links on another basis.</summary>
+    public string? MeshFirmware { get; init; }
     public int? MeshSignalDbm { get; init; }
     public long? MeshTxRateKbps { get; init; }
     /// <summary>The mesh uplink's radio (ng, na, 6e), for the band's signal levels.</summary>

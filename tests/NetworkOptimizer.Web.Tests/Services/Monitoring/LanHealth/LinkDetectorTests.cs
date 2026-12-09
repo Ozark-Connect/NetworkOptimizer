@@ -343,7 +343,7 @@ public class LinkDetectorTests
             s.Mesh.AddRange([new(T0, -45, 6_000_000, 2, "p1"), new(T0.AddHours(1), -45, 6_000_000, 2, "p2"), new(T0.AddHours(2), -45, 6_000_000, 1, "p1")]);
         });
         var f = LanHealthDetectors.Mesh(ev).ToList();
-        f.Select(x => x.Class).Should().Equal(["Mesh Parent Change", "MLO Member Lost", "Mesh Depth"], "a 22 dB signal gap between bands is no imbalance");
+        f.Select(x => x.Class).Should().Equal(["Mesh Parent Change", "MLO Member Lost", "Mesh Depth"], "the live 22 dB gap between bands, with no history, is no finding");
         f[0].Body.Should().Be("The mesh backhaul switched parent APs 2 times in this window.");
         f[1].Body.Should().Be("The MLO backhaul is running on 1 of its normal 2 links.");
     }
@@ -361,42 +361,42 @@ public class LinkDetectorTests
         });
 
     [Fact]
-    public void MloImbalance_EachLinkAtItsOwnNormal_IsBalancedWhateverTheBandGap()
+    public void MloLinkRateDrop_EachLinkAtItsOwnNormal_IsBalancedWhateverTheBandGap()
     {
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 4_323_600))).Should().BeNull();
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 4_323_600))).Should().BeNull();
         // A narrower 6 GHz link with a lower rate than its partner is still at its own normal.
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 1_200_000, 80), _ => Rates(2_161_800, 1_200_000, 80))).Should().BeNull();
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_200_000, 80), _ => Rates(2_161_800, 1_200_000, 80))).Should().BeNull();
     }
 
     [Fact]
-    public void MloImbalance_OneLinkFallsWhileItsPartnerHolds_NamesIt()
+    public void MloLinkRateDrop_OneLinkFallsWhileItsPartnerHolds_NamesIt()
     {
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 1_300_000))).Should()
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000))).Should()
             .Be("The 6 GHz link runs at 1.3 Gbps, 30% of its normal 4.3 Gbps. The 5 GHz link is at its normal.");
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(650_000, 4_323_600))).Should()
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(650_000, 4_323_600))).Should()
             .Be("The 5 GHz link runs at 650 Mbps, 30% of its normal 2.2 Gbps. The 6 GHz link is at its normal.");
     }
 
     [Fact]
-    public void MloImbalance_NeedsAFallBelowHalfAndAHealthyPartner()
+    public void MloLinkRateDrop_NeedsAFallBelowHalfAndAHealthyPartner()
     {
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 2_400_000))).Should().BeNull("55% of normal is not below half");
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(1_080_000, 2_161_800))).Should().BeNull("both fell together: Mesh Signal Drop covers it");
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(1_600_000, 1_300_000))).Should().BeNull("the partner at 74% is not at its normal");
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 2_400_000))).Should().BeNull("55% of normal is not below half");
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(1_080_000, 2_161_800))).Should().BeNull("both fell together: Mesh Signal Drop covers it");
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(1_600_000, 1_300_000))).Should().BeNull("the partner at 74% is not at its normal");
     }
 
     [Fact]
-    public void MloImbalance_OneLowHourIsNotEnough()
+    public void MloLinkRateDrop_OneLowHourIsNotEnough()
     {
-        LanHealthDetectors.MloImbalance(MloEv(i => i == 2 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600))).Should().BeNull();
+        LanHealthDetectors.MloLinkRateDrop(MloEv(i => i == 2 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600))).Should().BeNull();
     }
 
     [Fact]
-    public void MloImbalance_ANewChannelOrWidthStartsANewNormal()
+    public void MloLinkRateDrop_ANewChannelOrWidthStartsANewNormal()
     {
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 2_000_000, 160))).Should().BeNull("320 to 160 MHz has no normal yet");
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 1_300_000, sixChannel: 37))).Should().BeNull("a new channel has no normal yet");
-        LanHealthDetectors.MloImbalance(MloEv(_ => Rates(2_161_800, 1_300_000), normalHours: 23)).Should().BeNull("under a day of normal");
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 2_000_000, 160))).Should().BeNull("320 to 160 MHz has no normal yet");
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000, sixChannel: 37))).Should().BeNull("a new channel has no normal yet");
+        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000), normalHours: 23)).Should().BeNull("under a day of normal");
     }
 
     [Fact]
@@ -413,6 +413,7 @@ public class LinkDetectorTests
                 (T0, child, InfluxFieldNames.UplinkMloField(0, "channel"), 40, 40L, 40, T0),
                 (T0, child, InfluxFieldNames.UplinkMloField(1, "radio"), null, "6e", null, T0),
                 (T0, child, InfluxFieldNames.UplinkMloField(1, "channel"), 5, 5L, 5, T0),
+                (T0, child, InfluxFieldNames.UplinkMloField(0, "signal_dbm"), -42.6, -42L, -43, T0),
             ],
             DevicePeaks =
             [
@@ -422,14 +423,109 @@ public class LinkDetectorTests
                 (T0, "aa:bb:cc:00:00:99", InfluxFieldNames.UplinkMloField(1, "rx_rate_kbps"), 9_000_000),
             ],
         };
-        LanHealthEvidenceBuilder.MloRates(link, x).Should().Equal(new MloRate("na", 40, 160, 2_161_800), new MloRate("6e", 5, 320, 4_323_600));
+        LanHealthEvidenceBuilder.MloRates(link, x).Should().Equal(new MloRate("na", 40, 160, 2_161_800, -43), new MloRate("6e", 5, 320, 4_323_600));
     }
+
+    [Fact]
+    public void Mesh_RunsBothMloFindingsUnderTheirOwnNames()
+    {
+        var rate = LanHealthDetectors.Mesh(MloEv(_ => Rates(2_161_800, 1_300_000))).Single(f => f.Class == "MLO Link Rate Drop");
+        rate.Points.Should().Be(0);
+        var signal = LanHealthDetectors.Mesh(SigEv(-43, -66)).Single(f => f.Class == "MLO Signal Mismatch");
+        signal.Points.Should().Be(0);
+        LanHealthDetectors.Mesh(SigEv(-43, -66)).Should().NotContain(f => f.Class == "MLO Imbalance");
+    }
+
+    // An MLO backhaul with every hour's signal on 5 GHz (160 MHz) and 6 GHz (320 MHz), read by firmware on the 8.9 basis.
+    private static LinkEvidence SigEv(int five, int six, int hours = 6, string? firmware = "8.9.4.15000", int fiveWidth = 160, int sixWidth = 320,
+        DateTime? since = null, Func<int, (int Five, int Six)>? perHour = null) => new()
+    {
+        Link = new LinkRecord
+        {
+            Id = "mesh", Kind = LinkKind.FabricMeshMlo, MeshFirmware = firmware,
+            Upstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:10", DeviceName = "AP Parent", DeviceType = DeviceType.AccessPoint },
+            Downstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:20", DeviceName = "AP Child", DeviceType = DeviceType.AccessPoint },
+            Mlo = [new("6e", 5, six, 4_323_600, 4_323_600, sixWidth), new("na", 40, five, 2_161_800, 2_161_800, fiveWidth)],
+        },
+        From = T0, To = T1, MeshSignalSince = since,
+        Mesh = Enumerable.Range(0, hours).Select(i =>
+        {
+            var (f, s) = perHour?.Invoke(i) ?? (five, six);
+            return new MeshReading(T0.AddHours(i), f, 2_161_800, 2, "p1",
+                [new MloRate("na", 40, fiveWidth, 2_161_800, f), new MloRate("6e", 5, sixWidth, 4_323_600, s)]);
+        }).ToList(),
+    };
+
+    [Fact]
+    public void MloSignalMismatch_AHealthySplitIsQuiet()
+    {
+        // 12 dB apart against 9 expected (6 for the band, 3 for 320 over 160 MHz on 8.9): 3 dB beyond.
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -55)).Should().BeNull();
+        LanHealthDetectors.MloSignalMismatch(SigEv(-42, -57)).Should().BeNull("6 dB beyond");
+    }
+
+    [Fact]
+    public void MloSignalMismatch_NamesTheWeakBandEitherWay()
+    {
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -66)).Should().Be(
+            "The 6 GHz link reads -66 dBm, 14 dB weaker against the 5 GHz link than the bands and widths explain. Check that link's antenna aim and what stands between the APs.");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-58, -55)).Should().Be(
+            "The 5 GHz link reads -58 dBm, 12 dB weaker against the 6 GHz link than the bands and widths explain. Check that link's antenna aim and what stands between the APs.");
+    }
+
+    [Fact]
+    public void MloSignalMismatch_FlagsAtTenDbBeyondNotNine()
+    {
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -62)).Should().NotBeNull("19 apart, 10 beyond");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -61)).Should().BeNull("18 apart, 9 beyond");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-52, -43)).Should().NotBeNull("6 GHz 9 dB above 5 GHz, 18 beyond the other way");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -44)).Should().BeNull("1 apart, 8 short of expected");
+    }
+
+    [Fact]
+    public void MloSignalMismatch_AddsTheWidthTermOnlyOnTheWidebandBasis()
+    {
+        // 16 dB apart: 10 beyond the band alone, 7 beyond band plus width.
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -59, firmware: "8.8.12.14000")).Should().NotBeNull("8.8 reads 20 MHz frames: no width term");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -59, firmware: null)).Should().NotBeNull("an unknown version gets no width term");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -59)).Should().BeNull();
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -59, sixWidth: 160)).Should().NotBeNull("equal widths: no width term");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -59, fiveWidth: 80)).Should().BeNull("320 over 80 MHz: 6 dB width term, 4 beyond");
+    }
+
+    [Fact]
+    public void MloSignalMismatch_ReadsMediansOverEnoughHoursOnTheCurrentBasis()
+    {
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -66, hours: 5)).Should().BeNull("under 6 hours");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -55, hours: 7, perHour: i => i == 3 ? (-43, -75) : (-43, -55))).Should().BeNull("one bad hour is not the median");
+        LanHealthDetectors.MloSignalMismatch(SigEv(-43, -55, hours: 12, since: T0.AddHours(6), perHour: i => i < 6 ? (-33, -60) : (-43, -55)))
+            .Should().BeNull("hours before the basis change are not read");
+    }
+
+    [Fact]
+    public void MloSignalMismatch_NeedsBothA5And6GhzLink()
+    {
+        var ev = SigEv(-43, -66);
+        var fiveOnly = new LinkEvidence { Link = ev.Link, From = T0, To = T1, Mesh = ev.Mesh.Select(m => m with { MloRates = m.MloRates!.Where(r => r.Radio == "na").ToList() }).ToList() };
+        LanHealthDetectors.MloSignalMismatch(fiveOnly).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("8.9.4.15000", true)]
+    [InlineData("8.9.0", true)]
+    [InlineData("9.0.1", true)]
+    [InlineData("8.8.12.14000", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void MeshSignalBasis_ReadsWidebandFrom89(string? version, bool expected) =>
+        MeshSignalBasis.ReadsWideband(version).Should().Be(expected);
 
     [Fact]
     public void MloRateJson_RoundTrips()
     {
-        var rates = Rates(2_161_800, 4_323_600);
+        var rates = new List<MloRate> { new("na", 40, 160, 2_161_800, -43), new("6e", 5, 320, 4_323_600, null) };
         MloRateJson.Deserialize(MloRateJson.Serialize(rates)).Should().Equal(rates);
+        MloRateJson.Deserialize("[{\"R\":\"na\",\"C\":40,\"W\":160,\"K\":2161800}]").Should().Equal(new MloRate("na", 40, 160, 2_161_800)); // a row written before signal was stored
         MloRateJson.Serialize([]).Should().BeNull();
         MloRateJson.Deserialize("not json").Should().BeEmpty();
     }

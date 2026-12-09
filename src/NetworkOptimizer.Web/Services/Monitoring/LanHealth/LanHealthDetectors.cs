@@ -53,13 +53,22 @@ public static class LanHealthDetectors
     public const double MeshDemandShare = 0.5;
     public const int MeshDemandHours = 3;
     /// <summary>
-    /// MLO Imbalance: each MLO link against its own normal on the same band, channel, and width, never against its
+    /// MLO Link Rate Drop: each MLO link against its own normal on the same band, channel, and width, never against its
     /// partner (band, width, and power set each link's rate). The recent hours' median peak below
-    /// <see cref="MeshRateShare"/> of normal, while every other link holds this share of its own, is an imbalance.
+    /// <see cref="MeshRateShare"/> of normal, while every other link holds this share of its own, is a drop.
     /// </summary>
     public const double MloHealthyShare = 0.8;
     public const int MloRecentHours = 3;
     public const int MloNormalMinHours = 24;
+    /// <summary>
+    /// MLO Signal Mismatch: a healthy 6 GHz MLO link reads about this many dB below its 5 GHz partner (more loss
+    /// through walls and distance, lower power), plus 10*log10 of the width ratio on firmware that reads wideband.
+    /// </summary>
+    public const double MloSixGhzBelowFiveDb = 6;
+    /// <summary>dB the 5 GHz / 6 GHz split must pass what band and width explain, either way, to call it a mismatch.</summary>
+    public const double MloSignalMismatchDb = 10;
+    /// <summary>Hours of both links' signal, on the current basis, the mismatch reads its medians over.</summary>
+    public const int MloSignalMinHours = 6;
 
     /// <summary>Runs every per-link detector.</summary>
     public static List<LinkFinding> Run(LinkEvidence ev, IReadOnlyList<LinkIncident> incidents, FindingText text)
@@ -591,14 +600,38 @@ public static class LanHealthDetectors
         if (usualMembers > 1 && nowMembers > 0 && nowMembers < usualMembers)
             yield return MeshFinding(ev, "MLO Member Lost", $"The MLO backhaul is running on {nowMembers} of its normal {usualMembers} links.", 15);
 
-        if (MloImbalance(ev) is { } imbalance)
-            yield return MeshFinding(ev, "MLO Imbalance", imbalance, 0);
+        if (MloLinkRateDrop(ev) is { } rateDrop)
+            yield return MeshFinding(ev, "MLO Link Rate Drop", rateDrop, 0);
+        if (MloSignalMismatch(ev) is { } mismatch)
+            yield return MeshFinding(ev, "MLO Signal Mismatch", mismatch, 0);
         if (ev.Link.UplinkDepth is > 1)
             yield return MeshFinding(ev, "Mesh Depth", $"This AP is {ev.Link.UplinkDepth} mesh hops from the wired network. Each hop shares airtime, so throughput drops with every hop.", 0, Detectors.MeshDepth);
     }
 
-    /// <summary>The MLO Imbalance body, or null when every MLO link runs near its own normal, or all fell together.</summary>
-    internal static string? MloImbalance(LinkEvidence ev)
+    /// <summary>
+    /// The MLO Signal Mismatch body, or null when the 5 GHz and 6 GHz links' signal split (medians over the window,
+    /// after any basis change) sits within <see cref="MloSignalMismatchDb"/> of what band and width explain.
+    /// </summary>
+    internal static string? MloSignalMismatch(LinkEvidence ev)
+    {
+        var hours = ev.Mesh.Where(m => m.MloRates != null && (ev.MeshSignalSince is not DateTime since || m.At >= since))
+            .Select(m => (Five: m.MloRates!.FirstOrDefault(r => r.Radio == "na"), Six: m.MloRates!.FirstOrDefault(r => r.Radio == "6e")))
+            .Where(h => h.Five?.SignalDbm != null && h.Six?.SignalDbm != null).ToList();
+        if (hours.Count < MloSignalMinHours) return null;
+        var five = Median(hours.Select(h => (double)h.Five!.SignalDbm!.Value))!.Value;
+        var six = Median(hours.Select(h => (double)h.Six!.SignalDbm!.Value))!.Value;
+        var (fiveWidth, sixWidth) = (hours[^1].Five!.WidthMhz, hours[^1].Six!.WidthMhz);
+        var expected = MloSixGhzBelowFiveDb + (MeshSignalBasis.ReadsWideband(ev.Link.MeshFirmware) && fiveWidth is > 0 && sixWidth is > 0
+            ? 10 * Math.Log10((double)sixWidth.Value / fiveWidth.Value) : 0);
+        var beyond = (int)Math.Round(five - six - expected);
+        if (Math.Abs(beyond) < MloSignalMismatchDb) return null;
+        var (weak, other, reads) = beyond > 0 ? ("6 GHz", "5 GHz", six) : ("5 GHz", "6 GHz", five);
+        return $"The {weak} link reads {reads:0} dBm, {Math.Abs(beyond)} dB weaker against the {other} link than the bands and widths explain. "
+            + "Check that link's antenna aim and what stands between the APs.";
+    }
+
+    /// <summary>The MLO Link Rate Drop body, or null when every MLO link runs near its own normal, or all fell together.</summary>
+    internal static string? MloLinkRateDrop(LinkEvidence ev)
     {
         var hours = ev.MeshBaseline.Concat(ev.Mesh).Where(m => m.MloRates is { Count: > 0 }).OrderBy(m => m.At).ToList();
         if (hours.Count == 0) return null;

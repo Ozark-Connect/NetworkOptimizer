@@ -20,6 +20,10 @@ public static class MeshSignalBasis
     /// <summary>A recorded boundary as the finding names it: "8.9" for <see cref="MloWidebandFrom"/>.</summary>
     public static string Label(string basis) => basis == MloWidebandFrom ? "8.9" : basis;
 
+    /// <summary>Whether firmware this version reads MLO mesh signal across the link's whole width; false when unknown.</summary>
+    public static bool ReadsWideband(string? version) =>
+        !string.IsNullOrWhiteSpace(version) && !FirmwareVersionFormat.IsNewer(MloWidebandFrom, version);
+
     /// <summary>
     /// The boundary a firmware change on an MLO mesh backhaul's end crossed, either way; null when it crossed none,
     /// or when either version is unknown (an unknown change is no known basis change).
