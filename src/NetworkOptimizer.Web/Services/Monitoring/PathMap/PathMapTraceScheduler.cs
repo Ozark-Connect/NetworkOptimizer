@@ -66,6 +66,8 @@ public sealed class PathMapTraceScheduler : BackgroundService
         public DateTime? ViewingSince;
         /// <summary>Targets traced since <see cref="ViewingSince"/> on a metered WAN, by TargetId.</summary>
         public readonly HashSet<int> MeteredTraced = new();
+        /// <summary>Of <see cref="MeteredTraced"/>, the ones whose trace has finished, stored route or not.</summary>
+        public readonly HashSet<int> MeteredDone = new();
         /// <summary>Targets that turned degraded, to trace ahead of the background order.</summary>
         public readonly HashSet<string> Urgent = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>When each target was last picked, by Id: whether or not its trace stored a route.</summary>
@@ -90,11 +92,22 @@ public sealed class PathMapTraceScheduler : BackgroundService
             {
                 state.ViewingSince = now;
                 state.MeteredTraced.Clear();
+                state.MeteredDone.Clear();
             }
             // A new selection is looked at now; a repeat poll keeps the current wait.
             if (!state.Viewers.ContainsKey(selection.Key)) state.NextIdleScan = DateTime.MinValue;
             state.Viewers[selection.Key] = (selection, now);
         }
+    }
+
+    /// <summary>
+    /// Targets on a metered WAN whose one trace for this viewing has finished. The loop does not trace them
+    /// again until the next viewing, so one without a route waits for nothing.
+    /// </summary>
+    public IReadOnlySet<int> MeteredDone(string slug)
+    {
+        if (!_sites.TryGetValue(slug, out var state)) return new HashSet<int>();
+        lock (state.Lock) return new HashSet<int>(state.MeteredDone);
     }
 
     /// <summary>Whether anyone is viewing the map on the site.</summary>
@@ -195,7 +208,12 @@ public sealed class PathMapTraceScheduler : BackgroundService
             if (!_siteWorkGate.IsSiteOperational(slug)) { Idle(state, IdleRescan); return; }
             var next = await NextAsync(slug, state, ct);
             if (next == null) { Idle(state, null); return; }
-            await _recorder.TraceAsync(slug, next.Value, ct);
+            try { await _recorder.TraceAsync(slug, next.Value, ct); }
+            finally
+            {
+                lock (state.Lock)
+                    if (state.MeteredTraced.Contains(next.Value)) state.MeteredDone.Add(next.Value);
+            }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

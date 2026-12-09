@@ -14,7 +14,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.PathMap;
 public sealed record PathMapTargetInput(
     string TargetId, string Name, string Category, string WanKey, string? WanLabel, bool Unpinned, string Address,
     PlacedRoute? Route, PlacedRoute? ShiftFrom, DateTime? ShiftAt, DateTime? CheckedAt, PathTargetState State,
-    IReadOnlyList<double?> Spark, string ProbeUrl, bool Traced = true, PlacedRoute? ShiftTo = null);
+    IReadOnlyList<double?> Spark, string ProbeUrl, bool Traced = true, PlacedRoute? ShiftTo = null, bool MeteredNoRoute = false);
 
 /// <summary>Where a WAN's traces start: GeoLite2's city for its public address.</summary>
 public sealed record PathMapStart(string City, string? CountryCode, double Latitude, double Longitude, string Label);
@@ -165,10 +165,11 @@ public static class PathMapBuilder
 
         return new PathMapView(live, asOf, nodes, legs, outTargets, problems,
             targets.Count(t => !endNode.ContainsKey(t.TargetId)),
-            // Waiting only for a trace the loop will run: a router already drawn on another route, or one
-            // the loop never traces on its own, waits for nothing.
-            WaitingTargets: targets.Count(t => t.Route == null && t.Traced && !endNode.ContainsKey(t.TargetId)),
-            RouteChanges: routeChanges);
+            // Waiting only for a trace the loop will run: a router already drawn on another route, one the loop
+            // never traces on its own, or a metered WAN's target whose one trace this viewing gave no route, waits for nothing.
+            WaitingTargets: targets.Count(t => t.Route == null && t.Traced && !t.MeteredNoRoute && !endNode.ContainsKey(t.TargetId)),
+            RouteChanges: routeChanges,
+            MeteredNoRouteTargets: targets.Count(t => t.MeteredNoRoute && !endNode.ContainsKey(t.TargetId)));
     }
 
     /// <summary>

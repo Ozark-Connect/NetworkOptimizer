@@ -69,6 +69,8 @@ public sealed class PathMapService : IPathMapService
             .SelectMany(s => new[] { s!.Latest, s.Previous, s.Stable }).Where(r => r != null).Select(r => r!).ToList();
 
         var watcher = _episodes.GetFor(_site.Slug);
+        // A metered WAN's target traces once per viewing: once that trace has run, no route means none is coming.
+        var meteredDone = live ? _scheduler.MeteredDone(_site.Slug) : new HashSet<int>();
         var overrides = await _placer.OverridesAsync(_site.Slug, ct);
         var learned = await _placer.LearnedAsync(_site.Slug, ct);
         var wans = await WansAsync(ct);
@@ -111,7 +113,8 @@ public sealed class PathMapService : IPathMapService
                 wanKey, wan?.FriendlyName, PathMapScope.IsUnpinned(t), t.Address, route, shiftFrom, shiftAt, checkedAt, health,
                 Spark(watcher.WindowsOf(t.TargetId, from, to)),
                 PathEpisodePresentation.RerunUrl(t.Address, vantage, t.WanContextId),
-                Traced: PathMapScope.IsDestination(t) || withRow.Contains(t.Id), ShiftTo: shiftTo));
+                Traced: PathMapScope.IsDestination(t) || withRow.Contains(t.Id), ShiftTo: shiftTo,
+                MeteredNoRoute: route == null && meteredDone.Contains(t.Id)));
         }
 
         var located = await LocatedAsync(db, inputs, targets, from, to, ct);

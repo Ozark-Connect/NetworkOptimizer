@@ -165,6 +165,18 @@ public class PathMapBuilderTests
     }
 
     [Fact]
+    public void Build_AMeteredTargetWhoseOneTraceGaveNoRoute_IsNotWaiting()
+    {
+        var map = Build(
+            Internet("a", "203.0.113.10", PathTargetHealth.Normal),
+            Target("traced-once", MonitoringLinks.CustomCategory, "203.0.113.20", PathTargetHealth.Normal, null) with { MeteredNoRoute = true },
+            Target("new", MonitoringLinks.CustomCategory, "203.0.113.30", PathTargetHealth.Normal, null));
+
+        map.WaitingTargets.Should().Be(1, "only the target not traced yet");
+        map.MeteredNoRouteTargets.Should().Be(1);
+    }
+
+    [Fact]
     public void Build_UntracedTarget_IsCountedNotDrawn()
     {
         var map = Build(Target("new", MonitoringLinks.CustomCategory, "203.0.113.20", PathTargetHealth.Normal, null));
