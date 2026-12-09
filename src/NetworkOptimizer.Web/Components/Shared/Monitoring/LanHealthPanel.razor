@@ -43,7 +43,7 @@ else
                 <div class="lan-health-score-rows">
                     <div class="lan-health-score-row"><span class="detail-label">Fabric links</span><span class="detail-value @ScoreClass(FabricScore(r))">@FormatScore(FabricScore(r))</span></div>
                     <div class="lan-health-score-row"><span class="detail-label">Access ports</span><span class="detail-value @ScoreClass(AccessScore(r))">@FormatScore(AccessScore(r))</span></div>
-                    <div class="lan-health-score-row"><span class="detail-label">Incidents (@RangeLabel)</span><span class="detail-value">@r.Incidents</span></div>
+                    <div class="lan-health-score-row"><span class="detail-label">Events (@RangeLabel)</span><span class="detail-value">@r.Incidents</span></div>
                     <div class="lan-health-score-row"><span class="detail-label">Explained</span>
                         @if (r.Explained > 0)
                         {
@@ -716,7 +716,7 @@ else
                     @foreach (var t in rows)
                     {
                         var share = t.ShareOfNorm;
-                        var (verdict, css) = t.DuringIncident ? ("During an incident", "isp-score-none")
+                        var (verdict, css) = t.DuringIncident ? (DuringLabel(t.MarkedBy), "isp-score-none")
                             : share is not double s ? ("No baseline yet", "isp-score-none")
                             : s >= LanHealthDetectors.SlowSpeedTestShare ? ("Normal", "isp-score-excellent")
                             : ("Below normal", "isp-score-poor");
@@ -1218,6 +1218,18 @@ else
     /// <summary>lanh-34: "{caught} of {total}", "0 seen", or not reported for a source this port does not keep.</summary>
     private static string CoverageValue(SourceCoverage c) =>
         !c.Observing ? "Not reported" : c.Total > 0 ? $"Saw {c.Caught} of {c.Total}" : "0 seen";
+
+    /// <summary>The Speed Tests card's verdict for a test an event took out of the norm, named as the Timeline names the event.</summary>
+    private static string DuringLabel(LinkIncident? i) => i?.Kind switch
+    {
+        IncidentKind.Drop when i.DownSeconds is double => "During a drop",
+        IncidentKind.Drop or IncidentKind.Relink => "During a relink",
+        IncidentKind.Outage => "During an outage",
+        IncidentKind.SpeedChange => "During a speed change",
+        IncidentKind.ErrorBurst => "During an error burst",
+        IncidentKind.LossBurst => "During a loss burst",
+        _ => "During a link event",
+    };
 
     /// <summary>lanh-36.</summary>
     private static string EventLabel(LinkIncident i) => i.Kind switch

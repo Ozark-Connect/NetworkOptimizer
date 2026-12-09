@@ -39,10 +39,21 @@ public sealed record SpeedReading(DateTime At, int SpeedMbps, bool? FullDuplex, 
 /// <summary>A mesh backhaul reading at a time.</summary>
 public sealed record MeshReading(DateTime At, int? SignalDbm, long? TxRateKbps, int? MloMembers, string? ParentMac);
 
-/// <summary>A speed test that crossed the link; the result id, device, and direction serve the link page's Speed Tests card.</summary>
+/// <summary>
+/// A speed test that crossed the link; the result id, device, and direction serve the link page's Speed Tests card.
+/// <paramref name="ErrorsDuring"/>: the link counted receive errors while the test ran, so an Error burst in its hour marks it.
+/// <paramref name="MarkedBy"/>: the incident that took the test out of the norm comparison, for the verdict's wording.
+/// </summary>
 public sealed record LinkSpeedTest(DateTime At, double DownMbps, double UpMbps, int? Retransmits, string Shape, string Kind, double? NormDownMbps, double? NormUpMbps, bool DuringIncident,
-    int ResultId = 0, string? Device = null, NetworkOptimizer.Storage.Models.SpeedTestDirection Direction = NetworkOptimizer.Storage.Models.SpeedTestDirection.ServerToDevice)
+    int ResultId = 0, string? Device = null, NetworkOptimizer.Storage.Models.SpeedTestDirection Direction = NetworkOptimizer.Storage.Models.SpeedTestDirection.ServerToDevice,
+    int DurationSeconds = 10, bool ErrorsDuring = false, LinkIncident? MarkedBy = null)
 {
+    /// <summary>
+    /// The span the test can have run in, a minute either side: <see cref="At"/> ends the first direction, and a
+    /// merged bidirectional result runs its second direction after it.
+    /// </summary>
+    public (DateTime Start, DateTime End) Span => (At.AddSeconds(-DurationSeconds).AddMinutes(-1), At.AddSeconds(DurationSeconds).AddMinutes(1));
+
     /// <summary>The worse of the two directions against its norm (as the Slow Speed Tests finding reads it), or null without a norm.</summary>
     public double? ShareOfNorm => Share(DownMbps, UpMbps, NormDownMbps, NormUpMbps);
 
