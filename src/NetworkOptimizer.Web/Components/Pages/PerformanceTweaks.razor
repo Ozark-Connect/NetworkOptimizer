@@ -426,7 +426,15 @@
                                 </SiteAdminOnly>
                             }
                             <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
-                                Check Status
+                                @if (_refreshingTweakId == def.Id)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Checking...</span>
+                                }
+                                else
+                                {
+                                    <span>Check Status</span>
+                                }
                             </button>
                             @if (tweakStatus?.IsManuallyDeployed != true)
                             {
@@ -450,7 +458,15 @@
                         else if (effectiveStatus == TweakDisplayStatus.Manual)
                         {
                             <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
-                                Check Status
+                                @if (_refreshingTweakId == def.Id)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Checking...</span>
+                                }
+                                else
+                                {
+                                    <span>Check Status</span>
+                                }
                             </button>
                             <SiteAdminOnly>
                                 <button class="btn btn-sm btn-outline-primary" @onclick="() => UnmarkManual(def.Id)">
@@ -468,7 +484,15 @@
                                 </SiteAdminOnly>
                             </SiteAdminOnly>
                             <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
-                                Check Status
+                                @if (_refreshingTweakId == def.Id)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Checking...</span>
+                                }
+                                else
+                                {
+                                    <span>Check Status</span>
+                                }
                             </button>
                         }
                         else if (effectiveStatus == TweakDisplayStatus.Issue)
@@ -489,7 +513,15 @@
                                 </SiteAdminOnly>
                             </SiteAdminOnly>
                             <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
-                                Check Status
+                                @if (_refreshingTweakId == def.Id)
+                                {
+                                    <span class="spinner spinner-sm"></span>
+                                    <span>Checking...</span>
+                                }
+                                else
+                                {
+                                    <span>Check Status</span>
+                                }
                             </button>
                             <SiteAdminOnly>
                                 <SiteAdminOnly>
@@ -1211,13 +1243,16 @@ ls -la /var/config/run-syslog.sh</code></pre>
     // Only a card's own refresh (Check Status, Deploy, Remove) keeps the cards: any other reload may
     // be for another gateway, whose stale cards must not stay clickable.
     private bool _keepCards;
+    private string? _refreshingTweakId;
 
     private async Task RefreshCardStatus(string? tweakId)
     {
         _scrollToTweakId = tweakId;
         _keepCards = tweakId != null && _status != null;
+        // The cards stay, so the spinner moves to the card's Check Status button (Deploy and Remove keep their own).
+        _refreshingTweakId = _deployingTweakId == null && _removingTweakId == null ? tweakId : null;
         try { await LoadStatusAsync(); }
-        finally { _keepCards = false; }
+        finally { _keepCards = false; _refreshingTweakId = null; }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

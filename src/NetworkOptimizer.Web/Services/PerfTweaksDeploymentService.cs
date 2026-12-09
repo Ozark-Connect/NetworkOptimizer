@@ -448,6 +448,25 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             tweak.HealthChecks.Add(new($"{iface} Speed", FormatLinkSpeed(ethSpeed), ethSpeed.Contains("2500") ? HealthCheckStatus.Ok : HealthCheckStatus.Warning));
     }
 
+    // SGMII+ card row order: the module and its build, then the port's live state, then what was
+    // set by hand. Rows not listed keep their place after these.
+    private static readonly string[] SfpRowOrder =
+    [
+        "SFP Kernel Module", "Module File", "Module Version", "Last Run", "qca-ssdk",
+        "Clock Rate", "SerDes Register", "SerDes Link", "Speed",
+        "Hold Mode", "Hold Flag", "PPPoE WAN", "pppd Hangup"
+    ];
+
+    internal static void OrderSfpRows(TweakDeploymentStatus tweak)
+    {
+        int Rank(HealthCheckResult h)
+        {
+            var i = Array.IndexOf(SfpRowOrder, h.Label.EndsWith(" Speed", StringComparison.Ordinal) ? "Speed" : h.Label);
+            return i < 0 ? SfpRowOrder.Length : i;
+        }
+        tweak.HealthChecks = tweak.HealthChecks.OrderBy(Rank).ToList(); // stable: unlisted rows keep their order
+    }
+
     private static void ApplySfpModuleStatus(Dictionary<string, string> sections, SfpPort port,
         TweakDeploymentStatus tweak, bool moduleLoaded, bool moduleExists, PerfTweaksStatus status)
     {
@@ -748,6 +767,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             }
         }
         ApplySfpModuleStatus(sections, SfpPorts[0], sfpPort6Status, sfpPort6ModuleLoaded, sfpPort6ModuleExists, status);
+        OrderSfpRows(sfpPort6Status);
         status.Tweaks["sfp-sgmiiplus-port6"] = sfpPort6Status;
 
         // SFP SGMII+ Port 7 (eth6 / uniphy1)
@@ -781,6 +801,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             }
         }
         ApplySfpModuleStatus(sections, SfpPorts[1], sfpStatus, sfpModuleLoaded, sfpModuleExists, status);
+        OrderSfpRows(sfpStatus);
         status.Tweaks["sfp-sgmiiplus"] = sfpStatus;
 
         // Check boot script versions against our embedded copies
