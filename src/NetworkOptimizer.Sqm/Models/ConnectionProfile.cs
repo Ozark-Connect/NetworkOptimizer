@@ -114,15 +114,10 @@ public class ConnectionProfile
     public string PingHost { get; set; } = "1.1.1.1";
 
     /// <summary>
-    /// Preferred speedtest server ID. Defaults based on connection type.
-    /// Starlink defaults to 59762 (BBR-enabled server near common Starlink PoPs).
+    /// Ookla server ID the user set for calibration. Null means calibration runs uwnspeedtest; no
+    /// connection type defaults to an Ookla server.
     /// </summary>
-    public string? PreferredSpeedtestServerId
-    {
-        get => _preferredSpeedtestServerId ?? GetDefaultSpeedtestServer();
-        set => _preferredSpeedtestServerId = value;
-    }
-    private string? _preferredSpeedtestServerId;
+    public string? PreferredSpeedtestServerId { get; set; }
 
     /// <summary>
     /// A learned 7x24 download curve (day 0 = Monday) that replaces the connection type's built-in
@@ -189,19 +184,6 @@ public class ConnectionProfile
 
     private double[,] GetUploadPattern() => CustomUploadPattern ?? CustomDownloadPattern ?? GetBaselinePattern();
 
-    /// <summary>
-    /// Get default speedtest server based on connection type
-    /// </summary>
-    private string? GetDefaultSpeedtestServer()
-    {
-        return Type switch
-        {
-            // Starlink: BBR-enabled server near common Starlink PoPs
-            ConnectionType.Starlink => "59762",
-            // Other connection types: let Ookla auto-select
-            _ => null
-        };
-    }
 
     /// <summary>
     /// Calculate maximum speed based on connection type characteristics

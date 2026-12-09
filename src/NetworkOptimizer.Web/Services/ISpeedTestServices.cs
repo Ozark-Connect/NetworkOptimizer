@@ -146,6 +146,14 @@ public interface IGatewayWanSpeedTestService
     [AuditAction(AuditActions.SettingsChanged, Category = AuditCategories.Settings, TargetType = "wan_speedtest_binary")]
     Task<(bool Success, string? Error)> DeployBinaryAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// Deploys the speed test binary only when it is missing or out of date. The Adaptive SQM deploy
+    /// calls it (Operator, like that deploy): its calibration runs the same binary.
+    /// </summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.SqmApplied, TargetType = "wan_speedtest_binary")]
+    Task<(bool Success, bool Updated, string? Error)> EnsureBinaryAsync(CancellationToken ct = default);
+
     /// <summary>Runs a WAN speed test from the gateway over one or more WAN interfaces.</summary>
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.SpeedTestRun, TargetType = "wan_speedtest")]
