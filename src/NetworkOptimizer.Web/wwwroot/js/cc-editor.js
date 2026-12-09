@@ -18,6 +18,9 @@ const highlight = HighlightStyle.define([
     { tag: [tags.punctuation, tags.separator, tags.squareBracket, tags.brace], color: 'var(--text-secondary)' },
 ]);
 
+// A right chevron centered on its 24 box, so the rotated (open) caret stays centered too.
+const FOLD_CHEVRON = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8.5 5l7 7-7 7'/%3E%3C/svg%3E\")";
+
 const theme = EditorView.theme({
     '&': { backgroundColor: 'transparent', color: 'var(--text-primary)', fontSize: '0.8125rem', maxHeight: '560px' },
     '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.6', overflow: 'auto' },
@@ -34,6 +37,16 @@ const theme = EditorView.theme({
         content: '""', position: 'absolute', top: 0, bottom: 0, left: '100%', width: '0.5rem', cursor: 'pointer', zIndex: 1,
     },
     '.cm-lint-marker': { position: 'relative', zIndex: 2 },
+    // The fold carets are one drawn chevron, centered on the line: the font's › and ⌄ sit low, ⌄ by several pixels.
+    // The glyph stays (invisible) so the gutter keeps its width.
+    '.cm-foldGutter span': { position: 'relative', display: 'inline-block', WebkitTextFillColor: 'transparent' },
+    '.cm-foldGutter span::before': {
+        content: '""', position: 'absolute', left: '50%', top: '50%', width: '9px', height: '9px',
+        transform: 'translate(-50%, -50%)', backgroundColor: 'currentColor',
+        WebkitMaskImage: FOLD_CHEVRON, maskImage: FOLD_CHEVRON, WebkitMaskSize: 'contain', maskSize: 'contain',
+        WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat', WebkitMaskPosition: 'center', maskPosition: 'center',
+    },
+    '.cm-foldGutter span[title="Fold line"]::before': { transform: 'translate(-50%, -50%) rotate(90deg)' },
     '&.cm-focused': { outline: 'none' },
     '&.cm-focused .cm-cursor': { borderLeftColor: 'var(--text-primary)' },
     '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--info-color) 25%, transparent)' },
