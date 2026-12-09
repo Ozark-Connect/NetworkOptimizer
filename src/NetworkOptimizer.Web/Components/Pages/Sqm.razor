@@ -153,6 +153,13 @@
                         </div>
                     }
 
+                    @if (WansWithoutCalibrationEngine() is { Count: > 0 } noEngine)
+                    {
+                        <div class="alert alert-warning" style="margin-top: 1rem;">
+                            <strong>Calibration can't run:</strong> the gateway has no speed test for @string.Join(", ", noEngine). Redeploy to install it.
+                        </div>
+                    }
+
                     @if (LegacyStarlinkServerWans() is { Count: > 0 } onLegacyServer)
                     {
                         <div class="alert alert-warning" style="margin-top: 1rem;">
@@ -2305,6 +2312,23 @@
     }
 
     /// <summary>
+    /// Deployed WANs calibrating without Ookla on a gateway that has neither uwnspeedtest nor the
+    /// firmware's ui-speed: their calibration exits without measuring.
+    /// </summary>
+    private List<string> WansWithoutCalibrationEngine()
+    {
+        if (deploymentStatus is not { IsDeployed: true, CalibrationEnginesChecked: true } s
+            || s.UwnSpeedtestInstalled || s.UiSpeedAvailable)
+            return new();
+        return new[] { _deployedWan1Snapshot, _deployedWan2Snapshot }
+            .OfType<WanConfigSnapshot>()
+            .Where(w => w.Enabled && string.IsNullOrWhiteSpace(w.SpeedtestServerId)
+                && !s.OoklaScripts.Contains(NetworkOptimizer.Sqm.InputSanitizer.SanitizeConnectionName(w.Name)))
+            .Select(w => w.Name)
+            .ToList();
+    }
+
+    /// <summary>
     /// The Ookla server earlier builds filled in for a WAN named like Starlink. It is still saved on those
     /// WANs and cannot be told apart from a user's own choice, so the page flags it rather than clearing it.
     /// </summary>
@@ -3661,7 +3685,8 @@
             var deploying = new[] { wan1Config, wan2Config }.Where(w => w.Enabled).ToList();
             var cleanResult = await DeploymentService.CleanAllSqmScriptsAsync(
                 deploying.Select(w => w.Interface).ToList(),
-                deploying.Where(w => w.CakeDownload).Select(w => w.Interface).ToList());
+                deploying.Where(w => w.CakeDownload).Select(w => w.Interface).ToList(),
+                keepOoklaCli: deploying.Any(UsesOokla));
             if (!cleanResult.success)
             {
                 throw new Exception($"Failed to clean existing scripts: {cleanResult.message}");
@@ -4078,6 +4103,13 @@
         string? error;
         try
         {
+            // Check first: EnsureBinaryAsync is audited, and a current binary is no change.
+            var (deployed, needsUpdate) = await GatewayWanSpeedTest.CheckBinaryStatusAsync();
+            if (deployed && !needsUpdate)
+            {
+                deploymentSteps.Add("uwnspeedtest is current");
+                return;
+            }
             (var ok, var updated, error) = await GatewayWanSpeedTest.EnsureBinaryAsync();
             if (ok)
             {

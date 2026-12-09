@@ -557,8 +557,14 @@ public class ScriptGenerator
         sb.AppendLine("if [ \"$schedule_only\" = \"1\" ]; then");
         sb.AppendLine("    echo \"[$(date)] Byte budget ended the run before 1s of measurement, keeping the schedule rate\" >> $LOG_FILE");
         sb.AppendLine("elif ! rate_is_valid \"$measured_mbps\"; then");
-        sb.AppendLine("    restore_last_good_rate \"$engine speedtest failed\"");
-        sb.AppendLine("    exit 1");
+        // Every deploy clears the result file, so a failed first run has no last good rate: apply the
+        // schedule rate rather than leave download at the probe rate with the ping script idle.
+        sb.AppendLine("    if rate_is_valid \"$(awk '{print $4}' \"$RESULT_FILE\" 2>/dev/null)\"; then");
+        sb.AppendLine("        restore_last_good_rate \"$engine speedtest failed\"");
+        sb.AppendLine("        exit 1");
+        sb.AppendLine("    fi");
+        sb.AppendLine("    echo \"[$(date)] ERROR: $engine speedtest failed and there is no last good rate, applying the schedule rate\" >> $LOG_FILE");
+        sb.AppendLine("    schedule_only=1");
         sb.AppendLine("fi");
         sb.AppendLine("download_speed_mbps=$measured_mbps");
         sb.AppendLine("if [ \"$schedule_only\" != \"1\" ]; then");
@@ -1380,7 +1386,7 @@ if [ -n ""$baseline_speed"" ] && [ -n ""$next_baseline_speed"" ]; then
     if [ ""$baseline_speed"" -lt 5 ]; then baseline_speed=5; fi
 fi
 
-# A run the byte budget capped measured nothing: blend the schedule rate with itself
+# A run that measured nothing (byte budget, or a failed first run): blend the schedule rate with itself
 if [ ""$schedule_only"" = ""1"" ]; then
     download_speed_mbps=$baseline_speed
 fi
