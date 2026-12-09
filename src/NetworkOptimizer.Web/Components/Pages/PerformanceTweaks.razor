@@ -9,6 +9,7 @@
 @inject SiteContextService SiteContext
 @inject ILogger<PerformanceTweaks> Logger
 @inject PullToRefreshState PtrState
+@inject IJSRuntime JS
 @rendermode InteractiveServer
 @using NetworkOptimizer.Web.Services.Ssh
 
@@ -188,7 +189,7 @@
     </div>
 
     <!-- Firmware Notes -->
-    @if (!_isLoading && _gatewayConnected && _status?.IsSupportedGateway == true && _activeTweakCount > 0)
+    @if ((!_isLoading || _keepCards) && _gatewayConnected && _status?.IsSupportedGateway == true && _activeTweakCount > 0)
     {
         <div class="card">
             <div class="card-header" style="cursor: pointer;" @onclick="() => _showFirmwareNotes = !_showFirmwareNotes">
@@ -237,14 +238,14 @@
     }
 
     <!-- Tweak Cards -->
-    @if (!_isLoading && _gatewayConnected && _status?.IsSupportedGateway == true)
+    @if ((!_isLoading || _keepCards) && _gatewayConnected && _status?.IsSupportedGateway == true)
     {
         @foreach (var def in _compatibleTweaks)
         {
             var tweakStatus = _status?.Tweaks.GetValueOrDefault(def.Id);
             var effectiveStatus = GetEffectiveStatus(tweakStatus, def.Id);
 
-            <div class="card pt-tweak-card" data-tour="@(def.Id == "sfp-sgmiiplus-port6" ? "sfp-sgmiiplus" : null)">
+            <div class="card pt-tweak-card" id="pt-card-@def.Id" data-tour="@(def.Id == "sfp-sgmiiplus-port6" ? "sfp-sgmiiplus" : null)">
                 <div class="card-header">
                     <div class="pt-tweak-header">
                         <h2 class="card-title">@def.Title</h2>
@@ -424,7 +425,7 @@
                                     </SiteAdminOnly>
                                 </SiteAdminOnly>
                             }
-                            <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_isLoading">
+                            <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
                                 Check Status
                             </button>
                             @if (tweakStatus?.IsManuallyDeployed != true)
@@ -448,7 +449,7 @@
                         }
                         else if (effectiveStatus == TweakDisplayStatus.Manual)
                         {
-                            <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_isLoading">
+                            <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
                                 Check Status
                             </button>
                             <SiteAdminOnly>
@@ -466,7 +467,7 @@
                                 </button>
                                 </SiteAdminOnly>
                             </SiteAdminOnly>
-                            <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_isLoading">
+                            <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
                                 Check Status
                             </button>
                         }
@@ -487,7 +488,7 @@
                                 </button>
                                 </SiteAdminOnly>
                             </SiteAdminOnly>
-                            <button class="btn btn-sm btn-secondary" @onclick="RefreshStatus" disabled="@_isLoading">
+                            <button class="btn btn-sm btn-secondary" @onclick="() => RefreshCardStatus(def.Id)" disabled="@_isLoading">
                                 Check Status
                             </button>
                             <SiteAdminOnly>
@@ -1201,9 +1202,35 @@ ls -la /var/config/run-syslog.sh</code></pre>
         }
     }
 
-    private async Task RefreshStatus()
+    private async Task RefreshStatus() => await RefreshCardStatus(null);
+
+    // A card's refresh keeps the cards on screen (other loads show the spinner), then brings the
+    // card that started it back into view: its rows and result can change height above the fold.
+    private string? _scrollToTweakId;
+
+    // Only a card's own refresh (Check Status, Deploy, Remove) keeps the cards: any other reload may
+    // be for another gateway, whose stale cards must not stay clickable.
+    private bool _keepCards;
+
+    private async Task RefreshCardStatus(string? tweakId)
     {
-        await LoadStatusAsync();
+        _scrollToTweakId = tweakId;
+        _keepCards = tweakId != null && _status != null;
+        try { await LoadStatusAsync(); }
+        finally { _keepCards = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_scrollToTweakId == null || _isLoading) return;
+        var id = $"pt-card-{_scrollToTweakId}";
+        _scrollToTweakId = null;
+        try
+        {
+            await JS.InvokeVoidAsync("eval",
+                $"document.getElementById('{id}')?.scrollIntoView({{ behavior: 'smooth', block: 'nearest' }})");
+        }
+        catch (JSDisconnectedException) { }
     }
 
     // While UniFi Network upgrades the backend reads as unknown; re-probe until it settles.
@@ -1343,11 +1370,12 @@ ls -la /var/config/run-syslog.sh</code></pre>
                     _sfpDeployTimes[tweakId] = DateTime.UtcNow;
                 if (result.message != "Deployed successfully")
                     _deployNotice = result.message;
-                await LoadStatusAsync();
+                await RefreshCardStatus(tweakId);
             }
             else
             {
                 _deployMessage = result.message;
+                _scrollToTweakId = tweakId;
             }
         }
         finally
@@ -1377,7 +1405,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
             var result = await DeployService.RemoveTweakAsync(tweakId, _status);
             if (result.message != "Removed")
                 _removeMessage = result.message;
-            await LoadStatusAsync();
+            await RefreshCardStatus(tweakId);
         }
         finally
         {
