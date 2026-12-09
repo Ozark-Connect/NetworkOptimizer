@@ -1329,13 +1329,13 @@ function renderNote(state) {
     if (!note) return;
     const data = state.data;
     // While the map is live the waiting targets show as progress on the map instead. A metered WAN traces each
-    // target once per viewing, so one whose trace gave no route is named once nothing else waits.
+    // target once per viewing, so one whose trace found no route is counted once nothing else waits.
     const meteredNoRoute = data.meteredNoRouteTargets || 0;
     note.textContent = !data.targets.length ? 'No routed targets on this WAN yet.'
         : !data.live && data.untracedTargets > 0
             ? `${data.untracedTargets} ${data.untracedTargets === 1 ? 'target was' : 'targets were'} not traced in this window.`
             : data.live && !data.waitingTargets && meteredNoRoute > 0
-                ? `${meteredNoRoute} ${meteredNoRoute === 1 ? 'target was' : 'targets were'} not traced.`
+                ? `No route found for ${meteredNoRoute} ${meteredNoRoute === 1 ? 'target' : 'targets'}.`
                 : '';
 }
 
