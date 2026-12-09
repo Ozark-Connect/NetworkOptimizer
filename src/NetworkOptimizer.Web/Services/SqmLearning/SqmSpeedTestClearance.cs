@@ -66,11 +66,7 @@ public static class SqmSpeedTestClearance
         var now = (int)reading.TimeOfDay.TotalSeconds;
         foreach (var wan in sqmWans.Where(w => w.Enabled))
         {
-            foreach (var due in new[]
-                     {
-                         wan.SpeedtestMorningHour * 3600 + wan.SpeedtestMorningMinute * 60,
-                         wan.SpeedtestEveningHour * 3600 + wan.SpeedtestEveningMinute * 60,
-                     })
+            foreach (var due in wan.ScheduledSpeedtestTimes().Select(t => t.Hour * 3600 + t.Minute * 60))
             {
                 var ahead = ((due - now) % 86400 + 86400) % 86400;
                 var behind = (86400 - ahead) % 86400;

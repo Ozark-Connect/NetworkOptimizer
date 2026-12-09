@@ -634,27 +634,33 @@
 
             <div class="form-row">
                 <div class="form-group">
-                    <label class="form-label">Morning Speedtest</label>
+                    <label class="checkbox-label form-label">
+                        <input type="checkbox" checked="@wan1Config.MorningEnabled" @onchange="@(e => wan1Config.MorningEnabled = e.Value is true)" />
+                        <span>Morning Speedtest</span>
+                    </label>
                     <div class="time-input">
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-hour"
-                               value="@wan1Config.MorningHour.ToString("D2")"
+                               value="@wan1Config.MorningHour.ToString("D2")" disabled="@(!wan1Config.MorningEnabled)"
                                @onchange="@(e => wan1Config.MorningHour = ParseTimeValue(e.Value?.ToString(), 0, 23))" />
                         <span class="time-separator">:</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-minute"
-                               value="@wan1Config.MorningMinute.ToString("D2")"
+                               value="@wan1Config.MorningMinute.ToString("D2")" disabled="@(!wan1Config.MorningEnabled)"
                                @onchange="@(e => wan1Config.MorningMinute = ParseTimeValue(e.Value?.ToString(), 0, 59))" />
                     </div>
-                    <small class="form-hint">Daily speedtest time (24h format)</small>
+                    <small class="form-hint">@(BothOffHint(wan1Config) ?? "Daily speedtest time (24h format)")</small>
                 </div>
                 <div class="form-group">
-                    <label class="form-label">Evening Speedtest</label>
+                    <label class="checkbox-label form-label">
+                        <input type="checkbox" checked="@EveningRuns(wan1Config)" @onchange="@(e => wan1Config.EveningEnabled = e.Value is true)" />
+                        <span>Evening Speedtest</span>
+                    </label>
                     <div class="time-input">
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-hour"
-                               value="@wan1Config.EveningHour.ToString("D2")" disabled="@(CapGb(wan1Config) != null)"
+                               value="@wan1Config.EveningHour.ToString("D2")" disabled="@(!EveningRuns(wan1Config))"
                                @onchange="@(e => wan1Config.EveningHour = ParseTimeValue(e.Value?.ToString(), 0, 23))" />
                         <span class="time-separator">:</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-minute"
-                               value="@wan1Config.EveningMinute.ToString("D2")" disabled="@(CapGb(wan1Config) != null)"
+                               value="@wan1Config.EveningMinute.ToString("D2")" disabled="@(!EveningRuns(wan1Config))"
                                @onchange="@(e => wan1Config.EveningMinute = ParseTimeValue(e.Value?.ToString(), 0, 59))" />
                     </div>
                     <small class="form-hint">@(EveningOffHint(wan1Config) ?? "Daily speedtest time (24h format)")</small>
@@ -823,27 +829,33 @@
 
             <div class="form-row">
                 <div class="form-group">
-                    <label class="form-label">Morning Speedtest</label>
+                    <label class="checkbox-label form-label">
+                        <input type="checkbox" checked="@wan2Config.MorningEnabled" @onchange="@(e => wan2Config.MorningEnabled = e.Value is true)" />
+                        <span>Morning Speedtest</span>
+                    </label>
                     <div class="time-input">
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-hour"
-                               value="@wan2Config.MorningHour.ToString("D2")"
+                               value="@wan2Config.MorningHour.ToString("D2")" disabled="@(!wan2Config.MorningEnabled)"
                                @onchange="@(e => wan2Config.MorningHour = ParseTimeValue(e.Value?.ToString(), 0, 23))" />
                         <span class="time-separator">:</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-minute"
-                               value="@wan2Config.MorningMinute.ToString("D2")"
+                               value="@wan2Config.MorningMinute.ToString("D2")" disabled="@(!wan2Config.MorningEnabled)"
                                @onchange="@(e => wan2Config.MorningMinute = ParseTimeValue(e.Value?.ToString(), 0, 59))" />
                     </div>
-                    <small class="form-hint">Staggered from WAN1 to avoid conflicts</small>
+                    <small class="form-hint">@(BothOffHint(wan2Config) ?? "Staggered from WAN1 to avoid conflicts")</small>
                 </div>
                 <div class="form-group">
-                    <label class="form-label">Evening Speedtest</label>
+                    <label class="checkbox-label form-label">
+                        <input type="checkbox" checked="@EveningRuns(wan2Config)" @onchange="@(e => wan2Config.EveningEnabled = e.Value is true)" />
+                        <span>Evening Speedtest</span>
+                    </label>
                     <div class="time-input">
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-hour"
-                               value="@wan2Config.EveningHour.ToString("D2")" disabled="@(CapGb(wan2Config) != null)"
+                               value="@wan2Config.EveningHour.ToString("D2")" disabled="@(!EveningRuns(wan2Config))"
                                @onchange="@(e => wan2Config.EveningHour = ParseTimeValue(e.Value?.ToString(), 0, 23))" />
                         <span class="time-separator">:</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control time-minute"
-                               value="@wan2Config.EveningMinute.ToString("D2")" disabled="@(CapGb(wan2Config) != null)"
+                               value="@wan2Config.EveningMinute.ToString("D2")" disabled="@(!EveningRuns(wan2Config))"
                                @onchange="@(e => wan2Config.EveningMinute = ParseTimeValue(e.Value?.ToString(), 0, 59))" />
                     </div>
                     <small class="form-hint">@(EveningOffHint(wan2Config) ?? "Staggered from WAN1 to avoid conflicts")</small>
@@ -1609,6 +1621,15 @@
     }
 
     /* Time input styling */
+    /* A checkbox in a field label: no extra padding or margin, so the field lines up with its plain-label neighbors */
+    .form-label.checkbox-label {
+        padding: 0;
+    }
+
+    .form-label.checkbox-label input[type="checkbox"] {
+        margin: 0;
+    }
+
     .time-input {
         display: flex;
         align-items: center;
@@ -2243,9 +2264,16 @@
     private List<NetworkOptimizer.Storage.Models.WanDataUsageConfig> _dataUsageConfigs = new();
     private double? CapGb(WanConfigModel model) => SqmSpeedtestSchedule.CapGb(model.Interface, wanInterfaces, _dataUsageConfigs);
 
-    /// <summary>Why the evening speed test is off for a WAN with a data cap; null when it runs.</summary>
+    private bool EveningRuns(WanConfigModel model) => SqmSpeedtestSchedule.EveningRuns(model.EveningEnabled, CapGb(model) != null);
+
+    /// <summary>Why the evening speed test is off by default: the WAN's data cap. Null once the user chose.</summary>
     private string? EveningOffHint(WanConfigModel model) =>
-        CapGb(model) is double cap ? $"Off: {model.Name} has a {cap:0.#} GB data cap in Data Usage" : null;
+        model.EveningEnabled == null && CapGb(model) is double cap
+            ? $"Off by default: {model.Name} has a {cap:0.#} GB data cap in Data Usage" : null;
+
+    /// <summary>What is left when both scheduled speed tests are off; null while one runs.</summary>
+    private string? BothOffHint(WanConfigModel model) =>
+        !model.MorningEnabled && !EveningRuns(model) ? "Both off: Adaptive SQM calibrates only at deploy and gateway boot" : null;
 
     private async Task LoadDataUsageConfigsAsync()
     {
@@ -2460,7 +2488,10 @@
         foreach (var wan in new[] { wan1Config, wan2Config })
         {
             if (!wan.Enabled) continue;
-            foreach (var (hour, minute) in new[] { (wan.MorningHour, wan.MorningMinute), (wan.EveningHour, wan.EveningMinute) })
+            var times = new List<(int, int)>();
+            if (wan.MorningEnabled) times.Add((wan.MorningHour, wan.MorningMinute));
+            if (EveningRuns(wan)) times.Add((wan.EveningHour, wan.EveningMinute));
+            foreach (var (hour, minute) in times)
             {
                 var due = now.Date.AddHours(hour).AddMinutes(minute);
                 // The nearest occurrence, so a time just past midnight still counts.
@@ -2608,6 +2639,8 @@
                     config.MorningMinute = saved.SpeedtestMorningMinute;
                     config.EveningHour = saved.SpeedtestEveningHour;
                     config.EveningMinute = saved.SpeedtestEveningMinute;
+                    config.MorningEnabled = saved.SpeedtestMorningEnabled;
+                    config.EveningEnabled = saved.SpeedtestEveningEnabled;
 
                     // Look up physical link speed from detected WAN interfaces
                     var matchingWan = wanInterfaces.FirstOrDefault(w =>
@@ -2692,7 +2725,9 @@
                     SpeedtestMorningHour = wan1Config.MorningHour,
                     SpeedtestMorningMinute = wan1Config.MorningMinute,
                     SpeedtestEveningHour = wan1Config.EveningHour,
-                    SpeedtestEveningMinute = wan1Config.EveningMinute
+                    SpeedtestEveningMinute = wan1Config.EveningMinute,
+                    SpeedtestMorningEnabled = wan1Config.MorningEnabled,
+                    SpeedtestEveningEnabled = wan1Config.EveningEnabled
                 };
                 await SpeedTestRepository.SaveSqmWanConfigAsync(wan1Saved);
                 wan1HasSavedConfig = true;
@@ -2725,7 +2760,9 @@
                     SpeedtestMorningHour = wan2Config.MorningHour,
                     SpeedtestMorningMinute = wan2Config.MorningMinute,
                     SpeedtestEveningHour = wan2Config.EveningHour,
-                    SpeedtestEveningMinute = wan2Config.EveningMinute
+                    SpeedtestEveningMinute = wan2Config.EveningMinute,
+                    SpeedtestMorningEnabled = wan2Config.MorningEnabled,
+                    SpeedtestEveningEnabled = wan2Config.EveningEnabled
                 };
                 await SpeedTestRepository.SaveSqmWanConfigAsync(wan2Saved);
                 wan2HasSavedConfig = true;
@@ -2983,6 +3020,8 @@
         wan1Config.MorningMinute = 0;
         wan1Config.EveningHour = 19;
         wan1Config.EveningMinute = 0;
+        wan1Config.MorningEnabled = true;
+        wan1Config.EveningEnabled = null;
         wan1Config.BootDelaySeconds = null;
         wan1Config.RateProportionalDownloadBurst = true;
         wan1Config.CakeDownload = false;
@@ -3002,6 +3041,8 @@
         wan2Config.MorningMinute = 0;
         wan2Config.EveningHour = 18;
         wan2Config.EveningMinute = 0;
+        wan2Config.MorningEnabled = true;
+        wan2Config.EveningEnabled = null;
         wan2Config.BootDelaySeconds = null;
         wan2Config.RateProportionalDownloadBurst = true;
         wan2Config.CakeDownload = false;
@@ -3916,9 +3957,9 @@
             CakeDownload = model.CakeDownload,
             PingHost = model.PingHost,
             PreferredSpeedtestServerId = model.SpeedtestServerId,
-            // The user's schedule times; a WAN with a data cap runs the morning test only.
-            SpeedtestSchedule = SqmSpeedtestSchedule.Cron(model.MorningHour, model.MorningMinute,
-                model.EveningHour, model.EveningMinute, CapGb(model) != null)
+            // The user's schedule; the evening test is off by default on a WAN with a data cap.
+            SpeedtestSchedule = SqmSpeedtestSchedule.Cron(model.MorningHour, model.MorningMinute, model.MorningEnabled,
+                model.EveningHour, model.EveningMinute, EveningRuns(model))
         };
 
         config.ApplyProfileSettings(model.EffectiveLinkSpeedMbps);
@@ -4059,6 +4100,9 @@
         public int MorningMinute { get; set; } = 0;
         public int EveningHour { get; set; } = 18;
         public int EveningMinute { get; set; } = 30;
+        public bool MorningEnabled { get; set; } = true;
+        // Null = automatic: off on a WAN with a data cap (SqmSpeedtestSchedule.EveningRuns)
+        public bool? EveningEnabled { get; set; }
 
         // Delay before first speedtest after deploy/boot (null = use default)
         public int? BootDelaySeconds { get; set; }
@@ -4227,7 +4271,7 @@
         // Create a snapshot of the deployable config values
         public WanConfigSnapshot ToSnapshot() => new(
             Enabled, Name, Interface, ConnectionType, NominalDownload, NominalUpload,
-            PingHost, SpeedtestServerId, MorningHour, MorningMinute, EveningHour, EveningMinute,
+            PingHost, SpeedtestServerId, MorningHour, MorningMinute, EveningHour, EveningMinute, MorningEnabled, EveningEnabled,
             BaselineLatency, LatencyThreshold, CongestionSeverity, LinkSpeedOverrideMbps,
             BootDelaySeconds, RateProportionalDownloadBurst, CakeDownload, UploadCongestionSeverity, UseLearnedProfile);
 
@@ -4247,6 +4291,8 @@
                    MorningMinute != snapshot.MorningMinute ||
                    EveningHour != snapshot.EveningHour ||
                    EveningMinute != snapshot.EveningMinute ||
+                   MorningEnabled != snapshot.MorningEnabled ||
+                   EveningEnabled != snapshot.EveningEnabled ||
                    Math.Abs(BaselineLatency - snapshot.BaselineLatency) > 0.01 ||
                    Math.Abs(LatencyThreshold - snapshot.LatencyThreshold) > 0.01 ||
                    Math.Abs(CongestionSeverity - snapshot.CongestionSeverity) > 0.001 ||
@@ -4263,7 +4309,7 @@
     private record WanConfigSnapshot(
         bool Enabled, string Name, string Interface, ConnectionType ConnectionType,
         int NominalDownload, int NominalUpload, string PingHost, string? SpeedtestServerId,
-        int MorningHour, int MorningMinute, int EveningHour, int EveningMinute,
+        int MorningHour, int MorningMinute, int EveningHour, int EveningMinute, bool MorningEnabled, bool? EveningEnabled,
         double BaselineLatency, double LatencyThreshold, double CongestionSeverity,
         int? LinkSpeedOverrideMbps, int? BootDelaySeconds, bool RateProportionalDownloadBurst,
         bool CakeDownload, double UploadCongestionSeverity, bool UseLearnedProfile);

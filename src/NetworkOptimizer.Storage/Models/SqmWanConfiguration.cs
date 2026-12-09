@@ -61,6 +61,26 @@ public class SqmWanConfiguration
     /// <summary>Evening speedtest minute (0-59), default 30 for WAN1, 0 for WAN2</summary>
     public int SpeedtestEveningMinute { get; set; } = 30;
 
+    /// <summary>Whether the morning speedtest runs. Defaults to true.</summary>
+    public bool SpeedtestMorningEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Whether the evening speedtest runs. Null = automatic: it runs unless the WAN has a data cap set in Data Usage.
+    /// The user's explicit choice wins over the cap.
+    /// </summary>
+    public bool? SpeedtestEveningEnabled { get; set; }
+
+    /// <summary>
+    /// Gateway-local times a scheduled speedtest may run, for code that keeps clear of one. An automatic evening
+    /// test counts: whether a data cap turned it off is not known here, and keeping clear of a test that does not
+    /// run costs little.
+    /// </summary>
+    public IEnumerable<(int Hour, int Minute)> ScheduledSpeedtestTimes()
+    {
+        if (SpeedtestMorningEnabled) yield return (SpeedtestMorningHour, SpeedtestMorningMinute);
+        if (SpeedtestEveningEnabled != false) yield return (SpeedtestEveningHour, SpeedtestEveningMinute);
+    }
+
     /// <summary>Congestion severity multiplier (0.9-1.1, default 1.0). Scales the magnitude of schedule dips.</summary>
     public double CongestionSeverity { get; set; } = 1.0;
 

@@ -2749,10 +2749,7 @@ public class IspHealthService
         var exclusions = new List<(DateTime Start, DateTime End)>();
         foreach (var config in sqmConfigs)
         {
-            var probeTimes = new[] {
-                (config.SpeedtestMorningHour, config.SpeedtestMorningMinute),
-                (config.SpeedtestEveningHour, config.SpeedtestEveningMinute)
-            };
+            var probeTimes = config.ScheduledSpeedtestTimes().ToList();
             // The loop walks LOCAL calendar days but seeds `day` from UTC window bounds, so the
             // -24h start and +1-day end overshoot are LOAD-BEARING: they guarantee every probe
             // whose UTC instant lands in [windowStart, windowEnd] is generated regardless of the

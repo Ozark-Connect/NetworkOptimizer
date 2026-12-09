@@ -3,16 +3,20 @@ using NetworkOptimizer.Storage.Models;
 namespace NetworkOptimizer.Web.Services;
 
 /// <summary>
-/// When Adaptive SQM's calibration speed test runs. Each test moves a few hundred MB, so a WAN with a data cap
-/// set in Data Usage runs the morning test only; the saved evening time is kept for when the cap is removed.
+/// When Adaptive SQM's calibration speed test runs. Each test moves a few hundred MB, so the evening test is off
+/// by default on a WAN with a data cap set in Data Usage; the user's own choice for it wins over the cap.
 /// </summary>
 public static class SqmSpeedtestSchedule
 {
-    /// <summary>The cron entries to deploy: morning, and evening unless the WAN has a data cap.</summary>
-    public static List<string> Cron(int morningHour, int morningMinute, int eveningHour, int eveningMinute, bool capped)
+    /// <summary>Whether the evening test runs: the user's choice, else off on a WAN with a data cap.</summary>
+    public static bool EveningRuns(bool? choice, bool capped) => choice ?? !capped;
+
+    /// <summary>The cron entries to deploy, one per test that runs. Empty when both are off.</summary>
+    public static List<string> Cron(int morningHour, int morningMinute, bool morning, int eveningHour, int eveningMinute, bool evening)
     {
-        var schedule = new List<string> { $"{morningMinute} {morningHour} * * *" };
-        if (!capped) schedule.Add($"{eveningMinute} {eveningHour} * * *");
+        var schedule = new List<string>();
+        if (morning) schedule.Add($"{morningMinute} {morningHour} * * *");
+        if (evening) schedule.Add($"{eveningMinute} {eveningHour} * * *");
         return schedule;
     }
 
