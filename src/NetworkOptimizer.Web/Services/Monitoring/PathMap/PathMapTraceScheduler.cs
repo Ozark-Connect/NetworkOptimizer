@@ -66,8 +66,8 @@ public sealed class PathMapTraceScheduler : BackgroundService
         public DateTime? ViewingSince;
         /// <summary>Targets traced since <see cref="ViewingSince"/> on a metered WAN, by TargetId.</summary>
         public readonly HashSet<int> MeteredTraced = new();
-        /// <summary>Of <see cref="MeteredTraced"/>, the ones whose trace has finished, stored route or not.</summary>
-        public readonly HashSet<int> MeteredDone = new();
+        /// <summary>Metered targets whose viewed trace has finished, stored route or not. Kept across viewings.</summary>
+        public readonly HashSet<int> MeteredFinished = new();
         /// <summary>Targets that turned degraded, to trace ahead of the background order.</summary>
         public readonly HashSet<string> Urgent = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>When each target was last picked, by Id: whether or not its trace stored a route.</summary>
@@ -92,7 +92,6 @@ public sealed class PathMapTraceScheduler : BackgroundService
             {
                 state.ViewingSince = now;
                 state.MeteredTraced.Clear();
-                state.MeteredDone.Clear();
             }
             // A new selection is looked at now; a repeat poll keeps the current wait.
             if (!state.Viewers.ContainsKey(selection.Key)) state.NextIdleScan = DateTime.MinValue;
@@ -101,14 +100,23 @@ public sealed class PathMapTraceScheduler : BackgroundService
     }
 
     /// <summary>
-    /// Targets on a metered WAN whose one trace for this viewing has finished. The loop does not trace them
-    /// again until the next viewing, so one without a route waits for nothing.
+    /// Targets on a metered WAN the loop will not trace again for now, after a finished trace: one without a
+    /// route waits for nothing.
     /// </summary>
     public IReadOnlySet<int> MeteredDone(string slug)
     {
         if (!_sites.TryGetValue(slug, out var state)) return new HashSet<int>();
-        lock (state.Lock) return new HashSet<int>(state.MeteredDone);
+        lock (state.Lock) return MeteredSettled(state.MeteredFinished, state.MeteredTraced, state.Tried, DateTime.UtcNow);
     }
+
+    /// <summary>
+    /// Of the metered targets whose trace finished, the ones <see cref="Pick"/> passes over: traced in this viewing,
+    /// or tried within <see cref="MeteredRouteAge"/> (a reload starts a new viewing but does not re-trace them). Pure, for tests.
+    /// </summary>
+    internal static HashSet<int> MeteredSettled(IReadOnlySet<int> finished, IReadOnlySet<int> tracedThisViewing,
+        IReadOnlyDictionary<int, DateTime> tried, DateTime now) =>
+        finished.Where(id => tracedThisViewing.Contains(id) || (tried.TryGetValue(id, out var at) && now - at < MeteredRouteAge))
+            .ToHashSet();
 
     /// <summary>Whether anyone is viewing the map on the site.</summary>
     public bool IsViewed(string slug)
@@ -212,7 +220,7 @@ public sealed class PathMapTraceScheduler : BackgroundService
             finally
             {
                 lock (state.Lock)
-                    if (state.MeteredTraced.Contains(next.Value)) state.MeteredDone.Add(next.Value);
+                    if (state.MeteredTraced.Contains(next.Value)) state.MeteredFinished.Add(next.Value);
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

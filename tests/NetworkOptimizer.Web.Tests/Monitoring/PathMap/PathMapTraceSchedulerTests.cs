@@ -22,6 +22,26 @@ public class PathMapTraceSchedulerTests
     }
 
     [Fact]
+    public void MeteredSettled_MatchesWhatPickPassesOver()
+    {
+        var finished = new HashSet<int> { 1, 2, 3, 4 };
+        var thisViewing = new HashSet<int> { 3 };
+        var tried = new Dictionary<int, DateTime>
+        {
+            [1] = Now.AddMinutes(-5),   // a reload 5 minutes after its trace: not re-traced yet
+            [2] = Now.AddMinutes(-20),  // past MeteredRouteAge and not traced this viewing: due again
+            [3] = Now.AddMinutes(-40),  // traced this viewing: once per viewing
+            [5] = Now.AddMinutes(-1),   // picked, trace still running
+        };
+
+        PathMapTraceScheduler.MeteredSettled(finished, thisViewing, tried, Now).Should().BeEquivalentTo([1, 3]);
+
+        PathMapTraceScheduler.Pick([C(1, metered: true, ageSeconds: 300)], None, Now).Should().BeNull();
+        PathMapTraceScheduler.Pick([C(2, metered: true, ageSeconds: 1200)], None, Now)!.Id.Should().Be(2);
+        PathMapTraceScheduler.Pick([C(3, metered: true, ageSeconds: 2400)], thisViewing, Now).Should().BeNull();
+    }
+
+    [Fact]
     public void Pick_Viewed_AmberGoesFirst()
     {
         PathMapTraceScheduler.Pick([C(1, ageSeconds: 600), C(2, amber: true, ageSeconds: 70)], None, Now)!.Id.Should().Be(2);
