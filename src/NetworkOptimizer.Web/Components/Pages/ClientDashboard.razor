@@ -2795,7 +2795,8 @@
             {
                 var (points, wanPoints) = await LoadLiveHistoryWithWanAsync();
                 if (seq != _liveChartMountSeq) return;
-                opts = new { points, wanPoints, view = _throughputView };
+                _dotNetRef ??= DotNetObjectReference.Create(this);
+                opts = new { points, wanPoints, view = _throughputView, dotNet = _dotNetRef };
             }
             else
             {
@@ -4212,14 +4213,21 @@
         StateHasChanged();
     }
 
+    /// <summary>The live chart saw the browser stall with the page in front (a sleep): refill it.</summary>
+    [JSInvokable]
+    public Task RefillLiveChartFromJs() => RefillLiveChartAsync();
+
     private async Task RefillLiveChartAsync()
     {
         // Lets the next push retry if this one is skipped or fails.
         _liveChartHistoryAt = DateTime.MinValue;
         if (!_liveChartReady || _liveChartHours != 0 || _client == null) return;
+        var seq = _liveChartMountSeq;
         try
         {
             var (points, wanPoints) = await LoadLiveHistoryWithWanAsync();
+            // Another client or range was mounted while this loaded: its own mount drew its history.
+            if (seq != _liveChartMountSeq) return;
             using var chartCts = new CancellationTokenSource(LiveChartCallTimeout);
             await JS.InvokeVoidAsync("__clientLiveChart.setHistory", chartCts.Token, points, wanPoints);
         }
