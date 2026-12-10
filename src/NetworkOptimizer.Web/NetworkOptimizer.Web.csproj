@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Explicitly require ASP.NET web assets for Blazor (_framework files) in Docker builds -->
     <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
+    <!-- RZ10012: a component tag the Razor compiler could not resolve ships as an empty HTML element. Fail the build. -->
+    <WarningsAsErrors>$(WarningsAsErrors);RZ10012</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
