@@ -298,6 +298,23 @@ public class PerfTweaksSfpTests : IDisposable
         cmd.Should().EndWith("fi; fi; fi; ");
     }
 
+    [Theory]
+    [InlineData(0, "eth5")]
+    [InlineData(1, "eth6")]
+    public void SfpPppdHangupCommand_WaitsForTheHungUpSessionId_NotForNoSession(int port, string iface)
+    {
+        // persist redials at once: a new session is listed within about 0.2 s of the SIGHUP
+        var cmd = PerfTweaksDeploymentService.SfpPppdHangupCommand(PerfTweaksDeploymentService.SfpPorts[port]);
+
+        var ids = cmd.IndexOf($"ids=$(awk -v d={iface} 'NR > 1 && ($3 == d || index($3, d \".\") == 1) {{ print $1 }}' /proc/net/pppoe", StringComparison.Ordinal);
+        var hup = cmd.IndexOf("kill -HUP", StringComparison.Ordinal);
+        var loop = cmd.IndexOf("while ", StringComparison.Ordinal);
+        ids.Should().BeInRange(0, hup);
+        loop.Should().BeGreaterThan(hup);
+        cmd[loop..].Should().StartWith($"while [ $w -lt 50 ] && awk -v d={iface} -v ids=\" $(echo $ids) \" 'NR > 1 && ($3 == d || index($3, d \".\") == 1) && index(ids, \" \" $1 \" \") {{ f = 1 }} END {{ exit !f }}' /proc/net/pppoe 2>/dev/null; do sleep 0.2;");
+        cmd[loop..].Should().NotContain("inet");
+    }
+
     // ---- Deploy / Update against a scripted gateway ----
 
     private PerfTweaksDeploymentService Build(Func<string, (bool, string)> gateway)
