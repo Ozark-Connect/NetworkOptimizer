@@ -2128,6 +2128,105 @@ public class FirmwareRolloutOrchestratorTests
         harness.Suppression.IsWanDark(site, "server", now).Should().BeFalse();
     }
 
+    // --- Cellular modem WANs: a step between a modem and the gateway takes the WAN it carries ----
+
+    private const string CoreMac = "aa:bb:cc:dd:ee:05";
+    private const string ModemBehindCoreMac = "aa:bb:cc:dd:ee:07";
+    private const string ModemOnGatewayMac = "aa:bb:cc:dd:ee:08";
+
+    /// <summary>
+    /// A self-hosted console on a desk switch under the core switch; the gateway's last_uplink
+    /// points at the core. One cellular modem reaches the gateway through the core (its WAN rides a
+    /// LAN tunnel), another plugs into the gateway's own port. An agent on the gateway probes WAN.
+    /// </summary>
+    private static async Task SeedModemSiteAsync(RolloutHarness harness, string stepMac, string stepName, string stepModel, string stepType)
+    {
+        await harness.SeedRunningPlanAsync(
+            Document(Wave(1, PlanStep(stepMac, model: stepModel))),
+            Step(stepMac, name: stepName, model: stepModel, deviceType: stepType));
+        harness.Observer.Set(GatewayMac, Online, FromVersion, name: "Gateway", model: "UXGPRO", isGateway: true, lastUplinkMac: CoreMac);
+        harness.Observer.Set(CoreMac, Online, FromVersion, name: "Core Switch", model: "USW-PRO-24", uplinkMac: GatewayMac,
+            upgradeTo: stepMac == CoreMac ? ToVersion : null);
+        harness.Observer.Set(SwitchMac, Online, FromVersion, name: "Desk Switch", model: "USW-PRO-24", uplinkMac: CoreMac,
+            upgradeTo: stepMac == SwitchMac ? ToVersion : null);
+        harness.Observer.Set(ModemBehindCoreMac, Online, FromVersion, name: "Modem behind core", model: "U5GMAX", uplinkMac: CoreMac);
+        harness.Observer.Set(ModemOnGatewayMac, Online, FromVersion, name: "Modem on gateway", model: "U5GMAX", uplinkMac: GatewayMac,
+            upgradeTo: stepMac == ModemOnGatewayMac ? ToVersion : null);
+        harness.Locator.Positions = new RolloutObserverPositions(SwitchMac, false,
+            new Dictionary<string, string?> { ["server"] = SwitchMac, ["agent-7"] = GatewayMac });
+    }
+
+    [Fact]
+    public async Task ASwitchBetweenACellularModemAndTheGatewayOpensTheModemsCarrierWindow()
+    {
+        using var harness = new RolloutHarness();
+        await SeedModemSiteAsync(harness, CoreMac, "Core Switch", "USW-PRO-24", "usw");
+
+        await harness.TickAsync();
+
+        var now = harness.Time.GetUtcNow().UtcDateTime;
+        var site = SiteManagementService.DefaultSiteSlug;
+        harness.Suppression.IsCarrierCycling(site, ModemBehindCoreMac, now).Should().BeTrue();
+        // A modem on the gateway's own port keeps its WAN whatever the core does.
+        harness.Suppression.IsCarrierCycling(site, ModemOnGatewayMac, now).Should().BeFalse();
+        // The agent on the gateway keeps probing, so the modem's window is what quiets that WAN.
+        harness.Suppression.IsWanDark(site, "agent-7", now).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ACellularModemWindowFromASwitchStepOutlivesTheStepThenLapses()
+    {
+        using var harness = new RolloutHarness();
+        await SeedModemSiteAsync(harness, CoreMac, "Core Switch", "USW-PRO-24", "usw");
+        await harness.TickAsync();
+
+        // The modem drops off the console's list while the core is down: it stays covered.
+        harness.Observer.Devices.Remove(ModemBehindCoreMac);
+        await harness.TickAsync();
+        var site = SiteManagementService.DefaultSiteSlug;
+        harness.Suppression.IsCarrierCycling(site, ModemBehindCoreMac, harness.Time.GetUtcNow().UtcDateTime).Should().BeTrue();
+
+        harness.Observer.Set(ModemBehindCoreMac, Online, FromVersion, name: "Modem behind core", model: "U5GMAX", uplinkMac: CoreMac);
+        await RunCanaryToLitmusAsync(harness, CoreMac);
+
+        // The carrier attach outlasts the switch's return, so the window lapses rather than closing.
+        var now = harness.Time.GetUtcNow().UtcDateTime;
+        harness.Suppression.IsCarrierCycling(site, ModemBehindCoreMac, now).Should().BeTrue();
+        harness.Suppression.IsCarrierCycling(site, ModemBehindCoreMac, now + RolloutSuppressionRegistry.WindowFreshness + TimeSpan.FromSeconds(1))
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ASwitchOnlyOnTheConsolesPathNeverOpensACellularModemsCarrierWindow()
+    {
+        // The desk switch hides every other device from the console on it, the modem included,
+        // but the modem's tunnel to the gateway never crosses it.
+        using var harness = new RolloutHarness();
+        await SeedModemSiteAsync(harness, SwitchMac, "Desk Switch", "USW-PRO-24", "usw");
+
+        await harness.TickAsync();
+
+        var now = harness.Time.GetUtcNow().UtcDateTime;
+        var site = SiteManagementService.DefaultSiteSlug;
+        harness.Suppression.IsInRolloutWindow(site, ModemBehindCoreMac, now).Should().BeTrue();
+        harness.Suppression.IsCarrierCycling(site, ModemBehindCoreMac, now).Should().BeFalse();
+        harness.Suppression.IsCarrierCycling(site, ModemOnGatewayMac, now).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ACellularModemOnTheGatewaysOwnPortOpensItsCarrierWindowForItsOwnUpgrade()
+    {
+        using var harness = new RolloutHarness();
+        await SeedModemSiteAsync(harness, ModemOnGatewayMac, "Modem on gateway", "U5GMAX", "umbb");
+
+        await harness.TickAsync();
+
+        var now = harness.Time.GetUtcNow().UtcDateTime;
+        var site = SiteManagementService.DefaultSiteSlug;
+        harness.Suppression.IsCarrierCycling(site, ModemOnGatewayMac, now).Should().BeTrue();
+        harness.Suppression.IsCarrierCycling(site, ModemBehindCoreMac, now).Should().BeFalse();
+    }
+
     [Fact]
     public async Task ANonGatewayStepLeavesTheSiteWideAndWanWindowsShut()
     {

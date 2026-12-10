@@ -161,6 +161,90 @@ public class RolloutDarkSetTests
         dark.Should().NotContain(Leaf);
     }
 
+    // --- Cut off from the gateway: what a cellular modem's WAN tunnel needs ---------------------
+
+    private const string ModemOnLeaf = "aa:bb:cc:00:00:09";
+    private const string ModemOnGateway = "aa:bb:cc:00:00:0a";
+    private const string ModemBehindMesh = "aa:bb:cc:00:00:0b";
+
+    private static List<RolloutDeviceObservation> SiteWithModems(bool cloudGateway) =>
+    [
+        .. Site(cloudGateway),
+        Device(ModemOnLeaf, Leaf),
+        Device(ModemOnGateway, Gateway),
+        Device(ModemBehindMesh, SwitchBehindMesh),
+    ];
+
+    [Fact]
+    public void CutOffFromGateway_EverySwitchOnTheModemsPathCutsItOff()
+    {
+        var site = SiteWithModems(cloudGateway: false);
+
+        RolloutDarkSet.DevicesCutOffFromGateway(Leaf, site).Should().Contain(ModemOnLeaf);
+        RolloutDarkSet.DevicesCutOffFromGateway(Core, site).Should().Contain(ModemOnLeaf);
+    }
+
+    [Fact]
+    public void CutOffFromGateway_AModemOnTheGatewaysOwnPortIsNeverCutOffByAnotherDevice()
+    {
+        var site = SiteWithModems(cloudGateway: false);
+
+        foreach (var step in new[] { Core, Leaf, ApOnGateway, ApOnCore, MeshChild, SwitchBehindMesh, ModemOnLeaf })
+            RolloutDarkSet.DevicesCutOffFromGateway(step, site).Should().NotContain(ModemOnGateway, $"step {step}");
+    }
+
+    [Fact]
+    public void CutOffFromGateway_TheIncidentShape_ASwitchUpstreamOfTheConsoleCutsOffTheModemButNotTheConsolesOwnSwitch()
+    {
+        // Self-hosted console on the leaf: its dark set for a leaf reboot holds the modem on the
+        // core's side too, yet that modem's tunnel to the gateway never crosses the leaf.
+        const string modemOnCore = "aa:bb:cc:00:00:0c";
+        var site = SiteWithModems(cloudGateway: false);
+        site.Add(Device(modemOnCore, Core));
+
+        RolloutDarkSet.DevicesDarkenedBy(Leaf, true, site, ConsoleOn(Leaf)).Should().Contain(modemOnCore);
+        RolloutDarkSet.DevicesCutOffFromGateway(Leaf, site).Should().NotContain(modemOnCore);
+        RolloutDarkSet.DevicesCutOffFromGateway(Core, site).Should().Contain(modemOnCore);
+    }
+
+    [Fact]
+    public void CutOffFromGateway_IsTheSubtree_NeverTheDevicesBesideIt()
+    {
+        var cutOff = RolloutDarkSet.DevicesCutOffFromGateway(Leaf, SiteWithModems(cloudGateway: true));
+
+        cutOff.Should().BeEquivalentTo([ApOnLeaf, ModemOnLeaf]);
+    }
+
+    [Fact]
+    public void CutOffFromGateway_AModemBehindAMeshLinkIsCutOffByTheAccessPointItMeshesTo()
+    {
+        var site = SiteWithModems(cloudGateway: true);
+
+        RolloutDarkSet.DevicesCutOffFromGateway(ApOnCore, site).Should().Contain(ModemBehindMesh);
+        RolloutDarkSet.DevicesCutOffFromGateway(Leaf, site).Should().NotContain(ModemBehindMesh);
+    }
+
+    [Fact]
+    public void CutOffFromGateway_TheGatewayStepAndTheModemsOwnStepCutOffNoModem()
+    {
+        var site = SiteWithModems(cloudGateway: false);
+
+        // The gateway's own windows cover every WAN; this set leaves it to them.
+        RolloutDarkSet.DevicesCutOffFromGateway(Gateway, site).Should().BeEmpty();
+        // A modem's own step is the step's carrier window, never this set.
+        RolloutDarkSet.DevicesCutOffFromGateway(ModemOnGateway, site).Should().BeEmpty();
+        RolloutDarkSet.DevicesCutOffFromGateway(ModemOnLeaf, site).Should().NotContain(ModemOnLeaf);
+    }
+
+    [Fact]
+    public void CutOffFromGateway_AnOfflineModemKeepsItsPlaceThroughLastUplink()
+    {
+        var site = SiteWithModems(cloudGateway: true);
+        site[site.FindIndex(d => d.Mac == ModemOnLeaf)] = Device(ModemOnLeaf, uplink: null, lastUplink: Leaf);
+
+        RolloutDarkSet.DevicesCutOffFromGateway(Leaf, site).Should().Contain(ModemOnLeaf);
+    }
+
     // --- Vantages: WAN probes are dark when the step sits between the vantage and the gateway --
 
     [Fact]
