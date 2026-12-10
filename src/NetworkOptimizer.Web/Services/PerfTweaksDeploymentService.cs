@@ -96,6 +96,35 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             .ToDictionary(x => x.ModuleName, x => Convert.ToHexStringLower(MD5.HashData(x.bytes!))));
 
     /// <summary>
+    /// Hangs up the port's PPPoE pppd before Remove unloads the module, so the WAN fails over now and
+    /// not after pppd's LCP echo timeout. The loader's checks: module loaded, no no-pppd-hup flag, one
+    /// PPPoE peer on the port, persist, a "pppd call pppN" pid, a PPPoE session on the port with IPv4.
+    /// Waits up to 10 s for the hung-up session's ID to leave /proc/net/pppoe. Never wait for "no
+    /// session": persist redials at once, so a new session is listed within about 0.2 s.
+    /// </summary>
+    internal static string SfpPppdHangupCommand(SfpPort port) =>
+        $"if lsmod | grep -q {port.ModuleName} && [ ! -e {SfpModuleDir}/no-pppd-hup ] && [ ! -e {SfpModuleDir}/no-pppd-hup-{port.Iface} ]; then " +
+        "set -- $(for f in /etc/ppp/peers/ppp[0-9] /etc/ppp/peers/ppp[0-9][0-9]; do " +
+        $"[ -f \"$f\" ] && awk '$1 == \"plugin\" && $2 ~ /pppoe/ && ($3 == \"{port.Iface}\" || index($3, \"{port.Iface}.\") == 1) {{ print FILENAME; exit }}' \"$f\" 2>/dev/null; done); " +
+        "if [ $# -eq 1 ] && grep -qx persist \"$1\" && ! grep -qx nopersist \"$1\"; then " +
+        "pn=${1##*/}; pid=$(head -n 1 /run/$pn.pid 2>/dev/null); " +
+        "case \"$pid\" in ''|*[!0-9]*) pid='' ;; esac; " +
+        "if [ -n \"$pid\" ] && [ \"$(cat /proc/$pid/comm 2>/dev/null)\" = pppd ] && " +
+        "case \" $(tr '\\0' ' ' < /proc/$pid/cmdline 2>/dev/null) \" in *\" call $pn \"*) true ;; *) false ;; esac && " +
+        $"{PppoeSessionOnPortTest(port)} && ip -4 -o addr show dev $pn 2>/dev/null | grep -q ' inet '; then " +
+        $"ids=$(awk -v d={port.Iface} '{PppoeOnPortCondition} {{ print $1 }}' /proc/net/pppoe 2>/dev/null); " +
+        "kill -HUP $pid 2>/dev/null; w=0; " +
+        $"while [ $w -lt 50 ] && awk -v d={port.Iface} -v ids=\" $(echo $ids) \" '{PppoeOnPortCondition} && index(ids, \" \" $1 \" \") {{ f = 1 }} END {{ exit !f }}' /proc/net/pppoe 2>/dev/null; do sleep 0.2; w=$((w+1)); done; " +
+        "fi; fi; fi; ";
+
+    // awk condition: a /proc/net/pppoe row on the port (d) or a VLAN on it
+    private const string PppoeOnPortCondition = "NR > 1 && ($3 == d || index($3, d \".\") == 1)";
+
+    /// <summary>True while /proc/net/pppoe has a session on the port or a VLAN on it.</summary>
+    private static string PppoeSessionOnPortTest(SfpPort port) =>
+        $"awk -v d={port.Iface} '{PppoeOnPortCondition} {{ n++ }} END {{ exit !n }}' /proc/net/pppoe 2>/dev/null";
+
+    /// <summary>
     /// Stops every running loader of a port: the background boot run, a retry, or a hold watcher.
     /// Matches argv[1] exactly against the script path, so the SSH shell running this (argv[1] "-c")
     /// never matches itself, which a pkill -f on the script name would. Its direct children go too:
@@ -1393,17 +1422,17 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
 
     /// <summary>
     /// Removes one SFP port's patch, live. Boot script first, so a loader re-exec fails; then the
-    /// port's hand-set flags (NO never writes them: without the pppd hangup, failover waits on pppd's
-    /// LCP timeout), and the global ones only once no SFP boot script is left. Then the running
-    /// loader and rmmod, then the .ko and the log.
+    /// running loader, so it cannot load or unload meanwhile; then the pppd hangup, which reads the
+    /// no-pppd-hup flags before they go; then the port's hand-set flags (NO never writes them), and
+    /// the global ones only once no SFP boot script is left. Then rmmod, the .ko and the log.
     /// </summary>
     internal static string SfpRemoveCommand(SfpPort port)
     {
         var other = OtherSfpPort(port);
         return $"rm -f {OnBootDir}/{port.ScriptName} && " +
+            $"{{ {StopSfpLoaderCommand(port)}{SfpPppdHangupCommand(port)}true; }} && " +
             $"rm -f {SfpModuleDir}/hold-{port.Iface} {SfpModuleDir}/no-pppd-hup-{port.Iface}; " +
             $"[ -f {OnBootDir}/{other.ScriptName} ] || rm -f {SfpModuleDir}/hold {SfpModuleDir}/no-pppd-hup; " +
-            StopSfpLoaderCommand(port) +
             $"rmmod {port.ModuleName} 2>/dev/null; " +
             $"rm -f {SfpModuleDir}/{port.ModuleName}.ko; " +
             $"rm -f /var/log/{port.LogName}.log; " +

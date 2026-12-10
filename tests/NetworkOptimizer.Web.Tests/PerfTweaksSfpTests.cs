@@ -255,8 +255,64 @@ public class PerfTweaksSfpTests : IDisposable
         cmd.Should().StartWith("rm -f /data/on_boot.d/20-sfp-sgmiiplus.sh && ");
         cmd.Should().Contain("rm -f /data/sfp-sgmiiplus/hold-eth6 /data/sfp-sgmiiplus/no-pppd-hup-eth6;");
         cmd.Should().Contain("[ -f /data/on_boot.d/19-sfp-sgmiiplus-eth5.sh ] || rm -f /data/sfp-sgmiiplus/hold /data/sfp-sgmiiplus/no-pppd-hup;");
-        cmd.IndexOf("kill", StringComparison.Ordinal).Should().BeLessThan(cmd.IndexOf("rmmod", StringComparison.Ordinal));
+        cmd.IndexOf("kill $k $c", StringComparison.Ordinal).Should().BeLessThan(cmd.IndexOf("rmmod", StringComparison.Ordinal));
         cmd.Should().NotContain("pkill");
+    }
+
+    [Fact]
+    public void SfpRemoveCommand_StopsTheLoaderThenHangsUpPppd_BeforeTheFlagsGoAndRmmod()
+    {
+        var cmd = PerfTweaksDeploymentService.SfpRemoveCommand(PerfTweaksDeploymentService.SfpPorts[1]);
+        var script = cmd.IndexOf("rm -f /data/on_boot.d/20-sfp-sgmiiplus.sh", StringComparison.Ordinal);
+        var stop = cmd.IndexOf("kill $k $c", StringComparison.Ordinal);
+        var hup = cmd.IndexOf("kill -HUP", StringComparison.Ordinal);
+        var flags = cmd.IndexOf("rm -f /data/sfp-sgmiiplus/hold-eth6", StringComparison.Ordinal);
+        var rmmod = cmd.IndexOf("rmmod", StringComparison.Ordinal);
+
+        script.Should().Be(0);
+        stop.Should().BeGreaterThan(script);
+        hup.Should().BeGreaterThan(stop);
+        flags.Should().BeGreaterThan(hup);
+        rmmod.Should().BeGreaterThan(flags);
+    }
+
+    [Theory]
+    [InlineData(0, "eth5")]
+    [InlineData(1, "eth6")]
+    public void SfpPppdHangupCommand_OnlyWithTheModuleLoaded_KeepsTheLoadersChecks(int port, string iface)
+    {
+        var cmd = PerfTweaksDeploymentService.SfpPppdHangupCommand(PerfTweaksDeploymentService.SfpPorts[port]);
+
+        cmd.Should().StartWith($"if lsmod | grep -q {PerfTweaksDeploymentService.SfpPorts[port].ModuleName} && [ ! -e /data/sfp-sgmiiplus/no-pppd-hup ] && [ ! -e /data/sfp-sgmiiplus/no-pppd-hup-{iface} ]; then ");
+        cmd.Should().Contain($"($3 == \"{iface}\" || index($3, \"{iface}.\") == 1)");
+        cmd.Should().Contain("[ $# -eq 1 ] && grep -qx persist \"$1\" && ! grep -qx nopersist \"$1\"");
+        cmd.Should().Contain("[ \"$(cat /proc/$pid/comm 2>/dev/null)\" = pppd ]");
+        cmd.Should().Contain("*\" call $pn \"*)");
+        cmd.Should().Contain($"awk -v d={iface} 'NR > 1 && ($3 == d || index($3, d \".\") == 1) {{ n++ }} END {{ exit !n }}' /proc/net/pppoe");
+        var inet = cmd.IndexOf("grep -q ' inet '", StringComparison.Ordinal);
+        var session = cmd.IndexOf("/proc/net/pppoe", StringComparison.Ordinal);
+        var hup = cmd.IndexOf("kill -HUP", StringComparison.Ordinal);
+        inet.Should().BeInRange(0, hup);
+        session.Should().BeInRange(0, hup);
+        cmd.Should().NotContain("killall").And.NotContain("pkill");
+        cmd.Should().EndWith("fi; fi; fi; ");
+    }
+
+    [Theory]
+    [InlineData(0, "eth5")]
+    [InlineData(1, "eth6")]
+    public void SfpPppdHangupCommand_WaitsForTheHungUpSessionId_NotForNoSession(int port, string iface)
+    {
+        // persist redials at once: a new session is listed within about 0.2 s of the SIGHUP
+        var cmd = PerfTweaksDeploymentService.SfpPppdHangupCommand(PerfTweaksDeploymentService.SfpPorts[port]);
+
+        var ids = cmd.IndexOf($"ids=$(awk -v d={iface} 'NR > 1 && ($3 == d || index($3, d \".\") == 1) {{ print $1 }}' /proc/net/pppoe", StringComparison.Ordinal);
+        var hup = cmd.IndexOf("kill -HUP", StringComparison.Ordinal);
+        var loop = cmd.IndexOf("while ", StringComparison.Ordinal);
+        ids.Should().BeInRange(0, hup);
+        loop.Should().BeGreaterThan(hup);
+        cmd[loop..].Should().StartWith($"while [ $w -lt 50 ] && awk -v d={iface} -v ids=\" $(echo $ids) \" 'NR > 1 && ($3 == d || index($3, d \".\") == 1) && index(ids, \" \" $1 \" \") {{ f = 1 }} END {{ exit !f }}' /proc/net/pppoe 2>/dev/null; do sleep 0.2;");
+        cmd[loop..].Should().NotContain("inet");
     }
 
     // ---- Deploy / Update against a scripted gateway ----
