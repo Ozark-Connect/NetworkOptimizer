@@ -182,9 +182,9 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     private readonly ConcurrentDictionary<int, DateTime> _offlineAtTurnSince = new();
     private readonly HashSet<string> _meshRepairsQueued = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _skuAbortsPublished = new(StringComparer.OrdinalIgnoreCase);
-    // Devices and vantages each in-flight step has taken dark so far, so one that drops off the
-    // console's device list mid-cycle keeps its alert window refreshed until the step settles.
-    private readonly Dictionary<string, (HashSet<string> Devices, HashSet<string> Vantages)> _darkOfStep = new(StringComparer.OrdinalIgnoreCase);
+    // Devices, vantages, and devices cut off from the gateway each in-flight step has taken dark so far,
+    // so one that drops off the console's device list mid-cycle keeps its window refreshed until the step settles.
+    private readonly Dictionary<string, (HashSet<string> Devices, HashSet<string> Vantages, HashSet<string> Carriers)> _darkOfStep = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _tickLock = new(1, 1);
     private IReadOnlyList<UniFiFirmwareCatalogEntry> _catalog = [];
     private DateTime _catalogReadAt = DateTime.MinValue;
@@ -4235,8 +4235,9 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     /// behind a separate Console) upgrades as an ordinary device step, so the console-cycle and
     /// OS-cycle windows only the console's own steps open never open for it - yet its reboot takes
     /// every device reached through it dark, and WAN with it. Both are opened here instead.
-    /// Any other step also opens a window for each device its reboot hides from the console, and
-    /// marks each probe vantage it cuts off from the gateway (<see cref="RolloutDarkSet"/>).
+    /// Any other step also opens a window for each device its reboot hides from the console, marks
+    /// each probe vantage it cuts off from the gateway, and opens the carrier window of each device
+    /// it cuts off from the gateway, for a cellular modem's WAN (<see cref="RolloutDarkSet"/>).
     /// </summary>
     private async Task OpenStepWindowsAsync(
         FirmwareRolloutStep step, IReadOnlyDictionary<string, RolloutDeviceObservation> byMac, CancellationToken cancellationToken)
@@ -4267,17 +4268,25 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         {
             if (!_darkOfStep.TryGetValue(step.DeviceMac, out var dark))
             {
-                dark = (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                dark = (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                    new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                 _darkOfStep[step.DeviceMac] = dark;
             }
 
             var devices = byMac.Values.ToList();
+
+            // Before the observer lookup, which calls the console: a cellular modem behind the step loses its WAN
+            // tunnel to the gateway, and that window must not depend on the console answering.
+            dark.Carriers.UnionWith(RolloutDarkSet.DevicesCutOffFromGateway(step.DeviceMac, devices));
+            foreach (var mac in dark.Carriers)
+                _suppression.RefreshCarrier(_siteSlug, mac, Now);
+
             var positions = _observerLocator == null
                 ? RolloutObserverPositions.ConsoleAtRoot
                 : await _observerLocator.LocateAsync(devices, cancellationToken);
             var wiredInfrastructure = !IsAccessPointStep(step);
 
-            var before = (dark.Devices.Count, dark.Vantages.Count);
+            var before = (dark.Devices.Count, dark.Vantages.Count, dark.Carriers.Count);
             dark.Devices.UnionWith(RolloutDarkSet.DevicesDarkenedBy(step.DeviceMac, wiredInfrastructure, devices, positions));
 
             var parents = RolloutDarkSet.ParentMap(devices);
@@ -4288,14 +4297,14 @@ public class FirmwareRolloutOrchestrator : BackgroundService
                     dark.Vantages.Add(vantage);
             }
 
-            if (before != (dark.Devices.Count, dark.Vantages.Count))
+            string Label(string mac) => byMac.TryGetValue(mac, out var seen) && !string.IsNullOrEmpty(seen.Name) ? seen.Name : mac;
+            if (before != (dark.Devices.Count, dark.Vantages.Count, dark.Carriers.Count))
                 _logger.LogDebug(
-                    "Step {Device} on site {Site} takes {Devices} device(s) dark [{Dark}] and cuts off vantage(s) [{CutOff}]",
+                    "Step {Device} on site {Site} takes {Devices} device(s) dark [{Dark}], cuts off vantage(s) [{CutOff}], and cuts off from the gateway [{Carriers}]",
                     step.DeviceName, _siteSlug, dark.Devices.Count,
-                    string.Join(", ", dark.Devices
-                        .Select(mac => byMac.TryGetValue(mac, out var seen) && !string.IsNullOrEmpty(seen.Name) ? seen.Name : mac)
-                        .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)),
-                    string.Join(", ", dark.Vantages));
+                    string.Join(", ", dark.Devices.Select(Label).OrderBy(n => n, StringComparer.OrdinalIgnoreCase)),
+                    string.Join(", ", dark.Vantages),
+                    string.Join(", ", dark.Carriers.Select(Label).OrderBy(n => n, StringComparer.OrdinalIgnoreCase)));
 
             foreach (var mac in dark.Devices)
                 _suppression.RefreshDark(_siteSlug, mac, Now);
@@ -4357,13 +4366,15 @@ public class FirmwareRolloutOrchestrator : BackgroundService
                     .Where(v => RolloutDarkSet.VantageDarkenedBy(step.DeviceMac, wiredInfrastructure, v.Value, gatewayMac, parents))
                     .Select(v => v.Key)
                     .ToList();
+                var fromGateway = RolloutDarkSet.DevicesCutOffFromGateway(step.DeviceMac, devices);
 
                 _logger.LogDebug(
-                    "Planned dark set on site {Site}: {Device} ({Type}) takes {Count} of {Total} device(s) dark [{Dark}] and cuts off vantage(s) [{CutOff}] of [{Vantages}]; console at {Console} (unlocated: {Unlocated})",
+                    "Planned dark set on site {Site}: {Device} ({Type}) takes {Count} of {Total} device(s) dark [{Dark}] and cuts off vantage(s) [{CutOff}] of [{Vantages}], and cuts off from the gateway [{FromGateway}]; console at {Console} (unlocated: {Unlocated})",
                     _siteSlug, step.DeviceName, step.DeviceType, dark.Count, devices.Count - 1,
                     string.Join(", ", dark.Select(Label).OrderBy(n => n, StringComparer.OrdinalIgnoreCase)),
                     string.Join(", ", cutOff),
                     string.Join(", ", positions.VantageAttachMacs.Select(v => $"{v.Key}@{(v.Value == null ? "?" : Label(v.Value))}")),
+                    string.Join(", ", fromGateway.Select(Label).OrderBy(n => n, StringComparer.OrdinalIgnoreCase)),
                     positions.ConsoleAttachMac == null ? "root" : Label(positions.ConsoleAttachMac),
                     positions.ConsoleUnlocated);
             }

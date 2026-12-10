@@ -151,6 +151,33 @@ public static class RolloutDarkSet
     }
 
     /// <summary>
+    /// Every device a step's reboot cuts off from the gateway: the step sits on its path up to the
+    /// gateway. A cellular modem in this set loses the WAN it carries to the gateway (a LAN tunnel
+    /// such as GRE). Measured to the gateway, never the console: a self-hosted console's dark set
+    /// can hold devices whose path to the gateway never touches the step. The step itself is left
+    /// out, and so is everything when the step is the gateway, whose own windows cover the WAN.
+    /// </summary>
+    /// <param name="stepMac">The rebooting device.</param>
+    /// <param name="devices">The console's current device list.</param>
+    public static HashSet<string> DevicesCutOffFromGateway(string stepMac, IReadOnlyCollection<RolloutDeviceObservation> devices)
+    {
+        var cutOff = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var gatewayMac = devices.FirstOrDefault(d => d.IsGateway)?.Mac;
+        if (string.Equals(stepMac, gatewayMac, StringComparison.OrdinalIgnoreCase))
+            return cutOff;
+
+        var parents = ParentMap(devices);
+        foreach (var d in devices)
+        {
+            if (string.Equals(d.Mac, stepMac, StringComparison.OrdinalIgnoreCase)) continue;
+            // Index 0 is the device itself.
+            if (PathBetween(d.Mac, gatewayMac, parents).Skip(1).Contains(stepMac, StringComparer.OrdinalIgnoreCase))
+                cutOff.Add(d.Mac);
+        }
+        return cutOff;
+    }
+
+    /// <summary>
     /// Whether a step's reboot cuts a probe vantage off from the gateway, which is what its WAN
     /// probes then report as a WAN outage.
     /// </summary>
