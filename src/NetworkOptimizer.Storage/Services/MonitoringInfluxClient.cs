@@ -180,8 +180,8 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
                     InfluxDbUrl = main!.InfluxDbUrl,
                     InfluxDbToken = main.InfluxDbToken,
                     InfluxDbOrg = main.InfluxDbOrg,
-                    InfluxDbBucket = ResolveSiteBucket(settings?.InfluxDbBucket, main),
-                    InfluxDbLongtermBucket = ResolveSiteLongtermBucket(settings?.InfluxDbLongtermBucket, main)
+                    InfluxDbBucket = SiteInfluxBuckets.ResolvePrimary(_siteSlug, settings?.InfluxDbBucket, main.InfluxDbBucket, main.InfluxDbLongtermBucket),
+                    InfluxDbLongtermBucket = SiteInfluxBuckets.ResolveLongterm(_siteSlug, settings?.InfluxDbLongtermBucket, main.InfluxDbBucket, main.InfluxDbLongtermBucket)
                 };
                 return await ApplyConfigAsync(derived, ct);
             }
@@ -211,35 +211,6 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
         && !string.IsNullOrWhiteSpace(settings.InfluxDbToken)
         && !string.IsNullOrWhiteSpace(settings.InfluxDbOrg)
         && !string.IsNullOrWhiteSpace(settings.InfluxDbBucket);
-
-    /// <summary>
-    /// Resolves a non-default site's primary bucket. A custom name from the site's own
-    /// row is honored (non-standard names are fine), EXCEPT a name that collides with
-    /// either of main's buckets - that is corrected to the slug-prefixed default so a
-    /// site's series can never be written into main's data. This is the hard floor
-    /// against writing into MAIN; collisions with OTHER sites are rejected at set-time
-    /// in the UI, where the full set of known buckets is available.
-    /// </summary>
-    private string ResolveSiteBucket(string? siteBucket, MonitoringSettings main)
-    {
-        var fallback = $"{_siteSlug}-{main.InfluxDbBucket}";
-        var name = siteBucket?.Trim();
-        return string.IsNullOrEmpty(name) || CollidesWithMain(name, main) ? fallback : name;
-    }
-
-    private string ResolveSiteLongtermBucket(string? siteLongterm, MonitoringSettings main)
-    {
-        var fallback = string.IsNullOrWhiteSpace(main.InfluxDbLongtermBucket)
-            ? string.Empty
-            : $"{_siteSlug}-{main.InfluxDbLongtermBucket}";
-        var name = siteLongterm?.Trim();
-        return string.IsNullOrEmpty(name) || CollidesWithMain(name, main) ? fallback : name;
-    }
-
-    /// <summary>True when a proposed site bucket name equals one of main's bucket names.</summary>
-    private static bool CollidesWithMain(string name, MonitoringSettings main) =>
-        string.Equals(name, main.InfluxDbBucket?.Trim(), StringComparison.OrdinalIgnoreCase)
-        || string.Equals(name, main.InfluxDbLongtermBucket?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private async Task<bool> ApplyConfigAsync(MonitoringSettings settings, CancellationToken ct)
     {

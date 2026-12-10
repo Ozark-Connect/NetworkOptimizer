@@ -1063,9 +1063,10 @@
                     helper on the <a href="/monitoring?tab=setup">Monitoring</a> page.
                 </p>
             }
-            else if (_monitoringSettings?.InfluxDbReachable == true)
+            else if (ShowSiteInfluxBucketFields)
             {
-                @* State 1: the shared connection is up and this site's buckets are reachable.
+                @* State 1: the shared connection is up and this site's buckets are reachable, or the
+                   site uses custom names (editable even when they do not answer, to correct them).
                    Server URL and org are shared with the main site (read-only); the bucket
                    names are this site's own and can be edited. *@
                 <p class="section-description">
@@ -1084,12 +1085,12 @@
 
                 <div class="form-group">
                     <label class="form-label">Primary Bucket</label>
-                    <input type="text" class="form-control" @bind="_siteInfluxPrimaryBucket" @bind:event="oninput" placeholder="@($"{SiteContext.Slug}-network_monitoring")" />
+                    <input type="text" class="form-control" @bind="_siteInfluxPrimaryBucket" @bind:event="oninput" placeholder="@_siteInfluxFallbackPrimary" />
                 </div>
 
                 <div class="form-group">
                     <label class="form-label">Long-term Bucket</label>
-                    <input type="text" class="form-control" @bind="_siteInfluxLongtermBucket" @bind:event="oninput" placeholder="@($"{SiteContext.Slug}-network_monitoring_longterm")" />
+                    <input type="text" class="form-control" @bind="_siteInfluxLongtermBucket" @bind:event="oninput" placeholder="@_siteInfluxFallbackLongterm" />
                 </div>
             }
             else
@@ -1128,7 +1129,7 @@
                         }
                     </button>
                 }
-                else if (_mainInfluxConfigured && _monitoringSettings?.InfluxDbReachable == true)
+                else if (_mainInfluxConfigured && ShowSiteInfluxBucketFields)
                 {
                     @* State 1 only: save this site's (editable) bucket names. *@
                     <button class="btn btn-primary" @onclick="SaveExternalInfluxBuckets" disabled="@_savingInflux">
@@ -5930,6 +5931,12 @@
     private string _sharedInfluxOrg = string.Empty;
     private string _siteInfluxPrimaryBucket = string.Empty;
     private string _siteInfluxLongtermBucket = string.Empty;
+    private string _siteInfluxFallbackPrimary = string.Empty;
+    private string _siteInfluxFallbackLongterm = string.Empty;
+    private bool _siteInfluxCustomNames;
+
+    /// <summary>Whether a secondary site's editable bucket fields show: its buckets answer, or it uses custom names.</summary>
+    private bool ShowSiteInfluxBucketFields => _monitoringSettings?.InfluxDbReachable == true || _siteInfluxCustomNames;
 
     // CrowdSec Settings
     private bool _ctiCardShown;
@@ -10058,14 +10065,21 @@
                 // can still hold the model's default unprefixed name (network_monitoring).
                 if (!InfluxClient.IsConfigured)
                     await InfluxClient.ReconfigureAsync();
+                _siteInfluxFallbackPrimary = SiteInfluxBuckets.FallbackPrimary(SiteContext.Slug, main.InfluxDbBucket!.Trim());
+                _siteInfluxFallbackLongterm = SiteInfluxBuckets.FallbackLongterm(SiteContext.Slug, main.InfluxDbLongtermBucket?.Trim());
                 _siteInfluxPrimaryBucket = !string.IsNullOrWhiteSpace(InfluxClient.PrimaryBucket)
                     ? InfluxClient.PrimaryBucket!
-                    : $"{SiteContext.Slug}-{main.InfluxDbBucket!.Trim()}";
+                    : _siteInfluxFallbackPrimary;
                 _siteInfluxLongtermBucket = string.IsNullOrWhiteSpace(main.InfluxDbLongtermBucket)
                     ? string.Empty
                     : (!string.IsNullOrWhiteSpace(InfluxClient.LongtermBucket)
                         ? InfluxClient.LongtermBucket!
-                        : $"{SiteContext.Slug}-{main.InfluxDbLongtermBucket.Trim()}");
+                        : _siteInfluxFallbackLongterm);
+                // A custom name that does not answer stays editable here: the setup helper
+                // creates only the buckets this site resolves to and cannot rename them.
+                _siteInfluxCustomNames = SiteInfluxBuckets.UsesCustomNames(SiteContext.Slug,
+                    _monitoringSettings?.InfluxDbBucket, _monitoringSettings?.InfluxDbLongtermBucket,
+                    main.InfluxDbBucket!, main.InfluxDbLongtermBucket);
             }
         }
         catch
@@ -10110,8 +10124,10 @@
             // the main site's or another site's buckets, or this site would read and write
             // another site's series.
             var takenByOthers = await GatherBucketsOwnedByOtherSitesAsync();
-            var clash = takenByOthers.Contains(primary) ? primary
-                : (longterm.Length > 0 && takenByOthers.Contains(longterm)) ? longterm
+            // The unprefixed defaults are main's names by default, and a site row holding one reads as unset.
+            bool Taken(string name) => takenByOthers.Contains(name) || SiteInfluxBuckets.IsUnprefixedDefault(name);
+            var clash = Taken(primary) ? primary
+                : (longterm.Length > 0 && Taken(longterm)) ? longterm
                 : null;
             if (clash != null)
             {
