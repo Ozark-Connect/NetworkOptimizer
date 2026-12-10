@@ -261,7 +261,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.200'
+          dotnet-version: '10.0.405'
 
       - name: Publish self-contained agent binaries
         run: |
