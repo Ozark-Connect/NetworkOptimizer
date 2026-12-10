@@ -18,6 +18,7 @@ import { createMarkLayer } from './chart-event-marks.js?v=14';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createTimeSlide, LEAD_MS } from './chart-slide.js?v=6';
+import { createCatchUp, hasHole } from './chart-catch-up.js?v=1';
 
 const HISTORY_MINUTES = 5;
 // Live mode renders when a reading lands; chart-slide.js moves the plot between renders. This
@@ -69,6 +70,14 @@ const slide = createTimeSlide({
     isHeld: () => tooltipShowing(),
     canMove: () => !document.hidden,
     onStale: () => updateChart(),
+});
+// The page pushes nothing while hidden; its history push on return ends the spinner (setHistory).
+// Past this a fold is missing: stored passes land every 10 s.
+const CATCH_UP_GAP_MS = 25000;
+const catchUp = createCatchUp({
+    el: () => (elId ? document.getElementById(elId) : null),
+    isLive: () => !!chart && mode === 'live',
+    isStale: (from) => hasHole(buffer.map(p => p.time), from, CATCH_UP_GAP_MS),
 });
 
 // True only while the value tooltip is on screen. ApexCharts marks the mount on any mousemove and
@@ -489,12 +498,14 @@ export function setHistory(points, wanPoints) {
     const wanNewest = wanHist.length ? wanHist[wanHist.length - 1].time : 0;
     wanBuffer = wanHist.concat(wanBuffer.filter(p => p.time > wanNewest));
     trim();
+    catchUp.done();
     updateChart();
 }
 
 export function dispose() {
     if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; }
     slide.dispose();
+    catchUp.done();
     const el = elId ? document.getElementById(elId) : null;
     if (el && mouseMoveHandler) el.removeEventListener('mousemove', mouseMoveHandler);
     if (el && mouseLeaveHandler) el.removeEventListener('mouseleave', mouseLeaveHandler);
