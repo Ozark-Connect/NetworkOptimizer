@@ -99,7 +99,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     /// Hangs up the port's PPPoE pppd before Remove unloads the module, so the WAN fails over now and
     /// not after pppd's LCP echo timeout. The loader's checks: module loaded, no no-pppd-hup flag, one
     /// PPPoE peer on the port, persist, a "pppd call pppN" pid, a PPPoE session on the port with IPv4.
-    /// Waits up to 10 s for the session to end.
+    /// Waits up to 10 s for the hung-up session's ID to leave /proc/net/pppoe. Never wait for "no
+    /// session": persist redials at once, so a new session is listed within about 0.2 s.
     /// </summary>
     internal static string SfpPppdHangupCommand(SfpPort port) =>
         $"if lsmod | grep -q {port.ModuleName} && [ ! -e {SfpModuleDir}/no-pppd-hup ] && [ ! -e {SfpModuleDir}/no-pppd-hup-{port.Iface} ]; then " +
@@ -111,13 +112,17 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         "if [ -n \"$pid\" ] && [ \"$(cat /proc/$pid/comm 2>/dev/null)\" = pppd ] && " +
         "case \" $(tr '\\0' ' ' < /proc/$pid/cmdline 2>/dev/null) \" in *\" call $pn \"*) true ;; *) false ;; esac && " +
         $"{PppoeSessionOnPortTest(port)} && ip -4 -o addr show dev $pn 2>/dev/null | grep -q ' inet '; then " +
+        $"ids=$(awk -v d={port.Iface} '{PppoeOnPortCondition} {{ print $1 }}' /proc/net/pppoe 2>/dev/null); " +
         "kill -HUP $pid 2>/dev/null; w=0; " +
-        $"while [ $w -lt 10 ] && {{ {PppoeSessionOnPortTest(port)} || ip -4 -o addr show dev $pn 2>/dev/null | grep -q ' inet '; }}; do sleep 1; w=$((w+1)); done; " +
+        $"while [ $w -lt 50 ] && awk -v d={port.Iface} -v ids=\" $(echo $ids) \" '{PppoeOnPortCondition} && index(ids, \" \" $1 \" \") {{ f = 1 }} END {{ exit !f }}' /proc/net/pppoe 2>/dev/null; do sleep 0.2; w=$((w+1)); done; " +
         "fi; fi; fi; ";
+
+    // awk condition: a /proc/net/pppoe row on the port (d) or a VLAN on it
+    private const string PppoeOnPortCondition = "NR > 1 && ($3 == d || index($3, d \".\") == 1)";
 
     /// <summary>True while /proc/net/pppoe has a session on the port or a VLAN on it.</summary>
     private static string PppoeSessionOnPortTest(SfpPort port) =>
-        $"awk -v d={port.Iface} 'NR > 1 && ($3 == d || index($3, d \".\") == 1) {{ n++ }} END {{ exit !n }}' /proc/net/pppoe 2>/dev/null";
+        $"awk -v d={port.Iface} '{PppoeOnPortCondition} {{ n++ }} END {{ exit !n }}' /proc/net/pppoe 2>/dev/null";
 
     /// <summary>
     /// Stops every running loader of a port: the background boot run, a retry, or a hold watcher.
