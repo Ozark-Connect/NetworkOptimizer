@@ -381,7 +381,7 @@
                             <div class="time-range-selector">
                                 @foreach (var (col, label) in MobileFlowSorts)
                                 {
-                                    var active = _flowSort == col;
+                                    var active = FlowSort == col;
                                     @if (LiveFlowSorts.DescendingOnly(col))
                                     {
                                         <button class="time-btn @(active ? "active" : "")" @onclick="() => SetFlowSort(col)">
@@ -390,7 +390,7 @@
                                     }
                                     else
                                     {
-                                        <button class="time-btn @(active ? "active" : "")" @onclick="() => SetFlowSort(col)">@label@(active ? (_flowDesc ? " ↓" : " ↑") : "")</button>
+                                        <button class="time-btn @(active ? "active" : "")" @onclick="() => SetFlowSort(col)">@label@(active ? (FlowDesc ? " ↓" : " ↑") : "")</button>
                                     }
                                 }
                             </div>
@@ -559,7 +559,7 @@
         _sankeyHoldQuery = SankeyQueryKey;
     }
 
-    private string QueryKey => $"{_groupBy}|{_ended}|{_flowSort}|{_flowDesc}|{_search}|{string.Join(",", _filters)}";
+    private string QueryKey => $"{_groupBy}|{_ended}|{FlowSort}|{FlowDesc}|{_search}|{string.Join(",", _filters)}";
 
     private LiveTrafficView ApplyHold(LiveTrafficView view) => _hold.Apply(view, QueryKey);
 
@@ -682,8 +682,8 @@
                     HideLocalDns = _hideLocalDns,
                     SankeyByFlows = _sankeyByFlows,
                     SankeyHold = ActiveSankeyHold,
-                    Sort = _flowSort,
-                    Descending = _flowDesc,
+                    Sort = FlowSort,
+                    Descending = FlowDesc,
                     FacetField = facetField,
                 });
                 _view = _pageHidden ? view : ApplyHold(view);
@@ -915,40 +915,32 @@
         await RefreshAsync();
     }
 
-    private LiveFlowSort _flowSort = LiveFlowSort.Download;
-    private bool _flowDesc = true;
+    private readonly LiveFlowSortState _flowSorts = new();
+    private LiveFlowSort FlowSort => _flowSorts.For(_ended).Sort;
+    private bool FlowDesc => _flowSorts.For(_ended).Descending;
 
     private static readonly (LiveFlowSort Col, string Label)[] MobileFlowSorts =
         [(LiveFlowSort.Download, "Down"), (LiveFlowSort.Upload, "Up"),
          (LiveFlowSort.RecentDown, "Recent"), (LiveFlowSort.RecentUp, "Recent"), (LiveFlowSort.Total, "Total"), (LiveFlowSort.Started, "Started")];
 
-    /// <summary>A new column starts biggest or newest first, names A to Z; the same column again flips it, except Recent.</summary>
+    /// <summary>Sorts the shown tab (Active or Ended); see <see cref="LiveFlowSortState.Pick"/>.</summary>
     private async Task SetFlowSort(LiveFlowSort col)
     {
-        if (_flowSort == col)
-        {
-            if (LiveFlowSorts.DescendingOnly(col)) return;
-            _flowDesc = !_flowDesc;
-        }
-        else
-        {
-            _flowSort = col;
-            _flowDesc = LiveFlowSorts.StartsDescending(col);
-        }
+        if (!_flowSorts.Pick(_ended, col)) return;
         WriteUrl();
         await RefreshAsync();
     }
 
     private RenderFragment FlowSortHeader(LiveFlowSort col, string label) => __builder =>
     {
-        <th class="sortable @(_flowSort == col ? (_flowDesc ? "sort-desc" : "sort-asc") : null)" @onclick="() => SetFlowSort(col)">@label</th>
+        <th class="sortable @(FlowSort == col ? (FlowDesc ? "sort-desc" : "sort-asc") : null)" @onclick="() => SetFlowSort(col)">@label</th>
     };
 
     /// <summary>Recent Down or Recent Up: descending only, so the active one always reads busiest first.</summary>
     private RenderFragment RecentSortHeader(LiveFlowSort col) => __builder =>
     {
         var up = col == LiveFlowSort.RecentUp;
-        <th class="sortable @(_flowSort == col ? "sort-desc" : null)" data-tooltip="@RecentArrow.Tooltip(up)" data-tooltip-hover-only @onclick="() => SetFlowSort(col)">
+        <th class="sortable @(FlowSort == col ? "sort-desc" : null)" data-tooltip="@RecentArrow.Tooltip(up)" data-tooltip-hover-only @onclick="() => SetFlowSort(col)">
             <span class="lt-recent">Recent <RecentArrow Up="up" /></span>
         </th>
     };
@@ -988,9 +980,11 @@
         else
         {
             _filters.RemoveAll(f => f.Field == LiveTrafficField.Action);
-            if (query.TryGetValue("sort", out var sort) && Enum.TryParse<LiveFlowSort>(sort.ToString(), true, out var s)) _flowSort = s;
-            if (query.TryGetValue("dir", out var dir)) _flowDesc = !string.Equals(dir, "asc", StringComparison.OrdinalIgnoreCase);
-            if (LiveFlowSorts.DescendingOnly(_flowSort)) _flowDesc = true;
+            // The URL carries Active's sort only: Ended is not in the URL, so a reload lands on Active.
+            var (flowSort, flowDesc) = LiveFlowSorts.Default(ended: false);
+            if (query.TryGetValue("sort", out var sort) && Enum.TryParse<LiveFlowSort>(sort.ToString(), true, out var s)) flowSort = s;
+            if (query.TryGetValue("dir", out var dir)) flowDesc = !string.Equals(dir, "asc", StringComparison.OrdinalIgnoreCase);
+            _flowSorts.Set(ended: false, flowSort, flowDesc);
         }
     }
 
@@ -1069,10 +1063,10 @@
             if (_to is { } to) parts.Add($"to={new DateTimeOffset(to, TimeSpan.Zero).ToUnixTimeSeconds()}");
             if (_sort != LiveHistorySort.Time) parts.Add($"sort={_sort.ToString().ToLowerInvariant()}");
         }
-        else if (_flowSort != LiveFlowSort.Download || !_flowDesc)
+        else if (_flowSorts.For(ended: false) is var activeSort && activeSort != LiveFlowSorts.Default(ended: false))
         {
-            parts.Add($"sort={_flowSort.ToString().ToLowerInvariant()}");
-            parts.Add($"dir={(_flowDesc ? "desc" : "asc")}");
+            parts.Add($"sort={activeSort.Sort.ToString().ToLowerInvariant()}");
+            parts.Add($"dir={(activeSort.Descending ? "desc" : "asc")}");
         }
         // The tab's ?site= stays, or a refresh would land on the browser's default site.
         if (SiteContextService.SiteParamOf(AddressBar.Current) is { } site) parts.Add($"site={Uri.EscapeDataString(site)}");
