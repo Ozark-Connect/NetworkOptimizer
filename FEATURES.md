@@ -190,6 +190,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
       - Hover a destination or client for its median round trip over the connections shown
       - Not on Gateways whose firmware reports no connection events, such as the UDR7
     - **Where It's Going** - client to app to route, by rate or by flow count; by rate each band splits into download and upload in its route's color, and each node shows both rates; hovering a route lists its top destinations (on LAN, the hosts); the gateway's own VPN tunnel is left out so tunneled traffic counts once
+      - With **Ended** shown, it draws the ended flows, by flow count or by **Data** (each flow's **Recent** bytes)
     - **Live DNS** - lookups to the gateway, to DNS servers on other VLANs, and to outside resolvers; blocked lookups (NXDOMAIN, or a 0.0.0.0 / :: answer), response time, and DNS bypass (including DoH and DoT, not counting a site resolver's own encrypted upstream)
       - A lookup the gateway redirects (DNAT) to a site resolver shows the attempt and the resolver that answered, and is not counted as a bypass
       - **Hide Local** - leave out lookups answered only with addresses on the site's networks, remembered per user and site

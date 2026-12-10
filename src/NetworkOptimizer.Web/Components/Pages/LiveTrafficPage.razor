@@ -240,7 +240,7 @@
                         <div class="card-title-group"><h2 class="card-title">Where It's Going</h2></div>
                         <div class="card-header-right">
                             <div class="time-range-selector">
-                                <button class="time-btn @(!_sankeyByFlows ? "active" : "")" @onclick="() => SetSankeyMetric(false)">Rate</button>
+                                <button class="time-btn @(!_sankeyByFlows ? "active" : "")" @onclick="() => SetSankeyMetric(false)">@(_ended ? "Data" : "Rate")</button>
                                 <button class="time-btn @(_sankeyByFlows ? "active" : "")" @onclick="() => SetSankeyMetric(true)">Flows</button>
                             </div>
                         </div>
@@ -253,10 +253,10 @@
                             }
                             else
                             {
-                                <LiveTrafficSankey Context="Ctx" Sankey="_view.Sankey" CardWidth="_sankeyWidth" Hold="Held" OnHover="HoverSankey" Pinned="@ActiveSankeyHold?.Node" Filters="_filters" Searching="@(!string.IsNullOrWhiteSpace(_search))" OnFilter="ToggleFilter" />
+                                <LiveTrafficSankey Context="Ctx" Sankey="_view.Sankey" CardWidth="_sankeyWidth" Hold="Held" OnHover="HoverSankey" Pinned="@ActiveSankeyHold?.Node" Filters="_filters" Searching="@(!string.IsNullOrWhiteSpace(_search))" Ended="_ended" OnFilter="ToggleFilter" />
                             }
                         </div>
-                        <div class="lt-legend-note">Click any client, app, or route to filter the page to it, and again to remove the filter. Width of bands is @(_sankeyByFlows ? "flow count" : "rate") on a log scale, so small flows stay visible.@(_sankeyByFlows ? "" : " Each band splits into download (strong) and upload (light), in its route's color.")</div>
+                        <div class="lt-legend-note">Click any client, app, or route to filter the page to it, and again to remove the filter. Width of bands is @(_sankeyByFlows ? "flow count" : _ended ? "each flow's Recent data" : "rate") on a log scale, so small flows stay visible.@(_sankeyByFlows ? "" : " Each band splits into download (strong) and upload (light), in its route's color.")</div>
                     </div>
                 </div>
 

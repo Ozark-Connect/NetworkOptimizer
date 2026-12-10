@@ -6,7 +6,7 @@
 
 @if (Sankey == null || Sankey.Nodes.Count == 0)
 {
-    <div class="empty-state lt-sankey-empty"><p>@(Filters.Count > 0 || Searching ? "Nothing matching your filters is moving right now." : "Nothing is moving right now.")</p></div>
+    <div class="empty-state lt-sankey-empty"><p>@EmptyText</p></div>
 }
 else
 {
@@ -42,7 +42,7 @@ else
             var tx = node.Column == 0 ? -8 - (tailnetIcon ? IconW : 0) : NodeW + 8 + (appIcon ? IconW : 0);
             var clientLink = node.Column == 0 ? LiveTrafficLinks.Client(node.ClientIp, node.ClientDeviceMac) : null;
             var unnamed = node.Column == 1 ? node.Unnamed : null;
-            var routeDests = RouteDestinations(node, Sankey.ValueIsFlows);
+            var routeDests = RouteDestinations(node, Sankey.ValueIsFlows, Sankey.ValueIsBytes);
             var tailscale = node.Column == 1 && !node.IsOther && OffersTailscaleSetup(node.Name);
             <g @key="(node.Column, node.Name)" class="lt-sankey-node @(clickable ? "is-clickable" : null) @(IsFiltered(node) ? "is-filtered" : null) @(unnamed != null ? "lt-app-unnamed" : null)"
                style="transform: translate(@(F(ColX[node.Column]))px, @(F(n.Y))px)"
@@ -73,7 +73,7 @@ else
                         }
                         else
                         {
-                            <tspan class="@(node.DownBps >= 1 ? "lt-sub-down" : "lt-sub-idle")">↓ @SubRate(node.DownBps)</tspan><tspan class="@(node.UpBps >= 1 ? "lt-sub-up" : "lt-sub-idle")" dx="6">↑ @SubRate(node.UpBps)</tspan>
+                            <tspan class="@(node.DownBps >= 1 ? "lt-sub-down" : "lt-sub-idle")">↓ @SubValue(node.DownBps, Sankey.ValueIsBytes)</tspan><tspan class="@(node.UpBps >= 1 ? "lt-sub-up" : "lt-sub-idle")" dx="6">↑ @SubValue(node.UpBps, Sankey.ValueIsBytes)</tspan>
                         }</text>
                 </g>
             </g>
@@ -149,6 +149,18 @@ else
 
     /// <summary>A search narrows the page, so an empty diagram says nothing matches rather than nothing moves.</summary>
     [Parameter] public bool Searching { get; set; }
+
+    /// <summary>The page shows Ended flows: an empty diagram says none ended, not that nothing moves.</summary>
+    [Parameter] public bool Ended { get; set; }
+
+    /// <summary>The idle state's text, in the Flows table's words when Ended is shown.</summary>
+    private string EmptyText => (Ended, Filters.Count > 0 || Searching) switch
+    {
+        (true, true) => "No flows match.",
+        (true, false) => "No flows have ended in the last ten minutes.",
+        (false, true) => "Nothing matching your filters is moving right now.",
+        (false, false) => "Nothing is moving right now.",
+    };
 
     /// <summary>A click on a client, app, or route node: filter the page to it.</summary>
     [Parameter] public EventCallback<LiveTrafficFilter> OnFilter { get; set; }
@@ -246,7 +258,7 @@ else
     private Task OnNodeClick(LiveSankeyNode node) =>
         node.IsOther ? Task.CompletedTask : OnFilter.InvokeAsync(new LiveTrafficFilter(node.Field, node.Name));
 
-    /// <summary>Log scale (on Mbps for rate), so a 2 Mbps flow stays visible beside a 500 Mbps download.</summary>
+    /// <summary>Log scale (on Mbps for rate, MB for bytes), so a 2 Mbps flow stays visible beside a 500 Mbps download.</summary>
     private static double Size(double value, bool flows) => 6 + 16 * Math.Log10(1 + (flows ? value : value / 1_000_000));
 
     private static string F(double v) => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
@@ -254,12 +266,15 @@ else
     /// <summary>A node's rate in one direction: an idle one reads "0 bps" (muted by its class), never "-".</summary>
     private static string SubRate(double bps) => bps >= 1 ? DisplayFormatters.FormatRate(bps) : "0 bps";
 
+    /// <summary>A node's rate, or its bytes in a diagram sized by bytes ("0 B" when none).</summary>
+    private static string SubValue(double value, bool bytes) => bytes ? DisplayFormatters.FormatBytes((long)value) : SubRate(value);
+
     /// <summary>
     /// A route node's hover card rows as JSON (name, address when it differs, and rates or a flow count),
     /// for App.razor's card. Null for other columns and for a route with nothing moving. A LAN host is
     /// a client too, so its rates read from its own side: what the source downloads, the host uploads.
     /// </summary>
-    private static string? RouteDestinations(LiveSankeyNode node, bool flows)
+    private static string? RouteDestinations(LiveSankeyNode node, bool flows, bool bytes)
     {
         if (node.Column != 2 || node.Destinations is not { Count: > 0 } dests) return null;
         var hostSide = node.RouteKind == LiveRouteKind.Lan;
@@ -269,8 +284,8 @@ else
             ip = d.Ip != null && !d.Ip.Equals(d.Name, StringComparison.OrdinalIgnoreCase) ? d.Ip : null,
             s = d.Site,
             c = d.IspCache != null ? "ISP cache" : null,
-            d = flows ? null : SubRate(hostSide ? d.UpBps : d.DownBps),
-            u = flows ? null : SubRate(hostSide ? d.DownBps : d.UpBps),
+            d = flows ? null : SubValue(hostSide ? d.UpBps : d.DownBps, bytes),
+            u = flows ? null : SubValue(hostSide ? d.DownBps : d.UpBps, bytes),
             f = flows ? TimeFormatHelper.Pluralize((int)d.Value, "flow") : null,
         }));
     }

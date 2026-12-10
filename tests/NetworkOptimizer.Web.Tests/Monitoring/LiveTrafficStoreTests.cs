@@ -1767,6 +1767,54 @@ public class LiveTrafficStoreTests
     }
 
     [Fact]
+    public void EndedSankeyIsSizedByRecentBytes()
+    {
+        var store = SeededStore();
+        var big = Flow("big", Laptop, "192.0.2.20", "203.0.113.6", 443, "eth4", 8000, 400);
+        var small = Flow("small", Nas, "192.0.2.10", "203.0.113.5", 443, "eth4", 100, 0);
+        store.Ingest(Batch(big, small));
+        store.Ingest(Ending(big, small));
+
+        var sankey = store.BuildView(Query() with { Ended = true }, LiveTrafficState.Live).Sankey!;
+
+        sankey.ValueIsBytes.Should().BeTrue();
+        sankey.ValueIsFlows.Should().BeFalse();
+        var laptop = sankey.Nodes.Single(n => n.Column == 0 && n.Name == "Laptop");
+        (laptop.Value, laptop.DownBps, laptop.UpBps).Should().Be((8400d, 8000d, 400d));
+        sankey.Nodes.Single(n => n.Column == 2).Value.Should().Be(8500);
+    }
+
+    [Fact]
+    public void EndedSankeyByFlowsCountsEndedFlows()
+    {
+        var store = SeededStore();
+        var a = Flow("a", Laptop, "192.0.2.20", "203.0.113.6", 443, "eth4", 8000, 400);
+        var b = Flow("b", Laptop, "192.0.2.20", "203.0.113.5", 443, "eth4", 100, 0);
+        store.Ingest(Batch(a, b));
+        store.Ingest(Ending(a, b));
+
+        var sankey = store.BuildView(Query() with { Ended = true, SankeyByFlows = true }, LiveTrafficState.Live).Sankey!;
+
+        sankey.ValueIsFlows.Should().BeTrue();
+        sankey.ValueIsBytes.Should().BeFalse();
+        sankey.Nodes.Single(n => n.Column == 0 && n.Name == "Laptop").Value.Should().Be(2);
+    }
+
+    [Fact]
+    public void ActiveSankeyStaysSizedByRate()
+    {
+        var store = SeededStore();
+        store.Ingest(Batch(Flow("a", Laptop, "192.0.2.20", "203.0.113.6", 443, "eth4", 8000, 400)));
+
+        var sankey = store.BuildView(Query(), LiveTrafficState.Live).Sankey!;
+
+        sankey.ValueIsBytes.Should().BeFalse();
+        var laptop = sankey.Nodes.Single(n => n.Column == 0 && n.Name == "Laptop");
+        // 2 s windows: 8000 bytes down is 32 kbps.
+        (laptop.DownBps, laptop.UpBps).Should().Be((32_000d, 1_600d));
+    }
+
+    [Fact]
     public void WanRouteCardNamesASitesPublicAddressBySite()
     {
         var store = SeededStore();
