@@ -8,6 +8,7 @@ import { valueSortedTooltip } from './chart-tooltip.js?v=22';
 import { downloadColor, uploadColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createTimeSlide, LEAD_MS, leadMs } from './chart-slide.js?v=6';
+import { createCatchUp, hasHole } from './chart-catch-up.js?v=1';
 
 const HISTORY_MINUTES = 5;
 // Poll at twice the site's SNMP sample rate so no sample is missed when the two
@@ -34,6 +35,16 @@ const slide = createTimeSlide({
     isHeld: () => tooltipShowing(),
     canMove: () => canBeSeen(),
     onStale: () => redraw(),
+});
+// Polls run on while hidden until the browser throttles or freezes them; only a hole they left
+// raises the spinner, and visHandler's reload ends it. Past this a poll is missing (POLL_MS_MAX x 4).
+const CATCH_UP_GAP_MS = 20000;
+const catchUp = createCatchUp({
+    el: () => (elId ? document.getElementById(elId) : null),
+    isLive: () => !!chart && !!pollTimer,
+    isStale: (from) => hasHole(
+        (comparing() ? [...compareBuffers.values()].flat() : buffer).map(p => p.time).sort((a, b) => a - b),
+        from, CATCH_UP_GAP_MS),
 });
 // Occasionally re-pull the whole history window and merge it back in, so gaps
 // that filled AFTER the live buffer scrolled past them appear without a manual
@@ -926,6 +937,7 @@ async function doMount(containerId, opts) {
     if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; }
     if (chart) { chart.destroy(); chart = null; }
     removeMouseTracking();
+    catchUp.done();
     buffer = [];
     compareBuffers.clear();
     lastSampleTime = 0;
@@ -989,8 +1001,16 @@ async function doMount(containerId, opts) {
     if (visHandler) document.removeEventListener('visibilitychange', visHandler);
     visHandler = async () => {
         if (!document.hidden && chart && pollTimer) {
-            await loadHistory();
-            await pollLive();
+            const gen = mountGen;
+            // Comparison mode draws from the per-WAN buffers, which loadHistory does not fill.
+            if (comparing()) await loadCompareHistory();
+            else await loadHistory();
+            // A seek or pause during the fetch owns the chart now; only the spinner is ours to end.
+            if (gen === mountGen && pollTimer) {
+                await pollLive();
+                updateChart();
+            }
+            catchUp.done();
         }
     };
     document.addEventListener('visibilitychange', visHandler);
@@ -1361,6 +1381,7 @@ export function unmount() {
     mountGen++;
     stopHistInterpolation();
     slide.dispose();
+    catchUp.done();
     if (unsubFlow) { unsubFlow(); unsubFlow = null; }
     if (modeCluster) { modeCluster.remove(); modeCluster = null; histBadge = null; playBtn = null; }
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }

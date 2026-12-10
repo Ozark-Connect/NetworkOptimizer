@@ -4717,6 +4717,28 @@ input.form-control::-webkit-date-and-time-value {
     to { transform: rotate(360deg); }
 }
 
+/* A live chart reloading its window after the page was hidden (chart-catch-up.js). The spinner is a
+   pseudo-element, the .spinner look: ApexCharts rebuilds the mount's children and would drop a real one. */
+.live-chart-catching-up {
+    position: relative;
+}
+.live-chart-catching-up > * {
+    visibility: hidden;
+}
+.live-chart-catching-up::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 1rem;
+    height: 1rem;
+    margin: -0.5rem 0 0 -0.5rem;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-top-color: white;
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+}
+
 /* Empty States */
 .empty-icon {
     font-size: 4rem;

@@ -4203,13 +4203,31 @@
         else OnPageShown();
     }
 
-    // Back in view: paint what the ticks kept current, and let the next push refill the
-    // chart from the store for the stretch it was not fed.
+    // Back in view: paint what the ticks kept current, and refill the live chart from the store
+    // for the stretch it was not fed. The chart holds a spinner until that refill lands.
     private void OnPageShown()
     {
         _ = _liveFeed?.SetHiddenAsync(false);
-        _liveChartHistoryAt = DateTime.MinValue;
+        _ = RefillLiveChartAsync();
         StateHasChanged();
+    }
+
+    private async Task RefillLiveChartAsync()
+    {
+        // Lets the next push retry if this one is skipped or fails.
+        _liveChartHistoryAt = DateTime.MinValue;
+        if (!_liveChartReady || _liveChartHours != 0 || _client == null) return;
+        try
+        {
+            var (points, wanPoints) = await LoadLiveHistoryWithWanAsync();
+            using var chartCts = new CancellationTokenSource(LiveChartCallTimeout);
+            await JS.InvokeVoidAsync("__clientLiveChart.setHistory", chartCts.Token, points, wanPoints);
+        }
+        catch (Exception ex)
+        {
+            _liveChartHistoryAt = DateTime.MinValue;
+            Logger.LogDebug(ex, "Live throughput refill failed");
+        }
     }
 
     // The browser's visible signal can be sent while the circuit is still reconnecting and be
