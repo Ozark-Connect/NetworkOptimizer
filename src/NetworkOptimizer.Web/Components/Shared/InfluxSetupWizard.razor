@@ -285,8 +285,15 @@
     private string _sharedPrimaryBase = "network_monitoring";
     private string _sharedLongtermBase = "network_monitoring_longterm";
 
-    private string SitePrimaryBucket => $"{SiteContext.Slug}-{_sharedPrimaryBase}";
-    private string SiteLongtermBucket => $"{SiteContext.Slug}-{_sharedLongtermBase}";
+    // This site's own row values. The buckets created are the ones the site's InfluxDB client
+    // resolves from them, through the same SiteInfluxBuckets rule, so the two never differ.
+    private string? _siteRowPrimary;
+    private string? _siteRowLongterm;
+
+    private string SitePrimaryBucket =>
+        SiteInfluxBuckets.ResolvePrimary(SiteContext.Slug, _siteRowPrimary, _sharedPrimaryBase, _sharedLongtermBase);
+    private string SiteLongtermBucket =>
+        SiteInfluxBuckets.ResolveLongterm(SiteContext.Slug, _siteRowLongterm, _sharedPrimaryBase, _sharedLongtermBase);
 
     // Primary action is two-stage: first press validates the token and loads orgs
     // (the user has to see and pick one, we never auto-pick). Second press, once an
@@ -352,6 +359,8 @@
         // Site mode only needs the site's own admin - it adds this site's buckets to a connection
         // that already exists. The full flow establishes that connection, so it keeps the
         // instance-wide check.
+        if (!IsDefaultSite)
+            await LoadSiteRowBucketsAsync();
         if (!IsDefaultSite && _canProvisionSite)
             await TryEnterSiteModeAsync();
         if (!_siteMode && _canProvision)
@@ -362,6 +371,22 @@
         // rather than spinning forever - a site's admin can land here on the default site, or on a
         // managed site before the shared connection exists, and the spinner reads as a broken page.
         _noWorkPossible = _state == Step.Detecting && !_siteMode && !_canProvision;
+    }
+
+    /// <summary>Reads this site's own bucket values, which decide the names it resolves to.</summary>
+    private async Task LoadSiteRowBucketsAsync()
+    {
+        try
+        {
+            await using var db = CreateSiteDb();
+            var row = await db.MonitoringSettings.AsNoTracking().FirstOrDefaultAsync();
+            _siteRowPrimary = row?.InfluxDbBucket;
+            _siteRowLongterm = row?.InfluxDbLongtermBucket;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Could not read the bucket names of site {Slug}; using its derived names", SiteContext.Slug);
+        }
     }
 
     /// <summary>
@@ -694,8 +719,8 @@
     {
         const string mainPrimary = "network_monitoring";
         const string mainLongterm = "network_monitoring_longterm";
-        var sitePrimary = $"{SiteContext.Slug}-{mainPrimary}";
-        var siteLongterm = $"{SiteContext.Slug}-{mainLongterm}";
+        var sitePrimary = SiteInfluxBuckets.ResolvePrimary(SiteContext.Slug, _siteRowPrimary, mainPrimary, mainLongterm);
+        var siteLongterm = SiteInfluxBuckets.ResolveLongterm(SiteContext.Slug, _siteRowLongterm, mainPrimary, mainLongterm);
 
         // Main's shared buckets, then this site's own buckets.
         await Provisioner.EnsureBucketsAsync(url, adminToken, org.Id!, mainPrimary, mainLongterm);

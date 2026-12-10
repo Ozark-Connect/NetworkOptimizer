@@ -1,3 +1,5 @@
+using NetworkOptimizer.Storage.Services;
+
 namespace NetworkOptimizer.Web.Services;
 
 /// <summary>
@@ -6,14 +8,15 @@ namespace NetworkOptimizer.Web.Services;
 public static class InfluxBucketOwnership
 {
     /// <summary>Default primary bucket name when the main site has not set one.</summary>
-    public const string DefaultPrimaryBase = "network_monitoring";
+    public const string DefaultPrimaryBase = SiteInfluxBuckets.DefaultPrimary;
 
     /// <summary>Default long-term bucket name when the main site has not set one.</summary>
-    public const string DefaultLongtermBase = "network_monitoring_longterm";
+    public const string DefaultLongtermBase = SiteInfluxBuckets.DefaultLongterm;
 
     /// <summary>
     /// Bucket names owned by the main site or any site other than <paramref name="currentSlug"/>:
-    /// their custom names, or the derived <c>{slug}-{base}</c> defaults where none is set.
+    /// the names each one resolves to (<see cref="SiteInfluxBuckets"/>): a custom name, or the
+    /// derived <c>{slug}-{base}</c> default where none is set.
     /// <paramref name="allSiteSlugs"/> must be every site on the install, not only the ones the
     /// caller can see, or a hidden site's buckets can be claimed. Comparison is case-insensitive.
     /// </summary>
@@ -57,8 +60,8 @@ public static class InfluxBucketOwnership
             }
             catch { /* an unprovisioned site DB contributes only its derived names */ }
 
-            taken.Add(!string.IsNullOrWhiteSpace(customPrimary) ? customPrimary.Trim() : $"{slug}-{mainPrimaryBase}");
-            taken.Add(!string.IsNullOrWhiteSpace(customLongterm) ? customLongterm.Trim() : $"{slug}-{mainLongtermBase}");
+            taken.Add(SiteInfluxBuckets.ResolvePrimary(slug, customPrimary, mainPrimaryBase, mainLongtermBase));
+            taken.Add(SiteInfluxBuckets.ResolveLongterm(slug, customLongterm, mainPrimaryBase, mainLongtermBase));
         }
 
         return taken;

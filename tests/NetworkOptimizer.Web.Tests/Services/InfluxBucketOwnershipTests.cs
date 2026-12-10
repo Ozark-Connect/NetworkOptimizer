@@ -61,6 +61,57 @@ public class InfluxBucketOwnershipTests
     }
 
     [Fact]
+    public async Task AnotherSiteHoldingTheModelDefaultsOwnsItsSlugPrefixedMainNames()
+    {
+        var taken = await InfluxBucketOwnership.GatherTakenAsync(
+            "network-optimizer", "network-optimizer_longterm",
+            new[] { "site-x", "other" },
+            currentSlug: "site-x",
+            Reader(new() { ["other"] = ("network_monitoring", "network_monitoring_longterm") }));
+
+        taken.Should().BeEquivalentTo(new[]
+        {
+            "network-optimizer", "network-optimizer_longterm",
+            "other-network-optimizer", "other-network-optimizer_longterm"
+        });
+    }
+
+    [Fact]
+    public async Task DefaultMainNamesGiveTheSameSetAsBefore()
+    {
+        var taken = await InfluxBucketOwnership.GatherTakenAsync(
+            "network_monitoring", "network_monitoring_longterm",
+            new[] { "site-x", "a", "b", "c" },
+            currentSlug: "site-x",
+            Reader(new()
+            {
+                ["a"] = ("network_monitoring", "network_monitoring_longterm"),
+                ["b"] = (null, null),
+                ["c"] = ("c-custom", "c-custom-lt"),
+            }));
+
+        taken.Should().BeEquivalentTo(new[]
+        {
+            "network_monitoring", "network_monitoring_longterm",
+            "a-network_monitoring", "a-network_monitoring_longterm",
+            "b-network_monitoring", "b-network_monitoring_longterm",
+            "c-custom", "c-custom-lt",
+        });
+    }
+
+    [Fact]
+    public async Task AnotherSiteNamingMainsBucketOwnsItsSlugPrefixedNameInstead()
+    {
+        var taken = await InfluxBucketOwnership.GatherTakenAsync(
+            "metrics", "history",
+            new[] { "site-x", "other" },
+            currentSlug: "site-x",
+            Reader(new() { ["other"] = ("metrics", "history") }));
+
+        taken.Should().BeEquivalentTo(new[] { "metrics", "history", "other-metrics", "other-history" });
+    }
+
+    [Fact]
     public async Task ComparisonIgnoresCase()
     {
         var taken = await InfluxBucketOwnership.GatherTakenAsync(

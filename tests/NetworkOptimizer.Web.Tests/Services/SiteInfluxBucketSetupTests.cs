@@ -115,7 +115,8 @@ public class SiteInfluxBucketSetupTests : IAsyncLifetime
         _directory.Delete(recursive: true);
     }
 
-    private async Task SetSharedConnectionAsync(string? token = SharedToken)
+    private async Task SetSharedConnectionAsync(string? token = SharedToken,
+        string primary = "metrics", string longterm = "history")
     {
         await using var db = _siteDbFactory.CreateForSite("main", isDefault: true);
         db.MonitoringSettings.Add(new MonitoringSettings
@@ -123,11 +124,23 @@ public class SiteInfluxBucketSetupTests : IAsyncLifetime
             InfluxDbUrl = _server.Urls.Single(),
             InfluxDbToken = token,
             InfluxDbOrg = "test-org",
-            InfluxDbBucket = "metrics",
-            InfluxDbLongtermBucket = "history"
+            InfluxDbBucket = primary,
+            InfluxDbLongtermBucket = longterm
         });
         await db.SaveChangesAsync();
     }
+
+    /// <summary>Adds the site's own row as the app first creates it: the model's default names.</summary>
+    private async Task AddModelDefaultSiteRowAsync()
+    {
+        await using var db = _siteDbFactory.CreateForSite(Site);
+        db.MonitoringSettings.Add(new MonitoringSettings());
+        await db.SaveChangesAsync();
+    }
+
+    private void VerifyBucketsCreated(string primary, string longterm) =>
+        _provisioner.Verify(p => p.EnsureBucketsAsync(It.IsAny<string>(), SharedToken, OrgId,
+            primary, longterm, It.IsAny<CancellationToken>()), Times.Once);
 
     private SiteInfluxBucketSetup SetupFor(string slug)
     {
@@ -157,6 +170,38 @@ public class SiteInfluxBucketSetupTests : IAsyncLifetime
         _provisioner.Verify(p => p.EnsureBucketsAsync(It.IsAny<string>(), SharedToken, OrgId,
             "branch-metrics", "branch-history", It.IsAny<CancellationToken>()), Times.Once);
         (await StoredSharedTokenAsync()).Should().Be(SharedToken);
+    }
+
+    [Fact]
+    public async Task Custom_main_names_and_a_model_default_site_row_create_the_slug_prefixed_main_names()
+    {
+        await SetSharedConnectionAsync();
+        await AddModelDefaultSiteRowAsync();
+
+        (await SetupFor(Site).EnsureAsync()).Should().BeTrue();
+
+        VerifyBucketsCreated("branch-metrics", "branch-history");
+    }
+
+    [Fact]
+    public async Task Default_main_names_and_a_model_default_site_row_create_the_slug_prefixed_defaults()
+    {
+        await SetSharedConnectionAsync(primary: "network_monitoring", longterm: "network_monitoring_longterm");
+        await AddModelDefaultSiteRowAsync();
+
+        (await SetupFor(Site).EnsureAsync()).Should().BeTrue();
+
+        VerifyBucketsCreated("branch-network_monitoring", "branch-network_monitoring_longterm");
+    }
+
+    [Fact]
+    public async Task Default_main_names_and_no_site_row_create_the_slug_prefixed_defaults()
+    {
+        await SetSharedConnectionAsync(primary: "network_monitoring", longterm: "network_monitoring_longterm");
+
+        (await SetupFor(Site).EnsureAsync()).Should().BeTrue();
+
+        VerifyBucketsCreated("branch-network_monitoring", "branch-network_monitoring_longterm");
     }
 
     [Fact]
