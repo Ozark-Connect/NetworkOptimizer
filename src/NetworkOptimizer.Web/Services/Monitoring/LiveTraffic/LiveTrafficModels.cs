@@ -51,7 +51,7 @@ public sealed record LiveTrafficQuery
     /// <summary>WAN and VPN flows only, as the Live View card shows them.</summary>
     public bool WanOnly { get; init; }
     public int MaxRows { get; init; } = 200;
-    /// <summary>The Flows table's sort column; Ended flows default to most recently ended.</summary>
+    /// <summary>The Flows table's sort column; on Ended, a rate column (none is carried) lists most recently ended first.</summary>
     public LiveFlowSort Sort { get; init; } = LiveFlowSort.Download;
     public bool Descending { get; init; } = true;
     /// <summary>The field a chip editor is open on: the view carries its values (<see cref="LiveTrafficView.Facets"/>).</summary>
@@ -84,6 +84,60 @@ public static class LiveFlowSorts
     /// <summary>Text columns start A to Z; numbers and times start largest or newest first.</summary>
     public static bool StartsDescending(LiveFlowSort sort) =>
         sort is not (LiveFlowSort.Client or LiveFlowSort.Destination or LiveFlowSort.App or LiveFlowSort.Route);
+
+    /// <summary>Active opens on download rate.</summary>
+    public static (LiveFlowSort Sort, bool Descending) Default(bool ended) =>
+        ended ? ForEnded(Default(ended: false)) : (LiveFlowSort.Download, true);
+
+    /// <summary>
+    /// Active's sort carried to Ended. Ended carries no rate, so a rate column becomes its Recent column (busiest
+    /// first, Recent being descending only); every other column carries over as it is.
+    /// </summary>
+    public static (LiveFlowSort Sort, bool Descending) ForEnded((LiveFlowSort Sort, bool Descending) active) => active.Sort switch
+    {
+        LiveFlowSort.Download => (LiveFlowSort.RecentDown, true),
+        LiveFlowSort.Upload => (LiveFlowSort.RecentUp, true),
+        _ => active,
+    };
+}
+
+/// <summary>
+/// The Flows table's sort for Active and Ended. Ended follows Active (<see cref="LiveFlowSorts.ForEnded"/>) until a
+/// column is picked on Ended; from then on each keeps its own.
+/// </summary>
+public sealed class LiveFlowSortState
+{
+    private (LiveFlowSort Sort, bool Descending) _active = LiveFlowSorts.Default(false);
+    private (LiveFlowSort Sort, bool Descending)? _ended;
+
+    public (LiveFlowSort Sort, bool Descending) For(bool ended) =>
+        ended ? _ended ?? LiveFlowSorts.ForEnded(_active) : _active;
+
+    public void Set(bool ended, LiveFlowSort sort, bool descending)
+    {
+        var value = (sort, descending || LiveFlowSorts.DescendingOnly(sort));
+        if (ended) _ended = value;
+        else _active = value;
+    }
+
+    /// <summary>
+    /// A new column starts biggest or newest first, names A to Z; the same column again flips it, except Recent.
+    /// False when nothing changed.
+    /// </summary>
+    public bool Pick(bool ended, LiveFlowSort col)
+    {
+        var (sort, descending) = For(ended);
+        if (sort == col)
+        {
+            if (LiveFlowSorts.DescendingOnly(col)) return false;
+            Set(ended, col, !descending);
+        }
+        else
+        {
+            Set(ended, col, LiveFlowSorts.StartsDescending(col));
+        }
+        return true;
+    }
 }
 
 /// <summary>Whether Live Traffic can run on this site, and why not.</summary>

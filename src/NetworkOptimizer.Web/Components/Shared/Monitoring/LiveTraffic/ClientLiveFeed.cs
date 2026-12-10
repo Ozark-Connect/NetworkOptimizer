@@ -60,8 +60,9 @@ public sealed class ClientLiveFeed : IDisposable
     public LiveOrderHold Hold { get; } = new();
     public List<LiveTrafficFilter> Filters { get; } = new();
     public bool Ended { get; private set; }
-    public LiveFlowSort Sort { get; private set; } = LiveFlowSort.Download;
-    public bool Descending { get; private set; } = true;
+    private readonly LiveFlowSortState _sorts = new();
+    public LiveFlowSort Sort => _sorts.For(Ended).Sort;
+    public bool Descending => _sorts.For(Ended).Descending;
     public LiveDnsMode DnsMode { get; private set; } = LiveDnsMode.All;
 
     /// <summary>Raised after every refresh, off the render thread: handlers marshal with InvokeAsync.</summary>
@@ -220,21 +221,9 @@ public sealed class ClientLiveFeed : IDisposable
         return RefreshAsync();
     }
 
-    /// <summary>A new column starts biggest or newest first, names A to Z; the same column again flips it, except Recent.</summary>
-    public Task SetSortAsync(LiveFlowSort sort)
-    {
-        if (Sort == sort)
-        {
-            if (LiveFlowSorts.DescendingOnly(sort)) return Task.CompletedTask;
-            Descending = !Descending;
-        }
-        else
-        {
-            Sort = sort;
-            Descending = LiveFlowSorts.StartsDescending(sort);
-        }
-        return RefreshAsync();
-    }
+    /// <summary>Sorts the shown tab (Active or Ended); see <see cref="LiveFlowSortState.Pick"/>.</summary>
+    public Task SetSortAsync(LiveFlowSort sort) =>
+        _sorts.Pick(Ended, sort) ? RefreshAsync() : Task.CompletedTask;
 
     public Task SetDnsModeAsync(LiveDnsMode mode)
     {

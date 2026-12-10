@@ -1657,6 +1657,70 @@ public class LiveTrafficStoreTests
         LiveFlowSorts.DescendingOnly(sort).Should().Be(expected);
 
     [Fact]
+    public void ActiveOpensOnDownloadAndEndedOnRecentDown()
+    {
+        var sorts = new LiveFlowSortState();
+        sorts.For(ended: false).Should().Be((LiveFlowSort.Download, true));
+        sorts.For(ended: true).Should().Be((LiveFlowSort.RecentDown, true));
+    }
+
+    [Fact]
+    public void PickingAColumnOnOneTabLeavesTheOther()
+    {
+        var sorts = new LiveFlowSortState();
+        sorts.Pick(ended: true, LiveFlowSort.Total).Should().BeTrue();
+        sorts.For(ended: true).Should().Be((LiveFlowSort.Total, true));
+        sorts.For(ended: false).Should().Be((LiveFlowSort.Download, true));
+
+        sorts.Pick(ended: false, LiveFlowSort.Client).Should().BeTrue();
+        sorts.For(ended: false).Should().Be((LiveFlowSort.Client, false));
+        sorts.For(ended: true).Should().Be((LiveFlowSort.Total, true));
+    }
+
+    [Theory]
+    [InlineData(LiveFlowSort.Download, true, LiveFlowSort.RecentDown, true)]
+    [InlineData(LiveFlowSort.Download, false, LiveFlowSort.RecentDown, true)]
+    [InlineData(LiveFlowSort.Upload, true, LiveFlowSort.RecentUp, true)]
+    [InlineData(LiveFlowSort.RecentUp, true, LiveFlowSort.RecentUp, true)]
+    [InlineData(LiveFlowSort.Total, false, LiveFlowSort.Total, false)]
+    [InlineData(LiveFlowSort.Client, false, LiveFlowSort.Client, false)]
+    [InlineData(LiveFlowSort.Started, true, LiveFlowSort.Started, true)]
+    public void EndedFollowsActiveUntilPickedThere(LiveFlowSort active, bool activeDesc, LiveFlowSort ended, bool endedDesc)
+    {
+        var sorts = new LiveFlowSortState();
+        sorts.Set(ended: false, active, activeDesc);
+        sorts.For(ended: true).Should().Be((ended, endedDesc));
+    }
+
+    [Fact]
+    public void AColumnPickedOnEndedStopsItFollowingActive()
+    {
+        var sorts = new LiveFlowSortState();
+        sorts.Pick(ended: true, LiveFlowSort.Started);
+        sorts.Pick(ended: false, LiveFlowSort.Upload);
+        sorts.For(ended: true).Should().Be((LiveFlowSort.Started, true));
+    }
+
+    [Fact]
+    public void PickingTheSameColumnFlipsItExceptRecent()
+    {
+        var sorts = new LiveFlowSortState();
+        sorts.Pick(ended: false, LiveFlowSort.Download).Should().BeTrue();
+        sorts.For(ended: false).Should().Be((LiveFlowSort.Download, false));
+
+        sorts.Pick(ended: true, LiveFlowSort.RecentDown).Should().BeFalse();
+        sorts.For(ended: true).Should().Be((LiveFlowSort.RecentDown, true));
+    }
+
+    [Fact]
+    public void ARecentSortSetAscendingStaysDescending()
+    {
+        var sorts = new LiveFlowSortState();
+        sorts.Set(ended: false, LiveFlowSort.RecentUp, descending: false);
+        sorts.For(ended: false).Should().Be((LiveFlowSort.RecentUp, true));
+    }
+
+    [Fact]
     public void AFlowEndedTwiceIsOneEndedRow()
     {
         var store = SeededStore();
