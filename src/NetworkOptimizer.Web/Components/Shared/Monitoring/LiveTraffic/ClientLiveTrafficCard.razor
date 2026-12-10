@@ -169,12 +169,12 @@
                             @if (LiveFlowSorts.DescendingOnly(col))
                             {
                                 <button class="time-btn @(active ? "active" : "")" @onclick="() => SetSortAsync(col)">
-                                    <span class="lt-recent">@label <RecentArrow Up="@(col == LiveFlowSort.RecentUp)" /></span>
+                                    <span class="lt-recent">@label <RecentArrow Up="@(col == LiveFlowSort.RecentUp)" /></span>@if (active) { <span class="sort-chevron sort-desc"></span> }
                                 </button>
                             }
                             else
                             {
-                                <button class="time-btn @(active ? "active" : "")" @onclick="() => SetSortAsync(col)">@label@(active ? (Feed.Descending ? " ↓" : " ↑") : "")</button>
+                                <button class="time-btn @(active ? "active" : "")" @onclick="() => SetSortAsync(col)">@label@if (active) { <span class="sort-chevron @(Feed.Descending ? "sort-desc" : "sort-asc")"></span> }</button>
                             }
                         }
                     </div>
