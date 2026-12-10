@@ -31,12 +31,19 @@ public sealed class LiveTrafficStore
     private static readonly TimeSpan ViewerTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan IdleFlowKept = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan EndedKept = TimeSpan.FromMinutes(10);
+    /// <summary>
+    /// A flow that moved at least <see cref="HeavyFlowBytes"/> (a download, a speed test, a backup) stays in Ended
+    /// this long, in its own cap, so the many small flows that end every minute cannot push it out.
+    /// </summary>
+    internal static readonly TimeSpan HeavyEndedKept = TimeSpan.FromMinutes(60);
+    internal const long HeavyFlowBytes = 10L * 1024 * 1024;
+    internal const int MaxHeavyEnded = 200;
     private static readonly TimeSpan DnsKept = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan EnrichEvery = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan UniFiMatchKept = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan UniFiBackfill = TimeSpan.FromMinutes(30);
     private const int HistoryPoints = 60;
-    private const int MaxEnded = 300;
+    internal const int MaxEnded = 300;
     private const int MaxDns = 2000;
     private const int MaxNames = 20000;
     private const int MaxUniFiFlows = 20000;
@@ -50,7 +57,12 @@ public sealed class LiveTrafficStore
         public readonly RecentBytes Recent = new();
     }
 
-    private sealed record EndedFlow(DateTime EndedAt, LiveFlow Flow, long RecentDown, long RecentUp);
+    private sealed record EndedFlow(DateTime EndedAt, LiveFlow Flow, long RecentDown, long RecentUp)
+    {
+        public bool Heavy => IsHeavy(Flow.TotalDownBytes + Flow.TotalUpBytes);
+    }
+
+    internal static bool IsHeavy(long bytes) => bytes >= HeavyFlowBytes;
 
     private sealed record DnsEntry(DateTime At, LiveDnsEvent Event);
 
@@ -156,9 +168,10 @@ public sealed class LiveTrafficStore
     // ---------------------------------------------------------------- agent side
 
     /// <summary>Takes one batch from the gateway agent.</summary>
-    public void Ingest(LiveTrafficBatch batch)
+    public void Ingest(LiveTrafficBatch batch) => Ingest(batch, DateTime.UtcNow);
+
+    internal void Ingest(LiveTrafficBatch batch, DateTime now)
     {
-        var now = DateTime.UtcNow;
         var window = Math.Max(1, batch.WindowSeconds);
         lock (_gate)
         {
@@ -208,8 +221,8 @@ public sealed class LiveTrafficStore
                 // One row per tuple: the Ended table keys its rows by it.
                 RemoveEnded(flow.Key);
                 _ended.AddFirst(new EndedFlow(now, flow, last?.Recent.Down ?? 0, last?.Recent.Up ?? 0));
-                while (_ended.Count > MaxEnded) _ended.RemoveLast();
             }
+            CapEnded();
 
             foreach (var e in batch.Dns)
             {
@@ -230,6 +243,19 @@ public sealed class LiveTrafficStore
             }
 
             Prune(now);
+        }
+    }
+
+    /// <summary>Drops the oldest ended rows past each cap: heavy and light flows count separately. Callers hold <c>_gate</c>.</summary>
+    private void CapEnded()
+    {
+        int light = 0, heavy = 0;
+        for (var node = _ended.First; node != null;)
+        {
+            var next = node.Next;
+            var over = node.Value.Heavy ? ++heavy > MaxHeavyEnded : ++light > MaxEnded;
+            if (over) _ended.Remove(node);
+            node = next;
         }
     }
 
@@ -268,11 +294,18 @@ public sealed class LiveTrafficStore
     private void Prune(DateTime now)
     {
         List<string>? idle = null;
+        // A heavy flow gone quiet stays listed while its Recent bytes last, so a finished download can still be found.
         foreach (var (key, state) in _flows)
-            if (now - state.LastSeen > IdleFlowKept) (idle ??= new List<string>()).Add(key);
+            if (now - state.LastSeen > IdleFlowKept && !IsHeavy(state.Recent.Down + state.Recent.Up))
+                (idle ??= new List<string>()).Add(key);
         if (idle != null)
             foreach (var key in idle) _flows.Remove(key);
-        while (_ended.Last is { } oldest && now - oldest.Value.EndedAt > EndedKept) _ended.RemoveLast();
+        for (var node = _ended.Last; node != null;)
+        {
+            var older = node.Previous;
+            if (now - node.Value.EndedAt > (node.Value.Heavy ? HeavyEndedKept : EndedKept)) _ended.Remove(node);
+            node = older;
+        }
         while (_dns.Last is { } oldestDns && now - oldestDns.Value.At > DnsKept) _dns.RemoveLast();
         foreach (var stale in _siteResolvers.Where(kv => now - kv.Value > SiteResolverKept).Select(kv => kv.Key).ToList())
             _siteResolvers.Remove(stale);

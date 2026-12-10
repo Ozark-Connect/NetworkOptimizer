@@ -1497,6 +1497,91 @@ public class LiveTrafficStoreTests
         row.RecentUpBytes.Should().Be(10);
     }
 
+    private const long Heavy = LiveTrafficStore.HeavyFlowBytes;
+
+    private static LiveTrafficBatch Ending(params LiveFlow[] flows)
+    {
+        var batch = Batch();
+        batch.Ended.AddRange(flows);
+        return batch;
+    }
+
+    // Every ended row held: the view's 200-row cap would otherwise hide what the store keeps.
+    private static List<string> EndedKeys(LiveTrafficStore store) =>
+        store.BuildView(Query() with { Ended = true, MaxRows = 1000 }, LiveTrafficState.Live).Flows.Select(f => f.Key).ToList();
+
+    [Fact]
+    public void AHeavyEndedFlowOutlastsTheTenMinutesALightOneGets()
+    {
+        var store = SeededStore();
+        var t0 = DateTime.UtcNow;
+        store.Ingest(Ending(
+            Flow("light", Laptop, "192.0.2.20", "203.0.113.5", 443, "eth4", 0, 0, totalDown: 50_000),
+            Flow("heavy", Laptop, "192.0.2.20", "203.0.113.6", 443, "eth4", 0, 0, totalDown: Heavy)), t0);
+
+        store.Ingest(Batch(), t0.AddMinutes(11));
+        EndedKeys(store).Should().Equal("heavy");
+
+        store.Ingest(Batch(), t0.AddMinutes(61));
+        EndedKeys(store).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void LightEndedFlowsCannotPushAHeavyOneOut()
+    {
+        var store = SeededStore();
+        var t0 = DateTime.UtcNow;
+        store.Ingest(Ending(Flow("heavy", Laptop, "192.0.2.20", "203.0.113.6", 443, "eth4", 0, 0, totalDown: Heavy)), t0);
+        var flood = Enumerable.Range(0, LiveTrafficStore.MaxEnded + 50)
+            .Select(i => Flow($"light{i}", Laptop, "192.0.2.20", "203.0.113.5", 443, "eth4", 0, 0, totalDown: 1000)).ToArray();
+        store.Ingest(Ending(flood), t0.AddSeconds(2));
+
+        var keys = EndedKeys(store);
+        keys.Should().Contain("heavy");
+        keys.Count(k => k.StartsWith("light")).Should().Be(LiveTrafficStore.MaxEnded);
+        keys.Should().Contain($"light{LiveTrafficStore.MaxEnded + 49}", "the newest light rows are the ones kept");
+
+        store.BuildView(Query() with { Ended = true, Sort = LiveFlowSort.Total, Descending = true }, LiveTrafficState.Live)
+            .Flows.First().Key.Should().Be("heavy", "sorting Ended by Total finds it under the default 200 rows");
+    }
+
+    [Fact]
+    public void HeavyEndedFlowsHaveTheirOwnCap()
+    {
+        var store = SeededStore();
+        var heavy = Enumerable.Range(0, LiveTrafficStore.MaxHeavyEnded + 5)
+            .Select(i => Flow($"h{i}", Laptop, "192.0.2.20", "203.0.113.6", 443, "eth4", 0, 0, totalDown: Heavy)).ToArray();
+        store.Ingest(Ending(heavy), DateTime.UtcNow);
+
+        EndedKeys(store).Should().HaveCount(LiveTrafficStore.MaxHeavyEnded);
+    }
+
+    [Fact]
+    public void AQuietFlowThatMovedALotStaysActiveWhileItsRecentBytesLast()
+    {
+        var store = SeededStore();
+        var t0 = DateTime.UtcNow;
+        store.Ingest(Batch(
+            Flow("big", Laptop, "192.0.2.20", "203.0.113.6", 443, "eth4", Heavy, 0),
+            Flow("small", Laptop, "192.0.2.20", "203.0.113.5", 443, "eth4", 1000, 0)), t0);
+
+        // Batches every 2 s: a gap of several windows starts a new stream, which forgets every row.
+        var at = TimeSpan.Zero;
+        void QuietUntil(TimeSpan until)
+        {
+            for (at += TimeSpan.FromSeconds(2); at <= until; at += TimeSpan.FromSeconds(2))
+                store.Ingest(Batch(), t0 + at);
+        }
+
+        QuietUntil(TimeSpan.FromSeconds(90));
+        var row = store.BuildView(Query(), LiveTrafficState.Live).Flows.Should().ContainSingle().Subject;
+        row.Key.Should().Be("big");
+        row.RecentDownBytes.Should().Be(Heavy);
+
+        QuietUntil(TimeSpan.FromMinutes(6));
+        store.BuildView(Query(), LiveTrafficState.Live).Flows.Should().BeEmpty("its Recent bytes aged out");
+    }
+
     [Fact]
     public void RecentSortsBusiestFirst()
     {
