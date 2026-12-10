@@ -17,7 +17,10 @@
     </PackageReference>
     <PackageReference Include="FluentAssertions" Version="8.8.0" />
     <PackageReference Include="Moq" Version="4.20.72" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.7" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.16" />
+    <!-- Raises Blazor-ApexCharts' Components.Web 10.0.0 -> Components.Forms -> Validation past GHSA-rqwp-67g9-2w53.
+         The Web app gets it from the shared framework; a test project restores the package. -->
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
     <PackageReference Include="coverlet.collector" Version="6.0.4">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
