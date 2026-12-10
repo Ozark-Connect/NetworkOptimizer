@@ -18,7 +18,7 @@ import { createMarkLayer } from './chart-event-marks.js?v=14';
 import { createAxisDateCaption } from './chart-axis-date.js?v=5';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createTimeSlide, LEAD_MS } from './chart-slide.js?v=6';
-import { createCatchUp, hasHole } from './chart-catch-up.js?v=1';
+import { createCatchUp, hasHole } from './chart-catch-up.js?v=2';
 
 const HISTORY_MINUTES = 5;
 // Live mode renders when a reading lands; chart-slide.js moves the plot between renders. This
@@ -74,11 +74,24 @@ const slide = createTimeSlide({
 // The page pushes nothing while hidden; its history push on return ends the spinner (setHistory).
 // Past this a fold is missing: stored passes land every 10 s.
 const CATCH_UP_GAP_MS = 25000;
+// The page, in live mode: asked for that history push after a stall it cannot see.
+let liveDotNet = null;
 const catchUp = createCatchUp({
     el: () => (elId ? document.getElementById(elId) : null),
     isLive: () => !!chart && mode === 'live',
     isStale: (from) => hasHole(buffer.map(p => p.time), from, CATCH_UP_GAP_MS),
+    onStall: () => requestRefill(10),
 });
+
+// After a sleep the circuit may still be reconnecting: retry for a few seconds, then let the
+// spinner's own limit show what the chart has.
+function requestRefill(triesLeft) {
+    const ref = liveDotNet;
+    if (!ref || !catchUp.isActive()) return;
+    ref.invokeMethodAsync('RefillLiveChartFromJs').catch(() => {
+        if (triesLeft > 0 && ref === liveDotNet) setTimeout(() => requestRefill(triesLeft - 1), 1000);
+    });
+}
 
 // True only while the value tooltip is on screen. ApexCharts marks the mount on any mousemove and
 // misses fast exits, so with a mouse the class is cross-checked against the pointer being over the
@@ -420,7 +433,8 @@ export function updateHistory(history) {
 }
 
 /** Mounts into a container. Live, with the window's history:
- *  `{ points: [{time, downloadBps, uploadBps}], wanPoints: [{time, wanDownloadBps, wanUploadBps}] }`.
+ *  `{ points: [{time, downloadBps, uploadBps}], wanPoints: [{time, wanDownloadBps, wanUploadBps}], dotNet }`;
+ *  dotNet receives RefillLiveChartFromJs after a stall, and answers with setHistory.
  *  History, with `{ history: {from, to, windowMs, hasPeaks, points, marks}, dotNet }` instead;
  *  dotNet receives OpenSpeedResultFromChart when a speed test mark is clicked.
  *  False when the container is not in the DOM, so the caller can try again on its next render. */
@@ -445,6 +459,7 @@ export async function mount(containerId, opts) {
         return await mountHistory(el, gen, opts.history, opts.dotNet);
     }
     mode = 'live';
+    liveDotNet = opts?.dotNet ?? null;
     buffer = (opts?.points || []).map(toPoint).sort((a, b) => a.time - b.time);
     wanBuffer = (opts?.wanPoints || []).map(toPoint).filter(hasWan).sort((a, b) => a.time - b.time);
     lastSampleTime = 0;
@@ -506,6 +521,7 @@ export function dispose() {
     if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; }
     slide.dispose();
     catchUp.done();
+    liveDotNet = null;
     const el = elId ? document.getElementById(elId) : null;
     if (el && mouseMoveHandler) el.removeEventListener('mousemove', mouseMoveHandler);
     if (el && mouseLeaveHandler) el.removeEventListener('mouseleave', mouseLeaveHandler);

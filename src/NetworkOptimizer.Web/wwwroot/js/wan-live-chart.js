@@ -8,7 +8,7 @@ import { valueSortedTooltip } from './chart-tooltip.js?v=22';
 import { downloadColor, uploadColor } from './chart-colors.js?v=3';
 import { formatBps, formatBpsAxis } from './chart-format.js?v=3';
 import { createTimeSlide, LEAD_MS, leadMs } from './chart-slide.js?v=6';
-import { createCatchUp, hasHole } from './chart-catch-up.js?v=1';
+import { createCatchUp, hasHole } from './chart-catch-up.js?v=2';
 
 const HISTORY_MINUTES = 5;
 // Poll at twice the site's SNMP sample rate so no sample is missed when the two
@@ -37,7 +37,7 @@ const slide = createTimeSlide({
     onStale: () => redraw(),
 });
 // Polls run on while hidden until the browser throttles or freezes them; only a hole they left
-// raises the spinner, and visHandler's reload ends it. Past this a poll is missing (POLL_MS_MAX x 4).
+// raises the spinner, and reloadAfterReturn ends it. Past this a poll is missing (POLL_MS_MAX x 4).
 const CATCH_UP_GAP_MS = 20000;
 const catchUp = createCatchUp({
     el: () => (elId ? document.getElementById(elId) : null),
@@ -45,6 +45,7 @@ const catchUp = createCatchUp({
     isStale: (from) => hasHole(
         (comparing() ? [...compareBuffers.values()].flat() : buffer).map(p => p.time).sort((a, b) => a - b),
         from, CATCH_UP_GAP_MS),
+    onStall: () => { queueScopeOp(reloadAfterReturn); },
 });
 // Occasionally re-pull the whole history window and merge it back in, so gaps
 // that filled AFTER the live buffer scrolled past them appear without a manual
@@ -913,6 +914,27 @@ function syncModeUi() {
     playBtn.setAttribute('aria-label', paused ? 'Play' : 'Pause');
 }
 
+// Back from a hidden page or a stalled clock: the polls missed that stretch, so reload the window.
+// Queued with mount and setWans, so a scope change cannot land between this fetch and its write.
+async function reloadAfterReturn() {
+    try {
+        if (!chart || !pollTimer) return;
+        const gen = mountGen;
+        // Comparison mode draws from the per-WAN buffers, which loadHistory does not fill.
+        if (comparing()) await loadCompareHistory();
+        else await loadHistory();
+        // A seek or pause during the fetch owns the chart now; only the spinner is ours to end.
+        if (gen === mountGen && pollTimer) {
+            await pollLive();
+            updateChart();
+        }
+    } catch (e) {
+        console.warn('Live chart reload failed', e);
+    } finally {
+        catchUp.done();
+    }
+}
+
 async function doMount(containerId, opts) {
     // Ride in with the mount rather than in a call behind it: this module is imported
     // asynchronously, so a scope pushed separately can land before the import resolves.
@@ -1000,18 +1022,7 @@ async function doMount(containerId, opts) {
 
     if (visHandler) document.removeEventListener('visibilitychange', visHandler);
     visHandler = async () => {
-        if (!document.hidden && chart && pollTimer) {
-            const gen = mountGen;
-            // Comparison mode draws from the per-WAN buffers, which loadHistory does not fill.
-            if (comparing()) await loadCompareHistory();
-            else await loadHistory();
-            // A seek or pause during the fetch owns the chart now; only the spinner is ours to end.
-            if (gen === mountGen && pollTimer) {
-                await pollLive();
-                updateChart();
-            }
-            catchUp.done();
-        }
+        if (!document.hidden) await queueScopeOp(reloadAfterReturn);
     };
     document.addEventListener('visibilitychange', visHandler);
 
