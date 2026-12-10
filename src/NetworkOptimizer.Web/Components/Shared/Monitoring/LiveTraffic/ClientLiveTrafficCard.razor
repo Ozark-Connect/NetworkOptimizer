@@ -295,7 +295,16 @@
 
     private RenderFragment SortHeader(LiveFlowSort col, string label) => __builder =>
     {
-        <th class="sortable @(Feed.Sort == col ? (Feed.Descending ? "sort-desc" : "sort-asc") : null)" @onclick="() => SetSortAsync(col)">@label</th>
+        <th class="sortable @(Feed.Sort == col ? (Feed.Descending ? "sort-desc" : "sort-asc") : null)" @onclick="() => SetSortAsync(col)">
+            @if (col is LiveFlowSort.Download or LiveFlowSort.Upload)
+            {
+                <span class="lt-recent">@label <RecentArrow Up="@(col == LiveFlowSort.Upload)" /></span>
+            }
+            else
+            {
+                @label
+            }
+        </th>
     };
 
     /// <summary>Recent Down or Recent Up: descending only, so the active one always reads busiest first.</summary>

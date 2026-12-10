@@ -933,7 +933,16 @@
 
     private RenderFragment FlowSortHeader(LiveFlowSort col, string label) => __builder =>
     {
-        <th class="sortable @(FlowSort == col ? (FlowDesc ? "sort-desc" : "sort-asc") : null)" @onclick="() => SetFlowSort(col)">@label</th>
+        <th class="sortable @(FlowSort == col ? (FlowDesc ? "sort-desc" : "sort-asc") : null)" @onclick="() => SetFlowSort(col)">
+            @if (col is LiveFlowSort.Download or LiveFlowSort.Upload)
+            {
+                <span class="lt-recent">@label <RecentArrow Up="@(col == LiveFlowSort.Upload)" /></span>
+            }
+            else
+            {
+                @label
+            }
+        </th>
     };
 
     /// <summary>Recent Down or Recent Up: descending only, so the active one always reads busiest first.</summary>
@@ -1623,7 +1632,7 @@
                 else
                 {
                     <colgroup><col style="width:3.2rem"><col style="width:32%"><col style="width:9%"><col style="width:12%"><col style="width:12%"><col style="width:11%"><col style="width:11%"><col style="width:11%"></colgroup>
-                    <thead><tr><th>#</th><th>@_groupBy</th><th>Flows</th><th class="sortable sort-desc">Download</th><th>Upload</th>
+                    <thead><tr><th>#</th><th>@_groupBy</th><th>Flows</th><th class="sortable sort-desc"><span class="lt-recent">Download <RecentArrow /></span></th><th><span class="lt-recent">Upload <RecentArrow Up="true" /></span></th>
                         <th data-tooltip="@RecentArrow.Tooltip(false)"><span class="lt-recent">Recent <RecentArrow /></span></th>
                         <th data-tooltip="@RecentArrow.Tooltip(true)"><span class="lt-recent">Recent <RecentArrow Up="true" /></span></th><th>Total</th></tr></thead>
                 }
