@@ -106,6 +106,9 @@ public static class SystemSettingKeys
     // once the operator knows where the setting lives, they know it for every site.
     public const string IspPlanSpeedHintDismissed = "ui.isp_plan_speed_hint_dismissed";
 
+    // Performance Tweaks: the GPON stick compatibility notice on the SGMII+ cards. Full key is this + ":" + site slug.
+    public const string PerfTweaksGponNoticeDismissed = "ui.perftweaks_gpon_notice_dismissed";
+
     // Dashboard layout preferences
     public const string DashboardLayout = "ui.dashboard_layout";
 

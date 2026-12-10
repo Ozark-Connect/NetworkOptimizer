@@ -7,6 +7,7 @@
 @inject ModuleUpdateNotificationService ModuleUpdates
 @inject NetworkOptimizer.Web.Services.Licensing.LicenseStateService LicenseState
 @inject SiteContextService SiteContext
+@inject NetworkOptimizer.Web.Services.Identity.IUserDismissals Dismissals
 @inject ILogger<PerformanceTweaks> Logger
 @inject PullToRefreshState PtrState
 @inject IJSRuntime JS
@@ -370,10 +371,11 @@
                         </div>
                     }
 
-                    @if (def.Id == "sfp-sgmiiplus" || def.Id == "sfp-sgmiiplus-port6")
+                    @if ((def.Id == "sfp-sgmiiplus" || def.Id == "sfp-sgmiiplus-port6") && !_gponNoticeDismissed)
                     {
                         <div class="alert alert-warning" style="margin-top: 0.75rem;">
                             <strong>GPON stick compatibility:</strong> Some SFP GPON ONTs need extra configuration to negotiate 2.5 G with the UniFi host. For Zyxel PMG3000-D20B sticks, upgrading to V2.50 firmware is recommended - it supports 2.5 G out of the box. <a href="javascript:void(0)" @onclick="() => _showZyxelInstructions = true" @onclick:stopPropagation="true" class="pt-inline-link">See compatibility details</a>, and Remove the SFP tweak to restore the link if all else fails.
+                            <a href="javascript:void(0)" @onclick="DismissGponNoticeAsync" class="pt-inline-link">Got it</a>
                         </div>
                     }
 
@@ -1164,7 +1166,20 @@ ls -la /var/config/run-syslog.sh</code></pre>
         PtrState.NotifyStateChanged = StateHasChanged;
         // An On-Site Agent coming online reconnects the site's Console, so this covers both.
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
+        try { _gponNoticeDismissed = await Dismissals.IsDismissedAsync(GponNoticeKey); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Reading the GPON notice dismissal failed"); }
         await LoadStatusAsync();
+    }
+
+    // One dismissal per user and site covers both SGMII+ cards: the notice is the same on each.
+    private string GponNoticeKey => $"{NetworkOptimizer.Storage.Models.SystemSettingKeys.PerfTweaksGponNoticeDismissed}:{SiteContext.Slug}";
+    private bool _gponNoticeDismissed;
+
+    private async Task DismissGponNoticeAsync()
+    {
+        _gponNoticeDismissed = true;
+        try { await Dismissals.DismissAsync(GponNoticeKey); }
+        catch (Exception ex) { Logger.LogWarning(ex, "Saving the GPON notice dismissal failed"); }
     }
 
     private async void OnConnectionChanged()
