@@ -351,6 +351,18 @@ ppp_iface_for_port() {
     [ "$1" = "1" ] && echo "$2"
 }
 
+# IDs of the PPPoE sessions on ${IFACE} or one of its VLANs, space separated
+pppoe_session_ids() {
+    [ -r "${PPPOE_PROC}" ] || return 0
+    echo $(awk -v dev="${IFACE}" 'NR > 1 && ($3 == dev || index($3, dev ".") == 1) { print $1 }' "${PPPOE_PROC}" 2>/dev/null)
+}
+
+# True while one of the session IDs in $1 is still listed on ${IFACE}
+pppoe_ids_listed() {
+    [ -r "${PPPOE_PROC}" ] || return 1
+    awk -v dev="${IFACE}" -v ids=" $1 " 'NR > 1 && ($3 == dev || index($3, dev ".") == 1) && index(ids, " " $1 " ") { f = 1 } END { exit !f }' "${PPPOE_PROC}" 2>/dev/null
+}
+
 # True only for a clean positive count; any read or awk error counts as "no session"
 pppoe_session_up() {
     n=$(pppoe_sessions 2>/dev/null) || return 1
@@ -505,20 +517,23 @@ pppd_hup_before_switch() {
     fi
     log "Sending SIGHUP to pppd pid ${pid} (${PPP_IFACE})"
     HUP_SENT=1
+    hup_ids=$(pppoe_session_ids)
     if ! kill -HUP "$pid" 2>/dev/null; then
         log "WARNING: kill -HUP ${pid} failed; switching without hangup"
         return 0
     fi
 
-    # Wait until the session is gone; never signal twice
-    t=0
-    while [ $t -lt ${HUP_WAIT_SECS} ]; do
-        if ! pppoe_session_up && ! ppp_has_ipv4; then
-            log "PPPoE session ended after ${t}s"
+    # Wait until the hung-up session is gone (its PADT is out); never signal twice.
+    # Never wait for "no session and no IPv4": persist redials at once (holdoff does
+    # not apply after SIGHUP), so a new session is listed within about 0.2s.
+    n=0
+    while [ $n -lt $((HUP_WAIT_SECS * 5)) ]; do
+        if ! pppoe_ids_listed "${hup_ids}"; then
+            log "PPPoE session ended after $((n / 5)).$((n % 5 * 2))s"
             return 0
         fi
-        sleep 1
-        t=$((t + 1))
+        sleep 0.2
+        n=$((n + 1))
     done
     log "WARNING: PPPoE session still up ${HUP_WAIT_SECS}s after SIGHUP; switching anyway"
     return 0
