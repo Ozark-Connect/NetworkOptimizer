@@ -81,7 +81,7 @@ else if (IsShowingExternal && _externalOntStats != null)
                 @if (_externalOntStats.BwpSpeedMbps.HasValue)
                 {
                     <div class="metric-row">
-                        <span class="metric-label">BWP:</span>
+                        <span class="metric-label">BW Profile:</span>
                         <span class="metric-value">@(_externalOntStats.BwpSpeedMbps >= 1000 ? $"{_externalOntStats.BwpSpeedMbps / 1000.0:0.##} Gbps" : $"{_externalOntStats.BwpSpeedMbps} Mbps")</span>
                     </div>
                 }

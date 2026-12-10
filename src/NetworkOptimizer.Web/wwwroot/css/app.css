@@ -3730,6 +3730,19 @@ a.stat-card-link:active {
     margin: 0 auto;
 }
 
+/* Barlow values sit low in their line box, so plain flex centering leaves the Inter label high.
+   Trimming both to cap height centers the glyphs; min-height keeps the untrimmed row height. */
+@supports (text-box: trim-both cap alphabetic) {
+    .cellular-metrics .metric-row {
+        min-height: calc(1.3rem + 0.25rem + 4px);
+    }
+    .cellular-metrics .metric-row > .metric-label,
+    .cellular-metrics .metric-row > .metric-value {
+        margin-bottom: 0;
+        text-box: trim-both cap alphabetic;
+    }
+}
+
 @media (max-width: 1500px) {
     .metric-value.ont-err-counts {
         font-size: 1.1rem;
