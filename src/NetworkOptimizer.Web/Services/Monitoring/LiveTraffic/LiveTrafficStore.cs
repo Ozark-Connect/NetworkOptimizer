@@ -944,7 +944,7 @@ public sealed class LiveTrafficStore
                 BypassingClientNames = bypassers,
                 DnsActive = _dnsActive,
                 FlowLatency = LatencyAvailability(),
-                Sankey = query.IncludeSankey && !query.Ended ? BuildSankey(matching, query.SankeyByFlows, query.SankeyHold) : null,
+                Sankey = query.IncludeSankey ? BuildSankey(matching, query.SankeyByFlows, query.SankeyHold, byRecentBytes: query.Ended) : null,
                 TailnetConnected = _tailnetConnected,
                 Facets = query.FacetField is { } facet ? Facets(facet, all, query, active, now) : Array.Empty<LiveFacetValue>(),
             };
@@ -1442,12 +1442,21 @@ public sealed class LiveTrafficStore
         r.IsGateway && r.RouteKind == LiveRouteKind.Wan
         && (r.App.Contains("WireGuard", StringComparison.OrdinalIgnoreCase) || r.App.Contains("OpenVPN", StringComparison.OrdinalIgnoreCase));
 
-    private static LiveSankey? BuildSankey(IReadOnlyList<LiveFlowRow> rows, bool byFlows, LiveSankeyHold? hold = null)
+    /// <summary>
+    /// The Where It's Going diagram, sized by rate, by flow count, or (<paramref name="byRecentBytes"/>, for Ended
+    /// flows, which carry no rate) by each flow's Recent bytes.
+    /// </summary>
+    private static LiveSankey? BuildSankey(IReadOnlyList<LiveFlowRow> rows, bool byFlows, LiveSankeyHold? hold = null,
+        bool byRecentBytes = false)
     {
+        var bytes = byRecentBytes && !byFlows;
+        double DownOf(LiveFlowRow r) => bytes ? r.RecentDownBytes : r.DownBps;
+        double UpOf(LiveFlowRow r) => bytes ? r.RecentUpBytes : r.UpBps;
+
         // The tunnel itself would count its clients' traffic a second time. The Flows table and the
         // WAN tile still include it: those bytes do cross the WAN.
         rows = rows.Where(r => !IsTunnelCarrier(r)).ToList();
-        var moving = byFlows ? rows.ToList() : rows.Where(r => r.DownBps + r.UpBps > 0).ToList();
+        var moving = byFlows ? rows.ToList() : rows.Where(r => DownOf(r) + UpOf(r) > 0).ToList();
         if (hold?.Node.IsOther == true) hold = null;
 
         // A held column keeps exactly its nodes; see LiveSankeyHold.
@@ -1464,7 +1473,7 @@ public sealed class LiveTrafficStore
             moving = moving.Where(r => heldNames!.Contains(heldKey(r))).ToList();
         if (moving.Count == 0 && hold == null) return null;
 
-        double V(LiveFlowRow r) => byFlows ? 1 : r.DownBps + r.UpBps;
+        double V(LiveFlowRow r) => byFlows ? 1 : DownOf(r) + UpOf(r);
         var topClients = hold?.Node.Column == 0 ? heldNames!
             : moving.GroupBy(r => r.ClientName).OrderByDescending(g => g.Sum(V)).Take(SankeyNodesPerColumn).Select(g => g.Key).ToHashSet();
         var topApps = hold?.Node.Column == 1 ? heldNames!
@@ -1477,8 +1486,8 @@ public sealed class LiveTrafficStore
         string AppNode(LiveFlowRow r) => topApps.Contains(r.App) ? r.App : otherApp;
 
         // Download and upload ride along so bands split by direction and nodes say both; a flow count has none.
-        double Down(IEnumerable<LiveFlowRow> g) => byFlows ? 0 : g.Sum(r => r.DownBps);
-        double Up(IEnumerable<LiveFlowRow> g) => byFlows ? 0 : g.Sum(r => r.UpBps);
+        double Down(IEnumerable<LiveFlowRow> g) => byFlows ? 0 : g.Sum(DownOf);
+        double Up(IEnumerable<LiveFlowRow> g) => byFlows ? 0 : g.Sum(UpOf);
 
         var nodes = new List<LiveSankeyNode>();
         nodes.AddRange(moving.GroupBy(ClientNode).Select(g => new LiveSankeyNode(0, g.Key, g.Sum(V), LiveTrafficField.Client, null, !topClients.Contains(g.Key),
@@ -1512,7 +1521,7 @@ public sealed class LiveTrafficStore
             .Select(g => new LiveSankeyLink(0, g.Key.Item1, g.Key.Item2, g.Sum(V), g.Key.RouteKind, Down(g), Up(g))));
         links.AddRange(moving.GroupBy(r => (AppNode(r), r.Route, r.RouteKind))
             .Select(g => new LiveSankeyLink(1, g.Key.Item1, g.Key.Route, g.Sum(V), g.Key.RouteKind, Down(g), Up(g))));
-        return new LiveSankey(nodes, links, byFlows);
+        return new LiveSankey(nodes, links, byFlows, ValueIsBytes: bytes);
     }
 
     // ---------------------------------------------------------------- DNS

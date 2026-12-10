@@ -361,9 +361,14 @@ public sealed record LiveDnsRow(
     string? ClientDeviceMac = null);
 
 /// <summary>The Where It's Going diagram: three columns of nodes and the links between them.</summary>
-public sealed record LiveSankey(IReadOnlyList<LiveSankeyNode> Nodes, IReadOnlyList<LiveSankeyLink> Links, bool ValueIsFlows = false);
+/// <param name="ValueIsFlows">Sized by flow count; nodes and links carry no direction.</param>
+/// <param name="ValueIsBytes">
+/// Sized by Recent bytes (the Ended view): every Value, DownBps, and UpBps in the diagram holds bytes, not bits a second.
+/// </param>
+public sealed record LiveSankey(IReadOnlyList<LiveSankeyNode> Nodes, IReadOnlyList<LiveSankeyLink> Links, bool ValueIsFlows = false,
+    bool ValueIsBytes = false);
 
-/// <param name="DownBps">The node's download rate, for its subtitle; 0 when sized by flow count.</param>
+/// <param name="DownBps">The node's download rate, for its subtitle; 0 when sized by flow count; bytes when <see cref="LiveSankey.ValueIsBytes"/>.</param>
 /// <param name="UpBps">The node's upload rate.</param>
 /// <param name="ClientIp">A client node's address, for its Client Performance link; null for Other and the other columns.</param>
 /// <param name="ClientDeviceMac">As <see cref="LiveFlowRow.ClientDeviceMac"/>: a network device node links to Device Stats instead.</param>
@@ -376,7 +381,7 @@ public sealed record LiveSankeyNode(int Column, string Name, double Value, LiveT
 
 /// <summary>One destination on a route node's hover card: a LAN host, or a name on the internet.</summary>
 /// <param name="Ip">The address when the destination has exactly one; null when it spans several.</param>
-/// <param name="Value">The rate, or the flow count when the diagram is sized by flows.</param>
+/// <param name="Value">The rate, the flow count when the diagram is sized by flows, or bytes when it is sized by bytes.</param>
 /// <param name="Site">The site whose public address this is (the Flows table's site badge), or null.</param>
 /// <param name="IspCache">The CDN cache inside the ISP this is (the table's ISP cache badge), or null.</param>
 public sealed record LiveSankeyDestination(string Name, string? Ip, double Value, double DownBps, double UpBps,
