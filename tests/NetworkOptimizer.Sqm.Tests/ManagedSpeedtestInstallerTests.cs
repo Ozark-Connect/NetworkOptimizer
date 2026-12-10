@@ -359,6 +359,8 @@ public sealed class ManagedSpeedtestInstallerTests
                 NominalUploadSpeed = 30,
                 ShapeUpload = true,
                 PingHost = "1.1.1.1",
+                // Only a WAN calibrating on a set Ookla server gets the managed Ookla installer.
+                PreferredSpeedtestServerId = "12345",
             };
             config.ApplyProfileSettings(1000);
             var profile = config.GetProfile();
