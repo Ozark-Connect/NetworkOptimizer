@@ -373,9 +373,9 @@
 
                     @if ((def.Id == "sfp-sgmiiplus" || def.Id == "sfp-sgmiiplus-port6") && !_gponNoticeDismissed)
                     {
-                        <div class="alert alert-warning" style="margin-top: 0.75rem;">
-                            <strong>GPON stick compatibility:</strong> Some SFP GPON ONTs need extra configuration to negotiate 2.5 G with the UniFi host. For Zyxel PMG3000-D20B sticks, upgrading to V2.50 firmware is recommended - it supports 2.5 G out of the box. <a href="javascript:void(0)" @onclick="() => _showZyxelInstructions = true" @onclick:stopPropagation="true" class="pt-inline-link">See compatibility details</a>, and Remove the SFP tweak to restore the link if all else fails.
-                            <a href="javascript:void(0)" @onclick="DismissGponNoticeAsync" class="pt-inline-link">Got it</a>
+                        <div class="alert alert-warning" style="margin-top: 0.75rem; display:flex; align-items:flex-start; gap:8px">
+                            <span style="flex:1"><strong>GPON stick compatibility:</strong> Some SFP GPON ONTs need extra configuration to negotiate 2.5 G with the UniFi host. For Zyxel PMG3000-D20B sticks, upgrading to V2.50 firmware is recommended - it supports 2.5 G out of the box. <a href="javascript:void(0)" @onclick="() => _showZyxelInstructions = true" @onclick:stopPropagation="true" class="pt-inline-link">See compatibility details</a>, and Remove the SFP tweak to restore the link if all else fails.</span>
+                            <button class="btn btn-sm btn-contrast" style="white-space:nowrap" @onclick="DismissGponNoticeAsync">Got it</button>
                         </div>
                     }
 
