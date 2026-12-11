@@ -408,6 +408,8 @@ If your proxy fronts the app on a port other than 443 (for example, one hostname
 
 Also set `TRUSTED_PROXIES` to your proxy's address (`127.0.0.1,::1` for a proxy on the same host). Without it the app ignores forwarded headers, so the audit log and login rate limiting see every user as the proxy.
 
+Behind Cloudflare's proxy there are two hops, and the app must trust both. Add Cloudflare's ranges ([cloudflare.com/ips](https://www.cloudflare.com/ips/)) to `TRUSTED_PROXIES` after your proxy's address, and set `TRUSTED_PROXY_HOPS=2`. Your proxy must also keep Cloudflare's forwarded headers: for NetworkOptimizer-Proxy, set `FORWARDED_TRUSTED_IPS` (see its [Behind Cloudflare or Another Proxy](https://github.com/Ozark-Connect/NetworkOptimizer-Proxy#behind-cloudflare-or-another-proxy-optional)).
+
 See [`.env.example`](.env.example) for the full list of variables and detailed explanations of what each one does.
 
 **If the reverse proxy is on the same host**, also add:
@@ -1101,7 +1103,7 @@ Network Optimizer has admin access to your UniFi Console and network devices. Be
 - Serve it over HTTPS (see [HTTPS with Reverse Proxy](#https-with-reverse-proxy))
 - Give every person their own account, and turn on **Require MFA / passkey** for each role in **Settings > Identity**
 - Prefer passkeys. Where a password is used, make it strong and add an authenticator app. Each user sets both up on the **Security** page (the lock icon at the top)
-- Restrict access to known IPs (your sites' public addresses, for example) with an allow list in your reverse proxy or firewall, where you can
+- Restrict access to known IPs (your sites' public addresses, for example) with an allow list in your reverse proxy or firewall, where you can. With Multi-Site, the list must include every site that runs an On-Site Agent, or its agent cannot enroll (see [Remote sites and `lan-only`](https://github.com/Ozark-Connect/NetworkOptimizer-Proxy#remote-sites-and-lan-only))
 
 ### SSH host keys
 
