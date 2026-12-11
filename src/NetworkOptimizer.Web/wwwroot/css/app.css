@@ -29272,6 +29272,8 @@ body:has(.top-bar-hidden) .btn-fit {
 }
 
 .change-control .cc-site-chip {
+    /* On phones the chip is inline-flex and stretches to the kind badge's height. */
+    align-items: center;
     font-size: 0.75rem;
     padding: 0.1rem 0.45rem;
     border-radius: var(--border-radius);
