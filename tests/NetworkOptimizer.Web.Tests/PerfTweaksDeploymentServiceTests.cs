@@ -35,4 +35,21 @@ public class PerfTweaksDeploymentServiceTests
         devmemCount.Should().BeGreaterThan(0);
         GatedDevmem.Matches(command!).Count.Should().Be(devmemCount);
     }
+
+    // Each model's ceiling comes from a check of its own firmware image, never from another model's.
+    [Theory]
+    [InlineData("ucg-fiber", "6.1.11")]
+    [InlineData("ucgf", "6.1.11")]
+    [InlineData("ucgfiber", "6.1.11")]
+    [InlineData("ucg-max", "6.1.7")]
+    [InlineData("ucgmax", "6.1.7")]
+    [InlineData("uxg-fiber", "6.0.19")]
+    [InlineData("uxgfiber", "6.0.19")]
+    [InlineData("uxg-max", "6.0.19")]
+    [InlineData("uxgmax", "6.0.19")]
+    [InlineData("uxgb", "6.0.19")]
+    public void MaxSupportedFirmwareFor_ReturnsTheModelsVerifiedCeiling(string modelLower, string expected)
+    {
+        PerfTweaksDeploymentService.MaxSupportedFirmwareFor(modelLower).Should().Be(Version.Parse(expected));
+    }
 }
