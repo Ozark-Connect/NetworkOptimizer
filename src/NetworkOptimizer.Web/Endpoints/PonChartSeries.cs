@@ -15,22 +15,24 @@ public static class PonChartSeries
     /// <summary>
     /// Project supplemental PON points into the chart payload, converting cumulative
     /// counters to per-interval deltas (CM Stats style - cumulative lines are unreadable).
-    /// A negative step means the ONT rebooted and reset its counters; that interval's
-    /// delta is null (a gap) rather than a bogus spike. Null when the module has no
-    /// supplemental data, so the UI can hide the PON section entirely.
+    /// A negative step across a reboot is a counter reset, and that interval's delta is null
+    /// (a gap) rather than a bogus spike; within one boot it is a 32-bit counter rolling over
+    /// (<see cref="CounterDelta"/>). Null when the module has no supplemental data, so the UI
+    /// can hide the PON section entirely.
     /// </summary>
     public static List<object>? Build(List<MonitoringInfluxClient.PonSeriesPoint>? points)
     {
         if (points is not { Count: > 0 }) return null;
 
-        static long? Delta(long? cur, long? prev) =>
-            cur is long c && prev is long p && c >= p ? c - p : null;
+        var boot = false;
+        long? Delta(long? cur, long? prev) => CounterDelta(cur, prev, boot);
 
         var ordered = points.OrderBy(p => p.Time).ToList();
         var items = new List<object>(ordered.Count);
         MonitoringInfluxClient.PonSeriesPoint? prev = null;
         foreach (var p in ordered)
         {
+            boot = SameBoot(p, prev);
             items.Add(new
             {
                 time = p.Time.ToString("o"),
@@ -77,7 +79,7 @@ public static class PonChartSeries
                 grantsPerS = PerSecond(p.AllocTotal, prev?.AllocTotal, p, prev),
                 burstsPerS = PerSecond(p.UsBursts, prev?.UsBursts, p, prev),
                 dbruPerS = PerSecond(p.UsDbru, prev?.UsDbru, p, prev),
-                bytesPerBurst = Delta(p.GemTxBytes, prev?.GemTxBytes) is long txBytes && Delta(p.UsBursts, prev?.UsBursts) is long bursts and > 0
+                bytesPerBurst = PonChartSeries.Delta(p.GemTxBytes, prev?.GemTxBytes) is long txBytes && Delta(p.UsBursts, prev?.UsBursts) is long bursts and > 0
                     ? Math.Round((double)txBytes / bursts, 1) : (double?)null,
                 pathLoss = p.PathLossDb,
                 oltLaunch = p.OltLaunchPowerDbm,
@@ -129,13 +131,12 @@ public static class PonChartSeries
         MonitoringInfluxClient.PonSeriesPoint cur, MonitoringInfluxClient.PonSeriesPoint? prev)
     {
         if (prev is null
-            || cur.GemRxIdleFrames is not long idle || prev.GemRxIdleFrames is not long idlePrev
-            || idle < idlePrev
+            || CounterDelta(cur.GemRxIdleFrames, prev.GemRxIdleFrames, SameBoot(cur, prev)) is not long idle
             || FramesBetween(cur, prev) is not long frames)
             return null;
 
         var payload = GponFrameBytes - (cur.DsFecEnabled == 1 ? GponFecParityBytes : 0);
-        var usedPerFrame = payload - (idle - idlePrev) * GemIdleFrameBytes / frames;
+        var usedPerFrame = payload - idle * GemIdleFrameBytes / frames;
         var percent = usedPerFrame / payload * 100;
         if (percent < 0 || percent > 100) return null;
 
@@ -237,10 +238,27 @@ public static class PonChartSeries
     private static double? PerSecond(
         long? cur, long? prev, MonitoringInfluxClient.PonSeriesPoint curPoint, MonitoringInfluxClient.PonSeriesPoint? prevPoint)
     {
-        if (prevPoint is null || cur is not long c || prev is not long p || c < p
+        if (prevPoint is null || CounterDelta(cur, prev, SameBoot(curPoint, prevPoint)) is not long delta
             || IntervalSeconds(curPoint, prevPoint) is not double seconds)
             return null;
-        return Math.Round((c - p) / seconds, 1);
+        return Math.Round(delta / seconds, 1);
+    }
+
+    private const long Counter32 = 1L << 32;
+
+    /// <summary>
+    /// The rise of a cumulative counter between two points. Within one boot a smaller value is a
+    /// 32-bit counter rolling over (ONT firmware keeps grant and GEM frame counters that wide), read
+    /// as a wrap when the result is under half the range, as SNMP pollers do. Null across a reboot
+    /// or for a drop no wrap explains. Not for byte counters: those are 64-bit and a GEM flow
+    /// re-provisioning restarts them.
+    /// </summary>
+    internal static long? CounterDelta(long? cur, long? prev, bool sameBoot)
+    {
+        if (cur is not long c || prev is not long p) return null;
+        if (c >= p) return c - p;
+        var wrapped = Counter32 - p + c;
+        return sameBoot && p < Counter32 && wrapped < Counter32 / 2 ? wrapped : null;
     }
 
     /// <summary>One stretch in which the PON link was down, by the cause its counters point at.</summary>
@@ -707,10 +725,11 @@ public static class PonChartSeries
                     ? new("traffic", "ok", "bytes moved in the last interval")
                     : new("traffic", "fail", "no bytes moved in the last interval");
             // Without byte counters, data frames: GEM frames less the idle ones that fill the gaps.
-            var framesDown = Delta(cur.GemRxFrames, prev.GemRxFrames) is long rxf
-                ? rxf - (Delta(cur.GemRxIdleFrames, prev.GemRxIdleFrames) ?? 0) : (long?)null;
-            var framesUp = Delta(cur.GemTxFrames, prev.GemTxFrames) is long txf
-                ? txf - (Delta(cur.GemTxIdleFrames, prev.GemTxIdleFrames) ?? 0) : (long?)null;
+            var boot = SameBoot(cur, prev);
+            var framesDown = CounterDelta(cur.GemRxFrames, prev.GemRxFrames, boot) is long rxf
+                ? rxf - (CounterDelta(cur.GemRxIdleFrames, prev.GemRxIdleFrames, boot) ?? 0) : (long?)null;
+            var framesUp = CounterDelta(cur.GemTxFrames, prev.GemTxFrames, boot) is long txf
+                ? txf - (CounterDelta(cur.GemTxIdleFrames, prev.GemTxIdleFrames, boot) ?? 0) : (long?)null;
             if (framesDown is null && framesUp is null) return null;
             return (framesDown ?? 0) > 0 || (framesUp ?? 0) > 0
                 ? new("traffic", "ok", "frames moved in the last interval")
@@ -748,11 +767,12 @@ public static class PonChartSeries
         for (var i = 1; i < ordered.Count; i++)
         {
             var (cur, prev) = (ordered[i], ordered[i - 1]);
-            corrected += Delta(cur.FecCorrectedWords, prev.FecCorrectedWords) ?? 0;
-            uncorrectable += Delta(cur.FecErrors, prev.FecErrors) ?? 0;
-            bip += Delta(cur.BipErrors, prev.BipErrors) ?? 0;
+            var boot = SameBoot(cur, prev);
+            corrected += CounterDelta(cur.FecCorrectedWords, prev.FecCorrectedWords, boot) ?? 0;
+            uncorrectable += CounterDelta(cur.FecErrors, prev.FecErrors, boot) ?? 0;
+            bip += CounterDelta(cur.BipErrors, prev.BipErrors, boot) ?? 0;
             // Bits and the frames they were found in from the same intervals, or the ratio is skewed.
-            if (Delta(cur.FecCorrectedBits, prev.FecCorrectedBits) is long b && FramesBetween(cur, prev) is long f)
+            if (CounterDelta(cur.FecCorrectedBits, prev.FecCorrectedBits, boot) is long b && FramesBetween(cur, prev) is long f)
             {
                 bits += b;
                 frames += f;

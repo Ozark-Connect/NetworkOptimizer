@@ -548,6 +548,31 @@ public class PonChartSeriesTests
     }
 
     [Fact]
+    public void Build_A32BitCounterRollingOver_IsReadAsAWrap()
+    {
+        // Values from an ONT whose grant counter wrapped while its uptime kept counting.
+        var points = Link(2);
+        points[0].AllocTotal = 4_291_318_613;
+        points[1].AllocTotal = 748_774;
+
+        var rows = System.Text.Json.JsonDocument.Parse(
+            System.Text.Json.JsonSerializer.Serialize(PonChartSeries.Build(points)!)).RootElement;
+
+        rows[1].GetProperty("grantsPerS").GetDouble().Should().Be(Math.Round(4_397_457 / 300.0, 1));
+    }
+
+    [Theory]
+    [InlineData(4_291_318_613L, 748_774L, true, 4_397_457L)]
+    [InlineData(4_291_318_613L, 748_774L, false, null)]
+    [InlineData(1_000_000L, 10L, true, null)]
+    [InlineData(5_000_000_000L, 10L, true, null)]
+    [InlineData(100L, 250L, false, 150L)]
+    public void CounterDelta_WrapsOnlyAPlausible32BitRollOverInOneBoot(long prev, long cur, bool sameBoot, long? expected)
+    {
+        PonChartSeries.CounterDelta(cur, prev, sameBoot).Should().Be(expected);
+    }
+
+    [Fact]
     public void OwnShare_IsOwnDownstreamOverThePonsLoad()
     {
         // 300 s: the PON carried 27.65 Mbit/s (see the measured interval above, scaled), this ONT 2.765.
