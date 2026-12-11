@@ -567,9 +567,25 @@ public class PonChartSeriesTests
     [InlineData(1_000_000L, 10L, true, null)]
     [InlineData(5_000_000_000L, 10L, true, null)]
     [InlineData(100L, 250L, false, 150L)]
-    public void CounterDelta_WrapsOnlyAPlausible32BitRollOverInOneBoot(long prev, long cur, bool sameBoot, long? expected)
+    public void CounterDelta_WrapsOnlyAPlausible32BitRollOverInOneBoot(long prev, long cur, bool uptimeRose, long? expected)
     {
-        PonChartSeries.CounterDelta(cur, prev, sameBoot).Should().Be(expected);
+        PonChartSeries.CounterDelta(cur, prev, uptimeRose).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Build_WithoutAnUptime_ADropIsAReset_NotAWrap()
+    {
+        // Nothing proves one boot, and a reboot read as a wrap would draw counts that never happened.
+        var points = Link(2);
+        points[0].SfpUptimeS = null;
+        points[1].SfpUptimeS = null;
+        points[0].AllocTotal = 4_291_318_613;
+        points[1].AllocTotal = 748_774;
+
+        var rows = System.Text.Json.JsonDocument.Parse(
+            System.Text.Json.JsonSerializer.Serialize(PonChartSeries.Build(points)!)).RootElement;
+
+        rows[1].GetProperty("grantsPerS").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
     }
 
     [Fact]
