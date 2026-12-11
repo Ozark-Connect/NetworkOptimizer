@@ -15,10 +15,9 @@ public static class PonChartSeries
     /// <summary>
     /// Project supplemental PON points into the chart payload, converting cumulative
     /// counters to per-interval deltas (CM Stats style - cumulative lines are unreadable).
-    /// A negative step across a reboot is a counter reset, and that interval's delta is null
-    /// (a gap) rather than a bogus spike; within one boot it is a 32-bit counter rolling over
-    /// (<see cref="CounterDelta"/>). Null when the module has no supplemental data, so the UI
-    /// can hide the PON section entirely.
+    /// A negative step is a counter reset, and that interval's delta is null (a gap) rather
+    /// than a bogus spike, unless it is a 32-bit counter rolling over (<see cref="CounterDelta"/>).
+    /// Null when the module has no supplemental data, so the UI can hide the PON section entirely.
     /// </summary>
     public static List<object>? Build(List<MonitoringInfluxClient.PonSeriesPoint>? points)
     {
@@ -32,7 +31,7 @@ public static class PonChartSeries
         MonitoringInfluxClient.PonSeriesPoint? prev = null;
         foreach (var p in ordered)
         {
-            boot = SameBoot(p, prev);
+            boot = UptimeRose(p, prev);
             items.Add(new
             {
                 time = p.Time.ToString("o"),
@@ -131,7 +130,7 @@ public static class PonChartSeries
         MonitoringInfluxClient.PonSeriesPoint cur, MonitoringInfluxClient.PonSeriesPoint? prev)
     {
         if (prev is null
-            || CounterDelta(cur.GemRxIdleFrames, prev.GemRxIdleFrames, SameBoot(cur, prev)) is not long idle
+            || CounterDelta(cur.GemRxIdleFrames, prev.GemRxIdleFrames, UptimeRose(cur, prev)) is not long idle
             || FramesBetween(cur, prev) is not long frames)
             return null;
 
@@ -238,7 +237,7 @@ public static class PonChartSeries
     private static double? PerSecond(
         long? cur, long? prev, MonitoringInfluxClient.PonSeriesPoint curPoint, MonitoringInfluxClient.PonSeriesPoint? prevPoint)
     {
-        if (prevPoint is null || CounterDelta(cur, prev, SameBoot(curPoint, prevPoint)) is not long delta
+        if (prevPoint is null || CounterDelta(cur, prev, UptimeRose(curPoint, prevPoint)) is not long delta
             || IntervalSeconds(curPoint, prevPoint) is not double seconds)
             return null;
         return Math.Round(delta / seconds, 1);
@@ -247,19 +246,28 @@ public static class PonChartSeries
     private const long Counter32 = 1L << 32;
 
     /// <summary>
-    /// The rise of a cumulative counter between two points. Within one boot a smaller value is a
-    /// 32-bit counter rolling over (ONT firmware keeps grant and GEM frame counters that wide), read
-    /// as a wrap when the result is under half the range, as SNMP pollers do. Null across a reboot
-    /// or for a drop no wrap explains. Not for byte counters: those are 64-bit and a GEM flow
-    /// re-provisioning restarts them.
+    /// The rise of a cumulative counter between two points. A smaller value is a 32-bit counter
+    /// rolling over (ONT firmware keeps grant and GEM frame counters that wide) only when the
+    /// uptime proves one boot and the counter fell by more than half its range, as SNMP pollers
+    /// read it; any other drop is a reset and null. Not for byte counters: those are 64-bit and a
+    /// GEM flow re-provisioning restarts them.
     /// </summary>
-    internal static long? CounterDelta(long? cur, long? prev, bool sameBoot)
+    internal static long? CounterDelta(long? cur, long? prev, bool uptimeRose)
     {
         if (cur is not long c || prev is not long p) return null;
         if (c >= p) return c - p;
         var wrapped = Counter32 - p + c;
-        return sameBoot && p < Counter32 && wrapped < Counter32 / 2 ? wrapped : null;
+        return uptimeRose && p < Counter32 && wrapped < Counter32 / 2 ? wrapped : null;
     }
+
+    /// <summary>
+    /// True only when both points carry an uptime and it went up. Stricter than <see cref="SameBoot"/>,
+    /// which gives a point without one the benefit of the doubt: reading a reboot as a wrap would
+    /// draw up to 2^31 counts that never happened.
+    /// </summary>
+    internal static bool UptimeRose(
+        MonitoringInfluxClient.PonSeriesPoint cur, MonitoringInfluxClient.PonSeriesPoint? prev) =>
+        prev?.SfpUptimeS is long upPrev && cur.SfpUptimeS is long up && up > upPrev;
 
     /// <summary>One stretch in which the PON link was down, by the cause its counters point at.</summary>
     public sealed record PonOutage(string Time, double DownSeconds, long Drops, string Cause);
@@ -725,7 +733,7 @@ public static class PonChartSeries
                     ? new("traffic", "ok", "bytes moved in the last interval")
                     : new("traffic", "fail", "no bytes moved in the last interval");
             // Without byte counters, data frames: GEM frames less the idle ones that fill the gaps.
-            var boot = SameBoot(cur, prev);
+            var boot = UptimeRose(cur, prev);
             var framesDown = CounterDelta(cur.GemRxFrames, prev.GemRxFrames, boot) is long rxf
                 ? rxf - (CounterDelta(cur.GemRxIdleFrames, prev.GemRxIdleFrames, boot) ?? 0) : (long?)null;
             var framesUp = CounterDelta(cur.GemTxFrames, prev.GemTxFrames, boot) is long txf
@@ -767,7 +775,7 @@ public static class PonChartSeries
         for (var i = 1; i < ordered.Count; i++)
         {
             var (cur, prev) = (ordered[i], ordered[i - 1]);
-            var boot = SameBoot(cur, prev);
+            var boot = UptimeRose(cur, prev);
             corrected += CounterDelta(cur.FecCorrectedWords, prev.FecCorrectedWords, boot) ?? 0;
             uncorrectable += CounterDelta(cur.FecErrors, prev.FecErrors, boot) ?? 0;
             bip += CounterDelta(cur.BipErrors, prev.BipErrors, boot) ?? 0;
