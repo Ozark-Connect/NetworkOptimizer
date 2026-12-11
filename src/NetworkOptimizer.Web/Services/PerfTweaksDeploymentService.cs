@@ -164,8 +164,9 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     internal const string MongoDecommissionedSettingId = "mongodb-ssd-decommissioned";
 
     // Copies PGDATA back from the SSD (docs/postgresql-ssd-offload.md#reverting on the script repo),
-    // then retires 08 and 09. The SSD copy, the marker dir and the backups stay. Any failure after
-    // the stop leaves the services stopped for investigation, as the doc requires.
+    // then retires 08 and 09 and the shutdown sync that 08 installs. The SSD copy, the marker dir
+    // and the backups stay. Any failure after the stop leaves the services stopped for
+    // investigation, as the doc requires.
     private const string PgRevertScriptContent = """
         #!/bin/bash
         set -euo pipefail
@@ -180,8 +181,16 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             fi
             rm -f /data/on_boot.d/09-postgresql-ssd-backup.sh /etc/cron.d/postgresql-ssd-backup
         }
+        # The shutdown sync copies nothing without the marker; remove it anyway.
+        remove_shutdown_sync() {
+            rm -f "$STATE_DIR/14-apps.emmc-synced"
+            systemctl stop unifi-pg-ssd-sync.service 2>/dev/null || true
+            rm -f /etc/systemd/system/unifi-pg-ssd-sync.service "$STATE_DIR/shutdown-sync.sh"
+            systemctl daemon-reload
+        }
         # 08 never migrated (no marker, no bind): PostgreSQL already runs on the eMMC.
         if [ ! -f "$MARKER" ] && ! mountpoint -q "$PG_DATA"; then
+            remove_shutdown_sync
             retire_hooks
             echo 'Not offloaded; boot hooks retired.'
             echo 'removed'
@@ -219,6 +228,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         mv -T "$NEW_DATA" "$PG_DATA"
         sync -f "$PG_DATA"
         rm -f "$MARKER"
+        remove_shutdown_sync
         sync -f "$STATE_DIR"
         systemctl start postgresql@14-apps.service
         runuser -u postgres -- psql -X -w -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 5434 \
