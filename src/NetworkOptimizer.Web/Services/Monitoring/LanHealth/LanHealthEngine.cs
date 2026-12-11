@@ -966,8 +966,8 @@ public sealed class LanHealthEngine
         await MarkErrorsDuringTestsAsync(attributed, rows, topology, ct);
         var forwarding = LanHealthSpeedTests.GatewayForwarding(tests, from, to);
         var informFailures = rows.Values.SelectMany(r => r).Where(r => r.InformFailures > 0)
-            .GroupBy(r => topology.Links.FirstOrDefault(l => l.Id == r.LinkId)?.Downstream.DeviceMac ?? "")
-            .Where(g => g.Key.Length > 0).ToDictionary(g => g.Key, g => g.Sum(r => r.InformFailures));
+            .GroupBy(r => (Mac: topology.Links.FirstOrDefault(l => l.Id == r.LinkId)?.Downstream.DeviceMac ?? "", r.HourStart))
+            .Where(g => g.Key.Mac.Length > 0).Select(g => (g.Key.Mac, g.Key.HourStart, g.Sum(r => r.InformFailures))).ToList();
         var stpBaseline = baseline.Values.SelectMany(r => r).Where(r => r.StpChanges != null)
             .GroupBy(r => topology.Links.FirstOrDefault(l => l.Id == r.LinkId)?.Upstream.DeviceMac ?? "")
             .ToDictionary(g => g.Key, g => g.Sum(r => r.StpChanges ?? 0) / Math.Max(1, LanHealthReportBuilder.BaselineDays * 24));
@@ -1197,12 +1197,12 @@ public sealed class LanHealthEngine
 
     private static SiteEvidence SiteEvidenceFor(Topology t, IReadOnlyList<LinkHealth> links, IReadOnlyDictionary<string, LinkEvidence> evidence,
         FindingText text, int hours, (int Tests, double RatioToNorm)? forwarding,
-        IReadOnlyDictionary<string, int> informFailures, IReadOnlyDictionary<string, double> stpBaseline,
+        IReadOnlyList<(string Mac, DateTime Hour, int Count)> informFailures, IReadOnlyDictionary<string, double> stpBaseline,
         IReadOnlyList<(string Mac, string Name, int Moves, IReadOnlyList<string> Ports)>? macMoves = null) => new()
         {
             MacMoves = macMoves ?? [],
             GatewayForwarding = forwarding,
-            InformFailures = informFailures,
+            InformFailureHours = informFailures,
             DeviceHealth = t.Devices.Where(d => !string.IsNullOrEmpty(d.Mac)).GroupBy(d => LanLinkBuilder.Mac(d.Mac))
             .ToDictionary(g => g.Key, g => (Percent(g.First().SystemStats?.Cpu), Percent(g.First().SystemStats?.Mem), g.First().GeneralTemperature)),
             Devices = t.Devices,
