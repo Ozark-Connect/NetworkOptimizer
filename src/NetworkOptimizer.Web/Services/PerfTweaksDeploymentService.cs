@@ -26,14 +26,18 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     private const string PerfTweaksDir = "/data/perf-tweaks";
     private const string SfpModuleDir = "/data/sfp-sgmiiplus";
     // Highest UniFi OS version the perf tweaks + SGMII+ module are verified against, one
-    // ceiling per gateway line because the UXG and UCG lines receive UniFi OS 6 releases on
-    // different schedules (6.0.5 shipped for the UXG-Fiber only; 6.0.7 for the UCG-Fiber).
-    // 6.1.7 verified on the UCG-Fiber (static + live) and UCG-Max (static) images. The kernel grows
-    // task_struct past the stack canary; the SGMII+ module reads no shifted field, and qca-ssdk.ko
-    // code and both device trees are unchanged. Live on two production UCG-Fibers: PostgreSQL SSD
-    // offload/backup, journald and fan tweaks in effect; UCG-Max tweak dependencies are
-    // byte-identical to the UCG-Fiber's (unifi-perf-tweaks docs/compat-6.1.7.md).
-    private static readonly Version MaxSupportedFirmware = new(6, 1, 7);
+    // ceiling per gateway model, because each model's firmware is verified from its own image
+    // and the lines receive UniFi OS 6 releases on different schedules (6.0.5 shipped for the
+    // UXG-Fiber only; 6.0.7 for the UCG-Fiber).
+    // 6.1.11 verified on the UCG-Fiber image (static) and live on two production UCG-Fibers:
+    // qca-ssdk.ko code and both device trees unchanged from 6.1.7, two kernel functions changed
+    // off the SGMII+ path; PostgreSQL SSD offload/backup, journald and fan tweaks in effect
+    // (unifi-perf-tweaks docs/compat-6.1.11.md).
+    private static readonly Version MaxSupportedFirmware = new(6, 1, 11);
+    // 6.1.7 verified on the UCG-Max image (static): tweak dependencies byte-identical to the
+    // UCG-Fiber 6.1.7 image (unifi-perf-tweaks docs/compat-6.1.7.md). No UCG-Max 6.1.11 image
+    // has been checked.
+    private static readonly Version MaxSupportedFirmwareUcgMax = new(6, 1, 7);
     // 6.0.19 verified on the UXG-Fiber (static + live) and UXG-Max (static) images: all UXG-Fiber
     // modules and its device tree byte-identical to 6.0.17, UXG-Max journald and fan dependencies
     // identical to the UXG-Fiber's. Live on a production UXG-Fiber: SGMII+ at 2500Mb/s, journald
@@ -44,10 +48,12 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     /// The verified firmware ceiling for a gateway, read off the same lowercased shortname the
     /// supported-gateway check uses.
     /// </summary>
-    private static Version MaxSupportedFirmwareFor(string modelLower) =>
-        modelLower is "uxg-fiber" or "uxgfiber" or "uxg-max" or "uxgmax" or "uxgb"
-            ? MaxSupportedFirmwareUxg
-            : MaxSupportedFirmware;
+    internal static Version MaxSupportedFirmwareFor(string modelLower) => modelLower switch
+    {
+        "uxg-fiber" or "uxgfiber" or "uxg-max" or "uxgmax" or "uxgb" => MaxSupportedFirmwareUxg,
+        "ucg-max" or "ucgmax" => MaxSupportedFirmwareUcgMax,
+        _ => MaxSupportedFirmware
+    };
 
     private static readonly Dictionary<string, string> BootScriptFiles = new()
     {
