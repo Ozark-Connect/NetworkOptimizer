@@ -246,9 +246,41 @@ public class SiteDetectorTests
     public void ConsoleReachability_InformFailuresOnALinkThatStayedUp()
     {
         var link = Link("ap", CoreMac, "Core", 1, DeviceType.AccessPoint, "AP 1");
-        var s = new SiteEvidence { Devices = [new UniFiDeviceResponse { Mac = "ap-dn", Name = "AP 1", Type = "uap" }], Links = [link], InformFailures = new Dictionary<string, int> { ["ap-dn"] = 4 } };
+        var h = new DateTime(2026, 1, 5, 10, 0, 0, DateTimeKind.Utc);
+        var s = new SiteEvidence { Devices = [new UniFiDeviceResponse { Mac = "ap-dn", Name = "AP 1", Type = "uap" }], Links = [link], InformFailureHours = [("ap-dn", h, 3), ("ap-dn", h.AddHours(5), 1)] };
         LanSiteDetectors.ManagementPlane(s).Single().Body.Should().StartWith("4 inform failures to the UniFi Console in 48h, while its LAN link stayed up.");
-        LanSiteDetectors.ManagementPlane(new SiteEvidence { InformFailures = new Dictionary<string, int> { ["ap-dn"] = 2 } }).Should().BeEmpty();
+        LanSiteDetectors.ManagementPlane(new SiteEvidence { InformFailureHours = [("ap-dn", h, 2)] }).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ConsoleReachability_MostApsFailingInTheSameHoursIsOneConsoleFinding()
+    {
+        var h = new DateTime(2026, 1, 5, 10, 0, 0, DateTimeKind.Utc);
+        UniFiDeviceResponse Ap(string mac) => new() { Mac = mac, Name = mac, Type = "uap" };
+        var s = new SiteEvidence
+        {
+            Devices = [Ap("ap1"), Ap("ap2"), Ap("ap3"), Ap("ap4")],
+            // ap1 and ap2 fail together over two hours (half the site's APs); ap3 fails later beside one stray from ap1.
+            InformFailureHours = [("ap1", h, 20), ("ap2", h, 15), ("ap1", h.AddHours(1), 5), ("ap2", h.AddHours(1), 3),
+                ("ap1", h.AddHours(6), 1), ("ap3", h.AddHours(6), 4)],
+        };
+        var findings = LanSiteDetectors.ManagementPlane(s).ToList();
+        findings.Should().HaveCount(2);
+        findings[0].Body.Should().Be("2 of 4 APs failed 43 informs to the UniFi Console between Jan 5 10:00 UTC and Jan 5 12:00 UTC, while their LAN links stayed up: the console was unreachable, not their paths.");
+        findings[1].Body.Should().StartWith("4 inform failures to the UniFi Console in 48h");
+    }
+
+    [Fact]
+    public void ConsoleReachability_TwoOfManyApsFailingTogetherStayPerAp()
+    {
+        var h = new DateTime(2026, 1, 5, 10, 0, 0, DateTimeKind.Utc);
+        var s = new SiteEvidence
+        {
+            Devices = Enumerable.Range(1, 6).Select(i => new UniFiDeviceResponse { Mac = $"ap{i}", Name = $"AP {i}", Type = "uap" }).ToList(),
+            InformFailureHours = [("ap1", h, 5), ("ap2", h, 6)],
+        };
+        LanSiteDetectors.ManagementPlane(s).Select(f => f.Body).Should().AllSatisfy(b => b.Should().Contain("while its LAN link stayed up"))
+            .And.HaveCount(2);
     }
 
     [Fact]

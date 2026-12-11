@@ -24,8 +24,8 @@ public sealed class SiteEvidence
     public IReadOnlyList<(string Mac, string Name, int Moves, IReadOnlyList<string> Ports)> MacMoves { get; init; } = [];
     /// <summary>Gateway LAN speed tests in the window vs their usual, for detector 32.</summary>
     public (int Tests, double RatioToNorm)? GatewayForwarding { get; init; }
-    /// <summary>Inform failures per AP in the window, while its LAN link stayed up.</summary>
-    public IReadOnlyDictionary<string, int> InformFailures { get; init; } = new Dictionary<string, int>();
+    /// <summary>Inform failures per AP per hour (UTC start) in the window, while its LAN link stayed up.</summary>
+    public IReadOnlyList<(string Mac, DateTime Hour, int Count)> InformFailureHours { get; init; } = [];
     /// <summary>Duplicate IPs (two MACs answering for one IP) from the client list.</summary>
     public IReadOnlyList<(string Ip, IReadOnlyList<string> Macs)> DuplicateIps { get; init; } = [];
     public FindingText Text { get; init; } = FindingText.Utc;
@@ -372,17 +372,50 @@ public static class LanSiteDetectors
     }
 
     // ---- 27 Management plane: inform failures while the LAN link stays up ----
+    /// <summary>APs failing inform in the same hour that make it the console's outage, not each AP's path.</summary>
+    public const int ConsoleOutageMinAps = 2;
+    /// <summary>Inform failures an AP needs in the window (or in one hour, to count toward a console outage).</summary>
+    public const int InformFailureFloor = 3;
+
     internal static IEnumerable<LinkFinding> ManagementPlane(SiteEvidence s)
     {
-        foreach (var (mac, count) in s.InformFailures)
+        // An hour where most of the site's APs fail together is the console (or its host) down: one site finding
+        // for the run of hours, and those hours leave each AP's own count.
+        var aps = Math.Max(s.Devices.Count(d => d.DeviceType == DeviceType.AccessPoint), 1);
+        var outageHours = s.InformFailureHours.GroupBy(h => h.Hour)
+            .Where(g => g.Where(h => h.Count >= InformFailureFloor).Select(h => h.Mac).Distinct().Count() is var n && n >= ConsoleOutageMinAps && n * 2 >= aps)
+            .Select(g => g.Key).OrderBy(h => h).ToList();
+        foreach (var run in Runs(outageHours))
         {
-            if (count < 3) continue;
+            var hits = s.InformFailureHours.Where(h => run.Contains(h.Hour)).ToList();
+            var apCount = hits.Select(h => h.Mac).Distinct().Count();
+            yield return Site(Detectors.ManagementPlane, "Console Reachability", "UniFi Console",
+                $"{apCount} of {aps} APs failed {hits.Sum(h => h.Count)} informs to the UniFi Console between {s.Text.Time(run[0])} and {s.Text.Time(run[^1].AddHours(1))}, while their LAN links stayed up: the console was unreachable, not their paths.",
+                chips: "Management");
+        }
+        var perAp = s.InformFailureHours.Where(h => !outageHours.Contains(h.Hour))
+            .GroupBy(h => h.Mac).Select(g => (Mac: g.Key, Count: g.Sum(h => h.Count)));
+        foreach (var (mac, count) in perAp)
+        {
+            if (count < InformFailureFloor) continue;
             var link = s.Links.FirstOrDefault(l => l.Link.IsFabric && l.Link.Downstream.DeviceMac == mac);
             if (link != null && link.Drops > 0) continue;
             yield return Site(Detectors.ManagementPlane, "Console Reachability", DeviceName(s, mac),
                 $"{count} inform failures to the UniFi Console in {s.Text.Range}, while its LAN link stayed up.",
                 linkId: link?.Link.Id ?? "", chips: "Management");
         }
+    }
+
+    /// <summary>Sorted hours split into runs of consecutive hours.</summary>
+    private static IEnumerable<List<DateTime>> Runs(IReadOnlyList<DateTime> hours)
+    {
+        var run = new List<DateTime>();
+        foreach (var h in hours)
+        {
+            if (run.Count > 0 && h - run[^1] > TimeSpan.FromHours(1)) { yield return run; run = []; }
+            run.Add(h);
+        }
+        if (run.Count > 0) yield return run;
     }
 
     // ---- 29 Device health on the fabric (switches: CPU, memory, temperature; firmware drift) ----
