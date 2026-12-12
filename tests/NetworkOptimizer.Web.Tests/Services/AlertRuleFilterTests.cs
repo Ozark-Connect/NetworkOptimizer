@@ -16,7 +16,7 @@ public class AlertRuleFilterTests
     [InlineData("change.applied", "Change Control")]
     [InlineData("ont.rx_power_low", "ONT")]
     [InlineData("wan.speed_degradation", "WAN")]
-    [InlineData("audit.*", "Security Audit")]
+    [InlineData("audit.*", "Audit")]
     [InlineData("*", AlertRuleFilter.OtherCategory)]
     [InlineData("", AlertRuleFilter.OtherCategory)]
     [InlineData("custom.thing", AlertRuleFilter.OtherCategory)]
@@ -35,7 +35,7 @@ public class AlertRuleFilterTests
         };
 
         AlertRuleFilter.Categories(rules).Should().Equal(
-            ("Cable Modem", 2), ("Security Audit", 1), ("Starlink", 1));
+            ("Cable Modem", 2), ("Audit", 1), ("Starlink", 1));
     }
 
     [Theory]
