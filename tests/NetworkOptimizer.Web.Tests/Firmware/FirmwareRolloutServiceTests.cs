@@ -265,6 +265,22 @@ public class FirmwareRolloutServiceTests
     }
 
     [Fact]
+    public async Task BuildPreviewAsync_APinScopedToOneDeviceLeavesItsSiblingsOnTheirOffer()
+    {
+        using var harness = HarnessWithTwoAps();
+        harness.Planning.Devices.Add(Ap("aa:bb:cc:dd:ee:03", "AP 3", model: "SKU-AP2"));
+        var pin = new RolloutBuildPin(FirmwareUrlKind.Device, "SKU-AP1", "0.9.8", "https://example.test/family-0.9.8.bin",
+            ["SKU-AP1", "SKU-AP2"], Macs: [ApMac]);
+
+        var preview = await harness.Service.BuildPreviewAsync(Settings(), pin: pin);
+
+        var steps = preview.Plan.Waves.SelectMany(w => w.Steps).ToList();
+        steps.Single(s => s.Mac == ApMac).ToVersion.Should().Be("0.9.8");
+        steps.Where(s => s.Mac != ApMac).Select(s => s.ToVersion).Should().NotContain("0.9.8");
+        preview.Plan.TargetImages.Where(i => i.Pinned).Should().ContainSingle().Which.Mac.Should().Be(ApMac);
+    }
+
+    [Fact]
     public async Task BuildPreviewAsync_APinnedDeviceBuildAlreadyInstalledPlansNothingForThatModel()
     {
         using var harness = HarnessWithTwoAps();
