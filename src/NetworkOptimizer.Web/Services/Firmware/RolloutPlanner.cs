@@ -43,8 +43,10 @@ public class RolloutPlanner
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var upgradable = input.Devices.Where(d => d.Upgradable).ToList();
-        var excluded = upgradable.Where(exclusions.Excludes).ToList();
-        var candidates = upgradable.Where(d => !exclusions.Excludes(d)).ToList();
+        var exempt = input.ExclusionExemptMacs.Select(MacNormalizer.Normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool Excluded(PlannerDevice d) => !exempt.Contains(MacNormalizer.Normalize(d.Mac)) && exclusions.Excludes(d);
+        var excluded = upgradable.Where(Excluded).ToList();
+        var candidates = upgradable.Where(d => !Excluded(d)).ToList();
 
         foreach (var d in excluded)
         {

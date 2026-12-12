@@ -174,6 +174,12 @@ public class RolloutPlanningInput
     /// gate holds a device back here rather than by editing the site's stored exclusions.
     /// </summary>
     public IReadOnlyCollection<string> AdditionalExcludedMacs { get; init; } = [];
+
+    /// <summary>
+    /// Devices no stored exclusion applies to: the ones a hand-picked build names. Naming a device
+    /// overrides a standing rule for that one plan; the rule itself is left as stored.
+    /// </summary>
+    public IReadOnlyCollection<string> ExclusionExemptMacs { get; init; } = [];
 }
 
 /// <summary>Release channel string constants as the UniFi API spells them.</summary>
