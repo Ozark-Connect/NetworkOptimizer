@@ -4887,11 +4887,27 @@ input.form-control::-webkit-date-and-time-value {
 .code-copy-block pre {
     background: var(--bg-primary);
     padding: 0.75rem;
+    /* Room for the copy button, so wrapped lines never run underneath it. */
     padding-right: 3rem;
     border-radius: var(--border-radius-lg);
     overflow-x: auto;
     max-width: 100%;
     font-size: 0.8125rem;
+    line-height: 1.5;
+    /* Wrap rather than scroll: long one-liners (curl ... | bash -s -- --server ...) were only readable
+       by dragging a scrollbar. pre-wrap breaks at spaces and keeps real newlines; overflow-wrap: anywhere
+       lets an over-long URL break mid-token. Copying is unaffected, the text gets no added breaks. */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* The command's <code> is plain text inside the block, not the inline-code pill some containers
+   (.setup-guide-content) give a bare <code>, which would otherwise repeat on every wrapped line. */
+.code-copy-block pre code {
+    background: none;
+    padding: 0;
+    border-radius: 0;
+    font-size: inherit;
 }
 
 .code-copy-btn {
