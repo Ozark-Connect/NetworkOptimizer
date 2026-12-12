@@ -351,6 +351,39 @@ configure_container() {
     fi
 }
 
+# Collects the credential variables a non-Cloudflare DNS provider needs, as lego names them.
+# Values are read hidden and never echoed.
+configure_dns_provider_vars() {
+    echo -e "${DIM}Enter the variables listed at https://go-acme.github.io/lego/dns/${TRAEFIK_DNS_PROVIDER}/${CL}"
+    echo -e "${DIM}One at a time: the variable name, then its value. Press Enter on an empty name to finish.${CL}"
+    local var_name var_value
+    while true; do
+        read -rp "Variable name (e.g., PORKBUN_API_KEY): " var_name
+        if [[ -z "$var_name" ]]; then
+            break
+        fi
+        var_name=${var_name^^}
+        if ! [[ "$var_name" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
+            msg_error "Variable names use letters, digits, and underscores only."
+            continue
+        fi
+        read -rsp "Value for $var_name (hidden): " var_value
+        echo ""
+        if [[ -z "$var_value" ]]; then
+            msg_error "A value is required. Enter the name again."
+            continue
+        fi
+        if [[ "$var_value" == *\\* ]]; then
+            msg_error "The value cannot contain a backslash (\\). Enter the name again."
+            continue
+        fi
+        TRAEFIK_DNS_VARS+=("${var_name}=${var_value}")
+    done
+    if [[ ${#TRAEFIK_DNS_VARS[@]} -eq 0 ]]; then
+        msg_warn "No variables entered. Add them to /opt/network-optimizer-proxy/.env before certificates can issue."
+    fi
+}
+
 configure_application() {
     header "Application Configuration"
 
@@ -397,12 +430,15 @@ configure_application() {
     APP_REVERSE_PROXY_HOST=""
     APP_GEOLOCATION="false"
     APP_OPENSPEEDTEST_HOST=""
+    TRAEFIK_DNS_PROVIDER="cloudflare"
+    TRAEFIK_DNS_VARS=()     # NAME=value pairs for a provider other than Cloudflare
+    APP_WAF_ENABLED="false"
 
     # HTTPS via Traefik
     echo -e "\n${WH}HTTPS via Traefik${CL}"
-    echo -e "${DIM}Automatic HTTPS with Let's Encrypt certificates via Cloudflare DNS.${CL}"
+    echo -e "${DIM}Automatic HTTPS with Let's Encrypt certificates via a DNS-01 challenge.${CL}"
     echo -e "${DIM}Enables geo location tagging and solves the HTTP/1.1 speed test requirement.${CL}"
-    echo -e "${DIM}Requires a domain managed by Cloudflare.${CL}"
+    echo -e "${DIM}Requires a domain on Cloudflare or another DNS provider with an API.${CL}"
     read -rp "Set up HTTPS via Traefik? [y/N]: " traefik_response
     if [[ "${traefik_response,,}" =~ ^(y|yes)$ ]]; then
         APP_TRAEFIK_ENABLED="true"
@@ -414,13 +450,28 @@ configure_application() {
             exit 1
         fi
 
-        echo -e "${DIM}Create a token at: https://dash.cloudflare.com/profile/api-tokens${CL}"
-        echo -e "${DIM}Required permission: Zone > DNS > Edit${CL}"
-        read -rsp "Cloudflare DNS API token (hidden): " TRAEFIK_CF_DNS_API_TOKEN
-        echo ""
-        if [[ -z "$TRAEFIK_CF_DNS_API_TOKEN" ]]; then
-            msg_error "Cloudflare API token is required."
+        echo -e "\n${WH}DNS Provider${CL}"
+        echo -e "${DIM}DNS on another provider? Enter its provider code. Codes and variables:${CL}"
+        echo -e "${DIM}https://go-acme.github.io/lego/dns/ (e.g., cloudflare, porkbun, godaddy)${CL}"
+        read -rp "DNS provider code [cloudflare]: " TRAEFIK_DNS_PROVIDER
+        TRAEFIK_DNS_PROVIDER=${TRAEFIK_DNS_PROVIDER:-cloudflare}
+        TRAEFIK_DNS_PROVIDER=${TRAEFIK_DNS_PROVIDER,,}
+        if ! [[ "$TRAEFIK_DNS_PROVIDER" =~ ^[a-z0-9][a-z0-9.-]*$ ]]; then
+            msg_error "Invalid DNS provider code: $TRAEFIK_DNS_PROVIDER"
             exit 1
+        fi
+
+        if [[ "$TRAEFIK_DNS_PROVIDER" == "cloudflare" ]]; then
+            echo -e "${DIM}Create a token at: https://dash.cloudflare.com/profile/api-tokens${CL}"
+            echo -e "${DIM}Required permission: Zone > DNS > Edit${CL}"
+            read -rsp "Cloudflare DNS API token (hidden): " TRAEFIK_CF_DNS_API_TOKEN
+            echo ""
+            if [[ -z "$TRAEFIK_CF_DNS_API_TOKEN" ]]; then
+                msg_error "Cloudflare API token is required."
+                exit 1
+            fi
+        else
+            configure_dns_provider_vars
         fi
 
         read -rp "Optimizer hostname (e.g., optimizer.example.com): " TRAEFIK_OPTIMIZER_HOSTNAME
@@ -439,6 +490,17 @@ configure_application() {
         fi
         if ! validate_hostname "$TRAEFIK_SPEEDTEST_HOSTNAME"; then
             exit 1
+        fi
+
+        # Web Application Firewall (netopt-waf from NetworkOptimizer-Proxy)
+        echo -e "\n${WH}Web Application Firewall${CL}"
+        echo -e "${DIM}netopt-waf (Coraza + OWASP Core Rule Set) inspects requests to the Web UI and shows${CL}"
+        echo -e "${DIM}them on Threat Intelligence - Web Application Firewall. It starts in detect mode:${CL}"
+        echo -e "${DIM}attacks are logged and let through until you switch it to Block there.${CL}"
+        echo -e "${YW}It fails closed: while netopt-waf is down, the Web UI answers 500.${CL}"
+        read -rp "Enable the Web Application Firewall? [y/N]: " waf_response
+        if [[ "${waf_response,,}" =~ ^(y|yes)$ ]]; then
+            APP_WAF_ENABLED="true"
         fi
 
         # Auto-configure reverse proxy and geo location
@@ -561,6 +623,12 @@ confirm_settings() {
     if [[ "$APP_TRAEFIK_ENABLED" == "true" ]]; then
         echo -e "  Traefik HTTPS:  ${GN}enabled${CL}"
         echo -e "  ACME Email:     ${GN}$TRAEFIK_ACME_EMAIL${CL}"
+        echo -e "  DNS Provider:   ${GN}$TRAEFIK_DNS_PROVIDER${CL}"
+        if [[ "$APP_WAF_ENABLED" == "true" ]]; then
+            echo -e "  WAF:            ${GN}enabled${CL} ${DIM}(detect mode)${CL}"
+        else
+            echo -e "  WAF:            ${DIM}disabled${CL}"
+        fi
         echo -e "  Optimizer:      ${GN}https://$TRAEFIK_OPTIMIZER_HOSTNAME${CL}"
         echo -e "  SpeedTest:      ${GN}https://$TRAEFIK_SPEEDTEST_HOSTNAME${CL}"
     else
@@ -979,10 +1047,39 @@ deploy_traefik() {
     "
     msg_ok "Dynamic configuration generated"
 
+    if [[ "$APP_WAF_ENABLED" == "true" ]]; then
+        deploy_waf_files "$proxy_repo" "$proxy_branch" "$proxy_dir"
+    fi
+
     msg_info "Creating environment file..."
     local proxy_env_content="# Traefik Proxy - Generated by Proxmox installation script
 ACME_EMAIL=${TRAEFIK_ACME_EMAIL}
 CF_DNS_API_TOKEN=${TRAEFIK_CF_DNS_API_TOKEN}"
+    if [[ "$TRAEFIK_DNS_PROVIDER" != "cloudflare" ]]; then
+        proxy_env_content="${proxy_env_content}
+
+# DNS provider for the ACME DNS-01 challenge (https://go-acme.github.io/lego/dns/)
+DNS_PROVIDER=${TRAEFIK_DNS_PROVIDER}"
+        local pair
+        for pair in "${TRAEFIK_DNS_VARS[@]}"; do
+            # Single-quoted so Compose keeps the value literally; a quote inside is written \'.
+            local value="${pair#*=}"
+            proxy_env_content="${proxy_env_content}
+${pair%%=*}='${value//\'/\\\'}'"
+        done
+    fi
+    if [[ "$APP_WAF_ENABLED" == "true" ]]; then
+        # Never printed: Network Optimizer reads it from this file (see show_completion).
+        local waf_token
+        waf_token="$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+        proxy_env_content="${proxy_env_content}
+
+# Web Application Firewall (netopt-waf). WAF_MODE only sets the starting mode;
+# switch modes in Network Optimizer (Threat Intelligence - Web Application Firewall).
+COMPOSE_PROFILES=waf
+WAF_MODE=detect
+WAF_API_TOKEN=${waf_token}"
+    fi
     local encoded_proxy_env
     encoded_proxy_env=$(echo "$proxy_env_content" | base64 -w 0)
     pct exec "$CT_ID" -- bash -c "echo '$encoded_proxy_env' | base64 -d > $proxy_dir/.env"
@@ -999,6 +1096,32 @@ CF_DNS_API_TOKEN=${TRAEFIK_CF_DNS_API_TOKEN}"
     msg_info "Starting Traefik..."
     pct exec "$CT_ID" -- bash -c "cd $proxy_dir && docker compose up -d"
     msg_ok "Traefik started"
+}
+
+# Stages what the netopt-waf profile needs, as NetworkOptimizer-Proxy's setup.sh does, and
+# puts the waf middleware on the optimizer router. The edit relies on the single commented
+# "        # - waf" line under that router in config.example.yml; a miss warns, never fails.
+deploy_waf_files() {
+    local proxy_repo=$1 proxy_branch=$2 proxy_dir=$3
+
+    msg_info "Downloading WAF exclusion templates..."
+    pct exec "$CT_ID" -- mkdir -p "$proxy_dir/waf-rules/plugins"
+    local f
+    for f in before-crs.conf after-crs.conf; do
+        pct exec "$CT_ID" -- curl -fsSL \
+            "https://raw.githubusercontent.com/${proxy_repo}/${proxy_branch}/waf-rules/${f}.example" \
+            -o "$proxy_dir/waf-rules/${f}"
+    done
+    msg_ok "WAF exclusion files created"
+
+    msg_info "Adding the WAF to the optimizer router..."
+    pct exec "$CT_ID" -- sed -i 's/^\(        \)# - waf$/\1- waf/' "$proxy_dir/dynamic/config.yml"
+    if pct exec "$CT_ID" -- grep -qE '^        - waf$' "$proxy_dir/dynamic/config.yml"; then
+        msg_ok "WAF added to the optimizer router"
+    else
+        msg_warn "Could not find the waf line on the optimizer router in dynamic/config.yml."
+        msg_warn "netopt-waf runs but inspects nothing until you add \"- waf\" to that router's middlewares."
+    fi
 }
 
 wait_for_healthy() {
@@ -1088,6 +1211,18 @@ show_completion() {
         echo -e "  Config:     ${DIM}/opt/network-optimizer-proxy/dynamic/config.yml${CL}"
         echo -e "  Logs:       ${DIM}pct exec $CT_ID -- docker logs -f traefik-proxy${CL}"
         echo -e "  Update:     ${DIM}pct exec $CT_ID -- bash -c 'cd /opt/network-optimizer-proxy && docker compose pull && docker compose up -d && docker image prune -f'${CL}"
+        if [[ "$TRAEFIK_DNS_PROVIDER" != "cloudflare" ]]; then
+            echo -e "  DNS:        ${DIM}${TRAEFIK_DNS_PROVIDER} variables are in /opt/network-optimizer-proxy/.env${CL}"
+        fi
+    fi
+
+    if [[ "$APP_WAF_ENABLED" == "true" ]]; then
+        echo -e "\n${BLD}Web Application Firewall:${CL}"
+        echo -e "  ${YW}Running in detect mode: attacks are logged and let through.${CL}"
+        echo -e "  Connect it in Network Optimizer: Settings - Security & Alerts - Web Application Firewall."
+        echo -e "  URL:        ${CY}http://127.0.0.1:8044${CL}"
+        echo -e "  Token:      ${DIM}pct exec $CT_ID -- grep WAF_API_TOKEN /opt/network-optimizer-proxy/.env${CL}"
+        echo -e "  Logs:       ${DIM}pct exec $CT_ID -- docker logs -f netopt-waf${CL}"
     fi
 
     echo -e "\n${BLD}First Run:${CL}"
