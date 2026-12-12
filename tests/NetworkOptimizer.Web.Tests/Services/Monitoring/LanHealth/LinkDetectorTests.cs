@@ -386,6 +386,26 @@ public class LinkDetectorTests
     }
 
     [Fact]
+    public void MloLinkRateDrop_OnsetIsTheFirstHourOfTheLowRun()
+    {
+        // Normal 4.3 Gbps on 6 GHz until three hours before T0, then low through the window.
+        var ev = MloEv(_ => Rates(2_161_800, 1_300_000), i => i <= 3 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600), normalHours: 30);
+        var f = LanHealthDetectors.Mesh(ev).Single(x => x.Class == "MLO Link Rate Drop");
+        f.Onset.Should().Be(T0.AddHours(-3));
+    }
+
+    [Fact]
+    public void MeshRateDrop_OnsetIsTheFirstHourOfTheLowRun()
+    {
+        var ev = Ev(MeshLink(), s =>
+        {
+            s.MeshBaseline.AddRange(Enumerable.Range(1, 24).Select(i => new MeshReading(T0.AddHours(-i), -45, i <= 2 ? 2_000_000 : 6_000_000, 1, "p1")));
+            s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -45, 2_000_000, 1, "p1")));
+        });
+        LanHealthDetectors.Mesh(ev).Single(x => x.Class == "Mesh Rate Drop").Onset.Should().Be(T0.AddHours(-2));
+    }
+
+    [Fact]
     public void MloLinkRateDrop_OneLowHourIsNotEnough()
     {
         LanHealthDetectors.MloLinkRateDrop(MloEv(i => i == 2 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600))).Should().BeNull();
