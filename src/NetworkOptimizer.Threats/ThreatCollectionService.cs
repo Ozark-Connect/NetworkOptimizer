@@ -214,7 +214,8 @@ public class ThreatCollectionService : BackgroundService
                         await CollectAndProcessAsync(siteKey, consoleReadRequested, stoppingToken);
                         _collectedSites.TryAdd(NormalizeSite(siteKey), 0);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    // A request timeout is an OperationCanceledException too; only shutdown ends the loop.
+                    catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                     {
                         _logger.LogError(ex, "Threat collection failed for site {Site}", siteKey ?? SiteSlugs.Default);
                     }
@@ -906,9 +907,11 @@ public class ThreatCollectionService : BackgroundService
         // and allowed connections to the site's public block lists
         var (pass1, pass1Read) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
             actionFilter: null, applyInterestFilter: true, cancellationToken, lists);
-        events.AddRange(pass1);
+        // A failed pass 1 returns nothing: its partial events never went through the late-reply lookup, and the
+        // window is read again.
         if (!pass1Read)
-            return (events, false);
+            return ([], false);
+        events.AddRange(pass1);
 
         // Pass 2: Blocked-only - ensures ALL blocked flows are captured regardless of pagination
         var pass1Ids = events.Select(e => e.InnerAlertId).ToHashSet();
@@ -978,7 +981,7 @@ public class ThreatCollectionService : BackgroundService
                 }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogDebug(ex, "Late-reply lookup failed; keeping {Count} reply-shaped flow(s)", candidates.Count);
             return events;
