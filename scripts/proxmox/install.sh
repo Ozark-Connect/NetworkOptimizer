@@ -497,9 +497,17 @@ configure_application() {
     echo -e "\n${WH}Admin Password${CL}"
     echo -e "${DIM}If you skip this, a secure password will be auto-generated and displayed in the container logs on first startup.${CL}"
     echo -e "${DIM}You can change it anytime in Settings > Admin Password.${CL}"
-    read -rsp "Admin password (hidden, press Enter to auto-generate): " APP_PASSWORD
-    echo ""
-    APP_PASSWORD=${APP_PASSWORD:-}
+    echo -e "${DIM}Use at least 8 characters, including a digit.${CL}"
+    # The app refuses a weaker APP_PASSWORD at every start and creates no admin, so reject it here.
+    while true; do
+        read -rsp "Admin password (hidden, press Enter to auto-generate): " APP_PASSWORD
+        echo ""
+        APP_PASSWORD=${APP_PASSWORD:-}
+        if [[ -z "$APP_PASSWORD" ]] || { [[ ${#APP_PASSWORD} -ge 8 ]] && [[ "$APP_PASSWORD" =~ [0-9] ]]; }; then
+            break
+        fi
+        msg_error "The password needs at least 8 characters, including a digit. Try again, or press Enter to auto-generate."
+    done
 }
 
 confirm_settings() {
