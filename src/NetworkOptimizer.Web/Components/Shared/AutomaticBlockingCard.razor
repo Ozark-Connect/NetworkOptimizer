@@ -138,6 +138,19 @@
                     <p class="form-error">These lists add up to more than 100,000 entries, the most Network Optimizer sends your gateway. @_capped.ToString("N0") from the least useful lists are left out.</p>
                 }
                 <p class="form-help">Known-bad networks from public lists, blocked on the gateway and in the WAF while Automatic Blocking is in Blocking mode. Never sent to Cloudflare, which has its own. Entries that overlap private space or Trusted Sources are skipped.</p>
+                @if (!_hasGatewayAgent)
+                {
+                    <div class="form-group ab-console-every">
+                        <label class="form-label" for="ab-console-every">Update UniFi Network every</label>
+                        <select id="ab-console-every" class="form-control" @bind="_form.FeedConsoleMinutes">
+                            @foreach (var minutes in ConsoleEveryOptions)
+                            {
+                                <option value="@minutes">@ConsoleEveryText(minutes)</option>
+                            }
+                        </select>
+                        <small class="form-help">Without an On-Site Agent on your gateway, UniFi Network's Network List is updated every @ConsoleEveryText(_form.FeedConsoleMinutes). An On-Site Agent blocks list changes as they arrive.</small>
+                    </div>
+                }
                 @foreach (var view in _lists)
                 {
                     <div class="form-group ab-list">
@@ -348,7 +361,13 @@
         public bool TargetGateway { get; set; }
         public bool TargetWaf { get; set; }
         public bool TargetCloudflare { get; set; }
+        public int FeedConsoleMinutes { get; set; }
     }
+
+    private static readonly int[] ConsoleEveryOptions = [30, 60, 120, 240, 360, 720, 1440];
+
+    private static string ConsoleEveryText(int minutes) =>
+        minutes < 60 ? $"{minutes} minutes" : minutes == 60 ? "1 hour" : $"{minutes / 60} hours";
 
     private Form? _form;
     private BlockingSettings? _saved;
@@ -388,6 +407,7 @@
             TargetGateway = _saved.TargetGateway,
             TargetWaf = _saved.TargetWaf,
             TargetCloudflare = _saved.TargetCloudflare,
+            FeedConsoleMinutes = _saved.FeedConsoleMinutes,
         };
         await RefreshGateway();
         _lists = await Blocking.GetPublicListsAsync();
@@ -544,6 +564,7 @@
             TargetGateway = f.TargetGateway,
             TargetWaf = f.TargetWaf,
             TargetCloudflare = f.TargetCloudflare,
+            FeedConsoleMinutes = f.FeedConsoleMinutes,
         };
         await Blocking.SaveSettingsAsync(settings);
         _saved = settings;

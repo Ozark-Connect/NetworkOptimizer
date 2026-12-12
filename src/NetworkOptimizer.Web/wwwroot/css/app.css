@@ -9095,6 +9095,10 @@ a.path-hop.hop-clickable:hover {
     margin-top: 0.5rem;
 }
 
+.automatic-blocking .ab-console-every .form-control {
+    width: auto;
+}
+
 /* A form's bottom button row sits on the right on desktop (centered on mobile, as everywhere): every
    Settings card's last row, and any other form's row marked .form-footer. */
 @media (min-width: 769px) {
