@@ -1010,7 +1010,7 @@ Requires Gateway SSH.
 ## Installation and Platforms
 
 - Docker on Linux, Synology, QNAP, and Unraid
-- Proxmox VE LXC one-liner, with optional HTTPS and an optional VLAN tag
+- Proxmox VE LXC one-liner, with optional HTTPS (any DNS provider), Web Application Firewall, and VLAN tag
 - Windows MSI with optional speed test server and Traefik HTTPS; setup asks for server IP, hostname, and reverse proxy hostname
 - macOS native and Linux native (including ARM64); Proxmox LXC on ARM Proxmox ports
 - IPv4 and IPv6 dual-stack; SQLite safe on NFS, SMB, and FUSE storage
