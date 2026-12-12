@@ -118,7 +118,7 @@ public enum ExplainReason
 }
 
 /// <summary>A rollout step a link's trouble started after: the upgraded device, its versions, and when it came back.</summary>
-public sealed record UpgradeSuspect(int StepId, string DeviceName, string? FromVersion, string? ToVersion, DateTime BackAt);
+public sealed record UpgradeSuspect(int StepId, string DeviceName, string? FromVersion, string? ToVersion, DateTime BackAt, string? DeviceMac = null);
 
 /// <summary>A span that explains link events on the devices it covers.</summary>
 public sealed record ExplainWindow(DateTime Start, DateTime End, string DeviceMac, ExplainReason Reason, string? Detail = null)

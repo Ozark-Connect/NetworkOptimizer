@@ -587,7 +587,8 @@ public static class LanHealthDetectors
         var baseRate = Median(ev.MeshBaseline.Select(m => m.TxRateKbps).OfType<long>().Select(v => (double)v));
         var nowRate = Median(ev.Mesh.Select(m => m.TxRateKbps).OfType<long>().Select(v => (double)v));
         if (baseRate is double br && nowRate is double nr && br > 0 && nr < br * MeshRateShare)
-            yield return MeshFinding(ev, "Mesh Rate Drop", $"Backhaul PHY rate is {nr / 1000:0} Mbps, less than half of its normal {br / 1000:0} Mbps.", 15);
+            yield return MeshFinding(ev, "Mesh Rate Drop", $"Backhaul PHY rate is {nr / 1000:0} Mbps, less than half of its normal {br / 1000:0} Mbps.", 15,
+                onset: LowRunOnset(ev, m => m.TxRateKbps, br * MeshRateShare));
 
         var readings = ev.Mesh.Where(m => !string.IsNullOrEmpty(m.ParentMac)).ToList();
         var changes = readings.Zip(readings.Skip(1)).Count(p => p.First.ParentMac != p.Second.ParentMac
@@ -600,8 +601,8 @@ public static class LanHealthDetectors
         if (usualMembers > 1 && nowMembers > 0 && nowMembers < usualMembers)
             yield return MeshFinding(ev, "MLO Member Lost", $"The MLO backhaul is running on {nowMembers} of its normal {usualMembers} links.", 15);
 
-        if (MloLinkRateDrop(ev) is { } rateDrop)
-            yield return MeshFinding(ev, "MLO Link Rate Drop", rateDrop, 0);
+        if (MloLowLink(ev) is { } rateDrop)
+            yield return MeshFinding(ev, "MLO Link Rate Drop", rateDrop.Body, 0, onset: rateDrop.Onset);
         if (MloSignalMismatch(ev) is { } mismatch)
             yield return MeshFinding(ev, "MLO Signal Mismatch", mismatch, 0);
         if (ev.Link.UplinkDepth is > 1)
@@ -631,7 +632,26 @@ public static class LanHealthDetectors
     }
 
     /// <summary>The MLO Link Rate Drop body, or null when every MLO link runs near its own normal, or all fell together.</summary>
-    internal static string? MloLinkRateDrop(LinkEvidence ev)
+    internal static string? MloLinkRateDrop(LinkEvidence ev) => MloLowLink(ev)?.Body;
+
+    /// <summary>
+    /// The first hour of the trailing run whose rate sits below <paramref name="threshold"/>, over the baseline and
+    /// the window: when a mesh rate drop began, so an upgrade before it can be named. Null when the latest hour is not low.
+    /// </summary>
+    internal static DateTime? LowRunOnset(LinkEvidence ev, Func<MeshReading, double?> rate, double threshold)
+    {
+        DateTime? onset = null;
+        foreach (var m in ev.MeshBaseline.Concat(ev.Mesh).OrderByDescending(m => m.At))
+        {
+            if (rate(m) is not double r) continue;
+            if (r >= threshold) break;
+            onset = m.At;
+        }
+        return onset;
+    }
+
+    /// <summary>The MLO Link Rate Drop body and when that link's low run began; null as <see cref="MloLinkRateDrop"/>.</summary>
+    internal static (string Body, DateTime? Onset)? MloLowLink(LinkEvidence ev)
     {
         var hours = ev.MeshBaseline.Concat(ev.Mesh).Where(m => m.MloRates is { Count: > 0 }).OrderBy(m => m.At).ToList();
         if (hours.Count == 0) return null;
@@ -654,8 +674,11 @@ public static class LanHealthDetectors
         var (lowRadio, lowNow, lowNormal) = low[0];
         var others = links.Where(l => l.Radio != lowRadio).Select(l => BandLabel(SignalBand(l.Radio))).ToList();
         static string Rate(double kbps) => DisplayFormatters.FormatLinkSpeed((int)(kbps / 1000));
-        return $"The {BandLabel(SignalBand(lowRadio))} link runs at {Rate(lowNow)}, {lowNow / lowNormal * 100:0}% of its normal {Rate(lowNormal)}. "
-            + $"The {string.Join(" and ", others)} {(others.Count == 1 ? "link is" : "links are")} at {(others.Count == 1 ? "its" : "their")} normal.";
+        var lastLow = recent[^1].MloRates!.First(r => r.Radio == lowRadio);
+        var onset = LowRunOnset(ev, m => m.MloRates?.FirstOrDefault(r => r.Radio == lowRadio && r.Channel == lastLow.Channel && r.WidthMhz == lastLow.WidthMhz)?.PeakKbps,
+            lowNormal * MeshRateShare);
+        return ($"The {BandLabel(SignalBand(lowRadio))} link runs at {Rate(lowNow)}, {lowNow / lowNormal * 100:0}% of its normal {Rate(lowNormal)}. "
+            + $"The {string.Join(" and ", others)} {(others.Count == 1 ? "link is" : "links are")} at {(others.Count == 1 ? "its" : "their")} normal.", onset);
     }
 
     /// <summary>The backhaul's own quality: weak signal for its band, probe loss and RTT beyond its parent's, and retries.</summary>
@@ -759,7 +782,7 @@ public static class LanHealthDetectors
         _ => "5 GHz",
     };
 
-    private static LinkFinding MeshFinding(LinkEvidence ev, string cls, string body, double points, int detector = Detectors.MeshUplink) => new()
+    private static LinkFinding MeshFinding(LinkEvidence ev, string cls, string body, double points, int detector = Detectors.MeshUplink, DateTime? onset = null) => new()
     {
         Detector = detector,
         LinkId = ev.Link.Id,
@@ -769,6 +792,7 @@ public static class LanHealthDetectors
         Body = body,
         Chips = [ev.Link.Kind == LinkKind.FabricMeshMlo ? "Fabric · Mesh MLO" : "Fabric · Mesh", ImpactChip(ev.Link)],
         Points = points,
+        Onset = onset,
     };
 
     // ---- 13 Out-of-character utilization ----

@@ -28,20 +28,28 @@ public static class LanHealthReportBuilder
     /// <summary>How long after an upgrade a link's new trouble still points at it.</summary>
     public static readonly TimeSpan UpgradeSuspectWindow = TimeSpan.FromDays(7);
 
+    /// <summary>Mesh findings whose own onset an upgrade can explain: the backhaul's PHY rate fell.</summary>
+    public static readonly IReadOnlySet<string> MeshRateClasses = new HashSet<string> { "Mesh Rate Drop", "MLO Link Rate Drop" };
+
     /// <summary>
     /// The upgrade a link's trouble started after: a rollout step on either device of the link that came back
-    /// before the link's current run of drops or errors began, within <see cref="UpgradeSuspectWindow"/>, with the
-    /// link clean for at least a day before the upgrade (the alert says so).
+    /// before the link's current run of drops or errors began (or, failing those, its mesh rate drop), within
+    /// <see cref="UpgradeSuspectWindow"/>, with the link clean for at least a day before the upgrade (the alert says so).
     /// </summary>
     public static UpgradeSuspect? UpgradeSuspectFor(LinkHealth l, IEnumerable<NetworkOptimizer.Storage.Models.FirmwareRolloutStep> steps)
     {
-        if (l.Onset is not DateTime onset || !l.Findings.Any(f => f.Detector is Detectors.LinkDrops or Detectors.StableLinkErrors or Detectors.ErrorAsymmetry)) return null;
+        var faults = l.Findings.Any(f => f.Detector is Detectors.LinkDrops or Detectors.StableLinkErrors or Detectors.ErrorAsymmetry);
+        // A rate drop carries no score points, so the link's own onset never includes it: use the finding's.
+        var meshRateOnset = l.Findings.Where(f => MeshRateClasses.Contains(f.Class)).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min();
+        if ((faults ? l.Onset : meshRateOnset == default ? null : meshRateOnset) is not DateTime onset) return null;
         var step = steps
             .Where(s => s.BackAt is DateTime back && back <= onset && onset - back <= UpgradeSuspectWindow
-                && l.CleanDaysBefore is int clean && clean >= (onset - back).TotalDays + 1
+                // A rate drop's onset is the hour after its last normal one, so the rate was normal through the upgrade.
+                && (!faults || l.CleanDaysBefore is int clean && clean >= (onset - back).TotalDays + 1)
                 && (LanLinkBuilder.Mac(s.DeviceMac) == l.Link.Upstream.DeviceMac || LanLinkBuilder.Mac(s.DeviceMac) == l.Link.Downstream.DeviceMac))
             .OrderByDescending(s => s.BackAt).FirstOrDefault();
-        return step == null ? null : new UpgradeSuspect(step.Id, step.DeviceName, step.FromVersion, step.ToVersion, DateTime.SpecifyKind(step.BackAt!.Value, DateTimeKind.Utc));
+        return step == null ? null : new UpgradeSuspect(step.Id, step.DeviceName, step.FromVersion, step.ToVersion,
+            DateTime.SpecifyKind(step.BackAt!.Value, DateTimeKind.Utc), LanLinkBuilder.Mac(step.DeviceMac));
     }
 
     /// <summary>How far back a wired link's speed history goes, as Config Optimizer's WAN check.</summary>
