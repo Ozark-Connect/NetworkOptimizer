@@ -2331,8 +2331,9 @@ a.stat-card-link:active {
     padding-bottom: 0.45rem;
 }
 
-/* Alerts & Schedule - Rules: the category dropdown sits beside the search at its own width, level with it. */
-.rules-category-select {
+/* Alerts & Schedule - Rules: the category dropdown sits beside the search at its own width, level with it.
+   Scoped under the filters so it outranks .form-control { width: 100% }, which comes later. */
+.device-status-filters .rules-category-select {
     width: auto;
     flex: 0 0 auto;
     padding-top: 0.45rem;
