@@ -99,7 +99,7 @@ else if (_active != null && !_wizardOpen)
                     }
                     @if (_active.Status is not FirmwareRolloutStatus.SoakWait)
                     {
-                        <button class="btn btn-sm btn-danger" @onclick="AbortAsync" disabled="@_busy">Abort</button>
+                        <button class="btn btn-sm btn-danger" @onclick="AbortAsync" disabled="@_busy">@(NotStarted ? "Cancel" : "Abort")</button>
                     }
                     else
                     {
@@ -2387,6 +2387,9 @@ else
             _controlNotice = ex.Message;
         }
     });
+
+    /// <summary>Scheduled and not yet starting: stopping it cancels it rather than aborting a run.</summary>
+    private bool NotStarted => _active?.Status is FirmwareRolloutStatus.Scheduled or FirmwareRolloutStatus.Announced && !Starting;
 
     private Task AbortAsync() => ControlAsync(async (id, ct) =>
     {
