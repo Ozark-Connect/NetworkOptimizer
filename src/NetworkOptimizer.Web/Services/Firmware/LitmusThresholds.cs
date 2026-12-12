@@ -53,6 +53,12 @@ public static class LitmusThresholds
     /// <summary>Absolute CPU points that must move as well as the relative fraction.</summary>
     public const double CpuAbsolutePoints = 10.0;
 
+    /// <summary>
+    /// CPU floor for the canary check. Its window is two minutes, so one client's speed test moves
+    /// the mean as far as a regression does: gigabit Wi-Fi load adds 15 to 17 points to an AP.
+    /// </summary>
+    public const double CanaryCpuAbsolutePoints = 20.0;
+
     /// <summary>Relative memory move that counts, once the absolute floor is also cleared.</summary>
     public const double MemoryRelativeFraction = 0.10;
 
@@ -93,12 +99,24 @@ public static class LitmusThresholds
     /// </summary>
     /// <param name="before">Pre-upgrade window.</param>
     /// <param name="after">Post-upgrade window.</param>
-    public static ResourceComparison Compare(RolloutResourceStats? before, RolloutResourceStats? after)
+    public static ResourceComparison Compare(RolloutResourceStats? before, RolloutResourceStats? after) =>
+        Compare(before, after, CpuAbsolutePoints);
+
+    /// <summary>
+    /// <see cref="Compare(RolloutResourceStats?, RolloutResourceStats?)"/> for the canary check's
+    /// short window, with <see cref="CanaryCpuAbsolutePoints"/> as the CPU floor.
+    /// </summary>
+    /// <param name="before">Pre-upgrade window.</param>
+    /// <param name="after">Post-cool-down window.</param>
+    public static ResourceComparison CompareCanary(RolloutResourceStats? before, RolloutResourceStats? after) =>
+        Compare(before, after, CanaryCpuAbsolutePoints);
+
+    private static ResourceComparison Compare(RolloutResourceStats? before, RolloutResourceStats? after, double cpuAbsolutePoints)
     {
         if (before is not { HasSamples: true } || after is not { HasSamples: true })
             return new ResourceComparison(ResourceComparisonVerdict.Inconclusive, "Not enough health history to compare.");
 
-        var cpu = CompareMetric(before.CpuPercent, after.CpuPercent, CpuRelativeFraction, CpuAbsolutePoints, "CPU");
+        var cpu = CompareMetric(before.CpuPercent, after.CpuPercent, CpuRelativeFraction, cpuAbsolutePoints, "CPU");
         if (cpu.Verdict != ResourceComparisonVerdict.Unchanged && cpu.Verdict != ResourceComparisonVerdict.Inconclusive)
             return cpu;
 
@@ -119,7 +137,7 @@ public static class LitmusThresholds
     /// <param name="before">Pre-upgrade window.</param>
     /// <param name="after">Post-cool-down window.</param>
     public static bool IsAppreciableIncrease(RolloutResourceStats? before, RolloutResourceStats? after) =>
-        Compare(before, after).Verdict == ResourceComparisonVerdict.Regression;
+        CompareCanary(before, after).Verdict == ResourceComparisonVerdict.Regression;
 
     private static ResourceComparison CompareMetric(
         double? before, double? after, double relativeFraction, double absolutePoints, string label)

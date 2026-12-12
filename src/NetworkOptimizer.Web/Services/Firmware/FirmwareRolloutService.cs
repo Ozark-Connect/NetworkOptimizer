@@ -825,7 +825,8 @@ public class FirmwareRolloutService : IFirmwareRolloutService
     {
         var prior = document.PriorVersions
             .FirstOrDefault(p => string.Equals(p.Mac, step.DeviceMac, StringComparison.OrdinalIgnoreCase));
-        var upgraded = step.State is FirmwareRolloutStepState.LitmusPassed or FirmwareRolloutStepState.RegressionFlagged;
+        var upgraded = step.State is FirmwareRolloutStepState.LitmusPassed or FirmwareRolloutStepState.RegressionFlagged
+            or FirmwareRolloutStepState.CheckFlagged;
         var planned = document.Waves
             .SelectMany(w => w.Steps)
             .FirstOrDefault(s => string.Equals(s.Mac, step.DeviceMac, StringComparison.OrdinalIgnoreCase));

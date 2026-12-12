@@ -119,8 +119,9 @@ public sealed record SiteRolloutStatus(int PlanId, SiteRolloutStage Stage, DateT
             var at = report?.GeneratedAt is { } g && g != default ? g : plan.CompletedAt;
             if (at is not { } finished || nowUtc - finished > RecentWindow) continue;
             var failed = report != null && (report.DevicesFailed > 0 || report.DevicesRolledBack > 0);
+            var flagged = report?.Rows.Any(r => r.Outcome == RolloutOutcomes.Flagged) == true;
             var stage = plan.Status == FirmwareRolloutStatus.Failed || (failed && report!.TotalUpgraded == 0) ? SiteRolloutStage.Failed
-                : failed ? SiteRolloutStage.Partial : SiteRolloutStage.Completed;
+                : failed || flagged ? SiteRolloutStage.Partial : SiteRolloutStage.Completed;
             return new(plan.Id, stage, finished);
         }
         return null;

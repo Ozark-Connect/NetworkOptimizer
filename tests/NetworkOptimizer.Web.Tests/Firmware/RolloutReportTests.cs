@@ -195,6 +195,31 @@ public class RolloutReportTests
     }
 
     [Fact]
+    public async Task Report_ADeviceFlaggedByItsPostUpgradeCheck_CountsAsUpgradedNotFailed()
+    {
+        using var harness = new RolloutHarness();
+        await harness.WithSettingsAsync(s => s.SoakHours = 1);
+        var start = harness.Time.GetUtcNow().UtcDateTime;
+        var plan = await harness.SeedSoakingPlanAsync(
+            Document(Wave(1, PlanStep(ApMac))),
+            start.AddMinutes(-30),
+            start,
+            Settled(ApMac, FirmwareRolloutStepState.CheckFlagged, "AP 1",
+                backAt: start, pre: Stats(10, 40), post: Stats(11, 40),
+                error: "The device is a monitored latency target and is losing 6.0% of probes."));
+
+        await harness.TickAsync(TimeSpan.FromHours(2));
+
+        var report = RolloutReport.Parse((await harness.PlanAsync(plan.Id))!.ReportJson)!;
+        var row = report.Rows.Single(r => r.Mac == ApMac);
+        row.Outcome.Should().Be(RolloutOutcomes.Flagged);
+        row.Issue.Should().Contain("losing 6.0% of probes");
+        report.DevicesUpgraded.Should().Be(1);
+        report.TotalUpgraded.Should().Be(1);
+        report.DevicesFailed.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Report_CarriesTheConsoleUpdateOutcomesAndThePlansNotes()
     {
         using var harness = new RolloutHarness();
