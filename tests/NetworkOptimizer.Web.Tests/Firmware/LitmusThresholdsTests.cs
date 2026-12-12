@@ -113,6 +113,26 @@ public class LitmusThresholdsTests
     }
 
     [Fact]
+    public void CanaryCheck_ACpuRiseTheSizeOfAClientSpeedTest_IsNothing()
+    {
+        // A gigabit Wi-Fi speed test inside the two-minute window took an AP from 8.1% to 23.7%.
+        LitmusThresholds.CompareCanary(Stats(8.1), Stats(23.7)).Verdict
+            .Should().Be(ResourceComparisonVerdict.Unchanged);
+        LitmusThresholds.IsAppreciableIncrease(Stats(8.1), Stats(23.7)).Should().BeFalse();
+
+        // The soak comparison averages two hours, so it keeps the lower floor.
+        LitmusThresholds.Compare(Stats(8.1), Stats(23.7)).Verdict
+            .Should().Be(ResourceComparisonVerdict.Regression);
+    }
+
+    [Fact]
+    public void CanaryCheck_OnePeggedCoreOnAQuadCoreDevice_StillCounts()
+    {
+        LitmusThresholds.CompareCanary(Stats(8), Stats(33)).Verdict
+            .Should().Be(ResourceComparisonVerdict.Regression);
+    }
+
+    [Fact]
     public void IsAppreciableIncrease_OnlyFiresUpwards()
     {
         LitmusThresholds.IsAppreciableIncrease(Stats(20), Stats(40)).Should().BeTrue();
@@ -125,6 +145,7 @@ public class LitmusThresholdsTests
     {
         LitmusThresholds.CpuRelativeFraction.Should().Be(0.25);
         LitmusThresholds.CpuAbsolutePoints.Should().Be(10.0);
+        LitmusThresholds.CanaryCpuAbsolutePoints.Should().Be(20.0);
         LitmusThresholds.MemoryRelativeFraction.Should().Be(0.10);
         LitmusThresholds.LossFailPercent.Should().Be(5.0);
         LitmusThresholds.LossRelativeFraction.Should().Be(0.25);

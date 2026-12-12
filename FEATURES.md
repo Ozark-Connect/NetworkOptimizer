@@ -544,6 +544,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - Firmware any site's console offers is pooled for every site
   - UniFi Network builds only for consoles of the same platform, with a known download
 - Post-upgrade check for loss, CPU, and memory regression; per-device **Roll back**
+  - A device that upgrades but fails the check shows **Flagged**, not **Failed**; its model still stops
 - **Deploy Firmware by URL** and **Deploy Known Firmware**
 - **History** of every rollout, paged, and **Rollout Report** with before-and-after CPU and memory; **Export PDF**
 

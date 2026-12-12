@@ -109,7 +109,8 @@ public sealed class FirmwareHistoryImport
                 var result = new List<Upgrade>();
                 foreach (var plan in await r.GetPlanHistoryAsync(500, c))
                     foreach (var s in await r.GetStepsAsync(plan.Id, c))
-                        if (s.State is FirmwareRolloutStepState.LitmusPassed or FirmwareRolloutStepState.RegressionFlagged && s.BackAt is { } at)
+                        if (s.State is FirmwareRolloutStepState.LitmusPassed or FirmwareRolloutStepState.RegressionFlagged
+                            or FirmwareRolloutStepState.CheckFlagged && s.BackAt is { } at)
                             result.Add(new Upgrade(at, Mac(s.DeviceMac), s.DeviceName, s.FromVersion, s.ToVersion, plan.Id));
                 return result;
             }, ct);

@@ -162,7 +162,7 @@ public static class RolloutReportBuilder
             });
         }
 
-        report.DevicesUpgraded = report.Rows.Count(r => r.Outcome is RolloutOutcomes.Upgraded or RolloutOutcomes.RegressionFlagged);
+        report.DevicesUpgraded = report.Rows.Count(r => RolloutOutcomes.IsUpgraded(r.Outcome));
         report.DevicesRolledBack = report.Rows.Count(r => r.Outcome == RolloutOutcomes.RolledBack);
         report.DevicesFailed = report.Rows.Count(r => r.Outcome == RolloutOutcomes.Failed);
         report.DevicesSkipped = report.Rows.Count(r => r.Outcome is RolloutOutcomes.Skipped or RolloutOutcomes.Held);
@@ -182,6 +182,10 @@ public static class RolloutReportBuilder
     /// </summary>
     private static string OutcomeFor(FirmwareRolloutStep step, RolloutPlanDocument document)
     {
+        // Flagged wins over Rolled back: the check objected to the build the device is on now.
+        if (step.State == FirmwareRolloutStepState.CheckFlagged)
+            return RolloutOutcomes.Flagged;
+
         var upgraded = step.State is FirmwareRolloutStepState.LitmusPassed or FirmwareRolloutStepState.RegressionFlagged;
         if (upgraded && WasRolledBack(step, document))
             return RolloutOutcomes.RolledBack;

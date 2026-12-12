@@ -65,7 +65,7 @@ public class RolloutReport
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public int TotalUpgraded =>
-        Rows.Count(r => r.Outcome is RolloutOutcomes.Upgraded or RolloutOutcomes.RegressionFlagged);
+        Rows.Count(r => RolloutOutcomes.IsUpgraded(r.Outcome));
 
     /// <summary>Everything that went wrong, in the order the plan met it.</summary>
     public List<string> Issues { get; set; } = [];
@@ -151,7 +151,7 @@ public class RolloutReportRow
     /// <summary>Measured offline window.</summary>
     public int? DowntimeSeconds { get; set; }
 
-    /// <summary>Human label: Upgraded, Regression flagged, Failed, Skipped, Held, Rolled back.</summary>
+    /// <summary>Human label: Upgraded, Regression flagged, Flagged, Failed, Skipped, Held, Rolled back.</summary>
     public string Outcome { get; set; } = "";
 
     /// <summary>Mean CPU over the hour before the upgrade.</summary>
@@ -175,6 +175,9 @@ public static class RolloutOutcomes
 {
     public const string Upgraded = "Upgraded";
     public const string RegressionFlagged = "Regression flagged";
+
+    /// <summary>Upgraded, then failed the post-upgrade check; the row's issue says why.</summary>
+    public const string Flagged = "Flagged";
     public const string RolledBack = "Rolled back";
     public const string Failed = "Failed";
     public const string Skipped = "Skipped";
@@ -182,4 +185,8 @@ public static class RolloutOutcomes
 
     /// <summary>A step that had not settled when the report was built.</summary>
     public const string InProgress = "In progress";
+
+    /// <summary>Whether the device ended on its target build.</summary>
+    /// <param name="outcome">A row's outcome label.</param>
+    public static bool IsUpgraded(string outcome) => outcome is Upgraded or RegressionFlagged or Flagged;
 }

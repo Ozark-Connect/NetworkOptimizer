@@ -154,7 +154,7 @@ public class LitmusService : IRolloutLitmusService
                 : LitmusVerdict.Pass();
         }
 
-        var comparison = LitmusThresholds.Compare(preStats, post);
+        var comparison = LitmusThresholds.CompareCanary(preStats, post);
         if (comparison.Verdict == ResourceComparisonVerdict.Regression)
             return LitmusVerdict.Fail($"Resource use jumped after the upgrade. {comparison.Detail}");
 

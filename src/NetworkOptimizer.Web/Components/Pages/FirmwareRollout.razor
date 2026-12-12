@@ -212,7 +212,7 @@ else if (_active != null && !_wizardOpen)
                                         {
                                             <button class="btn btn-sm btn-secondary" @onclick="() => RollbackAsync(step)" disabled="@_busy">Roll back</button>
                                         }
-                                        else if (step.RollbackUnavailableReason != null && step.State == FirmwareRolloutStepState.RegressionFlagged)
+                                        else if (step.RollbackUnavailableReason != null && step.State is FirmwareRolloutStepState.RegressionFlagged or FirmwareRolloutStepState.CheckFlagged)
                                         {
                                             <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@step.RollbackUnavailableReason">?</span>
                                         }
@@ -2648,6 +2648,7 @@ else
         FirmwareRolloutStepState.CoolDown => "Cooling down",
         FirmwareRolloutStepState.LitmusPassed => downgrade ? "Downgraded" : "Upgraded",
         FirmwareRolloutStepState.RegressionFlagged => "Check resources",
+        FirmwareRolloutStepState.CheckFlagged => "Flagged",
         FirmwareRolloutStepState.Failed => "Failed",
         FirmwareRolloutStepState.SkippedExcluded => "Excluded",
         FirmwareRolloutStepState.AbortedSku => "Skipped (model aborted)",
@@ -2660,7 +2661,7 @@ else
     {
         FirmwareRolloutStepState.LitmusPassed => "chip-success",
         FirmwareRolloutStepState.Failed or FirmwareRolloutStepState.AbortedSku => "chip-danger",
-        FirmwareRolloutStepState.RegressionFlagged => "chip-warning",
+        FirmwareRolloutStepState.RegressionFlagged or FirmwareRolloutStepState.CheckFlagged => "chip-warning",
         FirmwareRolloutStepState.Commanded or FirmwareRolloutStepState.Down
             or FirmwareRolloutStepState.BackOnline or FirmwareRolloutStepState.CoolDown => "chip-active",
         _ => "chip-muted",
@@ -2702,7 +2703,7 @@ else
     {
         "Upgraded" => "chip-success",
         "Failed" => "chip-danger",
-        "Regression flagged" or "Rolled back" => "chip-warning",
+        "Regression flagged" or "Flagged" or "Rolled back" => "chip-warning",
         _ => "chip-muted",
     };
 
