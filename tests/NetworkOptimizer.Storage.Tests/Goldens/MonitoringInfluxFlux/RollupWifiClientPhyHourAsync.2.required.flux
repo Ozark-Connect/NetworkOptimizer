@@ -1,0 +1,8 @@
+from(bucket: "network_monitoring")
+  |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T11:00:00Z)
+  |> filter(fn: (r) => r._measurement == "wifi_client" and (r.band == "5ghz" or r.band == "6ghz"))
+  |> filter(fn: (r) => r._field == "client_mac" or r._field == "signal_dbm" or r._field == "tx_rate_kbps" or r._field == "channel_width" or r._field == "channel" or r._field == "idle_seconds")
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> filter(fn: (r) => exists r.client_mac and exists r.channel_width and exists r.signal_dbm and exists r.tx_rate_kbps)
+  |> keep(columns: ["device_mac", "band", "client_mac", "signal_dbm", "tx_rate_kbps", "channel_width", "channel", "idle_seconds"])
+  |> group()

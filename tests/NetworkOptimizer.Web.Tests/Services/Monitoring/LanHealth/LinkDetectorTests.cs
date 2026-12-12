@@ -317,20 +317,54 @@ public class LinkDetectorTests
         Id = "mesh", Kind = mlo is { Count: > 1 } ? LinkKind.FabricMeshMlo : LinkKind.FabricMesh,
         Upstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:10", DeviceName = "AP Parent", DeviceType = DeviceType.AccessPoint },
         Downstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:20", DeviceName = "AP Child", DeviceType = DeviceType.AccessPoint },
-        UplinkDepth = depth, Mlo = mlo ?? [],
+        UplinkDepth = depth, Mlo = mlo ?? [], MeshRadio = "na",
     };
 
     private static List<string> MeshClasses(LinkEvidence ev) => LanHealthDetectors.Mesh(ev).Select(f => f.Class).ToList();
 
     [Fact]
-    public void Mesh_SignalAndRateAgainstTheirOwnNormal()
+    public void Mesh_SignalAgainstItsOwnNormal_AndTheRateAsARadioRateDrop()
     {
         var ev = Ev(MeshLink(), s =>
         {
-            s.MeshBaseline.AddRange(Enumerable.Range(0, 24).Select(i => new MeshReading(T0.AddHours(-i), -50, 866_000, 1, "p1")));
+            s.MeshBaseline.AddRange(Enumerable.Range(1, 24).Select(i => new MeshReading(T0.AddHours(-i), -50, 866_000, 1, "p1")));
             s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -60, 300_000, 1, "p1")));
         });
-        MeshClasses(ev).Should().Equal("Mesh Signal Drop", "Mesh Rate Drop");
+        MeshClasses(ev).Should().Equal("Mesh Signal Drop");
+        var rate = LanHealthDetectors.RadioRate(ev, FindingText.Utc).Single();
+        rate.Class.Should().Be(RadioRateText.MeshClass);
+        rate.Title.Should().Be("Mesh Rate Drop: AP Parent to AP Child");
+        rate.Body.Should().Be("The 5 GHz backhaul runs at 300 Mbps, 35% of its normal 866 Mbps. Since Nov 21 00:00 UTC.");
+        rate.Points.Should().Be(15, "a single-radio backhaul at under half its rate scores as Mesh Rate Drop did");
+        rate.Severity.Should().Be(FindingSeverity.Warning);
+        rate.Onset.Should().Be(T0);
+        rate.ClearedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public void RadioRate_OnsetIsTheFirstHourOfTheLowRun()
+    {
+        var ev = Ev(MeshLink(), s =>
+        {
+            s.MeshBaseline.AddRange(Enumerable.Range(1, 30).Select(i => new MeshReading(T0.AddHours(-i), -45, i <= 2 ? 2_000_000 : 6_000_000, 1, "p1")));
+            s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -45, 2_000_000, 1, "p1")));
+        });
+        LanHealthDetectors.RadioRate(ev, FindingText.Utc).Single().Onset.Should().Be(T0.AddHours(-2));
+    }
+
+    [Fact]
+    public void RadioRate_BackToNormal_ListsAsResolvedWithItsSpan_AndScoresNothing()
+    {
+        var ev = Ev(MeshLink(), s =>
+        {
+            s.MeshBaseline.AddRange(Enumerable.Range(1, 24).Select(i => new MeshReading(T0.AddHours(-i), -45, 866_000, 1, "p1")));
+            s.Mesh.AddRange(Enumerable.Range(0, 6).Select(i => new MeshReading(T0.AddHours(i), -45, i < 3 ? 300_000 : 860_000, 1, "p1")));
+        });
+        var rate = LanHealthDetectors.RadioRate(ev, FindingText.Utc).Single();
+        rate.ClearedAt.Should().Be(T0.AddHours(3));
+        rate.Points.Should().Be(0);
+        rate.Severity.Should().Be(FindingSeverity.Info);
+        rate.Body.Should().Be("The 5 GHz backhaul ran at 300 Mbps, 35% of its normal 866 Mbps. Back to normal: Nov 21 00:00 UTC - Nov 21 03:00 UTC (3 hours).");
     }
 
     [Fact]
@@ -360,63 +394,55 @@ public class LinkDetectorTests
             s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -45, 4_323_600, 2, "p1", recent(i))));
         });
 
+    private static List<LinkFinding> MloRate(LinkEvidence ev) => LanHealthDetectors.RadioRate(ev, FindingText.Utc).ToList();
+
     [Fact]
-    public void MloLinkRateDrop_EachLinkAtItsOwnNormal_IsBalancedWhateverTheBandGap()
+    public void RadioRate_EachMloLinkAtItsOwnNormal_IsBalancedWhateverTheBandGap()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 4_323_600))).Should().BeNull();
+        MloRate(MloEv(_ => Rates(2_161_800, 4_323_600))).Should().BeEmpty();
         // A narrower 6 GHz link with a lower rate than its partner is still at its own normal.
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_200_000, 80), _ => Rates(2_161_800, 1_200_000, 80))).Should().BeNull();
+        MloRate(MloEv(_ => Rates(2_161_800, 1_200_000, 80), _ => Rates(2_161_800, 1_200_000, 80))).Should().BeEmpty();
     }
 
     [Fact]
-    public void MloLinkRateDrop_OneLinkFallsWhileItsPartnerHolds_NamesIt()
+    public void RadioRate_OneMloLinkFallsWhileItsPartnerHolds_NamesIt()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000))).Should()
-            .Be("The 6 GHz link runs at 1.3 Gbps, 30% of its normal 4.3 Gbps. The 5 GHz link is at its normal.");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(650_000, 4_323_600))).Should()
-            .Be("The 5 GHz link runs at 650 Mbps, 30% of its normal 2.2 Gbps. The 6 GHz link is at its normal.");
+        var six = MloRate(MloEv(_ => Rates(2_161_800, 1_300_000))).Single();
+        six.Body.Should().Be("The 6 GHz backhaul runs at 1.3 Gbps, 30% of its normal 4.3 Gbps. The 5 GHz link is at its normal. Since Nov 21 00:00 UTC.");
+        six.Points.Should().Be(0, "one MLO link low while the other carries the traffic costs nothing, as MLO Link Rate Drop did");
+        six.Severity.Should().Be(FindingSeverity.Warning);
+        MloRate(MloEv(_ => Rates(650_000, 4_323_600))).Single().Body.Should()
+            .StartWith("The 5 GHz backhaul runs at 650 Mbps, 30% of its normal 2.2 Gbps. The 6 GHz link is at its normal.");
     }
 
     [Fact]
-    public void MloLinkRateDrop_NeedsAFallBelowHalfAndAHealthyPartner()
+    public void RadioRate_MloNeedsAFallBelowHalfAndAHealthyPartner()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 2_400_000))).Should().BeNull("55% of normal is not below half");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(1_080_000, 2_161_800))).Should().BeNull("both fell together: Mesh Signal Drop covers it");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(1_600_000, 1_300_000))).Should().BeNull("the partner at 74% is not at its normal");
+        MloRate(MloEv(_ => Rates(2_161_800, 2_400_000))).Should().BeEmpty("55% of normal is not below half");
+        MloRate(MloEv(_ => Rates(1_080_000, 2_161_800))).Should().BeEmpty("both fell together: Mesh Signal Drop covers it");
+        MloRate(MloEv(_ => Rates(1_600_000, 1_300_000))).Should().BeEmpty("the partner at 74% is not at its normal");
     }
 
     [Fact]
-    public void MloLinkRateDrop_OnsetIsTheFirstHourOfTheLowRun()
+    public void RadioRate_MloOnsetIsTheFirstHourOfTheLowRun()
     {
         // Normal 4.3 Gbps on 6 GHz until three hours before T0, then low through the window.
         var ev = MloEv(_ => Rates(2_161_800, 1_300_000), i => i <= 3 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600), normalHours: 30);
-        var f = LanHealthDetectors.Mesh(ev).Single(x => x.Class == "MLO Link Rate Drop");
-        f.Onset.Should().Be(T0.AddHours(-3));
+        MloRate(ev).Single().Onset.Should().Be(T0.AddHours(-3));
     }
 
     [Fact]
-    public void MeshRateDrop_OnsetIsTheFirstHourOfTheLowRun()
+    public void RadioRate_OneLowHourIsNotEnough()
     {
-        var ev = Ev(MeshLink(), s =>
-        {
-            s.MeshBaseline.AddRange(Enumerable.Range(1, 24).Select(i => new MeshReading(T0.AddHours(-i), -45, i <= 2 ? 2_000_000 : 6_000_000, 1, "p1")));
-            s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -45, 2_000_000, 1, "p1")));
-        });
-        LanHealthDetectors.Mesh(ev).Single(x => x.Class == "Mesh Rate Drop").Onset.Should().Be(T0.AddHours(-2));
+        MloRate(MloEv(i => i == 2 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600))).Should().BeEmpty();
     }
 
     [Fact]
-    public void MloLinkRateDrop_OneLowHourIsNotEnough()
+    public void RadioRate_ANewChannelOrWidthStartsANewNormal()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(i => i == 2 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600))).Should().BeNull();
-    }
-
-    [Fact]
-    public void MloLinkRateDrop_ANewChannelOrWidthStartsANewNormal()
-    {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 2_000_000, 160))).Should().BeNull("320 to 160 MHz has no normal yet");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000, sixChannel: 37))).Should().BeNull("a new channel has no normal yet");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000), normalHours: 23)).Should().BeNull("under a day of normal");
+        MloRate(MloEv(_ => Rates(2_161_800, 2_000_000, 160))).Should().BeEmpty("320 to 160 MHz has no normal yet");
+        MloRate(MloEv(_ => Rates(2_161_800, 1_300_000, sixChannel: 37))).Should().BeEmpty("a new channel has no normal yet");
+        MloRate(MloEv(_ => Rates(2_161_800, 1_300_000), normalHours: 23)).Should().BeEmpty("under a day of normal");
     }
 
     [Fact]
@@ -449,7 +475,7 @@ public class LinkDetectorTests
     [Fact]
     public void Mesh_RunsBothMloFindingsUnderTheirOwnNames()
     {
-        var rate = LanHealthDetectors.Mesh(MloEv(_ => Rates(2_161_800, 1_300_000))).Single(f => f.Class == "MLO Link Rate Drop");
+        var rate = LanHealthDetectors.RadioRate(MloEv(_ => Rates(2_161_800, 1_300_000)), FindingText.Utc).Single(f => f.Class == RadioRateText.MloClass);
         rate.Points.Should().Be(0);
         var signal = LanHealthDetectors.Mesh(SigEv(-43, -66)).Single(f => f.Class == "MLO Signal Mismatch");
         signal.Points.Should().Be(0);

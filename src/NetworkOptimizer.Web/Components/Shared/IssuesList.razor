@@ -25,7 +25,7 @@
                             <div class="issue-meta">
                                 @if (ShowDetails && firstIssue.Dimensions.Any())
                                 {
-                                    <span class="issue-badge @GetSeverityClass(firstIssue.Severity)">@GetSeverityLabel(firstIssue.Severity)</span>
+                                    <span class="issue-badge @GetSeverityClass(firstIssue.Severity)">@Label(firstIssue)</span>
                                     <span class="issue-dimension">@FormatDimensions(firstIssue.Dimensions)</span>
                                 }
                                 @RenderActions(firstIssue)
@@ -56,13 +56,13 @@
                             @if (ShowDetails && firstIssue.Dimensions.Any())
                             {
                                 <div class="issue-meta">
-                                    <span class="issue-badge @GetSeverityClass(firstIssue.Severity)">@GetSeverityLabel(firstIssue.Severity) (@groupCount)</span>
+                                    <span class="issue-badge @GetSeverityClass(firstIssue.Severity)">@Label(firstIssue) (@groupCount)</span>
                                     <span class="issue-dimension">@FormatDimensions(firstIssue.Dimensions)</span>
                                 </div>
                             }
                             else
                             {
-                                <span class="issue-badge @GetSeverityClass(firstIssue.Severity)">@GetSeverityLabel(firstIssue.Severity) (@groupCount)</span>
+                                <span class="issue-badge @GetSeverityClass(firstIssue.Severity)">@Label(firstIssue) (@groupCount)</span>
                             }
                             <div class="issue-title">@firstIssue.Title</div>
                         </div>
@@ -125,12 +125,16 @@
         issue.AffectedLinks.Count > 0 || !string.IsNullOrEmpty(issue.AffectedEntity);
 
     private bool HasAction(HealthIssue issue) =>
-        issue.IsAcknowledged ? OnRestore.HasDelegate : OnAcknowledge.HasDelegate;
+        issue.OwnerLink != null || (issue.IsAcknowledged ? OnRestore.HasDelegate : OnAcknowledge.HasDelegate);
 
     // The same words, tooltips, and placement as Security Audit: the button ends the top row
     // (badge row on a card, context row in a group).
     private RenderFragment RenderActions(HealthIssue issue) => __builder =>
     {
+        if (issue.OwnerLink is { } owner)
+        {
+            <a class="btn btn-sm btn-ghost issue-action" href="@owner.Url" @onclick:stopPropagation="true">@owner.Text</a>
+        }
         if (OnAcknowledge.HasDelegate && !issue.IsAcknowledged)
         {
             <SiteAdminOnly>
@@ -188,7 +192,7 @@
             .ThenBy(i => i.Title)
             .ThenBy(i => i.Dimensions.FirstOrDefault())
             // Severity is part of the key: the header badge speaks for every item under it.
-            .GroupBy(i => $"{i.Severity}|{i.Title}");
+            .GroupBy(i => $"{i.Severity}|{i.ResolvedAt != null}|{i.Title}");
     }
 
     private void ToggleGroup(string key)
@@ -213,6 +217,9 @@
         HealthIssueSeverity.Warning => "recommended",
         _ => "info"
     };
+
+    /// <summary>The badge: Resolved for an issue that cleared, else its severity.</summary>
+    private static string Label(HealthIssue issue) => issue.ResolvedAt != null ? "Resolved" : GetSeverityLabel(issue.Severity);
 
     private static string GetSeverityLabel(HealthIssueSeverity severity) => severity switch
     {

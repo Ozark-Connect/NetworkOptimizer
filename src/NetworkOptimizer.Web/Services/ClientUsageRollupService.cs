@@ -135,6 +135,13 @@ public class ClientUsageRollupService : BackgroundService
     private DateTime _dailyNext;
     private DateTime _dailyOldest;
 
+    // Rate at signal (phy_* fields) rolls hourly on its own cursors and version, back as far as the
+    // PHY rate finding reads, so a version bump re-rolls only its own fields.
+    private static readonly TimeSpan PhyBackfillHorizon = Monitoring.LanHealth.RadioRateDetector.Lookback;
+    private bool _phySeeded;
+    private DateTime _phyNext;
+    private DateTime _phyOldest;
+
     // Earliest hour a late client_wan batch landed in (spool replay after a tunnel outage) -
     // hours the cursor already passed hold new points until this is consumed. long.MaxValue =
     // nothing pending.
@@ -273,15 +280,59 @@ public class ClientUsageRollupService : BackgroundService
             hours++;
         }
 
+        var phyHorizon = lastComplete - PhyBackfillHorizon;
+        var phy = 0;
+        var phyFailed = false;
+        try
+        {
+            if (!_phySeeded)
+            {
+                var lastPhy = await _influx.QueryLastPhyRollupHourAsync(ct);
+                var firstPhy = await _influx.QueryFirstPhyRollupHourAsync(ct);
+                if (lastPhy.HasValue && firstPhy.HasValue)
+                {
+                    _phyNext = lastPhy.Value.AddHours(1);
+                    _phyOldest = firstPhy.Value;
+                }
+                else
+                {
+                    _phyNext = lastComplete.AddHours(1);
+                    _phyOldest = lastComplete.AddHours(1);
+                }
+                if (_phyNext < phyHorizon) _phyNext = phyHorizon;
+                if (_phyOldest < phyHorizon) _phyOldest = phyHorizon;
+                _phySeeded = true;
+            }
+            async Task RollPhyAsync(DateTime hour)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (hours + days > 0) await Task.Delay(PauseBetweenHours, ct);
+                phy += await _influx.RollupWifiClientPhyHourAsync(hour, ct);
+                hours++;
+            }
+            for (; _phyNext <= lastComplete && hours < MaxHoursPerPass; _phyNext = _phyNext.AddHours(1))
+                await RollPhyAsync(_phyNext);
+            for (; _phyOldest.AddHours(-1) >= phyHorizon && hours < MaxHoursPerPass; _phyOldest = _phyOldest.AddHours(-1))
+                await RollPhyAsync(_phyOldest.AddHours(-1));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Left for the next pass, which retries the same hour; it never counts as work still to go in this one.
+            phyFailed = true;
+            _logger.LogWarning(ex, "Client rate-at-signal rollup failed for site {Site}; retrying next pass", _siteSlug);
+        }
+
         var ahead = _next <= lastComplete ? (int)(lastComplete - _next).TotalHours + 1 : 0;
         var behind = _oldest > horizon ? (int)(_oldest - horizon).TotalHours : 0;
         var wanAhead = _wanNext <= lastComplete ? (int)(lastComplete - _wanNext).TotalHours + 1 : 0;
         var dailyAhead = _dailyNext <= lastCompleteDay ? (int)(lastCompleteDay - _dailyNext).TotalDays + 1 : 0;
         var dailyBehind = _dailyOldest > dailyHorizon ? (int)(_dailyOldest - dailyHorizon).TotalDays : 0;
-        var remaining = ahead + behind + wanAhead + dailyAhead + dailyBehind;
+        var phyAhead = !phyFailed && _phyNext <= lastComplete ? (int)(lastComplete - _phyNext).TotalHours + 1 : 0;
+        var phyBehind = !phyFailed && _phyOldest > phyHorizon ? (int)(_phyOldest - phyHorizon).TotalHours : 0;
+        var remaining = ahead + behind + wanAhead + dailyAhead + dailyBehind + phyAhead + phyBehind;
         if (hours + days > 0)
-            _logger.LogInformation("Client usage rollup for site {Site}: {Hours} hour(s) and {Days} day(s), rolled {From:u} to {To:u}, {Wifi} wireless, {Ports} port, {Wan} WAN, and {Daily} per-client daily points, {Remaining} unit(s) to go",
-                _siteSlug, hours, days, _oldest, _next.AddHours(-1), wifi, ports, wan, daily, remaining);
+            _logger.LogInformation("Client usage rollup for site {Site}: {Hours} hour(s) and {Days} day(s), rolled {From:u} to {To:u}, {Wifi} wireless, {Ports} port, {Wan} WAN, {Phy} rate-at-signal, and {Daily} per-client daily points, {Remaining} unit(s) to go",
+                _siteSlug, hours, days, _oldest, _next.AddHours(-1), wifi, ports, wan, phy, daily, remaining);
         return remaining > 0;
     }
 

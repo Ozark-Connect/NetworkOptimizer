@@ -1,0 +1,344 @@
+using NetworkOptimizer.WiFi.Models;
+
+namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
+
+/// <summary>One client's hour on one radio: the width it was measured at, and its median AP TX rate per signal bucket.</summary>
+public sealed record RadioClientHour(
+    DateTime Hour, string ApMac, RadioBand Band, string ClientMac, int WidthMhz, int? Channel,
+    IReadOnlyDictionary<int, (long MedianKbps, int Samples)> Buckets);
+
+/// <summary>One hour of an AP's mesh uplink on one band: the link's channel, width, and peak PHY rate.</summary>
+public sealed record RadioUplinkHour(DateTime Hour, string ApMac, RadioBand Band, int? Channel, int? WidthMhz, long PeakKbps);
+
+/// <summary>A firmware change on an AP.</summary>
+public sealed record RadioFirmwareChange(string ApMac, DateTime At, string? From, string? To);
+
+/// <summary>A client the radio served below its rate at the same signal elsewhere, on the finding's latest low day.</summary>
+public sealed record RadioLowClient(string ClientMac, double Share, long RateKbps, long ReferenceKbps, int Samples);
+
+/// <summary>
+/// An AP radio sending well below its normal rate: its mesh uplink on that band below the uplink's own normal, or its
+/// clients below what they get at the same signal on the site's other radios. <see cref="ClearedAt"/> is null while
+/// it lasts.
+/// </summary>
+public sealed record RadioRateFinding(
+    string ApMac, RadioBand Band, DateTime Start, DateTime? ClearedAt,
+    double? UplinkShare, long? UplinkKbps, long? UplinkNormalKbps,
+    IReadOnlyList<RadioLowClient> Clients, RadioFirmwareChange? FirmwareBefore,
+    int? WidthBefore, int? WidthDuring, int? ChannelBefore, int? ChannelDuring,
+    IReadOnlyList<RadioBand>? UplinkPartnersAtNormal = null)
+{
+    /// <summary>The mesh uplink on this band confirmed it, as opposed to the clients alone.</summary>
+    public bool UplinkLow => UplinkShare != null;
+}
+
+/// <summary>
+/// LAN Health's radio rate detector (research/wifi-phy-below-signal/plan.md). One detector for a radio's rate, read from
+/// two sources: the AP's mesh uplink on that band against the uplink's own normal, and the radio's clients against
+/// what the same client gets at the same signal, band, and width on the site's other radios. Names no cause as a gate,
+/// so it reads firmware and hardware faults alike.
+/// </summary>
+public static class RadioRateDetector
+{
+    /// <summary>Days of other radios' rates a client's reference is drawn from, ending on the day judged.</summary>
+    public const int ReferenceDays = 14;
+
+    /// <summary>Samples a reference needs.</summary>
+    public const int MinReferenceSamples = 10;
+
+    /// <summary>Compared samples a client needs on a radio-day before it counts.</summary>
+    public const int MinComparedSamples = 30;
+
+    /// <summary>Share of its reference at or below which a client's rate is low.</summary>
+    public const double LowShare = 0.6;
+
+    /// <summary>Compared days the persistence check looks across, and the low days it needs among them.</summary>
+    public const int PersistenceDays = 3;
+    public const int PersistenceLowDays = 2;
+
+    /// <summary>Days judged; covers the persistence window and the days a cleared finding stays listed.</summary>
+    public const int EvaluatedDays = 10;
+
+    /// <summary>How long a cleared finding stays listed.</summary>
+    public static readonly TimeSpan ResolvedRetention = TimeSpan.FromDays(7);
+
+    /// <summary>History the detector reads: the judged days plus the client reference window.</summary>
+    public static readonly TimeSpan Lookback = TimeSpan.FromDays(ReferenceDays + EvaluatedDays + 1);
+
+    /// <summary>An uplink hour below this share of its normal is low.</summary>
+    public const double UplinkLowShare = 0.5;
+
+    /// <summary>An uplink hour at or above this share of its normal is back to normal.</summary>
+    public const double UplinkNormalShare = 0.8;
+
+    /// <summary>Low uplink hours a day needs to raise the finding.</summary>
+    public const int UplinkMinLowHours = 3;
+
+    /// <summary>Days before an hour that set the uplink's normal, and the hours that normal needs.</summary>
+    public const int UplinkNormalDays = 7;
+    public const int UplinkMinNormalHours = 24;
+
+    /// <summary>How long before a finding's start a firmware change is named as a possible cause.</summary>
+    public static readonly TimeSpan FirmwareWindow = TimeSpan.FromDays(14);
+
+    /// <summary>Days before a finding's start its width and channel are compared against.</summary>
+    public const int ConfigBeforeDays = 7;
+
+    private sealed record ClientDay(string ClientMac, double Share, long RateKbps, long ReferenceKbps, int Samples, DateTime FirstHour, DateTime LastHour);
+
+    private sealed record RadioDay(DateTime Day, List<ClientDay> Compared, List<ClientDay> Low);
+
+    private sealed record UplinkShare(DateTime Hour, double Share, long Kbps, long NormalKbps);
+
+    /// <summary>Every finding active at <paramref name="now"/> or cleared within <see cref="ResolvedRetention"/>.</summary>
+    public static List<RadioRateFinding> Detect(
+        IReadOnlyList<RadioClientHour> clientHours, IReadOnlyList<RadioUplinkHour> uplinkHours,
+        IReadOnlyList<RadioFirmwareChange> firmware, DateTime now)
+    {
+        var firstDay = now.Date.AddDays(-(EvaluatedDays - 1));
+        var reference = new ReferenceIndex(clientHours);
+        var findings = new List<RadioRateFinding>();
+        var radios = clientHours.Select(h => (Ap: Norm(h.ApMac), h.Band))
+            .Concat(uplinkHours.Select(u => (Ap: Norm(u.ApMac), u.Band))).Distinct().ToList();
+
+        var allShares = uplinkHours.GroupBy(u => (Ap: Norm(u.ApMac), u.Band))
+            .ToDictionary(g => g.Key, g => UplinkShares(g.OrderBy(u => u.Hour).ToList()).ToDictionary(s => s.Hour));
+        foreach (var (ap, band) in radios)
+        {
+            var radioHours = clientHours.Where(h => Norm(h.ApMac) == ap && h.Band == band).ToList();
+            var partners = allShares.Where(kv => kv.Key.Ap == ap && kv.Key.Band != band).Select(kv => (kv.Key.Band, kv.Value)).ToList();
+            // An MLO link low while its partner is low too is the backhaul as a whole (Mesh Signal Drop's case), not this radio.
+            bool PartnerHolds(DateTime hour) => partners.Where(p => p.Value.ContainsKey(hour)).ToList() is var at
+                && (at.Count == 0 || at.Any(p => p.Value[hour].Share >= UplinkNormalShare));
+            var shares = (allShares.GetValueOrDefault((ap, band))?.Values ?? Enumerable.Empty<UplinkShare>())
+                .Where(s => s.Share >= UplinkLowShare || PartnerHolds(s.Hour)).OrderBy(s => s.Hour).ToList();
+            var days = radioHours.GroupBy(h => h.Hour.Date)
+                .ToDictionary(g => g.Key, g => JudgeDay(g.Key, g.ToList(), reference));
+            var compared = days.Values.Where(d => d.Compared.Count > 0).OrderBy(d => d.Day).ToList();
+
+            DateTime? start = null, lastBad = null;
+            bool uplinkConfirmed = false, clientsConfirmed = false;
+            RadioDay? lastClientDay = null, evidenceDay = null;
+            DateTime? lastUplinkDay = null;
+            for (var day = firstDay; day <= now.Date; day = day.AddDays(1))
+            {
+                var upLow = shares.Where(s => s.Hour.Date == day && s.Share < UplinkLowShare).ToList();
+                var clientDay = days.GetValueOrDefault(day);
+                var i = clientDay == null ? -1 : compared.IndexOf(clientDay);
+                var window = i < 0 ? new List<RadioDay>() : compared.Skip(Math.Max(0, i - (PersistenceDays - 1))).Take(Math.Min(PersistenceDays, i + 1)).ToList();
+                var clientsLow = clientDay is { Low.Count: > 0 } && (clientDay.Low.Count >= 2 || window.Count(d => d.Low.Count > 0) >= PersistenceLowDays);
+                var uplinkLow = upLow.Count >= UplinkMinLowHours;
+                // A trip neither source confirms keeps an open finding open; on its own it raises nothing.
+                if (!uplinkLow && !clientsLow)
+                {
+                    if (start != null && (upLow.Count > 0 || clientDay is { Low.Count: > 0 }))
+                        lastBad = Max(lastBad, Max(upLow.Count > 0 ? upLow.Max(s => s.Hour) : null, clientDay?.Low.Select(c => (DateTime?)c.LastHour).Max()));
+                    continue;
+                }
+                if (start == null)
+                {
+                    var clientStart = clientsLow ? ClientRunStart(compared, window.First(d => d.Low.Count > 0)) : (DateTime?)null;
+                    // The uplink's low run usually began before the day it confirmed: start where the run did.
+                    var uplinkStart = uplinkLow ? LowRunStart(shares, upLow.Min(s => s.Hour)) : (DateTime?)null;
+                    start = Min(clientStart, uplinkStart);
+                }
+                if (uplinkLow) { uplinkConfirmed = true; lastUplinkDay = day; }
+                if (clientsLow) { clientsConfirmed = true; lastClientDay = clientDay; }
+                // A low client on a day the uplink confirmed is evidence, though the uplink alone decides when it clears.
+                if (clientDay is { Low.Count: > 0 }) evidenceDay = clientDay;
+                lastBad = Max(lastBad, Max(upLow.Count > 0 ? upLow.Max(s => s.Hour) : null,
+                    clientDay?.Low.Select(c => (DateTime?)c.LastHour).Max()));
+            }
+            if (start == null || lastBad == null) continue;
+
+            var cleared = ClearedAt(lastBad.Value, uplinkConfirmed ? shares : null, clientsConfirmed ? lastClientDay : null, compared);
+            if (cleared is DateTime c && now - c > ResolvedRetention) continue;
+
+            var lowDay = lastUplinkDay ?? evidenceDay?.Day;
+            var lowShares = uplinkConfirmed ? shares.Where(s => s.Hour.Date == lastUplinkDay && s.Share < UplinkLowShare).ToList() : new List<UplinkShare>();
+            var typical = lowShares.OrderBy(s => s.Share).Skip(lowShares.Count / 2).FirstOrDefault();
+            var priorHours = radioHours.Where(h => h.Hour < start && h.Hour >= start.Value.AddDays(-ConfigBeforeDays)).ToList();
+            var duringHours = radioHours.Where(h => h.Hour >= start && (lowDay == null || h.Hour.Date <= lowDay)).ToList();
+            var fw = firmware.Where(f => Norm(f.ApMac) == ap && f.At <= start && start - f.At <= FirmwareWindow)
+                .OrderByDescending(f => f.At).FirstOrDefault();
+
+            var atNormal = typical == null ? new List<RadioBand>() : partners.Where(p => p.Value.TryGetValue(typical.Hour, out var s) && s.Share >= UplinkNormalShare)
+                .Select(p => p.Band).OrderBy(b => b).ToList();
+            findings.Add(new RadioRateFinding(ap, band, start.Value, cleared,
+                typical?.Share, typical?.Kbps, typical?.NormalKbps,
+                (evidenceDay?.Low ?? []).Select(l => new RadioLowClient(l.ClientMac, l.Share, l.RateKbps, l.ReferenceKbps, l.Samples)).ToList(),
+                fw,
+                Mode(priorHours.Select(h => (int?)h.WidthMhz)), Mode(duringHours.Select(h => (int?)h.WidthMhz)),
+                Mode(priorHours.Select(h => h.Channel)), Mode(duringHours.Select(h => h.Channel)),
+                atNormal));
+        }
+        return findings;
+    }
+
+    /// <summary>
+    /// The hour every source that confirmed the finding reads normal again after its last low hour: the uplink at
+    /// <see cref="UplinkNormalShare"/> of its normal, and each low client compared again above <see cref="LowShare"/>.
+    /// Null while one has not.
+    /// </summary>
+    private static DateTime? ClearedAt(DateTime lastBad, List<UplinkShare>? uplink, RadioDay? lowClients, List<RadioDay> compared)
+    {
+        DateTime? cleared = null;
+        if (uplink != null)
+        {
+            if (uplink.FirstOrDefault(s => s.Hour > lastBad && s.Share >= UplinkNormalShare) is not { } back) return null;
+            cleared = back.Hour;
+        }
+        if (lowClients != null)
+        {
+            var low = lowClients.Low.Select(l => l.ClientMac).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            DateTime? backAt = null;
+            foreach (var day in compared.Where(d => d.Day > lowClients.Day))
+            {
+                var back = day.Compared.Where(c => low.Contains(c.ClientMac) && c.FirstHour > lastBad).ToList();
+                if (back.Count > 0 && back.All(c => c.Share > LowShare)) { backAt = back.Min(c => c.FirstHour); break; }
+            }
+            if (backAt == null) return null;
+            cleared = Max(cleared, backAt);
+        }
+        return cleared;
+    }
+
+    /// <summary>
+    /// Each uplink hour's share of its normal: the median of the prior <see cref="UplinkNormalDays"/> days on the same
+    /// channel and width (any, where the hour has none), once that normal has <see cref="UplinkMinNormalHours"/> hours.
+    /// Hours already judged low stay out of later normals, so a drop that lasts never becomes the normal it is judged by.
+    /// </summary>
+    private static List<UplinkShare> UplinkShares(List<RadioUplinkHour> hours)
+    {
+        var result = new List<UplinkShare>();
+        var low = new HashSet<DateTime>();
+        foreach (var h in hours)
+        {
+            var prior = hours.Where(p => p.Hour < h.Hour && p.Hour >= h.Hour.AddDays(-UplinkNormalDays) && !low.Contains(p.Hour)
+                && (h.Channel == null || p.Channel == h.Channel) && (h.WidthMhz == null || p.WidthMhz == h.WidthMhz))
+                .Select(p => (double)p.PeakKbps).OrderBy(v => v).ToList();
+            if (prior.Count < UplinkMinNormalHours) continue;
+            var normal = prior[prior.Count / 2];
+            if (normal <= 0) continue;
+            var share = h.PeakKbps / normal;
+            if (share < UplinkLowShare) low.Add(h.Hour);
+            result.Add(new UplinkShare(h.Hour, share, h.PeakKbps, (long)normal));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The first low hour of the client run that reaches <paramref name="from"/>, walking back over compared days with
+    /// low clients and gaps of one day (the persistence rule's own spacing), past the evaluated days if it began there.
+    /// </summary>
+    private static DateTime ClientRunStart(List<RadioDay> compared, RadioDay from)
+    {
+        var first = compared.IndexOf(from);
+        while (true)
+        {
+            var prev = first >= 1 && compared[first - 1].Low.Count > 0 ? first - 1
+                : first >= 2 && compared[first - 2].Low.Count > 0 ? first - 2 : -1;
+            if (prev < 0) return compared[first].Low.Min(c => c.FirstHour);
+            first = prev;
+        }
+    }
+
+    /// <summary>The first hour of the run of low uplink hours that contains <paramref name="hour"/>.</summary>
+    private static DateTime LowRunStart(List<UplinkShare> shares, DateTime hour)
+    {
+        var start = hour;
+        foreach (var s in shares.Where(s => s.Hour < hour).OrderByDescending(s => s.Hour))
+        {
+            if (s.Share >= UplinkLowShare) break;
+            start = s.Hour;
+        }
+        return start;
+    }
+
+    /// <summary>A radio's day: each client's rate against its reference, and the ones at or below <see cref="LowShare"/>.</summary>
+    private static RadioDay JudgeDay(DateTime day, List<RadioClientHour> hours, ReferenceIndex reference)
+    {
+        var compared = new List<ClientDay>();
+        foreach (var client in hours.GroupBy(h => Norm(h.ClientMac)))
+        {
+            var rates = new List<(double Kbps, int Weight)>();
+            var refs = new List<(double Kbps, int Weight)>();
+            DateTime? first = null, last = null;
+            var samples = 0;
+            foreach (var h in client)
+                foreach (var (bucket, (kbps, n)) in h.Buckets)
+                {
+                    if (reference.For(client.Key, h.Band, h.WidthMhz, bucket, Norm(h.ApMac), day) is not double refKbps) continue;
+                    rates.Add((kbps, n));
+                    refs.Add((refKbps, n));
+                    samples += n;
+                    first = first == null || h.Hour < first ? h.Hour : first;
+                    last = last == null || h.Hour > last ? h.Hour : last;
+                }
+            if (samples < MinComparedSamples) continue;
+            var rate = WeightedMedian(rates);
+            var refRate = WeightedMedian(refs);
+            if (refRate <= 0) continue;
+            compared.Add(new ClientDay(client.Key, rate / refRate, (long)rate, (long)refRate, samples, first!.Value, last!.Value));
+        }
+        return new RadioDay(day, compared, compared.Where(c => c.Share <= LowShare).ToList());
+    }
+
+    /// <summary>
+    /// Each client's rate per band, width, and signal bucket on every radio, so a reference (the same client on the
+    /// site's other radios over the <see cref="ReferenceDays"/> ending on a day) is read once per radio-day.
+    /// </summary>
+    private sealed class ReferenceIndex
+    {
+        private readonly Dictionary<(string Client, RadioBand Band, int Width, int Bucket), List<(DateTime Day, string Ap, long Kbps, int Samples)>> _byKey = [];
+        private readonly Dictionary<(string, RadioBand, int, int, string, DateTime), double?> _memo = [];
+
+        public ReferenceIndex(IEnumerable<RadioClientHour> hours)
+        {
+            foreach (var h in hours)
+                foreach (var (bucket, (kbps, n)) in h.Buckets)
+                {
+                    var key = (Norm(h.ClientMac), h.Band, h.WidthMhz, bucket);
+                    if (!_byKey.TryGetValue(key, out var list)) _byKey[key] = list = [];
+                    list.Add((h.Hour.Date, Norm(h.ApMac), kbps, n));
+                }
+        }
+
+        public double? For(string client, RadioBand band, int width, int bucket, string excludeAp, DateTime day)
+        {
+            var memoKey = (client, band, width, bucket, excludeAp, day);
+            if (_memo.TryGetValue(memoKey, out var hit)) return hit;
+            double? result = null;
+            if (_byKey.TryGetValue((client, band, width, bucket), out var list))
+            {
+                var match = list.Where(e => e.Ap != excludeAp && e.Day <= day && e.Day > day.AddDays(-ReferenceDays)).ToList();
+                if (match.Sum(m => m.Samples) >= MinReferenceSamples)
+                    result = WeightedMedian(match.Select(m => ((double)m.Kbps, m.Samples)));
+            }
+            return _memo[memoKey] = result;
+        }
+    }
+
+    private static string Norm(string mac) => LanLinkBuilder.Mac(mac);
+
+    private static double WeightedMedian(IEnumerable<(double Value, int Weight)> values)
+    {
+        var sorted = values.Where(v => v.Weight > 0).OrderBy(v => v.Value).ToList();
+        if (sorted.Count == 0) return 0;
+        var half = sorted.Sum(v => (double)v.Weight) / 2;
+        var seen = 0.0;
+        foreach (var (value, weight) in sorted)
+        {
+            seen += weight;
+            if (seen >= half) return value;
+        }
+        return sorted[^1].Value;
+    }
+
+    private static int? Mode(IEnumerable<int?> values) =>
+        values.OfType<int>().GroupBy(v => v).OrderByDescending(g => g.Count()).Select(g => (int?)g.Key).FirstOrDefault();
+
+    private static DateTime? Min(DateTime? a, DateTime? b) => a == null ? b : b == null ? a : a < b ? a : b;
+
+    private static DateTime? Max(DateTime? a, DateTime? b) => a == null ? b : b == null ? a : a > b ? a : b;
+}

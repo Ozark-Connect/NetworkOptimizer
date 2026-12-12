@@ -236,7 +236,8 @@ public static class SignalClassification
 
     // Both the UniFi radio codes and the normalized forms other surfaces carry. A band that falls
     // through here is classified on the 5 GHz curve, so a missing case is a silently wrong color.
-    private static RadioBand ParseBand(string? bandString) => bandString switch
+    /// <summary>A radio code or band label as its band; anything unrecognized reads as 5 GHz.</summary>
+    public static RadioBand ParseBand(string? bandString) => bandString switch
     {
         "ng" or "2.4" or "2.4ghz" or "2.4 GHz" => RadioBand.Band2_4GHz,
         "6e" or "6" or "6ghz" or "6 GHz" => RadioBand.Band6GHz,

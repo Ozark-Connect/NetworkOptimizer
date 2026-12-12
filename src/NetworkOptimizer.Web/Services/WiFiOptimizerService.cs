@@ -62,11 +62,18 @@ public class WiFiOptimizerService : IWiFiScanService
     /// <summary>UniFi's device catalog, so a device type set by hand in UniFi Network counts.</summary>
     private readonly FingerprintDatabaseService _fingerprintService;
 
+    /// <summary>LAN Health, which detects the mesh findings this page lists beside its own (<see cref="Monitoring.LanHealth.LanHealthWifiFindings"/>).</summary>
+    private readonly Monitoring.LanHealth.ILanHealthService _lanHealth;
+    private readonly IDisplayTimeZone _displayTime;
+
     /// <summary>
     /// Ceiling on the client-rate history query. Client evidence is an enhancement; waiting on it
     /// is never worth making the analysis feel broken.
     /// </summary>
     private static readonly TimeSpan ClientRateQueryTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Ceiling on LAN Health's report for its mesh findings; past it the page shows its own issues alone.</summary>
+    private static readonly TimeSpan LanHealthTimeout = TimeSpan.FromSeconds(10);
     // Captured at construction (when this scope's site is known) so the fresh scopes
     // below can be pinned to the same site - they may run after the original scope's
     // ambient HTTP context is gone, or inside a pinned background scope whose pin a
@@ -109,11 +116,15 @@ public class WiFiOptimizerService : IWiFiScanService
         ApAgent.ApAgentInsightsRegistry apAgentInsights,
         NetworkOptimizer.Audit.Services.IIeeeOuiDatabase ouiDatabase,
         FingerprintDatabaseService fingerprintService,
+        Monitoring.LanHealth.ILanHealthService lanHealth,
+        IDisplayTimeZone displayTime,
         ILogger<WiFiOptimizerService> logger,
         ILoggerFactory loggerFactory)
     {
         _ouiDatabase = ouiDatabase;
         _fingerprintService = fingerprintService;
+        _lanHealth = lanHealth;
+        _displayTime = displayTime;
         _measuredClients = measuredClients;
         _agentPresence = agentPresence;
         _apAgentTelemetry = apAgentTelemetry;
@@ -301,6 +312,18 @@ public class WiFiOptimizerService : IWiFiScanService
             {
                 var context = await BuildOptimizerContextAsync(onlineAps, _cachedClients, _cachedWlanConfigs, _cachedNetworks);
                 _optimizerEngine.EvaluateRules(score, context);
+            }
+
+            // LAN Health's mesh findings about the radio or the air, as LAN Health words them, over its default window.
+            try
+            {
+                using var timeout = new CancellationTokenSource(LanHealthTimeout);
+                var lan = await _lanHealth.GetReportAsync(48, _displayTime.Zone, _displayTime.Format, timeout.Token);
+                score.Issues.AddRange(Monitoring.LanHealth.LanHealthWifiFindings.ToIssues(lan));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "LAN Health findings unavailable for Wi-Fi Optimizer (site {Site})", _siteSlug);
             }
 
             // Acknowledged issues stay in the list and the score; the UI decides what to hide.
