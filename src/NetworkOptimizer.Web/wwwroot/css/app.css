@@ -2331,6 +2331,14 @@ a.stat-card-link:active {
     padding-bottom: 0.45rem;
 }
 
+/* Alerts & Schedule - Rules: the category dropdown sits beside the search at its own width, level with it. */
+.rules-category-select {
+    width: auto;
+    flex: 0 0 auto;
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+}
+
 .device-status-title {
     display: flex;
     align-items: center;

@@ -887,6 +887,8 @@ Requires Gateway SSH.
 - **Active Alerts** - acknowledge and resolve, singly or in bulk
 - **History** - every alert by source and severity
 - **Rules** - event pattern, threshold, severity, cooldown, escalation, digest-only, target devices
+  - Filter rules by name or event pattern, by category, or to disabled rules only
+  - The editor links a rule whose thresholds live on a Monitoring card to that card
 - **Incidents** - related alerts grouped automatically, each listed in its incident with a link to it
   - A Change Control change and the Security Audit it triggers share one incident, delivered once unless a later alert is more severe or new
   - Config changes in the 2 hours before each incident, with **Roll Back** ([Change Control](#change-control))

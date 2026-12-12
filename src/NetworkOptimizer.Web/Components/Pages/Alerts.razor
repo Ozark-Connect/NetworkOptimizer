@@ -1113,13 +1113,50 @@
         @* ========== Rules Tab ========== *@
         @if (_activeTab == "rules")
         {
+            var disabledRuleCount = _rules.Count(r => !r.IsEnabled);
+            var ruleCategories = NetworkOptimizer.Web.Services.AlertRuleFilter.Categories(_rules);
+            var shownRules = ShownRules(disabledRuleCount, ruleCategories);
             <div class="card" id="alert-rules-card" data-tour="alert-rules">
-                <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
-                    <h2 class="card-title">Alert Rules</h2>
-                    @if (_canConfigure)
-                    {
-                    <button class="btn btn-sm btn-primary" @onclick="StartAddRule">Add Rule</button>
-                    }
+                <div class="card-header device-status-header" style="display: flex; justify-content: space-between; align-items: center;">
+                    <div class="device-status-title">
+                        <h2 class="card-title">Alert Rules</h2>
+                        @if (disabledRuleCount > 0)
+                        {
+                            <div class="time-range-selector">
+                                <button type="button" class="time-btn @(_rulesDisabledOnly ? "active" : "")" aria-pressed="@(_rulesDisabledOnly ? "true" : "false")"
+                                        @onclick="() => _rulesDisabledOnly = !_rulesDisabledOnly">Disabled<span class="wan-pill-token">@disabledRuleCount</span></button>
+                            </div>
+                        }
+                    </div>
+                    <div class="device-status-filters">
+                        @if (_rules.Count > 1)
+                        {
+                            <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_ruleSearch) ? "" : "is-active")">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                                <input class="form-control" placeholder="Filter by name or event pattern" aria-label="Filter rules"
+                                       @bind="_ruleSearch" @bind:event="oninput" @onkeydown="OnRuleSearchKey" />
+                                <span class="lt-search-hint" aria-hidden="true">Name or event pattern</span>
+                                @if (!string.IsNullOrWhiteSpace(_ruleSearch))
+                                {
+                                    <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick='() => _ruleSearch = ""'>×</button>
+                                }
+                            </div>
+                            @if (ruleCategories.Count > 1)
+                            {
+                                <select class="form-control rules-category-select" aria-label="Rule category" @bind="_ruleCategory">
+                                    <option value="">All (@_rules.Count)</option>
+                                    @foreach (var (category, count) in ruleCategories)
+                                    {
+                                        <option value="@category">@category (@count)</option>
+                                    }
+                                </select>
+                            }
+                        }
+                        @if (_canConfigure)
+                        {
+                        <button class="btn btn-sm btn-primary" @onclick="StartAddRule">Add Rule</button>
+                        }
+                    </div>
                 </div>
                 <div class="card-body">
                     @if (_rules.Count == 0)
@@ -1127,6 +1164,12 @@
                         <div class="empty-state">
                             <h3>No Alert Rules</h3>
                             <p>@(_canConfigure ? "Create rules to define which events trigger alerts." : "Rules define which events trigger alerts. A site administrator sets them up.")</p>
+                        </div>
+                    }
+                    else if (shownRules.Count == 0)
+                    {
+                        <div class="empty-state">
+                            <p>No rules match.</p>
                         </div>
                     }
                     else
@@ -1146,7 +1189,7 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    @foreach (var rule in _rules)
+                                    @foreach (var rule in shownRules)
                                     {
                                         <tr id="rule-row-@rule.Id">
                                             <td>
@@ -3409,6 +3452,28 @@
         await Task.Delay(50);
         await JS.InvokeVoidAsync("eval",
             "document.getElementById('rule-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })");
+    }
+
+    /// <summary>The Alert Rules card's search text, category (empty is All), and Disabled toggle.</summary>
+    private string _ruleSearch = "";
+    private string _ruleCategory = "";
+    private bool _rulesDisabledOnly;
+
+    /// <summary>
+    /// The rules the filters leave. A Disabled toggle with no disabled rule left, or a category no rule
+    /// is in any more, filters nothing, so the table never empties behind a control that is gone.
+    /// </summary>
+    private List<AlertRule> ShownRules(int disabledCount, List<(string Category, int Count)> categories)
+    {
+        var category = categories.Any(c => c.Category == _ruleCategory) ? _ruleCategory : null;
+        var disabledOnly = _rulesDisabledOnly && disabledCount > 0;
+        return _rules.Where(r => NetworkOptimizer.Web.Services.AlertRuleFilter.Matches(r, _ruleSearch, category, disabledOnly)).ToList();
+    }
+
+    private void OnRuleSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _ruleSearch = "";
     }
 
     private async Task CancelRuleForm()
