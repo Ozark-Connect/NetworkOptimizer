@@ -146,7 +146,9 @@ public class FirmwareRolloutService : IFirmwareRolloutService
             WaveCount = RolloutScopeCopy.TotalWaves(document),
             HasReport = report != null,
             HasSuccesses = report?.TotalUpgraded > 0,
-            HasFailures = report != null && (report.DevicesFailed > 0 || report.DevicesRolledBack > 0),
+            // A flagged device reads Partial here, as it does in the site's rollout status.
+            HasFailures = report != null && (report.DevicesFailed > 0 || report.DevicesRolledBack > 0
+                || report.Rows.Any(r => r.Outcome == RolloutOutcomes.Flagged)),
         };
     }
 

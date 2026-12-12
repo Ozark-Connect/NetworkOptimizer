@@ -54,8 +54,8 @@ public static class LitmusThresholds
     public const double CpuAbsolutePoints = 10.0;
 
     /// <summary>
-    /// CPU floor for the canary check. Its window is two minutes, so one client's speed test moves
-    /// the mean as far as a regression does: gigabit Wi-Fi load adds 15 to 17 points to an AP.
+    /// CPU floor for the canary check. Its window is two minutes, so one client's speed test can
+    /// move the mean as far as the soak floor: gigabit Wi-Fi load can add 15 or more points to an AP.
     /// </summary>
     public const double CanaryCpuAbsolutePoints = 20.0;
 
