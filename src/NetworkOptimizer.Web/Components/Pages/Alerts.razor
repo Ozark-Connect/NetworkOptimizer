@@ -1113,7 +1113,7 @@
         @* ========== Rules Tab ========== *@
         @if (_activeTab == "rules")
         {
-            <div class="card" data-tour="alert-rules">
+            <div class="card" id="alert-rules-card" data-tour="alert-rules">
                 <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
                     <h2 class="card-title">Alert Rules</h2>
                     @if (_canConfigure)
@@ -1148,7 +1148,7 @@
                                 <tbody>
                                     @foreach (var rule in _rules)
                                     {
-                                        <tr>
+                                        <tr id="rule-row-@rule.Id">
                                             <td>
                                                 <label class="toggle-switch">
                                                     <input type="checkbox" checked="@rule.IsEnabled" @onchange="() => ToggleRule(rule)" disabled="@(!_canConfigure)" />
@@ -3411,10 +3411,23 @@
             "document.getElementById('rule-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })");
     }
 
-    private void CancelRuleForm()
+    private async Task CancelRuleForm()
     {
         _showRuleForm = false;
         _ruleError = null;
+        await ScrollToRuleAsync(_editingRuleId);
+    }
+
+    /// <summary>
+    /// Brings a rule's row back into view once the editor closes; a new rule with no row yet
+    /// (or a cancelled add) returns to the top of the Alert Rules card.
+    /// </summary>
+    private async Task ScrollToRuleAsync(int ruleId)
+    {
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(50);
+        await JS.InvokeVoidAsync("eval",
+            $"(document.getElementById('rule-row-{ruleId}') || document.getElementById('alert-rules-card'))?.scrollIntoView({{ behavior: 'smooth', block: '{(ruleId > 0 ? "center" : "start")}' }})");
     }
 
     private void SelectEventType(string eventType)
@@ -3471,11 +3484,12 @@
                     ThresholdPercent = _ruleThresholdPercent,
                     TargetDevices = string.IsNullOrEmpty(_ruleTargetDevices) ? null : _ruleTargetDevices.Trim()
                 };
-                await AlertConfig.CreateRuleAsync(rule);
+                _editingRuleId = await AlertConfig.CreateRuleAsync(rule);
             }
 
             _showRuleForm = false;
             await LoadRules();
+            await ScrollToRuleAsync(_editingRuleId);
         }
         catch (Exception ex)
         {
