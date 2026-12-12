@@ -2340,6 +2340,16 @@ a.stat-card-link:active {
     padding-bottom: 0.45rem;
 }
 
+/* The Disabled toggle's count stays on mobile, unlike .wan-pill-token: on a phone it is the only hint how many. */
+.rules-disabled-count {
+    margin-left: 0.3rem;
+    color: var(--text-muted);
+}
+
+.time-btn.active .rules-disabled-count {
+    color: var(--text-secondary);
+}
+
 .device-status-title {
     display: flex;
     align-items: center;
@@ -2361,7 +2371,8 @@ a.stat-card-link:active {
 /* Too narrow for one row (a half-width card, a phone): the search spans the card under the title, the tabs under it.
    Monitoring - Device Stats reuses these filters in its Device Health header. */
 #device-status,
-#device-health-charts-container > .card-header {
+#device-health-charts-container > .card-header,
+#alert-rules-card > .card-header {
     container-type: inline-size;
 }
 

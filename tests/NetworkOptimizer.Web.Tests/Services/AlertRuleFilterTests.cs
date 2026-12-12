@@ -14,7 +14,7 @@ public class AlertRuleFilterTests
     [InlineData("cable_modem.ds_power_out_of_range", "Cable Modem")]
     [InlineData("rollout.stage_failed", "Firmware Rollout")]
     [InlineData("change.applied", "Change Control")]
-    [InlineData("ont.rx_power_low", "External ONT")]
+    [InlineData("ont.rx_power_low", "ONT")]
     [InlineData("wan.speed_degradation", "WAN")]
     [InlineData("audit.*", "Security Audit")]
     [InlineData("*", AlertRuleFilter.OtherCategory)]

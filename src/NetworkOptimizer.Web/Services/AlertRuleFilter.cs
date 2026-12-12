@@ -20,7 +20,7 @@ public static class AlertRuleFilter
         ["monitoring"] = "Monitoring",
         ["rollout"] = "Firmware Rollout",
         ["change"] = "Change Control",
-        ["ont"] = "External ONT",
+        ["ont"] = "ONT",
         ["threats"] = "Threat Intelligence",
         ["cable_modem"] = "Cable Modem",
         ["device"] = "Device Health",
