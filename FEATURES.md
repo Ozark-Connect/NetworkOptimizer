@@ -444,7 +444,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 
 - **Fan Control Tuning** - lower fan-temperature setpoints
-- **MongoDB on SSD** and **PostgreSQL on SSD** - move the database to NVMe (UCG-Fiber, UCG-Max)
+- **MongoDB on SSD** and **PostgreSQL on SSD** - move the database to NVMe (UCG-Fiber, UCG-Max); PostgreSQL on SSD copies the data back to eMMC at each clean shutdown, so a firmware upgrade starts from current data
 - **Logging Offload** - journald to RAM, fewer eMMC writes
 - **SFP+ 2.5 Gig SGMII+ Patch** for port 6, port 7, or both (Fiber models) - 2.5 Gig links for GPON ONT sticks and MoCA adapters; live Update to the v5 module; module version, hold mode, and PPPoE WAN in the health checks
 - Deploy, update, redeploy, remove, or mark as manually deployed; health checks per tweak

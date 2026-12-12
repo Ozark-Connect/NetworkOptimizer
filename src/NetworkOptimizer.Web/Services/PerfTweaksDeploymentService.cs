@@ -166,7 +166,15 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // Copies PGDATA back from the SSD (docs/postgresql-ssd-offload.md#reverting on the script repo),
     // then retires 08 and 09. The SSD copy, the marker dir and the backups stay. Any failure after
     // the stop leaves the services stopped for investigation, as the doc requires.
-    private const string PgRevertScriptContent = """
+    //
+    // 08 installs unifi-pg-ssd-sync.service, whose stop action (shutdown-sync.sh) copies the SSD
+    // PGDATA to the eMMC at shutdown and writes the 14-apps.emmc-synced stamp. The revert removes
+    // all three. The stamp goes with the marker. The unit goes last, with the lock released: its
+    // stop action waits up to 30 s for the same lock before it finds no marker and copies nothing.
+    //
+    // Never stop postgresql.service here: on a console it stops every cluster and the services
+    // that depend on them, and starting it again does not bring those services back.
+    internal const string PgRevertScriptContent = """
         #!/bin/bash
         set -euo pipefail
         PG_DATA=/data/postgresql/14/apps/data
@@ -180,8 +188,15 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             fi
             rm -f /data/on_boot.d/09-postgresql-ssd-backup.sh /etc/cron.d/postgresql-ssd-backup
         }
+        remove_shutdown_sync() {
+            rm -f "$STATE_DIR/14-apps.emmc-synced"
+            systemctl stop unifi-pg-ssd-sync.service 2>/dev/null || true
+            rm -f /etc/systemd/system/unifi-pg-ssd-sync.service "$STATE_DIR/shutdown-sync.sh"
+            systemctl daemon-reload || true
+        }
         # 08 never migrated (no marker, no bind): PostgreSQL already runs on the eMMC.
         if [ ! -f "$MARKER" ] && ! mountpoint -q "$PG_DATA"; then
+            remove_shutdown_sync
             retire_hooks
             echo 'Not offloaded; boot hooks retired.'
             echo 'removed'
@@ -218,7 +233,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         mv -T "$PG_DATA" "$OLD_DATA"
         mv -T "$NEW_DATA" "$PG_DATA"
         sync -f "$PG_DATA"
-        rm -f "$MARKER"
+        rm -f "$MARKER" "$STATE_DIR/14-apps.emmc-synced"
         sync -f "$STATE_DIR"
         systemctl start postgresql@14-apps.service
         runuser -u postgres -- psql -X -w -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 5434 \
@@ -226,6 +241,8 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
         systemctl start unifi.service
         systemctl is-active --quiet postgresql@14-apps.service
         systemctl is-active --quiet unifi.service
+        exec 9>&-
+        remove_shutdown_sync
         retire_hooks
         printf 'Reverted; previous eMMC data retained at %s.\n' "$OLD_DATA"
         echo 'removed'
@@ -351,6 +368,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 $"echo '---PG_BOOT_SCRIPT---'; test -f {OnBootDir}/08-postgresql-ssd-offload.sh && echo 'exists' || echo 'missing'; " +
                 "echo '---PG_FINDMNT---'; findmnt -no SOURCE /data/postgresql/14/apps/data 2>/dev/null || echo 'N/A'; " +
                 "echo '---PG_MARKER---'; cat /data/unifi-pg-ssd/14-apps.ssd-active 2>/dev/null || echo 'missing'; " +
+                "echo '---PG_SYNC_UNIT---'; systemctl is-active unifi-pg-ssd-sync.service 2>/dev/null || echo 'inactive'; " +
                 $"echo '---PG_SSD_SIZE---'; du -sh /volume1/{PgSsdDirName} /volume/*/{PgSsdDirName} 2>/dev/null | head -1 | cut -f1 || echo 'N/A'; " +
                 $"echo '---PG_BACKUP_SCRIPT---'; test -f {OnBootDir}/09-postgresql-ssd-backup.sh && echo 'exists' || echo 'missing'; " +
                 "echo '---PG_BACKUP_CRON---'; test -f /etc/cron.d/postgresql-ssd-backup && echo 'exists' || echo 'missing'; " +
@@ -725,6 +743,12 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             // The Network app can start mongod on demand in PostgreSQL mode, so this is a detail only.
             if (status.MongodRunning)
                 pgStatus.HealthChecks.Add(new("On-demand mongod", "Running", HealthCheckStatus.Ok));
+
+            // 08 installs this unit; its stop action copies the SSD data to the eMMC at shutdown. Without
+            // it the eMMC copy goes stale, so a firmware upgrade starts from old data. A warning, not an
+            // error: an 08 from before the shutdown sync runs without it until the next Update.
+            var pgSyncActive = GetSection(sections, "PG_SYNC_UNIT").Trim() == "active";
+            pgStatus.HealthChecks.Add(new("Shutdown Sync", pgSyncActive ? "Active" : "Not active", pgSyncActive ? HealthCheckStatus.Ok : HealthCheckStatus.Warning));
 
             var pgBackupDeployed = GetSection(sections, "PG_BACKUP_SCRIPT").Contains("exists");
             var pgBackupCron = GetSection(sections, "PG_BACKUP_CRON").Contains("exists");
