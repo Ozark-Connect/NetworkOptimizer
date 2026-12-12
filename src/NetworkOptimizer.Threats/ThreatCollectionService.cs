@@ -383,6 +383,14 @@ public class ThreatCollectionService : BackgroundService
             _logger.LogDebug("Traffic flows for site {Site} are catching up after a failed read; more next poll",
                 siteKey ?? SiteSlugs.Default);
 
+        // A window the hold gave up on drops its flows only: its IPS events are still read, as before the hold existed.
+        if (read.Decision is FlowSyncDecision.GiveUp or FlowSyncDecision.Advance && read.FailedAt is { } droppedFrom)
+        {
+            var ipsEvents = await CollectIpsEventsAsync(apiClient, droppedFrom, now, cancellationToken);
+            await ProcessAndSaveAsync(ipsEvents, repository, settings, siteKey, cancellationToken);
+            totalRecentEvents += ipsEvents.Count;
+        }
+
         if (totalRecentEvents > 0)
             _logger.LogDebug("Collected {Count} threat events", totalRecentEvents);
 
@@ -447,6 +455,11 @@ public class ThreatCollectionService : BackgroundService
 
         var (flowEvents, flowsRead) = await CollectTrafficFlowsAsync(apiClient, ListsFor(siteKey), start, end, maxPages, cancellationToken);
         allEvents.AddRange(flowEvents);
+
+        // A failed flow read ends the range here, saving nothing: the held window is read again, IPS included, and
+        // alerts fire for every event in a saved batch. It also spares the slow console the IPS reads.
+        if (!flowsRead)
+            return ([], false);
 
         var ipsEvents = await CollectIpsEventsAsync(apiClient, start, end, cancellationToken);
         allEvents.AddRange(ipsEvents);
