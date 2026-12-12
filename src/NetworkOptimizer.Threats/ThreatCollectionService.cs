@@ -3,13 +3,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NetworkOptimizer.Alerts.Events;
+using NetworkOptimizer.Core;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Threats.Analysis;
 using NetworkOptimizer.Threats.Enrichment;
 using NetworkOptimizer.Threats.Interfaces;
 using NetworkOptimizer.Threats.Models;
 using NetworkOptimizer.Threats.Waf;
-using NetworkOptimizer.Core;
 
 namespace NetworkOptimizer.Threats;
 
@@ -385,6 +385,10 @@ public class ThreatCollectionService : BackgroundService
 
         if (totalRecentEvents > 0)
             _logger.LogDebug("Collected {Count} threat events", totalRecentEvents);
+
+        // A console whose recent flows failed or are still catching up gets no backfill reads this poll.
+        if (!read.CaughtUp)
+            return;
 
         // === PHASE 2: Gradual backfill (>24h ago) - page-limited to stay gentle ===
         // Backfill 30 days (data retention is separate at _retentionDays)
