@@ -12,8 +12,8 @@ public static class AlertRuleFilter
     public const string OtherCategory = "Other";
 
     /// <summary>
-    /// Category names by event prefix: the Event Type Patterns dialog's group headers, or the nav
-    /// name where the dialog has none (Firmware Rollout, Change Control) or splits a prefix (WAN).
+    /// Category names by event prefix: the History tab's Source filter names, so one category reads
+    /// the same on both tabs.
     /// </summary>
     private static readonly Dictionary<string, string> CategoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -21,16 +21,16 @@ public static class AlertRuleFilter
         ["rollout"] = "Firmware Rollout",
         ["change"] = "Change Control",
         ["ont"] = "ONT",
-        ["threats"] = "Threat Intelligence",
+        ["threats"] = "Threats",
         ["cable_modem"] = "Cable Modem",
-        ["device"] = "Device Health",
+        ["device"] = "Device",
         ["starlink"] = "Starlink",
-        ["audit"] = "Security Audit",
+        ["audit"] = "Audit",
         ["wan"] = "WAN",
         ["console"] = "UniFi Console",
-        ["agent"] = "On-Site Agent",
-        ["cellular"] = "Cellular Modem",
-        ["speedtest"] = "Speed Tests",
+        ["agent"] = "Agent",
+        ["cellular"] = "Cellular",
+        ["speedtest"] = "Speed Test",
         ["schedule"] = "Schedule",
         ["wifi"] = "Wi-Fi",
     };
