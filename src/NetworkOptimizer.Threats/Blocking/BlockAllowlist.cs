@@ -78,6 +78,15 @@ public sealed class BlockAllowlist
         }
     }
 
+    private const string OnAllowlist = "on the allowlist";
+    private const string OverlapsAllowlist = "overlaps the allowlist";
+
+    /// <summary>
+    /// True when a reason from <see cref="Exempts"/> or <see cref="ExemptsRange"/> is the site's allowlist
+    /// (Trusted Sources, its extra addresses, Cloudflare), not the address itself being unblockable.
+    /// </summary>
+    public static bool IsAllowlistReason(string? reason) => reason is OnAllowlist or OverlapsAllowlist;
+
     /// <summary>
     /// The reason a public list's IP or CIDR must not be applied, or null when it may be. A range
     /// is refused if it overlaps anything protected at all, not only if it is inside it.
@@ -90,7 +99,7 @@ public sealed class BlockAllowlist
         if (range.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && !Overlaps(range, GlobalUnicastV6))
             return "not a public range";
         if (SpecialUse.Any(s => Overlaps(range, s))) return "overlaps private or reserved space";
-        if (_networks.Any(n => Overlaps(range, n))) return "overlaps the allowlist";
+        if (_networks.Any(n => Overlaps(range, n))) return OverlapsAllowlist;
         return null;
     }
 
@@ -103,8 +112,8 @@ public sealed class BlockAllowlist
     {
         if (!System.Net.IPAddress.TryParse(ip, out var addr)) return "not an IP address";
         if (!NetworkUtilities.IsPublicIpAddress(addr)) return "not a public address";
-        if (_exact.Contains(ip) || _exact.Contains(addr.ToString())) return "on the allowlist";
-        if (NetworkUtilities.IsIpInAnySubnet(ip, _ranges)) return "on the allowlist";
+        if (_exact.Contains(ip) || _exact.Contains(addr.ToString())) return OnAllowlist;
+        if (NetworkUtilities.IsIpInAnySubnet(ip, _ranges)) return OnAllowlist;
         return null;
     }
 

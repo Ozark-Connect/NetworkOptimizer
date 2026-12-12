@@ -1,4 +1,3 @@
-using System.Net;
 using NetworkOptimizer.Threats.Blocking;
 using Xunit;
 
@@ -48,14 +47,27 @@ public class FeedWriteCadenceTests
     }
 
     [Fact]
-    public void LocalInputs_CoverListsOutboundAndLatencyTargets_InAnyOrder()
+    public void LocalInputs_CoverListsOutboundAndWhatTheSiteDoesToTheLists()
     {
-        var a = ThreatBlockingService.FeedLocalInputs(["b", "a"], false, [IPAddress.Parse("192.0.2.2"), IPAddress.Parse("192.0.2.1")]);
-        var b = ThreatBlockingService.FeedLocalInputs(["a", "b"], false, [IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")]);
-        Assert.Equal(a, b);
-        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], true, [IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")]));
-        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], false, [IPAddress.Parse("192.0.2.1")]));
-        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a"], false, [IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")]));
+        const string own = "cut:192.0.2.0/24>192.0.2.0/25,has:a,has:b,skip:198.51.100.7";
+        var a = ThreatBlockingService.FeedLocalInputs(["b", "a"], false, own);
+        Assert.Equal(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], false, own));
+        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], true, own));
+        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a"], false, own));
+        // A trusted address newly on a list, a latency target newly on one, a list's first entries.
+        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], false, own + ",skip:203.0.113.9"));
+        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], false, own.Replace("has:b,", "")));
+        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], false, own.Replace("192.0.2.0/25", "192.0.2.128/25")));
+    }
+
+    [Fact]
+    public void OnlyTheAllowlistCountsAsTheSitesOwnSkip()
+    {
+        var allowlist = new BlockAllowlist("198.51.100.7\n203.0.113.0/24", [], [], null);
+        Assert.True(BlockAllowlist.IsAllowlistReason(allowlist.ExemptsRange("198.51.100.7")));
+        Assert.True(BlockAllowlist.IsAllowlistReason(allowlist.ExemptsRange("203.0.112.0/23")));
+        Assert.False(BlockAllowlist.IsAllowlistReason(allowlist.ExemptsRange("10.0.0.0/8")));
+        Assert.False(BlockAllowlist.IsAllowlistReason(allowlist.ExemptsRange("192.0.2.1")));
     }
 
     [Theory]
