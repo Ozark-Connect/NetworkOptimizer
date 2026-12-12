@@ -44,8 +44,8 @@ public sealed record KnownFirmwareConsole(
     string? PackagePlatform = null);
 
 /// <summary>
-/// Builds the device-by-build options behind Deploy Known Firmware. Each pick resolves to the same
-/// <see cref="RolloutBuildPin"/> a pasted link would, so the plan wizard cannot tell them apart.
+/// Builds the device-by-build options behind Deploy Known Firmware. Each build carries the same
+/// <see cref="RolloutBuildPin"/> a pasted link would; <see cref="PinFor"/> narrows it to the picked device or model.
 /// UniFi OS and UniFi Network never go backward, so their older builds are not offered at all;
 /// device firmware older than what runs is offered and marked, as a pasted link would downgrade it.
 /// </summary>
@@ -102,6 +102,31 @@ public static class KnownFirmwareOptions
         }
 
         return options;
+    }
+
+    /// <summary>
+    /// The pin for a pick, narrowed to what was picked: a device takes the build alone, a model takes
+    /// it on each device of that model. With neither, a family image covers every model it serves.
+    /// Null when the build is not among the options.
+    /// </summary>
+    public static RolloutBuildPin? PinFor(IReadOnlyList<KnownFirmwareOption> options, string buildKey, string? deviceMac, string? model)
+    {
+        var picked = options.FirstOrDefault(o => o.Build.Key == buildKey
+            && (deviceMac == null || string.Equals(o.Device.Mac, deviceMac, StringComparison.OrdinalIgnoreCase))
+            && (model == null || string.Equals(o.Device.Model, model, StringComparison.OrdinalIgnoreCase)));
+        if (picked == null) return null;
+
+        var pin = picked.Build.Pin;
+        if (pin.Kind != FirmwareUrlKind.Device || (deviceMac == null && model == null)) return pin;
+
+        var scopedModel = picked.Device.Model;
+        return pin with
+        {
+            Target = scopedModel,
+            Url = pin.UrlFor(scopedModel),
+            Models = [scopedModel],
+            Macs = deviceMac == null ? null : [picked.Device.Mac],
+        };
     }
 
     private static KnownFirmwareDevice ToDevice(PlannerDevice device)

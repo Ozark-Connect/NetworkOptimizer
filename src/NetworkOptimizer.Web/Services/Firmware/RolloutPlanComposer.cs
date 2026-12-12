@@ -170,8 +170,7 @@ public static class RolloutPlanComposer
         switch (pin.Kind)
         {
             case FirmwareUrlKind.Device:
-                var models = new HashSet<string>(pin.DeviceModels, StringComparer.OrdinalIgnoreCase);
-                foreach (var device in context.Devices.Where(d => models.Contains(d.Model)))
+                foreach (var device in context.Devices.Where(d => pin.Covers(d.Mac, d.Model)))
                 {
                     if (FirmwareTimingEstimator.Classify(device) == FirmwareDeviceClass.CellularModem) continue;
 

@@ -1400,8 +1400,8 @@ else
 
     /// <summary>
     /// The builds this install already knows, picked by device, model, and build instead of pasted.
-    /// Each select lists only what fits the other two, and the pick opens the wizard with the same
-    /// pin a pasted link would.
+    /// Each select lists only what fits the other two, and the pick opens the wizard with the build's
+    /// pin, narrowed to the picked device or model.
     /// </summary>
     private RenderFragment KnownFirmwareSection => @<SiteAdminOnly>
         <div class="card-body firmware-rollout-add-url firmware-rollout-known">
@@ -1564,7 +1564,10 @@ else
         }
     }
 
-    private Task PlanKnownBuildAsync() => OpenWizardForPinAsync(SelectedKnownBuild?.Pin);
+    private Task PlanKnownBuildAsync() =>
+        OpenWizardForPinAsync(_known == null || _knownBuild == null
+            ? null
+            : KnownFirmwareOptions.PinFor(_known, _knownBuild, _knownDevice, _knownModel));
 
     private void ResetKnownFirmware()
     {
