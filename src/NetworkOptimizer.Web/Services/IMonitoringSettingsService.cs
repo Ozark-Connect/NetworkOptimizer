@@ -52,6 +52,16 @@ public interface IMonitoringSettingsService
     Task<MonitoringSettings> SaveOntThresholdsAsync(double? ponTempHighC, double? ponRxPowerLowDbm,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Saves the cable modem downstream power alert range. A null bound uses the default. Throws
+    /// <see cref="ArgumentOutOfRangeException"/> for a bound outside the DOCSIS receive range or a
+    /// pair that is not a valid range (<see cref="Monitoring.CmDsPowerRange.IsValid"/>).
+    /// </summary>
+    [RequireRole(Roles.Operator)]
+    [AuditAction(AuditActions.MonitoringSetupChanged, TargetType = "monitoring_settings")]
+    Task<MonitoringSettings> SaveCmThresholdsAsync(double? dsPowerLowDbmv, double? dsPowerHighDbmv,
+        CancellationToken ct = default);
+
     /// <summary>Limits the Dashboard ONT card's error counters to the last 24 hours, or shows them cumulative.</summary>
     [RequireRole(Roles.Admin)]
     [AuditAction(AuditActions.MonitoringSetupChanged, TargetType = "monitoring_settings")]

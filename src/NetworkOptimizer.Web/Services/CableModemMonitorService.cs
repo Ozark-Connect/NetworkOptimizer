@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NetworkOptimizer.Monitoring.Models;
 using NetworkOptimizer.Monitoring.Providers;
@@ -307,7 +308,7 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
                 if (await UpdateConfigSuccessAsync(config.Id))
                 {
                     _statsCache[config.Id] = stats;
-                    WriteToInflux(config, stats);
+                    WriteToInflux(config, stats, await ResolveDsPowerRangeAsync());
                     await ProcessModemEventsAsync(config, stats);
                 }
             }
@@ -427,6 +428,23 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
         }
     }
 
+    /// <summary>The site's downstream power alert range, or the default when it has none or the read fails.</summary>
+    private async Task<CmDsPowerRange> ResolveDsPowerRangeAsync()
+    {
+        try
+        {
+            using var scope = CreateSiteScope();
+            var db = scope.ServiceProvider.GetRequiredService<NetworkOptimizerDbContext>();
+            var settings = await db.MonitoringSettings.AsNoTracking().FirstOrDefaultAsync();
+            return settings != null ? CmDsPowerRange.FromSettings(settings) : CmDsPowerRange.Defaults;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not read the cable modem power range; using the default");
+            return CmDsPowerRange.Defaults;
+        }
+    }
+
     private async Task<CmConfiguration?> GetConfigAsync(int id)
     {
         using var scope = CreateSiteScope();
@@ -438,7 +456,7 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
     /// Write cable modem metrics to InfluxDB. Correctable/uncorrectable deltas since the last poll
     /// come from per-channel baselines (<see cref="NetworkOptimizer.Web.Services.Monitoring.CmChannelCounters"/>).
     /// </summary>
-    private void WriteToInflux(CmConfiguration config, CableModemStats stats)
+    private void WriteToInflux(CmConfiguration config, CableModemStats stats, CmDsPowerRange dsPowerRange)
     {
         try
         {
@@ -458,7 +476,8 @@ public sealed class CableModemMonitorService : ICableModemService, IDisposable
                 config.Id, config.Name,
                 stats.DownstreamSnrAvgDb, stats.DownstreamPowerAvgDbmv, stats.UpstreamPowerAvgDbmv,
                 stats.LockedDsChannels, stats.LockedUsChannels,
-                deltaUncorrectables, deltaOfdmUncorrectables);
+                deltaUncorrectables, deltaOfdmUncorrectables,
+                stats.DownstreamChannels, dsPowerRange);
 
             // Fire-and-forget write to InfluxDB
             _ = Task.Run(async () =>

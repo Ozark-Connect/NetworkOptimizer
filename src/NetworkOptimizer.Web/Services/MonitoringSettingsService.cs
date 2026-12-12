@@ -131,6 +131,36 @@ public class MonitoringSettingsService : IMonitoringSettingsService
         });
 
     /// <inheritdoc />
+    public Task<MonitoringSettings> SaveCmThresholdsAsync(double? dsPowerLowDbmv, double? dsPowerHighDbmv,
+        CancellationToken ct = default)
+    {
+        static void CheckBound(double? value, string name)
+        {
+            if (value is double v && (v < Monitoring.CmDsPowerRange.MinDbmv || v > Monitoring.CmDsPowerRange.MaxDbmv))
+                throw new ArgumentOutOfRangeException(name, v, "Downstream power bounds must be between -15 and 15 dBmV.");
+        }
+        CheckBound(dsPowerLowDbmv, nameof(dsPowerLowDbmv));
+        CheckBound(dsPowerHighDbmv, nameof(dsPowerHighDbmv));
+        var effective = new Monitoring.CmDsPowerRange(
+            dsPowerLowDbmv ?? Monitoring.CmDsPowerRange.DefaultLowDbmv,
+            dsPowerHighDbmv ?? Monitoring.CmDsPowerRange.DefaultHighDbmv);
+        if (!effective.IsValid)
+            throw new ArgumentOutOfRangeException(nameof(dsPowerHighDbmv), "The downstream power range is not valid.");
+
+        return SaveAsync(ct, s =>
+        {
+            var before = (s.CmDsPowerLowDbmv, s.CmDsPowerHighDbmv);
+            s.CmDsPowerLowDbmv = dsPowerLowDbmv;
+            s.CmDsPowerHighDbmv = dsPowerHighDbmv;
+            return before == (dsPowerLowDbmv, dsPowerHighDbmv) ? null : new
+            {
+                cmDsPowerLowDbmv = new { from = before.CmDsPowerLowDbmv, to = dsPowerLowDbmv },
+                cmDsPowerHighDbmv = new { from = before.CmDsPowerHighDbmv, to = dsPowerHighDbmv }
+            };
+        });
+    }
+
+    /// <inheritdoc />
     public Task<MonitoringSettings> SetOntErrorCountersLast24hAsync(bool enabled, CancellationToken ct = default) =>
         SaveAsync(ct, s =>
         {

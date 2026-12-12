@@ -337,6 +337,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Cable Modem Signal History** - downstream power and SNR, upstream power, FEC errors per channel
 - **Channel Spectrum** - downstream and upstream channels by frequency, colored by SNR (downstream) and power (upstream)
 - Modem details (DOCSIS state, locked channels, firmware, uptime, last reinit) and event log
+- **Cable Modem Alert Thresholds** - the downstream power alert range
 
 ### ONT Stats
 
@@ -899,6 +900,7 @@ Requires Gateway SSH.
   - Device offline, rebooted, high temperature, gateway CPU and memory; Custom Health Check results
   - Cable modem, ONT, cellular, and Starlink signal and error conditions
     - Cable modem uncorrectable errors per poll: SC-QAM and OFDM channels each have their own threshold
+    - Cable modem channel loss counts a channel only once it reads unlocked or stays missing for several polls
   - Data usage warnings and caps; scheduled task failures; Wi-Fi congestion
   - Every Firmware Rollout stage, regression, and rollback
 - Fewer false alarms:

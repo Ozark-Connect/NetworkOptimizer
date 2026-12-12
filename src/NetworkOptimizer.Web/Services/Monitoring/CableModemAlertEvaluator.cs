@@ -9,18 +9,14 @@ namespace NetworkOptimizer.Web.Services.Monitoring;
 /// Evaluates cable modem DOCSIS metrics against thresholds and publishes alert
 /// events on state transitions. Covers downstream SNR, downstream/upstream power
 /// levels, uncorrectable FEC errors, and locked channel count drops. Thresholds
-/// are based on DOCSIS 3.0/3.1 operating specifications. For modems that report
+/// are based on DOCSIS 3.0/3.1 operating specifications; the downstream power range
+/// is the site's (<see cref="CmDsPowerRange"/>). For modems that report
 /// them, also raises the modem's own logged T3/T4/ranging events and reinits.
 /// </summary>
 public class CableModemAlertEvaluator
 {
     private const double DsSnrLowDb = 33.0;
     private const double DsSnrClearDb = 36.0;
-
-    private const double DsPowerLowDbmv = -7.0;
-    private const double DsPowerHighDbmv = 7.0;
-    private const double DsPowerClearLowDbmv = -5.0;
-    private const double DsPowerClearHighDbmv = 5.0;
 
     private const double UsPowerHighDbmv = 51.0;
     private const double UsPowerClearDbmv = 48.0;
@@ -55,12 +51,19 @@ public class CableModemAlertEvaluator
             ? "" : $" (site {siteSlug})";
     }
 
+    /// <param name="downstreamChannels">
+    /// This poll's downstream channels. When given, a locked channel missing from them is held as
+    /// locked for a few polls (<see cref="CmLockTracker"/>); otherwise <paramref name="lockedDsChannels"/> counts as is.
+    /// </param>
+    /// <param name="dsPowerRange">The site's downstream power range; null is <see cref="CmDsPowerRange.Defaults"/>.</param>
     public async ValueTask EvaluateAsync(
         int cmId, string cmName,
         double? dsSnrAvgDb, double? dsPowerAvgDbmv, double? usPowerAvgDbmv,
         int lockedDsChannels, int lockedUsChannels,
         long uncorrectablesDelta,
         long ofdmUncorrectablesDelta = 0,
+        IReadOnlyList<DsChannel>? downstreamChannels = null,
+        CmDsPowerRange? dsPowerRange = null,
         CancellationToken ct = default)
     {
         var key = cmId.ToString();
@@ -70,7 +73,7 @@ public class CableModemAlertEvaluator
             await EvaluateDsSnr(state, cmId, cmName, dsSnrAvgDb.Value, ct);
 
         if (dsPowerAvgDbmv.HasValue)
-            await EvaluateDsPower(state, cmId, cmName, dsPowerAvgDbmv.Value, ct);
+            await EvaluateDsPower(state, cmId, cmName, dsPowerAvgDbmv.Value, dsPowerRange ?? CmDsPowerRange.Defaults, ct);
 
         if (usPowerAvgDbmv.HasValue)
             await EvaluateUsPower(state, cmId, cmName, usPowerAvgDbmv.Value, ct);
@@ -84,8 +87,15 @@ public class CableModemAlertEvaluator
                 scQamBreached ? scQamUncorrectables : null,
                 ofdmBreached ? ofdmUncorrectablesDelta : null, ct);
 
+        // No locked row at all is a failed read, not a loss: the tracker is left as it was.
         if (lockedDsChannels > 0)
-            await EvaluateChannelLoss(state, cmId, cmName, lockedDsChannels, ct);
+        {
+            // Evaluations run fire-and-forget, so two polls of one modem can overlap here.
+            int locked;
+            lock (state.Locks)
+                locked = downstreamChannels != null ? state.Locks.Advance(downstreamChannels) : lockedDsChannels;
+            await EvaluateChannelLoss(state, cmId, cmName, locked, ct);
+        }
     }
 
     private async ValueTask EvaluateDsSnr(CmAlertState state, int cmId, string cmName, double snr, CancellationToken ct)
@@ -119,15 +129,15 @@ public class CableModemAlertEvaluator
         }
     }
 
-    private async ValueTask EvaluateDsPower(CmAlertState state, int cmId, string cmName, double power, CancellationToken ct)
+    private async ValueTask EvaluateDsPower(CmAlertState state, int cmId, string cmName, double power, CmDsPowerRange range, CancellationToken ct)
     {
-        var outOfRange = power < DsPowerLowDbmv || power > DsPowerHighDbmv;
-        var inClearRange = power >= DsPowerClearLowDbmv && power <= DsPowerClearHighDbmv;
+        var outOfRange = power < range.LowDbmv || power > range.HighDbmv;
+        var inClearRange = power >= range.ClearLowDbmv && power <= range.ClearHighDbmv;
 
         if (!state.DsPowerBreached && outOfRange)
         {
             state.DsPowerBreached = true;
-            var direction = power < DsPowerLowDbmv ? "low" : "high";
+            var direction = power < range.LowDbmv ? "low" : "high";
             _logger.LogDebug("Cable modem DS power out of range: {CmName} power={Power:0.#} dBmV ({Direction})", cmName, power, direction);
 
             await _eventBus.PublishAsync(new AlertEvent
@@ -136,9 +146,9 @@ public class CableModemAlertEvaluator
                 Source = "cable_modem",
                 Severity = AlertSeverity.Warning,
                 Title = $"{cmName} downstream power {direction}{_siteSuffix}",
-                Message = $"Cable modem {cmName} downstream power averaged {power:0.#} dBmV, outside the {DsPowerLowDbmv} to {DsPowerHighDbmv} dBmV DOCSIS operating range.",
+                Message = $"Cable modem {cmName} downstream power averaged {power:0.#} dBmV, outside the {range.LowDbmv:0.#} to {range.HighDbmv:0.#} dBmV alert range.",
                 MetricValue = power,
-                ThresholdValue = power < DsPowerLowDbmv ? DsPowerLowDbmv : DsPowerHighDbmv,
+                ThresholdValue = power < range.LowDbmv ? range.LowDbmv : range.HighDbmv,
                 SourceUrl = MonitoringLinks.HardwareStats("cm", DateTime.UtcNow),
                 Tags = ["cable_modem", "power"],
                 Context = new Dictionary<string, string>
@@ -347,6 +357,7 @@ public class CableModemAlertEvaluator
         public bool UsPowerBreached;
         public bool ChannelLossBreached;
         public int MaxLockedDsChannels;
+        public readonly CmLockTracker Locks = new();
         public bool ReinitBaselined;
         public string? LastReinitReason;
         public long? LastUptimeSeconds;
