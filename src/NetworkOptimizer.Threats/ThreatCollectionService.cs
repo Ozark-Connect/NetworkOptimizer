@@ -63,6 +63,7 @@ public class ThreatCollectionService : BackgroundService
     // Outbound drops gateway agents reported, saved with each site's next cycle so they run through
     // the same tagging, de-duplication, and alerting as collected flows ("" = default site).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<ThreatEvent>> _gatewayDrops = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, FlowSyncHold> _flowSyncHolds = new();
 
     public ThreatCollectionService(
         IServiceScopeFactory scopeFactory,
@@ -289,20 +290,41 @@ public class ThreatCollectionService : BackgroundService
 
         var totalRecentEvents = 0;
 
-        var chunkCursor = recentStart;
-        while (chunkCursor < now)
+        // A failed flow read holds the sync point at its chunk, so the next poll reads that window again.
+        var failedAt = await FlowSyncHold.ReadChunksAsync(recentStart, now,
+            async (chunkStart, chunkEnd) =>
+            {
+                var (chunkEvents, flowsRead) = await CollectRangeAsync(apiClient, siteKey, chunkStart, chunkEnd, maxPages: int.MaxValue, cancellationToken);
+                await ProcessAndSaveAsync(chunkEvents, repository, settings, siteKey, cancellationToken);
+                totalRecentEvents += chunkEvents.Count;
+                return flowsRead;
+            },
+            syncPoint => settings.SaveSettingAsync(lastSyncKey, syncPoint.ToString("O")));
+
+        var hold = _flowSyncHolds.GetOrAdd(NormalizeSite(siteKey), _ => new FlowSyncHold());
+        if (failedAt == null)
         {
-            var chunkEnd = chunkCursor.AddHours(1);
-            if (chunkEnd > now) chunkEnd = now;
-
-            var chunkEvents = await CollectRangeAsync(apiClient, siteKey, chunkCursor, chunkEnd, maxPages: int.MaxValue, cancellationToken);
-            await ProcessAndSaveAsync(chunkEvents, repository, settings, siteKey, cancellationToken);
-            totalRecentEvents += chunkEvents.Count;
-
-            chunkCursor = chunkEnd;
+            hold.Completed();
         }
-
-        await settings.SaveSettingAsync(lastSyncKey, now.ToString("O"));
+        else
+        {
+            var holdSince = hold.Since;
+            switch (hold.Failed(DateTimeOffset.UtcNow))
+            {
+                case FlowSyncDecision.Hold:
+                    _logger.LogDebug("Traffic flows read failed for site {Site}; reading again from {From} next poll",
+                        siteKey ?? SiteSlugs.Default, failedAt);
+                    break;
+                case FlowSyncDecision.GiveUp:
+                    _logger.LogWarning("Traffic flows reads have failed for site {Site} since {Since}; skipping flows from {From} to {To}",
+                        siteKey ?? SiteSlugs.Default, holdSince, failedAt, now);
+                    await settings.SaveSettingAsync(lastSyncKey, now.ToString("O"));
+                    break;
+                default:
+                    await settings.SaveSettingAsync(lastSyncKey, now.ToString("O"));
+                    break;
+            }
+        }
 
         if (totalRecentEvents > 0)
             _logger.LogDebug("Collected {Count} threat events", totalRecentEvents);
@@ -328,7 +350,7 @@ public class ThreatCollectionService : BackgroundService
                 var chunkStart = cursor.AddHours(-6);
                 if (chunkStart < backfillLimit) chunkStart = backfillLimit;
 
-                var backfillEvents = await CollectRangeAsync(apiClient, siteKey, chunkStart, chunkEnd, maxPages: 20, cancellationToken);
+                var (backfillEvents, _) = await CollectRangeAsync(apiClient, siteKey, chunkStart, chunkEnd, maxPages: 20, cancellationToken);
                 await ProcessAndSaveAsync(backfillEvents, repository, settings, siteKey, cancellationToken);
 
                 cursor = chunkStart;
@@ -385,22 +407,23 @@ public class ThreatCollectionService : BackgroundService
     }
 
     /// <summary>
-    /// Collect traffic flows and IPS events for a specific time range.
+    /// Collect traffic flows and IPS events for a specific time range. FlowsRead is false when a
+    /// traffic-flows read failed, so the range's flows may be incomplete.
     /// </summary>
-    private async Task<List<ThreatEvent>> CollectRangeAsync(
+    private async Task<(List<ThreatEvent> Events, bool FlowsRead)> CollectRangeAsync(
         UniFi.UniFiApiClient apiClient, string? siteKey,
         DateTimeOffset start, DateTimeOffset end,
         int maxPages, CancellationToken cancellationToken)
     {
         var allEvents = new List<ThreatEvent>();
 
-        var flowEvents = await CollectTrafficFlowsAsync(apiClient, ListsFor(siteKey), start, end, maxPages, cancellationToken);
+        var (flowEvents, flowsRead) = await CollectTrafficFlowsAsync(apiClient, ListsFor(siteKey), start, end, maxPages, cancellationToken);
         allEvents.AddRange(flowEvents);
 
         var ipsEvents = await CollectIpsEventsAsync(apiClient, start, end, cancellationToken);
         allEvents.AddRange(ipsEvents);
 
-        return allEvents;
+        return (allEvents, flowsRead);
     }
 
     /// <summary>
@@ -844,8 +867,9 @@ public class ThreatCollectionService : BackgroundService
     /// Pass 2 (blocked-only): Gets ALL blocked flows reliably since the API only returns blocked,
     ///   so pagination works through them efficiently.
     /// Deduplication happens in SaveEventsAsync via InnerAlertId.
+    /// Read is false when either pass failed; a failed pass 1 skips pass 2, since the window is read again.
     /// </summary>
-    private async Task<List<ThreatEvent>> CollectTrafficFlowsAsync(
+    private async Task<(List<ThreatEvent> Events, bool Read)> CollectTrafficFlowsAsync(
         UniFi.UniFiApiClient apiClient,
         Blocking.PublicListMatcher lists,
         DateTimeOffset start,
@@ -857,13 +881,15 @@ public class ThreatCollectionService : BackgroundService
 
         // Pass 1: Unfiltered - catches medium/high risk + sensitive port probes via FlowInterestFilter,
         // and allowed connections to the site's public block lists
-        var pass1 = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
+        var (pass1, pass1Read) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
             actionFilter: null, applyInterestFilter: true, cancellationToken, lists);
         events.AddRange(pass1);
+        if (!pass1Read)
+            return (events, false);
 
         // Pass 2: Blocked-only - ensures ALL blocked flows are captured regardless of pagination
         var pass1Ids = events.Select(e => e.InnerAlertId).ToHashSet();
-        var pass2 = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
+        var (pass2, pass2Read) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
             actionFilter: new[] { "blocked" }, applyInterestFilter: false, cancellationToken);
         events.AddRange(pass2.Where(e => !pass1Ids.Contains(e.InnerAlertId)));
         events = await DropLateRepliesAsync(apiClient, events, start, end, maxPages, cancellationToken);
@@ -872,7 +898,7 @@ public class ThreatCollectionService : BackgroundService
             _logger.LogDebug("Collected {Count} flow events (pass1={Pass1}, pass2={Pass2})",
                 events.Count, pass1.Count, pass2.Count);
 
-        return events;
+        return (events, pass2Read);
     }
 
     // How far back a reply's connection may have been opened. Long-lived connections (push, sync) send
@@ -946,7 +972,11 @@ public class ThreatCollectionService : BackgroundService
         return replies.Count == 0 ? events : events.Where(e => !replies.Contains(e)).ToList();
     }
 
-    private async Task<List<ThreatEvent>> CollectFlowsPassAsync(
+    /// <summary>
+    /// One pass over a range's traffic flows. Read is false only when a read failed (a timeout, an error,
+    /// no answer); a console that does not serve traffic flows (405) and the page fence both count as read.
+    /// </summary>
+    private async Task<(List<ThreatEvent> Events, bool Read)> CollectFlowsPassAsync(
         UniFi.UniFiApiClient apiClient,
         DateTimeOffset start,
         DateTimeOffset end,
@@ -961,6 +991,7 @@ public class ThreatCollectionService : BackgroundService
         // opens without reading the console's last hour again. Recorded only when the pass read it all.
         var forCache = actionFilter == null ? new List<UniFi.Models.UniFiTrafficFlow>() : null;
         var complete = false;
+        var failed = false;
 
         try
         {
@@ -971,7 +1002,10 @@ public class ThreatCollectionService : BackgroundService
                 var response = await apiClient.GetTrafficFlowsAsync(start, end, page, FlowPageSize,
                     actionFilter: actionFilter, cancellationToken: cancellationToken);
                 if (response.ValueKind == JsonValueKind.Undefined)
+                {
+                    failed = !apiClient.TrafficFlowsUnsupported;
                     break;
+                }
 
                 if (!response.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0)
                 {
@@ -1007,9 +1041,10 @@ public class ThreatCollectionService : BackgroundService
                 page++;
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             complete = false;
+            failed = true;
             _logger.LogDebug(ex, "Traffic flows collection pass failed (filter={Filter})",
                 actionFilter != null ? string.Join(",", actionFilter) : "none");
         }
@@ -1017,7 +1052,7 @@ public class ThreatCollectionService : BackgroundService
         if (complete && forCache != null)
             apiClient.FlowCache.Record(start, end, forCache, DateTimeOffset.UtcNow);
 
-        return events;
+        return (events, !failed);
     }
 
     private async Task<List<ThreatEvent>> CollectIpsEventsAsync(
