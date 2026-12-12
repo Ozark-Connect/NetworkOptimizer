@@ -1303,6 +1303,54 @@
         </div>
         }
         }
+
+        <div class="card cm-thresholds-card" style="margin-top: 1.5rem;" id="cm-thresholds-card">
+            <div class="card-header card-header-collapsible" @onclick="() => _cmThresholdsCollapsed = !_cmThresholdsCollapsed">
+                <h2 class="card-title">Cable Modem Alert Thresholds</h2>
+                <span class="issue-type-chevron">@(_cmThresholdsCollapsed ? "▼" : "▲")</span>
+            </div>
+            <div class="expand-wrapper @(!_cmThresholdsCollapsed ? "expanded" : "")">
+            <div class="expand-content">
+            <div class="card-body">
+                <p class="page-description">
+                    Thresholds for the <a href="/alerts?tab=rules">downstream power</a> alert.
+                    Leave a field blank to use the built-in default.
+                </p>
+
+                @* Save below is Site Operator, so the fields are too. *@
+                <fieldset class="threshold-fieldset" disabled="@(!_canOperate)">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="form-label">Downstream power low (dBmV)</label>
+                        <input type="number" class="form-control" min="@CmDsPowerMin" max="@CmDsPowerMax" step="0.1"
+                               placeholder="@PhCmDsLow" @bind="_cmDsPowerLow" @bind:after="ResetThresholdSavedFlags" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Downstream power high (dBmV)</label>
+                        <input type="number" class="form-control" min="@CmDsPowerMin" max="@CmDsPowerMax" step="0.1"
+                               placeholder="@PhCmDsHigh" @bind="_cmDsPowerHigh" @bind:after="ResetThresholdSavedFlags" />
+                    </div>
+                </div>
+                </fieldset>
+                <div class="input-with-button">
+                    <SiteOperatorOnly>
+                        <button class="btn btn-primary btn-sm" @onclick="SaveCmThresholdsAsync" disabled="@_savingCmThresholds">
+                        @(_savingCmThresholds ? "Saving..." : "Save thresholds")
+                    </button>
+                    </SiteOperatorOnly>
+                    @if (_cmThresholdsSaved)
+                    {
+                        <span class="form-help signal-good" style="align-self: center;">Saved</span>
+                    }
+                </div>
+                @if (_cmThresholdsError != null)
+                {
+                    <div class="form-error">@_cmThresholdsError</div>
+                }
+            </div>
+            </div>
+            </div>
+        </div>
     }
 
     @* ──────────────── Tab: ONT Stats ──────────────── *@
@@ -3364,6 +3412,7 @@
     private bool _scrollToFlakyPending;
     private bool _scrollToSfpThresholdsPending;
     private bool _scrollToOntThresholdsPending;
+    private bool _scrollToCmThresholdsPending;
     private bool _scrollToDeviceTempPending;
     private bool _thresholdExpandApplied;
     private bool _forceExpandFlaky;
@@ -3450,6 +3499,12 @@
             {
                 _sfpThresholdsCollapsed = false;
                 _scrollToSfpThresholdsPending = true;
+                _thresholdExpandApplied = true;
+            }
+            else if (_activeTab == "cm" && ExpandParam == "cm-thresholds")
+            {
+                _cmThresholdsCollapsed = false;
+                _scrollToCmThresholdsPending = true;
                 _thresholdExpandApplied = true;
             }
             else if (_activeTab == "ont" && ExpandParam == "ont-thresholds")
@@ -3647,6 +3702,7 @@
         _showStarlinkTab = settings.ShowStarlinkTab;
         _tabVisibilityLoaded = true;
         LoadSfpThresholdInputs(settings);
+        LoadCmThresholdInputs(settings);
         await LoadTargetsAsync();
 
         var cmConfigs = await CmMonitorService.GetConfigsAsync();
@@ -3878,6 +3934,8 @@
         _tempThresholdsSaved = false;
         _sfpThresholdsSaved = false;
         _ontThresholdsSaved = false;
+        _cmThresholdsSaved = false;
+        _cmThresholdsError = null;
     }
 
     private static string DefaultTempPlaceholder =>
@@ -4048,6 +4106,65 @@
             StateHasChanged();
         }
     }
+
+    // Cable Modem Alert Thresholds card (bottom of the CM Stats tab).
+    private double? _cmDsPowerLow, _cmDsPowerHigh;
+    private bool _cmThresholdsCollapsed = true;
+    private bool _savingCmThresholds;
+    private bool _cmThresholdsSaved;
+    private string? _cmThresholdsError;
+
+    private static string PhCmDsLow => NetworkOptimizer.Web.Services.Monitoring.CmDsPowerRange.DefaultLowDbmv.ToString("0.#");
+    private static string PhCmDsHigh => NetworkOptimizer.Web.Services.Monitoring.CmDsPowerRange.DefaultHighDbmv.ToString("0.#");
+    private static double CmDsPowerMin => NetworkOptimizer.Web.Services.Monitoring.CmDsPowerRange.MinDbmv;
+    private static double CmDsPowerMax => NetworkOptimizer.Web.Services.Monitoring.CmDsPowerRange.MaxDbmv;
+
+    private void LoadCmThresholdInputs(MonitoringSettings settings)
+    {
+        _cmDsPowerLow = settings.CmDsPowerLowDbmv;
+        _cmDsPowerHigh = settings.CmDsPowerHighDbmv;
+    }
+
+    /// <summary>Persists the downstream power alert range. Blank fields use the defaults.</summary>
+    private async Task SaveCmThresholdsAsync()
+    {
+        _cmThresholdsSaved = false;
+        _cmThresholdsError = null;
+        var range = new NetworkOptimizer.Web.Services.Monitoring.CmDsPowerRange(
+            _cmDsPowerLow ?? NetworkOptimizer.Web.Services.Monitoring.CmDsPowerRange.DefaultLowDbmv,
+            _cmDsPowerHigh ?? NetworkOptimizer.Web.Services.Monitoring.CmDsPowerRange.DefaultHighDbmv);
+        if (range.LowDbmv < CmDsPowerMin || range.HighDbmv > CmDsPowerMax || !range.IsValid)
+        {
+            _cmThresholdsError = CmThresholdsRangeError;
+            return;
+        }
+
+        _savingCmThresholds = true;
+        StateHasChanged();
+        try
+        {
+            var settings = await MonitoringSettings.SaveCmThresholdsAsync(_cmDsPowerLow, _cmDsPowerHigh);
+            LoadCmThresholdInputs(settings);
+            _cmThresholdsSaved = true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            _cmThresholdsError = CmThresholdsRangeError;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Saving the cable modem alert thresholds failed");
+            _cmThresholdsError = "Could not save the thresholds.";
+        }
+        finally
+        {
+            _savingCmThresholds = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string CmThresholdsRangeError =>
+        $"Enter values from {CmDsPowerMin:0} to {CmDsPowerMax:0} dBmV, with low at least {2 * NetworkOptimizer.Web.Services.Monitoring.CmDsPowerRange.ClearMarginDb:0} dBmV below high.";
 
     private async Task SetMonitoringEnabled(bool enabled)
     {
@@ -6828,6 +6945,11 @@
         {
             _scrollToSfpThresholdsPending = false;
             await ScrollToElementAsync("sfp-thresholds-card");
+        }
+        if (_scrollToCmThresholdsPending && _activeTab == "cm")
+        {
+            _scrollToCmThresholdsPending = false;
+            await ScrollToElementAsync("cm-thresholds-card");
         }
         if (_scrollToOntThresholdsPending && _activeTab == "ont")
         {

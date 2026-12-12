@@ -134,6 +134,15 @@ public class MonitoringSettings
     public double? SfpTempHighGenericC { get; set; }
 
     /// <summary>
+    /// Cable modem downstream power alert range (dBmV). Null means the built-in default
+    /// (CmDsPowerRange.Defaults). Some ISPs run downstream hotter than the usual guideline on purpose.
+    /// </summary>
+    public double? CmDsPowerLowDbmv { get; set; }
+
+    /// <summary>Upper end of the cable modem downstream power alert range (dBmV). Null means the default.</summary>
+    public double? CmDsPowerHighDbmv { get; set; }
+
+    /// <summary>
     /// Ignore the SFP ONT DDM read artifact: one poll where temperature and RX power jump together
     /// and the next returns. Off by default - it drops readings, so it is the operator's call.
     /// </summary>
