@@ -1215,14 +1215,21 @@
                         <div class="form-row">
                             <div class="form-group">
                                 <label class="form-label">Event Type Pattern</label>
-                                <input type="text" class="form-control" @bind="_ruleEventPattern" placeholder="e.g., audit.* or wan.speed_degradation" />
+                                <input type="text" class="form-control" @bind="_ruleEventPattern" @bind:event="oninput" placeholder="e.g., audit.* or wan.speed_degradation" />
                                 <small class="form-text">Use <code>category.*</code> for wildcards (e.g., <code>audit.*</code> matches all audit events) - <a href="#" @onclick="() => _showEventTypeKey = true" @onclick:preventDefault style="color: var(--info-color);">View all event types</a></small>
+                                @if (ThresholdLink(_ruleEventPattern.Trim()) is { } editorLink)
+                                {
+                                    <small class="form-text">This alert's thresholds are set on the @editorLink.Card card. <a href="@($"/monitoring?tab={editorLink.Tab}&expand={editorLink.Expand}")" style="color: var(--info-color);">Configure thresholds</a></small>
+                                }
                             </div>
+                            @if (ThresholdLink(_ruleEventPattern.Trim()) is null)
+                            {
                             <div class="form-group">
-                                <label class="form-label">Threshold % <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Only applies to percent-based rules like Gateway CPU/Memory or speed degradation. Optical and temperature thresholds (SFP, ONT, Device temperature) are set on their Monitoring card instead - use the link icon next to the rule name in the table above.">?</span></label>
+                                <label class="form-label">Threshold % <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Only applies to percent-based rules like Gateway CPU/Memory or speed degradation. Optical, temperature, and cable modem power thresholds (SFP, ONT, device temperature, cable modem downstream power) are set on their Monitoring card instead.">?</span></label>
                                 <input type="number" class="form-control" @bind="_ruleThresholdPercent" min="0" max="100" step="1" placeholder="Optional" />
                                 <small class="form-text">For degradation/regression rules: minimum % drop to trigger</small>
                             </div>
+                            }
                         </div>
                         <div class="form-row">
                             <div class="form-group">
@@ -2528,18 +2535,18 @@
 
     /// <summary>
     /// Maps an alert rule to the Monitoring tab + threshold card that configures it, for the
-    /// deep-link icon shown next to the rule name. Returns null for rules with no separate
+    /// deep-link icon shown next to the rule name and the link in the rule editor. Returns null for rules with no separate
     /// threshold card. ONT and cable modem rules only map when this site shows their tab.
     /// </summary>
-    private (string Tab, string Expand)? ThresholdLink(string eventTypePattern) => eventTypePattern switch
+    private (string Tab, string Expand, string Card)? ThresholdLink(string eventTypePattern) => eventTypePattern switch
     {
-        "monitoring.sfp_temperature" => ("sfp", "sfp-thresholds"),
-        "monitoring.sfp_rx_power" => ("sfp", "sfp-thresholds"),
-        "monitoring.sfp_tx_power" => ("sfp", "sfp-thresholds"),
-        "device.high_temperature" => ("devices", "device-temp-thresholds"),
-        "ont.rx_power_low" when _showOntTab => ("ont", "ont-thresholds"),
-        "ont.high_temperature" when _showOntTab => ("ont", "ont-thresholds"),
-        "cable_modem.ds_power_out_of_range" when _showCmTab => ("cm", "cm-thresholds"),
+        "monitoring.sfp_temperature" => ("sfp", "sfp-thresholds", "SFP Alert Thresholds"),
+        "monitoring.sfp_rx_power" => ("sfp", "sfp-thresholds", "SFP Alert Thresholds"),
+        "monitoring.sfp_tx_power" => ("sfp", "sfp-thresholds", "SFP Alert Thresholds"),
+        "device.high_temperature" => ("devices", "device-temp-thresholds", "Temperature Alert Thresholds"),
+        "ont.rx_power_low" when _showOntTab => ("ont", "ont-thresholds", "ONT Alert Thresholds"),
+        "ont.high_temperature" when _showOntTab => ("ont", "ont-thresholds", "ONT Alert Thresholds"),
+        "cable_modem.ds_power_out_of_range" when _showCmTab => ("cm", "cm-thresholds", "Cable Modem Alert Thresholds"),
         _ => null,
     };
 
