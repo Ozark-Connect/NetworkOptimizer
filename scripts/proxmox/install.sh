@@ -790,7 +790,7 @@ deploy_application() {
     network_mode: host
     volumes:
       - ./data:/app/data
-      - ./ssh-keys:/app/ssh-keys:ro
+      - ./ssh-keys:/app/ssh-keys
       - ./logs:/app/logs
     environment:
       - TZ=${TZ:-America/Chicago}
@@ -800,6 +800,9 @@ deploy_application() {
       - HOST_NAME=${HOST_NAME:-}
       - REVERSE_PROXIED_HOST_NAME=${REVERSE_PROXIED_HOST_NAME:-}
       - REVERSE_PROXIED_PORT=${REVERSE_PROXIED_PORT:-}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
+      - TRUSTED_PROXY_HOPS=${TRUSTED_PROXY_HOPS:-}
+      - TRUST_CF_CONNECTING_IP=${TRUST_CF_CONNECTING_IP:-}
       - OPENSPEEDTEST_PORT=${OPENSPEEDTEST_PORT:-3005}
       - OPENSPEEDTEST_HOST=${OPENSPEEDTEST_HOST:-}
       - OPENSPEEDTEST_HTTPS=${OPENSPEEDTEST_HTTPS:-false}
@@ -830,12 +833,20 @@ deploy_application() {
       - OPENSPEEDTEST_HTTPS_PORT=${OPENSPEEDTEST_HTTPS_PORT:-443}
       - REVERSE_PROXIED_HOST_NAME=${REVERSE_PROXIED_HOST_NAME:-}
       - REVERSE_PROXIED_PORT=${REVERSE_PROXIED_PORT:-}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
+      - TRUSTED_PROXY_HOPS=${TRUSTED_PROXY_HOPS:-}
+      - TRUST_CF_CONNECTING_IP=${TRUST_CF_CONNECTING_IP:-}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 '
     local encoded_compose
     encoded_compose=$(echo "$compose_content" | base64 -w 0)
@@ -887,7 +898,11 @@ REVERSE_PROXIED_HOST_NAME=${APP_REVERSE_PROXY_HOST}"
         env_content="${env_content}
 
 # Traefik handles public access - bind app to localhost only
-BIND_LOCALHOST_ONLY=true"
+BIND_LOCALHOST_ONLY=true
+
+# Traefik runs on this host: trust its forwarded headers, so the audit log and
+# login rate limiting see each client's address, not the proxy's
+TRUSTED_PROXIES=127.0.0.1,::1"
     fi
 
     if [[ "$APP_GEOLOCATION" == "true" ]]; then
@@ -1082,7 +1097,7 @@ show_completion() {
         echo -e "  1. Open ${CY}http://${container_ip}:8042${CL}"
     fi
     echo -e "  2. Log in with the auto-generated password (or the one you set)"
-    echo -e "  3. Go to Settings and connect to your UniFi controller"
+    echo -e "  3. Go to Settings - Connection and connect to your UniFi Console"
     echo -e "  4. Run your first Security Audit!"
 
     echo -e "\n${BLD}Documentation:${CL}"
