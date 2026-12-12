@@ -1217,17 +1217,19 @@
                                 <label class="form-label">Event Type Pattern</label>
                                 <input type="text" class="form-control" @bind="_ruleEventPattern" @bind:event="oninput" placeholder="e.g., audit.* or wan.speed_degradation" />
                                 <small class="form-text">Use <code>category.*</code> for wildcards (e.g., <code>audit.*</code> matches all audit events) - <a href="#" @onclick="() => _showEventTypeKey = true" @onclick:preventDefault style="color: var(--info-color);">View all event types</a></small>
-                                @if (ThresholdLink(_ruleEventPattern.Trim()) is { } editorLink)
-                                {
-                                    <small class="form-text">This alert's thresholds are set on the @editorLink.Card card. <a href="@($"/monitoring?tab={editorLink.Tab}&expand={editorLink.Expand}")" style="color: var(--info-color);">Configure thresholds</a></small>
-                                }
                             </div>
-                            @if (ThresholdLink(_ruleEventPattern.Trim()) is null)
+                            @if (ThresholdLink(_ruleEventPattern.Trim()) is { } editorLink)
                             {
                             <div class="form-group">
-                                <label class="form-label">Threshold % <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Only applies to percent-based rules like Gateway CPU/Memory or speed degradation. Optical, temperature, and cable modem power thresholds (SFP, ONT, device temperature, cable modem downstream power) are set on their Monitoring card instead.">?</span></label>
+                                <label class="form-label">Threshold</label>
+                                <p class="form-text" style="margin-top: 0;">This alert's thresholds are set on the @editorLink.Card card. <a href="@($"/monitoring?tab={editorLink.Tab}&expand={editorLink.Expand}")" style="color: var(--info-color);">Configure thresholds</a></p>
+                            </div>
+                            }
+                            else if (PercentThresholdLabel(_ruleEventPattern.Trim()) is { } percentLabel)
+                            {
+                            <div class="form-group">
+                                <label class="form-label">@percentLabel</label>
                                 <input type="number" class="form-control" @bind="_ruleThresholdPercent" min="0" max="100" step="1" placeholder="Optional" />
-                                <small class="form-text">For degradation/regression rules: minimum % drop to trigger</small>
                             </div>
                             }
                         </div>
@@ -2549,6 +2551,30 @@
         "cable_modem.ds_power_out_of_range" when _showCmTab => ("cm", "cm-thresholds", "Cable Modem Alert Thresholds"),
         _ => null,
     };
+
+    /// <summary>Event types that carry a drop (<c>drop_percent</c>) the rule's Threshold % is checked against.</summary>
+    private static readonly string[] DropPercentEventTypes =
+        ["audit.score_dropped", "wan.speed_degradation", "speedtest.regression", "speedtest.client_regression"];
+
+    /// <summary>Event types that carry a usage reading (<c>value_percent</c>) the rule's Threshold % is checked against.</summary>
+    private static readonly string[] UsagePercentEventTypes = ["device.gateway_high_cpu", "device.gateway_high_memory"];
+
+    /// <summary>
+    /// The Threshold % field's label for a pattern, or null when no event it matches reads Threshold %
+    /// (the field is then hidden). A pattern covering both kinds gets the generic label.
+    /// </summary>
+    private static string? PercentThresholdLabel(string pattern)
+    {
+        var drop = DropPercentEventTypes.Any(e => AlertRuleEvaluator.MatchesEventType(e, pattern));
+        var usage = UsagePercentEventTypes.Any(e => AlertRuleEvaluator.MatchesEventType(e, pattern));
+        return (drop, usage) switch
+        {
+            (true, true) => "Threshold %",
+            (true, false) => "Minimum drop %",
+            (false, true) => "Usage at or above %",
+            _ => null,
+        };
+    }
 
     protected override async Task OnInitializedAsync()
     {
