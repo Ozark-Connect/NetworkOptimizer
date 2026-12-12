@@ -70,6 +70,18 @@ public class FeedWriteCadenceTests
         Assert.False(BlockAllowlist.IsAllowlistReason(allowlist.ExemptsRange("192.0.2.1")));
     }
 
+    [Fact]
+    public void CloudflareRanges_AreNotTheSitesOwnSkip()
+    {
+        var allowlist = new BlockAllowlist("198.51.100.7", [], ["203.0.113.5"], null);
+        Assert.True(allowlist.OverlapsSiteOwn("198.51.100.7"));
+        Assert.True(allowlist.OverlapsSiteOwn("203.0.113.0/24"));
+        // Exempt (Cloudflare's 104.16.0.0/13), but upstream's to change, not the site's.
+        Assert.NotNull(allowlist.ExemptsRange("104.16.1.1"));
+        Assert.False(allowlist.OverlapsSiteOwn("104.16.1.1"));
+        Assert.False(allowlist.OverlapsSiteOwn("104.16.0.0/24"));
+    }
+
     [Theory]
     [InlineData(null, 120)]
     [InlineData("10", 30)]

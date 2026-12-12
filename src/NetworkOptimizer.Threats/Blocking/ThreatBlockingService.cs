@@ -617,7 +617,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             {
                 if (allowlist.ExemptsRange(listed) is { } exempt)
                 {
-                    if (BlockAllowlist.IsAllowlistReason(exempt)) own.Add($"skip:{listed}");
+                    if (BlockAllowlist.IsAllowlistReason(exempt) && allowlist.OverlapsSiteOwn(listed)) own.Add($"skip:{listed}");
                     continue;
                 }
                 var pieces = CutAroundProbed(listed, probed);

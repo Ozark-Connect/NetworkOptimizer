@@ -43,6 +43,8 @@ public sealed class BlockAllowlist
     private readonly List<string> _ranges = [];
     private readonly List<System.Net.IPNetwork> _networks = [];
     private readonly HashSet<string> _exact = new(StringComparer.OrdinalIgnoreCase);
+    // The site's own entries (its list, WAN addresses, filters), without Cloudflare's ranges.
+    private readonly List<System.Net.IPNetwork> _own = [];
 
     /// <param name="userList">The site's own allowlist setting.</param>
     /// <param name="filters">The site's noise filters; source-wide Trusted User and Infrastructure ones exempt their source.</param>
@@ -51,31 +53,48 @@ public sealed class BlockAllowlist
     public BlockAllowlist(string? userList, IEnumerable<ThreatNoiseFilter>? filters = null,
         IEnumerable<string>? wanAddresses = null, IEnumerable<string>? cloudflareRanges = null)
     {
-        foreach (var entry in (cloudflareRanges ?? CloudflareRanges).Concat(ParseList(userList)).Concat(wanAddresses ?? []))
+        foreach (var entry in cloudflareRanges ?? CloudflareRanges)
             Add(entry);
+        foreach (var entry in ParseList(userList).Concat(wanAddresses ?? []))
+            Add(entry, own: true);
         // Only a filter on the whole source exempts it: one scoped to a port or destination vouches
         // for that traffic alone.
         foreach (var f in filters ?? [])
         {
             if (f.Enabled && f.Category != ThreatFilterCategory.Noise && !string.IsNullOrWhiteSpace(f.SourceIp) &&
                 f.DestIp == null && f.DestPort == null)
-                Add(f.SourceIp.Trim());
+                Add(f.SourceIp.Trim(), own: true);
         }
     }
 
-    private void Add(string entry)
+    private void Add(string entry, bool own = false)
     {
+        System.Net.IPNetwork? network = null;
         if (entry.Contains('/'))
         {
             _ranges.Add(entry);
-            if (System.Net.IPNetwork.TryParse(entry, out var n)) _networks.Add(n);
+            if (System.Net.IPNetwork.TryParse(entry, out var n)) network = n;
         }
         else
         {
             _exact.Add(entry);
             if (System.Net.IPAddress.TryParse(entry, out var a))
-                _networks.Add(new System.Net.IPNetwork(a, a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 128 : 32));
+                network = new System.Net.IPNetwork(a, a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 128 : 32);
         }
+        if (network is not { } net) return;
+        _networks.Add(net);
+        if (own) _own.Add(net);
+    }
+
+    /// <summary>
+    /// True when a public list's IP or CIDR overlaps the site's own entries (its list, WAN addresses, trusted
+    /// filters), not only Cloudflare's ranges, which change with upstream lists rather than with the site.
+    /// </summary>
+    public bool OverlapsSiteOwn(string entry)
+    {
+        if (System.Net.IPAddress.TryParse(entry, out var a))
+            entry = $"{a}/{(a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 128 : 32)}";
+        return System.Net.IPNetwork.TryParse(entry, out var range) && _own.Any(n => Overlaps(range, n));
     }
 
     private const string OnAllowlist = "on the allowlist";
