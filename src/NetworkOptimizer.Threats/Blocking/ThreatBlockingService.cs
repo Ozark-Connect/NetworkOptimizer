@@ -363,7 +363,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         IReadOnlyList<string> feedsOut = [];
         IReadOnlyList<string> consoleFeeds = [];
         IReadOnlyList<string> consoleFeedsOut = [];
-        IReadOnlyList<System.Net.IPAddress> probed = [];
+        var feedsOwn = "";
 
         // Off sends nothing. Dry Run sends only manual blocks and no public lists: automatic blocks
         // enforced before the switch to Dry Run stay Enforced in the table, so Enforced alone is not enough.
@@ -391,9 +391,10 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             // devices reaching them are flagged, and the first Enforce has them at once.
             // The site's own blocks come first in what UniFi Network's Network Lists hold.
             var pool = services.GetService<IBlockListPool>() is { } pools ? await pools.GetPoolAsync(site, ct) : "";
-            probed = services.GetService<IProbedAddressProvider>() is { } targets ? await targets.GetAsync(ct) : [];
+            var probed = services.GetService<IProbedAddressProvider>() is { } targets ? await targets.GetAsync(ct) : [];
             var set = await FeedEntriesAsync(site, pool, accessor, settings, allowlist, probed, MaxConsoleEntries - desired.Count, now, ct);
             _listMatchers[Key(site)] = set.Matcher;
+            feedsOwn = set.Own;
             if (settings.Mode == BlockingMode.Enforce)
             {
                 feeds = set.Entries;
@@ -416,7 +417,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             ForgetGatewayWrites(site);
         await ReconcileTargetsAsync(site, services, accessor, settings, desired, feeds, now, ct);
         await EnsureZonePoliciesAsync(site, services, settings, now, ct);
-        await ReconcileGatewayFeedsAsync(site, services, settings, consoleFeeds, consoleFeedsOut, desired.Count, probed, now, ct);
+        await ReconcileGatewayFeedsAsync(site, services, settings, consoleFeeds, consoleFeedsOut, desired.Count, feedsOwn, now, ct);
         await ReconcileGatewayExceptionsAsync(site, services, settings, exceptions, now, ct);
         await EnsureSourcePoliciesNewOnlyAsync(site, services, settings, now, ct);
     }
@@ -596,6 +597,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var outbound = new Dictionary<string, PublicBlockList>(StringComparer.OrdinalIgnoreCase);
         var perList = new List<(PublicBlockList List, List<string> Entries)>();
+        // What the site's own inputs do to the lists: which chosen lists have entries, and the entries its
+        // allowlist skips or its latency targets cut. A change here is written to the console at once.
+        var own = new SortedSet<string>(StringComparer.Ordinal);
         var dropped = 0;
         var cut = 0;
         // Outbound lists first, so an entry on several lists is credited to the one that alerts; then by
@@ -607,11 +611,21 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
                 : null;
             var kept = new List<string>();
             perList.Add((list, kept));
-            foreach (var listed in await _lists.GetAsync(list.Id, accessor, now, ct, token, pool))
+            var fetched = await _lists.GetAsync(list.Id, accessor, now, ct, token, pool);
+            if (fetched.Count > 0) own.Add($"has:{list.Id}");
+            foreach (var listed in fetched)
             {
-                if (allowlist.ExemptsRange(listed) != null) continue;
+                if (allowlist.ExemptsRange(listed) is { } exempt)
+                {
+                    if (BlockAllowlist.IsAllowlistReason(exempt)) own.Add($"skip:{listed}");
+                    continue;
+                }
                 var pieces = CutAroundProbed(listed, probed);
-                if (pieces.Count != 1 || pieces[0] != listed) cut++;
+                if (pieces.Count != 1 || pieces[0] != listed)
+                {
+                    cut++;
+                    own.Add($"cut:{listed}>{string.Join('+', pieces)}");
+                }
                 foreach (var entry in pieces)
                 {
                     if (all.Contains(entry)) continue;
@@ -646,7 +660,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             all.Order(StringComparer.OrdinalIgnoreCase).ToList(),
             outbound.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList(),
             console.Order(StringComparer.OrdinalIgnoreCase).ToList(),
-            consoleOut.Order(StringComparer.OrdinalIgnoreCase).ToList());
+            consoleOut.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            string.Join(",", own));
     }
 
     /// <summary>
@@ -700,9 +715,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
     /// agent; and the shares of both that fit UniFi Network's Network Lists.
     /// </summary>
     private sealed record FeedSet(PublicListMatcher Matcher, IReadOnlyList<string> Entries, IReadOnlyList<string> Outbound,
-        IReadOnlyList<string> ConsoleEntries, IReadOnlyList<string> ConsoleOutbound)
+        IReadOnlyList<string> ConsoleEntries, IReadOnlyList<string> ConsoleOutbound, string Own)
     {
-        public static readonly FeedSet Empty = new(PublicListMatcher.Empty, [], [], [], []);
+        public static readonly FeedSet Empty = new(PublicListMatcher.Empty, [], [], [], [], "");
     }
 
     private readonly ConcurrentDictionary<string, PublicListMatcher> _listMatchers = new();
@@ -730,22 +745,23 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         && desiredCount + last.Count <= MaxConsoleEntries
         && now - last.At < every;
 
-    // The site's own inputs to its public-list Network Lists: a change here is the user's and is written at once.
-    // Trusted Sources and blocking settings saves already arrive as console sync requests.
-    internal static string FeedLocalInputs(IEnumerable<string> lists, bool outbound, IEnumerable<System.Net.IPAddress> probed) =>
+    // The site's own inputs to its public-list Network Lists: a change here is written at once. `own` is what the
+    // allowlist and the latency targets do to the lists, and which lists have entries, so a trusted site's new
+    // address or a list's first download counts, and a latency target that resolves to a new unlisted address does not.
+    internal static string FeedLocalInputs(IEnumerable<string> lists, bool outbound, string own) =>
         string.Join(",", lists.Order()) + (outbound ? "|out|" : "|in|")
-        + string.Join(",", probed.Select(p => p.ToString()).Order(StringComparer.Ordinal));
+        + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(own)))[..16];
 
     // Public lists go to their own Network Lists: a change of the site's own inputs at once, upstream list churn
     // at most every FeedConsoleMinutes (each write reprovisions the gateway).
     private async Task ReconcileGatewayFeedsAsync(string? site, IServiceProvider services, BlockingSettings settings,
-        IReadOnlyList<string> feeds, IReadOnlyList<string> feedsOut, int desiredCount, IReadOnlyList<System.Net.IPAddress> probed,
+        IReadOnlyList<string> feeds, IReadOnlyList<string> feedsOut, int desiredCount, string own,
         DateTime now, CancellationToken ct)
     {
         var wanted = settings.Mode == BlockingMode.Enforce && settings.TargetGateway ? feeds : [];
         // Part of the fingerprint, so turning outbound blocking on fills its groups on the next write.
         var wantedOut = wanted.Count > 0 && settings.FeedsOutbound ? feedsOut : [];
-        var local = wanted.Count == 0 ? "" : FeedLocalInputs(settings.Feeds, settings.FeedsOutbound, probed);
+        var local = wanted.Count == 0 ? "" : FeedLocalInputs(settings.Feeds, settings.FeedsOutbound, own);
         var fingerprint = string.Join(",", wanted) + "|" + string.Join(",", wantedOut);
         var known = _feedsSent.TryGetValue(Key(site), out var last);
         if (known && last.Ok && last.Fingerprint == fingerprint) return;
@@ -1030,8 +1046,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             var feedTarget = target as IFeedBlockTarget;
             if (feedTarget != null) feedTarget.Feeds = feeds;
             var result = await target.SyncAsync(desired, ct);
-            // A changed set reprovisions the gateway; an unchanged one (the hourly resync) writes nothing.
-            if (kind == BlockTargetKind.Gateway && result.Ok && (!known || last.Fingerprint != targetFingerprint))
+            // A changed set reprovisions the gateway, as does one a failed write left unsent; an unchanged one
+            // (the hourly resync) writes nothing.
+            if (kind == BlockTargetKind.Gateway && result.Ok && (!known || !last.Ok || last.Fingerprint != targetFingerprint))
                 _blocksWrittenAt[Key(site)] = now;
             _sent[key] = (targetFingerprint, now, result.Ok, !result.Ok || desired.Count > 0 || (feedTarget != null && feeds.Count > 0));
             _status[key] = new BlockTargetStatus(kind, now, result.Ok, result.Count, result.Error);
