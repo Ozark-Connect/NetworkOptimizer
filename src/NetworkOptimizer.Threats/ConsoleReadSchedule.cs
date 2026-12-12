@@ -19,6 +19,12 @@ internal sealed class ConsoleReadSchedule
     // the slack a 5-minute interval reads every 6 minutes.
     private static readonly TimeSpan Slack = TimeSpan.FromSeconds(30);
 
+    /// <summary>The least time between a console read and one a caller forces ahead of the interval.</summary>
+    public static readonly TimeSpan ForcedReadFloor = TimeSpan.FromMinutes(1);
+
+    // A page that asks every 30 seconds lands a little short of a whole minute on its second ask.
+    private static readonly TimeSpan ForcedSlack = TimeSpan.FromSeconds(5);
+
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastRead = new();
 
     /// <summary>The saved Background Collection Interval in minutes, or the default when unsaved or invalid.</summary>
@@ -28,6 +34,13 @@ internal sealed class ConsoleReadSchedule
     /// <summary>True when the site's console has not been read within <paramref name="interval"/>.</summary>
     public bool IsDue(string site, DateTimeOffset now, TimeSpan interval) =>
         !_lastRead.TryGetValue(site, out var last) || now - last >= interval - Slack;
+
+    /// <summary>
+    /// True when a forced read may run: the site's console has not been read within
+    /// <see cref="ForcedReadFloor"/>. An open page asking again and again then reads once a minute at most.
+    /// </summary>
+    public bool IsForcedDue(string site, DateTimeOffset now) =>
+        !_lastRead.TryGetValue(site, out var last) || now - last >= ForcedReadFloor - ForcedSlack;
 
     /// <summary>Records a console read for the site at <paramref name="now"/>.</summary>
     public void MarkRead(string site, DateTimeOffset now) => _lastRead[site] = now;
