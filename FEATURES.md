@@ -749,6 +749,7 @@ Set up in **Settings - Security & Alerts**, per site.
   - Up to 100,000 entries per site, least useful lists cut first
   - Optional outbound block keeps an infected device from reaching its botnet command server (attacker lists stay inbound only)
   - A device reaching a listed address raises an alert, Detection Only included
+  - Without an On-Site Agent on the gateway, list changes reach UniFi Network every 2 hours by default (**Update UniFi Network every**, 30 minutes to 24 hours), so the gateway reprovisions less; your own changes and detected attackers still apply at once
 - **Exceptions** - let traffic through the public lists, Outbound or Inbound, by device, address, protocol, and port
   - Optional expiry and note; sources Automatic Blocking blocks itself stay blocked
   - Add one from **Public Block List Drops**, an address's details, or a device's drill-down
