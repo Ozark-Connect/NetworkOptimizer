@@ -282,6 +282,32 @@ public class FirmwareRolloutServiceTests
     }
 
     [Fact]
+    public async Task BuildPreviewAsync_APinScopedToOneDeviceOverridesThatDevicesExclusion()
+    {
+        using var harness = HarnessWithTwoAps();
+        var pin = new RolloutBuildPin(FirmwareUrlKind.Device, "SKU-AP1", "0.9.8", "https://example.test/SKU-AP1-0.9.8.bin",
+            Macs: [ApMac]);
+        var settings = Settings(s => s.ExclusionsJson = $"{{\"macs\":[\"{ApMac}\",\"{PeerMac}\"]}}");
+
+        var preview = await harness.Service.BuildPreviewAsync(settings, pin: pin);
+
+        LiveMacs(preview).Should().Equal(ApMac);
+        settings.ExclusionsJson.Should().Contain(ApMac, "the standing exclusion stays stored");
+    }
+
+    [Fact]
+    public async Task BuildPreviewAsync_AnUnscopedPinKeepsExclusions()
+    {
+        using var harness = HarnessWithTwoAps();
+        var pin = new RolloutBuildPin(FirmwareUrlKind.Device, "SKU-AP1", "0.9.8", "https://example.test/SKU-AP1-0.9.8.bin");
+
+        var preview = await harness.Service.BuildPreviewAsync(
+            Settings(s => s.ExclusionsJson = $"{{\"macs\":[\"{ApMac}\"]}}"), pin: pin);
+
+        LiveMacs(preview).Should().NotContain(ApMac);
+    }
+
+    [Fact]
     public async Task BuildPreviewAsync_APinScopedToOneDevicePlansNoConsoleUpdate()
     {
         using var harness = CloudGatewayHarness();

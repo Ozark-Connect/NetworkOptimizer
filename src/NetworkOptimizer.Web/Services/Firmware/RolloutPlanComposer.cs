@@ -10,7 +10,10 @@ namespace NetworkOptimizer.Web.Services.Firmware;
 /// <param name="Console">The console as it answered at plan time, or null when it did not.</param>
 /// <param name="UniFiOsPinned">True when the UniFi OS target is a build chosen by hand.</param>
 /// <param name="NetworkAppPinned">True when the Network application target is a build chosen by hand.</param>
-/// <param name="PinnedDevicesOnly">True when a pin names its devices: the plan installs it on them alone, with no console update.</param>
+/// <param name="PinnedMacs">
+/// The devices a pin names, when it names any: the plan installs it on them alone, with no console
+/// update, and their stored exclusions do not apply, because naming a device overrides a standing rule.
+/// </param>
 public sealed record RolloutPlanInputs(
     RolloutPlanningContext Context,
     FirmwareTimingEstimator Estimator,
@@ -23,7 +26,11 @@ public sealed record RolloutPlanInputs(
     bool NetworkAppChannelRefused = false,
     bool UniFiOsChannelRefused = false,
     IReadOnlyList<string>? StagingNotes = null,
-    bool PinnedDevicesOnly = false);
+    IReadOnlyList<string>? PinnedMacs = null)
+{
+    /// <summary>True when a pin names its devices.</summary>
+    public bool PinnedDevicesOnly => PinnedMacs is { Count: > 0 };
+}
 
 /// <summary>
 /// The one path a plan is built through, wizard and autopilot alike: refresh the catalog, freeze
@@ -127,7 +134,7 @@ public static class RolloutPlanComposer
             staging.AppRefused,
             staging.OsRefused,
             staging.Notes,
-            PinnedDevicesOnly: pin is { Kind: FirmwareUrlKind.Device, Macs.Count: > 0 });
+            PinnedMacs: pin is { Kind: FirmwareUrlKind.Device, Macs.Count: > 0 } ? pin.Macs : null);
     }
 
     /// <summary>
@@ -938,6 +945,7 @@ public static class RolloutPlanComposer
             CurrentConsoleChannel = inputs.CurrentChannel,
             Neighbors = inputs.Context.Neighbors,
             AdditionalExcludedMacs = additionalExcludedMacs ?? [],
+            ExclusionExemptMacs = inputs.PinnedMacs ?? [],
             NetworkAppUpdateAvailable = !inputs.PinnedDevicesOnly && !inputs.NetworkAppChannelRefused && HasNetworkAppUpdate(inputs.Console),
             UniFiOsUpdateAvailable = !inputs.PinnedDevicesOnly && !inputs.UniFiOsChannelRefused && HasUniFiOsUpdate(inputs.Console, settings.EffectiveUniFiOsChannel),
             NetworkAppFromVersion = inputs.Console?.NetworkApplication?.Version,
