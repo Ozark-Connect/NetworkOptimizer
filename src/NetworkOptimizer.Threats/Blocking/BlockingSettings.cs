@@ -51,6 +51,12 @@ public static class BlockingSettingKeys
     /// </summary>
     public const string ConsoleSyncHour = "blocking.console_sync_hour";
 
+    /// <summary>
+    /// Minutes between writes of the public lists to UniFi Network's Network Lists when the lists change upstream.
+    /// Each write reprovisions the gateway; a gateway agent blocks list changes as they arrive instead.
+    /// </summary>
+    public const string FeedConsoleMinutes = "blocking.feeds_console_minutes";
+
     public const string TargetGateway = "blocking.target.gateway";
     public const string TargetWaf = "blocking.target.waf";
     public const string TargetCloudflare = "blocking.target.cloudflare";
@@ -105,11 +111,16 @@ public sealed record BlockingSettings
     /// <summary>See <see cref="BlockingSettingKeys.ConsoleSyncHour"/>.</summary>
     public int ConsoleSyncHour { get; init; } = 3;
 
+    /// <summary>See <see cref="BlockingSettingKeys.FeedConsoleMinutes"/>.</summary>
+    public int FeedConsoleMinutes { get; init; } = 120;
+
     public const int MinThreshold = 1;
     public const int MaxThreshold = 1000;
     public const int MaxWindowMinutes = 1440;
     public const int MaxBanMinutes = 10080;
     public const int MaxMaxEntries = 10000;
+    public const int MinFeedConsoleMinutes = 30;
+    public const int MaxFeedConsoleMinutes = 1440;
 
     /// <summary>
     /// Reads a site's settings (null = default site), falling back to defaults. The WAF target
@@ -151,6 +162,7 @@ public sealed record BlockingSettings
             TargetWaf = Bool(await get(BlockingSettingKeys.TargetWaf), false),
             TargetCloudflare = Bool(await get(BlockingSettingKeys.TargetCloudflare), false),
             ConsoleSyncHour = Int(await get(BlockingSettingKeys.ConsoleSyncHour), d.ConsoleSyncHour, 0, 23),
+            FeedConsoleMinutes = Int(await get(BlockingSettingKeys.FeedConsoleMinutes), d.FeedConsoleMinutes, MinFeedConsoleMinutes, MaxFeedConsoleMinutes),
         };
     }
 

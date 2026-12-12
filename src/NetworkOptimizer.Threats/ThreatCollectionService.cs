@@ -3,13 +3,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NetworkOptimizer.Alerts.Events;
+using NetworkOptimizer.Core;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Threats.Analysis;
 using NetworkOptimizer.Threats.Enrichment;
 using NetworkOptimizer.Threats.Interfaces;
 using NetworkOptimizer.Threats.Models;
 using NetworkOptimizer.Threats.Waf;
-using NetworkOptimizer.Core;
 
 namespace NetworkOptimizer.Threats;
 
@@ -29,12 +29,16 @@ public class ThreatCollectionService : BackgroundService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IUniFiClientAccessor _uniFiClientAccessor;
 
-    // Configurable via SystemSettings (defaults)
-    private int _pollIntervalMinutes = 1;
+    // Configurable via SystemSettings (defaults). The poll interval paces console reads only.
+    private int _pollIntervalMinutes = ConsoleReadSchedule.DefaultIntervalMinutes;
     private int _retentionDays = 90;
+    private readonly ConsoleReadSchedule _consoleReads = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateOnly> _purgedOn = new();
 
     // On-demand trigger: released by TriggerCollection(), waited on during poll sleep
     private readonly SemaphoreSlim _triggerSignal = new(0, 1);
+    // Set by TriggerCollection: the next cycle may read each site's console before its interval is up.
+    private int _consoleReadRequested;
     // Per-site progress state. The collection loop fans out over sites, so these
     // must be keyed by site or the dashboard shows whichever site the loop touched last.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _collectedSites = new();
@@ -63,6 +67,7 @@ public class ThreatCollectionService : BackgroundService
     // Outbound drops gateway agents reported, saved with each site's next cycle so they run through
     // the same tagging, de-duplication, and alerting as collected flows ("" = default site).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<ThreatEvent>> _gatewayDrops = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, FlowSyncHold> _flowSyncHolds = new();
 
     public ThreatCollectionService(
         IServiceScopeFactory scopeFactory,
@@ -106,10 +111,21 @@ public class ThreatCollectionService : BackgroundService
         string.IsNullOrEmpty(siteKey) || siteKey == DefaultSiteKey ? baseKey : $"{baseKey}:{siteKey}";
 
     /// <summary>
-    /// Signal the background loop to run a collection cycle immediately.
+    /// Signal the background loop to run a collection cycle immediately. The cycle reads a site's console
+    /// ahead of its interval only when its last read is a minute old (<see cref="ConsoleReadSchedule.ForcedReadFloor"/>).
     /// Safe to call from anywhere (dashboard, API, etc.). No-op if already running.
     /// </summary>
     public void TriggerCollection()
+    {
+        Interlocked.Exchange(ref _consoleReadRequested, 1);
+        TriggerLocalCollection();
+    }
+
+    /// <summary>
+    /// Signal the background loop to run a cycle now for the work that does not read the console
+    /// (WAF events and status, gateway-agent drops); console reads keep their interval.
+    /// </summary>
+    public void TriggerLocalCollection()
     {
         // TryRelease: if semaphore is already at 1, this is a no-op (avoids SemaphoreFullException)
         try { _triggerSignal.Release(); }
@@ -143,7 +159,7 @@ public class ThreatCollectionService : BackgroundService
             if (queue.Count >= 1000) break;
             queue.Enqueue(drop);
         }
-        TriggerCollection();
+        TriggerLocalCollection();
     }
 
     /// <summary>The site's public lists as Automatic Blocking last built them.</summary>
@@ -182,6 +198,7 @@ public class ThreatCollectionService : BackgroundService
                 var siteKeys = _siteContext == null
                     ? new List<string?> { null }
                     : (await _siteContext.GetSiteKeysAsync(stoppingToken)).Cast<string?>().ToList();
+                var consoleReadRequested = Interlocked.Exchange(ref _consoleReadRequested, 0) == 1;
                 foreach (var siteKey in siteKeys)
                 {
                     // Collection polls the site's console and writes to its database, so a site
@@ -194,10 +211,11 @@ public class ThreatCollectionService : BackgroundService
                     }
                     try
                     {
-                        await CollectAndProcessAsync(siteKey, stoppingToken);
+                        await CollectAndProcessAsync(siteKey, consoleReadRequested, stoppingToken);
                         _collectedSites.TryAdd(NormalizeSite(siteKey), 0);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    // A request timeout is an OperationCanceledException too; only shutdown ends the loop.
+                    catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                     {
                         _logger.LogError(ex, "Threat collection failed for site {Site}", siteKey ?? SiteSlugs.Default);
                     }
@@ -212,10 +230,10 @@ public class ThreatCollectionService : BackgroundService
                 _logger.LogError(ex, "Threat collection cycle failed");
             }
 
-            // Wait for poll interval OR an on-demand trigger, whichever comes first
+            // Wait a minute OR an on-demand trigger, whichever comes first. Console reads keep their own interval.
             try
             {
-                await _triggerSignal.WaitAsync(TimeSpan.FromMinutes(_pollIntervalMinutes), stoppingToken);
+                await _triggerSignal.WaitAsync(ConsoleReadSchedule.LocalInterval, stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -226,7 +244,7 @@ public class ThreatCollectionService : BackgroundService
         _logger.LogInformation("Threat collection service stopped");
     }
 
-    private async Task CollectAndProcessAsync(string? siteKey, CancellationToken cancellationToken)
+    private async Task CollectAndProcessAsync(string? siteKey, bool forceConsoleRead, CancellationToken cancellationToken)
     {
         using var scope = _scopeFactory.CreateScope();
         // Pin the scope to this site so the scoped threat repository reads/writes ITS database.
@@ -260,94 +278,22 @@ public class ThreatCollectionService : BackgroundService
             await ProcessAndSaveAsync(batch, repository, settings, siteKey, cancellationToken);
         }
 
-        var apiClient = _uniFiClientAccessor.GetClient(siteKey);
-        if (apiClient == null)
+        // Console reads (flows, IPS, backfill) wait for the Background Collection Interval; the work above runs every cycle.
+        var site = NormalizeSite(siteKey);
+        var readAt = DateTimeOffset.UtcNow;
+        if (_consoleReads.IsDue(site, readAt, TimeSpan.FromMinutes(_pollIntervalMinutes))
+            || (forceConsoleRead && _consoleReads.IsForcedDue(site, readAt)))
         {
-            _logger.LogDebug("UniFi API client not available for site {Site}, skipping threat collection", siteKey ?? SiteSlugs.Default);
-            return;
-        }
-
-        // === PHASE 1: Incremental collection from last sync ===
-        // On first run (or after >24h gap), sweep the full 24 hours in 1-hour chunks
-        // so each query stays small. On subsequent runs, only
-        // query from last sync (with 2-min overlap for API eventual consistency).
-        var now = DateTimeOffset.UtcNow;
-        var lastSyncKey = SiteScopedKey("threats.last_sync_timestamp", siteKey);
-        var lastSyncStr = await settings.GetSettingAsync(lastSyncKey, cancellationToken);
-        DateTimeOffset recentStart;
-
-        if (lastSyncStr != null && DateTimeOffset.TryParse(lastSyncStr, out var lastSync) && lastSync > now.AddHours(-24))
-        {
-            // Small overlap to catch any events delayed in the API
-            recentStart = lastSync.AddMinutes(-2);
-        }
-        else
-        {
-            // First run or stale - full 24h sweep
-            recentStart = now.AddHours(-24);
-        }
-
-        var totalRecentEvents = 0;
-
-        var chunkCursor = recentStart;
-        while (chunkCursor < now)
-        {
-            var chunkEnd = chunkCursor.AddHours(1);
-            if (chunkEnd > now) chunkEnd = now;
-
-            var chunkEvents = await CollectRangeAsync(apiClient, siteKey, chunkCursor, chunkEnd, maxPages: int.MaxValue, cancellationToken);
-            await ProcessAndSaveAsync(chunkEvents, repository, settings, siteKey, cancellationToken);
-            totalRecentEvents += chunkEvents.Count;
-
-            chunkCursor = chunkEnd;
-        }
-
-        await settings.SaveSettingAsync(lastSyncKey, now.ToString("O"));
-
-        if (totalRecentEvents > 0)
-            _logger.LogDebug("Collected {Count} threat events", totalRecentEvents);
-
-        // === PHASE 2: Gradual backfill (>24h ago) - page-limited to stay gentle ===
-        // Backfill 30 days (data retention is separate at _retentionDays)
-        const int backfillDays = 30;
-        var backfillCursorKey = SiteScopedKey("threats.backfill_cursor", siteKey);
-        var backfillCursorStr = await settings.GetSettingAsync(backfillCursorKey, cancellationToken);
-        var backfillLimit = DateTimeOffset.UtcNow.AddDays(-backfillDays);
-
-        // Initialize cursor to 24h ago on first run (Phase 1 covers recent 24h)
-        var cursor = backfillCursorStr != null ? DateTimeOffset.Parse(backfillCursorStr) : recentStart;
-
-        if (cursor > backfillLimit)
-        {
-            // Work backwards in 6-hour chunks, 20 pages per cycle
-            // When chunks return 0 events, accelerate through sparse periods (up to 48h per cycle)
-            var maxChunksPerCycle = 8;
-            for (var chunk = 0; chunk < maxChunksPerCycle && cursor > backfillLimit; chunk++)
+            var apiClient = _uniFiClientAccessor.GetClient(siteKey);
+            if (apiClient == null)
             {
-                var chunkEnd = cursor;
-                var chunkStart = cursor.AddHours(-6);
-                if (chunkStart < backfillLimit) chunkStart = backfillLimit;
-
-                var backfillEvents = await CollectRangeAsync(apiClient, siteKey, chunkStart, chunkEnd, maxPages: 20, cancellationToken);
-                await ProcessAndSaveAsync(backfillEvents, repository, settings, siteKey, cancellationToken);
-
-                cursor = chunkStart;
-                await settings.SaveSettingAsync(backfillCursorKey, cursor.ToString("O"));
-                _backfillCursorBySite[NormalizeSite(siteKey)] = cursor;
-
-                if (backfillEvents.Count > 0)
-                {
-                    _logger.LogInformation("Backfill: {Count} events from {From} to {To}", backfillEvents.Count, chunkStart, chunkEnd);
-                    break; // Found events, yield to next cycle
-                }
-
-                _logger.LogDebug("Backfill: 0 events from {From} to {To}, accelerating", chunkStart, chunkEnd);
+                _logger.LogDebug("UniFi API client not available for site {Site}, skipping threat collection", siteKey ?? SiteSlugs.Default);
             }
-        }
-        else
-        {
-            _backfillCursorBySite[NormalizeSite(siteKey)] = null; // Backfill complete
-            _logger.LogDebug("Backfill complete - coverage back to {Days}d", backfillDays);
+            else
+            {
+                _consoleReads.MarkRead(site, readAt);
+                await CollectFromConsoleAsync(apiClient, siteKey, repository, settings, cancellationToken);
+            }
         }
 
         // Periodic geo database staleness check (every 24h, triggered by dashboard loading)
@@ -373,9 +319,11 @@ public class ThreatCollectionService : BackgroundService
             }
         }
 
-        // Periodic cleanup (3 AM UTC)
-        if (DateTime.UtcNow.Hour == 3 && DateTime.UtcNow.Minute < _pollIntervalMinutes)
+        // Periodic cleanup, once a day in the 03:00 UTC hour
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        if (DateTime.UtcNow.Hour == 3 && (!_purgedOn.TryGetValue(site, out var purged) || purged != today))
         {
+            _purgedOn[site] = today;
             var cutoff = DateTime.UtcNow.AddDays(-_retentionDays);
             await repository.PurgeOldEventsAsync(cutoff, cancellationToken);
             await repository.PurgeCrowdSecCacheAsync(cancellationToken);
@@ -385,22 +333,138 @@ public class ThreatCollectionService : BackgroundService
     }
 
     /// <summary>
-    /// Collect traffic flows and IPS events for a specific time range.
+    /// Reads the site's console: new traffic flows and IPS events since the last sync, then a step of the
+    /// gradual backfill.
     /// </summary>
-    private async Task<List<ThreatEvent>> CollectRangeAsync(
+    private async Task CollectFromConsoleAsync(UniFi.UniFiApiClient apiClient, string? siteKey,
+        IThreatRepository repository, IThreatSettingsAccessor settings, CancellationToken cancellationToken)
+    {
+        // === PHASE 1: Incremental collection from last sync ===
+        // On first run (or after >24h gap), sweep the full 24 hours in 1-hour chunks
+        // so each query stays small. On subsequent runs, only
+        // query from last sync (with 2-min overlap for API eventual consistency).
+        var now = DateTimeOffset.UtcNow;
+        var lastSyncKey = SiteScopedKey("threats.last_sync_timestamp", siteKey);
+        var lastSyncStr = await settings.GetSettingAsync(lastSyncKey, cancellationToken);
+        DateTimeOffset recentStart;
+
+        if (lastSyncStr != null && DateTimeOffset.TryParse(lastSyncStr, out var lastSync) && lastSync > now.AddHours(-24))
+        {
+            // Small overlap to catch any events delayed in the API
+            recentStart = lastSync - FlowSyncHold.Overlap;
+        }
+        else
+        {
+            // First run or stale - full 24h sweep
+            recentStart = now.AddHours(-24);
+        }
+
+        var totalRecentEvents = 0;
+
+        // A failed flow read holds the sync point at its chunk, so the next poll reads that window again.
+        var hold = _flowSyncHolds.GetOrAdd(NormalizeSite(siteKey), _ => new FlowSyncHold());
+        var read = await hold.ReadAsync(recentStart, now, TimeSpan.FromMinutes(_pollIntervalMinutes),
+            async (chunkStart, chunkEnd) =>
+            {
+                var (chunkEvents, flowsRead) = await CollectRangeAsync(apiClient, siteKey, chunkStart, chunkEnd, maxPages: int.MaxValue, cancellationToken);
+                await ProcessAndSaveAsync(chunkEvents, repository, settings, siteKey, cancellationToken);
+                totalRecentEvents += chunkEvents.Count;
+                return flowsRead;
+            },
+            syncPoint => settings.SaveSettingAsync(lastSyncKey, syncPoint.ToString("O")));
+
+        if (read.Decision == FlowSyncDecision.Hold)
+            _logger.LogDebug("Traffic flows read failed for site {Site}; reading again from {From} next poll",
+                siteKey ?? SiteSlugs.Default, read.FailedAt);
+        else if (read.Decision == FlowSyncDecision.GiveUp)
+            _logger.LogWarning("Traffic flows reads have failed for site {Site} since {Since}; skipping flows from {From} to {To}",
+                siteKey ?? SiteSlugs.Default, read.HeldSince, read.FailedAt, now);
+        else if (read.Decision == null && !read.CaughtUp)
+            _logger.LogDebug("Traffic flows for site {Site} are catching up after a failed read; more next poll",
+                siteKey ?? SiteSlugs.Default);
+
+        // A window the hold gave up on drops its flows only: its IPS events are still read, as before the hold existed.
+        if (read.Decision is FlowSyncDecision.GiveUp or FlowSyncDecision.Advance && read.FailedAt is { } droppedFrom)
+        {
+            var ipsEvents = await CollectIpsEventsAsync(apiClient, droppedFrom, now, cancellationToken);
+            await ProcessAndSaveAsync(ipsEvents, repository, settings, siteKey, cancellationToken);
+            totalRecentEvents += ipsEvents.Count;
+        }
+
+        if (totalRecentEvents > 0)
+            _logger.LogDebug("Collected {Count} threat events", totalRecentEvents);
+
+        // A console whose recent flows failed or are still catching up gets no backfill reads this poll.
+        if (!read.CaughtUp)
+            return;
+
+        // === PHASE 2: Gradual backfill (>24h ago) - page-limited to stay gentle ===
+        // Backfill 30 days (data retention is separate at _retentionDays)
+        const int backfillDays = 30;
+        var backfillCursorKey = SiteScopedKey("threats.backfill_cursor", siteKey);
+        var backfillCursorStr = await settings.GetSettingAsync(backfillCursorKey, cancellationToken);
+        var backfillLimit = DateTimeOffset.UtcNow.AddDays(-backfillDays);
+
+        // Initialize cursor to 24h ago on first run (Phase 1 covers recent 24h)
+        var cursor = backfillCursorStr != null ? DateTimeOffset.Parse(backfillCursorStr) : recentStart;
+
+        if (cursor > backfillLimit)
+        {
+            // Work backwards in 6-hour chunks, 20 pages per cycle
+            // When chunks return 0 events, accelerate through sparse periods (up to 48h per cycle)
+            var maxChunksPerCycle = 8;
+            for (var chunk = 0; chunk < maxChunksPerCycle && cursor > backfillLimit; chunk++)
+            {
+                var chunkEnd = cursor;
+                var chunkStart = cursor.AddHours(-6);
+                if (chunkStart < backfillLimit) chunkStart = backfillLimit;
+
+                var (backfillEvents, _) = await CollectRangeAsync(apiClient, siteKey, chunkStart, chunkEnd, maxPages: 20, cancellationToken);
+                await ProcessAndSaveAsync(backfillEvents, repository, settings, siteKey, cancellationToken);
+
+                cursor = chunkStart;
+                await settings.SaveSettingAsync(backfillCursorKey, cursor.ToString("O"));
+                _backfillCursorBySite[NormalizeSite(siteKey)] = cursor;
+
+                if (backfillEvents.Count > 0)
+                {
+                    _logger.LogInformation("Backfill: {Count} events from {From} to {To}", backfillEvents.Count, chunkStart, chunkEnd);
+                    break; // Found events, yield to next cycle
+                }
+
+                _logger.LogDebug("Backfill: 0 events from {From} to {To}, accelerating", chunkStart, chunkEnd);
+            }
+        }
+        else
+        {
+            _backfillCursorBySite[NormalizeSite(siteKey)] = null; // Backfill complete
+            _logger.LogDebug("Backfill complete - coverage back to {Days}d", backfillDays);
+        }
+    }
+
+    /// <summary>
+    /// Collect traffic flows and IPS events for a specific time range. FlowsRead is false when a
+    /// traffic-flows read failed, so the range's flows may be incomplete.
+    /// </summary>
+    private async Task<(List<ThreatEvent> Events, bool FlowsRead)> CollectRangeAsync(
         UniFi.UniFiApiClient apiClient, string? siteKey,
         DateTimeOffset start, DateTimeOffset end,
         int maxPages, CancellationToken cancellationToken)
     {
         var allEvents = new List<ThreatEvent>();
 
-        var flowEvents = await CollectTrafficFlowsAsync(apiClient, ListsFor(siteKey), start, end, maxPages, cancellationToken);
+        var (flowEvents, flowsRead) = await CollectTrafficFlowsAsync(apiClient, ListsFor(siteKey), start, end, maxPages, cancellationToken);
         allEvents.AddRange(flowEvents);
+
+        // A failed flow read ends the range here, saving nothing: the held window is read again, IPS included, and
+        // alerts fire for every event in a saved batch. It also spares the slow console the IPS reads.
+        if (!flowsRead)
+            return ([], false);
 
         var ipsEvents = await CollectIpsEventsAsync(apiClient, start, end, cancellationToken);
         allEvents.AddRange(ipsEvents);
 
-        return allEvents;
+        return (allEvents, flowsRead);
     }
 
     /// <summary>
@@ -844,8 +908,9 @@ public class ThreatCollectionService : BackgroundService
     /// Pass 2 (blocked-only): Gets ALL blocked flows reliably since the API only returns blocked,
     ///   so pagination works through them efficiently.
     /// Deduplication happens in SaveEventsAsync via InnerAlertId.
+    /// Read is false when either pass failed; a failed pass 1 skips pass 2, since the window is read again.
     /// </summary>
-    private async Task<List<ThreatEvent>> CollectTrafficFlowsAsync(
+    private async Task<(List<ThreatEvent> Events, bool Read)> CollectTrafficFlowsAsync(
         UniFi.UniFiApiClient apiClient,
         Blocking.PublicListMatcher lists,
         DateTimeOffset start,
@@ -857,13 +922,17 @@ public class ThreatCollectionService : BackgroundService
 
         // Pass 1: Unfiltered - catches medium/high risk + sensitive port probes via FlowInterestFilter,
         // and allowed connections to the site's public block lists
-        var pass1 = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
+        var (pass1, pass1Read) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
             actionFilter: null, applyInterestFilter: true, cancellationToken, lists);
+        // A failed pass 1 returns nothing: its partial events never went through the late-reply lookup, and the
+        // window is read again.
+        if (!pass1Read)
+            return ([], false);
         events.AddRange(pass1);
 
         // Pass 2: Blocked-only - ensures ALL blocked flows are captured regardless of pagination
         var pass1Ids = events.Select(e => e.InnerAlertId).ToHashSet();
-        var pass2 = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
+        var (pass2, pass2Read) = await CollectFlowsPassAsync(apiClient, start, end, maxPages,
             actionFilter: new[] { "blocked" }, applyInterestFilter: false, cancellationToken);
         events.AddRange(pass2.Where(e => !pass1Ids.Contains(e.InnerAlertId)));
         events = await DropLateRepliesAsync(apiClient, events, start, end, maxPages, cancellationToken);
@@ -872,7 +941,7 @@ public class ThreatCollectionService : BackgroundService
             _logger.LogDebug("Collected {Count} flow events (pass1={Pass1}, pass2={Pass2})",
                 events.Count, pass1.Count, pass2.Count);
 
-        return events;
+        return (events, pass2Read);
     }
 
     // How far back a reply's connection may have been opened. Long-lived connections (push, sync) send
@@ -929,7 +998,7 @@ public class ThreatCollectionService : BackgroundService
                 }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogDebug(ex, "Late-reply lookup failed; keeping {Count} reply-shaped flow(s)", candidates.Count);
             return events;
@@ -946,7 +1015,11 @@ public class ThreatCollectionService : BackgroundService
         return replies.Count == 0 ? events : events.Where(e => !replies.Contains(e)).ToList();
     }
 
-    private async Task<List<ThreatEvent>> CollectFlowsPassAsync(
+    /// <summary>
+    /// One pass over a range's traffic flows. Read is false only when a read failed (a timeout, an error,
+    /// no answer); a console that does not serve traffic flows (405) and the page fence both count as read.
+    /// </summary>
+    private async Task<(List<ThreatEvent> Events, bool Read)> CollectFlowsPassAsync(
         UniFi.UniFiApiClient apiClient,
         DateTimeOffset start,
         DateTimeOffset end,
@@ -960,24 +1033,14 @@ public class ThreatCollectionService : BackgroundService
         // The unfiltered pass reads every record anyway: kept on the client for Live Traffic, which then
         // opens without reading the console's last hour again. Recorded only when the pass read it all.
         var forCache = actionFilter == null ? new List<UniFi.Models.UniFiTrafficFlow>() : null;
-        var complete = false;
 
-        try
-        {
-            var page = 0;
-
-            while (page < Math.Min(maxPages, MaxFlowPages))
+        var outcome = await ReadFlowPagesAsync(
+            page => apiClient.GetTrafficFlowsAsync(start, end, page, FlowPageSize,
+                actionFilter: actionFilter, cancellationToken: cancellationToken),
+            () => apiClient.TrafficFlowsUnsupported,
+            maxPages,
+            data =>
             {
-                var response = await apiClient.GetTrafficFlowsAsync(start, end, page, FlowPageSize,
-                    actionFilter: actionFilter, cancellationToken: cancellationToken);
-                if (response.ValueKind == JsonValueKind.Undefined)
-                    break;
-
-                if (!response.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0)
-                {
-                    complete = response.TryGetProperty("data", out _);
-                    break;
-                }
                 if (forCache != null && data.Deserialize<List<UniFi.Models.UniFiTrafficFlow>>() is { } typed)
                     forCache.AddRange(typed);
 
@@ -998,26 +1061,56 @@ public class ThreatCollectionService : BackgroundService
                     var normalized = _normalizer.NormalizeFlowEvents(doc.RootElement);
                     events.AddRange(normalized);
                 }
+            },
+            cancellationToken);
 
-                if (IsLastFlowPage(response))
-                {
-                    complete = true;
-                    break;
-                }
-                page++;
-            }
-        }
-        catch (Exception ex)
-        {
-            complete = false;
-            _logger.LogDebug(ex, "Traffic flows collection pass failed (filter={Filter})",
+        if (outcome.Error != null)
+            _logger.LogDebug(outcome.Error, "Traffic flows collection pass failed (filter={Filter})",
                 actionFilter != null ? string.Join(",", actionFilter) : "none");
-        }
 
-        if (complete && forCache != null)
+        if (outcome.Complete && forCache != null)
             apiClient.FlowCache.Record(start, end, forCache, DateTimeOffset.UtcNow);
 
-        return events;
+        return (events, !outcome.Failed);
+    }
+
+    /// <summary>
+    /// How one pass over a range's traffic-flows pages ended. <paramref name="Complete"/>: every record
+    /// was read. <paramref name="Failed"/>: a read failed, so the range must be read again.
+    /// </summary>
+    internal readonly record struct FlowPassOutcome(bool Complete, bool Failed, Exception? Error);
+
+    /// <summary>
+    /// Pages through one range of traffic flows, handing each page's records to <paramref name="onPage"/>.
+    /// Failed only when a read failed: an exception, a timeout, or no answer from a console that serves
+    /// traffic flows. A console that does not serve them (<paramref name="unsupported"/>) and the page
+    /// fence both end the pass without failing it.
+    /// </summary>
+    internal static async Task<FlowPassOutcome> ReadFlowPagesAsync(Func<int, Task<JsonElement>> readPage,
+        Func<bool> unsupported, int maxPages, Action<JsonElement> onPage, CancellationToken cancellationToken)
+    {
+        try
+        {
+            for (var page = 0; page < Math.Min(maxPages, MaxFlowPages); page++)
+            {
+                var response = await readPage(page);
+                if (response.ValueKind == JsonValueKind.Undefined)
+                    return new FlowPassOutcome(false, !unsupported(), null);
+
+                if (!response.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0)
+                    return new FlowPassOutcome(response.TryGetProperty("data", out _), false, null);
+
+                onPage(data);
+
+                if (IsLastFlowPage(response))
+                    return new FlowPassOutcome(true, false, null);
+            }
+            return new FlowPassOutcome(false, false, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return new FlowPassOutcome(false, true, ex);
+        }
     }
 
     private async Task<List<ThreatEvent>> CollectIpsEventsAsync(
@@ -1069,9 +1162,7 @@ public class ThreatCollectionService : BackgroundService
 
     private async Task LoadConfigAsync(IThreatSettingsAccessor settings, CancellationToken ct)
     {
-        var interval = await settings.GetSettingAsync("threats.poll_interval_minutes", ct);
-        if (interval != null && int.TryParse(interval, out var mins) && mins >= 1)
-            _pollIntervalMinutes = mins;
+        _pollIntervalMinutes = ConsoleReadSchedule.IntervalMinutes(await settings.GetSettingAsync("threats.poll_interval_minutes", ct));
 
         var retention = await settings.GetSettingAsync("threats.retention_days", ct);
         if (retention != null && int.TryParse(retention, out var days) && days >= 1)

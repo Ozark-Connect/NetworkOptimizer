@@ -42,6 +42,8 @@ public partial class UniFiApiClient : IDisposable
     private CookieContainer? _cookieContainer;
     private string? _csrfToken;
     private readonly IAsyncPolicy _retryPolicy;
+    // A heavy read (traffic flows) skips the timeout retry: a second query on a console already slow only adds load.
+    private readonly IAsyncPolicy _heavyReadRetryPolicy;
     private readonly SemaphoreSlim _authLock = new(1, 1);
     // Cancelled in Dispose(), so a login queued on _authLock gives up instead of signing in on a
     // client that is being thrown away.
@@ -223,6 +225,7 @@ public partial class UniFiApiClient : IDisposable
                     : TimeSpan.FromSeconds(Math.Pow(2, retryAttempt)),
                 onRetry: OnRetry);
         _retryPolicy = Policy.WrapAsync(transientRetry, timeoutRetry);
+        _heavyReadRetryPolicy = transientRetry;
 
         InitializeHttpClient();
     }
@@ -236,8 +239,10 @@ public partial class UniFiApiClient : IDisposable
     /// surfacing an <see cref="ObjectDisposedException"/> to the caller. Only ever
     /// taken during teardown - never against a live client - so the happy path and
     /// single-site installs are behavior-identical.
+    /// A <paramref name="heavyRead"/> is a query slow by nature (traffic flows): a timeout on one is not
+    /// retried and neither counts toward the console-silence streak nor resets it.
     /// </summary>
-    internal async Task<T> ExecuteRequestAsync<T>(Func<Task<T>> action)
+    internal async Task<T> ExecuteRequestAsync<T>(Func<Task<T>> action, bool heavyRead = false)
     {
         if (_disposed) return default!;
 
@@ -248,7 +253,7 @@ public partial class UniFiApiClient : IDisposable
 
         try
         {
-            var result = await _retryPolicy.ExecuteAsync(action);
+            var result = await (heavyRead ? _heavyReadRetryPolicy : _retryPolicy).ExecuteAsync(action);
             Interlocked.Exchange(ref _consecutiveTimeouts, 0);
             Interlocked.Exchange(ref _silentUntilTicks, 0);
             return result;
@@ -264,7 +269,7 @@ public partial class UniFiApiClient : IDisposable
             // their error reporting should not change just because we counted it. A caller
             // cancelling (page navigation, site switch, shutdown) throws the same type and says
             // nothing about the console, so it must never count toward silence.
-            if (IsRequestTimeout(ex)
+            if (!heavyRead && IsRequestTimeout(ex)
                 && Interlocked.Increment(ref _consecutiveTimeouts) >= SilentTimeoutStreak)
             {
                 Interlocked.Exchange(ref _silentUntilTicks, (DateTime.UtcNow + SilentCooldown).Ticks);
@@ -4803,7 +4808,7 @@ public partial class UniFiApiClient : IDisposable
             }
 
             return default;
-        });
+        }, heavyRead: true);
     }
 
     /// <summary>True for an hour after the console answered traffic-flows with 405 (it does not serve them).</summary>
