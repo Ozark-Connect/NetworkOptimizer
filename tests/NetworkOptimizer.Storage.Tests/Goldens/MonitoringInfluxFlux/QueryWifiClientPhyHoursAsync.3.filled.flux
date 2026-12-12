@@ -1,0 +1,5 @@
+from(bucket: "network_monitoring_longterm")
+  |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T12:00:00Z)
+  |> filter(fn: (r) => r._measurement == "wifi_client" and r._field =~ /^phy_/)
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> filter(fn: (r) => exists r.phy_v and r.phy_v >= 1 and exists r.phy_width)

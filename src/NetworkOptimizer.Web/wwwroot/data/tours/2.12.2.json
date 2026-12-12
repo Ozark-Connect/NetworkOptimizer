@@ -1,0 +1,19 @@
+{
+  "id": "2.12.2",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.2",
+  "summary": "Mesh backhaul and radio rate findings in Wi-Fi Optimizer",
+  "steps": [
+    {
+      "id": "wifi-mesh-findings",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/wifi-optimizer?tab=overview",
+      "selector": "[data-tour=\"wifi-health-issues\"]",
+      "title": "Mesh Findings in Wi-Fi Optimizer",
+      "listLabel": "Mesh backhaul and radio rate findings in Wi-Fi Optimizer",
+      "body": "**Health Issues** now lists LAN Health's mesh backhaul findings, word for word: weak or dropping backhaul signal, retries, saturation, and backhaul channel changes. **View in LAN Health** opens the link.\n\nThe new **AP Rate Drop** catches a radio whose clients get a lower rate than they get at the same signal on your other APs, wired APs included. It says when it started and what changed before it.",
+      "placement": "top"
+    }
+  ]
+}

@@ -250,13 +250,15 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - One incident per event, merged across every source that saw it, with **What Each Source Saw**
 - Sources: UniFi port tables, SNMP, fabric probes, the AP Agent's kernel link log ([AP Telemetry](#ap-telemetry)), the gateway's switch chip ([On-Site Agent](#on-site-agent))
 - **Findings**: Link Flapping, Link Speed Degraded, Link Errors (which end receives them), Broadcast Storm, Network Loop, Discards Under Load, Below Capability, Optics, PoE Power Cycling, Link Speed Keeps Dropping (Config Optimizer's WAN link check, on every wired fabric link)
-- Mesh backhauls and Device Bridges: signal and PHY rate against their own normal, parent changes, MLO links lost, one MLO link's PHY rate falling below its own normal while the other holds, and a 5 GHz / 6 GHz signal split wider than band and channel width explain
+- Mesh backhauls and Device Bridges: signal against its own normal, parent changes, MLO links lost, and a 5 GHz / 6 GHz signal split wider than band and channel width explain
+- An AP radio's PHY rate falling below its normal: **Mesh Rate Drop** (the backhaul against its own normal on the same channel and width), **MLO Link Rate Drop** (one MLO link low while the other holds), and **AP Rate Drop** (the AP's clients against what the same clients get at the same signal on the site's other APs, on a mesh or wired AP); one detector, so each says when it started, any upgrade, width, or channel change before it, and stays listed as Resolved for 7 days after it clears
+  - The same finding shows in Wi-Fi Optimizer, linked both ways; on a wired AP it shows in Wi-Fi Optimizer only
 - Mesh backhaul quality UniFi Network does not show: transmit retries and drops in both directions (the child's side through [AP Telemetry](#ap-telemetry)), re-associations, probe loss and latency beyond the parent AP's, signal at both ends and on every MLO link graded for its band, each band's channel and width, and traffic against what the backhaul can carry
 - Backhaul channel changes (DFS or auto channel) explain the drops they cause, and repeated ones are reported
 - Configuration checks: STP root, versions, Edge ports, BPDU guard, blocked ports; native VLAN, trunk VLAN, Jumbo Frames, Flow Control; LACP; multicast
 - Reboots (including one with no known cause), device upgrades and provisioning, Firmware Rollout waves, Change Control changes, and sleeping clients explain a relink instead of scoring it; a third reboot in a day with no known cause scores again, so a reboot loop still shows
 - An end client that keeps restarting (same speed back, no errors) reads as restarts at a small cost and opens no alert; a mesh backhaul to a lone device or Device Bridge flaps as Info
-- Link page: **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, the last port change, and the [Firmware Rollout](#firmware-rollout) upgrade the trouble or a mesh PHY rate drop started after, with a link to roll it back in **Deploy Known Firmware**); a drop UniFi Network's own count missed names Link Debounce when it is on
+- Link page: **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, the last port change, and the [Firmware Rollout](#firmware-rollout) upgrade the trouble or a mesh rate drop started after, with a link to roll it back in **Deploy Known Firmware**); a drop UniFi Network's own count missed names Link Debounce when it is on
   - A link no speed test crossed in the window shows the newest test that did in 30 days, judged against its normal but not scored
   - A link no speed test crossed links the test that would: [LAN Speed Test](#lan-speed-test) to the device behind it, preselected, or a [Client Speed Test](#client-speed-test) from the right side
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
@@ -571,6 +573,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Clients: legacy client airtime, IoT SSID separation, DHCP issues, high latency despite good signal ([AP Telemetry](#ap-telemetry))
   - Settings: band steering, Roaming Assistant, minimum RSSI, minimum data rates, TX power levels, MLO, 6 GHz disabled
   - Roaming failures between an AP pair, naming the client when one client made them all
+  - Mesh backhaul and radio findings from [LAN Health](#lan-health), word for word with **View in LAN Health**: Mesh Rate Drop, MLO Link Rate Drop, AP Rate Drop, Weak Mesh Signal, Mesh Signal Drop, MLO Signal Mismatch, Mesh Retries, Mesh Backhaul Saturated, Backhaul Channel Changes, MLO Member Lost, and Mesh Depth
 - Deliberately set channels and TX power are noted instead of flagged
 
 ### Metrics, RF Environment, and Environment

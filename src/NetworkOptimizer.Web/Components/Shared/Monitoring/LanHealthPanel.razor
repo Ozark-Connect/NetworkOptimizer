@@ -86,7 +86,7 @@ else
                 {
                     <div class="issue-item @IssueClass(f.Severity)">
                         <div class="issue-content">
-                            <span class="issue-severity">@f.Severity</span>
+                            <span class="issue-severity">@(f.ClearedAt != null ? "Resolved" : f.Severity.ToString())</span>
                             <div class="issue-title">@f.Title</div>
                             <div class="issue-description">@f.Body</div>
                             <div class="lan-health-chips">
@@ -98,6 +98,10 @@ else
                                 @if (!string.IsNullOrEmpty(f.LinkId))
                                 {
                                     <button class="btn btn-secondary btn-sm lan-health-view" @onclick="() => OpenLink(f.LinkId)">View Link</button>
+                                }
+                                @if (LanHealthWifiFindings.IsShown(f))
+                                {
+                                    <a class="btn btn-secondary btn-sm lan-health-view" href="/wifi-optimizer">View in Wi-Fi Optimizer</a>
                                 }
                             </div>
                         </div>

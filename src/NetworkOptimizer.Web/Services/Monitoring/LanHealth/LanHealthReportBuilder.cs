@@ -29,7 +29,7 @@ public static class LanHealthReportBuilder
     public static readonly TimeSpan UpgradeSuspectWindow = TimeSpan.FromDays(7);
 
     /// <summary>Mesh findings whose own onset an upgrade can explain: the backhaul's PHY rate fell.</summary>
-    public static readonly IReadOnlySet<string> MeshRateClasses = new HashSet<string> { "Mesh Rate Drop", "MLO Link Rate Drop" };
+    public static readonly IReadOnlySet<string> MeshRateClasses = RadioRateText.Classes;
 
     /// <summary>
     /// The upgrade a link's trouble started after: a rollout step on either device of the link that came back
@@ -40,7 +40,7 @@ public static class LanHealthReportBuilder
     {
         var faults = l.Findings.Any(f => f.Detector is Detectors.LinkDrops or Detectors.StableLinkErrors or Detectors.ErrorAsymmetry);
         // A rate drop carries no score points, so the link's own onset never includes it: use the finding's.
-        var meshRateOnset = l.Findings.Where(f => MeshRateClasses.Contains(f.Class)).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min();
+        var meshRateOnset = l.Findings.Where(f => MeshRateClasses.Contains(f.Class) && f.ClearedAt == null).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min();
         if ((faults ? l.Onset : meshRateOnset == default ? null : meshRateOnset) is not DateTime onset) return null;
         var step = steps
             .Where(s => s.BackAt is DateTime back && back <= onset && onset - back <= UpgradeSuspectWindow
@@ -438,7 +438,8 @@ public static class LanHealthReportBuilder
         IReadOnlyDictionary<string, SfpReading>? sfp = null,
         IReadOnlyDictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>? speedHistory = null,
         IReadOnlyDictionary<string, (SfpEnd Up, SfpEnd Down)>? sfpEnds = null,
-        IReadOnlyDictionary<string, List<LinkChange>>? changes = null)
+        IReadOnlyDictionary<string, List<LinkChange>>? changes = null,
+        IReadOnlyList<RadioRateFinding>? radioRate = null)
     {
         var report = new LanHealthReport { From = from, To = to, Ready = rows.Count > 0 };
         var evidence = new Dictionary<string, LinkEvidence>();
@@ -453,6 +454,7 @@ public static class LanHealthReportBuilder
                 parent == null ? null : rows.GetValueOrDefault(parent.Id) ?? [], parent == null ? null : baseline.GetValueOrDefault(parent.Id) ?? [],
                 sfp?.GetValueOrDefault(link.Id), speedHistory?.GetValueOrDefault(link.Id));
             ev.Changes = changes?.GetValueOrDefault(link.Id) ?? [];
+            ev.RadioRate = radioRate;
             ev.TroubleSince = TroubleSince(linkRows, linkBase);
             ev.ChronicSince = ChronicSince(linkRows, linkBase);
             // A test that ran during an incident on the link is kept on the link but out of the norm comparison.
