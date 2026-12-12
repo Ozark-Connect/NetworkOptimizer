@@ -29,12 +29,16 @@ public class ThreatCollectionService : BackgroundService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IUniFiClientAccessor _uniFiClientAccessor;
 
-    // Configurable via SystemSettings (defaults)
-    private int _pollIntervalMinutes = 1;
+    // Configurable via SystemSettings (defaults). The poll interval paces console reads only.
+    private int _pollIntervalMinutes = ConsoleReadSchedule.DefaultIntervalMinutes;
     private int _retentionDays = 90;
+    private readonly ConsoleReadSchedule _consoleReads = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateOnly> _purgedOn = new();
 
     // On-demand trigger: released by TriggerCollection(), waited on during poll sleep
     private readonly SemaphoreSlim _triggerSignal = new(0, 1);
+    // Set by TriggerCollection: the next cycle reads every site's console even before its interval is up.
+    private int _consoleReadRequested;
     // Per-site progress state. The collection loop fans out over sites, so these
     // must be keyed by site or the dashboard shows whichever site the loop touched last.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _collectedSites = new();
@@ -107,10 +111,20 @@ public class ThreatCollectionService : BackgroundService
         string.IsNullOrEmpty(siteKey) || siteKey == DefaultSiteKey ? baseKey : $"{baseKey}:{siteKey}";
 
     /// <summary>
-    /// Signal the background loop to run a collection cycle immediately.
+    /// Signal the background loop to run a collection cycle immediately, console reads included.
     /// Safe to call from anywhere (dashboard, API, etc.). No-op if already running.
     /// </summary>
     public void TriggerCollection()
+    {
+        Interlocked.Exchange(ref _consoleReadRequested, 1);
+        TriggerLocalCollection();
+    }
+
+    /// <summary>
+    /// Signal the background loop to run a cycle now for the work that does not read the console
+    /// (WAF events and status, gateway-agent drops); console reads keep their interval.
+    /// </summary>
+    public void TriggerLocalCollection()
     {
         // TryRelease: if semaphore is already at 1, this is a no-op (avoids SemaphoreFullException)
         try { _triggerSignal.Release(); }
@@ -144,7 +158,7 @@ public class ThreatCollectionService : BackgroundService
             if (queue.Count >= 1000) break;
             queue.Enqueue(drop);
         }
-        TriggerCollection();
+        TriggerLocalCollection();
     }
 
     /// <summary>The site's public lists as Automatic Blocking last built them.</summary>
@@ -183,6 +197,7 @@ public class ThreatCollectionService : BackgroundService
                 var siteKeys = _siteContext == null
                     ? new List<string?> { null }
                     : (await _siteContext.GetSiteKeysAsync(stoppingToken)).Cast<string?>().ToList();
+                var consoleReadRequested = Interlocked.Exchange(ref _consoleReadRequested, 0) == 1;
                 foreach (var siteKey in siteKeys)
                 {
                     // Collection polls the site's console and writes to its database, so a site
@@ -195,7 +210,7 @@ public class ThreatCollectionService : BackgroundService
                     }
                     try
                     {
-                        await CollectAndProcessAsync(siteKey, stoppingToken);
+                        await CollectAndProcessAsync(siteKey, consoleReadRequested, stoppingToken);
                         _collectedSites.TryAdd(NormalizeSite(siteKey), 0);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -213,10 +228,10 @@ public class ThreatCollectionService : BackgroundService
                 _logger.LogError(ex, "Threat collection cycle failed");
             }
 
-            // Wait for poll interval OR an on-demand trigger, whichever comes first
+            // Wait a minute OR an on-demand trigger, whichever comes first. Console reads keep their own interval.
             try
             {
-                await _triggerSignal.WaitAsync(TimeSpan.FromMinutes(_pollIntervalMinutes), stoppingToken);
+                await _triggerSignal.WaitAsync(ConsoleReadSchedule.LocalInterval, stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -227,7 +242,7 @@ public class ThreatCollectionService : BackgroundService
         _logger.LogInformation("Threat collection service stopped");
     }
 
-    private async Task CollectAndProcessAsync(string? siteKey, CancellationToken cancellationToken)
+    private async Task CollectAndProcessAsync(string? siteKey, bool forceConsoleRead, CancellationToken cancellationToken)
     {
         using var scope = _scopeFactory.CreateScope();
         // Pin the scope to this site so the scoped threat repository reads/writes ITS database.
@@ -261,13 +276,66 @@ public class ThreatCollectionService : BackgroundService
             await ProcessAndSaveAsync(batch, repository, settings, siteKey, cancellationToken);
         }
 
-        var apiClient = _uniFiClientAccessor.GetClient(siteKey);
-        if (apiClient == null)
+        // Console reads (flows, IPS, backfill) wait for the Background Collection Interval; the work above runs every cycle.
+        var site = NormalizeSite(siteKey);
+        var readAt = DateTimeOffset.UtcNow;
+        if (forceConsoleRead || _consoleReads.IsDue(site, readAt, TimeSpan.FromMinutes(_pollIntervalMinutes)))
         {
-            _logger.LogDebug("UniFi API client not available for site {Site}, skipping threat collection", siteKey ?? SiteSlugs.Default);
-            return;
+            var apiClient = _uniFiClientAccessor.GetClient(siteKey);
+            if (apiClient == null)
+            {
+                _logger.LogDebug("UniFi API client not available for site {Site}, skipping threat collection", siteKey ?? SiteSlugs.Default);
+            }
+            else
+            {
+                _consoleReads.MarkRead(site, readAt);
+                await CollectFromConsoleAsync(apiClient, siteKey, repository, settings, cancellationToken);
+            }
         }
 
+        // Periodic geo database staleness check (every 24h, triggered by dashboard loading)
+        if (DateTimeOffset.UtcNow - _lastGeoCheck > TimeSpan.FromHours(24))
+        {
+            _lastGeoCheck = DateTimeOffset.UtcNow;
+            await TryAutoDownloadGeoDatabasesAsync(cancellationToken);
+        }
+
+        // Re-enrich existing events that lack geo data (runs each cycle until complete)
+        if (_geoService.IsCityAvailable && !_geoBackfillCompleteSites.ContainsKey(NormalizeSite(siteKey)))
+        {
+            var enriched = await repository.BackfillGeoDataAsync(
+                events => _geoService.EnrichEvents(events), batchSize: 2000, cancellationToken);
+            if (enriched == 0)
+            {
+                _geoBackfillCompleteSites.TryAdd(NormalizeSite(siteKey), 0);
+                _logger.LogDebug("Geo data backfill complete - all events enriched");
+            }
+            else
+            {
+                _logger.LogDebug("Geo backfill: enriched {Count} events with geo data", enriched);
+            }
+        }
+
+        // Periodic cleanup, once a day in the 03:00 UTC hour
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        if (DateTime.UtcNow.Hour == 3 && (!_purgedOn.TryGetValue(site, out var purged) || purged != today))
+        {
+            _purgedOn[site] = today;
+            var cutoff = DateTime.UtcNow.AddDays(-_retentionDays);
+            await repository.PurgeOldEventsAsync(cutoff, cancellationToken);
+            await repository.PurgeCrowdSecCacheAsync(cancellationToken);
+            if (scope.ServiceProvider.GetService<CrowdSec.ICtiReputationCache>() is { } ctiCache)
+                await ctiCache.PurgeExpiredAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Reads the site's console: new traffic flows and IPS events since the last sync, then a step of the
+    /// gradual backfill.
+    /// </summary>
+    private async Task CollectFromConsoleAsync(UniFi.UniFiApiClient apiClient, string? siteKey,
+        IThreatRepository repository, IThreatSettingsAccessor settings, CancellationToken cancellationToken)
+    {
         // === PHASE 1: Incremental collection from last sync ===
         // On first run (or after >24h gap), sweep the full 24 hours in 1-hour chunks
         // so each query stays small. On subsequent runs, only
@@ -370,39 +438,6 @@ public class ThreatCollectionService : BackgroundService
         {
             _backfillCursorBySite[NormalizeSite(siteKey)] = null; // Backfill complete
             _logger.LogDebug("Backfill complete - coverage back to {Days}d", backfillDays);
-        }
-
-        // Periodic geo database staleness check (every 24h, triggered by dashboard loading)
-        if (DateTimeOffset.UtcNow - _lastGeoCheck > TimeSpan.FromHours(24))
-        {
-            _lastGeoCheck = DateTimeOffset.UtcNow;
-            await TryAutoDownloadGeoDatabasesAsync(cancellationToken);
-        }
-
-        // Re-enrich existing events that lack geo data (runs each cycle until complete)
-        if (_geoService.IsCityAvailable && !_geoBackfillCompleteSites.ContainsKey(NormalizeSite(siteKey)))
-        {
-            var enriched = await repository.BackfillGeoDataAsync(
-                events => _geoService.EnrichEvents(events), batchSize: 2000, cancellationToken);
-            if (enriched == 0)
-            {
-                _geoBackfillCompleteSites.TryAdd(NormalizeSite(siteKey), 0);
-                _logger.LogDebug("Geo data backfill complete - all events enriched");
-            }
-            else
-            {
-                _logger.LogDebug("Geo backfill: enriched {Count} events with geo data", enriched);
-            }
-        }
-
-        // Periodic cleanup (3 AM UTC)
-        if (DateTime.UtcNow.Hour == 3 && DateTime.UtcNow.Minute < _pollIntervalMinutes)
-        {
-            var cutoff = DateTime.UtcNow.AddDays(-_retentionDays);
-            await repository.PurgeOldEventsAsync(cutoff, cancellationToken);
-            await repository.PurgeCrowdSecCacheAsync(cancellationToken);
-            if (scope.ServiceProvider.GetService<CrowdSec.ICtiReputationCache>() is { } ctiCache)
-                await ctiCache.PurgeExpiredAsync(cancellationToken);
         }
     }
 
@@ -1104,9 +1139,7 @@ public class ThreatCollectionService : BackgroundService
 
     private async Task LoadConfigAsync(IThreatSettingsAccessor settings, CancellationToken ct)
     {
-        var interval = await settings.GetSettingAsync("threats.poll_interval_minutes", ct);
-        if (interval != null && int.TryParse(interval, out var mins) && mins >= 1)
-            _pollIntervalMinutes = mins;
+        _pollIntervalMinutes = ConsoleReadSchedule.IntervalMinutes(await settings.GetSettingAsync("threats.poll_interval_minutes", ct));
 
         var retention = await settings.GetSettingAsync("threats.retention_days", ct);
         if (retention != null && int.TryParse(retention, out var days) && days >= 1)
