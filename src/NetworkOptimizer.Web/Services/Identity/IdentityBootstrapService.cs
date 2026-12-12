@@ -151,7 +151,13 @@ public sealed class IdentityBootstrapService : IIdentityBootstrapService
 
         if (!result.Succeeded)
         {
-            _logger.LogError("Identity bootstrap: failed to create the admin user: {Errors}", Describe(result));
+            if (credential.Source == CredentialSource.Environment)
+                _logger.LogError(
+                    "Identity bootstrap: failed to create the admin user from APP_PASSWORD: {Errors}. " +
+                    "Nobody can sign in until it is fixed: set APP_PASSWORD to at least 8 characters including a digit, " +
+                    "or remove it to get an auto-generated password, then restart.", Describe(result));
+            else
+                _logger.LogError("Identity bootstrap: failed to create the admin user: {Errors}", Describe(result));
             return;
         }
 
@@ -216,7 +222,10 @@ public sealed class IdentityBootstrapService : IIdentityBootstrapService
         }
         else
         {
-            _logger.LogError("Identity bootstrap: failed to re-sync admin password from APP_PASSWORD: {Errors}", Describe(result));
+            _logger.LogError(
+                "Identity bootstrap: failed to re-sync admin password from APP_PASSWORD: {Errors}. " +
+                "The admin password is unchanged. Set APP_PASSWORD to at least 8 characters including a digit, " +
+                "or remove it, then restart.", Describe(result));
         }
     }
 
