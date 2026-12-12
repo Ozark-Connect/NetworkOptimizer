@@ -1147,7 +1147,7 @@ ls -la /var/config/run-syslog.sh</code></pre>
             "Bind-mounts the UniFi Network MongoDB database from eMMC to the internal NVMe SSD. MongoDB's periodic bulk deletions hammer the eMMC flash controller, triggering garbage collection stalls that cause packet loss on CPU-attached ports. Moving the database to NVMe eliminates the I/O bottleneck entirely and improves the responsiveness of the UniFi Network app. Includes daily SSD backups with weekly eMMC failover copies.",
             CompatibleModels: new[] { "ucg-fiber", "ucgf", "ucgfiber", "ucg-max", "ucgmax" }),
         new("postgresql-ssd", "PostgreSQL on SSD",
-            "Bind-mounts the UniFi Network PostgreSQL database (cluster 14/apps) from eMMC to the internal NVMe SSD. UniFi Network 11.0.81 moved from MongoDB to PostgreSQL, so on these gateways this tweak takes over from MongoDB on SSD. Includes daily SSD backups with weekly eMMC failover copies.",
+            "Bind-mounts the UniFi Network PostgreSQL database from eMMC to the internal NVMe SSD, and copies it back to eMMC at each clean shutdown so firmware upgrades start from current data. Includes daily SSD backups with weekly eMMC failover copies.",
             CompatibleModels: new[] { "ucg-fiber", "ucgf", "ucgfiber", "ucg-max", "ucgmax" }),
         new("journald-volatile", "Logging Offload",
             "Moves system journal to RAM (volatile) and disables syslog-ng routes that write to eMMC, reducing eMMC writes from logging by ~10-15 per minute. Preserves IDS/IPS threat alert pipeline, remote syslog forwarding, and all tmpfs-based logging. Logs remain available for the current boot session via journalctl.",

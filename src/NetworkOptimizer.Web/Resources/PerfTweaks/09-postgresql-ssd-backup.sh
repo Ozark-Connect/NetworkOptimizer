@@ -97,21 +97,40 @@ for command in pg_dump pg_dumpall pg_restore psql runuser tar gzip sha256sum syn
     command -v "$command" >/dev/null || fail "Required command not found: $command."
 done
 
-PG_ENV=/etc/default/postgresql/14-apps
-[ -r "$PG_ENV" ] || fail "Missing apps cluster definition."
+# UniFi OS defines the apps cluster only for the PostgreSQL generation it runs
+# (14 today, 18 prepared by the Network app). See 08-postgresql-ssd-offload.sh.
+GEN=""
+for g in 14 18; do
+    [ -e "/etc/default/postgresql/$g-apps" ] || continue
+    [ -z "$GEN" ] || fail "Both $GEN-apps and $g-apps cluster definitions exist."
+    GEN=$g
+done
+[ -n "$GEN" ] || fail "Missing apps cluster definition."
+PG_ENV="/etc/default/postgresql/$GEN-apps"
+[ -r "$PG_ENV" ] || fail "Cannot read apps cluster definition."
 # shellcheck disable=SC1090
 . "$PG_ENV" || fail "Cannot read apps cluster definition."
-if [ "${PG_VERSION:-}" != 14 ] || [ "${CLUSTER_NAME:-}" != apps ] || \
-   [ "${DIR:-}" != /data/postgresql/14/apps ] || [ "${CLUSTER_PORT:-}" != 5434 ]; then
-    fail "Only PostgreSQL 14/apps on port 5434 is supported."
+if [ "${PG_VERSION:-}" != "$GEN" ] || [ "${CLUSTER_NAME:-}" != apps ] || \
+   [ "${DIR:-}" != "/data/postgresql/$GEN/apps" ] || [ "${CLUSTER_PORT:-}" != 5434 ]; then
+    fail "Only PostgreSQL $GEN/apps on port 5434 is supported."
 fi
+# A marker for another generation: the firmware changed generations and 08 has
+# not offloaded the new cluster. It may hold data from before the SSD offload,
+# so never let it replace the last backup of the current data.
+for g in 14 18; do
+    [ "$g" != "$GEN" ] || continue
+    if [ -e "/data/unifi-pg-ssd/$g-apps.ssd-active" ] || [ -L "/data/unifi-pg-ssd/$g-apps.ssd-active" ]; then
+        fail "PostgreSQL generation change from $g-apps to $GEN-apps is not complete (see the 08 log). Backups are paused so the last $g-apps backup is kept."
+    fi
+done
+CLUSTER_REF="$GEN/apps"
 pg_query() {
     timeout --kill-after=2s 15s runuser -u postgres -- psql -X -w -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 5434 -d postgres -Atc "$1"
 }
 DATA_DIR=$(pg_query "SHOW data_directory") || fail "Cannot query apps cluster."
 [ "$DATA_DIR" = "$DIR/data" ] || fail "Unexpected running data directory: $DATA_DIR."
 VERSION=$(pg_query "SHOW server_version_num") || fail "Cannot query PostgreSQL version."
-[[ "$VERSION" =~ ^14[0-9]{4}$ ]] || fail "Running cluster is not PostgreSQL 14."
+[[ "$VERSION" =~ ^${GEN}[0-9]{4}$ ]] || fail "Running cluster is not PostgreSQL $GEN."
 NETWORK=$(pg_query "SELECT 1 FROM pg_database WHERE datname = 'unifi-network'") || fail "Cannot query Network database."
 [ "$NETWORK" = 1 ] || fail "Apps cluster has no unifi-network database."
 
@@ -133,8 +152,8 @@ detect_ssd_mount() {
 }
 detect_ssd_mount || fail "No SSD mount found."
 check_authority() {
-    local marker=/data/unifi-pg-ssd/14-apps.ssd-active
-    local source="$SSD_MOUNT/postgresql-14-apps" marker_time marker_source source_id target_id
+    local marker="/data/unifi-pg-ssd/$GEN-apps.ssd-active"
+    local source="$SSD_MOUNT/postgresql-$GEN-apps" marker_time marker_source source_id target_id
     mountpoint -q "$SSD_MOUNT" || fail "SSD mount disappeared."
     [ ! -L "$DIR/data" ] || fail "PGDATA must not be a symlink."
     if [ -e "$marker" ] || [ -L "$marker" ]; then
@@ -168,7 +187,7 @@ valid_archive() {
     [[ "$timestamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
     # pg_restore can finish reading the TOC before tar finishes writing.
     tar -xOf "$archive" ./unifi-network.dump | {
-        pg_restore --cluster 14/apps --list >/dev/null
+        pg_restore --cluster "$CLUSTER_REF" --list >/dev/null
         status=$?
         cat >/dev/null
         exit "$status"
@@ -204,13 +223,13 @@ trap 'fail "Backup interrupted."' INT TERM
 
 STAGE=$(mktemp -d "$SSD_BACKUP/.backup.XXXXXX") || fail "Cannot stage backup."
 log "Dumping unifi-network and apps globals to SSD."
-# Put --cluster first so Debian's wrapper selects the PostgreSQL 14 client.
-timeout --kill-after=10s 1800s runuser -u postgres -- pg_dump --cluster 14/apps -w -h /var/run/postgresql -p 5434 --lock-wait-timeout=30s -Fc unifi-network \
+# Put --cluster first so Debian's wrapper selects the client of the running generation.
+timeout --kill-after=10s 1800s runuser -u postgres -- pg_dump --cluster "$CLUSTER_REF" -w -h /var/run/postgresql -p 5434 --lock-wait-timeout=30s -Fc unifi-network \
     > "$STAGE/unifi-network.dump" || fail "pg_dump failed; previous backups retained."
-timeout --kill-after=10s 300s runuser -u postgres -- pg_dumpall --cluster 14/apps -w -h /var/run/postgresql -p 5434 --globals-only \
+timeout --kill-after=10s 300s runuser -u postgres -- pg_dumpall --cluster "$CLUSTER_REF" -w -h /var/run/postgresql -p 5434 --globals-only \
     > "$STAGE/apps-globals.sql" || fail "Globals dump failed; previous backups retained."
 [ -s "$STAGE/unifi-network.dump" ] && [ -s "$STAGE/apps-globals.sql" ] || fail "Empty backup output."
-pg_restore --cluster 14/apps --list "$STAGE/unifi-network.dump" >/dev/null || fail "Invalid custom-format dump."
+pg_restore --cluster "$CLUSTER_REF" --list "$STAGE/unifi-network.dump" >/dev/null || fail "Invalid custom-format dump."
 (cd "$STAGE" && sha256sum unifi-network.dump apps-globals.sql > SHA256SUMS) || fail "Cannot checksum backup."
 date -u '+%Y-%m-%dT%H:%M:%SZ' > "$STAGE/completed-at" || fail "Cannot record backup time."
 check_authority

@@ -198,4 +198,52 @@ public class PerfTweaksDatabaseDeployTests : IDisposable
         message.Should().Contain("step 3");
         (await SettingsAsync()).Should().Contain(s => s.TweakId == "mongodb-ssd");
     }
+
+    // 08 installs a shutdown unit, its helper and a stamp. Remove must take all three away.
+    [Fact]
+    public void PgRevert_RemovesTheShutdownSyncUnitHelperAndStamp()
+    {
+        var script = PerfTweaksDeploymentService.PgRevertScriptContent;
+
+        script.Should().Contain("systemctl stop unifi-pg-ssd-sync.service");
+        script.Should().Contain("rm -f /etc/systemd/system/unifi-pg-ssd-sync.service \"$STATE_DIR/shutdown-sync.sh\"");
+        // The stamp goes with the marker, before PostgreSQL starts on the eMMC copy.
+        var markerRemoved = script.IndexOf("rm -f \"$MARKER\" \"$STATE_DIR/14-apps.emmc-synced\"", StringComparison.Ordinal);
+        markerRemoved.Should().BeGreaterThan(0);
+        markerRemoved.Should().BeLessThan(script.IndexOf("systemctl start postgresql@14-apps.service", StringComparison.Ordinal));
+    }
+
+    // The unit's stop action waits up to 30 s for the lock the revert holds. So the revert stops
+    // the unit only after Network is back up and the lock is released.
+    [Fact]
+    public void PgRevert_StopsTheShutdownSyncUnit_AfterNetworkStartsAndTheLockIsReleased()
+    {
+        var script = PerfTweaksDeploymentService.PgRevertScriptContent;
+        var networkUp = script.IndexOf("systemctl is-active --quiet unifi.service", StringComparison.Ordinal);
+        var lockReleased = script.IndexOf("exec 9>&-", StringComparison.Ordinal);
+        var unitRemoved = script.LastIndexOf("remove_shutdown_sync", StringComparison.Ordinal);
+
+        networkUp.Should().BeGreaterThan(0);
+        lockReleased.Should().BeGreaterThan(networkUp);
+        unitRemoved.Should().BeGreaterThan(lockReleased);
+    }
+
+    [Fact]
+    public void PgRevert_NotOffloaded_StillRemovesTheShutdownSync()
+    {
+        var script = PerfTweaksDeploymentService.PgRevertScriptContent;
+        var earlyExit = script.IndexOf("echo 'Not offloaded; boot hooks retired.'", StringComparison.Ordinal);
+        var firstCall = script.IndexOf("    remove_shutdown_sync\n", StringComparison.Ordinal);   // the indented call in the early exit
+
+        firstCall.Should().BeGreaterThan(0);
+        firstCall.Should().BeLessThan(earlyExit);
+    }
+
+    // On a console, stopping postgresql.service stops every cluster and the services that depend
+    // on them, and a later start does not bring those services back.
+    [Fact]
+    public void PgRevert_NeverTouchesPostgresqlService()
+    {
+        PerfTweaksDeploymentService.PgRevertScriptContent.Should().NotContain("postgresql.service");
+    }
 }
