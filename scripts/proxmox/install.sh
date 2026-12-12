@@ -496,13 +496,18 @@ configure_application() {
     # Optional password
     echo -e "\n${WH}Admin Password${CL}"
     echo -e "${DIM}If you skip this, a secure password will be auto-generated and displayed in the container logs on first startup.${CL}"
-    echo -e "${DIM}You can change it anytime in Settings > Admin Password.${CL}"
+    echo -e "${DIM}You can change it anytime in Settings - Application - Admin Password.${CL}"
     echo -e "${DIM}Use at least 8 characters, including a digit.${CL}"
     # The app refuses a weaker APP_PASSWORD at every start and creates no admin, so reject it here.
+    # Never allow a backslash: Compose's .env parser cannot carry one through a quoted value intact.
     while true; do
         read -rsp "Admin password (hidden, press Enter to auto-generate): " APP_PASSWORD
         echo ""
         APP_PASSWORD=${APP_PASSWORD:-}
+        if [[ "$APP_PASSWORD" == *\\* ]]; then
+            msg_error "The password cannot contain a backslash (\\). Try again, or press Enter to auto-generate."
+            continue
+        fi
         if [[ -z "$APP_PASSWORD" ]] || { [[ ${#APP_PASSWORD} -ge 8 ]] && [[ "$APP_PASSWORD" =~ [0-9] ]]; }; then
             break
         fi
@@ -894,10 +899,12 @@ OPENSPEEDTEST_HOST=${APP_OPENSPEEDTEST_HOST}"
     fi
 
     if [[ -n "$APP_PASSWORD" ]]; then
+        # Single-quoted so Compose keeps " #", "$" and spaces literally; a quote inside is written \'.
+        local quoted_password="${APP_PASSWORD//\'/\\\'}"
         env_content="${env_content}
 
 # Admin password
-APP_PASSWORD=${APP_PASSWORD}"
+APP_PASSWORD='${quoted_password}'"
     fi
 
     # Write .env file using base64 encoding to handle special characters
@@ -1040,7 +1047,7 @@ show_completion() {
         echo -e "\n${BLD}Admin Password:${CL}"
         echo -e "  ${YW}Auto-generated on first run. View with:${CL}"
         echo -e "  ${DIM}pct exec $CT_ID -- docker logs network-optimizer 2>&1 | grep -A5 'AUTO-GENERATED'${CL}"
-        echo -e "  ${DIM}Set a permanent password in Settings > Admin Password after login.${CL}"
+        echo -e "  ${DIM}Set a permanent password in Settings - Application - Admin Password after login.${CL}"
     fi
 
     echo -e "\n${BLD}Container Management:${CL}"
