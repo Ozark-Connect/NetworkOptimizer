@@ -80,4 +80,31 @@ public class ConsoleReadScheduleTests
         schedule.IsDue("branch", T0.AddMinutes(1), TimeSpan.FromMinutes(5)).Should().BeTrue();
         schedule.IsDue("", T0.AddMinutes(1), TimeSpan.FromMinutes(5)).Should().BeFalse();
     }
+
+    [Fact]
+    public void A_forced_read_runs_on_a_site_never_read()
+    {
+        new ConsoleReadSchedule().IsForcedDue("", T0).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_forced_read_waits_until_the_last_read_is_a_minute_old()
+    {
+        var schedule = new ConsoleReadSchedule();
+        schedule.MarkRead("", T0);
+
+        schedule.IsForcedDue("", T0.AddSeconds(30)).Should().BeFalse();
+        schedule.IsForcedDue("", T0.AddSeconds(50)).Should().BeFalse();
+        schedule.IsForcedDue("", T0.AddSeconds(58)).Should().BeTrue();
+        schedule.IsForcedDue("", T0.AddMinutes(1)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_forced_read_floor_is_per_site()
+    {
+        var schedule = new ConsoleReadSchedule();
+        schedule.MarkRead("", T0);
+
+        schedule.IsForcedDue("branch", T0.AddSeconds(30)).Should().BeTrue();
+    }
 }

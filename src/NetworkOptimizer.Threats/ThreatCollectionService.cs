@@ -37,7 +37,7 @@ public class ThreatCollectionService : BackgroundService
 
     // On-demand trigger: released by TriggerCollection(), waited on during poll sleep
     private readonly SemaphoreSlim _triggerSignal = new(0, 1);
-    // Set by TriggerCollection: the next cycle reads every site's console even before its interval is up.
+    // Set by TriggerCollection: the next cycle may read each site's console before its interval is up.
     private int _consoleReadRequested;
     // Per-site progress state. The collection loop fans out over sites, so these
     // must be keyed by site or the dashboard shows whichever site the loop touched last.
@@ -111,7 +111,8 @@ public class ThreatCollectionService : BackgroundService
         string.IsNullOrEmpty(siteKey) || siteKey == DefaultSiteKey ? baseKey : $"{baseKey}:{siteKey}";
 
     /// <summary>
-    /// Signal the background loop to run a collection cycle immediately, console reads included.
+    /// Signal the background loop to run a collection cycle immediately. The cycle reads a site's console
+    /// ahead of its interval only when its last read is a minute old (<see cref="ConsoleReadSchedule.ForcedReadFloor"/>).
     /// Safe to call from anywhere (dashboard, API, etc.). No-op if already running.
     /// </summary>
     public void TriggerCollection()
@@ -279,7 +280,8 @@ public class ThreatCollectionService : BackgroundService
         // Console reads (flows, IPS, backfill) wait for the Background Collection Interval; the work above runs every cycle.
         var site = NormalizeSite(siteKey);
         var readAt = DateTimeOffset.UtcNow;
-        if (forceConsoleRead || _consoleReads.IsDue(site, readAt, TimeSpan.FromMinutes(_pollIntervalMinutes)))
+        if (_consoleReads.IsDue(site, readAt, TimeSpan.FromMinutes(_pollIntervalMinutes))
+            || (forceConsoleRead && _consoleReads.IsForcedDue(site, readAt)))
         {
             var apiClient = _uniFiClientAccessor.GetClient(siteKey);
             if (apiClient == null)
@@ -348,7 +350,7 @@ public class ThreatCollectionService : BackgroundService
         if (lastSyncStr != null && DateTimeOffset.TryParse(lastSyncStr, out var lastSync) && lastSync > now.AddHours(-24))
         {
             // Small overlap to catch any events delayed in the API
-            recentStart = lastSync.AddMinutes(-2);
+            recentStart = lastSync - FlowSyncHold.Overlap;
         }
         else
         {
@@ -359,7 +361,8 @@ public class ThreatCollectionService : BackgroundService
         var totalRecentEvents = 0;
 
         // A failed flow read holds the sync point at its chunk, so the next poll reads that window again.
-        var failedAt = await FlowSyncHold.ReadChunksAsync(recentStart, now,
+        var hold = _flowSyncHolds.GetOrAdd(NormalizeSite(siteKey), _ => new FlowSyncHold());
+        var read = await hold.ReadAsync(recentStart, now, TimeSpan.FromMinutes(_pollIntervalMinutes),
             async (chunkStart, chunkEnd) =>
             {
                 var (chunkEvents, flowsRead) = await CollectRangeAsync(apiClient, siteKey, chunkStart, chunkEnd, maxPages: int.MaxValue, cancellationToken);
@@ -369,30 +372,15 @@ public class ThreatCollectionService : BackgroundService
             },
             syncPoint => settings.SaveSettingAsync(lastSyncKey, syncPoint.ToString("O")));
 
-        var hold = _flowSyncHolds.GetOrAdd(NormalizeSite(siteKey), _ => new FlowSyncHold());
-        if (failedAt == null)
-        {
-            hold.Completed();
-        }
-        else
-        {
-            var holdSince = hold.Since;
-            switch (hold.Failed(DateTimeOffset.UtcNow))
-            {
-                case FlowSyncDecision.Hold:
-                    _logger.LogDebug("Traffic flows read failed for site {Site}; reading again from {From} next poll",
-                        siteKey ?? SiteSlugs.Default, failedAt);
-                    break;
-                case FlowSyncDecision.GiveUp:
-                    _logger.LogWarning("Traffic flows reads have failed for site {Site} since {Since}; skipping flows from {From} to {To}",
-                        siteKey ?? SiteSlugs.Default, holdSince, failedAt, now);
-                    await settings.SaveSettingAsync(lastSyncKey, now.ToString("O"));
-                    break;
-                default:
-                    await settings.SaveSettingAsync(lastSyncKey, now.ToString("O"));
-                    break;
-            }
-        }
+        if (read.Decision == FlowSyncDecision.Hold)
+            _logger.LogDebug("Traffic flows read failed for site {Site}; reading again from {From} next poll",
+                siteKey ?? SiteSlugs.Default, read.FailedAt);
+        else if (read.Decision == FlowSyncDecision.GiveUp)
+            _logger.LogWarning("Traffic flows reads have failed for site {Site} since {Since}; skipping flows from {From} to {To}",
+                siteKey ?? SiteSlugs.Default, read.HeldSince, read.FailedAt, now);
+        else if (read.Decision == null && !read.CaughtUp)
+            _logger.LogDebug("Traffic flows for site {Site} are catching up after a failed read; more next poll",
+                siteKey ?? SiteSlugs.Default);
 
         if (totalRecentEvents > 0)
             _logger.LogDebug("Collected {Count} threat events", totalRecentEvents);
@@ -1025,28 +1013,14 @@ public class ThreatCollectionService : BackgroundService
         // The unfiltered pass reads every record anyway: kept on the client for Live Traffic, which then
         // opens without reading the console's last hour again. Recorded only when the pass read it all.
         var forCache = actionFilter == null ? new List<UniFi.Models.UniFiTrafficFlow>() : null;
-        var complete = false;
-        var failed = false;
 
-        try
-        {
-            var page = 0;
-
-            while (page < Math.Min(maxPages, MaxFlowPages))
+        var outcome = await ReadFlowPagesAsync(
+            page => apiClient.GetTrafficFlowsAsync(start, end, page, FlowPageSize,
+                actionFilter: actionFilter, cancellationToken: cancellationToken),
+            () => apiClient.TrafficFlowsUnsupported,
+            maxPages,
+            data =>
             {
-                var response = await apiClient.GetTrafficFlowsAsync(start, end, page, FlowPageSize,
-                    actionFilter: actionFilter, cancellationToken: cancellationToken);
-                if (response.ValueKind == JsonValueKind.Undefined)
-                {
-                    failed = !apiClient.TrafficFlowsUnsupported;
-                    break;
-                }
-
-                if (!response.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0)
-                {
-                    complete = response.TryGetProperty("data", out _);
-                    break;
-                }
                 if (forCache != null && data.Deserialize<List<UniFi.Models.UniFiTrafficFlow>>() is { } typed)
                     forCache.AddRange(typed);
 
@@ -1067,27 +1041,56 @@ public class ThreatCollectionService : BackgroundService
                     var normalized = _normalizer.NormalizeFlowEvents(doc.RootElement);
                     events.AddRange(normalized);
                 }
+            },
+            cancellationToken);
+
+        if (outcome.Error != null)
+            _logger.LogDebug(outcome.Error, "Traffic flows collection pass failed (filter={Filter})",
+                actionFilter != null ? string.Join(",", actionFilter) : "none");
+
+        if (outcome.Complete && forCache != null)
+            apiClient.FlowCache.Record(start, end, forCache, DateTimeOffset.UtcNow);
+
+        return (events, !outcome.Failed);
+    }
+
+    /// <summary>
+    /// How one pass over a range's traffic-flows pages ended. <paramref name="Complete"/>: every record
+    /// was read. <paramref name="Failed"/>: a read failed, so the range must be read again.
+    /// </summary>
+    internal readonly record struct FlowPassOutcome(bool Complete, bool Failed, Exception? Error);
+
+    /// <summary>
+    /// Pages through one range of traffic flows, handing each page's records to <paramref name="onPage"/>.
+    /// Failed only when a read failed: an exception, a timeout, or no answer from a console that serves
+    /// traffic flows. A console that does not serve them (<paramref name="unsupported"/>) and the page
+    /// fence both end the pass without failing it.
+    /// </summary>
+    internal static async Task<FlowPassOutcome> ReadFlowPagesAsync(Func<int, Task<JsonElement>> readPage,
+        Func<bool> unsupported, int maxPages, Action<JsonElement> onPage, CancellationToken cancellationToken)
+    {
+        try
+        {
+            for (var page = 0; page < Math.Min(maxPages, MaxFlowPages); page++)
+            {
+                var response = await readPage(page);
+                if (response.ValueKind == JsonValueKind.Undefined)
+                    return new FlowPassOutcome(false, !unsupported(), null);
+
+                if (!response.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0)
+                    return new FlowPassOutcome(response.TryGetProperty("data", out _), false, null);
+
+                onPage(data);
 
                 if (IsLastFlowPage(response))
-                {
-                    complete = true;
-                    break;
-                }
-                page++;
+                    return new FlowPassOutcome(true, false, null);
             }
+            return new FlowPassOutcome(false, false, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            complete = false;
-            failed = true;
-            _logger.LogDebug(ex, "Traffic flows collection pass failed (filter={Filter})",
-                actionFilter != null ? string.Join(",", actionFilter) : "none");
+            return new FlowPassOutcome(false, true, ex);
         }
-
-        if (complete && forCache != null)
-            apiClient.FlowCache.Record(start, end, forCache, DateTimeOffset.UtcNow);
-
-        return (events, !failed);
     }
 
     private async Task<List<ThreatEvent>> CollectIpsEventsAsync(
