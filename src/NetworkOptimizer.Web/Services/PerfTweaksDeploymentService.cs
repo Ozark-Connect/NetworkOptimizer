@@ -368,6 +368,7 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
                 $"echo '---PG_BOOT_SCRIPT---'; test -f {OnBootDir}/08-postgresql-ssd-offload.sh && echo 'exists' || echo 'missing'; " +
                 "echo '---PG_FINDMNT---'; findmnt -no SOURCE /data/postgresql/14/apps/data 2>/dev/null || echo 'N/A'; " +
                 "echo '---PG_MARKER---'; cat /data/unifi-pg-ssd/14-apps.ssd-active 2>/dev/null || echo 'missing'; " +
+                "echo '---PG_SYNC_UNIT---'; systemctl is-active unifi-pg-ssd-sync.service 2>/dev/null || echo 'inactive'; " +
                 $"echo '---PG_SSD_SIZE---'; du -sh /volume1/{PgSsdDirName} /volume/*/{PgSsdDirName} 2>/dev/null | head -1 | cut -f1 || echo 'N/A'; " +
                 $"echo '---PG_BACKUP_SCRIPT---'; test -f {OnBootDir}/09-postgresql-ssd-backup.sh && echo 'exists' || echo 'missing'; " +
                 "echo '---PG_BACKUP_CRON---'; test -f /etc/cron.d/postgresql-ssd-backup && echo 'exists' || echo 'missing'; " +
@@ -742,6 +743,12 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
             // The Network app can start mongod on demand in PostgreSQL mode, so this is a detail only.
             if (status.MongodRunning)
                 pgStatus.HealthChecks.Add(new("On-demand mongod", "Running", HealthCheckStatus.Ok));
+
+            // 08 installs this unit; its stop action copies the SSD data to the eMMC at shutdown. Without
+            // it the eMMC copy goes stale, so a firmware upgrade starts from old data. A warning, not an
+            // error: an 08 from before the shutdown sync runs without it until the next Update.
+            var pgSyncActive = GetSection(sections, "PG_SYNC_UNIT").Trim() == "active";
+            pgStatus.HealthChecks.Add(new("Shutdown Sync", pgSyncActive ? "Active" : "Not active", pgSyncActive ? HealthCheckStatus.Ok : HealthCheckStatus.Warning));
 
             var pgBackupDeployed = GetSection(sections, "PG_BACKUP_SCRIPT").Contains("exists");
             var pgBackupCron = GetSection(sections, "PG_BACKUP_CRON").Contains("exists");
