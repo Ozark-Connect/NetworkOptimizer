@@ -223,6 +223,30 @@ public class MonitoringGatedServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Saving_the_cable_modem_power_range_stores_both_bounds_and_records_the_change()
+    {
+        var settings = await Settings().SaveCmThresholdsAsync(dsPowerLowDbmv: -9, dsPowerHighDbmv: 11);
+
+        (settings.CmDsPowerLowDbmv, settings.CmDsPowerHighDbmv).Should().Be((-9.0, 11.0));
+        _audit.Drain().Details.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData(-16.0, null)]
+    [InlineData(null, 15.5)]
+    [InlineData(5.0, 7.0)]
+    [InlineData(null, -7.0)]
+    public async Task A_cable_modem_power_range_outside_DOCSIS_or_too_narrow_is_rejected(double? low, double? high)
+    {
+        var act = () => Settings().SaveCmThresholdsAsync(low, high);
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await using var db = _factory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
+        (await db.MonitoringSettings.AnyAsync(s => s.CmDsPowerLowDbmv != null || s.CmDsPowerHighDbmv != null))
+            .Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Re_saving_the_same_thresholds_writes_no_event()
     {
         await Settings().SaveTempThresholdsAsync(switchHighC: 65, gatewayHighC: 70);

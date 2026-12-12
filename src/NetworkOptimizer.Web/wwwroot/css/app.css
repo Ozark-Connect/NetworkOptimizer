@@ -4603,6 +4603,29 @@ input.form-control::-webkit-date-and-time-value {
     max-width: 68ch;
 }
 
+.cm-thresholds-card .form-row {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-top: 0.5rem;
+}
+
+.cm-thresholds-card .form-row > .form-group {
+    flex: 1 1 180px;
+    min-width: 0;
+}
+
+@media (max-width: 768px) {
+    .cm-thresholds-card .form-row {
+        flex-direction: column;
+        gap: 0;
+    }
+
+    .cm-thresholds-card .form-row > .form-group {
+        flex: 0 0 auto;
+    }
+}
+
 .input-with-button {
     display: flex;
     gap: 0.5rem;

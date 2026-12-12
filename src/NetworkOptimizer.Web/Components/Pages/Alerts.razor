@@ -2092,7 +2092,7 @@
                     <div class="event-type-key-list">
                         <div @onclick='() => SelectEventType("cable_modem.ds_snr_low")'><code>cable_modem.ds_snr_low</code> <span>Downstream SNR below threshold</span></div>
                         <div @onclick='() => SelectEventType("cable_modem.uncorrectable_errors")'><code>cable_modem.uncorrectable_errors</code> <span>Uncorrectable FEC error spike</span></div>
-                        <div @onclick='() => SelectEventType("cable_modem.ds_power_out_of_range")'><code>cable_modem.ds_power_out_of_range</code> <span>DS power outside DOCSIS spec range</span></div>
+                        <div @onclick='() => SelectEventType("cable_modem.ds_power_out_of_range")'><code>cable_modem.ds_power_out_of_range</code> <span>DS power outside the alert range</span></div>
                         <div @onclick='() => SelectEventType("cable_modem.us_power_high")'><code>cable_modem.us_power_high</code> <span>US transmit power too high</span></div>
                         <div @onclick='() => SelectEventType("cable_modem.channel_loss")'><code>cable_modem.channel_loss</code> <span>Locked channel count dropped</span></div>
                         <div @onclick='() => SelectEventType("cable_modem.t3_timeout")'><code>cable_modem.t3_timeout</code> <span>Modem logged a T3 timeout</span></div>
@@ -2524,11 +2524,12 @@
     }
 
     private bool _showOntTab = true;
+    private bool _showCmTab = true;
 
     /// <summary>
     /// Maps an alert rule to the Monitoring tab + threshold card that configures it, for the
     /// deep-link icon shown next to the rule name. Returns null for rules with no separate
-    /// threshold card. ONT rules only map when this site shows the ONT Stats tab.
+    /// threshold card. ONT and cable modem rules only map when this site shows their tab.
     /// </summary>
     private (string Tab, string Expand)? ThresholdLink(string eventTypePattern) => eventTypePattern switch
     {
@@ -2538,6 +2539,7 @@
         "device.high_temperature" => ("devices", "device-temp-thresholds"),
         "ont.rx_power_low" when _showOntTab => ("ont", "ont-thresholds"),
         "ont.high_temperature" when _showOntTab => ("ont", "ont-thresholds"),
+        "cable_modem.ds_power_out_of_range" when _showCmTab => ("cm", "cm-thresholds"),
         _ => null,
     };
 
@@ -2549,13 +2551,15 @@
         _lastTabParam = TabParam;
         _highlightAlertId = AlertParam;
 
-        // Whether this site shows the ONT Stats tab - gates the ONT rules' threshold
-        // deep-link icon so we never link to a tab the site has hidden. (SFP Stats and
+        // Whether this site shows the ONT Stats and CM Stats tabs - gates those rules' threshold
+        // deep-link icons so we never link to a tab the site has hidden. (SFP Stats and
         // Device Stats are always visible, so those rules' icons need no gate.)
         try
         {
             await using var settingsDb = SiteDb.CreateForSite(SiteContext.Slug, SiteContext.IsDefault);
-            _showOntTab = (await settingsDb.MonitoringSettings.AsNoTracking().FirstOrDefaultAsync())?.ShowOntTab ?? true;
+            var tabSettings = await settingsDb.MonitoringSettings.AsNoTracking().FirstOrDefaultAsync();
+            _showOntTab = tabSettings?.ShowOntTab ?? true;
+            _showCmTab = tabSettings?.ShowCmTab ?? true;
         }
         catch { }
 
