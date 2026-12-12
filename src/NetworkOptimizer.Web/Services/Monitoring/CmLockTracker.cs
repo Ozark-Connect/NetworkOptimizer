@@ -17,11 +17,13 @@ public sealed class CmLockTracker
 
     private HashSet<Key> _locked = new();
     private readonly Dictionary<Key, int> _missingPolls = new();
+    private int _lastCount;
 
     /// <summary>
     /// Locked downstream channels this poll: the rows reading Locked plus the locked channels held
-    /// while missing. Without a distinct key per row (no usable channel id or frequency) channels
-    /// cannot be followed, and the count is the Locked rows alone.
+    /// while missing, never more than the last poll counted: a channel that moves to a new frequency
+    /// reads as a new key, and its old key must not add a slot. Without a distinct key per row (no
+    /// usable channel id or frequency) channels cannot be followed, and the count is the Locked rows alone.
     /// </summary>
     public int Advance(IReadOnlyList<DsChannel> channels)
     {
@@ -31,7 +33,7 @@ public sealed class CmLockTracker
         {
             _locked.Clear();
             _missingPolls.Clear();
-            return lockedRows;
+            return _lastCount = lockedRows;
         }
 
         var present = keys.ToHashSet();
@@ -47,7 +49,7 @@ public sealed class CmLockTracker
         }
 
         _locked = channels.Where(IsLocked).Select(c => new Key(c.IsOfdm(), c.ChannelId, c.Frequency)).ToHashSet();
-        return lockedRows + _missingPolls.Count;
+        return _lastCount = Math.Max(lockedRows, Math.Min(lockedRows + _missingPolls.Count, _lastCount));
     }
 
     private static bool IsLocked(DsChannel c) => c.LockStatus.Equals("Locked", StringComparison.OrdinalIgnoreCase);

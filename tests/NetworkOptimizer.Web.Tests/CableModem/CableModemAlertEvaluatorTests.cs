@@ -155,6 +155,29 @@ public class CableModemAlertEvaluatorTests
     }
 
     [Fact]
+    public async Task ChannelsMovedToNewFrequencies_RaiseNothing_AndALaterLossStillRaises()
+    {
+        var (evaluator, published) = Create();
+        await EvaluateChannels(evaluator, Channels(30));
+
+        var moved = Channels(30);
+        for (var i = 26; i < 30; i++)
+            moved[i] = new NetworkOptimizer.Monitoring.Models.DsChannel
+            {
+                ChannelId = i + 1, Frequency = 900_000_000 + i * 6_000_000L, Modulation = "QAM256", LockStatus = "Locked"
+            };
+        for (var poll = 0; poll <= CmLockTracker.HoldPolls + 1; poll++)
+            await EvaluateChannels(evaluator, moved);
+        published.Should().BeEmpty();
+
+        var lost = moved.Take(26).ToList();
+        for (var poll = 0; poll <= CmLockTracker.HoldPolls; poll++)
+            await EvaluateChannels(evaluator, lost);
+        published.Should().ContainSingle(e => e.EventType == ChannelLossEvent)
+            .Which.Message.Should().Be("Cable modem Cable Modem dropped from 30 to 26 locked downstream channels (4 lost).");
+    }
+
+    [Fact]
     public async Task WithoutTheChannelList_ADropRaisesAtOnce()
     {
         var (evaluator, published) = Create();

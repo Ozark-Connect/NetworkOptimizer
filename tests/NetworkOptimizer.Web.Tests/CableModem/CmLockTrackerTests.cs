@@ -62,6 +62,20 @@ public class CmLockTrackerTests
     }
 
     [Fact]
+    public void ChannelsMovedToNewFrequencies_NeverCountAboveTheLastPoll()
+    {
+        var tracker = new CmLockTracker();
+        tracker.Advance(Channels(30)).Should().Be(30);
+
+        var moved = Channels(30);
+        for (var i = 26; i < 30; i++)
+            moved[i] = new DsChannel { ChannelId = i + 1, Frequency = 900_000_000 + i * 6_000_000L, Modulation = "QAM256", LockStatus = "Locked" };
+
+        for (var poll = 0; poll <= CmLockTracker.HoldPolls + 1; poll++)
+            tracker.Advance(moved).Should().Be(30);
+    }
+
+    [Fact]
     public void RowsWithoutADistinctKey_CountAsReported()
     {
         var tracker = new CmLockTracker();
