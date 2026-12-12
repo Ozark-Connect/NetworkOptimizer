@@ -19,6 +19,8 @@ namespace NetworkOptimizer.Web.Services;
 
 public partial class AuditService : IAuditScanService
 {
+    internal const string SwitchAclCoverageGapTitle = "Possible switch ACL enforcement gap";
+
     // Cache keys for IMemoryCache, scoped per site so the app-wide cache never
     // leaks one site's audit state (score, findings, dismissals, running flag)
     // into another when switching sites.
@@ -278,7 +280,8 @@ public partial class AuditService : IAuditScanService
     /// </summary>
     public static string GetIssueKey(AuditIssue issue)
     {
-        var key = $"{issue.Title}|{issue.DeviceName}|{issue.Port}";
+        var device = issue.Title == SwitchAclCoverageGapTitle ? issue.DeviceMac ?? issue.DeviceName : issue.DeviceName;
+        var key = $"{issue.Title}|{device}|{issue.Port}";
         if (!string.IsNullOrEmpty(issue.Port) || !string.IsNullOrEmpty(issue.ClientMac))
             return key;
 
@@ -297,6 +300,9 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.UpnpPortsExposed or Audit.IssueTypes.UpnpPrivilegedPort or
         Audit.IssueTypes.StaticPortForward or Audit.IssueTypes.StaticPrivilegedPort or
         Audit.IssueTypes.MgmtNoFixedIps or Audit.IssueTypes.DnsDeviceMisconfigured => issue.CurrentNetwork ?? "",
+        Audit.IssueTypes.SwitchAclCoverageGap or Audit.IssueTypes.SwitchAclShadowed => GetMetadata(issue, "dismissal_scope"),
+        Audit.IssueTypes.WlanClientIsolationOff => GetMetadata(issue, "dismissal_scope"),
+        Audit.IssueTypes.SwitchAclCapabilityLimit => "",
         // One per console; the list of credentials and their ages change between audits
         Audit.IssueTypes.UnusedApiKeys or Audit.IssueTypes.UnusedLocalAdmins => "",
         // One per gateway; the interfaces, policies, and sets named change between audits
@@ -1546,6 +1552,22 @@ public partial class AuditService : IAuditScanService
                 _logger.LogWarning(ex, "Failed to fetch site settings for DNS analysis");
             }
 
+            var wlanConfigs = settingsData is { } settings &&
+                NetworkOptimizer.UniFi.Helpers.GlobalSwitchSettings.FromSettingsJson(settings)?.DeviceIsolationNetworkIds is { Count: > 0 }
+                ? await _connectionService.Client.GetWlanConfigurationsAsync()
+                : null;
+
+            JsonElement? switchAclRules = null;
+            if (ChangeControl.ConfigCollections.Get("acl_rule") is { } aclCollection)
+            {
+                var (rules, error) = await new ChangeControl.ConfigSnapshotReader(_logger)
+                    .ReadCollectionAsync(new ChangeControl.SiteConfigApi(_connectionService), aclCollection, CancellationToken.None);
+                if (rules != null)
+                    switchAclRules = JsonSerializer.SerializeToElement(rules);
+                else
+                    _logger.LogWarning("Custom switch ACL coverage unavailable: {Error}", error);
+            }
+
             // Fetch firewall groups (port lists and IP lists) for flattening group references in rules
             List<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup>? firewallGroups = null;
             try
@@ -1860,6 +1882,8 @@ public partial class AuditService : IAuditScanService
                 ClientHistory = clientHistory,
                 FingerprintDb = fingerprintDb,
                 SettingsData = settingsData,
+                SwitchAclRules = switchAclRules,
+                WlanConfigs = wlanConfigs,
                 FirewallRules = firewallRules,
                 FirewallGroups = firewallGroups,
                 NatRulesData = natRulesData,
@@ -2049,6 +2073,7 @@ public partial class AuditService : IAuditScanService
                 PortName = issue.PortName,
                 CurrentNetwork = issue.CurrentNetwork,
                 CurrentVlan = issue.CurrentVlan,
+                AclAttachments = issue.Metadata?.GetValueOrDefault("acl_attachments") as IReadOnlyList<(string SwitchMac, int Port, string NetworkId, int Vlan)>,
                 RecommendedNetwork = issue.RecommendedNetwork,
                 RecommendedVlan = issue.RecommendedVlan,
                 // Wireless-specific fields
@@ -2262,6 +2287,7 @@ public partial class AuditService : IAuditScanService
             Forward = port.ForwardMode ?? "all",
             IsUplink = port.IsUplink,
             IsWan = port.IsWan,
+            NativeNetworkId = port.NativeNetworkId,
             NativeNetwork = nativeNetwork?.Name,
             NativeVlan = nativeNetwork?.VlanId,
             ExcludedNetworks = excludedNetworks,
@@ -2291,6 +2317,7 @@ public partial class AuditService : IAuditScanService
         // VLAN security issues (includes device placement - putting devices on correct VLAN)
         "VLAN_VIOLATION" or "INTER_VLAN" or Audit.IssueTypes.RoutingEnabled => "VLAN Security",
         Audit.IssueTypes.MgmtNoFixedIps => "VLAN Security",
+        Audit.IssueTypes.WlanClientIsolationOff => "VLAN Security",
         Audit.IssueTypes.SecurityNetworkNotIsolated or Audit.IssueTypes.MgmtNetworkNotIsolated or Audit.IssueTypes.IotNetworkNotIsolated => "VLAN Security",
         Audit.IssueTypes.SecurityNetworkHasInternet or Audit.IssueTypes.MgmtNetworkHasInternet => "VLAN Security",
         Audit.IssueTypes.MgmtMissingUnifiAccess or Audit.IssueTypes.MgmtMissingAfcAccess or Audit.IssueTypes.MgmtMissingNtpAccess or Audit.IssueTypes.MgmtMissing5gAccess => "Firewall Rules",
@@ -2301,7 +2328,8 @@ public partial class AuditService : IAuditScanService
 
         // Port security issues
         Audit.IssueTypes.MacRestriction or Audit.IssueTypes.PortLock or Audit.IssueTypes.UnusedPort or Audit.IssueTypes.PortIsolation or "PORT_SECURITY" or
-        Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Security",
+        Audit.IssueTypes.PortAutomationTrustedNetwork or Audit.IssueTypes.SwitchAclCapabilityLimit or
+        Audit.IssueTypes.SwitchAclCoverageGap or Audit.IssueTypes.SwitchAclShadowed => "Port Security",
 
         // DNS security issues
         Audit.IssueTypes.DnsLeakage or Audit.IssueTypes.DnsSharedServers or Audit.IssueTypes.DnsNoDoh or Audit.IssueTypes.DnsDohAuto or Audit.IssueTypes.DnsNo53Block or
@@ -2389,6 +2417,7 @@ public partial class AuditService : IAuditScanService
                         ? (isInformational ? "Security System Possibly on Wrong VLAN" : "Security System on Wrong VLAN")
                         : (isInformational ? "Camera Possibly on Wrong VLAN" : "Camera on Wrong VLAN"),
             Audit.IssueTypes.InfraNotOnMgmt => "Infrastructure Device on Wrong VLAN",
+            Audit.IssueTypes.WlanClientIsolationOff => "WLAN Client Device Isolation off",
 
             // Port security
             Audit.IssueTypes.MacRestriction => "Missing MAC Restriction",
@@ -2397,6 +2426,11 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.PortIsolation => "Missing Port Isolation",
             Audit.IssueTypes.AccessPortVlan => "Port Issue: Excessive Tagged VLANs",
             "PORT_SECURITY" => "Port Security Issue",
+
+            // Switch ACLs
+            Audit.IssueTypes.SwitchAclCapabilityLimit => "Switch ACL coverage limited",
+            Audit.IssueTypes.SwitchAclCoverageGap => SwitchAclCoverageGapTitle,
+            Audit.IssueTypes.SwitchAclShadowed => "Shadowed switch ACL",
 
             // VLAN subnet mismatch
             Audit.IssueTypes.VlanSubnetMismatch => "VLAN Subnet Mismatch",
@@ -2762,6 +2796,7 @@ public class AuditIssue
     /// Stable identity text for the dismissal key when <see cref="Description"/> carries live counts.
     /// </summary>
     public string? DismissalScope { get; set; }
+    internal IReadOnlyList<(string SwitchMac, int Port, string NetworkId, int Vlan)>? AclAttachments { get; set; }
     public string Recommendation { get; set; } = "";
     public string? DeviceName { get; set; }
     public string? DeviceMac { get; set; }
@@ -2837,6 +2872,7 @@ public class PortReference
     public string Forward { get; set; } = "all";
     public bool IsUplink { get; set; }
     public bool IsWan { get; set; }
+    internal string? NativeNetworkId { get; set; }
     public string? NativeNetwork { get; set; }
     public int? NativeVlan { get; set; }
     public List<string> ExcludedNetworks { get; set; } = new();

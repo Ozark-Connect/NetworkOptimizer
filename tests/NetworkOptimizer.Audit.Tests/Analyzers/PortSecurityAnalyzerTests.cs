@@ -2037,6 +2037,115 @@ public class PortSecurityAnalyzerTests
             "LAG child port should still be checked by UnusedPortRule");
     }
 
+    [Theory]
+    [InlineData("\"17\"", "\"4\"", true)]
+    [InlineData(17, 4, true)]
+    [InlineData("\"\"", 4, false)]
+    [InlineData(-1, 4, false)]
+    public void ExtractSwitches_ReadsUplinkPortIndexRepresentations(object local, object remote, bool resolves)
+    {
+        using var data = JsonDocument.Parse($$"""
+            [
+              {"type":"usw","name":"Leaf","mac":"02:00:00:00:00:01","adopted":true,"state":1,
+               "uplink":{"uplink_mac":"02:00:00:00:00:02","port_idx":{{local}},"uplink_remote_port":{{remote}}},
+               "port_table":[{"port_idx":17,"up":true,"forward":"all"}]},
+              {"type":"usw","name":"Parent","mac":"02:00:00:00:00:02","adopted":true,"state":1,
+               "port_table":[{"port_idx":4,"up":true,"forward":"all"}]}
+            ]
+            """);
+
+        var leaf = _engine.ExtractSwitches(data.RootElement, []).Single(s => s.Name == "Leaf");
+
+        leaf.UplinkLocalPort.HasValue.Should().Be(resolves);
+        leaf.UplinkRemotePort.HasValue.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ExtractSwitches_ReadsStringifiedLagMembership()
+    {
+        using var data = JsonDocument.Parse("""
+            [
+              {"type":"usw","adopted":true,"state":1,
+               "port_table":[
+                 {"port_idx":4,"up":true,"op_mode":"aggregate","forward":"all",
+                  "aggregate_members":["4","6"],"lacp_state":[{"member_port":"4","active":true},{"member_port":"6","active":false}]},
+                 {"port_idx":6,"up":false,"lag_idx":"2","aggregated_by":"4"}
+               ]}
+            ]
+            """);
+
+        var ports = _engine.ExtractSwitches(data.RootElement, [])[0].Ports;
+        ports.Select(p => p.PortIndex).Should().Contain(4).And.Contain(6);
+        var aggregate = ports.Single(p => p.PortIndex == 4);
+
+        aggregate.ActiveLagMembers.Should().Equal(4);
+        ports.Single(p => p.PortIndex == 6).LagParentIndex.Should().Be(4);
+    }
+
+    [Theory]
+    [InlineData("degraded", true)]
+    [InlineData("member-anchors", true)]
+    [InlineData("all-active", true)]
+    [InlineData("no-active-partner", false)]
+    [InlineData("one-sided-lldp", false)]
+    [InlineData("wrong-peer", false)]
+    [InlineData("vlan-mismatch", false)]
+    [InlineData("incomplete-lacp", false)]
+    public void ExtractSwitches_AclPathUsesOnlyCorroboratedInterSwitchLag(string scenario, bool hasPath)
+    {
+        const string aggregation = "02:00:00:00:00:01";
+        const string proMax = "02:00:00:00:00:02";
+        var allActive = scenario == "all-active";
+        var childUp = allActive ? "true" : "false";
+        var activePartner = scenario == "no-active-partner" ? "false" : "true";
+        var childPort = scenario == "member-anchors" ? 18 : 17;
+        var upstreamPort = scenario == "member-anchors" ? 6 : 4;
+        var parentNative = scenario == "vlan-mismatch" ? "iot" : "lan";
+        var parentPeer = scenario == "wrong-peer" ? "02:00:00:00:00:03" : proMax;
+        var secondState = scenario == "incomplete-lacp" ? "" :
+            $$""", {"member_port":6,"active":{{childUp}}}""";
+        var parentLldp = scenario == "one-sided-lldp" ? "[]" : $$"""
+            [{"local_port_idx":4,"is_wired":true,"chassis_id":"{{parentPeer}}"}
+             {{(allActive ? $$""", {"local_port_idx":6,"is_wired":true,"chassis_id":"{{proMax}}"}""" : "")}}]
+            """;
+        var childLldp = $$"""
+            [{"local_port_idx":18,"is_wired":true,"chassis_id":"{{aggregation}}"}
+             {{(allActive ? $$""", {"local_port_idx":17,"is_wired":true,"chassis_id":"{{aggregation}}"}""" : "")}}]
+            """;
+
+        using var data = JsonDocument.Parse($$"""
+            [
+              {"name":"Aggregation","type":"usw","mac":"{{aggregation}}","adopted":true,"state":1,
+               "lldp_table":{{parentLldp}},
+               "port_table":[
+                 {"port_idx":4,"up":true,"op_mode":"aggregate","forward":"all","native_networkconf_id":"{{parentNative}}",
+                  "stp_state":"forwarding","lag_idx":2,"aggregated_by":false,"aggregate_members":[4,6],
+                  "lacp_state":[{"member_port":4,"active":{{activePartner}}}{{secondState}}]},
+                 {"port_idx":6,"up":{{childUp}},"op_mode":"switch","stp_state":"forwarding","lag_idx":2,"aggregated_by":4}]},
+              {"name":"Pro-Max","type":"usw","mac":"{{proMax}}","adopted":true,"state":1,
+               "uplink":{"uplink_mac":"{{aggregation}}","port_idx":{{childPort}},"uplink_remote_port":{{upstreamPort}}},
+               "lldp_table":{{childLldp}},
+               "port_table":[
+                 {"port_idx":17,"up":{{childUp}},"op_mode":"aggregate","forward":"all","native_networkconf_id":"lan",
+                  "stp_state":"forwarding","lag_idx":1,"aggregated_by":false,"aggregate_members":[17,18],
+                  "lacp_state":[{"member_port":17,"active":{{childUp}}},{"member_port":18,"active":true}]},
+                 {"port_idx":18,"up":true,"op_mode":"switch","stp_state":"forwarding","lag_idx":1,"aggregated_by":17}]}
+            ]
+            """);
+
+        var switches = _engine.ExtractSwitches(data.RootElement, []);
+        var topology = new SwitchAclTopology(switches);
+        var source = switches.Single(s => s.MacAddress == proMax);
+        var destination = switches.Single(s => s.MacAddress == aggregation);
+
+        var path = topology.BridgePath(source, destination, "iot");
+
+        if (hasPath)
+            path.Should().Equal(source, destination);
+        else
+            path.Should().BeNull();
+    }
+
     [Fact]
     public void AnalyzePorts_LagParentPort_InheritsUplinkFromChild()
     {
