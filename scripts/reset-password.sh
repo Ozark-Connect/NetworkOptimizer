@@ -199,6 +199,83 @@ wait_for_health() {
 }
 
 # =============================================================================
+# Stop when APP_PASSWORD is set
+# =============================================================================
+# APP_PASSWORD wins over the database at every start, so with it set the app never
+# generates a new password and this reset cannot work. A value the app refuses (too
+# short, no digit) leaves no admin account at all. Say which, never print the value.
+# $1 = the APP_PASSWORD value ("" when unset), $2 = where it is set, $3 = how to apply an edit.
+check_env_password() {
+    local value="$1" where="$2" apply="$3"
+    if [[ -z "$value" ]]; then
+        return 0
+    fi
+
+    echo ""
+    if [[ ${#value} -lt 8 ]] || [[ ! "$value" =~ [0-9] ]]; then
+        msg_error "APP_PASSWORD is set, but Network Optimizer refuses it: a password needs at"
+        msg_error "least 8 characters, including a digit. Nobody can sign in as admin until it is fixed."
+    else
+        msg_error "APP_PASSWORD is set. It is the admin password: sign in with it."
+    fi
+    echo ""
+    echo "APP_PASSWORD overrides the password in the database at every start, so this"
+    echo "script cannot reset it. Edit APP_PASSWORD in:"
+    echo "  $where"
+    echo "Set a new password there (at least 8 characters, including a digit), or remove"
+    echo "the line to get an auto-generated one. Then $apply"
+    echo "If you removed it, run this script again to show the generated password."
+    echo ""
+    exit 1
+}
+
+# Reads APP_PASSWORD from the container's environment and checks it.
+check_env_password_docker() {
+    local value workdir where
+    value=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" 2>/dev/null \
+        | sed -n 's/^APP_PASSWORD=//p' | head -1 || true)
+    workdir=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$CONTAINER" 2>/dev/null || true)
+    if [[ -n "$workdir" ]]; then
+        where="$workdir/.env (or docker-compose.yml in that folder)"
+        check_env_password "$value" "$where" "run: cd $workdir && docker compose up -d"
+    else
+        check_env_password "$value" "the container's environment (docker run -e APP_PASSWORD=...)" \
+            "recreate the container (docker restart keeps the old value)."
+    fi
+}
+
+# Reads an uncommented `export APP_PASSWORD=...` from the macOS start.sh and checks it.
+check_env_password_macos() {
+    local start_sh="$1/start.sh" value
+    if [[ ! -f "$start_sh" ]]; then
+        return 0
+    fi
+    value=$(sed -n -E 's/^[[:space:]]*export[[:space:]]+APP_PASSWORD=//p' "$start_sh" | tail -1 || true)
+    value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
+    check_env_password "$value" "$start_sh" \
+        "run: launchctl unload ~/Library/LaunchAgents/net.ozarkconnect.networkoptimizer.plist && launchctl load ~/Library/LaunchAgents/net.ozarkconnect.networkoptimizer.plist"
+}
+
+# Reads APP_PASSWORD from the systemd unit's environment and checks it.
+check_env_password_linux() {
+    local service_name="$1" value=""
+    if [[ -z "$service_name" ]]; then
+        return 0
+    fi
+    # Environment= and EnvironmentFile= both land in the running process; read it there first.
+    local pid
+    pid=$(systemctl show "$service_name" -p MainPID --value 2>/dev/null || echo 0)
+    if [[ -n "$pid" ]] && [[ "$pid" != "0" ]]; then
+        value=$(sudo cat "/proc/$pid/environ" 2>/dev/null | tr '\0' '\n' | sed -n 's/^APP_PASSWORD=//p' | head -1 || true)
+    else
+        value=$(systemctl show "$service_name" -p Environment --value 2>/dev/null \
+            | tr ' ' '\n' | sed -n 's/^APP_PASSWORD=//p' | head -1 || true)
+    fi
+    check_env_password "$value" "the $service_name service (systemctl edit $service_name, or its EnvironmentFile)" \
+        "run: sudo systemctl daemon-reload && sudo systemctl restart $service_name"
+}
+
+# =============================================================================
 # Confirm with user
 # =============================================================================
 confirm() {
@@ -241,6 +318,7 @@ reset_docker() {
         sleep 3
     fi
 
+    check_env_password_docker
     confirm
 
     # Clear password via docker exec
@@ -305,6 +383,7 @@ reset_macos() {
     msg_ok "Database found: $db_path"
 
     check_sqlite3
+    check_env_password_macos "$install_dir"
     confirm
 
     # Record log size before restart so we only read new output
@@ -430,6 +509,7 @@ reset_linux() {
     msg_info "Install directory: $install_dir"
 
     check_sqlite3
+    check_env_password_linux "$service_name"
     confirm
 
     # Record log size before restart so we only read new output
