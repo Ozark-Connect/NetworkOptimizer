@@ -89,7 +89,7 @@ public sealed class WafConnectionAdminService(
         await settings.SaveSettingAsync(Key(WafSettingKeys.Url), url, ct);
         if (!string.IsNullOrWhiteSpace(token))
             await settings.SaveSettingAsync(Key(WafSettingKeys.Token), credentials.EncryptForSite(token.Trim(), siteContext.Slug), ct);
-        collector.TriggerCollection();
+        collector.TriggerLocalCollection();
         blocking.Trigger();
     }
 
@@ -114,7 +114,7 @@ public sealed class WafConnectionAdminService(
         try
         {
             var state = await client.PutModeAsync(url.Trim(), token, mode, ct);
-            collector.TriggerCollection();
+            collector.TriggerLocalCollection();
             return state;
         }
         catch (WafClientException ex)
