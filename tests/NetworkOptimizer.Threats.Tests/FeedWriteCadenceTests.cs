@@ -1,0 +1,72 @@
+using System.Net;
+using NetworkOptimizer.Threats.Blocking;
+using Xunit;
+
+namespace NetworkOptimizer.Threats.Tests;
+
+public class FeedWriteCadenceTests
+{
+    private static readonly DateTime WrittenAt = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly TimeSpan Every = TimeSpan.FromHours(2);
+    private const string Local = "a,b|in|";
+
+    private static ThreatBlockingService.FeedWrite Last(int count = 5_000) => new("fp", Local, WrittenAt, true, count);
+
+    private static bool Waits(ThreatBlockingService.FeedWrite last, DateTime now, string local = Local,
+        DateTime? urgentAt = null, bool blocksWrittenNow = false, int desired = 100) =>
+        ThreatBlockingService.FeedWriteWaits(last, local, urgentAt ?? DateTime.MinValue, blocksWrittenNow, desired, Every, now);
+
+    [Fact]
+    public void UpstreamChurn_WaitsForTheCadence()
+    {
+        Assert.True(Waits(Last(), WrittenAt.AddMinutes(15)));
+        Assert.True(Waits(Last(), WrittenAt.AddMinutes(119)));
+        Assert.False(Waits(Last(), WrittenAt.AddMinutes(120)));
+    }
+
+    [Fact]
+    public void AChangeOfTheSitesOwnInputs_WritesAtOnce() =>
+        Assert.False(Waits(Last(), WrittenAt.AddMinutes(1), local: "a,b|out|"));
+
+    [Fact]
+    public void AConsoleSyncRequestAfterTheLastWrite_WritesAtOnce()
+    {
+        Assert.False(Waits(Last(), WrittenAt.AddMinutes(5), urgentAt: WrittenAt.AddMinutes(4)));
+        Assert.True(Waits(Last(), WrittenAt.AddMinutes(5), urgentAt: WrittenAt.AddMinutes(-1)));
+    }
+
+    [Fact]
+    public void ADetectedAttackerWriteInTheSameCycle_CarriesThePendingLists() =>
+        Assert.False(Waits(Last(), WrittenAt.AddMinutes(5), blocksWrittenNow: true));
+
+    [Fact]
+    public void BlocksThatWouldOverflowTheNetworkList_WriteTheSmallerShareAtOnce()
+    {
+        var last = Last(count: ThreatBlockingService.MaxConsoleEntries - 100);
+        Assert.True(Waits(last, WrittenAt.AddMinutes(5), desired: 100));
+        Assert.False(Waits(last, WrittenAt.AddMinutes(5), desired: 101));
+    }
+
+    [Fact]
+    public void LocalInputs_CoverListsOutboundAndLatencyTargets_InAnyOrder()
+    {
+        var a = ThreatBlockingService.FeedLocalInputs(["b", "a"], false, [IPAddress.Parse("192.0.2.2"), IPAddress.Parse("192.0.2.1")]);
+        var b = ThreatBlockingService.FeedLocalInputs(["a", "b"], false, [IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")]);
+        Assert.Equal(a, b);
+        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], true, [IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")]));
+        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a", "b"], false, [IPAddress.Parse("192.0.2.1")]));
+        Assert.NotEqual(a, ThreatBlockingService.FeedLocalInputs(["a"], false, [IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")]));
+    }
+
+    [Theory]
+    [InlineData(null, 120)]
+    [InlineData("10", 30)]
+    [InlineData("60", 60)]
+    [InlineData("5000", 1440)]
+    [InlineData("junk", 120)]
+    public async Task TheCadenceSetting_DefaultsToTwoHours_WithinItsRange(string? saved, int expected)
+    {
+        var settings = await BlockingSettings.LoadAsync(k => Task.FromResult(k == BlockingSettingKeys.FeedConsoleMinutes ? saved : null));
+        Assert.Equal(expected, settings.FeedConsoleMinutes);
+    }
+}
