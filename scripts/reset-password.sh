@@ -256,6 +256,28 @@ check_env_password_macos() {
         "run: launchctl unload ~/Library/LaunchAgents/net.ozarkconnect.networkoptimizer.plist && launchctl load ~/Library/LaunchAgents/net.ozarkconnect.networkoptimizer.plist"
 }
 
+# Prints APP_PASSWORD as a stopped unit would get it. systemctl quotes an Environment= entry
+# that holds a space ("APP_PASSWORD=a b"), and EnvironmentFile= overrides Environment=, as in systemd.
+read_unit_env_password() {
+    local service_name=$1 value="" entry file line
+    entry=$(systemctl show "$service_name" -p Environment --value 2>/dev/null \
+        | grep -oE '"APP_PASSWORD=([^"\\]|\\.)*"|(^| )APP_PASSWORD=[^ ]*' | tail -1 || true)
+    entry="${entry# }"; entry="${entry#\"}"; entry="${entry%\"}"
+    if [[ -n "$entry" ]]; then
+        value="${entry#APP_PASSWORD=}"
+    fi
+    # Listed as "/path (ignore_errors=yes|no)"; the last assignment in the last file wins.
+    while read -r file; do
+        if sudo grep -qE '^[[:space:]]*(export[[:space:]]+)?APP_PASSWORD=' "$file" 2>/dev/null; then
+            line=$(sudo sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?APP_PASSWORD=//p' "$file" 2>/dev/null | tail -1 || true)
+            line="${line%\"}"; line="${line#\"}"; line="${line%\'}"; line="${line#\'}"
+            value="$line"
+        fi
+    done < <(systemctl show "$service_name" -p EnvironmentFiles --value 2>/dev/null \
+        | grep -oE '[^ ]+ \(ignore_errors=' | sed 's/ (ignore_errors=$//' || true)
+    printf '%s' "$value"
+}
+
 # Reads APP_PASSWORD from the systemd unit's environment and checks it.
 check_env_password_linux() {
     local service_name="$1" value=""
@@ -268,8 +290,7 @@ check_env_password_linux() {
     if [[ -n "$pid" ]] && [[ "$pid" != "0" ]]; then
         value=$(sudo cat "/proc/$pid/environ" 2>/dev/null | tr '\0' '\n' | sed -n 's/^APP_PASSWORD=//p' | head -1 || true)
     else
-        value=$(systemctl show "$service_name" -p Environment --value 2>/dev/null \
-            | tr ' ' '\n' | sed -n 's/^APP_PASSWORD=//p' | head -1 || true)
+        value=$(read_unit_env_password "$service_name")
     fi
     check_env_password "$value" "the $service_name service (systemctl edit $service_name, or its EnvironmentFile)" \
         "run: sudo systemctl daemon-reload && sudo systemctl restart $service_name"
