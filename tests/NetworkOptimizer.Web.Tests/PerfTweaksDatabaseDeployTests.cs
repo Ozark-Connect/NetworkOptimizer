@@ -198,4 +198,33 @@ public class PerfTweaksDatabaseDeployTests : IDisposable
         message.Should().Contain("step 3");
         (await SettingsAsync()).Should().Contain(s => s.TweakId == "mongodb-ssd");
     }
+
+    [Fact]
+    public async Task RemovePostgres_RevertScript_RemovesTheShutdownSync()
+    {
+        await SeedSettingAsync("postgresql-ssd");
+        var service = Build(c => (true, c.Contains("base64 -d") ? "deployed" : "Reverted.\nremoved"));
+
+        var (success, _) = await service.RemoveTweakAsync("postgresql-ssd");
+
+        success.Should().BeTrue();
+        var write = _commands.Single(c => c.Contains("> /data/perf-tweaks/postgresql-ssd-revert.sh"));
+        var b64 = write[(write.IndexOf("echo '", StringComparison.Ordinal) + 6)..write.IndexOf("' | base64 -d", StringComparison.Ordinal)];
+        var script = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+
+        script.Should().Contain("rm -f \"$STATE_DIR/14-apps.emmc-synced\"");
+        script.Should().Contain("systemctl stop unifi-pg-ssd-sync.service 2>/dev/null || true");
+        script.Should().Contain("rm -f /etc/systemd/system/unifi-pg-ssd-sync.service \"$STATE_DIR/shutdown-sync.sh\"");
+        script.Should().NotContain("postgresql.service");
+        // Both exits clean up: the not-offloaded early exit, and the revert once the marker is gone
+        // and before PostgreSQL starts on the eMMC copy.
+        var notOffloaded = script.IndexOf("echo 'Not offloaded", StringComparison.Ordinal);
+        var earlyCall = script.LastIndexOf("    remove_shutdown_sync", notOffloaded, StringComparison.Ordinal);
+        earlyCall.Should().BeGreaterThan(script.IndexOf("if [ ! -f \"$MARKER\" ]", StringComparison.Ordinal));
+        var markerRemoved = script.IndexOf("rm -f \"$MARKER\"", StringComparison.Ordinal);
+        var revertCall = script.IndexOf("remove_shutdown_sync", markerRemoved, StringComparison.Ordinal);
+        revertCall.Should().BeGreaterThan(markerRemoved);
+        revertCall.Should().BeLessThan(script.IndexOf("systemctl start postgresql@14-apps.service", StringComparison.Ordinal));
+        (await SettingsAsync()).Should().NotContain(s => s.TweakId == "postgresql-ssd");
+    }
 }
