@@ -87,6 +87,13 @@ public interface IThreatRepository
     Task PurgeOldEventsAsync(DateTime before, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Folds repeated Traffic Flow events older than <paramref name="before"/> (whole hours) into one row per hour
+    /// and key, with <see cref="ThreatEvent.Occurrences"/> holding the count. IPS and WAF events are never folded.
+    /// Works oldest hour first and starts no new hour once <paramref name="budget"/> has run out (null: no limit).
+    /// </summary>
+    Task<ThreatCompactionResult> CompactEventsAsync(DateTime before, TimeSpan? budget = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Fetch events with null geo data (tracked, not AsNoTracking), enrich via callback, then save.
     /// Returns the count of events enriched. Call in a loop until 0 is returned.
     /// </summary>
@@ -147,6 +154,20 @@ public record ThreatSummary
     public int DetectedCount { get; init; }
     public int UniqueSourceIps { get; init; }
     public int UniqueDestPorts { get; init; }
+}
+
+/// <summary>
+/// One compaction run: rows folded, rows they became, hours done, and hours that needed work.
+/// </summary>
+public record ThreatCompactionResult
+{
+    public int RowsBefore { get; init; }
+    public int RowsAfter { get; init; }
+    public int Hours { get; init; }
+    public int HoursPending { get; init; }
+
+    /// <summary>Hours the budget left for a later run.</summary>
+    public int HoursLeft => HoursPending - Hours;
 }
 
 /// <summary>

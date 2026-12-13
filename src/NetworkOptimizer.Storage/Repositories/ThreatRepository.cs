@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NetworkOptimizer.Core.Helpers;
+using NetworkOptimizer.Threats.Analysis;
 using NetworkOptimizer.Threats.Interfaces;
 using NetworkOptimizer.Threats.Models;
 using NetworkOptimizer.Storage.Models;
@@ -273,8 +274,8 @@ public class ThreatRepository : IThreatRepository
                 .GroupBy(e => 1)
                 .Select(g => new
                 {
-                    Total = g.Count(),
-                    Blocked = g.Count(e => e.Action == ThreatAction.Blocked),
+                    Total = g.Sum(e => e.Occurrences),
+                    Blocked = g.Sum(e => e.Action == ThreatAction.Blocked ? e.Occurrences : 0),
                     UniqueSources = g.Select(e => e.SourceIp).Distinct().Count(),
                     UniquePorts = g.Select(e => e.DestPort).Distinct().Count()
                 })
@@ -307,7 +308,7 @@ public class ThreatRepository : IThreatRepository
                 .Select(g => new SourceIpSummary
                 {
                     SourceIp = g.Key,
-                    EventCount = g.Count(),
+                    EventCount = g.Sum(e => e.Occurrences),
                     CountryCode = g.First().CountryCode,
                     City = g.First().City,
                     Asn = g.First().Asn,
@@ -388,7 +389,7 @@ public class ThreatRepository : IThreatRepository
                 .Select(g => new
                 {
                     SourceIp = g.Key,
-                    EventCount = g.Count(),
+                    EventCount = g.Sum(e => e.Occurrences),
                     CountryCode = g.First().CountryCode,
                     City = g.First().City,
                     Asn = g.First().Asn,
@@ -442,7 +443,7 @@ public class ThreatRepository : IThreatRepository
                 .Select(g => new TargetPortSummary
                 {
                     Port = g.Key.DestPort,
-                    EventCount = g.Count(),
+                    EventCount = g.Sum(e => e.Occurrences),
                     UniqueSourceIps = g.Select(e => e.SourceIp).Distinct().Count(),
                     Protocol = g.Key.Protocol
                 })
@@ -456,7 +457,7 @@ public class ThreatRepository : IThreatRepository
             var signatures = await BaseQuery(from, to)
                 .Where(e => ports.Contains(e.DestPort))
                 .GroupBy(e => new { e.DestPort, e.Protocol, e.SignatureName })
-                .Select(g => new { g.Key.DestPort, g.Key.Protocol, g.Key.SignatureName, Count = g.Count() })
+                .Select(g => new { g.Key.DestPort, g.Key.Protocol, g.Key.SignatureName, Count = g.Sum(e => e.Occurrences) })
                 .ToListAsync(cancellationToken);
             var topSignature = signatures
                 .GroupBy(s => (s.DestPort, s.Protocol))
@@ -483,7 +484,7 @@ public class ThreatRepository : IThreatRepository
                 query = query.Where(e => e.Action == actionFilter.Value);
             return await query
                 .GroupBy(e => e.CountryCode!)
-                .Select(g => new { Country = g.Key, Count = g.Count() })
+                .Select(g => new { Country = g.Key, Count = g.Sum(e => e.Occurrences) })
                 .ToDictionaryAsync(g => g.Country, g => g.Count, cancellationToken);
         }
         catch (Exception ex)
@@ -522,12 +523,12 @@ public class ThreatRepository : IThreatRepository
                 .SqlQueryRaw<TimelineBucketRaw>(
                     $$"""
                     SELECT {{bucketExpr}} AS HourStr,
-                           SUM(CASE WHEN Severity = 1 THEN 1 ELSE 0 END) AS Severity1,
-                           SUM(CASE WHEN Severity = 2 THEN 1 ELSE 0 END) AS Severity2,
-                           SUM(CASE WHEN Severity = 3 THEN 1 ELSE 0 END) AS Severity3,
-                           SUM(CASE WHEN Severity = 4 THEN 1 ELSE 0 END) AS Severity4,
-                           SUM(CASE WHEN Severity = 5 THEN 1 ELSE 0 END) AS Severity5,
-                           COUNT(*) AS Total
+                           SUM(CASE WHEN Severity = 1 THEN Occurrences ELSE 0 END) AS Severity1,
+                           SUM(CASE WHEN Severity = 2 THEN Occurrences ELSE 0 END) AS Severity2,
+                           SUM(CASE WHEN Severity = 3 THEN Occurrences ELSE 0 END) AS Severity3,
+                           SUM(CASE WHEN Severity = 4 THEN Occurrences ELSE 0 END) AS Severity4,
+                           SUM(CASE WHEN Severity = 5 THEN Occurrences ELSE 0 END) AS Severity5,
+                           SUM(Occurrences) AS Total
                     FROM ThreatEvents
                     WHERE Timestamp >= {0} AND Timestamp <= {1}{{offsetFilterSql}}{{severityFilterSql}}
                     GROUP BY {{bucketExpr}}
@@ -561,7 +562,7 @@ public class ThreatRepository : IThreatRepository
         {
             var results = await BaseQuery(from, to)
                 .GroupBy(e => e.KillChainStage)
-                .Select(g => new { Stage = g.Key, Count = g.Count() })
+                .Select(g => new { Stage = g.Key, Count = g.Sum(e => e.Occurrences) })
                 .ToListAsync(cancellationToken);
 
             return results.ToDictionary(r => r.Stage, r => r.Count);
@@ -627,7 +628,7 @@ public class ThreatRepository : IThreatRepository
 
             var sourceGroups = await srcQuery
                 .GroupBy(e => e.SourceIp)
-                .Select(g => new { Ip = g.Key, Count = g.Count(), MaxSev = g.Max(e => e.Severity) })
+                .Select(g => new { Ip = g.Key, Count = g.Sum(e => e.Occurrences), MaxSev = g.Max(e => e.Severity) })
                 .OrderByDescending(g => g.Count)
                 .Take(limit)
                 .ToListAsync(cancellationToken);
@@ -647,7 +648,7 @@ public class ThreatRepository : IThreatRepository
 
             var destGroups = await dstQuery
                 .GroupBy(e => e.DestIp)
-                .Select(g => new { Ip = g.Key, Count = g.Count(), MaxSev = g.Max(e => e.Severity) })
+                .Select(g => new { Ip = g.Key, Count = g.Sum(e => e.Occurrences), MaxSev = g.Max(e => e.Severity) })
                 .OrderByDescending(g => g.Count)
                 .Take(limit)
                 .ToListAsync(cancellationToken);
@@ -693,8 +694,8 @@ public class ThreatRepository : IThreatRepository
                 .Select(g => new SearchResultEntry
                 {
                     Ip = g.Key,
-                    EventCount = g.Count(),
-                    AsDestCount = g.Count(),
+                    EventCount = g.Sum(e => e.Occurrences),
+                    AsDestCount = g.Sum(e => e.Occurrences),
                     MaxSeverity = g.Max(e => e.Severity),
                     Role = "Destination"
                 })
@@ -786,7 +787,8 @@ public class ThreatRepository : IThreatRepository
         try
         {
             return await _context.ThreatEvents
-                .CountAsync(e => e.DestPort == port && e.Timestamp >= from && e.Timestamp <= to, cancellationToken);
+                .Where(e => e.DestPort == port && e.Timestamp >= from && e.Timestamp <= to)
+                .SumAsync(e => e.Occurrences, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -806,7 +808,7 @@ public class ThreatRepository : IThreatRepository
 
             var results = await query
                 .GroupBy(e => e.DestPort)
-                .Select(g => new { Port = g.Key, Count = g.Count() })
+                .Select(g => new { Port = g.Key, Count = g.Sum(e => e.Occurrences) })
                 .ToListAsync(cancellationToken);
 
             return results.ToDictionary(r => r.Port, r => r.Count);
@@ -835,6 +837,102 @@ public class ThreatRepository : IThreatRepository
             throw;
         }
     }
+
+    public async Task<ThreatCompactionResult> CompactEventsAsync(DateTime before, TimeSpan? budget = null,
+        CancellationToken cancellationToken = default)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        // Whole hours only, so the cutoff never splits an hour between two runs.
+        before = new DateTime(before.Year, before.Month, before.Day, before.Hour, 0, 0, DateTimeKind.Utc);
+        var serverPorts = string.Join(",", FlowInterestFilter.ServerPorts.Order());
+
+        // Hours holding at least one key with two or more rows. Mirrors FoldKey: SQLite groups NULLs together as
+        // the tuple comparison does. Ports are int literals from a constant set.
+#pragma warning disable EF1002
+        var hours = await _context.Database.SqlQueryRaw<string>(
+            $$"""
+            SELECT Hour AS Value FROM (
+                SELECT strftime('%Y-%m-%d %H:00:00', Timestamp) AS Hour
+                FROM ThreatEvents
+                WHERE EventSource = {0} AND Timestamp < {1}
+                GROUP BY Hour, SourceIp, DestIp, DestPort, Protocol, Action, SignatureId, SignatureName, Category,
+                    Severity, KillChainStage, Domain, Direction, Service, PatternId,
+                    CASE WHEN SourcePort IN ({{serverPorts}}) THEN SourcePort ELSE 0 END
+                HAVING COUNT(*) > 1)
+            GROUP BY Hour
+            ORDER BY Hour
+            """, (int)EventSource.TrafficFlow, before)
+            .ToListAsync(cancellationToken);
+#pragma warning restore EF1002
+
+        var result = new ThreatCompactionResult { HoursPending = hours.Count };
+        foreach (var hourText in hours)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (started.Elapsed >= budget) break;
+            var start = DateTime.SpecifyKind(DateTime.Parse(hourText, System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc);
+            var (folded, kept) = await CompactHourAsync(start, start.AddHours(1), cancellationToken);
+            result = result with { RowsBefore = result.RowsBefore + folded, RowsAfter = result.RowsAfter + kept, Hours = result.Hours + 1 };
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Folds one hour's same-key Traffic Flow rows into the earliest row of each key, in one transaction so the
+    /// collector's writes wait for an hour's work at most.
+    /// </summary>
+    private async Task<(int Folded, int Kept)> CompactHourAsync(DateTime start, DateTime end, CancellationToken ct)
+    {
+        await using var tx = await _context.Database.BeginTransactionAsync(ct);
+        var rows = await _context.ThreatEvents.AsNoTracking()
+            .Where(e => e.EventSource == EventSource.TrafficFlow && e.Timestamp >= start && e.Timestamp < end)
+            .Select(e => new FoldRow(e.Id, e.Timestamp, e.LastSeen ?? e.Timestamp, e.Occurrences, e.BytesTotal,
+                new FoldKey(e.SourceIp, e.DestIp, e.DestPort, e.Protocol, e.Action, e.SignatureId, e.SignatureName,
+                    e.Category, e.Severity, e.KillChainStage, e.Domain, e.Direction, e.Service, e.PatternId,
+                    e.SourcePort)))
+            .ToListAsync(ct);
+
+        int folded = 0, kept = 0;
+        var deleteIds = new List<int>();
+        foreach (var group in rows.GroupBy(r => r.Key with { SourcePort = FoldedSourcePort(r.Key.SourcePort) }))
+        {
+            if (group.Count() < 2) continue;
+            var keep = group.OrderBy(r => r.Timestamp).ThenBy(r => r.Id).First();
+            var firstSeen = keep.Timestamp;
+            var lastSeen = group.Max(r => r.LastSeen);
+            var occurrences = group.Sum(r => r.Occurrences);
+            long? bytes = group.Any(r => r.BytesTotal != null) ? group.Sum(r => r.BytesTotal ?? 0) : null;
+            var sourcePort = group.Key.SourcePort;
+            await _context.ThreatEvents.Where(e => e.Id == keep.Id).ExecuteUpdateAsync(s => s
+                .SetProperty(e => e.Timestamp, firstSeen)
+                .SetProperty(e => e.LastSeen, lastSeen)
+                .SetProperty(e => e.Occurrences, occurrences)
+                .SetProperty(e => e.BytesTotal, bytes)
+                .SetProperty(e => e.FlowDurationMs, (long?)null)
+                .SetProperty(e => e.SourcePort, sourcePort), ct);
+            deleteIds.AddRange(group.Where(r => r.Id != keep.Id).Select(r => r.Id));
+            folded += group.Count();
+            kept++;
+        }
+
+        foreach (var chunk in deleteIds.Chunk(500))
+            await _context.ThreatEvents.Where(e => chunk.Contains(e.Id)).ExecuteDeleteAsync(ct);
+        await tx.CommitAsync(ct);
+        return (folded, kept);
+    }
+
+    /// <summary>
+    /// A server port stays in the key: Attack Sequences drops UDP from a server port to an ephemeral port as a late
+    /// reply. Any other source port is a client's ephemeral port and folds to 0.
+    /// </summary>
+    private static int FoldedSourcePort(int sourcePort) =>
+        FlowInterestFilter.ServerPorts.Contains(sourcePort) ? sourcePort : 0;
+
+    private sealed record FoldKey(string SourceIp, string DestIp, int DestPort, string Protocol, ThreatAction Action,
+        long SignatureId, string SignatureName, string Category, int Severity, KillChainStage KillChainStage,
+        string? Domain, string? Direction, string? Service, int? PatternId, int SourcePort);
+
+    private sealed record FoldRow(int Id, DateTime Timestamp, DateTime LastSeen, int Occurrences, long? BytesTotal, FoldKey Key);
 
     public async Task<int> BackfillGeoDataAsync(Action<List<ThreatEvent>> enrichAction,
         int batchSize = 1000, CancellationToken cancellationToken = default)
@@ -879,7 +977,7 @@ public class ThreatRepository : IThreatRepository
         var rows = await BaseQuery(from, to)
             .Where(e => e.Category == listContact)
             .GroupBy(e => new { e.SourceIp, e.DestIp, e.Action, e.SignatureName })
-            .Select(g => new { g.Key.SourceIp, g.Key.DestIp, g.Key.Action, g.Key.SignatureName, Count = g.Count(), Last = g.Max(e => e.Timestamp) })
+            .Select(g => new { g.Key.SourceIp, g.Key.DestIp, g.Key.Action, g.Key.SignatureName, Count = g.Sum(e => e.Occurrences), Last = g.Max(e => e.LastSeen ?? e.Timestamp) })
             .ToListAsync(cancellationToken);
         return rows
             .Select(r => new PublicListContactSummary(r.SourceIp, r.DestIp,
@@ -897,7 +995,7 @@ public class ThreatRepository : IThreatRepository
         var rows = await BaseQuery(from, to)
             .Where(e => e.Category == listContact && e.Action == ThreatAction.Blocked)
             .GroupBy(e => new { e.SourceIp, e.DestIp, e.Protocol, e.DestPort, e.SignatureName })
-            .Select(g => new { g.Key.SourceIp, g.Key.DestIp, g.Key.Protocol, g.Key.DestPort, g.Key.SignatureName, Count = g.Count(), Last = g.Max(e => e.Timestamp) })
+            .Select(g => new { g.Key.SourceIp, g.Key.DestIp, g.Key.Protocol, g.Key.DestPort, g.Key.SignatureName, Count = g.Sum(e => e.Occurrences), Last = g.Max(e => e.LastSeen ?? e.Timestamp) })
             .OrderByDescending(r => r.Last)
             .Take(limit)
             .ToListAsync(cancellationToken);
@@ -930,7 +1028,7 @@ public class ThreatRepository : IThreatRepository
             var candidateIps = await ChainEvents()
                 .GroupBy(e => e.SourceIp)
                 .Where(g => g.Select(e => e.KillChainStage).Distinct().Count() >= 2)
-                .OrderByDescending(g => g.Max(e => e.Timestamp))
+                .OrderByDescending(g => g.Max(e => e.LastSeen ?? e.Timestamp))
                 .Take(limit)
                 .Select(g => g.Key)
                 .ToListAsync(cancellationToken);
@@ -945,6 +1043,8 @@ public class ThreatRepository : IThreatRepository
                     e.SourceIp,
                     e.KillChainStage,
                     e.Timestamp,
+                    LastSeen = e.LastSeen ?? e.Timestamp,
+                    e.Occurrences,
                     e.SignatureName,
                     e.CountryCode,
                     e.AsnOrg
@@ -953,7 +1053,7 @@ public class ThreatRepository : IThreatRepository
 
             return events
                 .GroupBy(e => e.SourceIp)
-                .OrderByDescending(g => g.Max(e => e.Timestamp))
+                .OrderByDescending(g => g.Max(e => e.LastSeen))
                 .Select(g => new AttackSequence
                 {
                     SourceIp = g.Key,
@@ -966,10 +1066,10 @@ public class ThreatRepository : IThreatRepository
                         {
                             Stage = sg.Key,
                             FirstSeen = sg.Min(e => e.Timestamp),
-                            LastSeen = sg.Max(e => e.Timestamp),
-                            EventCount = sg.Count(),
+                            LastSeen = sg.Max(e => e.LastSeen),
+                            EventCount = sg.Sum(e => e.Occurrences),
                             TopSignature = sg.GroupBy(e => e.SignatureName)
-                                .OrderByDescending(ng => ng.Count())
+                                .OrderByDescending(ng => ng.Sum(e => e.Occurrences))
                                 .Select(ng => ng.Key)
                                 .FirstOrDefault() ?? ""
                         })
@@ -1012,7 +1112,7 @@ public class ThreatRepository : IThreatRepository
             .AsNoTracking()
             .Where(e => e.EventSource == EventSource.Waf && e.Timestamp >= from && e.Timestamp <= to)
             .GroupBy(e => e.SourceIp)
-            .Select(g => new { Ip = g.Key, Count = g.Count() })
+            .Select(g => new { Ip = g.Key, Count = g.Sum(e => e.Occurrences) })
             .ToListAsync(cancellationToken);
         return rows.ToDictionary(r => r.Ip, r => r.Count, StringComparer.OrdinalIgnoreCase);
     }
@@ -1086,18 +1186,18 @@ public class ThreatRepository : IThreatRepository
         var waf = WafQuery(from, to);
         var counts = await waf
             .GroupBy(e => e.Action)
-            .Select(g => new { Action = g.Key, Count = g.Count() })
+            .Select(g => new { Action = g.Key, Count = g.Sum(e => e.Occurrences) })
             .ToListAsync(cancellationToken);
         var rules = await waf
             .GroupBy(e => new { e.SignatureId, e.SignatureName })
-            .Select(g => new { g.Key.SignatureId, g.Key.SignatureName, Count = g.Count() })
+            .Select(g => new { g.Key.SignatureId, g.Key.SignatureName, Count = g.Sum(e => e.Occurrences) })
             .OrderByDescending(r => r.Count)
             .Take(top)
             .ToListAsync(cancellationToken);
         var hosts = await waf
             .Where(e => e.Domain != null)
             .GroupBy(e => e.Domain!)
-            .Select(g => new { Host = g.Key, Count = g.Count() })
+            .Select(g => new { Host = g.Key, Count = g.Sum(e => e.Occurrences) })
             .OrderByDescending(h => h.Count)
             .Take(top)
             .ToListAsync(cancellationToken);
