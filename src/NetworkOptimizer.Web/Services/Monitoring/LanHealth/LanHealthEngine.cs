@@ -968,7 +968,7 @@ public sealed class LanHealthEngine
             // Optics reads the modules now: the live report only, since a stored past hour has no reading of its own.
             await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct),
             await LinkChangesAsync(db, topology, from, to, ct), radioRate);
-        report.RadioFindings.AddRange(UnlinkedRadioFindings(radioRate, topology, text));
+        report.RadioFindings.AddRange(UnlinkedRadioFindings(radioRate, topology, text, now));
         AddTestSuggestions(report, topology, tests);
         var untestedInWindow = report.Links.Where(l => l.SpeedTests.Count == 0).Select(l => l.Link.Id).ToHashSet();
         var newest = LanHealthSpeedTests.NewestSince(tests, topology.Links, untestedInWindow, now - LanHealthSpeedTests.TestedWithin);
@@ -1099,7 +1099,7 @@ public sealed class LanHealthEngine
     }
 
     /// <summary>AP Rate Drop on APs with no mesh link (wired APs), titled by the AP: Wi-Fi Optimizer lists them.</summary>
-    internal static List<LinkFinding> UnlinkedRadioFindings(IReadOnlyList<RadioRateFinding>? results, Topology topology, FindingText text)
+    internal static List<LinkFinding> UnlinkedRadioFindings(IReadOnlyList<RadioRateFinding>? results, Topology topology, FindingText text, DateTime now)
     {
         if (results == null) return [];
         var meshChildren = topology.Links.Where(l => l.IsMesh).Select(l => LanLinkBuilder.Mac(l.Downstream.DeviceMac)).ToHashSet();
@@ -1111,7 +1111,7 @@ public sealed class LanHealthEngine
             Severity = r.ClearedAt == null ? FindingSeverity.Warning : FindingSeverity.Info,
             Class = RadioRateText.ApClass,
             Title = $"{RadioRateText.ApClass}: {(names.GetValueOrDefault(r.ApMac) is { Length: > 0 } n ? n : r.ApMac)}",
-            Body = RadioRateText.Body(r, text),
+            Body = RadioRateText.Body(r, text, now),
             Onset = r.Start,
             ClearedAt = r.ClearedAt,
             Radio = (r.ApMac, r.Band),

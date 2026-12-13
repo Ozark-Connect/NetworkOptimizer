@@ -736,7 +736,7 @@ public static class LanHealthDetectors
                 Severity = active ? FindingSeverity.Warning : FindingSeverity.Info,
                 Class = cls,
                 Title = Title(cls, ev.Link),
-                Body = RadioRateText.Body(r, text),
+                Body = RadioRateText.Body(r, text, ev.To),
                 Chips = [ev.Link.Kind == LinkKind.FabricMeshMlo ? "Fabric · Mesh MLO" : "Fabric · Mesh", ImpactChip(ev.Link)],
                 // As Mesh Rate Drop scored: a single-radio backhaul at under half its rate. One MLO link low while the
                 // others carry the traffic costs nothing, and neither does a client-only or cleared finding.

@@ -5620,6 +5620,15 @@ input.form-control::-webkit-date-and-time-value {
     background: var(--bg-secondary);
 }
 
+/* A finding or issue text with several points (TextPoints): one per line, as a list. */
+.text-points {
+    margin: 0;
+    padding-left: 1.1rem;
+}
+
+.text-points li + li {
+    margin-top: 0.15rem;
+}
 .issue-type-item .issue-item-description {
     flex: 1;
     color: var(--text-secondary);

@@ -88,7 +88,7 @@ else
                         <div class="issue-content">
                             <span class="issue-severity">@(f.ClearedAt != null ? "Resolved" : f.Severity.ToString())</span>
                             <div class="issue-title">@f.Title</div>
-                            <div class="issue-description">@f.Body</div>
+                            <div class="issue-description"><TextPoints Text="@f.Body" /></div>
                             <div class="lan-health-chips">
                                 @foreach (var chip in f.Chips)
                                 {

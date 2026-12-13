@@ -1,0 +1,24 @@
+@* A finding or issue text: one line shows as text, several (one point per line) as a list. *@
+@if (_lines.Length > 1)
+{
+    <ul class="text-points">
+        @foreach (var line in _lines)
+        {
+            <li>@line</li>
+        }
+    </ul>
+}
+else
+{
+    @Text
+}
+
+@code {
+    /// <summary>The text; points are separated by "\n".</summary>
+    [Parameter] public string? Text { get; set; }
+
+    private string[] _lines = [];
+
+    protected override void OnParametersSet() =>
+        _lines = (Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}
