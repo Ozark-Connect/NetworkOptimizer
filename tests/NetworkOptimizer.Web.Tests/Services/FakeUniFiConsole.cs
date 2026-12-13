@@ -34,7 +34,44 @@ internal sealed class FakeUniFiConsole : IAsyncDisposable
 
     public HttpStatusCode LoginStatus { get; set; }
 
+    /// <summary>Answer as a standalone UniFi Network Server: no <c>/login</c>, sign-in at <c>/api/login</c>.</summary>
+    public bool Standalone { get; init; }
+
+    /// <summary>
+    /// Answers a request before the sign-in defaults, or returns null to fall through to them. Lets a test
+    /// script the console's API (502s, a web page, a 401 once its session is gone).
+    /// </summary>
+    public Func<FakeRequest, FakeResponse?>? Respond { get; set; }
+
+    /// <summary>How long a sign-in takes to answer, so concurrent callers overlap as they do on a real console.</summary>
+    public TimeSpan LoginDelay { get; set; }
+
+    /// <summary>The session cookie the last successful sign-in issued.</summary>
+    public string? SessionToken => Volatile.Read(ref _sessionToken);
+
+    /// <summary>Forgets every session, as a console restart does.</summary>
+    public void DropSessions() => Volatile.Write(ref _sessionToken, null);
+
+    /// <summary>Sign-ins answered 429, the console's login attempt limit.</summary>
+    public int LimitedLogins => Volatile.Read(ref _limitedLogins);
+
+    /// <summary>
+    /// Refuse a sign-in with 429 once more than this many reached the console within
+    /// <see cref="LoginLimitWindow"/>, as a UniFi OS console does (it counts successful sign-ins too).
+    /// </summary>
+    public int? LoginLimit { get; set; }
+
+    public TimeSpan LoginLimitWindow { get; set; } = TimeSpan.FromMinutes(2);
+
+    private readonly System.Collections.Concurrent.ConcurrentQueue<DateTime> _loginTimes = new();
+    private string? _sessionToken;
+    private int _limitedLogins;
+    private int _tokenCounter;
+
     public int LoginAttempts => Volatile.Read(ref _loginAttempts);
+
+    /// <summary>Every request received, as "METHOD /path".</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; } = new();
 
     public string Host => $"127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
 
@@ -57,15 +94,46 @@ internal sealed class FakeUniFiConsole : IAsyncDisposable
             {
                 using var tls = new SslStream(client.GetStream());
                 await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = _certificate }, _stop.Token);
-                var (method, path) = await ReadRequestAsync(tls);
-                var status = (method, path) switch
+                var (method, path, cookie) = await ReadRequestAsync(tls);
+                Requests.Enqueue($"{method} {path}");
+                var request = new FakeRequest(method, path, cookie, SessionToken);
+                var scripted = Respond?.Invoke(request);
+                string? setCookie = null;
+                FakeResponse answer;
+                if (scripted != null)
                 {
-                    ("GET", "/login") => HttpStatusCode.OK,
-                    ("POST", "/api/auth/login") => CountLogin(),
-                    _ => HttpStatusCode.NotFound,
-                };
-                var response = $"HTTP/1.1 {(int)status} {status}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}";
-                await tls.WriteAsync(Encoding.ASCII.GetBytes(response), _stop.Token);
+                    answer = scripted;
+                }
+                else
+                {
+                    var isLogin = (method, path, Standalone) is ("POST", "/api/auth/login", false) or ("POST", "/api/login", true);
+                    var status = isLogin
+                        ? await CountLoginAsync()
+                        : (method, path, Standalone) switch
+                        {
+                            ("GET", "/login", false) => HttpStatusCode.OK,
+                            ("POST", "/api/auth/logout", false) => HttpStatusCode.OK,
+                            ("GET", "/manage/account/login", true) => HttpStatusCode.OK,
+                            ("POST", "/api/logout", true) => HttpStatusCode.OK,
+                            _ => HttpStatusCode.NotFound,
+                        };
+                    if (isLogin && status == HttpStatusCode.OK)
+                    {
+                        var token = $"t{Interlocked.Increment(ref _tokenCounter)}";
+                        Volatile.Write(ref _sessionToken, token);
+                        setCookie = $"TOKEN={token}; Path=/";
+                    }
+                    answer = new FakeResponse(status);
+                }
+                var body = Encoding.UTF8.GetBytes(answer.Body);
+                var head = new StringBuilder()
+                    .Append($"HTTP/1.1 {(int)answer.Status} {answer.Status}\r\n")
+                    .Append($"Content-Type: {answer.ContentType}\r\n")
+                    .Append($"Content-Length: {body.Length}\r\n");
+                if (setCookie != null) head.Append($"Set-Cookie: {setCookie}\r\n");
+                head.Append("Connection: close\r\n\r\n");
+                await tls.WriteAsync(Encoding.ASCII.GetBytes(head.ToString()), _stop.Token);
+                await tls.WriteAsync(body, _stop.Token);
                 await tls.FlushAsync(_stop.Token);
             }
             catch
@@ -75,14 +143,26 @@ internal sealed class FakeUniFiConsole : IAsyncDisposable
         }
     }
 
-    private HttpStatusCode CountLogin()
+    private async Task<HttpStatusCode> CountLoginAsync()
     {
         Interlocked.Increment(ref _loginAttempts);
+        if (LoginDelay > TimeSpan.Zero)
+            await Task.Delay(LoginDelay, _stop.Token);
+        if (LoginLimit is { } limit)
+        {
+            var now = DateTime.UtcNow;
+            _loginTimes.Enqueue(now);
+            if (_loginTimes.Count(t => now - t < LoginLimitWindow) > limit)
+            {
+                Interlocked.Increment(ref _limitedLogins);
+                return HttpStatusCode.TooManyRequests;
+            }
+        }
         return LoginStatus;
     }
 
     /// <summary>Reads the request line and headers, then drains a Content-Length body.</summary>
-    private async Task<(string Method, string Path)> ReadRequestAsync(Stream stream)
+    private async Task<(string Method, string Path, string? Cookie)> ReadRequestAsync(Stream stream)
     {
         var buffer = new List<byte>();
         var one = new byte[1];
@@ -108,11 +188,22 @@ internal sealed class FakeUniFiConsole : IAsyncDisposable
             read += n;
         }
 
-        return (requestLine[0], requestLine.Length > 1 ? requestLine[1] : "");
+        var cookie = lines
+            .Where(l => l.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase))
+            .Select(l => l["Cookie:".Length..].Trim())
+            .FirstOrDefault();
+
+        return (requestLine[0], requestLine.Length > 1 ? requestLine[1] : "", cookie);
     }
 
     private static bool EndsWithBlankLine(List<byte> b) =>
         b.Count >= 4 && b[^4] == '\r' && b[^3] == '\n' && b[^2] == '\r' && b[^1] == '\n';
+
+    /// <summary>A canned API reply: the console's JSON, a proxy's 502, or a web page.</summary>
+    public static FakeResponse Ok(string json = """{"meta":{"rc":"ok"},"data":[]}""") => new(HttpStatusCode.OK, json);
+
+    /// <summary>The console's web UI, served to API calls while its Network application restarts.</summary>
+    public static FakeResponse WebPage() => new(HttpStatusCode.OK, "<!DOCTYPE html><html><body>UniFi OS</body></html>", "text/html");
 
     public async ValueTask DisposeAsync()
     {
@@ -123,3 +214,12 @@ internal sealed class FakeUniFiConsole : IAsyncDisposable
         _stop.Dispose();
     }
 }
+
+/// <summary>One request the fake console received; <see cref="HasSession"/> is true when it carries the live session cookie.</summary>
+internal sealed record FakeRequest(string Method, string Path, string? Cookie, string? LiveToken)
+{
+    public bool HasSession => LiveToken != null && Cookie != null && Cookie.Contains($"TOKEN={LiveToken}", StringComparison.Ordinal);
+}
+
+/// <summary>One scripted reply.</summary>
+internal sealed record FakeResponse(HttpStatusCode Status, string Body = "{}", string ContentType = "application/json");
