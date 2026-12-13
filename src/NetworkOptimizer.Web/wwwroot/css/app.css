@@ -21482,6 +21482,7 @@ tr.stats-row-filtered {
 }
 .lan-health .lan-health-pts { color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
 .lan-health .lan-health-view { margin-left: auto; }
+.lan-health .lan-health-view + .lan-health-view { margin-left: 0; }
 .lan-health .lan-health-links .card-header { flex-wrap: wrap; gap: 0.5rem; }
 .lan-health .lan-health-row { cursor: pointer; }
 .lan-health .lan-health-row:hover { background: var(--bg-hover); }
