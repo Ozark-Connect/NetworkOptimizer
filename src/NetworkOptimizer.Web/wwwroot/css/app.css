@@ -24261,6 +24261,7 @@ a.shp-issue {
 .sites-overview-tiles .sites-tile-blue .stat-value { color: #3b82f6; }
 .sites-overview-tiles .sites-tile-purple { border-bottom-color: #a78bfa; }
 .sites-overview-tiles .sites-tile-purple .stat-value { color: #a78bfa; }
+.sites-overview-tiles .sites-tile-attention .stat-value { color: var(--danger-color); }
 
 .sites-overview-cta {
     margin-left: auto;
