@@ -61,36 +61,47 @@ public static class LanHealthReportBuilder
     /// </summary>
     public static Dictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory> SpeedHistories(
         IReadOnlyList<LinkRecord> links, IEnumerable<(string LinkId, DateTime Hour, int MinMbps)> hours,
-        IReadOnlyDictionary<string, List<ManualSpeed>>? manual = null)
+        IReadOnlyDictionary<string, List<DateTime>>? settingChanges = null)
     {
         var byLink = hours.GroupBy(h => h.LinkId).ToDictionary(g => g.Key, g => g.OrderBy(h => h.Hour).Select(h => (h.Hour, h.MinMbps)).ToList());
         var result = new Dictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>();
         foreach (var l in links.Where(l => l.Kind == LinkKind.FabricWired))
-            if (byLink.TryGetValue(l.Id, out var all) && WithoutManualHours(l, all, manual?.GetValueOrDefault(l.Id)) is var w
+            if (byLink.TryGetValue(l.Id, out var all) && WithoutSetSpeedHours(l, all, settingChanges?.GetValueOrDefault(l.Id)) is var w
                 && w.Count > 0 && WanLinkSpeedHistoryReader.Summarize(l.Upstream.DeviceMac, l.Upstream.IfName ?? "",
                     w, TimeSpan.FromHours(1), SpeedHistoryLookback, minWindowsPerEpisode: 2) is { } h)
                 result[l.Id] = h;
         return result;
     }
 
-    /// <summary>A speed set by hand on a port of the link, from <see cref="From"/> until the next speed change (null: still set).</summary>
-    public sealed record ManualSpeed(DateTime From, DateTime? To, int Mbps);
-
     /// <summary>
-    /// The hours that say something about the link: an hour that ran at a speed set by hand (at or above it) is the
-    /// setting, not a drop, and is left out like a missing hour. A port set by hand now with no recorded change
-    /// leaves out its trailing hours at that speed.
+    /// The hours that say something about the link. A run below its usual speed that starts within an hour of a
+    /// recorded speed setting change (the port's speed, autonegotiation, or profile, or its profile's speed) is the
+    /// setting, not a drop: its hours at the run's own speed are left out like missing hours, and any below it stay.
+    /// A port set by hand now leaves out a trailing run at its current speed, recorded or not.
     /// </summary>
-    internal static List<(DateTime Hour, int MinMbps)> WithoutManualHours(LinkRecord link, List<(DateTime Hour, int MinMbps)> hours, List<ManualSpeed>? manual)
+    internal static List<(DateTime Hour, int MinMbps)> WithoutSetSpeedHours(LinkRecord link, List<(DateTime Hour, int MinMbps)> hours,
+        IReadOnlyList<DateTime>? settingChanges)
     {
-        if (manual is { Count: > 0 })
-            return hours.Where(h => !manual.Any(m => h.MinMbps >= m.Mbps && h.Hour.AddHours(1) > m.From && (m.To == null || h.Hour < m.To))).ToList();
-        if (!link.Forced || link.SpeedMbps is not int now) return hours;
-        var keep = hours.Count;
-        while (keep > 0 && hours[keep - 1].MinMbps == now) keep--;
-        return hours.Take(keep).ToList();
+        if (hours.Count == 0) return hours;
+        var usual = hours.Max(h => h.MinMbps);
+        var keep = new List<(DateTime Hour, int MinMbps)>(hours.Count);
+        var i = 0;
+        while (i < hours.Count)
+        {
+            if (hours[i].MinMbps >= usual) { keep.Add(hours[i++]); continue; }
+            var j = i;
+            while (j < hours.Count && hours[j].MinMbps < usual) j++;
+            var run = hours.GetRange(i, j - i);
+            // The speed the run held most: what the setting gave it.
+            var held = run.GroupBy(h => h.MinMbps).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key).First().Key;
+            var start = run[0].Hour;
+            var set = settingChanges?.Any(t => t >= start.AddHours(-1) && t < start.AddHours(2)) == true
+                || (j == hours.Count && link.Forced && link.SpeedMbps == held);
+            keep.AddRange(set ? run.Where(h => h.MinMbps < held) : run);
+            i = j;
+        }
+        return keep;
     }
-
     /// <summary>An SFP module on a link now: receive power, its best this week, and temperature.</summary>
     public sealed record SfpReading(double? RxDbm, double? RxBestDbm, double? TempC);
 
