@@ -35,6 +35,15 @@ public class ThreatCollectionService : BackgroundService
     private readonly ConsoleReadSchedule _consoleReads = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateOnly> _purgedOn = new();
 
+    /// <summary>Traffic Flow events younger than this stay raw: every console re-read and detector reads inside it.</summary>
+    internal static readonly TimeSpan CompactAfter = TimeSpan.FromHours(48);
+
+    /// <summary>Compaction work per site per cycle. A first run on a busy site spreads over later cycles.</summary>
+    private static readonly TimeSpan CompactBudget = TimeSpan.FromSeconds(15);
+
+    // Per site: the UTC day compaction last started a pass, and where an unfinished pass resumes.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateOnly Day, DateTime? ResumeFrom)> _compaction = new();
+
     // On-demand trigger: released by TriggerCollection(), waited on during poll sleep
     private readonly SemaphoreSlim _triggerSignal = new(0, 1);
     // Set by TriggerCollection: the next cycle may read each site's console before its interval is up.
@@ -330,6 +339,39 @@ public class ThreatCollectionService : BackgroundService
             if (scope.ServiceProvider.GetService<CrowdSec.ICtiReputationCache>() is { } ctiCache)
                 await ctiCache.PurgeExpiredAsync(cancellationToken);
         }
+
+        await CompactEventsAsync(repository, siteKey, cancellationToken);
+    }
+
+    /// <summary>
+    /// Folds repeated Traffic Flow events older than <see cref="CompactAfter"/> into one row per hour: on the
+    /// first cycle after start, then daily in the 03:00 UTC hour, and every cycle while a pass has rows left.
+    /// Console re-reads (a held window, the 24-hour sweep) and the pattern detectors all stay inside that age, so
+    /// they only ever see raw rows.
+    /// </summary>
+    private async Task CompactEventsAsync(IThreatRepository repository, string? siteKey, CancellationToken cancellationToken)
+    {
+        var site = NormalizeSite(siteKey);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var due = !_compaction.TryGetValue(site, out var last) || last.ResumeFrom != null
+            || (DateTime.UtcNow.Hour == 3 && last.Day != today);
+        if (!due) return;
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var r = await repository.CompactEventsAsync(DateTime.UtcNow - CompactAfter, last.ResumeFrom, CompactBudget, cancellationToken);
+            _compaction[site] = (last.ResumeFrom != null ? last.Day : today, r.ResumeFrom);
+            _logger.LogInformation(
+                "Threat event compaction for site {Site}: {Before} rows folded into {After} in {Batches} batches, {Elapsed} ms; resumes from {ResumeFrom}",
+                siteKey ?? SiteSlugs.Default, r.RowsBefore, r.RowsAfter, r.Batches, sw.ElapsedMilliseconds,
+                r.ResumeFrom?.ToString("o") ?? "none (done)");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Tried again tomorrow: a failure each cycle would only repeat itself.
+            _compaction[site] = (today, null);
+            _logger.LogWarning(ex, "Threat event compaction failed for site {Site}", siteKey ?? SiteSlugs.Default);
+        }
     }
 
     /// <summary>
@@ -517,7 +559,7 @@ public class ThreatCollectionService : BackgroundService
         repository.SetNoiseFilters(noiseFilters);
         var sources = new AlertSourceDescriber(events, () => _uniFiClientAccessor.GetClient(siteKey));
 
-        // Pattern analysis on recent data
+        // Pattern analysis on recent data. It counts rows, which holds while its window is inside CompactAfter.
         try
         {
             var recentEvents = await repository.GetEventsAsync(
@@ -771,7 +813,8 @@ public class ThreatCollectionService : BackgroundService
         }
 
         // A CyberSecure (Suricata) event and a public list contact on the same device and address within
-        // minutes are one contact: whichever is recorded second raises no alert of its own.
+        // minutes are one contact: whichever is recorded second raises no alert of its own. Exact inside CompactAfter;
+        // a backfilled event older than that finds a compacted contact by the hour's first contact time only.
         var window = Blocking.PublicListContact.DuplicateWindow;
         var contactPairs = contacts.Select(c => (c.SourceIp, c.DestIp)).ToHashSet();
         var alertedPairs = new HashSet<(string, string)>();
