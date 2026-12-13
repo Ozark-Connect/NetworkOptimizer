@@ -1,0 +1,17 @@
+from(bucket: "network_monitoring")
+  |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T12:00:00Z)
+  |> filter(fn: (r) => r._measurement == "device_health" and (r.device_mac == "aa:bb:cc:dd:ee:ff" or r.device_mac == "00:11:22:33:44:55"))
+  |> filter(fn: (r) => r._field =~ /^uplink_(mlo[0-2]_)?(tx|rx)_rate_kbps$/)
+  |> aggregateWindow(every: 1h, fn: mean, createEmpty: false, timeSrc: "_start")
+----
+from(bucket: "network_monitoring")
+  |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T12:00:00Z)
+  |> filter(fn: (r) => r._measurement == "device_health" and (r.device_mac == "aa:bb:cc:dd:ee:ff" or r.device_mac == "00:11:22:33:44:55"))
+  |> filter(fn: (r) => r._field =~ /^uplink_mlo[0-2]_(radio|channel)$/)
+  |> aggregateWindow(every: 1h, fn: first, createEmpty: false, timeSrc: "_start")
+----
+from(bucket: "network_monitoring")
+  |> range(start: 2026-01-15T10:00:00Z, stop: 2026-01-15T12:00:00Z)
+  |> filter(fn: (r) => r._measurement == "device_health" and (r.device_mac == "aa:bb:cc:dd:ee:ff" or r.device_mac == "00:11:22:33:44:55"))
+  |> filter(fn: (r) => r._field =~ /^uplink_mlo[0-2]_(radio|channel)$/)
+  |> aggregateWindow(every: 1h, fn: last, createEmpty: false, timeSrc: "_start")

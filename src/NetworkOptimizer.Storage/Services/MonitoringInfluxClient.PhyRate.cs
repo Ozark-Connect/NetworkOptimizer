@@ -157,4 +157,63 @@ public partial class MonitoringInfluxClient
         }
         return result;
     }
+
+    /// <summary>
+    /// One mesh child's hour on one uplink link: MLO member 0-2, or -1 for the uplink's own fields (a single-radio
+    /// uplink; summed over members on an MLO one). Band and channel are the hour's last; <see cref="Moved"/> marks a
+    /// member whose band or channel changed in the hour. TX and RX are the hour's mean PHY rates.
+    /// </summary>
+    public sealed record MeshUplinkRateHour(
+        DateTime Hour, string DeviceMac, int Member, string? Radio, int? Channel, bool Moved, double? TxKbps, double? RxKbps);
+
+    private static readonly System.Text.RegularExpressions.Regex MeshUplinkField =
+        new(@"^uplink_(?:mlo(\d)_)?(tx_rate_kbps|rx_rate_kbps|radio|channel)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Each mesh child's hourly mean uplink TX and RX PHY rate per link, from the raw bucket. The mean, not the peak:
+    /// a link sending at half rate all hour still peaks at full rate whenever one frame goes out at it.
+    /// </summary>
+    public async Task<IReadOnlyList<MeshUplinkRateHour>> QueryMeshUplinkRateHoursAsync(
+        IReadOnlyCollection<string> deviceMacs, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (!IsConfigured || deviceMacs.Count == 0) return Array.Empty<MeshUplinkRateHour>();
+        var macFilter = string.Join(" or ", deviceMacs.Select(m => $"r.device_mac == {FluxLiteral.Quote(NormalizeMac(m))}"));
+        async Task<Dictionary<(DateTime Hour, string Mac, int Member, string What), object>> Agg(string fn, string fields)
+        {
+            var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""device_health"" and ({macFilter}))
+  |> filter(fn: (r) => r._field =~ {fields})
+  |> aggregateWindow(every: 1h, fn: {fn}, createEmpty: false, timeSrc: ""_start"")";
+            var values = new Dictionary<(DateTime, string, int, string), object>();
+            await foreach (var record in QueryFluxAsync(flux, ct))
+            {
+                if (record.GetTimeInDateTime() is not DateTime t || record.GetValue() is not { } v) continue;
+                if (record.GetValueByKey("device_mac") is not string mac || mac.Length == 0) continue;
+                var m = MeshUplinkField.Match(record.GetField() ?? "");
+                if (!m.Success) continue;
+                var member = m.Groups[1].Success ? m.Groups[1].Value[0] - '0' : -1;
+                values[(ToUtc(t), NormalizeMac(mac), member, m.Groups[2].Value)] = v;
+            }
+            return values;
+        }
+        var means = Agg("mean", @"/^uplink_(mlo[0-2]_)?(tx|rx)_rate_kbps$/");
+        var firsts = Agg("first", @"/^uplink_mlo[0-2]_(radio|channel)$/");
+        var lasts = Agg("last", @"/^uplink_mlo[0-2]_(radio|channel)$/");
+        await Task.WhenAll(means, firsts, lasts);
+
+        static string? Text(object? o) => o switch { null => null, string s => s, _ => Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture) };
+        return means.Result.Keys.Select(k => (k.Hour, k.Mac, k.Member)).Distinct()
+            .Select(k =>
+            {
+                object? Get(Dictionary<(DateTime, string, int, string), object> d, string what) => d.GetValueOrDefault((k.Hour, k.Mac, k.Member, what));
+                var radio = Text(Get(lasts.Result, "radio"));
+                var channel = AsDoubleOrNull(Get(lasts.Result, "channel")) is double c && c > 0 ? (int?)(int)c : null;
+                var moved = k.Member >= 0 && (Text(Get(firsts.Result, "radio")) != radio
+                    || AsDoubleOrNull(Get(firsts.Result, "channel")) != AsDoubleOrNull(Get(lasts.Result, "channel")));
+                return new MeshUplinkRateHour(k.Hour, k.Mac, k.Member, radio, channel, moved,
+                    AsDoubleOrNull(Get(means.Result, "tx_rate_kbps")), AsDoubleOrNull(Get(means.Result, "rx_rate_kbps")));
+            })
+            .OrderBy(h => h.Hour).ToList();
+    }
 }
