@@ -817,6 +817,17 @@ h1:focus {
     animation: charts-loading-failsafe 0s linear 12s forwards;
 }
 
+/* CardLoadingOverlay: the same overlay on a card of any height. The spinner drops as above, never past the card's middle. */
+[data-charts-loading]:not([data-charts-ready]) > .charts-loading-overlay.charts-loading-overlay-fit {
+    container-type: size;
+    padding-top: 0;
+    border-radius: inherit;
+}
+
+.charts-loading-overlay-fit > .spinner {
+    margin-top: min(clamp(8rem, 35vh, 18rem), calc(50cqh - 0.5rem));
+}
+
 @keyframes charts-loading-failsafe {
     to { visibility: hidden; }
 }

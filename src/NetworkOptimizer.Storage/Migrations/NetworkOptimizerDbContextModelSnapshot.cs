@@ -6050,6 +6050,8 @@ namespace NetworkOptimizer.Storage.Migrations
 
                     b.HasIndex("Timestamp");
 
+                    b.HasIndex("DestIp", "Timestamp");
+
                     b.HasIndex("DestPort", "Timestamp");
 
                     b.HasIndex("SourceIp", "Timestamp");

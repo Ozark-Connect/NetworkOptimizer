@@ -268,20 +268,26 @@ public class ThreatRepository : IThreatRepository
     {
         try
         {
-            var events = BaseQuery(from, to);
+            // One pass over the range: four separate counts scan it four times.
+            var row = await BaseQuery(from, to)
+                .GroupBy(e => 1)
+                .Select(g => new
+                {
+                    Total = g.Count(),
+                    Blocked = g.Count(e => e.Action == ThreatAction.Blocked),
+                    UniqueSources = g.Select(e => e.SourceIp).Distinct().Count(),
+                    UniquePorts = g.Select(e => e.DestPort).Distinct().Count()
+                })
+                .FirstOrDefaultAsync(cancellationToken);
 
-            var total = await events.CountAsync(cancellationToken);
-            var blocked = await events.CountAsync(e => e.Action == ThreatAction.Blocked, cancellationToken);
-            var uniqueSources = await events.Select(e => e.SourceIp).Distinct().CountAsync(cancellationToken);
-            var uniquePorts = await events.Select(e => e.DestPort).Distinct().CountAsync(cancellationToken);
-
+            if (row == null) return new ThreatSummary();
             return new ThreatSummary
             {
-                TotalEvents = total,
-                BlockedCount = blocked,
-                DetectedCount = total - blocked,
-                UniqueSourceIps = uniqueSources,
-                UniqueDestPorts = uniquePorts
+                TotalEvents = row.Total,
+                BlockedCount = row.Blocked,
+                DetectedCount = row.Total - row.Blocked,
+                UniqueSourceIps = row.UniqueSources,
+                UniqueDestPorts = row.UniquePorts
             };
         }
         catch (Exception ex)
@@ -431,22 +437,34 @@ public class ThreatRepository : IThreatRepository
         {
             // Group by (port, protocol) so non-port protocols (ICMP, GRE, etc.)
             // that all share port 0 get separate rows instead of being lumped together
-            return await BaseQuery(from, to)
+            var top = await BaseQuery(from, to)
                 .GroupBy(e => new { e.DestPort, e.Protocol })
                 .Select(g => new TargetPortSummary
                 {
                     Port = g.Key.DestPort,
                     EventCount = g.Count(),
                     UniqueSourceIps = g.Select(e => e.SourceIp).Distinct().Count(),
-                    TopSignature = g.GroupBy(e => e.SignatureName)
-                        .OrderByDescending(sg => sg.Count())
-                        .Select(sg => sg.Key)
-                        .FirstOrDefault() ?? "",
                     Protocol = g.Key.Protocol
                 })
                 .OrderByDescending(s => s.EventCount)
                 .Take(count)
                 .ToListAsync(cancellationToken);
+            if (top.Count == 0) return top;
+
+            // Top signature for the shown rows only. Never a per-group subquery: it rescans the range for every port.
+            var ports = top.Select(t => t.Port).Distinct().ToList();
+            var signatures = await BaseQuery(from, to)
+                .Where(e => ports.Contains(e.DestPort))
+                .GroupBy(e => new { e.DestPort, e.Protocol, e.SignatureName })
+                .Select(g => new { g.Key.DestPort, g.Key.Protocol, g.Key.SignatureName, Count = g.Count() })
+                .ToListAsync(cancellationToken);
+            var topSignature = signatures
+                .GroupBy(s => (s.DestPort, s.Protocol))
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(s => s.Count)
+                    .ThenBy(s => s.SignatureName, StringComparer.Ordinal).First().SignatureName);
+            return top
+                .Select(t => t with { TopSignature = topSignature.GetValueOrDefault((t.Port, t.Protocol ?? "")) ?? "" })
+                .ToList();
         }
         catch (Exception ex)
         {
@@ -696,13 +714,24 @@ public class ThreatRepository : IThreatRepository
     {
         try
         {
-            return await ApplyNoiseFilters(
-                _context.ThreatEvents
-                    .AsNoTracking()
-                    .Where(e => (e.SourceIp == ip || e.DestIp == ip) && e.Timestamp >= from && e.Timestamp <= to))
+            // Never one query with SourceIp OR DestIp: SQLite then reads every match from both indexes and sorts
+            // them all to keep the newest, which for a chatty address is the whole table. Each side stops at the limit.
+            var bySource = await ApplyNoiseFilters(_context.ThreatEvents.AsNoTracking()
+                    .Where(e => e.SourceIp == ip && e.Timestamp >= from && e.Timestamp <= to))
                 .OrderByDescending(e => e.Timestamp)
                 .Take(limit)
                 .ToListAsync(cancellationToken);
+            var byDest = await ApplyNoiseFilters(_context.ThreatEvents.AsNoTracking()
+                    .Where(e => e.DestIp == ip && e.Timestamp >= from && e.Timestamp <= to))
+                .OrderByDescending(e => e.Timestamp)
+                .Take(limit)
+                .ToListAsync(cancellationToken);
+            return bySource.Concat(byDest)
+                .DistinctBy(e => e.Id)
+                .OrderByDescending(e => e.Timestamp)
+                .ThenByDescending(e => e.Id)
+                .Take(limit)
+                .ToList();
         }
         catch (Exception ex)
         {
