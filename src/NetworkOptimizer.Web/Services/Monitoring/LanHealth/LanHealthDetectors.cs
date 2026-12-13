@@ -768,6 +768,38 @@ public static class LanHealthDetectors
         return result;
     }
 
+    /// <summary>
+    /// The link's uplink hours from InfluxDB's hourly means, per band and direction: each MLO link, or the one radio.
+    /// A member that moved band or channel in the hour is left out: its hour mixes two links.
+    /// </summary>
+    internal static List<RadioUplinkHour> BackhaulRateHours(LinkRecord link, IEnumerable<NetworkOptimizer.Storage.Services.MonitoringInfluxClient.MeshUplinkRateHour> hours)
+    {
+        var child = LanLinkBuilder.Mac(link.Downstream.DeviceMac);
+        var result = new List<RadioUplinkHour>();
+        void Add(DateTime hour, NetworkOptimizer.WiFi.Models.RadioBand band, int? channel, int? width, double? tx, double? rx)
+        {
+            if (tx is > 0) result.Add(new RadioUplinkHour(hour, child, band, channel, width, (long)tx.Value));
+            if (rx is > 0) result.Add(new RadioUplinkHour(hour, child, band, channel, width, (long)rx.Value, Receive: true));
+        }
+        foreach (var hour in hours.Where(h => LanLinkBuilder.Mac(h.DeviceMac) == child).GroupBy(h => h.Hour))
+        {
+            // An MLO uplink's own fields sum its links, so it is read per link only.
+            var members = hour.Where(h => h.Member >= 0).ToList();
+            if (members.Count > 0 || link.Kind == LinkKind.FabricMeshMlo)
+            {
+                foreach (var m in members.Where(m => !m.Moved && m.Radio is { Length: > 0 }))
+                    Add(hour.Key, NetworkOptimizer.WiFi.Helpers.SignalClassification.ParseBand(m.Radio!), m.Channel,
+                        link.Mlo.FirstOrDefault(x => x.Radio == m.Radio)?.WidthMhz, m.TxKbps, m.RxKbps);
+                continue;
+            }
+            // An uplink that names no radio is still judged, on a band of its own.
+            var band = string.IsNullOrEmpty(link.MeshRadio) ? NetworkOptimizer.WiFi.Models.RadioBand.Unknown : NetworkOptimizer.WiFi.Helpers.SignalClassification.ParseBand(link.MeshRadio);
+            foreach (var own in hour.Where(h => h.Member < 0))
+                Add(hour.Key, band, null, null, own.TxKbps, own.RxKbps);
+        }
+        return result;
+    }
+
     private static LinkFinding MeshFinding(LinkEvidence ev, string cls, string body, double points, int detector = Detectors.MeshUplink, DateTime? onset = null) => new()
     {
         Detector = detector,

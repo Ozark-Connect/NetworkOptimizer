@@ -956,7 +956,7 @@ public sealed class LanHealthEngine
         var attributed = LanHealthSpeedTests.Attribute(tests, topology.Links, from, to);
         await MarkErrorsDuringTestsAsync(attributed, rows, topology, ct);
         var forwarding = LanHealthSpeedTests.GatewayForwarding(tests, from, to);
-        var radioRate = await RadioRateAsync(db, topology, ct);
+        var radioRate = await RadioRateAsync(topology, ct);
         var informFailures = rows.Values.SelectMany(r => r).Where(r => r.InformFailures > 0)
             .GroupBy(r => (Mac: topology.Links.FirstOrDefault(l => l.Id == r.LinkId)?.Downstream.DeviceMac ?? "", r.HourStart))
             .Where(g => g.Key.Mac.Length > 0).Select(g => (g.Key.Mac, g.Key.HourStart, g.Sum(r => r.InformFailures))).ToList();
@@ -1055,11 +1055,11 @@ public sealed class LanHealthEngine
     private volatile RadioRateCache? _radioRate;
 
     /// <summary>
-    /// The site's radio rate results with client evidence: the rate-at-signal rollup, each mesh link's stored
-    /// backhaul hours, and firmware from the reboot records, refreshed every 10 minutes (the rollup moves hourly).
+    /// The site's radio rate results with client evidence: the rate-at-signal rollup, each mesh link's hourly mean
+    /// uplink rates, and firmware from the reboot records, refreshed every 10 minutes (the rollup moves hourly).
     /// Null when the client history cannot be read, which leaves the mesh links judging their backhaul alone.
     /// </summary>
-    private async Task<List<RadioRateFinding>?> RadioRateAsync(NetworkOptimizerDbContext db, Topology topology, CancellationToken ct)
+    private async Task<List<RadioRateFinding>?> RadioRateAsync(Topology topology, CancellationToken ct)
     {
         if (_radioRate is { } c && DateTime.UtcNow < c.NextAt) return c.Findings;
         try
@@ -1075,14 +1075,9 @@ public sealed class LanHealthEngine
                 .ToList();
 
             var mesh = topology.Links.Where(l => l.IsMesh).ToList();
-            var ids = mesh.Select(l => l.Id).ToList();
-            var rows = await db.LanHealthLinkHours.AsNoTracking()
-                .Where(r => r.HourStart >= from && ids.Contains(r.LinkId) && (r.MeshSignalDbm != null || r.MeshTxRateKbps != null))
-                .Select(r => new { r.LinkId, r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, r.MloRatesJson })
-                .ToListAsync(timeout.Token);
-            var uplink = mesh.SelectMany(l => LanHealthDetectors.BackhaulHours(l, rows.Where(r => r.LinkId == l.Id).OrderBy(r => r.HourStart)
-                .Select(r => new MeshReading(DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc), r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers,
-                    r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson))))).ToList();
+            var meshRates = await influx.QueryMeshUplinkRateHoursAsync(
+                mesh.Select(l => LanLinkBuilder.Mac(l.Downstream.DeviceMac)).Distinct().ToList(), from, now, timeout.Token);
+            var uplink = mesh.SelectMany(l => LanHealthDetectors.BackhaulRateHours(l, meshRates)).ToList();
 
             var aps = clients.Select(h => LanLinkBuilder.Mac(h.ApMac)).Concat(uplink.Select(u => u.ApMac)).ToHashSet();
             var since = from - RadioRateDetector.FirmwareWindow;

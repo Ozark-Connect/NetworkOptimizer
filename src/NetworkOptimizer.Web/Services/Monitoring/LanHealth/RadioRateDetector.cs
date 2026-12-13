@@ -7,8 +7,11 @@ public sealed record RadioClientHour(
     DateTime Hour, string ApMac, RadioBand Band, string ClientMac, int WidthMhz, int? Channel,
     IReadOnlyDictionary<int, (long MedianKbps, int Samples)> Buckets);
 
-/// <summary>One hour of an AP's mesh uplink on one band: the link's channel, width, and peak PHY rate.</summary>
-public sealed record RadioUplinkHour(DateTime Hour, string ApMac, RadioBand Band, int? Channel, int? WidthMhz, long PeakKbps);
+/// <summary>
+/// One hour of an AP's mesh uplink on one band in one direction: the link's channel, width, and PHY rate (the hour's
+/// mean where InfluxDB holds it). <paramref name="Receive"/> marks the parent-to-child direction.
+/// </summary>
+public sealed record RadioUplinkHour(DateTime Hour, string ApMac, RadioBand Band, int? Channel, int? WidthMhz, long PeakKbps, bool Receive = false);
 
 /// <summary>A firmware change on an AP.</summary>
 public sealed record RadioFirmwareChange(string ApMac, DateTime At, string? From, string? To);
@@ -101,8 +104,11 @@ public static class RadioRateDetector
         var radios = clientHours.Select(h => (Ap: Norm(h.ApMac), h.Band))
             .Concat(uplinkHours.Select(u => (Ap: Norm(u.ApMac), u.Band))).Distinct().ToList();
 
+        // Each direction is judged against its own normal, and an hour reads as its lower one: a link can send at half
+        // its rate while it still receives at full rate.
         var allShares = uplinkHours.GroupBy(u => (Ap: Norm(u.ApMac), u.Band))
-            .ToDictionary(g => g.Key, g => UplinkShares(g.OrderBy(u => u.Hour).ToList()).ToDictionary(s => s.Hour));
+            .ToDictionary(g => g.Key, g => g.GroupBy(u => u.Receive).SelectMany(d => UplinkShares(d.OrderBy(u => u.Hour).ToList()))
+                .GroupBy(s => s.Hour).ToDictionary(h => h.Key, h => h.MinBy(s => s.Share)!));
         foreach (var (ap, band) in radios)
         {
             var radioHours = clientHours.Where(h => Norm(h.ApMac) == ap && h.Band == band).ToList();

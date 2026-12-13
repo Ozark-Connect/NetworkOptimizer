@@ -58,6 +58,72 @@ public class RadioRateDetectorTests
     }
 
     [Fact]
+    public void UplinkSendingAtHalfRate_WhileItStillReceivesAtFullRate_IsAFinding()
+    {
+        var faultFrom = Now.Date.AddDays(-2).AddHours(20);
+        var hours = Enumerable.Range(0, 12 * 24).Select(i => Now.AddHours(-12 * 24 + i)).ToList();
+        var uplink = hours.Select(h => new RadioUplinkHour(h, Ap, Six, 5, 320, h >= faultFrom ? 1_850_000 : 4_340_000))
+            .Concat(hours.Select(h => new RadioUplinkHour(h, Ap, Six, 5, 320, 4_500_000, Receive: true)))
+            .Concat(hours.Select(h => new RadioUplinkHour(h, Ap, RadioBand.Band5GHz, 40, 160, 1_930_000)))
+            .ToList();
+
+        var f = RadioRateDetector.Detect([], uplink, [], Now).Should().ContainSingle().Subject;
+        f.Band.Should().Be(Six);
+        f.Start.Should().Be(faultFrom);
+        f.UplinkShare.Should().BeApproximately(0.43, 0.01);
+        f.UplinkKbps.Should().Be(1_850_000);
+        f.UplinkNormalKbps.Should().Be(4_340_000, "each direction is judged against its own normal");
+    }
+
+    [Fact]
+    public void BackhaulRateHours_JudgesEachMloLinkPerDirection_AndSkipsAMemberThatMoved()
+    {
+        var link = new LinkRecord
+        {
+            Id = "mesh", Kind = LinkKind.FabricMeshMlo,
+            Upstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:10" },
+            Downstream = new LinkEnd { DeviceMac = Ap },
+            Mlo = [new("6e", 5, -55, 4_804_000, 4_804_000, 320), new("na", 40, -42, 2_161_800, 2_161_800, 160)],
+            MeshRadio = "6e",
+        };
+        var at = Now.AddHours(-1);
+        var rows = new List<NetworkOptimizer.Storage.Services.MonitoringInfluxClient.MeshUplinkRateHour>
+        {
+            new(at, Ap, 0, "na", 40, false, 1_930_000, 2_130_000),
+            new(at, Ap, 1, "6e", 5, false, 1_850_000, 4_500_000),
+            new(at, Ap, -1, null, null, false, 3_780_000, 6_630_000),
+            new(at.AddHours(-1), Ap, 1, "6e", 37, true, 900_000, 900_000),
+            new(at, Other, 0, "na", 40, false, 1_000_000, 1_000_000),
+            new(at.AddHours(-2), Ap, -1, null, null, false, 6_200_000, 6_600_000),
+        };
+
+        var hours = LanHealthDetectors.BackhaulRateHours(link, rows);
+
+        hours.Should().HaveCount(4, "the summed uplink fields (even in an hour with no link fields), the moved member, and another AP's rows stay out");
+        hours.Should().ContainSingle(h => h.Band == Six && !h.Receive).Which.Should().Match<RadioUplinkHour>(h => h.PeakKbps == 1_850_000 && h.WidthMhz == 320);
+        hours.Should().ContainSingle(h => h.Band == Six && h.Receive).Which.PeakKbps.Should().Be(4_500_000);
+    }
+
+    [Fact]
+    public void BackhaulRateHours_ASingleRadioUplink_UsesItsOwnFieldsOnItsBand()
+    {
+        var link = new LinkRecord
+        {
+            Id = "mesh", Kind = LinkKind.FabricMesh,
+            Upstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:10" },
+            Downstream = new LinkEnd { DeviceMac = Ap },
+            MeshRadio = "na",
+        };
+        var rows = new List<NetworkOptimizer.Storage.Services.MonitoringInfluxClient.MeshUplinkRateHour>
+        {
+            new(Now, Ap, -1, null, null, false, 720_000, null),
+        };
+
+        LanHealthDetectors.BackhaulRateHours(link, rows).Should().ContainSingle()
+            .Which.Should().Be(new RadioUplinkHour(Now, Ap, RadioBand.Band5GHz, null, null, 720_000));
+    }
+
+    [Fact]
     public void OneClientLowOnOneDay_WithNoUplink_RaisesNothing()
     {
         var clients = Reference(Phone).Append(Hour(Now.Date.AddHours(15), Ap, Phone, 1_185_000, 38)).ToList();
