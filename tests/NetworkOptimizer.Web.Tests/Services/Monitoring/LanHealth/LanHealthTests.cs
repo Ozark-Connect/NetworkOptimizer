@@ -97,9 +97,9 @@ public class LanHealthTests
         };
         var f = LanHealthDetectors.LinkDrops(ev, incidents, FindingText.Utc)!;
         f.Title.Should().Be("Link Flapping: Gateway A Port 3 to AP 1");
-        f.Body.Should().StartWith("10 drops in 48h, about 3 seconds each; the link comes back at 2.5 Gbps every time.");
-        f.Body.Should().Contain("with none in the 14 days before.");
-        f.Body.Should().EndWith("Errors only on the AP 1 side.");
+        f.Body.Should().StartWith("Drops: 10 in 48h, about 3 seconds each\nRenegotiates: 2.5 Gbps every time\n");
+        f.Body.Should().Contain("(none in the 14 days before)");
+        f.Body.Should().EndWith("\nErrors: AP 1 side only");
         f.Chips.Should().Contain("Short link drops").And.Contain("Fabric · 5 clients behind it");
         f.Points.Should().BeGreaterThan(0);
     }
@@ -878,7 +878,7 @@ public class LanHealthTests
 
         var withChange = Drops();
         withChange.Add(new LinkIncident { Start = now.AddHours(-30), End = now.AddHours(-30), Kind = IncidentKind.Relink, Explained = ExplainReason.PortProfileChanged });
-        LanHealthDetectors.LinkDrops(Ev(null), withChange, FindingText.Utc)!.Body.Should().Contain("Still dropping after the");
+        LanHealthDetectors.LinkDrops(Ev(null), withChange, FindingText.Utc)!.Body.Should().Contain(": still dropping");
     }
 
     [Theory]
@@ -898,8 +898,8 @@ public class LanHealthTests
         var flap = LanHealthDetectors.LinkDrops(ev, drops, FindingText.Utc)!;
         flap.FullPoints.Should().BeGreaterThan(0);
         flap.Points.Should().BeApproximately(flap.FullPoints!.Value * factor, 1e-9);
-        if (factor < 1) flap.Body.Should().Contain("None since");
-        else flap.Body.Should().NotContain("None since");
+        if (factor < 1) flap.Body.Should().Contain("Last drop: ");
+        else flap.Body.Should().NotContain("Last drop: ");
         // Past a day clear, the finding reads as Info.
         flap.Severity.Should().Be(quietHours > LanHealthDetectors.ClearedHours ? FindingSeverity.Info : FindingSeverity.Warning);
 
@@ -925,11 +925,11 @@ public class LanHealthTests
         var ev = new LinkEvidence { Link = link, From = now.AddHours(-48), To = now };
 
         var cleared = LanHealthDetectors.LinkDrops(ev, [.. Drops(now.AddHours(-20)), change], FindingText.Utc)!.Body;
-        cleared.Should().Contain($"Dropped after the {FindingText.Utc.Time(change.Start)} change, but none since {FindingText.Utc.Time(now.AddHours(-20))}.");
-        cleared.Should().NotContain("Still dropping").And.NotContain(" None since");
+        cleared.Should().Contain($"After {FindingText.Utc.Time(change.Start)} change: still dropped\nLast drop: {FindingText.Utc.Time(now.AddHours(-20))}");
+        cleared.Should().NotContain("still dropping");
 
         var ongoing = LanHealthDetectors.LinkDrops(ev, [.. Drops(now.AddHours(-2)), change], FindingText.Utc)!.Body;
-        ongoing.Should().Contain("Still dropping after the").And.NotContain("none since");
+        ongoing.Should().Contain(": still dropping").And.NotContain("Last drop");
     }
 
     [Fact]
@@ -947,8 +947,8 @@ public class LanHealthTests
 
         var body = LanHealthDetectors.LinkDrops(ev, drops, FindingText.Utc)!.Body;
 
-        body.Should().Contain($"Dropped after the {FindingText.Utc.Time(before.At)} change, but none since {FindingText.Utc.Time(last)}.");
-        body.Should().EndWith($"Port Profile AP changed at {FindingText.Utc.Time(after.At)}.");
+        body.Should().Contain($"After {FindingText.Utc.Time(before.At)} change: still dropped\nLast drop: {FindingText.Utc.Time(last)}");
+        body.Should().EndWith($"\nPort Profile AP changed: {FindingText.Utc.Time(after.At)}");
     }
 
     [Fact]
@@ -1206,7 +1206,7 @@ public class LanHealthTests
         var f = LanHealthDetectors.LinkDrops(ev, incidents, FindingText.Utc)!;
         f.Points.Should().BeLessThanOrEqualTo(LanHealthDetectors.RestartPointsCap);
         f.Quiet.Should().BeTrue();
-        f.Body.Should().StartWith("Desktop restarted 16 times in 48h, back at 10 Gbps with no errors each time.");
+        f.Body.Should().StartWith("Restarts: 16 in 48h, back at 10 Gbps with no errors each time");
         f.Class.Should().Be("Link Flapping");
     }
 
@@ -1234,7 +1234,7 @@ public class LanHealthTests
         };
         var f = LanHealthDetectors.LinkDrops(ev, incidents, FindingText.Utc)!;
         f.Quiet.Should().BeFalse();
-        f.Body.Should().StartWith("16 drops in 48h");
+        f.Body.Should().StartWith("Drops: 16 in 48h");
         f.Points.Should().BeGreaterThan(LanHealthDetectors.RestartPointsCap);
     }
 

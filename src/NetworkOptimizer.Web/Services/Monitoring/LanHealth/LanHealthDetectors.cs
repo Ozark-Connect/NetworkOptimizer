@@ -135,19 +135,20 @@ public static class LanHealthDetectors
         var onset = RunOnset(ev, drops);
         var restartSpeed = ClientRestartSpeed(ev, incidents, drops);
 
-        // lanh-08, rendered from the parts the evidence supports.
-        var parts = new List<string>();
-        var first = restartSpeed is int rs
-            ? $"{ev.Link.Downstream.DeviceName} restarted {count} times in {text.Range}, back at {DisplayFormatters.FormatLinkSpeed(rs)} with no errors each time"
-            : seconds is double s
-            ? $"{count} drops in {text.Range}, about {s:0} seconds each"
-            : $"{count} drops in {text.Range}";
-        if (sameSpeed && restartSpeed == null) first += $"; the link comes back at {DisplayFormatters.FormatLinkSpeed(speeds[0])} every time";
-        parts.Add(first + ".");
+        // lanh-08, one point per line from the parts the evidence supports (shown as a list).
+        var parts = new List<string>
+        {
+            restartSpeed is int rs
+                ? $"Restarts: {count} in {text.Range}, back at {DisplayFormatters.FormatLinkSpeed(rs)} with no errors each time"
+                : seconds is double s
+                ? $"Drops: {count} in {text.Range}, about {s:0} seconds each"
+                : $"Drops: {count} in {text.Range}",
+        };
+        if (sameSpeed && restartSpeed == null) parts.Add($"Renegotiates: {DisplayFormatters.FormatLinkSpeed(speeds[0])} every time");
         if (ev.HistoryDays is int days && days > 0)
-            parts.Add($"Started {text.Time(onset)}, with none in the {(days == 1 ? "day" : $"{days} days")} before.");
+            parts.Add($"Started: {text.Time(onset)} (none in the {(days == 1 ? "day" : $"{days} days")} before)");
         if (ErrorAsymmetry(ev) is { } asym)
-            parts.Add($"Errors only on the {asym.End} side.");
+            parts.Add($"Errors: {asym.End} side only");
         var lastDrop = drops.Max(i => i.End);
         var quietHours = (ev.To - lastDrop).TotalHours;
         var quiet = LanHealthScorer.QuietFactor(quietHours);
@@ -157,18 +158,17 @@ public static class LanHealthDetectors
             : incidents.Where(i => i.Explained == ExplainReason.PortProfileChanged).Select(i => new LinkChange(i.Start, i.ExplainedDetail ?? "")).OrderBy(c => c.At).ToList();
         var outlivedChange = changes.LastOrDefault(c => c.At < lastDrop && drops.Any(d => d.Start > c.At));
         var changeAfter = changes.LastOrDefault(c => c.At > lastDrop);
-        if (outlivedChange != null && (quiet < 1 || changeAfter != null))
-            parts.Add($"Dropped after the {text.Time(outlivedChange.At)} change, but none since {text.Time(lastDrop)}.");
-        else if (outlivedChange != null)
-            parts.Add($"Still dropping after the {text.Time(outlivedChange.At)} change.");
-        else if (quiet < 1)
-            parts.Add($"None since {text.Time(lastDrop)}.");
+        var stopped = quiet < 1 || changeAfter != null;
+        if (outlivedChange != null)
+            parts.Add($"After {text.Time(outlivedChange.At)} change: {(stopped ? "still dropped" : "still dropping")}");
+        if (stopped && (outlivedChange != null || quiet < 1))
+            parts.Add($"Last drop: {text.Time(lastDrop)}");
         if (changeAfter != null)
-            parts.Add($"{ChangeDetail.Parts(changeAfter.Detail).What} changed at {text.Time(changeAfter.At)}.");
+            parts.Add($"{ChangeDetail.Parts(changeAfter.Detail).What} changed: {text.Time(changeAfter.At)}");
         // Debounce delays a link-down report, so a switch that missed drops other sources saw is explained by it.
         var debounce = ev.Link.UpstreamPort.LinkDebounce;
         if (debounce is "Auto" or "Manual" && drops.Any(d => d.MissedBy.Contains(LinkSource.SwitchLinkDownCount)))
-            parts.Add($"Link Debounce is {debounce} on this port, so the switch's own drop count can miss short drops.");
+            parts.Add($"Link Debounce: {debounce}, so the switch's own count can miss short drops");
 
         var chips = new List<string>();
         if (sameSpeed && seconds is <= 15) chips.Add("Short link drops");
@@ -200,7 +200,7 @@ public static class LanHealthDetectors
                 ? (perDay >= 10 ? FindingSeverity.Critical : FindingSeverity.Warning) : FindingSeverity.Info,
             Class = "Link Flapping",
             Title = Title("Link Flapping", ev.Link),
-            Body = string.Join(" ", parts),
+            Body = string.Join("\n", parts),
             Chips = chips,
             Points = full * quiet,
             FullPoints = full,
@@ -521,10 +521,10 @@ public static class LanHealthDetectors
         var low = ev.SfpRxPowerDbm is <= -25;
         if (drift < 3 && !hot && !low) return null;
         var parts = new List<string>();
-        if (drift >= 3) parts.Add($"SFP receive power is {drift:0.#} dB below its best this week ({ev.SfpRxPowerDbm:0.#} dBm).");
-        else if (low) parts.Add($"SFP receive power is {ev.SfpRxPowerDbm:0.#} dBm.");
-        if (hot) parts.Add($"The module runs at {ev.SfpTemperatureC:0} °C.");
-        parts.Add("Clean the connectors or check the fiber's bends.");
+        if (drift >= 3) parts.Add($"Receive power: {ev.SfpRxPowerDbm:0.#} dBm, {drift:0.#} dB below this week's best");
+        else if (low) parts.Add($"Receive power: {ev.SfpRxPowerDbm:0.#} dBm");
+        if (hot) parts.Add($"Module temperature: {ev.SfpTemperatureC:0} °C");
+        parts.Add("Clean the connectors or check the fiber's bends");
         return new LinkFinding
         {
             Detector = Detectors.Optics,
@@ -532,7 +532,7 @@ public static class LanHealthDetectors
             Severity = FindingSeverity.Warning,
             Class = "Optics",
             Title = Title("Optics", ev.Link),
-            Body = string.Join(" ", parts),
+            Body = string.Join("\n", parts),
             Chips = ["SFP"],
             Points = 15,
         };

@@ -200,9 +200,9 @@ public class LinkDetectorTests
     [Fact]
     public void Optics_DriftHeatOrLowPower()
     {
-        LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -9; s.RxBest = -5; }))!.Body.Should().StartWith("SFP receive power is 4 dB below its best this week (-9 dBm).");
-        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -26))!.Body.Should().StartWith("SFP receive power is -26 dBm.");
-        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 80))!.Body.Should().Contain("The module runs at 80 °C.");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -9; s.RxBest = -5; }))!.Body.Should().StartWith("Receive power: -9 dBm, 4 dB below this week's best\n");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -26))!.Body.Should().StartWith("Receive power: -26 dBm\n");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 80))!.Body.Should().Contain("Module temperature: 80 °C\n");
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -6; s.RxBest = -5; s.Temp = 50; })).Should().BeNull();
     }
 
@@ -213,7 +213,7 @@ public class LinkDetectorTests
         LanHealthDetectors.Optics(Ev(Fabric(), s => s.RxBest = -2)).Should().BeNull("a best with no reading now is no drift");
         LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -12)).Should().BeNull("no best to drift from, and not low");
         LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 74.9)).Should().BeNull();
-        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 75))!.Body.Should().Be("The module runs at 75 °C. Clean the connectors or check the fiber's bends.");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 75))!.Body.Should().Be("Module temperature: 75 °C\nClean the connectors or check the fiber's bends");
     }
 
     [Fact]
@@ -222,9 +222,9 @@ public class LinkDetectorTests
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -7.9; s.RxBest = -5; })).Should().BeNull("2.9 dB is inside the 3 dB band");
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -8; s.RxBest = -5; })).Should().NotBeNull();
         LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -24.9)).Should().BeNull();
-        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -25))!.Body.Should().StartWith("SFP receive power is -25 dBm.");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -25))!.Body.Should().StartWith("Receive power: -25 dBm\n");
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -28; s.RxBest = -20; s.Temp = 78; }))!.Body
-            .Should().Be("SFP receive power is 8 dB below its best this week (-28 dBm). The module runs at 78 °C. Clean the connectors or check the fiber's bends.");
+            .Should().Be("Receive power: -28 dBm, 8 dB below this week's best\nModule temperature: 78 °C\nClean the connectors or check the fiber's bends");
     }
 
     // ---- Below capability ----
@@ -724,7 +724,7 @@ public class LinkDetectorTests
         var port = new PortConfig { LinkDebounce = "Auto", Eee = true };
         var ev = Ev(Fabric(port: port), s => s.Hours.AddRange(Enumerable.Range(0, 6).Select(i => Hour(i, meanIn: i < 4 ? 50_000 : 400e6))));
         var f = LanHealthDetectors.LinkDrops(ev, [Drop(1, true), Drop(2, true), Drop(3, false), Drop(5, false)], FindingText.Utc)!;
-        f.Body.Should().Contain("Link Debounce is Auto on this port, so the switch's own drop count can miss short drops.");
+        f.Body.Should().Contain("Link Debounce: Auto, so the switch's own count can miss short drops");
         f.EeeTest.Should().BeTrue();
         f.IdleDrops.Should().BeTrue("three of four drops came in idle hours");
         var quiet = LanHealthDetectors.LinkDrops(Ev(Fabric(port: new PortConfig { LinkDebounce = "Off" })), [Drop(1, true), Drop(2, true), Drop(3, true)], FindingText.Utc)!;
