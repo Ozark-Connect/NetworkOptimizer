@@ -7,6 +7,10 @@
 @inject IAgentEnrollmentService AgentEnrollment
 @inject AgentTunnelRegistry TunnelRegistry
 @inject NavigationManager NavigationManager
+@inject SiteConnectionRegistry SiteConnections
+@inject NetworkOptimizer.Web.Services.Licensing.LicenseStateService LicenseState
+@inject NetworkOptimizer.Web.Services.ChangeControl.IChangeControlFleetService Fleet
+@inject ILogger<SitesOverviewCard> Logger
 
 @* Reusable multi-site summary card. Renders nothing until multi-site is enabled
    and more than one site exists, so it can sit on the Dashboard unconditionally.
@@ -31,17 +35,19 @@
                 <div class="stat-value">@_sites.Count</div>
                 <div class="stat-label">Sites</div>
             </div>
+            @{ var consoleSites = _sites.Where(s => !s.HasNoConsole).ToList(); }
             <div class="monitoring-stat-card sites-tile sites-tile-emerald">
-                <div class="stat-value">@_sites.Count(s => s.Enabled)</div>
-                <div class="stat-label">Enabled</div>
-            </div>
-            <div class="monitoring-stat-card sites-tile sites-tile-blue">
-                <div class="stat-value">@EnrolledAgents</div>
-                <div class="stat-label">Agents</div>
+                <div class="stat-value">@(consoleSites.Count(s => SiteConnections.GetFor(s.Slug).IsConnected)) / @(consoleSites.Count)</div>
+                <div class="stat-label">Consoles Connected</div>
             </div>
             <div class="monitoring-stat-card sites-tile sites-tile-purple">
-                <div class="stat-value">@OnlineAgents</div>
+                <div class="stat-value">@OnlineAgents / @EnrolledAgents</div>
                 <div class="stat-label">Agents Online</div>
+            </div>
+            @{ var attention = _sites.Count(s => SiteListFilter.NeedsAttention(Facts(s))); }
+            <div class="monitoring-stat-card sites-tile sites-tile-blue @(attention > 0 ? "sites-tile-attention" : "")">
+                <div class="stat-value">@attention</div>
+                <div class="stat-label">Needs Attention</div>
             </div>
         </div>
     </div>
@@ -65,6 +71,36 @@
     private int EnrolledAgents => _agents.Count(a => a.Enabled && a.EnrolledAt != null);
     private int OnlineAgents => _agents.Count(a => a.Enabled && TunnelRegistry.IsAgentLive(a));
 
+    // Site Health level by slug, from the stored hours (no Influx); absent for a site without Change Control running.
+    private Dictionary<string, string> _healthLevels = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A site's card facts for Needs Attention, counted the way the Sites filter counts them.</summary>
+    private SiteListFilter.SiteFacts Facts(Site site) => new(
+        site.Name,
+        site.Slug,
+        null,
+        !site.HasNoConsole,
+        SiteConnections.GetFor(site.Slug).IsConnected,
+        _agents.Count(a => a.SiteId == site.Id && a.Enabled),
+        _agents.Count(a => a.SiteId == site.Id && a.Enabled && TunnelRegistry.IsAgentLive(a)),
+        LicenseState.GetStatus(site.Slug)?.State,
+        _healthLevels.TryGetValue(site.Slug, out var level) ? level : null);
+
+    private async Task LoadHealthAsync()
+    {
+        try
+        {
+            _healthLevels = (await Fleet.GetSiteHealthAsync()).ToDictionary(
+                s => s.Slug,
+                s => NetworkOptimizer.Web.Services.ChangeControl.SiteHealth.SiteHealthSeriesBuilder.Level(s.Health.Latest ?? s.Health.Average),
+                StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Site Health could not load for the Sites card");
+        }
+    }
+
     private void HandleCardClick()
     {
         if (LinkToSwitcher)
@@ -84,6 +120,7 @@
             _sites = await SiteAccess.FilterAsync(
                 (await SiteManagement.GetSitesAsync()).Where(s => s.Enabled), s => s.Slug);
             _agents = await AgentEnrollment.GetAllAgentsAsync();
+            await LoadHealthAsync();
 
             // Same 10s refresh as the Sites and Settings pages, so the Agents
             // Online tile can't drift from the other status surfaces.
