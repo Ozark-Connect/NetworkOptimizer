@@ -139,6 +139,18 @@ public class ThreatEvent
     public string? MatchedData { get; set; }
 
     /// <summary>
+    /// How many events this row stands for: 1 for a raw row, more once compaction folds repeated
+    /// Traffic Flow events of one hour into it. Every event count sums this, never counts rows.
+    /// </summary>
+    public int Occurrences { get; set; } = 1;
+
+    /// <summary>
+    /// The last folded event's time (UTC) on a compacted row; null on a raw row. Read as
+    /// <c>LastSeen ?? Timestamp</c>.
+    /// </summary>
+    public DateTime? LastSeen { get; set; }
+
+    /// <summary>
     /// FK to a detected ThreatPattern if this event is part of one.
     /// </summary>
     public int? PatternId { get; set; }

@@ -70,7 +70,8 @@ public class ExposureValidator
 
                 if (incomingEvents.Count == 0) continue;
 
-                totalThreats += incomingEvents.Count;
+                var threatCount = incomingEvents.Sum(e => e.Occurrences);
+                totalThreats += threatCount;
 
                 var service = new ExposedService
                 {
@@ -79,17 +80,17 @@ public class ExposureValidator
                     ServiceName = GetServiceName(port, rule.Name),
                     ForwardTarget = $"{rule.Fwd}:{rule.FwdPort ?? port.ToString()}",
                     RuleName = rule.Name,
-                    ThreatCount = incomingEvents.Count,
+                    ThreatCount = threatCount,
                     UniqueSourceIps = incomingEvents.Select(e => e.SourceIp).Distinct().Count(),
                     TopSignatures = incomingEvents
                         .GroupBy(e => e.SignatureName)
-                        .OrderByDescending(g => g.Count())
+                        .OrderByDescending(g => g.Sum(e => e.Occurrences))
                         .Take(5)
                         .Select(g => g.Key)
                         .ToList(),
                     SeverityBreakdown = incomingEvents
                         .GroupBy(e => e.Severity)
-                        .ToDictionary(g => g.Key, g => g.Count())
+                        .ToDictionary(g => g.Key, g => g.Sum(e => e.Occurrences))
                 };
 
                 report.ExposedServices.Add(service);

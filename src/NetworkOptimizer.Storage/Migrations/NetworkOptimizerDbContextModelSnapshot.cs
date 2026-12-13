@@ -5992,6 +5992,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<int>("KillChainStage")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("LastSeen")
+                        .HasColumnType("TEXT");
+
                     b.Property<double?>("Latitude")
                         .HasColumnType("REAL");
 
@@ -6003,6 +6006,9 @@ namespace NetworkOptimizer.Storage.Migrations
 
                     b.Property<string>("NetworkName")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("Occurrences")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("PatternId")
                         .HasColumnType("INTEGER");

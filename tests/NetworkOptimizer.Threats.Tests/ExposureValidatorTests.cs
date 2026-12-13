@@ -65,6 +65,32 @@ public class ExposureValidatorTests
     }
 
     [Fact]
+    public async Task ValidateAsync_CompactedRows_CountTheirOccurrences()
+    {
+        var rules = new List<UniFiPortForwardRule> { CreatePortForwardRule("443") };
+        var scan = CreateThreatEvent("192.0.2.10", 443, "ET SCAN port probe", severity: 2);
+        scan.Occurrences = 5;
+        _mockRepo.Setup(r => r.GetEventsAsync(_from, _to, null, 443, null, 5000, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ThreatEvent>
+            {
+                scan,
+                CreateThreatEvent("192.0.2.11", 443, "ET EXPLOIT TLS vuln"),
+                CreateThreatEvent("192.0.2.12", 443, "ET EXPLOIT TLS vuln")
+            });
+        _mockRepo.Setup(r => r.GetCountryDistributionAsync(_from, _to, It.IsAny<ThreatAction?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, int>());
+
+        var report = await _validator.ValidateAsync(rules, _mockRepo.Object, _from, _to);
+
+        var svc = Assert.Single(report.ExposedServices);
+        Assert.Equal(7, svc.ThreatCount);
+        Assert.Equal(3, svc.UniqueSourceIps);
+        Assert.Equal("ET SCAN port probe", svc.TopSignatures[0]);
+        Assert.Equal(5, svc.SeverityBreakdown[2]);
+        Assert.Equal(7, report.TotalThreatsTargetingExposed);
+    }
+
+    [Fact]
     public async Task ValidateAsync_PortForwardMatchingThreatDestPort_GeneratesExposedService()
     {
         var rules = new List<UniFiPortForwardRule>
