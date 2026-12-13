@@ -18,7 +18,7 @@
     {
       "id": "cm-alert-thresholds",
       "level": "minor",
-      "url": "/monitoring?tab=cm",
+      "url": "/monitoring?tab=cm&expand=cm-thresholds",
       "selector": "[data-tour=\"cm-thresholds\"]",
       "requires": ["cable-modem"],
       "optional": true,
