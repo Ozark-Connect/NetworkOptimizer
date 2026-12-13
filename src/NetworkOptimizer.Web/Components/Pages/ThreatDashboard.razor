@@ -2339,6 +2339,7 @@ else
     private bool _loading = true;
     // A load the user started (range, tab, filter, drill-down) shows the card loading overlays; a timed refresh does not.
     private bool _reloading;
+    private int _loadGen;
     private string? CardReady => _reloading ? null : "";
     private bool _hasLoadedOnce; // Once true, reloads don't destroy charts
     private ThreatDashboardData _dashboardData = new();
@@ -2883,6 +2884,10 @@ else
 
     private async Task LoadDataAsync(bool background = false)
     {
+        // Overview queries run off the circuit thread, so loads can overlap: the newest load wins,
+        // and a timed refresh never starts over one still running.
+        if (background && _loading) return;
+        var gen = ++_loadGen;
         _loading = true;
         if (!background) _reloading = true;
         StateHasChanged();
@@ -2900,13 +2905,17 @@ else
                 var dashboardTask = DashboardService.GetDashboardDataAsync(from, to);
                 var timelineTask = DashboardService.GetTimelineDataAsync(from, to);
                 var wafTask = SiteContext.IsDefault ? DashboardService.GetWafSummaryAsync(from, to) : null;
-                _dashboardData = await dashboardTask;
+                var dashboard = await dashboardTask;
+                var timeline = await timelineTask;
+                var wafSummary = wafTask != null ? await wafTask : null;
+                if (gen != _loadGen) return;
+                _dashboardData = dashboard;
                 if (await DashboardService.IsCtiRateLimitedAsync()) _crowdSecRateLimited = true;
                 ScheduleHydrationRefresh(_dashboardData.CtiHydrationCount);
-                _timeline = await timelineTask;
+                _timeline = timeline;
                 BuildDerivedChartData();
                 _wafStatus = CollectionService.WafStatusFor(SiteContext.Slug);
-                _wafSummary = wafTask != null ? await wafTask : null;
+                _wafSummary = wafSummary;
 
                 // Pin X-axis to the actual data extent (all severities) so toggling
                 // severity filters doesn't shrink/shift the visible date range.
@@ -2975,9 +2984,12 @@ else
         }
         finally
         {
-            _loading = false;
-            if (!background) _reloading = false;
-            _hasLoadedOnce = true;
+            if (gen == _loadGen)
+            {
+                _loading = false;
+                _reloading = false;
+                _hasLoadedOnce = true;
+            }
             StateHasChanged();
         }
     }
@@ -3175,6 +3187,7 @@ else
         _activeTab = "drilldown";
         _showFilterPanel = false;
         _showCustomRange = false;
+        var gen = ++_loadGen;
         _loading = true;
         _reloading = true;
 
@@ -3228,8 +3241,11 @@ else
         }
         finally
         {
-            _loading = false;
-            _reloading = false;
+            if (gen == _loadGen)
+            {
+                _loading = false;
+                _reloading = false;
+            }
             StateHasChanged();
             await JS.InvokeVoidAsync("eval", "(window.innerWidth <= 768 ? document.querySelector('.main-content') : document.querySelector('.page-content'))?.scrollTo(0, 0)");
         }
@@ -3262,6 +3278,7 @@ else
         _activeTab = "drilldown";
         _showFilterPanel = false;
         _showCustomRange = false;
+        var gen = ++_loadGen;
         _loading = true;
         _reloading = true;
 
@@ -3295,8 +3312,11 @@ else
         }
         finally
         {
-            _loading = false;
-            _reloading = false;
+            if (gen == _loadGen)
+            {
+                _loading = false;
+                _reloading = false;
+            }
             StateHasChanged();
             await JS.InvokeVoidAsync("eval", "(window.innerWidth <= 768 ? document.querySelector('.main-content') : document.querySelector('.page-content'))?.scrollTo(0, 0)");
         }
@@ -3329,6 +3349,7 @@ else
         _activeTab = "drilldown";
         _showFilterPanel = false;
         _showCustomRange = false;
+        var gen = ++_loadGen;
         _loading = true;
         _reloading = true;
 
@@ -3362,8 +3383,11 @@ else
         }
         finally
         {
-            _loading = false;
-            _reloading = false;
+            if (gen == _loadGen)
+            {
+                _loading = false;
+                _reloading = false;
+            }
             StateHasChanged();
             await JS.InvokeVoidAsync("eval", "(window.innerWidth <= 768 ? document.querySelector('.main-content') : document.querySelector('.page-content'))?.scrollTo(0, 0)");
         }
