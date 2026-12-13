@@ -58,6 +58,26 @@ public class RadioRateDetectorTests
     }
 
     [Fact]
+    public void ADropAfterAnEarlierOneCleared_IsANewFinding_WithItsOwnStartAndFirmware()
+    {
+        var firstFrom = Now.Date.AddDays(-4).AddHours(12);
+        var firstFixed = Now.Date.AddDays(-2).AddHours(12);
+        var againFrom = Now.Date.AddHours(9);
+        var uplink = Uplink(h => (h >= firstFrom && h < firstFixed) || h >= againFrom ? 1_900_000 : null);
+        RadioFirmwareChange[] firmware =
+        [
+            new(Ap, firstFrom.AddHours(-1), "8.8.16", "8.9.3"),
+            new(Ap, firstFixed.AddHours(-1), "8.9.3", "8.8.16"),
+            new(Ap, againFrom.AddHours(-1), "8.8.16", "8.9.3"),
+        ];
+
+        var f = RadioRateDetector.Detect([], uplink, firmware, Now).Should().ContainSingle().Subject;
+        f.Start.Should().Be(againFrom);
+        f.ClearedAt.Should().BeNull();
+        f.FirmwareBefore!.At.Should().Be(againFrom.AddHours(-1));
+    }
+
+    [Fact]
     public void UplinkSendingAtHalfRate_WhileItStillReceivesAtFullRate_IsAFinding()
     {
         var faultFrom = Now.Date.AddDays(-2).AddHours(20);

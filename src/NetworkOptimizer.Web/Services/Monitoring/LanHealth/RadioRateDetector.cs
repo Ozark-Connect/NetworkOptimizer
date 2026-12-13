@@ -141,6 +141,16 @@ public static class RadioRateDetector
                         lastBad = Max(lastBad, Max(upLow.Count > 0 ? upLow.Max(s => s.Hour) : null, clientDay?.Low.Select(c => (DateTime?)c.LastHour).Max()));
                     continue;
                 }
+                // A drop that came back to normal before this one began is over: this is a new finding, with its own start
+                // and firmware. Only the latest one per radio is kept.
+                if (start != null && lastBad != null
+                    && ClearedAt(lastBad.Value, uplinkConfirmed ? shares : null, clientsConfirmed ? lastClientDay : null, compared) is DateTime over
+                    && over <= Min(upLow.Count > 0 ? upLow.Min(s => s.Hour) : null, clientDay?.Low.Select(c => (DateTime?)c.FirstHour).Min()))
+                {
+                    start = lastBad = lastUplinkDay = null;
+                    uplinkConfirmed = clientsConfirmed = false;
+                    lastClientDay = evidenceDay = null;
+                }
                 if (start == null)
                 {
                     var clientStart = clientsLow ? ClientRunStart(compared, window.First(d => d.Low.Count > 0)) : (DateTime?)null;
