@@ -32,11 +32,11 @@
       "level": "minor",
       "badge": "improved",
       "url": "/alerts?tab=rules",
-      "selector": "[data-tour=\"alert-rules\"]",
+      "selector": "[data-tour=\"alert-rules-header\"]",
       "title": "Alert Rules Filter",
       "listLabel": "Find an alert rule by name or event pattern",
       "body": "Filter **Alert Rules** by name or event pattern, narrow to a category, or press **Disabled** to see only the rules you turned off.",
-      "placement": "top"
+      "placement": "bottom"
     }
   ]
 }

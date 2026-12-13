@@ -1117,7 +1117,7 @@
             var ruleCategories = NetworkOptimizer.Web.Services.AlertRuleFilter.Categories(_rules);
             var shownRules = ShownRules(disabledRuleCount, ruleCategories);
             <div class="card" id="alert-rules-card" data-tour="alert-rules">
-                <div class="card-header device-status-header" style="display: flex; justify-content: space-between; align-items: center;">
+                <div class="card-header device-status-header" data-tour="alert-rules-header" style="display: flex; justify-content: space-between; align-items: center;">
                     <div class="device-status-title">
                         <h2 class="card-title">Alert Rules</h2>
                         @if (disabledRuleCount > 0)
