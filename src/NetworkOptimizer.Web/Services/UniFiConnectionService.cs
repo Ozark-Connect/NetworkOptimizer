@@ -410,6 +410,43 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
         }
     }
 
+    /// <summary>Per-site setting key: the gateway's model (UDM-Pro, UCG-Fiber), for the Sites listing.</summary>
+    public const string GatewayModelKey = "gateway.model";
+
+    /// <summary>The model last stored under <see cref="GatewayModelKey"/> by this instance, so an unchanged one is not rewritten.</summary>
+    private string? _storedGatewayModel;
+
+    /// <summary>
+    /// Stores the gateway model from a device list the app already fetched; never calls the console itself.
+    /// Best-effort: a list without a gateway leaves the previous value.
+    /// </summary>
+    private async Task StoreGatewayModelAsync(IReadOnlyList<DiscoveredDevice> devices)
+    {
+        try
+        {
+            var model = devices.FirstOrDefault(d => d.HardwareType == DeviceType.Gateway && !d.IsActingAsAccessPoint)?.FriendlyModelName;
+            if (string.IsNullOrWhiteSpace(model) || model == "Unknown" || model == _storedGatewayModel)
+                return;
+
+            using var scope = CreateSiteScope();
+            var db = scope.ServiceProvider.GetRequiredService<NetworkOptimizerDbContext>();
+            var setting = await db.SystemSettings.FindAsync(GatewayModelKey);
+            if (setting == null)
+                db.SystemSettings.Add(new SystemSetting { Key = GatewayModelKey, Value = model });
+            else if (setting.Value != model)
+            {
+                setting.Value = model;
+                setting.UpdatedAt = DateTime.UtcNow;
+            }
+            await db.SaveChangesAsync();
+            _storedGatewayModel = model;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to store gateway model");
+        }
+    }
+
     /// <summary>The cached UniFi Console display name for this site, if known.</summary>
     public async Task<string?> GetCachedConsoleNameAsync()
     {
@@ -1796,6 +1833,7 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
         {
             _cachedDevices = devices;
             _deviceCacheTime = DateTime.UtcNow;
+            await StoreGatewayModelAsync(devices);
         }
 
         return devices;
