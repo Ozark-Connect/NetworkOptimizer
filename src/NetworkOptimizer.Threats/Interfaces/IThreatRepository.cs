@@ -89,9 +89,11 @@ public interface IThreatRepository
     /// <summary>
     /// Folds repeated Traffic Flow events older than <paramref name="before"/> (whole hours) into one row per hour
     /// and key, with <see cref="ThreatEvent.Occurrences"/> holding the count. IPS and WAF events are never folded.
-    /// Works oldest hour first and starts no new hour once <paramref name="budget"/> has run out (null: no limit).
+    /// Works oldest first from <paramref name="from"/> (null: the oldest Traffic Flow event) in batches of about
+    /// 20,000 rows, and starts no new batch once <paramref name="budget"/> has run out (null: no limit).
     /// </summary>
-    Task<ThreatCompactionResult> CompactEventsAsync(DateTime before, TimeSpan? budget = null, CancellationToken cancellationToken = default);
+    Task<ThreatCompactionResult> CompactEventsAsync(DateTime before, DateTime? from = null, TimeSpan? budget = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Fetch events with null geo data (tracked, not AsNoTracking), enrich via callback, then save.
@@ -157,17 +159,16 @@ public record ThreatSummary
 }
 
 /// <summary>
-/// One compaction run: rows folded, rows they became, hours done, and hours that needed work.
+/// One compaction run: rows folded, rows they became, and batches done.
 /// </summary>
 public record ThreatCompactionResult
 {
     public int RowsBefore { get; init; }
     public int RowsAfter { get; init; }
-    public int Hours { get; init; }
-    public int HoursPending { get; init; }
+    public int Batches { get; init; }
 
-    /// <summary>Hours the budget left for a later run.</summary>
-    public int HoursLeft => HoursPending - Hours;
+    /// <summary>Where a later run resumes when the budget ran out; null once the run reached its cutoff.</summary>
+    public DateTime? ResumeFrom { get; init; }
 }
 
 /// <summary>
