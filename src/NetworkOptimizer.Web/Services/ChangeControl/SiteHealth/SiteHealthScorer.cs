@@ -115,7 +115,7 @@ public sealed record HealthContributor(string Area, double Impairment, string Te
 public static class SiteHealthScorer
 {
     /// <summary>Bump when the scoring changes; stored hours at an older version are recomputed.</summary>
-    public const int Version = 14;
+    public const int Version = 15;
 
     /// <summary>Gateway CPU at or above this, averaged over a window or an hour, makes that time's Internet impairment local.</summary>
     public const double GatewayBusyCpuPct = 90;
@@ -123,8 +123,14 @@ public static class SiteHealthScorer
     /// <summary>Loss below this is not felt, so it costs nothing.</summary>
     internal const double NoticeableLossPct = 0.25;
 
-    /// <summary>Loss this far above its ceiling is a full impairment for the window.</summary>
+    /// <summary>Idle loss this far above its ceiling is a full impairment for the window.</summary>
     internal const double LossRampPct = 2.5;
+
+    /// <summary>
+    /// Loss on a saturated WAN is a full impairment only at this rate. Moderate loss under load degrades
+    /// everyone a little; it does not leave most of the site without service.
+    /// </summary>
+    internal const double LoadedLossFullPct = 10;
 
     /// <summary>The window loss and Fabric loss are scored in.</summary>
     public const int WindowMinutes = 5;
@@ -244,8 +250,8 @@ public static class SiteHealthScorer
         double LanPath = 0, string? LanPathText = null);
 
     /// <summary>
-    /// Loss as a share of the hour. Each 5-minute window ramps over <see cref="LossRampPct"/> from a
-    /// ceiling that rises with load, and the windows average by time, so a short burst costs its share
+    /// Loss as a share of the hour. Each 5-minute window ramps from <see cref="LossCeiling"/> to
+    /// <see cref="LossFullAt"/>, both rising with load, and the windows average by time, so a short burst costs its share
     /// of the hour. A window where the LAN lost packets too is the LAN's: left to the LAN factor when that
     /// factor scores Fabric loss, and scored here as local loss when LAN Health drives it, since LAN Health
     /// does not read Fabric target loss. One where the gateway was busy is the gateway's. The LAN goes first:
@@ -256,8 +262,7 @@ public static class SiteHealthScorer
         if (x.LossWindows.Count == 0)
         {
             if (x.LossPct is not { } l) return default;
-            var ceiling = LossCeiling(profile, 0);
-            var whole = Ramp(l, ceiling, ceiling + LossRampPct);
+            var whole = Ramp(l, LossCeiling(profile, 0), LossFullAt(profile, 0));
             return whole > 0 ? new LossSplit(whole, $"loss {l:0.##}%", 0, null) : default;
         }
 
@@ -268,8 +273,7 @@ public static class SiteHealthScorer
         foreach (var w in x.LossWindows)
         {
             if (w.GatewayDown || (w.LanLoss && lanFactorScoresIt)) continue;
-            var ceiling = LossCeiling(profile, w.Saturation);
-            var impairment = Ramp(w.LossPct, ceiling, ceiling + LossRampPct);
+            var impairment = Ramp(w.LossPct, LossCeiling(profile, w.Saturation), LossFullAt(profile, w.Saturation));
             if (impairment <= 0) continue;
             (w.LanLoss ? lanPath : w.GatewayBusy ? gateway : isp).Add((w, impairment));
         }
@@ -299,6 +303,18 @@ public static class SiteHealthScorer
         var t = Math.Clamp(saturation, 0, 1);
         var ceiling = profile.IdleLossAcceptablePct + t * t * (profile.LoadedLossDownLowPct - profile.IdleLossAcceptablePct);
         return Math.Max(NoticeableLossPct, ceiling);
+    }
+
+    /// <summary>
+    /// Where loss becomes a full impairment: <see cref="LossRampPct"/> above the idle ceiling, rising with
+    /// <paramref name="saturation"/> as the ceiling does, to <see cref="LoadedLossFullPct"/> at full load.
+    /// </summary>
+    internal static double LossFullAt(AccessProfile profile, double saturation)
+    {
+        var t = Math.Clamp(saturation, 0, 1);
+        var idle = LossCeiling(profile, 0) + LossRampPct;
+        var loaded = Math.Max(LoadedLossFullPct, LossCeiling(profile, 1) + LossRampPct);
+        return idle + t * t * (loaded - idle);
     }
 
     /// <summary>Latency allowance floor: no access technology is charged for less added RTT than this.</summary>
