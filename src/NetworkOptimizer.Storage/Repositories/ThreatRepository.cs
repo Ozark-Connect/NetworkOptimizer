@@ -848,16 +848,22 @@ public class ThreatRepository : IThreatRepository
             .Where(e => e.EventSource == EventSource.TrafficFlow && e.Timestamp < before)
             .Select(e => (DateTime?)e.Timestamp).MinAsync(cancellationToken) is { } oldest ? StartOfHour(oldest) : before;
 
+        // Outside WAL a commit blocks every reader, so batches stay small enough that a page load barely waits.
+        var journal = await _context.Database.SqlQueryRaw<string>("SELECT journal_mode AS Value FROM pragma_journal_mode")
+            .SingleAsync(cancellationToken);
+        var batchRows = journal.Equals("wal", StringComparison.OrdinalIgnoreCase)
+            ? CompactionBatchRows : Math.Min(CompactionBatchRows, NonWalBatchRows);
+
         var result = new ThreatCompactionResult();
         while (cursor < before)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (started.Elapsed >= budget) return result with { ResumeFrom = cursor };
 
-            // A batch ends at the hour after the row CompactionBatchRows on, found on the Timestamp index.
+            // A batch ends at the hour after the row batchRows on, found on the Timestamp index.
             var nth = await _context.ThreatEvents
                 .Where(e => e.Timestamp >= cursor && e.Timestamp < before)
-                .OrderBy(e => e.Timestamp).Skip(CompactionBatchRows)
+                .OrderBy(e => e.Timestamp).Skip(batchRows)
                 .Select(e => (DateTime?)e.Timestamp).FirstOrDefaultAsync(cancellationToken);
             var end = nth is { } n && StartOfHour(n).AddHours(1) < before ? StartOfHour(n).AddHours(1) : before;
 
@@ -873,6 +879,9 @@ public class ThreatRepository : IThreatRepository
     /// hour: each rewrites the scattered index pages it touches, which wrote 30 times the database's size.
     /// </summary>
     internal int CompactionBatchRows { get; init; } = 20_000;
+
+    /// <summary>Rows per compaction transaction outside WAL (FUSE and network filesystems), where readers wait too.</summary>
+    internal int NonWalBatchRows { get; init; } = 5_000;
 
     private static DateTime StartOfHour(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, 0, 0, DateTimeKind.Utc);
 
