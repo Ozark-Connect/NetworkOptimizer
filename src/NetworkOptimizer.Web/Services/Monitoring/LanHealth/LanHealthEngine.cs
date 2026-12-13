@@ -1043,15 +1043,16 @@ public sealed class LanHealthEngine
             .Select(c => new LinkChange(DateTime.SpecifyKind(c.OccurredAt, DateTimeKind.Utc), ChangeDetail.Format(c.ActorName, c.Summary))).ToList();
     }
 
-    /// <summary>Each wired link's hand-set port speeds since <paramref name="since"/>, from Change Control's records.</summary>
-    private async Task<Dictionary<string, List<LanHealthReportBuilder.ManualSpeed>>> ManualSpeedsAsync(NetworkOptimizerDbContext db, Topology topology,
+    /// <summary>When each wired link's speed setting changed since <paramref name="since"/>, from Change Control's records.</summary>
+    private async Task<Dictionary<string, List<DateTime>>> SpeedSettingChangesAsync(NetworkOptimizerDbContext db, Topology topology,
         DateTime since, CancellationToken ct)
     {
         try
         {
             var rows = await (from o in db.ConfigChangeObjects.AsNoTracking()
                               join c in db.ConfigChanges.AsNoTracking() on o.ChangeId equals c.Id
-                              where c.OccurredAt >= since && o.Collection == "device" && o.FieldsJson.Contains("].speed")
+                              where c.OccurredAt >= since && (o.Collection == "device" || o.Collection == "portconf")
+                                  && (o.FieldsJson.Contains("speed") || o.FieldsJson.Contains("autoneg") || o.FieldsJson.Contains("portconf_id"))
                               select new { Object = o, c.OccurredAt }).ToListAsync(ct);
             if (rows.Count == 0) return [];
             var objects = rows.Select(r => r.Object).ToList();
@@ -1059,42 +1060,44 @@ public sealed class LanHealthEngine
             var macById = topology.Devices.Where(d => !string.IsNullOrEmpty(d.Id)).GroupBy(d => d.Id)
                 .ToDictionary(g => g.Key, g => LanLinkBuilder.Mac(g.First().Mac));
             return topology.Links.Where(l => l.Kind == LinkKind.FabricWired).GroupBy(l => l.Id)
-                .ToDictionary(g => g.Key, g => ManualSpeeds(g.First(), at, objects, macById));
+                .ToDictionary(g => g.Key, g => SpeedSettingChanges(g.First(), at, objects, macById));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Without the records the history counts every drop, as it did before they were read.
-            _logger.LogDebug(ex, "LAN Health: speed changes unavailable for {Site}", _slug);
+            _logger.LogDebug(ex, "LAN Health: speed setting changes unavailable for {Site}", _slug);
             return [];
         }
     }
 
-    /// <summary>The speeds set by hand on either port of a link, each until the next speed change on it.</summary>
-    internal static List<LanHealthReportBuilder.ManualSpeed> ManualSpeeds(LinkRecord link, IReadOnlyDictionary<int, DateTime> changeAt,
+    /// <summary>
+    /// When a link's speed setting changed: speed, autonegotiation, or profile on either port, or speed or
+    /// autonegotiation in either port's profile. A row that does not parse is skipped.
+    /// </summary>
+    internal static List<DateTime> SpeedSettingChanges(LinkRecord link, IReadOnlyDictionary<int, DateTime> changeAt,
         IReadOnlyList<ConfigChangeObject> objects, IReadOnlyDictionary<string, string> macById)
     {
-        var sets = new List<(DateTime At, int? Mbps)>();
-        foreach (var (mac, port) in new[] { (link.Upstream.DeviceMac, link.Upstream.PortIdx), (link.Downstream.DeviceMac, link.Downstream.PortIdx) })
+        var ends = new[] { (link.Upstream.DeviceMac, link.Upstream.PortIdx), (link.Downstream.DeviceMac, link.Downstream.PortIdx) }
+            .Where(e => e.PortIdx != null).ToList();
+        var profiles = new[] { link.UpstreamPort.PortProfileId, link.DownstreamPort?.PortProfileId }.Where(p => !string.IsNullOrEmpty(p)).ToHashSet();
+        var result = new List<DateTime>();
+        foreach (var o in objects)
         {
-            if (port is not int p) continue;
-            var path = $"port_overrides[port_idx={p}].speed";
-            foreach (var o in objects.Where(o => changeAt.ContainsKey(o.ChangeId) && o.FieldsJson.Contains(path, StringComparison.Ordinal)
-                         && macById.TryGetValue(o.ObjectId, out var m) && string.Equals(m, mac, StringComparison.OrdinalIgnoreCase)))
-            {
-                List<NetworkOptimizer.Web.Services.ChangeControl.StoredField>? fields;
-                try { fields = System.Text.Json.JsonSerializer.Deserialize<List<NetworkOptimizer.Web.Services.ChangeControl.StoredField>>(o.FieldsJson); }
-                catch (System.Text.Json.JsonException) { continue; }
-                foreach (var f in fields?.Where(f => f.Path == path) ?? [])
-                    sets.Add((changeAt[o.ChangeId], int.TryParse(f.New, out var v) && v > 0 ? v : null));
-            }
+            if (!changeAt.TryGetValue(o.ChangeId, out var when)) continue;
+            HashSet<string> paths;
+            if (o.Collection == "portconf" && profiles.Contains(o.ObjectId)) paths = ["speed", "autoneg"];
+            else if (o.Collection == "device" && macById.TryGetValue(o.ObjectId, out var mac)
+                && ends.FirstOrDefault(e => string.Equals(e.DeviceMac, mac, StringComparison.OrdinalIgnoreCase)) is { PortIdx: int p })
+                paths = [$"port_overrides[port_idx={p}].speed", $"port_overrides[port_idx={p}].autoneg", $"port_overrides[port_idx={p}].portconf_id"];
+            else continue;
+            List<NetworkOptimizer.Web.Services.ChangeControl.StoredField>? fields;
+            try { fields = System.Text.Json.JsonSerializer.Deserialize<List<NetworkOptimizer.Web.Services.ChangeControl.StoredField>>(o.FieldsJson); }
+            catch (System.Text.Json.JsonException) { continue; }
+            if (fields?.Any(f => paths.Contains(f.Path)) == true) result.Add(when);
         }
-        sets.Sort((a, b) => a.At.CompareTo(b.At));
-        var result = new List<LanHealthReportBuilder.ManualSpeed>();
-        for (var i = 0; i < sets.Count; i++)
-            if (sets[i].Mbps is int v) result.Add(new(sets[i].At, i + 1 < sets.Count ? sets[i + 1].At : null, v));
+        result.Sort();
         return result;
     }
-
     /// <summary>The hours a report computes live: the current one, and the last closed one until the tick stores it.</summary>
     internal static List<DateTime> LiveHoursFor(DateTime now, bool previousStored) =>
         previousStored ? [FloorHour(now)] : [FloorHour(now).AddHours(-1), FloorHour(now)];
@@ -1183,7 +1186,7 @@ public sealed class LanHealthEngine
             .Select(r => new { r.LinkId, r.HourStart, r.SpeedMinMbps }).ToListAsync(ct);
         var byLink = LanHealthReportBuilder.SpeedHistories(topology.Links,
             rows.Select(r => (r.LinkId, DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc), r.SpeedMinMbps!.Value)),
-            await ManualSpeedsAsync(db, topology, since, ct));
+            await SpeedSettingChangesAsync(db, topology, since, ct));
         _speedHistory = (DateTime.UtcNow, byLink);
         return byLink;
     }
