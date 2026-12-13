@@ -130,24 +130,49 @@ public class ThreatDashboardService : IThreatFilterAdminService
         return scope;
     }
 
+    /// <summary>
+    /// Runs one repository query on its own scope and a pool thread. Microsoft.Data.Sqlite completes its
+    /// async calls synchronously, so only separate threads let a page's queries overlap.
+    /// </summary>
+    private Task<T> QueryAsync<T>(List<ThreatNoiseFilter> filters, int[]? severity,
+        Func<IThreatRepository, Task<T>> query) =>
+        Task.Run(async () =>
+        {
+            using var scope = NewRepositoryScope(out var repo);
+            repo.SetNoiseFilters(filters);
+            repo.SetSeverityFilter(severity);
+            return await query(repo);
+        });
+
+    /// <summary>The enabled filters, or none while the page has them turned off.</summary>
+    private async Task<List<ThreatNoiseFilter>> LoadFiltersAsync(CancellationToken cancellationToken)
+    {
+        if (FiltersDisabled) return [];
+        using var scope = NewRepositoryScope(out var repo);
+        return await GetActiveFiltersAsync(repo, cancellationToken);
+    }
+
     public async Task<ThreatDashboardData> GetDashboardDataAsync(DateTime from, DateTime to,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            using var scope = NewRepositoryScope(out var repo);
-
             // Top Sources applies only Noise filters, so Infrastructure / TrustedUser sources stay
             // in the table with a badge. Every other widget below applies the full filter set.
-            var allEnabled = FiltersDisabled
-                ? new List<ThreatNoiseFilter>()
-                : await GetActiveFiltersAsync(repo, cancellationToken);
+            var allEnabled = await LoadFiltersAsync(cancellationToken);
             var nonNoiseFilters = allEnabled
                 .Where(f => f.Category != ThreatFilterCategory.Noise)
                 .ToList();
-            repo.SetNoiseFilters(allEnabled.Where(f => f.Category == ThreatFilterCategory.Noise).ToList());
-            repo.SetSeverityFilter(SeverityFilter);
-            var topSources = await repo.GetTopSourcesAsync(from, to, 10, cancellationToken);
+            var noiseOnly = allEnabled.Where(f => f.Category == ThreatFilterCategory.Noise).ToList();
+            var severity = SeverityFilter;
+
+            var topSourcesTask = QueryAsync(noiseOnly, severity, r => r.GetTopSourcesAsync(from, to, 10, cancellationToken));
+            var summaryTask = QueryAsync(allEnabled, severity, r => r.GetThreatSummaryAsync(from, to, cancellationToken));
+            var killChainTask = QueryAsync(allEnabled, severity, r => r.GetKillChainDistributionAsync(from, to, cancellationToken));
+            var topPortsTask = QueryAsync(allEnabled, severity, r => r.GetTopTargetedPortsAsync(from, to, 10, cancellationToken));
+            var patternsTask = QueryAsync(allEnabled, null, r => r.GetPatternsAsync(from, to, limit: 20, cancellationToken: cancellationToken));
+            await Task.WhenAll(topSourcesTask, summaryTask, killChainTask, topPortsTask, patternsTask);
+            var topSources = topSourcesTask.Result;
 
             // Re-enrich geo data directly on source IPs. Event-level CountryCode/AsnOrg
             // is null for RFC1918 sources post-fix, but this also handles older rows
@@ -173,14 +198,6 @@ public class ThreatDashboardService : IThreatFilterAdminService
                 }
             }
 
-            await ApplyNoiseFiltersToRepository(repo, cancellationToken);
-            repo.SetSeverityFilter(SeverityFilter);
-            var summary = await repo.GetThreatSummaryAsync(from, to, cancellationToken);
-            var killChain = await repo.GetKillChainDistributionAsync(from, to, cancellationToken);
-            var topPorts = await repo.GetTopTargetedPortsAsync(from, to, 10, cancellationToken);
-            var patterns = await repo.GetPatternsAsync(from, to, limit: 20, cancellationToken: cancellationToken);
-            repo.SetSeverityFilter(null);
-
             // Enrich from DB cache (instant, no API calls) so previously looked-up IPs show badges
             await EnrichFromCacheAsync(topSources, cancellationToken);
 
@@ -190,11 +207,11 @@ public class ThreatDashboardService : IThreatFilterAdminService
 
             return new ThreatDashboardData
             {
-                Summary = summary,
-                KillChainDistribution = killChain,
+                Summary = summaryTask.Result,
+                KillChainDistribution = killChainTask.Result,
                 TopSources = topSources,
-                TopTargetedPorts = topPorts,
-                RecentPatterns = patterns,
+                TopTargetedPorts = topPortsTask.Result,
+                RecentPatterns = patternsTask.Result,
                 CtiHydrationCount = hydrationCount
             };
         }
@@ -400,11 +417,9 @@ public class ThreatDashboardService : IThreatFilterAdminService
     {
         try
         {
-            using var scope = NewRepositoryScope(out var repo);
-            await ApplyNoiseFiltersToRepository(repo, cancellationToken);
             // Timeline returns per-severity columns; chart toggles visibility client-side.
             // Fetch without severity filter so all hourly buckets are present (preserves X-axis range).
-            repo.SetSeverityFilter(null);
+            var filters = await LoadFiltersAsync(cancellationToken);
 
             // Adaptive bucket granularity based on time range
             var span = to - from;
@@ -415,7 +430,7 @@ public class ThreatDashboardService : IThreatFilterAdminService
                 _ => 60       // 24h+: hourly buckets
             };
 
-            var buckets = await repo.GetTimelineAsync(from, to, bucketMinutes, cancellationToken);
+            var buckets = await QueryAsync(filters, null, r => r.GetTimelineAsync(from, to, bucketMinutes, cancellationToken));
 
             // Fill gaps with zero-count buckets so the chart shows continuous time progression
             // instead of stalling at the last data point when there are no new threats.
@@ -1071,9 +1086,8 @@ public class ThreatDashboardService : IThreatFilterAdminService
     {
         try
         {
-            using var scope = NewRepositoryScope(out var repo);
-            await ApplyNoiseFiltersToRepository(repo, cancellationToken);
-            return await repo.GetWafSummaryAsync(from, to, 5, cancellationToken);
+            var filters = await LoadFiltersAsync(cancellationToken);
+            return await QueryAsync(filters, null, r => r.GetWafSummaryAsync(from, to, 5, cancellationToken));
         }
         catch (Exception ex)
         {
