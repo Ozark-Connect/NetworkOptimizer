@@ -32,7 +32,7 @@
                             </div>
                         }
                         <div class="issue-title">@firstIssue.Title</div>
-                        <div class="issue-description">@firstIssue.Description</div>
+                        <div class="issue-description"><TextPoints Text="@firstIssue.Description" /></div>
                         @if (ShowDetails && HasAffected(firstIssue))
                         {
                             <div class="issue-entity">Affected: @RenderAffected(firstIssue)</div>
