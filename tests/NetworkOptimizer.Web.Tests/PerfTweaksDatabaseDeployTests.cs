@@ -231,7 +231,8 @@ public class PerfTweaksDatabaseDeployTests : IDisposable
     [Fact]
     public void PgRevert_NotOffloaded_StillRemovesTheShutdownSync()
     {
-        var script = PerfTweaksDeploymentService.PgRevertScriptContent;
+        // As deployed: a Windows checkout gives the raw string CRLF, and the deploy writes it as LF.
+        var script = PerfTweaksDeploymentService.PgRevertScriptContent.Replace("\r\n", "\n");
         var earlyExit = script.IndexOf("echo 'Not offloaded; boot hooks retired.'", StringComparison.Ordinal);
         var firstCall = script.IndexOf("    remove_shutdown_sync\n", StringComparison.Ordinal);   // the indented call in the early exit
 
