@@ -23599,6 +23599,13 @@ body.kiosk-mode .status-indicators {
     padding: 0.35rem;
 }
 
+/* The sites scroll; All sites stays below them. Keyboard focus scrolls an item into view. */
+.site-switcher-list {
+    max-height: min(26rem, calc(100dvh - 9rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
 .site-switcher-item {
     display: flex;
     align-items: center;
