@@ -1043,6 +1043,58 @@ public sealed class LanHealthEngine
             .Select(c => new LinkChange(DateTime.SpecifyKind(c.OccurredAt, DateTimeKind.Utc), ChangeDetail.Format(c.ActorName, c.Summary))).ToList();
     }
 
+    /// <summary>Each wired link's hand-set port speeds since <paramref name="since"/>, from Change Control's records.</summary>
+    private async Task<Dictionary<string, List<LanHealthReportBuilder.ManualSpeed>>> ManualSpeedsAsync(NetworkOptimizerDbContext db, Topology topology,
+        DateTime since, CancellationToken ct)
+    {
+        try
+        {
+            var rows = await (from o in db.ConfigChangeObjects.AsNoTracking()
+                              join c in db.ConfigChanges.AsNoTracking() on o.ChangeId equals c.Id
+                              where c.OccurredAt >= since && o.Collection == "device" && o.FieldsJson.Contains("].speed")
+                              select new { Object = o, c.OccurredAt }).ToListAsync(ct);
+            if (rows.Count == 0) return [];
+            var objects = rows.Select(r => r.Object).ToList();
+            var at = rows.GroupBy(r => r.Object.ChangeId).ToDictionary(g => g.Key, g => DateTime.SpecifyKind(g.First().OccurredAt, DateTimeKind.Utc));
+            var macById = topology.Devices.Where(d => !string.IsNullOrEmpty(d.Id)).GroupBy(d => d.Id)
+                .ToDictionary(g => g.Key, g => LanLinkBuilder.Mac(g.First().Mac));
+            return topology.Links.Where(l => l.Kind == LinkKind.FabricWired).GroupBy(l => l.Id)
+                .ToDictionary(g => g.Key, g => ManualSpeeds(g.First(), at, objects, macById));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Without the records the history counts every drop, as it did before they were read.
+            _logger.LogDebug(ex, "LAN Health: speed changes unavailable for {Site}", _slug);
+            return [];
+        }
+    }
+
+    /// <summary>The speeds set by hand on either port of a link, each until the next speed change on it.</summary>
+    internal static List<LanHealthReportBuilder.ManualSpeed> ManualSpeeds(LinkRecord link, IReadOnlyDictionary<int, DateTime> changeAt,
+        IReadOnlyList<ConfigChangeObject> objects, IReadOnlyDictionary<string, string> macById)
+    {
+        var sets = new List<(DateTime At, int? Mbps)>();
+        foreach (var (mac, port) in new[] { (link.Upstream.DeviceMac, link.Upstream.PortIdx), (link.Downstream.DeviceMac, link.Downstream.PortIdx) })
+        {
+            if (port is not int p) continue;
+            var path = $"port_overrides[port_idx={p}].speed";
+            foreach (var o in objects.Where(o => changeAt.ContainsKey(o.ChangeId) && o.FieldsJson.Contains(path, StringComparison.Ordinal)
+                         && macById.TryGetValue(o.ObjectId, out var m) && string.Equals(m, mac, StringComparison.OrdinalIgnoreCase)))
+            {
+                List<NetworkOptimizer.Web.Services.ChangeControl.StoredField>? fields;
+                try { fields = System.Text.Json.JsonSerializer.Deserialize<List<NetworkOptimizer.Web.Services.ChangeControl.StoredField>>(o.FieldsJson); }
+                catch (System.Text.Json.JsonException) { continue; }
+                foreach (var f in fields?.Where(f => f.Path == path) ?? [])
+                    sets.Add((changeAt[o.ChangeId], int.TryParse(f.New, out var v) && v > 0 ? v : null));
+            }
+        }
+        sets.Sort((a, b) => a.At.CompareTo(b.At));
+        var result = new List<LanHealthReportBuilder.ManualSpeed>();
+        for (var i = 0; i < sets.Count; i++)
+            if (sets[i].Mbps is int v) result.Add(new(sets[i].At, i + 1 < sets.Count ? sets[i + 1].At : null, v));
+        return result;
+    }
+
     /// <summary>The hours a report computes live: the current one, and the last closed one until the tick stores it.</summary>
     internal static List<DateTime> LiveHoursFor(DateTime now, bool previousStored) =>
         previousStored ? [FloorHour(now)] : [FloorHour(now).AddHours(-1), FloorHour(now)];
@@ -1130,7 +1182,8 @@ public sealed class LanHealthEngine
             .Where(r => r.HourStart >= since && r.Kind == (int)LinkKind.FabricWired && r.SpeedMinMbps > 0)
             .Select(r => new { r.LinkId, r.HourStart, r.SpeedMinMbps }).ToListAsync(ct);
         var byLink = LanHealthReportBuilder.SpeedHistories(topology.Links,
-            rows.Select(r => (r.LinkId, DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc), r.SpeedMinMbps!.Value)));
+            rows.Select(r => (r.LinkId, DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc), r.SpeedMinMbps!.Value)),
+            await ManualSpeedsAsync(db, topology, since, ct));
         _speedHistory = (DateTime.UtcNow, byLink);
         return byLink;
     }

@@ -1,3 +1,4 @@
+using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using FluentAssertions;
 using NetworkOptimizer.Core.Enums;
@@ -732,6 +733,53 @@ public class LinkDetectorTests
         quiet.EeeTest.Should().BeFalse();
     }
 
+    [Fact]
+    public void SpeedKeepsDropping_IgnoresHoursRunAtASpeedSetByHand()
+    {
+        var link = Fabric(2500);
+        // Two spells at 1G, each while the port was set to 1 Gbps by hand: the setting, not a drop.
+        var hours = Enumerable.Range(0, 168).Select(i => (link.Id, T0.AddHours(i), i is >= 10 and < 40 or >= 100 and < 130 ? 1000 : 2500)).ToList();
+        LanHealthReportBuilder.SpeedHistories([link], hours)[link.Id].DegradedEpisodes.Should().Be(2, "without the records every drop counts");
+        var manual = new Dictionary<string, List<LanHealthReportBuilder.ManualSpeed>>
+        {
+            [link.Id] = [new(T0.AddHours(10).AddMinutes(20), T0.AddHours(40), 1000), new(T0.AddHours(100), T0.AddHours(130), 1000)],
+        };
+        LanHealthReportBuilder.SpeedHistories([link], hours, manual)[link.Id].DegradedEpisodes.Should().Be(0);
+        // Set to 1 Gbps, but it fell to 100 Mbps for three hours: that is still a drop.
+        var fell = hours.Select(h => (h.Item1, h.Item2, h.Item2 >= T0.AddHours(20) && h.Item2 < T0.AddHours(23) ? 100 : h.Item3)).ToList();
+        LanHealthReportBuilder.SpeedHistories([link], fell, manual)[link.Id].DegradedEpisodes.Should().Be(1);
+    }
+
+    [Fact]
+    public void SpeedKeepsDropping_APortSetByHandNow_WithNoRecord_LeavesOutItsTrailingHours()
+    {
+        var link = Fabric(1000, forced: true);
+        var hours = Enumerable.Range(0, 48).Select(i => (link.Id, T0.AddHours(i), i >= 30 ? 1000 : 2500)).ToList();
+        LanHealthReportBuilder.SpeedHistories([link], hours)[link.Id].DegradedEpisodes.Should().Be(0);
+        LanHealthReportBuilder.SpeedHistories([Fabric(1000)], hours)[link.Id].DegradedEpisodes.Should().Be(1, "on auto-negotiation the fall to 1G is a drop");
+    }
+
+    [Fact]
+    public void ManualSpeeds_ReadsEachSpeedSetOnEitherPort_UntilTheNextChange_AndSkipsARecordThatDoesNotParse()
+    {
+        var link = Fabric();
+        var macById = new Dictionary<string, string> { ["sw"] = "aa:bb:cc:00:00:02", ["other"] = "aa:bb:cc:00:00:09" };
+        static string Field(int port, string old, string @new) =>
+            $$"""[{"Path":"port_overrides[port_idx={{port}}].speed","Label":"Port {{port}} Speed","Old":"{{old}}","New":"{{@new}}"}]""";
+        var objects = new List<ConfigChangeObject>
+        {
+            new() { ChangeId = 1, Collection = "device", ObjectId = "sw", FieldsJson = Field(5, "none", "1000") },
+            new() { ChangeId = 2, Collection = "device", ObjectId = "sw", FieldsJson = Field(5, "1000", "none") },
+            new() { ChangeId = 3, Collection = "device", ObjectId = "sw", FieldsJson = Field(5, "none", "100") },
+            new() { ChangeId = 4, Collection = "device", ObjectId = "sw", FieldsJson = Field(6, "none", "10") },
+            new() { ChangeId = 5, Collection = "device", ObjectId = "other", FieldsJson = Field(5, "none", "10") },
+            new() { ChangeId = 6, Collection = "device", ObjectId = "sw", FieldsJson = "port_overrides[port_idx=5].speed: not json" },
+        };
+        var at = Enumerable.Range(1, 6).ToDictionary(i => i, i => T0.AddHours(i * 10));
+        LanHealthEngine.ManualSpeeds(link, at, objects, macById).Should().Equal(
+            new LanHealthReportBuilder.ManualSpeed(T0.AddHours(10), T0.AddHours(20), 1000),
+            new LanHealthReportBuilder.ManualSpeed(T0.AddHours(30), null, 100));
+    }
     [Fact]
     public void SpeedKeepsDropping_UsesConfigOptimizersWanCheckOnTheLinksHourlySpeeds()
     {

@@ -60,15 +60,35 @@ public static class LanHealthReportBuilder
     /// Config Optimizer's WAN check: a drop is two or more hours below the usual speed in a row.
     /// </summary>
     public static Dictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory> SpeedHistories(
-        IReadOnlyList<LinkRecord> links, IEnumerable<(string LinkId, DateTime Hour, int MinMbps)> hours)
+        IReadOnlyList<LinkRecord> links, IEnumerable<(string LinkId, DateTime Hour, int MinMbps)> hours,
+        IReadOnlyDictionary<string, List<ManualSpeed>>? manual = null)
     {
         var byLink = hours.GroupBy(h => h.LinkId).ToDictionary(g => g.Key, g => g.OrderBy(h => h.Hour).Select(h => (h.Hour, h.MinMbps)).ToList());
         var result = new Dictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>();
         foreach (var l in links.Where(l => l.Kind == LinkKind.FabricWired))
-            if (byLink.TryGetValue(l.Id, out var w) && WanLinkSpeedHistoryReader.Summarize(l.Upstream.DeviceMac, l.Upstream.IfName ?? "",
+            if (byLink.TryGetValue(l.Id, out var all) && WithoutManualHours(l, all, manual?.GetValueOrDefault(l.Id)) is var w
+                && w.Count > 0 && WanLinkSpeedHistoryReader.Summarize(l.Upstream.DeviceMac, l.Upstream.IfName ?? "",
                     w, TimeSpan.FromHours(1), SpeedHistoryLookback, minWindowsPerEpisode: 2) is { } h)
                 result[l.Id] = h;
         return result;
+    }
+
+    /// <summary>A speed set by hand on a port of the link, from <see cref="From"/> until the next speed change (null: still set).</summary>
+    public sealed record ManualSpeed(DateTime From, DateTime? To, int Mbps);
+
+    /// <summary>
+    /// The hours that say something about the link: an hour that ran at a speed set by hand (at or above it) is the
+    /// setting, not a drop, and is left out like a missing hour. A port set by hand now with no recorded change
+    /// leaves out its trailing hours at that speed.
+    /// </summary>
+    internal static List<(DateTime Hour, int MinMbps)> WithoutManualHours(LinkRecord link, List<(DateTime Hour, int MinMbps)> hours, List<ManualSpeed>? manual)
+    {
+        if (manual is { Count: > 0 })
+            return hours.Where(h => !manual.Any(m => h.MinMbps >= m.Mbps && h.Hour.AddHours(1) > m.From && (m.To == null || h.Hour < m.To))).ToList();
+        if (!link.Forced || link.SpeedMbps is not int now) return hours;
+        var keep = hours.Count;
+        while (keep > 0 && hours[keep - 1].MinMbps == now) keep--;
+        return hours.Take(keep).ToList();
     }
 
     /// <summary>An SFP module on a link now: receive power, its best this week, and temperature.</summary>

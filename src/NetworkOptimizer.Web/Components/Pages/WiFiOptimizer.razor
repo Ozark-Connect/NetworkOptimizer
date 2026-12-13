@@ -534,7 +534,7 @@
         </div>
 
         <!-- Issues Card -->
-        <div class="card card-span-2" data-tour="wifi-health-issues">
+        <div class="card card-span-2" id="wifi-health-issues" data-tour="wifi-health-issues">
             <div class="card-header">
                 <h2 class="card-title">Health Issues</h2>
                 @{
@@ -959,7 +959,17 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_scrollToOverviewCard is { } cardId && _activeTab == "overview")
+        // A #card link (the Dashboard Wi-Fi Optimizer card) lands on that Overview card once the data is in.
+        if (firstRender)
+        {
+            try
+            {
+                var hash = (await JS.InvokeAsync<string>("eval", "window.location.hash")).TrimStart('#');
+                if (hash.Length > 0 && hash.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) _scrollToOverviewCard = hash;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+        }
+        if (_scrollToOverviewCard is { } cardId && _activeTab == "overview" && !_loading)
         {
             _scrollToOverviewCard = null;
             try { await JS.InvokeVoidAsync("noHighlightTarget", cardId); }
