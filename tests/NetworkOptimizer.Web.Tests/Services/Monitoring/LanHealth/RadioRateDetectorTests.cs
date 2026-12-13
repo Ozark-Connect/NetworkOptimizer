@@ -272,7 +272,7 @@ public class RadioRateDetectorTests
         var hours = Enumerable.Range(0, 48).Select(i => Now.AddHours(-48 + i))
             .Select(h => new RadioUplinkHour(h, Ap, RadioBand.Unknown, null, null, h >= Now.AddHours(-4) ? 300_000 : 866_000)).ToList();
         var f = RadioRateDetector.Detect([], hours, [], Now).Single();
-        RadioRateText.Body(f, FindingText.Utc).Should().StartWith("The backhaul runs at 300 Mbps, 35% of its normal 866 Mbps.");
+        RadioRateText.Body(f, FindingText.Utc, Now).Split('\n')[1].Should().Be("Mesh: 300 Mbps, 35% of normal 866 Mbps");
     }
 
     [Fact]
@@ -292,10 +292,27 @@ public class RadioRateDetectorTests
         var f = new RadioRateFinding(Ap, Six, start, start.AddHours(39), 0.44, 1_900_000, 4_323_600,
             [new RadioLowClient(Phone, 0.49, 1_185_000, 2_400_000, 38)], new RadioFirmwareChange(Ap, start.AddDays(-6), "8.8.16.17202", "8.9.3.17834"),
             160, 160, 5, 5, [RadioBand.Band5GHz]);
-        RadioRateText.Body(f, FindingText.Utc).Should().Be(
-            "The 6 GHz backhaul ran at 1.9 Gbps, 44% of its normal 4.3 Gbps. The 5 GHz link was at its normal. "
-            + "A client on 6 GHz got 49% of the rate it gets at the same signal on other access points. "
-            + "Back to normal: Dec 10 20:00 UTC - Dec 12 11:00 UTC (1 day, 15 hours). "
-            + "Started after the firmware upgrade from 8.8.16 to 8.9.3 on Dec 4 20:00 UTC.");
+        RadioRateText.Body(f, FindingText.Utc, Now).Split('\n').Should().Equal(
+            "Degraded: Dec 10 20:00 UTC - Dec 12 11:00 UTC (1 day, 15 hours)",
+            "6 GHz mesh: 1.9 Gbps, 44% of normal 4.3 Gbps",
+            "5 GHz mesh: normal",
+            "6 GHz client: 49% of usual rate at same signal",
+            "6 days after upgrade from 8.8.16 to 8.9.3 (Dec 4 20:00 UTC)");
+    }
+
+    [Fact]
+    public void Body_WhileActive_SaysSinceWhen_AndCountsSeveralClients()
+    {
+        var start = Now.AddDays(-2);
+        var f = new RadioRateFinding(Ap, Six, start, null, null, null, null,
+            [new RadioLowClient(Phone, 0.49, 1_185_000, 2_400_000, 38), new RadioLowClient(Laptop, 0.55, 1_300_000, 2_400_000, 40),
+             new RadioLowClient("00:11:22:33:44:03", 0.58, 1_400_000, 2_400_000, 31)],
+            new RadioFirmwareChange(Ap, start.AddMinutes(-20), "8.8.16.17202", "8.9.3.17834"), 160, 80, 37, 5);
+        RadioRateText.Body(f, FindingText.Utc, Now).Split('\n').Should().Equal(
+            $"Degraded since {FindingText.Utc.Time(start)} (2 days)",
+            "6 GHz clients (3): median 55% of usual rate at same signal",
+            $"After upgrade from 8.8.16 to 8.9.3 ({FindingText.Utc.Time(start.AddMinutes(-20))})",
+            "Width: 160 to 80 MHz",
+            "Channel: 37 to 5");
     }
 }

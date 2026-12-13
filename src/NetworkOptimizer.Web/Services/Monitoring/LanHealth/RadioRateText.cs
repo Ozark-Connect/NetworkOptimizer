@@ -24,37 +24,46 @@ public static class RadioRateText
     /// <summary>The class names what confirmed it: the backhaul (one radio or one MLO link), else the AP's clients.</summary>
     public static string ClassFor(RadioRateFinding f, bool mlo) => !f.UplinkLow ? ApClass : mlo ? MloClass : MeshClass;
 
-    /// <summary>What the radio's rate did, since when (or the span it lasted), and what changed before it started.</summary>
-    public static string Body(RadioRateFinding f, FindingText text)
+    /// <summary>
+    /// What the radio's rate did, one point per line (the cards show a list): the span it lasted or since when,
+    /// the backhaul and its partner links, the clients, and what changed before it started.
+    /// </summary>
+    public static string Body(RadioRateFinding f, FindingText text, DateTime now)
     {
         var band = f.Band.ToDisplayString();
-        var past = f.ClearedAt != null;
-        var parts = new List<string>();
+        var lines = new List<string>
+        {
+            f.ClearedAt is DateTime end
+                ? $"Degraded: {text.Time(f.Start)} - {text.Time(end)} ({TimeFormatHelper.FormatDuration(end - f.Start)})"
+                : $"Degraded since {text.Time(f.Start)} ({TimeFormatHelper.FormatDuration(now - f.Start)})",
+        };
         if (f.UplinkLow)
         {
-            parts.Add($"The {(f.Band == RadioBand.Unknown ? "" : band + " ")}backhaul {(past ? "ran" : "runs")} at {Mbps(f.UplinkKbps)}, {Pct(f.UplinkShare)} of its normal {Mbps(f.UplinkNormalKbps)}.");
-            if (f.UplinkPartnersAtNormal is { Count: > 0 } held)
-                parts.Add($"The {string.Join(" and ", held.Select(b => b.ToDisplayString()))} {(held.Count == 1 ? "link" : "links")} {(past ? (held.Count == 1 ? "was" : "were") : (held.Count == 1 ? "is" : "are"))} at {(held.Count == 1 ? "its" : "their")} normal.");
+            lines.Add($"{(f.Band == RadioBand.Unknown ? "Mesh" : band + " mesh")}: {Mbps(f.UplinkKbps)}, {Pct(f.UplinkShare)} of normal {Mbps(f.UplinkNormalKbps)}");
+            foreach (var held in f.UplinkPartnersAtNormal ?? [])
+                lines.Add($"{held.ToDisplayString()} mesh: normal");
         }
         if (f.Clients.Count > 0)
         {
             var share = f.Clients.OrderBy(c => c.Share).ElementAt(f.Clients.Count / 2).Share;
-            parts.Add(f.Clients.Count == 1
-                ? $"A client on {band} {(past ? "got" : "gets")} {Pct(share)} of the rate it gets at the same signal on other access points."
-                : $"{f.Clients.Count} clients on {band} {(past ? "got" : "get")} {Pct(share)} of the rate they get at the same signal on other access points.");
+            lines.Add(f.Clients.Count == 1
+                ? $"{band} client: {Pct(share)} of usual rate at same signal"
+                : $"{band} clients ({f.Clients.Count}): median {Pct(share)} of usual rate at same signal");
         }
-        parts.Add(f.ClearedAt is DateTime end
-            ? $"Back to normal: {text.Time(f.Start)} - {text.Time(end)} ({TimeFormatHelper.FormatDuration(end - f.Start)})."
-            : $"Since {text.Time(f.Start)}.");
         if (f.FirmwareBefore is { } fw && FirmwareVersionFormat.ShortOrNull(fw.From) is { } from && FirmwareVersionFormat.ShortOrNull(fw.To) is { } to)
-            parts.Add($"Started after the firmware upgrade from {from} to {to} on {text.Time(fw.At)}.");
+        {
+            var gap = f.Start - fw.At;
+            // The gap in its largest unit only: "6 days after", not "6 days, 1 hour after".
+            var after = gap.TotalDays >= 1 ? TimeFormatHelper.Pluralize((int)gap.TotalDays, "day") + " after"
+                : gap.TotalHours >= 1 ? TimeFormatHelper.Pluralize((int)gap.TotalHours, "hour") + " after" : "After";
+            lines.Add($"{after} upgrade from {from} to {to} ({text.Time(fw.At)})");
+        }
         if (f.WidthBefore is int wb && f.WidthDuring is int wd && wb != wd)
-            parts.Add($"The channel width changed from {wb} MHz to {wd} MHz.");
+            lines.Add($"Width: {wb} to {wd} MHz");
         if (f.ChannelBefore is int cb && f.ChannelDuring is int cd && cb != cd)
-            parts.Add($"The channel changed from {cb} to {cd}.");
-        return string.Join(" ", parts);
+            lines.Add($"Channel: {cb} to {cd}");
+        return string.Join("\n", lines);
     }
-
     private static string Mbps(long? kbps) => kbps is long k ? DisplayFormatters.FormatLinkSpeed((int)(k / 1000)) : "an unknown rate";
 
     private static string Pct(double? share) => share is double s ? $"{s * 100:0}%" : "an unknown share";

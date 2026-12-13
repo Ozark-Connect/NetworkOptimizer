@@ -75,7 +75,7 @@
                                 {
                                     <div class="issue-type-item">
                                         <div class="issue-context">
-                                            <span class="context-item issue-item-description">@issue.Description</span>
+                                            <div class="context-item issue-item-description"><TextPoints Text="@issue.Description" /></div>
                                             @if (ShowDetails && HasAffected(issue))
                                             {
                                                 <span class="context-item"><strong>Affected:</strong> @RenderAffected(issue)</span>

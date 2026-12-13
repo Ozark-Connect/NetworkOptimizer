@@ -334,7 +334,7 @@ public class LinkDetectorTests
         var rate = LanHealthDetectors.RadioRate(ev, FindingText.Utc).Single();
         rate.Class.Should().Be(RadioRateText.MeshClass);
         rate.Title.Should().Be("Mesh Rate Drop: AP Parent to AP Child");
-        rate.Body.Should().Be("The 5 GHz backhaul runs at 300 Mbps, 35% of its normal 866 Mbps. Since Nov 21 00:00 UTC.");
+        rate.Body.Should().StartWith("Degraded since Nov 21 00:00 UTC").And.EndWith("\n5 GHz mesh: 300 Mbps, 35% of normal 866 Mbps");
         rate.Points.Should().Be(15, "a single-radio backhaul at under half its rate scores as Mesh Rate Drop did");
         rate.Severity.Should().Be(FindingSeverity.Warning);
         rate.Onset.Should().Be(T0);
@@ -364,7 +364,7 @@ public class LinkDetectorTests
         rate.ClearedAt.Should().Be(T0.AddHours(3));
         rate.Points.Should().Be(0);
         rate.Severity.Should().Be(FindingSeverity.Info);
-        rate.Body.Should().Be("The 5 GHz backhaul ran at 300 Mbps, 35% of its normal 866 Mbps. Back to normal: Nov 21 00:00 UTC - Nov 21 03:00 UTC (3 hours).");
+        rate.Body.Split('\n').Should().Equal("Degraded: Nov 21 00:00 UTC - Nov 21 03:00 UTC (3 hours)", "5 GHz mesh: 300 Mbps, 35% of normal 866 Mbps");
     }
 
     [Fact]
@@ -408,11 +408,12 @@ public class LinkDetectorTests
     public void RadioRate_OneMloLinkFallsWhileItsPartnerHolds_NamesIt()
     {
         var six = MloRate(MloEv(_ => Rates(2_161_800, 1_300_000))).Single();
-        six.Body.Should().Be("The 6 GHz backhaul runs at 1.3 Gbps, 30% of its normal 4.3 Gbps. The 5 GHz link is at its normal. Since Nov 21 00:00 UTC.");
+        six.Body.Split('\n').Skip(1).Should().Equal("6 GHz mesh: 1.3 Gbps, 30% of normal 4.3 Gbps", "5 GHz mesh: normal");
+        six.Body.Should().StartWith("Degraded since Nov 21 00:00 UTC");
         six.Points.Should().Be(0, "one MLO link low while the other carries the traffic costs nothing, as MLO Link Rate Drop did");
         six.Severity.Should().Be(FindingSeverity.Warning);
         MloRate(MloEv(_ => Rates(650_000, 4_323_600))).Single().Body.Should()
-            .StartWith("The 5 GHz backhaul runs at 650 Mbps, 30% of its normal 2.2 Gbps. The 6 GHz link is at its normal.");
+            .Contain("\n5 GHz mesh: 650 Mbps, 30% of normal 2.2 Gbps\n6 GHz mesh: normal");
     }
 
     [Fact]
