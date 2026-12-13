@@ -16,7 +16,8 @@ namespace NetworkOptimizer.UniFi;
 /// Handles all quirks of the unofficial UniFi API including:
 /// - Cookie-based session management (like browser)
 /// - CSRF token handling
-/// - Automatic re-authentication on 401/403 and on transient 502/503/504 from a reverse proxy
+/// - Automatic re-authentication on a lost session (401/403), once per loss; a restarting console
+///   (502/503/504) is probed, never signed in to
 /// - Retry logic with Polly
 /// - Self-signed certificate handling
 /// - UniFi OS (UDM/UCG) vs standalone controller path detection
@@ -112,6 +113,9 @@ public partial class UniFiApiClient : IDisposable
     }
     private bool _isUniFiOs = false; // True for UDM/UCG, false for standalone controller
     private bool _pathDetected = false;
+    // Set when the API answered the detection probe with data, not a page or an error: a path chosen
+    // while the console restarts can be wrong, and RecheckControllerPathAsync detects it again.
+    private bool _pathConfirmed;
     private bool _useStandaloneLogin = false; // True for standalone Network controllers (uses /api/login)
     private string? _lastLoginError;
     private string? _lastApiError;
@@ -364,8 +368,9 @@ public partial class UniFiApiClient : IDisposable
     /// by checking the login page endpoints.
     /// - UniFi OS (UDM/UCG): GET /login returns 200 → use /api/auth/login
     /// - Standalone Network: GET /login returns 404, /manage/account/login exists → use /api/login
+    /// Returns the status when the login page answered 502/503/504 (the console is down), otherwise null.
     /// </summary>
-    private async Task DetectLoginTypeAsync(CancellationToken cancellationToken = default)
+    private async Task<HttpStatusCode?> DetectLoginTypeAsync(CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Detecting login type (UniFi OS vs standalone Network controller)...");
 
@@ -374,12 +379,15 @@ public partial class UniFiApiClient : IDisposable
             // Try GET /login - UniFi OS returns 200, standalone returns 404
             var response = await _httpClient!.GetAsync($"{_controllerUrl}/login", cancellationToken);
 
+            if (IsConsoleUnavailable(response.StatusCode))
+                return response.StatusCode;
+
             if (response.IsSuccessStatusCode)
             {
                 // UniFi OS - use /api/auth/login
                 _useStandaloneLogin = false;
                 _logger.LogDebug("Detected UniFi OS login page - will use /api/auth/login");
-                return;
+                return null;
             }
 
             if (response.StatusCode == HttpStatusCode.NotFound)
@@ -396,7 +404,7 @@ public partial class UniFiApiClient : IDisposable
                     // Standalone Network controller - use /api/login
                     _useStandaloneLogin = true;
                     _logger.LogInformation("Detected standalone UniFi Network controller - will use /api/login");
-                    return;
+                    return null;
                 }
             }
         }
@@ -420,6 +428,7 @@ public partial class UniFiApiClient : IDisposable
         // Default to UniFi OS (most common modern scenario)
         _useStandaloneLogin = false;
         _logger.LogDebug("Defaulting to UniFi OS login endpoint");
+        return null;
     }
 
     /// <summary>
@@ -429,6 +438,49 @@ public partial class UniFiApiClient : IDisposable
     {
         if (!await EnterAuthLockAsync(cancellationToken))
             return false;
+        try
+        {
+            return await LoginLockedAsync(cancellationToken);
+        }
+        finally
+        {
+            // Dispose() leaves _authLock alone, so this release always lands; the catch stays as a
+            // guard so a release can never throw out of the finally.
+            try { _authLock.Release(); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    /// <summary>
+    /// Signs in again after a call found its session refused, unless another caller already did. A caller
+    /// passes the <see cref="_authGeneration"/> it sent its request under: when that has moved on, the
+    /// refusal predates a newer session and the caller retries on it instead of signing in again.
+    /// </summary>
+    private async Task<bool> RenewSessionAsync(long observedGeneration, CancellationToken cancellationToken)
+    {
+        if (!await EnterAuthLockAsync(cancellationToken))
+            return false;
+        try
+        {
+            if (_isAuthenticated && Interlocked.Read(ref _authGeneration) != observedGeneration)
+            {
+                _logger.LogDebug("Session for {Url} already renewed by another call; retrying on it", _controllerUrl);
+                return true;
+            }
+
+            _isAuthenticated = false;
+            return await LoginLockedAsync(cancellationToken);
+        }
+        finally
+        {
+            try { _authLock.Release(); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    /// <summary>The sign-in itself; the caller holds <see cref="_authLock"/>.</summary>
+    private async Task<bool> LoginLockedAsync(CancellationToken cancellationToken)
+    {
         try
         {
             if (_isAuthenticated)
@@ -461,6 +513,7 @@ public partial class UniFiApiClient : IDisposable
                     }
 
                     _isAuthenticated = true;
+                    Interlocked.Increment(ref _authGeneration);
                     await DetectControllerTypeAsync(cancellationToken);
                     _logger.LogInformation("API key authentication validated (UniFi OS: {IsUniFiOs})", _isUniFiOs);
                     LastLoginUnreachable = false;
@@ -501,7 +554,16 @@ public partial class UniFiApiClient : IDisposable
             // Detect which login endpoint to use (5s timeout per call, not shared)
             using var detectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             detectCts.CancelAfter(TimeSpan.FromSeconds(5));
-            await DetectLoginTypeAsync(detectCts.Token);
+            if (await DetectLoginTypeAsync(detectCts.Token) is { } unavailable)
+            {
+                // Its login page answered 502/503/504: a proxy in front of a console that is down. A sign-in
+                // now cannot reach the console's auth, so it is not sent.
+                _logger.LogWarning("Not signing in to {Url}: its login page answered {StatusCode}", _controllerUrl, unavailable);
+                _lastLoginError = ConsoleUnavailableMessage;
+                LastLoginUnreachable = true;
+                AuthProbeCompleted?.Invoke(false, _lastLoginError);
+                return false;
+            }
 
             var loginRequest = new UniFiLoginRequest
             {
@@ -579,6 +641,7 @@ public partial class UniFiApiClient : IDisposable
             }
 
             _isAuthenticated = true;
+            Interlocked.Increment(ref _authGeneration);
             _logger.LogInformation("Successfully authenticated with UniFi controller");
 
             // Detect controller type after successful authentication
@@ -595,13 +658,6 @@ public partial class UniFiApiClient : IDisposable
             LastLoginUnreachable = IsUnreachable(ex);
             AuthProbeCompleted?.Invoke(false, _lastLoginError);
             return false;
-        }
-        finally
-        {
-            // Dispose() leaves _authLock alone, so this release always lands; the catch stays as a
-            // guard so a release can never throw out of the finally.
-            try { _authLock.Release(); }
-            catch (ObjectDisposedException) { }
         }
     }
 
@@ -760,10 +816,9 @@ public partial class UniFiApiClient : IDisposable
 
     /// <summary>
     /// A reverse proxy in front of a self-hosted UniFi OS Server / Network application returns
-    /// 502/503/504 while the backend is restarting, upgrading, or reprovisioning - the console
-    /// is momentarily unreachable, not misconfigured. Callers treat these like a stale session:
-    /// transient, self-healing, and worth surfacing as "temporarily unavailable" rather than a
-    /// hard failure.
+    /// 502/503/504 while the backend is restarting, upgrading, or reprovisioning, and a UniFi OS
+    /// console answers them itself while its Network application restarts. The console is
+    /// momentarily unavailable, not misconfigured, and surfaced as "temporarily unavailable".
     /// </summary>
     private static bool IsConsoleUnavailable(HttpStatusCode status) =>
         status is HttpStatusCode.BadGateway
@@ -771,15 +826,146 @@ public partial class UniFiApiClient : IDisposable
             or HttpStatusCode.GatewayTimeout;
 
     /// <summary>
-    /// Status codes that should trigger a re-authenticate-and-retry rather than failing the call
-    /// outright: 401/403 (a stale or rejected session) and the gateway-unavailable family
-    /// (<see cref="IsConsoleUnavailable"/>). Resetting the auth state on these feeds the connection
-    /// service's recovery and connection alerting the same way a 401/403 does, instead of leaving
-    /// the client wedged "connected" while every console call fails with 502.
+    /// A 403 that names a missing permission: the account's role refuses the call, so a new session
+    /// (same account, same role) would be refused too.
     /// </summary>
-    private static bool IsRecoverableAuthFailure(HttpStatusCode status) =>
-        status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-            || IsConsoleUnavailable(status);
+    internal static bool IsPermissionRefusal(string body) =>
+        body.Contains("api.err.NoPermission", StringComparison.OrdinalIgnoreCase)
+            || body.Contains("ACTION_FORBIDDEN", StringComparison.Ordinal);
+
+    /// <summary>Bumped on every successful sign-in, so a refused call can tell whether a newer session exists.</summary>
+    private long _authGeneration;
+
+    /// <summary>
+    /// How often a 502/503/504 may probe the console. The probe is a plain GET of the console root, never
+    /// a sign-in, so it costs nothing against the console's login attempt limit.
+    /// </summary>
+    internal static readonly TimeSpan UnavailableProbeInterval = TimeSpan.FromSeconds(10);
+
+    private long _nextUnavailableProbeTicks;
+    private int _unavailableProbeRunning;
+
+    /// <summary>A call's final response, and whether a sign-in it needed failed (the caller returns its failure value).</summary>
+    private readonly record struct SessionResponse(HttpResponseMessage Response, bool SignInFailed);
+
+    /// <summary>
+    /// Sends a request and recovers its session the one way that can help: see <see cref="RecoverSessionAsync"/>.
+    /// <paramref name="send"/> must build a fresh request each time; it runs again for the retry.
+    /// </summary>
+    private async Task<SessionResponse> SendWithSessionAsync(
+        Func<Task<HttpResponseMessage>> send, string? action, CancellationToken cancellationToken)
+    {
+        var generation = Interlocked.Read(ref _authGeneration);
+        var response = await send();
+        return await RecoverSessionAsync(response, generation, send, action, cancellationToken);
+    }
+
+    /// <summary>
+    /// The one rule every console call follows after its first response:
+    /// <list type="bullet">
+    /// <item>401, or a 403 that is not a permission refusal: the session is gone. Sign in once, shared by
+    /// every caller that saw the same session refused (<see cref="RenewSessionAsync"/>), then retry once.</item>
+    /// <item>403 naming a permission: no sign-in; the call fails as it would after a retry.</item>
+    /// <item>502/503/504 with a password: the console is restarting, and its sign-in still answers while
+    /// its API does not, so a sign-in fixes nothing and each one counts toward its login attempt limit.
+    /// No sign-in and no retry; the session is kept, and a probe tells the connection service whether the
+    /// console is there (<see cref="ProbeUnavailableConsoleAsync"/>).</item>
+    /// <item>502/503/504 with an API key: re-validate the key, as for a 401. Validation is not a sign-in.</item>
+    /// </list>
+    /// </summary>
+    private async Task<SessionResponse> RecoverSessionAsync(
+        HttpResponseMessage response, long generation, Func<Task<HttpResponseMessage>> resend,
+        string? action, CancellationToken cancellationToken)
+    {
+        var status = response.StatusCode;
+        var unavailable = IsConsoleUnavailable(status);
+
+        if (unavailable && !UseApiKey)
+        {
+            _logger.LogDebug("Got {StatusCode} {Action}: the UniFi Console is unavailable; not signing in",
+                status, action ?? "calling the console");
+            await ProbeUnavailableConsoleAsync(cancellationToken);
+            return new SessionResponse(response, false);
+        }
+
+        if (!unavailable && status is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden))
+            return new SessionResponse(response, false);
+
+        if (status == HttpStatusCode.Forbidden
+            && IsPermissionRefusal(await response.Content.ReadAsStringAsync(cancellationToken)))
+        {
+            _logger.LogDebug("Got a permission refusal {Action}; a new session would be refused too", action ?? "calling the console");
+            return new SessionResponse(response, false);
+        }
+
+        _logger.LogWarning("Got {StatusCode} {Action}, re-authenticating...", status, action ?? "calling the console");
+        if (!await RenewSessionAsync(generation, cancellationToken))
+        {
+            _logger.LogError("Re-authentication failed {Action}", action ?? "calling the console");
+            return new SessionResponse(response, true);
+        }
+
+        response.Dispose();
+        return new SessionResponse(await resend(), false);
+    }
+
+    /// <summary>
+    /// After a 502/503/504, asks the console root whether the console itself is there, at most once per
+    /// <see cref="UnavailableProbeInterval"/> and never as a sign-in. It reports through
+    /// <see cref="AuthProbeCompleted"/> and <see cref="LastLoginUnreachable"/> exactly as the sign-in it
+    /// replaces did: a proxy whose console is down answers 502 (or nothing) and the connection service marks
+    /// the console down; a UniFi OS console restarting its Network application still answers, and the
+    /// connection stays up so the next call works the moment the application does.
+    /// </summary>
+    private async Task ProbeUnavailableConsoleAsync(CancellationToken cancellationToken)
+    {
+        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _nextUnavailableProbeTicks)) return;
+        if (Interlocked.Exchange(ref _unavailableProbeRunning, 1) == 1) return;
+        try
+        {
+            if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _nextUnavailableProbeTicks)) return;
+            Interlocked.Exchange(ref _nextUnavailableProbeTicks, (DateTime.UtcNow + UnavailableProbeInterval).Ticks);
+            await ProbeConsoleReachabilityAsync(cancellationToken);
+        }
+        finally
+        {
+            Volatile.Write(ref _unavailableProbeRunning, 0);
+        }
+    }
+
+    /// <summary>
+    /// Reports whether the console itself answers, without signing in: a GET of the console root, raised
+    /// through <see cref="AuthProbeCompleted"/> and <see cref="LastLoginUnreachable"/> as a sign-in would
+    /// have been. A reconnect that re-checks a session it kept calls this on each try, so the connection
+    /// alert counts each try of an outage.
+    /// </summary>
+    public async Task ProbeConsoleReachabilityAsync(CancellationToken cancellationToken = default)
+    {
+        string? error = null;
+        try
+        {
+            using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            probeCts.CancelAfter(TimeSpan.FromSeconds(5));
+            using var probe = await _httpClient!.GetAsync($"{_controllerUrl}/", probeCts.Token);
+            if (IsConsoleUnavailable(probe.StatusCode))
+                error = ConsoleUnavailableMessage;
+            LastLoginUnreachable = error != null;
+        }
+        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException)
+                                   && !cancellationToken.IsCancellationRequested)
+        {
+            error = ParseExceptionError(ex);
+            LastLoginUnreachable = IsUnreachable(ex);
+        }
+
+        // Reported as the sign-in it replaces would have been: a console that answers counts as reached.
+        _lastLoginError = error;
+        if (error != null)
+            _logger.LogWarning("UniFi Console at {Url} is unavailable ({Error}); not signing in", _controllerUrl, error);
+        else
+            _logger.LogInformation("UniFi Console at {Url} answers while its API is unavailable; not signing in", _controllerUrl);
+        AuthProbeCompleted?.Invoke(error == null, error);
+    }
 
     /// <summary>
     /// Ensures we're authenticated, re-authenticating if necessary.
@@ -891,6 +1077,7 @@ public partial class UniFiApiClient : IDisposable
         {
             _isUniFiOs = false;
             _pathDetected = true;
+            _pathConfirmed = true;
             _logger.LogInformation("Using standalone API paths (confirmed by login detection)");
             return;
         }
@@ -907,8 +1094,10 @@ public partial class UniFiApiClient : IDisposable
 
             if (response.IsSuccessStatusCode)
             {
+                var confirmed = !LooksLikeHtml(await response.Content.ReadAsStringAsync(cancellationToken));
                 _isUniFiOs = true;
                 _pathDetected = true;
+                _pathConfirmed = confirmed;
                 _logger.LogDebug("Detected UniFi OS device (UDM/UCG) - using /proxy/network path");
                 return;
             }
@@ -928,8 +1117,10 @@ public partial class UniFiApiClient : IDisposable
 
             if (response.IsSuccessStatusCode)
             {
+                var confirmed = !LooksLikeHtml(await response.Content.ReadAsStringAsync(cancellationToken));
                 _isUniFiOs = false;
                 _pathDetected = true;
+                _pathConfirmed = confirmed;
                 _logger.LogInformation("Detected standalone UniFi Controller - using /api path");
                 return;
             }
@@ -942,6 +1133,7 @@ public partial class UniFiApiClient : IDisposable
         // Default to UniFi OS path if detection fails (most common modern scenario)
         _isUniFiOs = true;
         _pathDetected = true;
+        _pathConfirmed = false;
         _logger.LogWarning("Could not detect controller type, defaulting to UniFi OS path");
     }
 
@@ -949,6 +1141,18 @@ public partial class UniFiApiClient : IDisposable
     /// Gets whether this is a UniFi OS device (UDM/UCG)
     /// </summary>
     public bool IsUniFiOs => _isUniFiOs;
+
+    /// <summary>
+    /// Detects the API path again when the last detection ran while the console gave no data, so a
+    /// session kept across a console restart does not keep a path guessed during it.
+    /// </summary>
+    public async Task RecheckControllerPathAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_pathDetected || _pathConfirmed)
+            return;
+        _pathDetected = false;
+        await DetectControllerTypeAsync(cancellationToken);
+    }
 
     /// <summary>
     /// The account this connection signs in as; null for an API-key connection.
@@ -961,8 +1165,8 @@ public partial class UniFiApiClient : IDisposable
     public bool IsStandaloneNetworkController => _useStandaloneLogin;
 
     /// <summary>
-    /// Executes an API call with automatic re-authentication on 401/403 and on a
-    /// reverse proxy's 502/503/504 while the console backend is restarting (<see cref="IsRecoverableAuthFailure"/>)
+    /// Executes an API call, recovering a lost session once and riding out a restarting console
+    /// without signing in (<see cref="RecoverSessionAsync"/>)
     /// </summary>
     /// <summary>The <c>meta.msg</c> error code from a refused call's body, or null when there is none.</summary>
     private static string? TryReadApiErrorCode(string body)
@@ -998,6 +1202,7 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
+            var generation = Interlocked.Read(ref _authGeneration);
             var response = await apiCall();
 
             // A 403 with api.err.NoPermission means the credentials are valid but lack the required
@@ -1012,29 +1217,21 @@ public partial class UniFiApiClient : IDisposable
                         "give this account Network: Full (Site Admin in older versions), then try again.");
             }
 
-            // Handle authentication failures
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode}, re-authenticating...", response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed");
-                    return null;
-                }
-
-                // Retry the call with new authentication
-                response = await apiCall();
-            }
+            var session = await RecoverSessionAsync(response, generation, apiCall, null, cancellationToken);
+            if (session.SignInFailed)
+                return null;
+            response = session.Response;
 
             if (!response.IsSuccessStatusCode)
             {
                 var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
                 var apiCode = TryReadApiErrorCode(errorBody);
-                // A code the caller handles as an expected outcome (expectedApiError) is not an error.
-                _logger.Log(apiCode != null && apiCode == expectedApiError ? LogLevel.Debug : LogLevel.Error,
-                    "API call failed with status {StatusCode}: {Error}", response.StatusCode, errorBody);
+                // A code the caller handles as an expected outcome (expectedApiError) is not an error,
+                // and a console restarting is logged by RecoverSessionAsync's probe.
+                var level = apiCode != null && apiCode == expectedApiError ? LogLevel.Debug
+                    : IsConsoleUnavailable(response.StatusCode) ? LogLevel.Warning
+                    : LogLevel.Error;
+                _logger.Log(level, "API call failed with status {StatusCode}: {Error}", response.StatusCode, errorBody);
                 if (throwOnApiError && apiCode is { } code)
                     throw new UniFiApiErrorException(code, (int)response.StatusCode);
                 return null;
@@ -1115,23 +1312,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.GetAsync(BuildApiPath("stat/device"), cancellationToken);
-
-            // Handle authentication failures (session expired)
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} fetching raw device JSON, re-authenticating...", response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while fetching raw device JSON");
-                    return null;
-                }
-
-                // Retry with new authentication
-                response = await _httpClient!.GetAsync(BuildApiPath("stat/device"), cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.GetAsync(BuildApiPath("stat/device"), cancellationToken),
+                "fetching raw device JSON", cancellationToken);
+            if (session.SignInFailed)
+                return null;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode)
             {
@@ -1723,22 +1909,12 @@ public partial class UniFiApiClient : IDisposable
 
         try
         {
-            var response = await _httpClient!.GetAsync(BuildApiPath("rest/firewallrule"), cancellationToken);
-
-            // Handle authentication failures (session expired)
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} fetching legacy firewall rules, re-authenticating...", response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while fetching legacy firewall rules");
-                    return null;
-                }
-
-                response = await _httpClient!.GetAsync(BuildApiPath("rest/firewallrule"), cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.GetAsync(BuildApiPath("rest/firewallrule"), cancellationToken),
+                "fetching legacy firewall rules", cancellationToken);
+            if (session.SignInFailed)
+                return null;
+            var response = session.Response;
 
             response.EnsureSuccessStatusCode();
 
@@ -2048,15 +2224,20 @@ public partial class UniFiApiClient : IDisposable
 
         var result = await ExecuteRequestAsync(async () =>
         {
-            using var request = Build();
-            var response = await _httpClient!.SendAsync(request, cancellationToken);
+            var generation = Interlocked.Read(ref _authGeneration);
+            async Task<HttpResponseMessage> Send()
+            {
+                using var request = Build();
+                return await _httpClient!.SendAsync(request, cancellationToken);
+            }
+            var response = await Send();
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (response.StatusCode == HttpStatusCode.Forbidden && body.Contains("NoPermission", StringComparison.OrdinalIgnoreCase))
                 throw new UniFiPermissionException(FirewallPermissionMessage);
-            if (IsRecoverableAuthFailure(response.StatusCode) && await LoginAsync(cancellationToken))
+            var session = await RecoverSessionAsync(response, generation, Send, $"on v2 {method} {endpoint}", cancellationToken);
+            if (!ReferenceEquals(session.Response, response))
             {
-                using var retry = Build();
-                response = await _httpClient!.SendAsync(retry, cancellationToken);
+                response = session.Response;
                 body = await response.Content.ReadAsStringAsync(cancellationToken);
             }
             if (!response.IsSuccessStatusCode)
@@ -2435,13 +2616,11 @@ public partial class UniFiApiClient : IDisposable
         if (!await EnsureAuthenticatedAsync(cancellationToken)) return null;
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.GetAsync(BuildV2ApiPath("ports/port-anomalies"), cancellationToken);
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _isAuthenticated = false;
-                if (!await LoginAsync(cancellationToken)) return null;
-                response = await _httpClient!.GetAsync(BuildV2ApiPath("ports/port-anomalies"), cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.GetAsync(BuildV2ApiPath("ports/port-anomalies"), cancellationToken),
+                "fetching port anomalies", cancellationToken);
+            if (session.SignInFailed) return null;
+            var response = session.Response;
             if (!response.IsSuccessStatusCode) return null;
             return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         });
@@ -2458,22 +2637,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.GetAsync(BuildApiPath("stat/health"), cancellationToken);
-
-            // Handle authentication failures (session expired)
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} fetching site health, re-authenticating...", response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while fetching site health");
-                    return null;
-                }
-
-                response = await _httpClient!.GetAsync(BuildApiPath("stat/health"), cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.GetAsync(BuildApiPath("stat/health"), cancellationToken),
+                "fetching site health", cancellationToken);
+            if (session.SignInFailed)
+                return null;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode)
             {
@@ -2661,22 +2830,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.GetAsync(BuildApiPath("rest/setting"), cancellationToken);
-
-            // Handle authentication failures (session expired)
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} fetching settings, re-authenticating...", response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while fetching settings");
-                    return null;
-                }
-
-                response = await _httpClient!.GetAsync(BuildApiPath("rest/setting"), cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.GetAsync(BuildApiPath("rest/setting"), cancellationToken),
+                "fetching settings", cancellationToken);
+            if (session.SignInFailed)
+                return null;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode)
             {
@@ -2705,22 +2864,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.GetAsync(BuildApiPath("stat/current-channel"), cancellationToken);
-
-            // Handle authentication failures (session expired)
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} fetching current channel data, re-authenticating...", response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while fetching current channel data");
-                    return null;
-                }
-
-                response = await _httpClient!.GetAsync(BuildApiPath("stat/current-channel"), cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.GetAsync(BuildApiPath("stat/current-channel"), cancellationToken),
+                "fetching current channel data", cancellationToken);
+            if (session.SignInFailed)
+                return null;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode)
             {
@@ -3045,6 +3194,7 @@ public partial class UniFiApiClient : IDisposable
         // Clear any previous API errors
         _lastApiError = null;
         _lastApiErrorCode = null;
+        LastSiteValidationUnavailable = false;
 
         try
         {
@@ -3054,6 +3204,7 @@ public partial class UniFiApiClient : IDisposable
 
             if (IsConsoleUnavailable(response.StatusCode))
             {
+                LastSiteValidationUnavailable = true;
                 return (false, ConsoleUnavailableMessage);
             }
 
@@ -3073,6 +3224,7 @@ public partial class UniFiApiClient : IDisposable
             {
                 _logger.LogInformation(
                     "Site validation got a web page instead of API data - console likely restarting or upgrading");
+                LastSiteValidationUnavailable = true;
                 return (false, "The UniFi Console returned a web page instead of API data, which usually "
                     + "means it is restarting or upgrading. This clears on its own once it is back.");
             }
@@ -3110,15 +3262,24 @@ public partial class UniFiApiClient : IDisposable
             // Same situation reached by a shape LooksLikeHtml does not catch - a redirect stub, a
             // captive portal, a truncated body. The reader's message is never useful to a user.
             _logger.LogInformation(ex, "Site validation could not parse the console's response as JSON");
+            LastSiteValidationUnavailable = true;
             return (false, "The UniFi Console did not return valid API data, which usually means it is "
                 + "restarting or upgrading. This clears on its own once it is back.");
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Exception during site validation");
+            LastSiteValidationUnavailable = IsUnreachable(ex);
             return (false, $"Failed to validate site: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// Whether the last <see cref="ValidateSiteAsync"/> failed because the console is restarting or
+    /// unreachable (502/503/504, a web page, a reply that is not JSON, no answer) rather than refusing
+    /// the session or the site. The session it signed in with may still be good once the console is back.
+    /// </summary>
+    public bool LastSiteValidationUnavailable { get; private set; }
 
     /// <summary>
     /// Whether a response body is a web page rather than API data. A UniFi Console serves its UI
@@ -4148,28 +4309,15 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.PatchAsync(
-                url,
-                new StringContent(payload, Encoding.UTF8, "application/json"),
-                cancellationToken);
-
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} setting console update channels, re-authenticating...",
-                    response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while setting console update channels");
-                    return false;
-                }
-
-                response = await _httpClient!.PatchAsync(
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.PatchAsync(
                     url,
                     new StringContent(payload, Encoding.UTF8, "application/json"),
-                    cancellationToken);
-            }
+                    cancellationToken),
+                "setting console update channels", cancellationToken);
+            if (session.SignInFailed)
+                return false;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode)
             {
@@ -4207,24 +4355,13 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.PatchAsync(
-                url, new StringContent(payload, Encoding.UTF8, "application/json"), cancellationToken);
-
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} turning off the {Schedule} auto-update, re-authenticating...",
-                    response.StatusCode, scheduleKey);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while turning off the {Schedule} auto-update", scheduleKey);
-                    return false;
-                }
-
-                response = await _httpClient!.PatchAsync(
-                    url, new StringContent(payload, Encoding.UTF8, "application/json"), cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.PatchAsync(
+                    url, new StringContent(payload, Encoding.UTF8, "application/json"), cancellationToken),
+                $"turning off the {scheduleKey} auto-update", cancellationToken);
+            if (session.SignInFailed)
+                return false;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode)
             {
@@ -4258,22 +4395,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.GetAsync(url, cancellationToken);
-
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} fetching console system info, re-authenticating...",
-                    response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while fetching console system info");
-                    return null;
-                }
-
-                response = await _httpClient!.GetAsync(url, cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.GetAsync(url, cancellationToken),
+                "fetching console system info", cancellationToken);
+            if (session.SignInFailed)
+                return null;
+            var response = session.Response;
 
             if (!response.IsSuccessStatusCode)
             {
@@ -4320,22 +4447,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.PostAsync(url, content: null, cancellationToken);
-
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} triggering the Network application update, re-authenticating...",
-                    response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while triggering the Network application update");
-                    return false;
-                }
-
-                response = await _httpClient!.PostAsync(url, content: null, cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.PostAsync(url, content: null, cancellationToken),
+                "triggering the Network application update", cancellationToken);
+            if (session.SignInFailed)
+                return false;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode)
             {
@@ -4372,22 +4489,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.PostAsync(url, content: null, cancellationToken);
-
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} triggering the UniFi OS update, re-authenticating...",
-                    response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while triggering the UniFi OS update");
-                    return false;
-                }
-
-                response = await _httpClient!.PostAsync(url, content: null, cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.PostAsync(url, content: null, cancellationToken),
+                "triggering the UniFi OS update", cancellationToken);
+            if (session.SignInFailed)
+                return false;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode)
             {
@@ -4427,16 +4534,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.PostAsync(
-                url, new StringContent(payload, Encoding.UTF8, "application/json"), cancellationToken);
-
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _isAuthenticated = false;
-                if (!await LoginAsync(cancellationToken)) return false;
-                response = await _httpClient!.PostAsync(
-                    url, new StringContent(payload, Encoding.UTF8, "application/json"), cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.PostAsync(
+                    url, new StringContent(payload, Encoding.UTF8, "application/json"), cancellationToken),
+                "asking the console to check for application updates", cancellationToken);
+            if (session.SignInFailed) return false;
+            var response = session.Response;
 
             if (response.IsSuccessStatusCode) return true;
             _logger.LogWarning("Console application update check failed: {StatusCode}", response.StatusCode);
@@ -4461,14 +4564,11 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.GetAsync(url, cancellationToken);
-
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _isAuthenticated = false;
-                if (!await LoginAsync(cancellationToken)) return null;
-                response = await _httpClient!.GetAsync(url, cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.GetAsync(url, cancellationToken),
+                "fetching the pending UniFi OS update", cancellationToken);
+            if (session.SignInFailed) return null;
+            var response = session.Response;
 
             if (!response.IsSuccessStatusCode)
             {
@@ -4506,22 +4606,12 @@ public partial class UniFiApiClient : IDisposable
 
         return await ExecuteRequestAsync(async () =>
         {
-            var response = await _httpClient!.PostAsync(url, content: null, cancellationToken);
-
-            if (IsRecoverableAuthFailure(response.StatusCode))
-            {
-                _logger.LogWarning("Got {StatusCode} triggering a console backup, re-authenticating...",
-                    response.StatusCode);
-                _isAuthenticated = false;
-
-                if (!await LoginAsync(cancellationToken))
-                {
-                    _logger.LogError("Re-authentication failed while triggering a console backup");
-                    return null;
-                }
-
-                response = await _httpClient!.PostAsync(url, content: null, cancellationToken);
-            }
+            var session = await SendWithSessionAsync(
+                () => _httpClient!.PostAsync(url, content: null, cancellationToken),
+                "triggering a console backup", cancellationToken);
+            if (session.SignInFailed)
+                return null;
+            var response = session.Response;
 
             if (!response.IsSuccessStatusCode)
             {

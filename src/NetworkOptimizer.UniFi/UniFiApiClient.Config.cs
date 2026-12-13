@@ -115,18 +115,13 @@ public partial class UniFiApiClient
 
         var result = await ExecuteRequestAsync(async () =>
         {
-            using var request = Build();
-            var response = await _httpClient!.SendAsync(request, cancellationToken);
-            if (IsRecoverableAuthFailure(response.StatusCode))
+            async Task<HttpResponseMessage> Send()
             {
-                _isAuthenticated = false;
-                if (await LoginAsync(cancellationToken))
-                {
-                    response.Dispose();
-                    using var retry = Build();
-                    response = await _httpClient!.SendAsync(retry, cancellationToken);
-                }
+                using var request = Build();
+                return await _httpClient!.SendAsync(request, cancellationToken);
             }
+            // A sign-in that fails leaves the refused response, which is returned as it is.
+            var response = (await SendWithSessionAsync(Send, $"on {method} {path}", cancellationToken)).Response;
             using (response)
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
