@@ -297,7 +297,7 @@ public class RolloutReportPdfGenerator
     private string OutcomeColor(string outcome) => outcome switch
     {
         RolloutOutcomes.Upgraded => _branding.Colors.Success,
-        RolloutOutcomes.RegressionFlagged or RolloutOutcomes.RolledBack => _branding.Colors.Warning,
+        RolloutOutcomes.RegressionFlagged or RolloutOutcomes.Flagged or RolloutOutcomes.RolledBack => _branding.Colors.Warning,
         RolloutOutcomes.Failed => _branding.Colors.Critical,
         _ => Colors.Grey.Darken1,
     };

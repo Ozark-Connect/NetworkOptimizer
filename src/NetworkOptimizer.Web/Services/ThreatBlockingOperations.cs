@@ -277,6 +277,8 @@ public sealed class ThreatBlockingOperations
         await Set(BlockingSettingKeys.TargetGateway, s.TargetGateway.ToString());
         await Set(BlockingSettingKeys.TargetWaf, s.TargetWaf.ToString());
         await Set(BlockingSettingKeys.TargetCloudflare, s.TargetCloudflare.ToString());
+        await Set(BlockingSettingKeys.FeedConsoleMinutes,
+            Math.Clamp(s.FeedConsoleMinutes, BlockingSettings.MinFeedConsoleMinutes, BlockingSettings.MaxFeedConsoleMinutes).ToString());
         // Mode and sharing decide what this site gives the sites sharing its blocks; everything else
         // (lists, thresholds, targets) changes only this site's own set, so only its console is written.
         if (s.Mode != before.Mode || s.Share != before.Share)

@@ -250,13 +250,15 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - One incident per event, merged across every source that saw it, with **What Each Source Saw**
 - Sources: UniFi port tables, SNMP, fabric probes, the AP Agent's kernel link log ([AP Telemetry](#ap-telemetry)), the gateway's switch chip ([On-Site Agent](#on-site-agent))
 - **Findings**: Link Flapping, Link Speed Degraded, Link Errors (which end receives them), Broadcast Storm, Network Loop, Discards Under Load, Below Capability, Optics, PoE Power Cycling, Link Speed Keeps Dropping (Config Optimizer's WAN link check, on every wired fabric link)
-- Mesh backhauls and Device Bridges: signal and PHY rate against their own normal, parent changes, MLO links lost, one MLO link's PHY rate falling below its own normal while the other holds, and a 5 GHz / 6 GHz signal split wider than band and channel width explain
+- Mesh backhauls and Device Bridges: signal against its own normal, parent changes, MLO links lost, and a 5 GHz / 6 GHz signal split wider than band and channel width explain
+- An AP radio's PHY rate falling below its normal: **Mesh Rate Drop** (the backhaul against its own normal on the same channel and width), **MLO Link Rate Drop** (one MLO link low while the other holds), and **AP Rate Drop** (the AP's clients against what the same clients get at the same signal on the site's other APs, on a mesh or wired AP); one detector, so each says when it started, any upgrade, width, or channel change before it, and stays listed as Resolved for 7 days after it clears
+  - The same finding shows in Wi-Fi Optimizer, linked both ways; on a wired AP it shows in Wi-Fi Optimizer only
 - Mesh backhaul quality UniFi Network does not show: transmit retries and drops in both directions (the child's side through [AP Telemetry](#ap-telemetry)), re-associations, probe loss and latency beyond the parent AP's, signal at both ends and on every MLO link graded for its band, each band's channel and width, and traffic against what the backhaul can carry
 - Backhaul channel changes (DFS or auto channel) explain the drops they cause, and repeated ones are reported
 - Configuration checks: STP root, versions, Edge ports, BPDU guard, blocked ports; native VLAN, trunk VLAN, Jumbo Frames, Flow Control; LACP; multicast
 - Reboots (including one with no known cause), device upgrades and provisioning, Firmware Rollout waves, Change Control changes, and sleeping clients explain a relink instead of scoring it; a third reboot in a day with no known cause scores again, so a reboot loop still shows
 - An end client that keeps restarting (same speed back, no errors) reads as restarts at a small cost and opens no alert; a mesh backhaul to a lone device or Device Bridge flaps as Info
-- Link page: **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, and the last port change); a drop UniFi Network's own count missed names Link Debounce when it is on
+- Link page: **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, the last port change, and the [Firmware Rollout](#firmware-rollout) upgrade the trouble or a mesh rate drop started after, with a link to roll it back in **Deploy Known Firmware**); a drop UniFi Network's own count missed names Link Debounce when it is on
   - A link no speed test crossed in the window shows the newest test that did in 30 days, judged against its normal but not scored
   - A link no speed test crossed links the test that would: [LAN Speed Test](#lan-speed-test) to the device behind it, preselected, or a [Client Speed Test](#client-speed-test) from the right side
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
@@ -337,6 +339,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Cable Modem Signal History** - downstream power and SNR, upstream power, FEC errors per channel
 - **Channel Spectrum** - downstream and upstream channels by frequency, colored by SNR (downstream) and power (upstream)
 - Modem details (DOCSIS state, locked channels, firmware, uptime, last reinit) and event log
+- **Cable Modem Alert Thresholds** - the downstream power alert range
 
 ### ONT Stats
 
@@ -444,7 +447,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 
 - **Fan Control Tuning** - lower fan-temperature setpoints
-- **MongoDB on SSD** and **PostgreSQL on SSD** - move the database to NVMe (UCG-Fiber, UCG-Max)
+- **MongoDB on SSD** and **PostgreSQL on SSD** - move the database to NVMe (UCG-Fiber, UCG-Max); PostgreSQL on SSD copies the data back to eMMC at each clean shutdown, so a firmware upgrade starts from current data
 - **Logging Offload** - journald to RAM, fewer eMMC writes
 - **SFP+ 2.5 Gig SGMII+ Patch** for port 6, port 7, or both (Fiber models) - 2.5 Gig links for GPON ONT sticks and MoCA adapters; live Update to the v5 module; module version, hold mode, and PPPoE WAN in the health checks
 - Deploy, update, redeploy, remove, or mark as manually deployed; health checks per tweak
@@ -544,6 +547,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - Firmware any site's console offers is pooled for every site
   - UniFi Network builds only for consoles of the same platform, with a known download
 - Post-upgrade check for loss, CPU, and memory regression; per-device **Roll back**
+  - A device that upgrades but fails the check shows **Flagged**, not **Failed**; its model still stops
 - **Deploy Firmware by URL** and **Deploy Known Firmware**
 - **History** of every rollout, paged, and **Rollout Report** with before-and-after CPU and memory; **Export PDF**
 
@@ -569,6 +573,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Clients: legacy client airtime, IoT SSID separation, DHCP issues, high latency despite good signal ([AP Telemetry](#ap-telemetry))
   - Settings: band steering, Roaming Assistant, minimum RSSI, minimum data rates, TX power levels, MLO, 6 GHz disabled
   - Roaming failures between an AP pair, naming the client when one client made them all
+  - Mesh backhaul and radio findings from [LAN Health](#lan-health), word for word with **View in LAN Health**: Mesh Rate Drop, MLO Link Rate Drop, AP Rate Drop, Weak Mesh Signal, Mesh Signal Drop, MLO Signal Mismatch, Mesh Retries, Mesh Backhaul Saturated, Backhaul Channel Changes, MLO Member Lost, and Mesh Depth
 - Deliberately set channels and TX power are noted instead of flagged
 
 ### Metrics, RF Environment, and Environment
@@ -749,6 +754,7 @@ Set up in **Settings - Security & Alerts**, per site.
   - Up to 100,000 entries per site, least useful lists cut first
   - Optional outbound block keeps an infected device from reaching its botnet command server (attacker lists stay inbound only)
   - A device reaching a listed address raises an alert, Detection Only included
+  - Without an On-Site Agent on the gateway, list changes reach UniFi Network every 2 hours by default (**Update UniFi Network every**, 30 minutes to 24 hours), so the gateway reprovisions less; your own changes and detected attackers still apply at once
 - **Exceptions** - let traffic through the public lists, Outbound or Inbound, by device, address, protocol, and port
   - Optional expiry and note; sources Automatic Blocking blocks itself stay blocked
   - Add one from **Public Block List Drops**, an address's details, or a device's drill-down
@@ -884,6 +890,8 @@ Requires Gateway SSH.
 - **Active Alerts** - acknowledge and resolve, singly or in bulk
 - **History** - every alert by source and severity
 - **Rules** - event pattern, threshold, severity, cooldown, escalation, digest-only, target devices
+  - Filter rules by name or event pattern, by category, or to disabled rules only
+  - The editor links a rule whose thresholds live on a Monitoring card to that card
 - **Incidents** - related alerts grouped automatically, each listed in its incident with a link to it
   - A Change Control change and the Security Audit it triggers share one incident, delivered once unless a later alert is more severe or new
   - Config changes in the 2 hours before each incident, with **Roll Back** ([Change Control](#change-control))
@@ -899,6 +907,7 @@ Requires Gateway SSH.
   - Device offline, rebooted, high temperature, gateway CPU and memory; Custom Health Check results
   - Cable modem, ONT, cellular, and Starlink signal and error conditions
     - Cable modem uncorrectable errors per poll: SC-QAM and OFDM channels each have their own threshold
+    - Cable modem channel loss counts a channel only once it reads unlocked or stays missing for several polls
   - Data usage warnings and caps; scheduled task failures; Wi-Fi congestion
   - Every Firmware Rollout stage, regression, and rollback
 - Fewer false alarms:
@@ -1010,7 +1019,7 @@ Requires Gateway SSH.
 ## Installation and Platforms
 
 - Docker on Linux, Synology, QNAP, and Unraid
-- Proxmox VE LXC one-liner, with optional HTTPS and an optional VLAN tag
+- Proxmox VE LXC one-liner, with optional HTTPS (any DNS provider), Web Application Firewall, and VLAN tag
 - Windows MSI with optional speed test server and Traefik HTTPS; setup asks for server IP, hostname, and reverse proxy hostname
 - macOS native and Linux native (including ARM64); Proxmox LXC on ARM Proxmox ports
 - IPv4 and IPv6 dual-stack; SQLite safe on NFS, SMB, and FUSE storage

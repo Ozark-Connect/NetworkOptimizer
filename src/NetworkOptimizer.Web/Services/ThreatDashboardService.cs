@@ -130,24 +130,49 @@ public class ThreatDashboardService : IThreatFilterAdminService
         return scope;
     }
 
+    /// <summary>
+    /// Runs one repository query on its own scope and a pool thread. Microsoft.Data.Sqlite completes its
+    /// async calls synchronously, so only separate threads let a page's queries overlap.
+    /// </summary>
+    private Task<T> QueryAsync<T>(List<ThreatNoiseFilter> filters, int[]? severity,
+        Func<IThreatRepository, Task<T>> query) =>
+        Task.Run(async () =>
+        {
+            using var scope = NewRepositoryScope(out var repo);
+            repo.SetNoiseFilters(filters);
+            repo.SetSeverityFilter(severity);
+            return await query(repo);
+        });
+
+    /// <summary>The enabled filters, or none while the page has them turned off.</summary>
+    private async Task<List<ThreatNoiseFilter>> LoadFiltersAsync(CancellationToken cancellationToken)
+    {
+        if (FiltersDisabled) return [];
+        using var scope = NewRepositoryScope(out var repo);
+        return await GetActiveFiltersAsync(repo, cancellationToken);
+    }
+
     public async Task<ThreatDashboardData> GetDashboardDataAsync(DateTime from, DateTime to,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            using var scope = NewRepositoryScope(out var repo);
-
             // Top Sources applies only Noise filters, so Infrastructure / TrustedUser sources stay
             // in the table with a badge. Every other widget below applies the full filter set.
-            var allEnabled = FiltersDisabled
-                ? new List<ThreatNoiseFilter>()
-                : await GetActiveFiltersAsync(repo, cancellationToken);
+            var allEnabled = await LoadFiltersAsync(cancellationToken);
             var nonNoiseFilters = allEnabled
                 .Where(f => f.Category != ThreatFilterCategory.Noise)
                 .ToList();
-            repo.SetNoiseFilters(allEnabled.Where(f => f.Category == ThreatFilterCategory.Noise).ToList());
-            repo.SetSeverityFilter(SeverityFilter);
-            var topSources = await repo.GetTopSourcesAsync(from, to, 10, cancellationToken);
+            var noiseOnly = allEnabled.Where(f => f.Category == ThreatFilterCategory.Noise).ToList();
+            var severity = SeverityFilter;
+
+            var topSourcesTask = QueryAsync(noiseOnly, severity, r => r.GetTopSourcesAsync(from, to, 10, cancellationToken));
+            var summaryTask = QueryAsync(allEnabled, severity, r => r.GetThreatSummaryAsync(from, to, cancellationToken));
+            var killChainTask = QueryAsync(allEnabled, severity, r => r.GetKillChainDistributionAsync(from, to, cancellationToken));
+            var topPortsTask = QueryAsync(allEnabled, severity, r => r.GetTopTargetedPortsAsync(from, to, 10, cancellationToken));
+            var patternsTask = QueryAsync(allEnabled, null, r => r.GetPatternsAsync(from, to, limit: 20, cancellationToken: cancellationToken));
+            await Task.WhenAll(topSourcesTask, summaryTask, killChainTask, topPortsTask, patternsTask);
+            var topSources = topSourcesTask.Result;
 
             // Re-enrich geo data directly on source IPs. Event-level CountryCode/AsnOrg
             // is null for RFC1918 sources post-fix, but this also handles older rows
@@ -173,14 +198,6 @@ public class ThreatDashboardService : IThreatFilterAdminService
                 }
             }
 
-            await ApplyNoiseFiltersToRepository(repo, cancellationToken);
-            repo.SetSeverityFilter(SeverityFilter);
-            var summary = await repo.GetThreatSummaryAsync(from, to, cancellationToken);
-            var killChain = await repo.GetKillChainDistributionAsync(from, to, cancellationToken);
-            var topPorts = await repo.GetTopTargetedPortsAsync(from, to, 10, cancellationToken);
-            var patterns = await repo.GetPatternsAsync(from, to, limit: 20, cancellationToken: cancellationToken);
-            repo.SetSeverityFilter(null);
-
             // Enrich from DB cache (instant, no API calls) so previously looked-up IPs show badges
             await EnrichFromCacheAsync(topSources, cancellationToken);
 
@@ -190,11 +207,11 @@ public class ThreatDashboardService : IThreatFilterAdminService
 
             return new ThreatDashboardData
             {
-                Summary = summary,
-                KillChainDistribution = killChain,
+                Summary = summaryTask.Result,
+                KillChainDistribution = killChainTask.Result,
                 TopSources = topSources,
-                TopTargetedPorts = topPorts,
-                RecentPatterns = patterns,
+                TopTargetedPorts = topPortsTask.Result,
+                RecentPatterns = patternsTask.Result,
                 CtiHydrationCount = hydrationCount
             };
         }
@@ -400,11 +417,9 @@ public class ThreatDashboardService : IThreatFilterAdminService
     {
         try
         {
-            using var scope = NewRepositoryScope(out var repo);
-            await ApplyNoiseFiltersToRepository(repo, cancellationToken);
             // Timeline returns per-severity columns; chart toggles visibility client-side.
             // Fetch without severity filter so all hourly buckets are present (preserves X-axis range).
-            repo.SetSeverityFilter(null);
+            var filters = await LoadFiltersAsync(cancellationToken);
 
             // Adaptive bucket granularity based on time range
             var span = to - from;
@@ -415,7 +430,7 @@ public class ThreatDashboardService : IThreatFilterAdminService
                 _ => 60       // 24h+: hourly buckets
             };
 
-            var buckets = await repo.GetTimelineAsync(from, to, bucketMinutes, cancellationToken);
+            var buckets = await QueryAsync(filters, null, r => r.GetTimelineAsync(from, to, bucketMinutes, cancellationToken));
 
             // Fill gaps with zero-count buckets so the chart shows continuous time progression
             // instead of stalling at the last data point when there are no new threats.
@@ -664,73 +679,17 @@ public class ThreatDashboardService : IThreatFilterAdminService
             using var scope = NewRepositoryScope(out var repo);
             await ApplyNoiseFiltersToRepository(repo, cancellationToken);
             var events = await repo.GetEventsByIpAsync(ip, from, to, cancellationToken: cancellationToken);
-
-            var asSource = events.Where(e => e.SourceIp == ip).ToList();
-            var asDest = events.Where(e => e.DestIp == ip).ToList();
-
-            // Peer groups: destinations when IP is source. WAF events carry the requested host and
-            // no destination address, so those group per host.
-            var destinations = asSource
-                .GroupBy(e => (Ip: e.DestIp ?? "", Host: string.IsNullOrEmpty(e.DestIp) ? e.Domain : null))
-                .Select(g => BuildPeerGroup(g.Key.Ip, g.ToList()))
-                .OrderByDescending(p => p.EventCount)
-                .ToList();
-            foreach (var dest in destinations.Where(d => d.Ip.Length > 0))
+            var data = BuildIpDrilldown(ip, events);
+            foreach (var dest in data.Destinations.Where(d => d.Ip.Length > 0))
                 dest.PublicList = PublicListFor(dest.Ip)?.Name;
-
-            // Peer groups: sources when IP is destination
-            var sources = asDest
-                .GroupBy(e => e.SourceIp)
-                .Select(g => BuildPeerGroup(g.Key, g.ToList()))
-                .OrderByDescending(p => p.EventCount)
-                .ToList();
-
-            // Port range breakdown - group by (port, protocol) so non-port protocols
-            // (ICMP, GRE, etc.) that share port 0 get separate rows
-            var portGroups = events
-                .GroupBy(e => (e.DestPort, Proto: e.DestPort == 0 ? e.Protocol : null))
-                .OrderByDescending(g => g.Count())
-                .Select(g => new PortRangeGroup
-                {
-                    Port = g.Key.DestPort,
-                    Service = g.Key.DestPort == 0
-                        ? g.Key.Proto ?? ""
-                        : GetServiceName(g.Key.DestPort),
-                    EventCount = g.Count(),
-                    BlockedCount = g.Count(e => e.Action == ThreatAction.Blocked),
-                    DetectedCount = g.Count(e => e.Action != ThreatAction.Blocked)
-                })
-                .ToList();
-
-            // Collapse consecutive ports into ranges
-            var portRanges = CollapsePortRanges(portGroups);
-
-            // Top signatures
-            var signatures = BuildSignatureGroups(events);
 
             // Country code: direct GeoIP lookup on the drilled-into IP
             // (event CountryCode is enriched on the source/attacker IP, not this IP)
             var geoInfo = _geoService.Enrich(ip);
-            var countryCode = geoInfo.CountryCode;
-
-            return new IpDrilldownData
-            {
-                Ip = ip,
-                CountryCode = countryCode,
-                AsnOrg = geoInfo.AsnOrg,
-                TotalEvents = events.Count,
-                BlockedCount = events.Count(e => e.Action == ThreatAction.Blocked),
-                DetectedCount = events.Count(e => e.Action != ThreatAction.Blocked),
-                AsSourceCount = asSource.Count,
-                AsDestCount = asDest.Count,
-                FirstSeen = events.Count > 0 ? events.Min(e => e.Timestamp) : (DateTime?)null,
-                LastSeen = events.Count > 0 ? events.Max(e => e.Timestamp) : (DateTime?)null,
-                Destinations = destinations,
-                Sources = sources,
-                PortRanges = portRanges,
-                TopSignatures = signatures,
-                PublicList = PublicListFor(ip)?.Name
-            };
+            data.CountryCode = geoInfo.CountryCode;
+            data.AsnOrg = geoInfo.AsnOrg;
+            data.PublicList = PublicListFor(ip)?.Name;
+            return data;
         }
         catch (Exception ex)
         {
@@ -757,8 +716,8 @@ public class ThreatDashboardService : IThreatFilterAdminService
                 {
                     Ip = g.Key.Ip,
                     Host = g.Key.Host,
-                    EventCount = g.Count(),
-                    BlockedCount = g.Count(e => e.Action == ThreatAction.Blocked),
+                    EventCount = g.Sum(e => e.Occurrences),
+                    BlockedCount = BlockedOccurrences(g),
                     UniqueSourceIps = g.Select(e => e.SourceIp).Distinct().Count()
                 })
                 .OrderByDescending(d => d.EventCount)
@@ -772,7 +731,7 @@ public class ThreatDashboardService : IThreatFilterAdminService
             var protocols = events
                 .GroupBy(e => e.Protocol)
                 .Where(g => !string.IsNullOrEmpty(g.Key))
-                .Select(g => new ProtocolCount { Protocol = g.Key, EventCount = g.Count() })
+                .Select(g => new ProtocolCount { Protocol = g.Key, EventCount = g.Sum(e => e.Occurrences) })
                 .OrderByDescending(p => p.EventCount)
                 .ToList();
 
@@ -780,12 +739,12 @@ public class ThreatDashboardService : IThreatFilterAdminService
             {
                 Port = port,
                 ServiceName = GetServiceName(port),
-                TotalEvents = events.Count,
-                BlockedCount = events.Count(e => e.Action == ThreatAction.Blocked),
-                DetectedCount = events.Count(e => e.Action != ThreatAction.Blocked),
+                TotalEvents = events.Sum(e => e.Occurrences),
+                BlockedCount = BlockedOccurrences(events),
+                DetectedCount = DetectedOccurrences(events),
                 UniqueSourceIps = events.Select(e => e.SourceIp).Distinct().Count(),
                 FirstSeen = events.Count > 0 ? events.Min(e => e.Timestamp) : null,
-                LastSeen = events.Count > 0 ? events.Max(e => e.Timestamp) : null,
+                LastSeen = events.Count > 0 ? events.Max(e => e.LastSeen ?? e.Timestamp) : null,
                 TopSources = topSources,
                 TopDestinations = topDestinations,
                 TopSignatures = signatures,
@@ -819,8 +778,8 @@ public class ThreatDashboardService : IThreatFilterAdminService
                     ServiceName = g.Key.DestPort == 0
                         ? g.Key.Proto ?? ""
                         : GetServiceName(g.Key.DestPort),
-                    EventCount = g.Count(),
-                    BlockedCount = g.Count(e => e.Action == ThreatAction.Blocked)
+                    EventCount = g.Sum(e => e.Occurrences),
+                    BlockedCount = BlockedOccurrences(g)
                 })
                 .OrderByDescending(p => p.EventCount)
                 .Take(20)
@@ -832,13 +791,13 @@ public class ThreatDashboardService : IThreatFilterAdminService
             return new ProtocolDrilldownData
             {
                 Protocol = protocol,
-                TotalEvents = events.Count,
-                BlockedCount = events.Count(e => e.Action == ThreatAction.Blocked),
-                DetectedCount = events.Count(e => e.Action != ThreatAction.Blocked),
+                TotalEvents = events.Sum(e => e.Occurrences),
+                BlockedCount = BlockedOccurrences(events),
+                DetectedCount = DetectedOccurrences(events),
                 UniqueSourceIps = events.Select(e => e.SourceIp).Distinct().Count(),
                 UniqueDestPorts = events.Select(e => e.DestPort).Distinct().Count(),
                 FirstSeen = events.Count > 0 ? events.Min(e => e.Timestamp) : null,
-                LastSeen = events.Count > 0 ? events.Max(e => e.Timestamp) : null,
+                LastSeen = events.Count > 0 ? events.Max(e => e.LastSeen ?? e.Timestamp) : null,
                 TopSources = topSources,
                 TopPorts = topPorts,
                 TopSignatures = signatures
@@ -850,6 +809,70 @@ public class ThreatDashboardService : IThreatFilterAdminService
             return new ProtocolDrilldownData { Protocol = protocol };
         }
     }
+
+    /// <summary>
+    /// The IP drill-down's counts, peers, ports, and signatures from its loaded events. Counts sum
+    /// <see cref="ThreatEvent.Occurrences"/>. Geo and public block list fields are left for the caller.
+    /// </summary>
+    internal static IpDrilldownData BuildIpDrilldown(string ip, List<ThreatEvent> events)
+    {
+        var asSource = events.Where(e => e.SourceIp == ip).ToList();
+        var asDest = events.Where(e => e.DestIp == ip).ToList();
+
+        // Peer groups: destinations when IP is source. WAF events carry the requested host and
+        // no destination address, so those group per host.
+        var destinations = asSource
+            .GroupBy(e => (Ip: e.DestIp ?? "", Host: string.IsNullOrEmpty(e.DestIp) ? e.Domain : null))
+            .Select(g => BuildPeerGroup(g.Key.Ip, g.ToList()))
+            .OrderByDescending(p => p.EventCount)
+            .ToList();
+
+        // Peer groups: sources when IP is destination
+        var sources = asDest
+            .GroupBy(e => e.SourceIp)
+            .Select(g => BuildPeerGroup(g.Key, g.ToList()))
+            .OrderByDescending(p => p.EventCount)
+            .ToList();
+
+        // Port range breakdown - group by (port, protocol) so non-port protocols
+        // (ICMP, GRE, etc.) that share port 0 get separate rows
+        var portGroups = events
+            .GroupBy(e => (e.DestPort, Proto: e.DestPort == 0 ? e.Protocol : null))
+            .OrderByDescending(g => g.Sum(e => e.Occurrences))
+            .Select(g => new PortRangeGroup
+            {
+                Port = g.Key.DestPort,
+                Service = g.Key.DestPort == 0
+                    ? g.Key.Proto ?? ""
+                    : GetServiceName(g.Key.DestPort),
+                EventCount = g.Sum(e => e.Occurrences),
+                BlockedCount = BlockedOccurrences(g),
+                DetectedCount = DetectedOccurrences(g)
+            })
+            .ToList();
+
+        return new IpDrilldownData
+        {
+            Ip = ip,
+            TotalEvents = events.Sum(e => e.Occurrences),
+            BlockedCount = BlockedOccurrences(events),
+            DetectedCount = DetectedOccurrences(events),
+            AsSourceCount = asSource.Sum(e => e.Occurrences),
+            AsDestCount = asDest.Sum(e => e.Occurrences),
+            FirstSeen = events.Count > 0 ? events.Min(e => e.Timestamp) : null,
+            LastSeen = events.Count > 0 ? events.Max(e => e.LastSeen ?? e.Timestamp) : null,
+            Destinations = destinations,
+            Sources = sources,
+            PortRanges = CollapsePortRanges(portGroups),
+            TopSignatures = BuildSignatureGroups(events)
+        };
+    }
+
+    private static int BlockedOccurrences(IEnumerable<ThreatEvent> events) =>
+        events.Sum(e => e.Action == ThreatAction.Blocked ? e.Occurrences : 0);
+
+    private static int DetectedOccurrences(IEnumerable<ThreatEvent> events) =>
+        events.Sum(e => e.Action != ThreatAction.Blocked ? e.Occurrences : 0);
 
     /// <summary>
     /// Build top source IP list with direct GeoIP lookup on the source IP.
@@ -867,10 +890,10 @@ public class ThreatDashboardService : IThreatFilterAdminService
                     Ip = g.Key,
                     CountryCode = geo.CountryCode,
                     AsnOrg = geo.AsnOrg,
-                    EventCount = g.Count(),
-                    BlockedCount = g.Count(e => e.Action == ThreatAction.Blocked),
+                    EventCount = g.Sum(e => e.Occurrences),
+                    BlockedCount = BlockedOccurrences(g),
                     FirstSeen = g.Min(e => e.Timestamp),
-                    LastSeen = g.Max(e => e.Timestamp)
+                    LastSeen = g.Max(e => e.LastSeen ?? e.Timestamp)
                 };
             })
             .OrderByDescending(s => s.EventCount)
@@ -878,7 +901,7 @@ public class ThreatDashboardService : IThreatFilterAdminService
             .ToList();
     }
 
-    private IpPeerGroup BuildPeerGroup(string peerIp, List<ThreatEvent> events)
+    private static IpPeerGroup BuildPeerGroup(string peerIp, List<ThreatEvent> events)
     {
         // ICMP, GRE and other port-less protocols carry port 0: name the protocol instead.
         var portless = events.Where(e => IsPortless(e)).Select(e => e.Protocol.ToUpperInvariant()).Distinct().Order().ToList();
@@ -909,8 +932,8 @@ public class ThreatDashboardService : IThreatFilterAdminService
             PortRanges = portRangesStr,
             Services = services.Count > 0 ? string.Join(", ", services) : null,
             Protocols = events.Select(e => e.Protocol.ToLowerInvariant()).Where(p => p is "tcp" or "udp").Distinct().Order().ToList(),
-            EventCount = events.Count,
-            BlockedCount = events.Count(e => e.Action == ThreatAction.Blocked)
+            EventCount = events.Sum(e => e.Occurrences),
+            BlockedCount = BlockedOccurrences(events)
         };
     }
 
@@ -966,17 +989,17 @@ public class ThreatDashboardService : IThreatFilterAdminService
             .Select(g =>
             {
                 var evts = g.ToList();
-                var topPort = evts.GroupBy(e => e.DestPort).OrderByDescending(pg => pg.Count()).First().Key;
+                var topPort = evts.GroupBy(e => e.DestPort).OrderByDescending(pg => pg.Sum(e => e.Occurrences)).First().Key;
                 var topDomain = evts.Where(e => !string.IsNullOrEmpty(e.Domain))
-                    .GroupBy(e => e.Domain).OrderByDescending(dg => dg.Count()).FirstOrDefault()?.Key;
+                    .GroupBy(e => e.Domain).OrderByDescending(dg => dg.Sum(e => e.Occurrences)).FirstOrDefault()?.Key;
                 return new SignatureGroup
                 {
                     Name = g.Key,
                     Category = evts[0].Category,
-                    EventCount = evts.Count,
+                    EventCount = evts.Sum(e => e.Occurrences),
                     MaxSeverity = evts.Max(e => e.Severity),
-                    BlockedCount = evts.Count(e => e.Action == ThreatAction.Blocked),
-                    DetectedCount = evts.Count(e => e.Action != ThreatAction.Blocked),
+                    BlockedCount = BlockedOccurrences(evts),
+                    DetectedCount = DetectedOccurrences(evts),
                     TopDestPort = topPort,
                     Domain = topDomain
                 };
@@ -1071,9 +1094,8 @@ public class ThreatDashboardService : IThreatFilterAdminService
     {
         try
         {
-            using var scope = NewRepositoryScope(out var repo);
-            await ApplyNoiseFiltersToRepository(repo, cancellationToken);
-            return await repo.GetWafSummaryAsync(from, to, 5, cancellationToken);
+            var filters = await LoadFiltersAsync(cancellationToken);
+            return await QueryAsync(filters, null, r => r.GetWafSummaryAsync(from, to, 5, cancellationToken));
         }
         catch (Exception ex)
         {

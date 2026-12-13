@@ -36,7 +36,12 @@ public enum FirmwareRolloutStepState
     /// Never attempted: an admin stopped the rollout first. Steps stopped before this state existed
     /// are stored as <see cref="AbortedSku"/> with the stop as their error.
     /// </summary>
-    AbortedByAdmin = 12
+    AbortedByAdmin = 12,
+    /// <summary>
+    /// Upgraded to its target, then failed the post-upgrade check (loss, silence, or resource use).
+    /// The device did upgrade; its model stops here like any failure.
+    /// </summary>
+    CheckFlagged = 13
 }
 
 /// <summary>

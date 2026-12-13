@@ -75,6 +75,67 @@ public class KnownFirmwareOptionsTests
     }
 
     [Fact]
+    public void PinFor_APickedDevice_ScopesAFamilyBuildToThatDeviceAlone()
+    {
+        const string SiblingMac = "aa:bb:cc:dd:ee:04";
+        var options = KnownFirmwareOptions.Build(
+            [
+                Device(ApMac, DeviceType.AccessPoint, "U7PRO", "8.0.1.19967"),
+                Device(SiblingMac, DeviceType.AccessPoint, "U7PRO", "8.0.1.19967"),
+                Device(PeerMac, DeviceType.AccessPoint, "U7PIW", "8.0.1.19967"),
+            ],
+            null,
+            [DeviceBuild("U7PRO", "8.1.2.20000", "same"), DeviceBuild("U7PIW", "8.1.2.20000", "same")],
+            [], []);
+        var key = options[0].Build.Key;
+
+        var pin = KnownFirmwareOptions.PinFor(options, key, PeerMac, model: null)!;
+
+        pin.DeviceModels.Should().Equal("U7PIW");
+        pin.Url.Should().Contain("U7PIW");
+        pin.Covers(PeerMac, "U7PIW").Should().BeTrue();
+        pin.Covers(ApMac, "U7PRO").Should().BeFalse();
+        pin.Covers(SiblingMac, "U7PRO").Should().BeFalse();
+    }
+
+    [Fact]
+    public void PinFor_APickedModel_ScopesAFamilyBuildToEveryDeviceOfThatModel()
+    {
+        const string SiblingMac = "aa:bb:cc:dd:ee:04";
+        var options = KnownFirmwareOptions.Build(
+            [
+                Device(ApMac, DeviceType.AccessPoint, "U7PRO", "8.0.1.19967"),
+                Device(SiblingMac, DeviceType.AccessPoint, "U7PRO", "8.0.1.19967"),
+                Device(PeerMac, DeviceType.AccessPoint, "U7PIW", "8.0.1.19967"),
+            ],
+            null,
+            [DeviceBuild("U7PRO", "8.1.2.20000", "same"), DeviceBuild("U7PIW", "8.1.2.20000", "same")],
+            [], []);
+
+        var pin = KnownFirmwareOptions.PinFor(options, options[0].Build.Key, deviceMac: null, model: "U7PRO")!;
+
+        pin.DeviceModels.Should().Equal("U7PRO");
+        pin.Macs.Should().BeNull();
+        pin.Covers(ApMac, "U7PRO").Should().BeTrue();
+        pin.Covers(SiblingMac, "U7PRO").Should().BeTrue();
+        pin.Covers(PeerMac, "U7PIW").Should().BeFalse();
+    }
+
+    [Fact]
+    public void PinFor_OnlyABuildPicked_KeepsTheWholeFamily()
+    {
+        var options = KnownFirmwareOptions.Build(
+            [Device(ApMac, DeviceType.AccessPoint, "U7PRO", "8.0.1.19967"), Device(PeerMac, DeviceType.AccessPoint, "U7PIW", "8.0.1.19967")],
+            null,
+            [DeviceBuild("U7PRO", "8.1.2.20000", "same"), DeviceBuild("U7PIW", "8.1.2.20000", "same")],
+            [], []);
+
+        var pin = KnownFirmwareOptions.PinFor(options, options[0].Build.Key, deviceMac: null, model: null);
+
+        pin.Should().BeSameAs(options[0].Build.Pin);
+    }
+
+    [Fact]
     public void CloudGateway_TakesUniFiOsAndNetworkBuilds_NeverDeviceFirmware()
     {
         var options = KnownFirmwareOptions.Build(

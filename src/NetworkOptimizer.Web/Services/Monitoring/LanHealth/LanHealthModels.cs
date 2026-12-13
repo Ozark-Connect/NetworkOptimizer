@@ -118,7 +118,7 @@ public enum ExplainReason
 }
 
 /// <summary>A rollout step a link's trouble started after: the upgraded device, its versions, and when it came back.</summary>
-public sealed record UpgradeSuspect(int StepId, string DeviceName, string? FromVersion, string? ToVersion, DateTime BackAt);
+public sealed record UpgradeSuspect(int StepId, string DeviceName, string? FromVersion, string? ToVersion, DateTime BackAt, string? DeviceMac = null);
 
 /// <summary>A span that explains link events on the devices it covers.</summary>
 public sealed record ExplainWindow(DateTime Start, DateTime End, string DeviceMac, ExplainReason Reason, string? Detail = null)
@@ -408,6 +408,10 @@ public sealed class LinkFinding
     public bool IdleDrops { get; init; }
     /// <summary>Shows on the page and counts in the score, but opens no alert.</summary>
     public bool Quiet { get; init; }
+    /// <summary>When the condition cleared, for a finding listed as Resolved; null while it lasts.</summary>
+    public DateTime? ClearedAt { get; init; }
+    /// <summary>The AP radio a rate finding is about (normalized MAC, band).</summary>
+    public (string ApMac, NetworkOptimizer.WiFi.Models.RadioBand Band)? Radio { get; init; }
 }
 
 /// <summary>The Links table's status pill (lanh-21).</summary>
@@ -544,4 +548,8 @@ public sealed class LanHealthReport
     public DateTime ComputedAt { get; set; } = DateTime.UtcNow;
     /// <summary>False until the first roll-up has run for the site.</summary>
     public bool Ready { get; set; }
+    /// <summary>
+    /// AP Rate Drop on APs with no mesh link to show it on (wired APs): listed in Wi-Fi Optimizer only, never scored.
+    /// </summary>
+    public List<LinkFinding> RadioFindings { get; init; } = [];
 }

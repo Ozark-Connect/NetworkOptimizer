@@ -652,6 +652,7 @@ public class NetworkOptimizerDbContext : DbContext
             entity.ToTable("ThreatEvents");
             entity.HasIndex(e => e.Timestamp);
             entity.HasIndex(e => new { e.SourceIp, e.Timestamp });
+            entity.HasIndex(e => new { e.DestIp, e.Timestamp });
             entity.HasIndex(e => new { e.DestPort, e.Timestamp });
             entity.HasIndex(e => e.KillChainStage);
             entity.HasIndex(e => e.InnerAlertId).IsUnique();

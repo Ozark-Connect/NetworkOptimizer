@@ -329,26 +329,26 @@ else
 
         @* Summary stat cards *@
         <div class="threat-summary-grid threat-summary-grid-compact">
-            <div class="card threat-stat-card">
+            <div class="card threat-stat-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="threat-stat-value" style="color:var(--text-primary);">@FormatNumber(_dashboardData.Summary.TotalEvents)</div>
                 <div class="threat-stat-label">Total Events</div>
             </div>
-            <div class="card threat-stat-card">
+            <div class="card threat-stat-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="threat-stat-value" style="color:#ef4444;">@FormatNumber(_dashboardData.Summary.BlockedCount)</div>
                 <div class="threat-stat-label">Blocked</div>
             </div>
-            <div class="card threat-stat-card">
+            <div class="card threat-stat-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="threat-stat-value" style="color:#f59e0b;">@FormatNumber(_dashboardData.Summary.DetectedCount)</div>
                 <div class="threat-stat-label">Detected</div>
             </div>
-            <div class="card threat-stat-card">
+            <div class="card threat-stat-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="threat-stat-value" style="color:#3b82f6;">@FormatNumber(_dashboardData.Summary.UniqueSourceIps)</div>
                 <div class="threat-stat-label">Unique Sources</div>
             </div>
         </div>
 
         @* Threat Timeline *@
-        <div class="chart-card">
+        <div class="chart-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
             <div class="chart-header">
                 <h3 class="chart-title">Threat Timeline</h3>
             </div>
@@ -428,7 +428,7 @@ else
         @* Kill Chain + Blocked vs Detected row *@
         <div class="threat-two-chart-row">
             @* Kill Chain Distribution *@
-            <div class="chart-card">
+            <div class="chart-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="chart-header">
                     <h3 class="chart-title">Kill Chain Distribution</h3>
                 </div>
@@ -456,7 +456,7 @@ else
             </div>
 
             @* Blocked vs Detected *@
-            <div class="chart-card threat-action-chart">
+            <div class="chart-card threat-action-chart" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="chart-header">
                     <h3 class="chart-title">Blocked vs Detected</h3>
                 </div>
@@ -486,7 +486,7 @@ else
         </div>
 
         @* Top Sources *@
-        <div class="card card-spaced">
+        <div class="card card-spaced" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
             <div class="card-header">
                 <h3 class="card-title">Top Sources</h3>
             </div>
@@ -600,7 +600,7 @@ else
         </div>
 
         @* Top Targeted Ports *@
-        <div class="card card-spaced">
+        <div class="card card-spaced" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
             <div class="card-header">
                 <h3 class="card-title">Top Targeted Ports</h3>
             </div>
@@ -651,7 +651,7 @@ else
         </div>
 
         @* Attack Patterns *@
-        <div class="card card-spaced">
+        <div class="card card-spaced" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
             <div class="card-header">
                 <h3 class="card-title">Attack Patterns</h3>
             </div>
@@ -700,7 +700,7 @@ else
         @* Web Application Firewall: netopt-waf in NetworkOptimizer-Proxy, read by the threat collector *@
         @if (_wafStatus != null || (_wafSummary?.Total ?? 0) > 0)
         {
-            <div class="card card-spaced" data-tour="threats-waf">
+            <div class="card card-spaced" data-tour="threats-waf" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="card-header">
                     <h3 class="card-title">Web Application Firewall</h3>
                     @if (_wafStatus?.Mode != null)
@@ -782,22 +782,22 @@ else
 
             @* Summary row *@
             <div class="threat-summary-grid" style="grid-template-columns:repeat(3, 1fr);">
-                <div class="card threat-stat-card">
+                <div class="card threat-stat-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                     <div class="threat-stat-value" style="color:var(--text-primary);">@_exposureReport.TotalExposedPorts</div>
                     <div class="threat-stat-label">Exposed Ports</div>
                 </div>
-                <div class="card threat-stat-card">
+                <div class="card threat-stat-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                     <div class="threat-stat-value" style="color:#ef4444;">@FormatNumber(_exposureReport.TotalThreatsTargetingExposed)</div>
                     <div class="threat-stat-label">Threats Targeting Exposed</div>
                 </div>
-                <div class="card threat-stat-card">
+                <div class="card threat-stat-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                     <div class="threat-stat-value" style="color:#f59e0b;">@_exposureReport.ExposedServices.Count</div>
                     <div class="threat-stat-label">Port Forward Rules</div>
                 </div>
             </div>
 
             @* Port forward table with threat overlay *@
-            <div class="card">
+            <div class="card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="card-header">
                     <h3 class="card-title">Exposed Services</h3>
                 </div>
@@ -859,7 +859,7 @@ else
     @* ========== Geographic Tab ========== *@
     @if (_activeTab == "geographic")
     {
-        <div class="card">
+        <div class="card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
             <div class="card-header">
                 <h3 class="card-title">Country Breakdown</h3>
             </div>
@@ -911,7 +911,7 @@ else
     {
         @if (_publicListContacts.Count > 0)
         {
-            <div class="card">
+            <div class="card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
                 <div class="card-header">
                     <h3 class="card-title">Public Block List Contacts</h3>
                     <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Devices on your network that connected to, or tried to reach, an address on one of this site's public block lists. Those lists track botnet command-and-control servers and networks run by criminals. Each contact also raises its own alert.">?</span>
@@ -948,7 +948,7 @@ else
                 </div>
             </div>
         }
-        <div class="card">
+        <div class="card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
             <div class="card-header">
                 <h3 class="card-title">Multi-Stage Attack Sequences</h3>
                 <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Source IPs that exhibited activity across 2+ kill chain stages, indicating potential coordinated attacks.">?</span>
@@ -1098,7 +1098,13 @@ else
     }
 
     @* ========== IP Drill-Down Tab ========== *@
-    @if (_activeTab == "drilldown" && _drilldownData != null)
+    @if (_activeTab == "drilldown" && _reloading)
+    {
+        <div class="loading-container">
+            <span class="spinner"></span>
+        </div>
+    }
+    @if (_activeTab == "drilldown" && !_reloading && _drilldownData != null)
     {
         @* Header: IP + client name + first/last seen *@
         <div class="drilldown-header">
@@ -1566,7 +1572,7 @@ else
     }
 
     @* ========== Port Drill-Down ========== *@
-    @if (_activeTab == "drilldown" && _portDrilldownData != null)
+    @if (_activeTab == "drilldown" && !_reloading && _portDrilldownData != null)
     {
         <div class="drilldown-header">
             <h2 class="drilldown-title drilldown-title-inline">
@@ -1722,7 +1728,7 @@ else
     }
 
     @* ========== Protocol Drill-Down ========== *@
-    @if (_activeTab == "drilldown" && _protocolDrilldownData != null)
+    @if (_activeTab == "drilldown" && !_reloading && _protocolDrilldownData != null)
     {
         <div class="drilldown-header">
             <h2 class="drilldown-title drilldown-title-inline">
@@ -2331,6 +2337,10 @@ else
     private string _activeTab = "overview";
     private string _timeRange = "24h";
     private bool _loading = true;
+    // A load the user started (range, tab, filter, drill-down) shows the card loading overlays; a timed refresh does not.
+    private bool _reloading;
+    private int _loadGen;
+    private string? CardReady => _reloading ? null : "";
     private bool _hasLoadedOnce; // Once true, reloads don't destroy charts
     private ThreatDashboardData _dashboardData = new();
     private NetworkOptimizer.Threats.Waf.WafStatus? _wafStatus;
@@ -2679,7 +2689,7 @@ else
                 CollectionService.TriggerCollection();
                 await InvokeAsync(async () =>
                 {
-                    await LoadDataAsync();
+                    await LoadDataAsync(background: true);
                 });
             }
             catch { /* prevent timer death on circuit disconnect */ }
@@ -2872,9 +2882,14 @@ else
 
     private async Task DrilldownExceptionSaved(BlockingException saved) => await LoadDrilldownExceptionsAsync();
 
-    private async Task LoadDataAsync()
+    private async Task LoadDataAsync(bool background = false)
     {
+        // Overview queries run off the circuit thread, so loads can overlap: the newest load wins,
+        // and a timed refresh never starts over one still running.
+        if (background && _loading) return;
+        var gen = ++_loadGen;
         _loading = true;
+        if (!background) _reloading = true;
         StateHasChanged();
 
         DashboardService.FiltersDisabled = !_filtersActive;
@@ -2887,13 +2902,20 @@ else
             if (_activeTab == "overview")
             {
                 var chartExisted = _timelineChart != null;
-                _dashboardData = await DashboardService.GetDashboardDataAsync(from, to);
+                var dashboardTask = DashboardService.GetDashboardDataAsync(from, to);
+                var timelineTask = DashboardService.GetTimelineDataAsync(from, to);
+                var wafTask = SiteContext.IsDefault ? DashboardService.GetWafSummaryAsync(from, to) : null;
+                var dashboard = await dashboardTask;
+                var timeline = await timelineTask;
+                var wafSummary = wafTask != null ? await wafTask : null;
+                if (gen != _loadGen) return;
+                _dashboardData = dashboard;
                 if (await DashboardService.IsCtiRateLimitedAsync()) _crowdSecRateLimited = true;
                 ScheduleHydrationRefresh(_dashboardData.CtiHydrationCount);
-                _timeline = await DashboardService.GetTimelineDataAsync(from, to);
+                _timeline = timeline;
                 BuildDerivedChartData();
                 _wafStatus = CollectionService.WafStatusFor(SiteContext.Slug);
-                _wafSummary = SiteContext.IsDefault ? await DashboardService.GetWafSummaryAsync(from, to) : null;
+                _wafSummary = wafSummary;
 
                 // Pin X-axis to the actual data extent (all severities) so toggling
                 // severity filters doesn't shrink/shift the visible date range.
@@ -2962,8 +2984,12 @@ else
         }
         finally
         {
-            _loading = false;
-            _hasLoadedOnce = true;
+            if (gen == _loadGen)
+            {
+                _loading = false;
+                _reloading = false;
+                _hasLoadedOnce = true;
+            }
             StateHasChanged();
         }
     }
@@ -3161,7 +3187,9 @@ else
         _activeTab = "drilldown";
         _showFilterPanel = false;
         _showCustomRange = false;
+        var gen = ++_loadGen;
         _loading = true;
+        _reloading = true;
 
         if (pushHistory)
         {
@@ -3213,7 +3241,11 @@ else
         }
         finally
         {
-            _loading = false;
+            if (gen == _loadGen)
+            {
+                _loading = false;
+                _reloading = false;
+            }
             StateHasChanged();
             await JS.InvokeVoidAsync("eval", "(window.innerWidth <= 768 ? document.querySelector('.main-content') : document.querySelector('.page-content'))?.scrollTo(0, 0)");
         }
@@ -3246,7 +3278,9 @@ else
         _activeTab = "drilldown";
         _showFilterPanel = false;
         _showCustomRange = false;
+        var gen = ++_loadGen;
         _loading = true;
+        _reloading = true;
 
         if (pushHistory)
         {
@@ -3278,7 +3312,11 @@ else
         }
         finally
         {
-            _loading = false;
+            if (gen == _loadGen)
+            {
+                _loading = false;
+                _reloading = false;
+            }
             StateHasChanged();
             await JS.InvokeVoidAsync("eval", "(window.innerWidth <= 768 ? document.querySelector('.main-content') : document.querySelector('.page-content'))?.scrollTo(0, 0)");
         }
@@ -3311,7 +3349,9 @@ else
         _activeTab = "drilldown";
         _showFilterPanel = false;
         _showCustomRange = false;
+        var gen = ++_loadGen;
         _loading = true;
+        _reloading = true;
 
         if (pushHistory)
         {
@@ -3343,7 +3383,11 @@ else
         }
         finally
         {
-            _loading = false;
+            if (gen == _loadGen)
+            {
+                _loading = false;
+                _reloading = false;
+            }
             StateHasChanged();
             await JS.InvokeVoidAsync("eval", "(window.innerWidth <= 768 ? document.querySelector('.main-content') : document.querySelector('.page-content'))?.scrollTo(0, 0)");
         }
@@ -4248,7 +4292,7 @@ else
             {
                 await InvokeAsync(async () =>
                 {
-                    await LoadDataAsync();
+                    await LoadDataAsync(background: true);
                 });
             }
             catch { /* component may be disposed */ }

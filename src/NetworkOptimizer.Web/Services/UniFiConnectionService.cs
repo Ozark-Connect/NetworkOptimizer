@@ -40,6 +40,48 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
     private readonly ICredentialProtectionService _credentialProtection;
 
     private UniFiApiClient? _client;
+
+    /// <summary>
+    /// A client a reconnect signed in with while the console was still restarting (its site check got
+    /// 502/503/504, a web page, or no answer). The next reconnect checks the site on this session instead
+    /// of signing in again: a UniFi OS console counts every sign-in, successful or not, toward its login
+    /// attempt limit, so one sign-in per 10 s try reaches it within minutes. Touched only under the gate.
+    /// </summary>
+    private UniFiApiClient? _keptClient;
+    private string? _keptClientKey;
+
+    /// <summary>What a kept client was built from; any change (credentials, URL, tunnel port) discards it.</summary>
+    private static string KeptClientKey(UniFiConnectionSettings settings, (string Url, int? ProxyPort) endpoint) =>
+        string.Join('\n', endpoint.Url, endpoint.ProxyPort, settings.Username, settings.Password, settings.ApiKey,
+            settings.Site, settings.IgnoreControllerSSLErrors);
+
+    /// <summary>Hands over the kept client when it was built from <paramref name="key"/>; otherwise discards it.</summary>
+    private UniFiApiClient? TakeKeptClient(string key)
+    {
+        var kept = _keptClient;
+        var keptKey = _keptClientKey;
+        _keptClient = null;
+        _keptClientKey = null;
+        if (kept == null || keptKey == key)
+            return kept;
+        kept.Dispose();
+        return null;
+    }
+
+    private void KeepSignedInClient(UniFiApiClient client, string key)
+    {
+        DropKeptClient();
+        _keptClient = client;
+        _keptClientKey = key;
+    }
+
+    private void DropKeptClient()
+    {
+        _keptClient?.Dispose();
+        _keptClient = null;
+        _keptClientKey = null;
+    }
+
     // Serializes every connection-lifecycle mutation of _client (connect, reconnect,
     // tunnel-drop, disconnect). Without it, concurrent connect attempts during the
     // startup/tunnel-up window null _client out from under an in-flight login, which
@@ -967,7 +1009,8 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
         var notify = false;
         try
         {
-            // Dispose existing client
+            // Dispose existing client. A Save always signs in with what it was given.
+            DropKeptClient();
             _client?.Dispose();
             _client = null;
             _isConnected = false;
@@ -1173,44 +1216,79 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
                 return false;
             }
             var consoleEndpoint = ResolveControllerEndpoint(config.ControllerUrl, viaAgent);
-            var clientLogger = _loggerFactory.CreateLogger<UniFiApiClient>();
             _clientViaAgent = viaAgent;
-            _client = new UniFiApiClient(
-                clientLogger,
-                consoleEndpoint.Url,
-                config.Username,
-                config.Password,
-                config.Site,
-                config.IgnoreControllerSSLErrors,
-                config.ApiKey,
-                consoleEndpoint.ProxyPort
-            );
-            _client.AuthProbeCompleted += HandleAuthProbe;
-            _client.ConsoleWentSilent += HandleConsoleWentSilent;
-            _client.WriteSent += HandleWriteSent;
-            _client.CarryLoginLimit(_loginLimitedUntil, _loginLimitBackoff);
+            var keptKey = KeptClientKey(settings, consoleEndpoint);
 
-            var success = await _client.LoginAsync(cts.Token);
-            _loginLimitedUntil = _client.LoginLimitedUntil;
-            _loginLimitBackoff = _client.LoginLimitBackoff;
-
-            if (!success && _client.PasswordRejected)
+            var success = false;
+            var siteValid = false;
+            string? siteError = null;
+            if (TakeKeptClient(keptKey) is { } kept)
             {
-                _rejectedSavedLogin = savedLogin;
-                _rejectedSavedLoginAt = DateTime.UtcNow;
+                // Signed in on an earlier try while the console was restarting: check the site on that
+                // session. Still restarting keeps it for the next try; a refused session signs in fresh below.
+                _client = kept;
+                await kept.RecheckControllerPathAsync(cts.Token);
+                (siteValid, siteError) = await kept.ValidateSiteAsync(cts.Token);
+                success = siteValid || kept.LastSiteValidationUnavailable;
+                // The connection alert counts each try's outcome as it counted the sign-in this replaces.
+                if (siteValid)
+                    HandleAuthProbe(true, null);
+                else if (success)
+                    await kept.ProbeConsoleReachabilityAsync(cts.Token);
+                if (!success)
+                {
+                    kept.Dispose();
+                    _client = null;
+                }
+            }
+
+            if (_client == null)
+            {
+                var clientLogger = _loggerFactory.CreateLogger<UniFiApiClient>();
+                _client = new UniFiApiClient(
+                    clientLogger,
+                    consoleEndpoint.Url,
+                    config.Username,
+                    config.Password,
+                    config.Site,
+                    config.IgnoreControllerSSLErrors,
+                    config.ApiKey,
+                    consoleEndpoint.ProxyPort
+                );
+                _client.AuthProbeCompleted += HandleAuthProbe;
+                _client.ConsoleWentSilent += HandleConsoleWentSilent;
+                _client.WriteSent += HandleWriteSent;
+                _client.CarryLoginLimit(_loginLimitedUntil, _loginLimitBackoff);
+
+                success = await _client.LoginAsync(cts.Token);
+                _loginLimitedUntil = _client.LoginLimitedUntil;
+                _loginLimitBackoff = _client.LoginLimitBackoff;
+
+                if (!success && _client.PasswordRejected)
+                {
+                    _rejectedSavedLogin = savedLogin;
+                    _rejectedSavedLoginAt = DateTime.UtcNow;
+                }
+
+                if (success)
+                {
+                    _rejectedSavedLogin = null;
+
+                    // Validate the site ID by making a site-specific call
+                    (siteValid, siteError) = await _client.ValidateSiteAsync(cts.Token);
+                }
             }
 
             if (success)
             {
-                _rejectedSavedLogin = null;
-
-                // Validate the site ID by making a site-specific call
-                var (siteValid, siteError) = await _client.ValidateSiteAsync(cts.Token);
                 if (!siteValid)
                 {
                     _lastError = siteError;
                     _logger.LogWarning("Site validation failed during reconnect: {Error}", siteError);
-                    _client.Dispose();
+                    if (_client.LastSiteValidationUnavailable)
+                        KeepSignedInClient(_client, keptKey);
+                    else
+                        _client.Dispose();
                     _client = null;
                     return false;
                 }
@@ -1377,6 +1455,7 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
         {
             // Under the gate: a background connect finishing ahead of this would clear it again.
             _disconnectedByUser = true;
+            DropKeptClient();
             if (_client != null)
             {
                 try
@@ -2159,6 +2238,7 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
         _disposed = true;
         _autoReconnectTimer.Dispose();
         _client?.Dispose();
+        _keptClient?.Dispose();
         _connectGate.Dispose();
     }
 }

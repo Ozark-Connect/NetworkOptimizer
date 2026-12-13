@@ -174,6 +174,12 @@ public class RolloutPlanningInput
     /// gate holds a device back here rather than by editing the site's stored exclusions.
     /// </summary>
     public IReadOnlyCollection<string> AdditionalExcludedMacs { get; init; } = [];
+
+    /// <summary>
+    /// Devices no stored exclusion applies to: the ones a hand-picked build names. Naming a device
+    /// overrides a standing rule for that one plan; the rule itself is left as stored.
+    /// </summary>
+    public IReadOnlyCollection<string> ExclusionExemptMacs { get; init; } = [];
 }
 
 /// <summary>Release channel string constants as the UniFi API spells them.</summary>
@@ -712,16 +718,24 @@ public class PlanTargetImage
 /// </param>
 /// <param name="Models">Every device model the image is for; null means <paramref name="Target"/> alone.</param>
 /// <param name="ModelUrls">Per-model install URLs for the same image, where a model has its own; others use <paramref name="Url"/>.</param>
+/// <param name="Macs">The only devices that take the build; null means every device of its models.</param>
 public sealed record RolloutBuildPin(
     FirmwareUrlKind Kind,
     string? Target,
     string Version,
     string? Url,
     IReadOnlyList<string>? Models = null,
-    IReadOnlyDictionary<string, string>? ModelUrls = null)
+    IReadOnlyDictionary<string, string>? ModelUrls = null,
+    IReadOnlyList<string>? Macs = null)
 {
     /// <summary>The device models the pin covers.</summary>
     public IReadOnlyList<string> DeviceModels => Models is { Count: > 0 } ? Models : Target is { Length: > 0 } t ? [t] : [];
+
+    /// <summary>True when the pin applies to this device: its model is covered and, when scoped, its MAC is listed.</summary>
+    public bool Covers(string? mac, string? model) =>
+        model != null
+        && DeviceModels.Contains(model, StringComparer.OrdinalIgnoreCase)
+        && (Macs is not { Count: > 0 } || (mac != null && Macs.Contains(mac, StringComparer.OrdinalIgnoreCase)));
 
     /// <summary>The URL a device of this model installs from.</summary>
     public string? UrlFor(string? model) =>

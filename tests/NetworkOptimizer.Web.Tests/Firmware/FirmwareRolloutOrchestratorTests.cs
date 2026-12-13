@@ -60,7 +60,7 @@ public class FirmwareRolloutOrchestratorTests
         // we could actually see, however long the blackout lasted.
         await harness.TickAsync(TimeSpan.FromMinutes(8));
         await harness.TickAsync(TimeSpan.FromSeconds(10));
-        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.Failed);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public class FirmwareRolloutOrchestratorTests
         await harness.TickAsync(FirmwareRolloutOrchestrator.CoolDown + TimeSpan.FromMinutes(1));
         await harness.TickAsync(TimeSpan.FromSeconds(10));
 
-        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.Failed);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
     }
 
     [Fact]
@@ -806,7 +806,7 @@ public class FirmwareRolloutOrchestratorTests
         await harness.TickAsync();
         await RunCanaryToLitmusAsync(harness, ApMac);
 
-        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.Failed);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
         (await harness.StepAsync(plan.Id, PeerMac)).State.Should().Be(FirmwareRolloutStepState.AbortedSku);
 
         // A device that took its firmware and then failed a check is not a device that failed to
@@ -867,7 +867,7 @@ public class FirmwareRolloutOrchestratorTests
         for (var i = 0; i < 6; i++)
             await harness.TickAsync(PastWaveGap);
 
-        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.Failed);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
         var peer = await harness.StepAsync(plan.Id, PeerMac);
         peer.State.Should().Be(FirmwareRolloutStepState.AbortedSku);
         peer.Error.Should().Be("No canary passed for this model");
@@ -965,11 +965,11 @@ public class FirmwareRolloutOrchestratorTests
         await harness.TickAsync(FirmwareRolloutOrchestrator.CoolDown + TimeSpan.FromMinutes(1));
         await harness.TickAsync(TimeSpan.FromSeconds(10));
         (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(
-            waits ? FirmwareRolloutStepState.CoolDown : FirmwareRolloutStepState.Failed);
+            waits ? FirmwareRolloutStepState.CoolDown : FirmwareRolloutStepState.CheckFlagged);
 
         // Bounded: one extra cool-down, then it is judged on what there is.
         await harness.TickAsync(FirmwareRolloutOrchestrator.CoolDown);
-        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.Failed);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
     }
 
     // ---- Offline at its turn ----
@@ -1877,6 +1877,30 @@ public class FirmwareRolloutOrchestratorTests
         await harness.TickAsync(TimeSpan.FromSeconds(20));
 
         harness.Mesh.Enqueued.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task FlaggedDevice_GetsTheSoakComparisonAndStaysFlagged()
+    {
+        using var harness = new RolloutHarness();
+        harness.Litmus.Stats = new RolloutResourceStats { CpuPercent = 12, MemoryUsedPercent = 40, SampleCount = 20 };
+        harness.Litmus.VerdictByMac[ApMac] = LitmusVerdict.Fail("Probe loss.");
+        var plan = await harness.SeedRunningPlanAsync(
+            Document(Wave(1, PlanStep(ApMac))),
+            Step(ApMac));
+        harness.Observer.Set(ApMac, Online, FromVersion, upgradeTo: ToVersion);
+
+        await harness.TickAsync();
+        await RunCanaryToLitmusAsync(harness, ApMac);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
+
+        harness.Litmus.Stats = new RolloutResourceStats { CpuPercent = 40, MemoryUsedPercent = 42, SampleCount = 20 };
+        await harness.TickAsync(FirmwareRolloutOrchestrator.ResourceWindow + TimeSpan.FromMinutes(1));
+
+        var step = await harness.StepAsync(plan.Id, ApMac);
+        step.State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
+        step.PostStatsJson.Should().NotBeNull();
+        harness.Bus.Published.Should().Contain(e => e.EventType == RolloutAlerts.ResourceRegression);
     }
 
     [Fact]

@@ -99,7 +99,7 @@ else if (_active != null && !_wizardOpen)
                     }
                     @if (_active.Status is not FirmwareRolloutStatus.SoakWait)
                     {
-                        <button class="btn btn-sm btn-danger" @onclick="AbortAsync" disabled="@_busy">Abort</button>
+                        <button class="btn btn-sm btn-danger" @onclick="AbortAsync" disabled="@_busy">@(NotStarted ? "Cancel" : "Abort")</button>
                     }
                     else
                     {
@@ -212,7 +212,7 @@ else if (_active != null && !_wizardOpen)
                                         {
                                             <button class="btn btn-sm btn-secondary" @onclick="() => RollbackAsync(step)" disabled="@_busy">Roll back</button>
                                         }
-                                        else if (step.RollbackUnavailableReason != null && step.State == FirmwareRolloutStepState.RegressionFlagged)
+                                        else if (step.RollbackUnavailableReason != null && step.State is FirmwareRolloutStepState.RegressionFlagged or FirmwareRolloutStepState.CheckFlagged)
                                         {
                                             <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@step.RollbackUnavailableReason">?</span>
                                         }
@@ -1400,8 +1400,8 @@ else
 
     /// <summary>
     /// The builds this install already knows, picked by device, model, and build instead of pasted.
-    /// Each select lists only what fits the other two, and the pick opens the wizard with the same
-    /// pin a pasted link would.
+    /// Each select lists only what fits the other two, and the pick opens the wizard with the build's
+    /// pin, narrowed to the picked device or model.
     /// </summary>
     private RenderFragment KnownFirmwareSection => @<SiteAdminOnly>
         <div class="card-body firmware-rollout-add-url firmware-rollout-known">
@@ -1564,7 +1564,10 @@ else
         }
     }
 
-    private Task PlanKnownBuildAsync() => OpenWizardForPinAsync(SelectedKnownBuild?.Pin);
+    private Task PlanKnownBuildAsync() =>
+        OpenWizardForPinAsync(_known == null || _knownBuild == null
+            ? null
+            : KnownFirmwareOptions.PinFor(_known, _knownBuild, _knownDevice, _knownModel));
 
     private void ResetKnownFirmware()
     {
@@ -2385,6 +2388,9 @@ else
         }
     });
 
+    /// <summary>Scheduled and not yet starting: stopping it cancels it rather than aborting a run.</summary>
+    private bool NotStarted => _active?.Status is FirmwareRolloutStatus.Scheduled or FirmwareRolloutStatus.Announced && !Starting;
+
     private Task AbortAsync() => ControlAsync(async (id, ct) =>
     {
         await RolloutService.AbortAsync(id, ct);
@@ -2645,6 +2651,7 @@ else
         FirmwareRolloutStepState.CoolDown => "Cooling down",
         FirmwareRolloutStepState.LitmusPassed => downgrade ? "Downgraded" : "Upgraded",
         FirmwareRolloutStepState.RegressionFlagged => "Check resources",
+        FirmwareRolloutStepState.CheckFlagged => "Flagged",
         FirmwareRolloutStepState.Failed => "Failed",
         FirmwareRolloutStepState.SkippedExcluded => "Excluded",
         FirmwareRolloutStepState.AbortedSku => "Skipped (model aborted)",
@@ -2657,7 +2664,7 @@ else
     {
         FirmwareRolloutStepState.LitmusPassed => "chip-success",
         FirmwareRolloutStepState.Failed or FirmwareRolloutStepState.AbortedSku => "chip-danger",
-        FirmwareRolloutStepState.RegressionFlagged => "chip-warning",
+        FirmwareRolloutStepState.RegressionFlagged or FirmwareRolloutStepState.CheckFlagged => "chip-warning",
         FirmwareRolloutStepState.Commanded or FirmwareRolloutStepState.Down
             or FirmwareRolloutStepState.BackOnline or FirmwareRolloutStepState.CoolDown => "chip-active",
         _ => "chip-muted",
@@ -2699,7 +2706,7 @@ else
     {
         "Upgraded" => "chip-success",
         "Failed" => "chip-danger",
-        "Regression flagged" or "Rolled back" => "chip-warning",
+        "Regression flagged" or "Flagged" or "Rolled back" => "chip-warning",
         _ => "chip-muted",
     };
 

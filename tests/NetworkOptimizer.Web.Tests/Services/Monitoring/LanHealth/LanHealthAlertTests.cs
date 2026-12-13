@@ -281,6 +281,33 @@ public class LanHealthAlertTests
         LanHealthReportBuilder.UpgradeSuspectFor(Troubled(T0, clean: 3), steps).Should().NotBeNull("clean a day before the upgrade");
     }
 
+    private static LinkHealth RateDropped(DateTime? onset, string cls = RadioRateText.MloClass, DateTime? cleared = null)
+    {
+        var l = Link("l1");
+        l.Findings.Add(new LinkFinding { LinkId = "l1", Class = cls, Title = $"{cls}: x", Body = "b", Detector = Detectors.MeshUplink, Onset = onset, ClearedAt = cleared });
+        return l;
+    }
+
+    [Fact]
+    public void UpgradeSuspect_IgnoresARateDropThatAlreadyCleared()
+    {
+        var steps = new[] { Step(1, "AA:BB:CC:00:00:02", T0.AddDays(-6)) };
+        LanHealthReportBuilder.UpgradeSuspectFor(RateDropped(T0, cleared: T0.AddDays(1)), steps).Should().BeNull("nothing is left to roll back for");
+    }
+
+    [Fact]
+    public void UpgradeSuspect_NamesTheUpgradeAMeshRateDropStartedAfter_WithItsDevice()
+    {
+        var steps = new[] { Step(1, "AA:BB:CC:00:00:02", T0.AddDays(-6)) };
+        var u = LanHealthReportBuilder.UpgradeSuspectFor(RateDropped(T0), steps);
+        u!.StepId.Should().Be(1, "a rate drop has no clean-days count: its onset already follows normal hours");
+        u.DeviceMac.Should().Be("aa:bb:cc:00:00:02");
+        LanHealthReportBuilder.UpgradeSuspectFor(RateDropped(T0.AddDays(-7)), steps).Should().BeNull("the drop predates the upgrade");
+        LanHealthReportBuilder.UpgradeSuspectFor(RateDropped(T0.AddDays(2)), steps).Should().BeNull("more than a week after");
+        LanHealthReportBuilder.UpgradeSuspectFor(RateDropped(null), steps).Should().BeNull("no onset, nothing to tie");
+        LanHealthReportBuilder.UpgradeSuspectFor(RateDropped(T0, "Mesh Parent Change"), steps).Should().BeNull("only rate drops");
+    }
+
     [Fact]
     public async Task AFaultAfterAnUpgrade_RaisesOneRegressionAlert_SayingPowerCycleFirst()
     {

@@ -817,6 +817,17 @@ h1:focus {
     animation: charts-loading-failsafe 0s linear 12s forwards;
 }
 
+/* CardLoadingOverlay: the same overlay on a card of any height. The spinner drops as above, never past the card's middle. */
+[data-charts-loading]:not([data-charts-ready]) > .charts-loading-overlay.charts-loading-overlay-fit {
+    container-type: size;
+    padding-top: 0;
+    border-radius: inherit;
+}
+
+.charts-loading-overlay-fit > .spinner {
+    margin-top: min(clamp(8rem, 35vh, 18rem), calc(50cqh - 0.5rem));
+}
+
 @keyframes charts-loading-failsafe {
     to { visibility: hidden; }
 }
@@ -2331,6 +2342,25 @@ a.stat-card-link:active {
     padding-bottom: 0.45rem;
 }
 
+/* Alerts & Schedule - Rules: the category dropdown sits beside the search at its own width, level with it.
+   Scoped under the filters so it outranks .form-control { width: 100% }, which comes later. */
+.device-status-filters .rules-category-select {
+    width: auto;
+    flex: 0 0 auto;
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+}
+
+/* The Disabled toggle's count stays on mobile, unlike .wan-pill-token: on a phone it is the only hint how many. */
+.rules-disabled-count {
+    margin-left: 0.3rem;
+    color: var(--text-muted);
+}
+
+.time-btn.active .rules-disabled-count {
+    color: var(--text-secondary);
+}
+
 .device-status-title {
     display: flex;
     align-items: center;
@@ -2352,7 +2382,8 @@ a.stat-card-link:active {
 /* Too narrow for one row (a half-width card, a phone): the search spans the card under the title, the tabs under it.
    Monitoring - Device Stats reuses these filters in its Device Health header. */
 #device-status,
-#device-health-charts-container > .card-header {
+#device-health-charts-container > .card-header,
+#alert-rules-card > .card-header {
     container-type: inline-size;
 }
 
@@ -4603,6 +4634,29 @@ input.form-control::-webkit-date-and-time-value {
     max-width: 68ch;
 }
 
+.cm-thresholds-card .form-row {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-top: 0.5rem;
+}
+
+.cm-thresholds-card .form-row > .form-group {
+    flex: 1 1 180px;
+    min-width: 0;
+}
+
+@media (max-width: 768px) {
+    .cm-thresholds-card .form-row {
+        flex-direction: column;
+        gap: 0;
+    }
+
+    .cm-thresholds-card .form-row > .form-group {
+        flex: 0 0 auto;
+    }
+}
+
 .input-with-button {
     display: flex;
     gap: 0.5rem;
@@ -4887,11 +4941,27 @@ input.form-control::-webkit-date-and-time-value {
 .code-copy-block pre {
     background: var(--bg-primary);
     padding: 0.75rem;
+    /* Room for the copy button, so wrapped lines never run underneath it. */
     padding-right: 3rem;
     border-radius: var(--border-radius-lg);
     overflow-x: auto;
     max-width: 100%;
     font-size: 0.8125rem;
+    line-height: 1.5;
+    /* Wrap rather than scroll: long one-liners (curl ... | bash -s -- --server ...) were only readable
+       by dragging a scrollbar. pre-wrap breaks at spaces and keeps real newlines; overflow-wrap: anywhere
+       lets an over-long URL break mid-token. Copying is unaffected, the text gets no added breaks. */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* The command's <code> is plain text inside the block, not the inline-code pill some containers
+   (.setup-guide-content) give a bare <code>, which would otherwise repeat on every wrapped line. */
+.code-copy-block pre code {
+    background: none;
+    padding: 0;
+    border-radius: 0;
+    font-size: inherit;
 }
 
 .code-copy-btn {
@@ -5271,6 +5341,18 @@ input.form-control::-webkit-date-and-time-value {
     opacity: 1;
 }
 
+/* IssuesList's buttons: one group pushed right, kept right when it wraps under the badges. */
+.issue-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.25rem;
+    margin-left: auto;
+}
+
+.issue-actions .issue-action {
+    margin-left: 0;
+}
 /* Only the first action pushes right; the ones after it sit beside it. */
 .issue-action + .issue-action {
     margin-left: 0;
@@ -5550,6 +5632,15 @@ input.form-control::-webkit-date-and-time-value {
     background: var(--bg-secondary);
 }
 
+/* A finding or issue text with several points (TextPoints): one per line, as a list. */
+.text-points {
+    margin: 0;
+    padding-left: 1.1rem;
+}
+
+.text-points li + li {
+    margin-top: 0.15rem;
+}
 .issue-type-item .issue-item-description {
     flex: 1;
     color: var(--text-secondary);
@@ -9093,6 +9184,10 @@ a.path-hop.hop-clickable:hover {
 
 .automatic-blocking .ab-token {
     margin-top: 0.5rem;
+}
+
+.automatic-blocking .ab-console-every .form-control {
+    width: auto;
 }
 
 /* A form's bottom button row sits on the right on desktop (centered on mobile, as everywhere): every
@@ -21387,6 +21482,7 @@ tr.stats-row-filtered {
 }
 .lan-health .lan-health-pts { color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
 .lan-health .lan-health-view { margin-left: auto; }
+.lan-health .lan-health-view + .lan-health-view { margin-left: 0; }
 .lan-health .lan-health-links .card-header { flex-wrap: wrap; gap: 0.5rem; }
 .lan-health .lan-health-row { cursor: pointer; }
 .lan-health .lan-health-row:hover { background: var(--bg-hover); }
@@ -29272,6 +29368,8 @@ body:has(.top-bar-hidden) .btn-fit {
 }
 
 .change-control .cc-site-chip {
+    /* On phones the chip is inline-flex and stretches to the kind badge's height. */
+    align-items: center;
     font-size: 0.75rem;
     padding: 0.1rem 0.45rem;
     border-radius: var(--border-radius);

@@ -83,6 +83,7 @@ public class PerfTweaksDatabaseBackendTests
         s["PG_FINDMNT"] = "/dev/md3[/postgresql-14-apps]";
         s["PG_MARKER"] = $"2026-10-05T14:00:00Z {Ssd}/postgresql-14-apps";
         s["PG_SSD_SIZE"] = "83M";
+        s["PG_SYNC_UNIT"] = "active";
         s["PG_BACKUP_SCRIPT"] = "exists";
         s["PG_BACKUP_CRON"] = "exists";
         s["PG_BACKUP_AT"] = "2026-10-05T03:00:00Z";
@@ -212,6 +213,26 @@ public class PerfTweaksDatabaseBackendTests
 
         pg.IsActive.Should().BeFalse();
         pg.IssueDescription.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("active", "Active", HealthCheckStatus.Ok)]
+    // `systemctl is-active` prints its own word, then the probe's fallback adds one.
+    [InlineData("inactive\ninactive", "Not active", HealthCheckStatus.Warning)]
+    [InlineData("failed\ninactive", "Not active", HealthCheckStatus.Warning)]
+    public void ShutdownSync_FollowsTheUnitState(string unit, string value, HealthCheckStatus expected)
+    {
+        var sections = OffloadedPostgresGateway();
+        sections["PG_SYNC_UNIT"] = unit;
+
+        var pg = Parse(sections).Tweaks["postgresql-ssd"];
+        var sync = pg.HealthChecks.Single(h => h.Label == "Shutdown Sync");
+
+        sync.Value.Should().Be(value);
+        sync.Status.Should().Be(expected);
+        // The tweak still works without the unit; only the eMMC copy goes stale.
+        pg.IsActive.Should().BeTrue();
+        pg.IssueDescription.Should().BeNull();
     }
 
     [Fact]

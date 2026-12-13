@@ -408,6 +408,26 @@ public class SiteHealthTests
     }
 
     [Fact]
+    public void Loss_UnderFullLoadRampsToTheLoadedFullPoint()
+    {
+        // Fiber at full load: ceiling 1%, full at 10%, so 2.8% costs a fifth of its window and stays the ISP's.
+        var moderate = Score(new HealthHourInputs { Hour = T, IdleRttMs = 2, LossWindows = QuietHour(new LossWindow(2.8, 1, false)) });
+        var heavy = Score(new HealthHourInputs { Hour = T, IdleRttMs = 2, LossWindows = QuietHour(new LossWindow(SiteHealthScorer.LoadedLossFullPct, 1, false)) });
+
+        moderate.Health.Should().Be(98.3);
+        moderate.InternetIsp.Should().BeGreaterThan(0);
+        moderate.Worst.Should().Be("Internet: loss 2.8% for 5 min under load (ISP)");
+        heavy.Health.Should().Be(91.7);
+    }
+
+    [Fact]
+    public void LossFullAt_RisesFromTheIdleRampToTheLoadedFullPoint()
+    {
+        SiteHealthScorer.LossFullAt(Fiber, 0).Should().BeApproximately(SiteHealthScorer.LossCeiling(Fiber, 0) + SiteHealthScorer.LossRampPct, 1e-9);
+        SiteHealthScorer.LossFullAt(Fiber, 1).Should().BeApproximately(SiteHealthScorer.LoadedLossFullPct, 1e-9);
+    }
+
+    [Fact]
     public void LossCeiling_RisesQuadraticallyFromIdleToTheLoadedBand()
     {
         SiteHealthScorer.LossCeiling(Fiber, 0).Should().Be(Math.Max(SiteHealthScorer.NoticeableLossPct, Fiber.IdleLossAcceptablePct));

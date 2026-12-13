@@ -3704,6 +3704,12 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<double?>("ApTempHighC")
                         .HasColumnType("REAL");
 
+                    b.Property<double?>("CmDsPowerHighDbmv")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("CmDsPowerLowDbmv")
+                        .HasColumnType("REAL");
+
                     b.Property<bool>("CmErrorCountersLast24h")
                         .HasColumnType("INTEGER");
 
@@ -5986,6 +5992,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<int>("KillChainStage")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("LastSeen")
+                        .HasColumnType("TEXT");
+
                     b.Property<double?>("Latitude")
                         .HasColumnType("REAL");
 
@@ -5997,6 +6006,9 @@ namespace NetworkOptimizer.Storage.Migrations
 
                     b.Property<string>("NetworkName")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("Occurrences")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("PatternId")
                         .HasColumnType("INTEGER");
@@ -6043,6 +6055,8 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.HasIndex("PatternId");
 
                     b.HasIndex("Timestamp");
+
+                    b.HasIndex("DestIp", "Timestamp");
 
                     b.HasIndex("DestPort", "Timestamp");
 

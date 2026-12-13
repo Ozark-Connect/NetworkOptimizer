@@ -86,9 +86,9 @@ else
                 {
                     <div class="issue-item @IssueClass(f.Severity)">
                         <div class="issue-content">
-                            <span class="issue-severity">@f.Severity</span>
+                            <span class="issue-severity">@(f.ClearedAt != null ? "Resolved" : f.Severity.ToString())</span>
                             <div class="issue-title">@f.Title</div>
-                            <div class="issue-description">@f.Body</div>
+                            <div class="issue-description"><TextPoints Text="@f.Body" /></div>
                             <div class="lan-health-chips">
                                 @foreach (var chip in f.Chips)
                                 {
@@ -98,6 +98,10 @@ else
                                 @if (!string.IsNullOrEmpty(f.LinkId))
                                 {
                                     <button class="btn btn-secondary btn-sm lan-health-view" @onclick="() => OpenLink(f.LinkId)">View Link</button>
+                                }
+                                @if (LanHealthWifiFindings.IsShown(f))
+                                {
+                                    <a class="btn btn-secondary btn-sm lan-health-view" href="/wifi-optimizer#wifi-health-issues">View in Wi-Fi Optimizer</a>
                                 }
                             </div>
                         </div>
@@ -435,6 +439,10 @@ else
     };
 
     private static string Pluralize(int n, string unit) => TimeFormatHelper.Pluralize(n, unit);
+
+    /// <summary>Deploy Known Firmware with the upgraded device and its previous build picked.</summary>
+    private static string UpgradeRollbackUrl(UpgradeSuspect u) =>
+        $"/firmware-rollout?align={Uri.EscapeDataString(u.DeviceMac!)}&build={Uri.EscapeDataString(u.FromVersion!)}";
 
     /// <summary>lanh-47.</summary>
     internal static string KindLabel(LinkKind kind) => kind switch
@@ -1068,7 +1076,8 @@ else
             && link.Kind == LinkKind.FabricWired && link.Upstream.PortIdx is int ? link.Upstream.PortIdx : null;
         var change = l.AllChanges().LastOrDefault();
         var eee = l.Findings.FirstOrDefault(f => f.Detector == Detectors.LinkDrops && f.EeeTest);
-        @if (swapPort != null || change != null || eee != null)
+        var upgrade = l.UpgradeSuspect;
+        @if (swapPort != null || change != null || eee != null || upgrade != null)
         {
             <div class="card">
                 <div class="card-header"><h2 class="card-title">Next Steps</h2></div>
@@ -1092,6 +1101,19 @@ else
                             <div class="detail-label">EEE test</div>
                             <div class="lan-health-step-action"><strong>Energy Efficient Ethernet (EEE)</strong> is on for this port. Turn it off and see if the drops stop.</div>
                             @if (eee.IdleDrops) {<div class="lan-health-sub">Most of the drops came while the link was idle.</div>}
+                        </div>
+                    }
+                    @if (upgrade != null)
+                    {
+                        <div class="lan-health-step">
+                            <div class="detail-label">After an upgrade</div>
+                            <div class="lan-health-step-action">@string.Join(" · ", $"{upgrade.DeviceName} went from {FirmwareVersionFormat.ShortOrNull(upgrade.FromVersion) ?? "its previous firmware"} to {FirmwareVersionFormat.ShortOrNull(upgrade.ToVersion) ?? "its new firmware"}",
+                                TimeFormatHelper.FormatLocalDateTime(upgrade.BackAt, DisplayTime.Zone, DisplayTime.Format))</div>                            @if (!string.IsNullOrEmpty(upgrade.DeviceMac) && !string.IsNullOrEmpty(upgrade.FromVersion))
+                            {
+                                <SiteAdminOnly>
+                                    <a href="@UpgradeRollbackUrl(upgrade)">Roll back in Deploy Known Firmware</a>
+                                </SiteAdminOnly>
+                            }
                         </div>
                     }
                     @if (change != null)

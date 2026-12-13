@@ -39,8 +39,6 @@ public static class LanHealthDetectors
     public const int UtilizationSustainHours = 1;
     /// <summary>A mesh backhaul's signal this far below its own baseline is soft.</summary>
     public const double MeshSignalDropDb = 8;
-    /// <summary>A mesh PHY rate below this share of its baseline has dropped.</summary>
-    public const double MeshRateShare = 0.5;
     // Mesh backhaul quality, calibrated on 90 days of an MLO backhaul and two Device Bridge links: a healthy backhaul
     // probes at 0 loss and about 1.9 ms over its wired parent, and its parent retries 5 to 8% of transmissions.
     /// <summary>Probe loss through the backhaul, over the parent's own, that is not normal.</summary>
@@ -52,14 +50,6 @@ public static class LanHealthDetectors
     /// <summary>Share of the backhaul's usable rate an hour's mean traffic must pass, in this many hours, to call it saturated.</summary>
     public const double MeshDemandShare = 0.5;
     public const int MeshDemandHours = 3;
-    /// <summary>
-    /// MLO Link Rate Drop: each MLO link against its own normal on the same band, channel, and width, never against its
-    /// partner (band, width, and power set each link's rate). The recent hours' median peak below
-    /// <see cref="MeshRateShare"/> of normal, while every other link holds this share of its own, is a drop.
-    /// </summary>
-    public const double MloHealthyShare = 0.8;
-    public const int MloRecentHours = 3;
-    public const int MloNormalMinHours = 24;
     /// <summary>
     /// MLO Signal Mismatch: a healthy 6 GHz MLO link reads about this many dB below its 5 GHz partner (more loss
     /// through walls and distance, lower power), plus 10*log10 of the width ratio on firmware that reads wideband.
@@ -97,6 +87,7 @@ public static class LanHealthDetectors
         Add(LossWithoutEvidence(ev, incidents, text));
         Add(Storm(ev, text));
         foreach (var f in Mesh(ev, incidents)) Add(f);
+        foreach (var f in RadioRate(ev, text)) Add(f);
         Add(BackhaulChannelMoves(ev, incidents, text));
         Add(AccessDegraded(ev));
         Add(HiddenSwitch(ev));
@@ -144,19 +135,20 @@ public static class LanHealthDetectors
         var onset = RunOnset(ev, drops);
         var restartSpeed = ClientRestartSpeed(ev, incidents, drops);
 
-        // lanh-08, rendered from the parts the evidence supports.
-        var parts = new List<string>();
-        var first = restartSpeed is int rs
-            ? $"{ev.Link.Downstream.DeviceName} restarted {count} times in {text.Range}, back at {DisplayFormatters.FormatLinkSpeed(rs)} with no errors each time"
-            : seconds is double s
-            ? $"{count} drops in {text.Range}, about {s:0} seconds each"
-            : $"{count} drops in {text.Range}";
-        if (sameSpeed && restartSpeed == null) first += $"; the link comes back at {DisplayFormatters.FormatLinkSpeed(speeds[0])} every time";
-        parts.Add(first + ".");
+        // lanh-08, one point per line from the parts the evidence supports (shown as a list).
+        var parts = new List<string>
+        {
+            restartSpeed is int rs
+                ? $"Restarts: {count} in {text.Range}, back at {DisplayFormatters.FormatLinkSpeed(rs)} with no errors each time"
+                : seconds is double s
+                ? $"Drops: {count} in {text.Range}, about {s:0} seconds each"
+                : $"Drops: {count} in {text.Range}",
+        };
+        if (sameSpeed && restartSpeed == null) parts.Add($"Renegotiates: {DisplayFormatters.FormatLinkSpeed(speeds[0])} every time");
         if (ev.HistoryDays is int days && days > 0)
-            parts.Add($"Started {text.Time(onset)}, with none in the {(days == 1 ? "day" : $"{days} days")} before.");
+            parts.Add($"Started: {text.Time(onset)} (none in the {(days == 1 ? "day" : $"{days} days")} before)");
         if (ErrorAsymmetry(ev) is { } asym)
-            parts.Add($"Errors only on the {asym.End} side.");
+            parts.Add($"Errors: {asym.End} side only");
         var lastDrop = drops.Max(i => i.End);
         var quietHours = (ev.To - lastDrop).TotalHours;
         var quiet = LanHealthScorer.QuietFactor(quietHours);
@@ -166,18 +158,17 @@ public static class LanHealthDetectors
             : incidents.Where(i => i.Explained == ExplainReason.PortProfileChanged).Select(i => new LinkChange(i.Start, i.ExplainedDetail ?? "")).OrderBy(c => c.At).ToList();
         var outlivedChange = changes.LastOrDefault(c => c.At < lastDrop && drops.Any(d => d.Start > c.At));
         var changeAfter = changes.LastOrDefault(c => c.At > lastDrop);
-        if (outlivedChange != null && (quiet < 1 || changeAfter != null))
-            parts.Add($"Dropped after the {text.Time(outlivedChange.At)} change, but none since {text.Time(lastDrop)}.");
-        else if (outlivedChange != null)
-            parts.Add($"Still dropping after the {text.Time(outlivedChange.At)} change.");
-        else if (quiet < 1)
-            parts.Add($"None since {text.Time(lastDrop)}.");
+        var stopped = quiet < 1 || changeAfter != null;
+        if (outlivedChange != null)
+            parts.Add($"After {text.Time(outlivedChange.At)} change: {(stopped ? "still dropped" : "still dropping")}");
+        if (stopped && (outlivedChange != null || quiet < 1))
+            parts.Add($"Last drop: {text.Time(lastDrop)}");
         if (changeAfter != null)
-            parts.Add($"{ChangeDetail.Parts(changeAfter.Detail).What} changed at {text.Time(changeAfter.At)}.");
+            parts.Add($"{ChangeDetail.Parts(changeAfter.Detail).What} changed: {text.Time(changeAfter.At)}");
         // Debounce delays a link-down report, so a switch that missed drops other sources saw is explained by it.
         var debounce = ev.Link.UpstreamPort.LinkDebounce;
         if (debounce is "Auto" or "Manual" && drops.Any(d => d.MissedBy.Contains(LinkSource.SwitchLinkDownCount)))
-            parts.Add($"Link Debounce is {debounce} on this port, so the switch's own drop count can miss short drops.");
+            parts.Add($"Link Debounce: {debounce}, so the switch's own count can miss short drops");
 
         var chips = new List<string>();
         if (sameSpeed && seconds is <= 15) chips.Add("Short link drops");
@@ -209,7 +200,7 @@ public static class LanHealthDetectors
                 ? (perDay >= 10 ? FindingSeverity.Critical : FindingSeverity.Warning) : FindingSeverity.Info,
             Class = "Link Flapping",
             Title = Title("Link Flapping", ev.Link),
-            Body = string.Join(" ", parts),
+            Body = string.Join("\n", parts),
             Chips = chips,
             Points = full * quiet,
             FullPoints = full,
@@ -530,10 +521,10 @@ public static class LanHealthDetectors
         var low = ev.SfpRxPowerDbm is <= -25;
         if (drift < 3 && !hot && !low) return null;
         var parts = new List<string>();
-        if (drift >= 3) parts.Add($"SFP receive power is {drift:0.#} dB below its best this week ({ev.SfpRxPowerDbm:0.#} dBm).");
-        else if (low) parts.Add($"SFP receive power is {ev.SfpRxPowerDbm:0.#} dBm.");
-        if (hot) parts.Add($"The module runs at {ev.SfpTemperatureC:0} °C.");
-        parts.Add("Clean the connectors or check the fiber's bends.");
+        if (drift >= 3) parts.Add($"Receive power: {ev.SfpRxPowerDbm:0.#} dBm, {drift:0.#} dB below this week's best");
+        else if (low) parts.Add($"Receive power: {ev.SfpRxPowerDbm:0.#} dBm");
+        if (hot) parts.Add($"Module temperature: {ev.SfpTemperatureC:0} °C");
+        parts.Add("Clean the connectors or check the fiber's bends");
         return new LinkFinding
         {
             Detector = Detectors.Optics,
@@ -541,7 +532,7 @@ public static class LanHealthDetectors
             Severity = FindingSeverity.Warning,
             Class = "Optics",
             Title = Title("Optics", ev.Link),
-            Body = string.Join(" ", parts),
+            Body = string.Join("\n", parts),
             Chips = ["SFP"],
             Points = 15,
         };
@@ -584,10 +575,6 @@ public static class LanHealthDetectors
                     $"Backhaul signal reads {p - q:0} dB lower since firmware {MeshSignalBasis.Label(ev.MeshSignalBasis ?? MeshSignalBasis.MloWidebandFrom)}, which measures MLO mesh signal differently. Not a drop.", 0);
         }
 
-        var baseRate = Median(ev.MeshBaseline.Select(m => m.TxRateKbps).OfType<long>().Select(v => (double)v));
-        var nowRate = Median(ev.Mesh.Select(m => m.TxRateKbps).OfType<long>().Select(v => (double)v));
-        if (baseRate is double br && nowRate is double nr && br > 0 && nr < br * MeshRateShare)
-            yield return MeshFinding(ev, "Mesh Rate Drop", $"Backhaul PHY rate is {nr / 1000:0} Mbps, less than half of its normal {br / 1000:0} Mbps.", 15);
 
         var readings = ev.Mesh.Where(m => !string.IsNullOrEmpty(m.ParentMac)).ToList();
         var changes = readings.Zip(readings.Skip(1)).Count(p => p.First.ParentMac != p.Second.ParentMac
@@ -600,8 +587,6 @@ public static class LanHealthDetectors
         if (usualMembers > 1 && nowMembers > 0 && nowMembers < usualMembers)
             yield return MeshFinding(ev, "MLO Member Lost", $"The MLO backhaul is running on {nowMembers} of its normal {usualMembers} links.", 15);
 
-        if (MloLinkRateDrop(ev) is { } rateDrop)
-            yield return MeshFinding(ev, "MLO Link Rate Drop", rateDrop, 0);
         if (MloSignalMismatch(ev) is { } mismatch)
             yield return MeshFinding(ev, "MLO Signal Mismatch", mismatch, 0);
         if (ev.Link.UplinkDepth is > 1)
@@ -628,34 +613,6 @@ public static class LanHealthDetectors
         var (weak, other, reads) = beyond > 0 ? ("6 GHz", "5 GHz", six) : ("5 GHz", "6 GHz", five);
         return $"The {weak} link reads {reads:0} dBm, {Math.Abs(beyond)} dB weaker against the {other} link than the bands and widths explain. "
             + "Check that link's antenna aim and what stands between the APs.";
-    }
-
-    /// <summary>The MLO Link Rate Drop body, or null when every MLO link runs near its own normal, or all fell together.</summary>
-    internal static string? MloLinkRateDrop(LinkEvidence ev)
-    {
-        var hours = ev.MeshBaseline.Concat(ev.Mesh).Where(m => m.MloRates is { Count: > 0 }).OrderBy(m => m.At).ToList();
-        if (hours.Count == 0) return null;
-        var recent = ev.Mesh.Where(m => m.MloRates is { Count: > 0 }).OrderBy(m => m.At).TakeLast(MloRecentHours).ToList();
-        if (recent.Count < MloRecentHours) return null;
-        var since = recent[0].At;
-        var links = new List<(string Radio, double Now, double Normal)>();
-        foreach (var radio in recent[^1].MloRates!.Select(r => r.Radio).Distinct())
-        {
-            var last = recent[^1].MloRates!.First(r => r.Radio == radio);
-            bool Same(MloRate r) => r.Radio == radio && r.Channel == last.Channel && r.WidthMhz == last.WidthMhz;
-            var now = Median(recent.SelectMany(m => m.MloRates!).Where(Same).Select(r => (double)r.PeakKbps));
-            var before = hours.Where(m => m.At < since).SelectMany(m => m.MloRates!).Where(Same).Select(r => (double)r.PeakKbps).ToList();
-            if (now is not double n || before.Count < MloNormalMinHours || Median(before) is not double normal || normal <= 0) continue;
-            links.Add((radio, n, normal));
-        }
-        if (links.Count < 2) return null;
-        var low = links.Where(l => l.Now < l.Normal * MeshRateShare).ToList();
-        if (low.Count != 1 || links.Except(low).Any(l => l.Now < l.Normal * MloHealthyShare)) return null;
-        var (lowRadio, lowNow, lowNormal) = low[0];
-        var others = links.Where(l => l.Radio != lowRadio).Select(l => BandLabel(SignalBand(l.Radio))).ToList();
-        static string Rate(double kbps) => DisplayFormatters.FormatLinkSpeed((int)(kbps / 1000));
-        return $"The {BandLabel(SignalBand(lowRadio))} link runs at {Rate(lowNow)}, {lowNow / lowNormal * 100:0}% of its normal {Rate(lowNormal)}. "
-            + $"The {string.Join(" and ", others)} {(others.Count == 1 ? "link is" : "links are")} at {(others.Count == 1 ? "its" : "their")} normal.";
     }
 
     /// <summary>The backhaul's own quality: weak signal for its band, probe loss and RTT beyond its parent's, and retries.</summary>
@@ -759,7 +716,91 @@ public static class LanHealthDetectors
         _ => "5 GHz",
     };
 
-    private static LinkFinding MeshFinding(LinkEvidence ev, string cls, string body, double points, int detector = Detectors.MeshUplink) => new()
+    /// <summary>
+    /// The radio rate findings on a mesh link: the child AP's radios, judged by <see cref="RadioRateDetector"/>. The live report
+    /// hands in the full result (<see cref="LinkEvidence.RadioRate"/>, with the radio's clients); a stored hour, which
+    /// has no client rows, judges the backhaul alone, which is all that scores.
+    /// </summary>
+    internal static IEnumerable<LinkFinding> RadioRate(LinkEvidence ev, FindingText text)
+    {
+        if (!ev.Link.IsMesh) yield break;
+        var results = ev.RadioRate ?? RadioRateDetector.Detect([], BackhaulHours(ev), [], ev.To);
+        foreach (var r in results.Where(r => string.Equals(r.ApMac, LanLinkBuilder.Mac(ev.Link.Downstream.DeviceMac), StringComparison.Ordinal)))
+        {
+            var active = r.ClearedAt == null;
+            var cls = RadioRateText.ClassFor(r, ev.Link.Kind == LinkKind.FabricMeshMlo);
+            yield return new LinkFinding
+            {
+                Detector = Detectors.MeshUplink,
+                LinkId = ev.Link.Id,
+                Severity = active ? FindingSeverity.Warning : FindingSeverity.Info,
+                Class = cls,
+                Title = Title(cls, ev.Link),
+                Body = RadioRateText.Body(r, text, ev.To),
+                Chips = [ev.Link.Kind == LinkKind.FabricMeshMlo ? "Fabric · Mesh MLO" : "Fabric · Mesh", ImpactChip(ev.Link)],
+                // As Mesh Rate Drop scored: a single-radio backhaul at under half its rate. One MLO link low while the
+                // others carry the traffic costs nothing, and neither does a client-only or cleared finding.
+                Points = active && r.UplinkLow && ev.Link.Kind == LinkKind.FabricMesh ? 15 : 0,
+                Onset = r.Start,
+                ClearedAt = r.ClearedAt,
+                Radio = (r.ApMac, r.Band),
+            };
+        }
+    }
+
+    /// <summary>The link's stored backhaul hours as the child AP's uplink per band: each MLO link, or the one radio.</summary>
+    internal static List<RadioUplinkHour> BackhaulHours(LinkEvidence ev) => BackhaulHours(ev.Link, ev.MeshBaseline.Concat(ev.Mesh));
+
+    /// <inheritdoc cref="BackhaulHours(LinkEvidence)"/>
+    internal static List<RadioUplinkHour> BackhaulHours(LinkRecord link, IEnumerable<MeshReading> readings)
+    {
+        var child = LanLinkBuilder.Mac(link.Downstream.DeviceMac);
+        var result = new List<RadioUplinkHour>();
+        foreach (var m in readings)
+        {
+            if (m.MloRates is { Count: > 0 } members)
+                result.AddRange(members.Select(r => new RadioUplinkHour(m.At, child, NetworkOptimizer.WiFi.Helpers.SignalClassification.ParseBand(r.Radio), r.Channel, r.WidthMhz, r.PeakKbps)));
+            // An uplink that names no radio is still judged, on a band of its own.
+            else if (m.TxRateKbps is > 0)
+                result.Add(new RadioUplinkHour(m.At, child, string.IsNullOrEmpty(link.MeshRadio) ? NetworkOptimizer.WiFi.Models.RadioBand.Unknown
+                    : NetworkOptimizer.WiFi.Helpers.SignalClassification.ParseBand(link.MeshRadio), null, null, m.TxRateKbps.Value));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The link's uplink hours from InfluxDB's hourly means, per band and direction: each MLO link, or the one radio.
+    /// A member that moved band or channel in the hour is left out: its hour mixes two links.
+    /// </summary>
+    internal static List<RadioUplinkHour> BackhaulRateHours(LinkRecord link, IEnumerable<NetworkOptimizer.Storage.Services.MonitoringInfluxClient.MeshUplinkRateHour> hours)
+    {
+        var child = LanLinkBuilder.Mac(link.Downstream.DeviceMac);
+        var result = new List<RadioUplinkHour>();
+        void Add(DateTime hour, NetworkOptimizer.WiFi.Models.RadioBand band, int? channel, int? width, double? tx, double? rx)
+        {
+            if (tx is > 0) result.Add(new RadioUplinkHour(hour, child, band, channel, width, (long)tx.Value));
+            if (rx is > 0) result.Add(new RadioUplinkHour(hour, child, band, channel, width, (long)rx.Value, Receive: true));
+        }
+        foreach (var hour in hours.Where(h => LanLinkBuilder.Mac(h.DeviceMac) == child).GroupBy(h => h.Hour))
+        {
+            // An MLO uplink's own fields sum its links, so it is read per link only.
+            var members = hour.Where(h => h.Member >= 0).ToList();
+            if (members.Count > 0 || link.Kind == LinkKind.FabricMeshMlo)
+            {
+                foreach (var m in members.Where(m => !m.Moved && m.Radio is { Length: > 0 }))
+                    Add(hour.Key, NetworkOptimizer.WiFi.Helpers.SignalClassification.ParseBand(m.Radio!), m.Channel,
+                        link.Mlo.FirstOrDefault(x => x.Radio == m.Radio)?.WidthMhz, m.TxKbps, m.RxKbps);
+                continue;
+            }
+            // An uplink that names no radio is still judged, on a band of its own.
+            var band = string.IsNullOrEmpty(link.MeshRadio) ? NetworkOptimizer.WiFi.Models.RadioBand.Unknown : NetworkOptimizer.WiFi.Helpers.SignalClassification.ParseBand(link.MeshRadio);
+            foreach (var own in hour.Where(h => h.Member < 0))
+                Add(hour.Key, band, null, null, own.TxKbps, own.RxKbps);
+        }
+        return result;
+    }
+
+    private static LinkFinding MeshFinding(LinkEvidence ev, string cls, string body, double points, int detector = Detectors.MeshUplink, DateTime? onset = null) => new()
     {
         Detector = detector,
         LinkId = ev.Link.Id,
@@ -769,6 +810,7 @@ public static class LanHealthDetectors
         Body = body,
         Chips = [ev.Link.Kind == LinkKind.FabricMeshMlo ? "Fabric · Mesh MLO" : "Fabric · Mesh", ImpactChip(ev.Link)],
         Points = points,
+        Onset = onset,
     };
 
     // ---- 13 Out-of-character utilization ----

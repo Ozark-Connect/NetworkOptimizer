@@ -10,6 +10,10 @@ namespace NetworkOptimizer.Web.Services.Firmware;
 /// <param name="Console">The console as it answered at plan time, or null when it did not.</param>
 /// <param name="UniFiOsPinned">True when the UniFi OS target is a build chosen by hand.</param>
 /// <param name="NetworkAppPinned">True when the Network application target is a build chosen by hand.</param>
+/// <param name="PinnedMacs">
+/// The devices a pin names, when it names any: the plan installs it on them alone, with no console
+/// update, and their stored exclusions do not apply, because naming a device overrides a standing rule.
+/// </param>
 public sealed record RolloutPlanInputs(
     RolloutPlanningContext Context,
     FirmwareTimingEstimator Estimator,
@@ -21,7 +25,12 @@ public sealed record RolloutPlanInputs(
     string? NetworkAppPackageUrl = null,
     bool NetworkAppChannelRefused = false,
     bool UniFiOsChannelRefused = false,
-    IReadOnlyList<string>? StagingNotes = null);
+    IReadOnlyList<string>? StagingNotes = null,
+    IReadOnlyList<string>? PinnedMacs = null)
+{
+    /// <summary>True when a pin names its devices.</summary>
+    public bool PinnedDevicesOnly => PinnedMacs is { Count: > 0 };
+}
 
 /// <summary>
 /// The one path a plan is built through, wizard and autopilot alike: refresh the catalog, freeze
@@ -124,7 +133,8 @@ public static class RolloutPlanComposer
             appPinned ? pin!.Url : await KnownNetworkPackageUrlAsync(sharedCatalog, packages?.Platform, console, cancellationToken),
             staging.AppRefused,
             staging.OsRefused,
-            staging.Notes);
+            staging.Notes,
+            PinnedMacs: pin is { Kind: FirmwareUrlKind.Device, Macs.Count: > 0 } ? pin.Macs : null);
     }
 
     /// <summary>
@@ -170,8 +180,17 @@ public static class RolloutPlanComposer
         switch (pin.Kind)
         {
             case FirmwareUrlKind.Device:
-                var models = new HashSet<string>(pin.DeviceModels, StringComparer.OrdinalIgnoreCase);
-                foreach (var device in context.Devices.Where(d => models.Contains(d.Model)))
+                // A pin naming its devices is a deploy to them alone: every other pending upgrade waits.
+                if (pin.Macs is { Count: > 0 })
+                {
+                    foreach (var device in context.Devices.Where(d => !pin.Covers(d.Mac, d.Model)))
+                    {
+                        images.RemoveAll(i => string.Equals(i.Mac, device.Mac, StringComparison.OrdinalIgnoreCase));
+                        device.ToVersion = null;
+                        device.Upgradable = false;
+                    }
+                }
+                foreach (var device in context.Devices.Where(d => pin.Covers(d.Mac, d.Model)))
                 {
                     if (FirmwareTimingEstimator.Classify(device) == FirmwareDeviceClass.CellularModem) continue;
 
@@ -926,8 +945,9 @@ public static class RolloutPlanComposer
             CurrentConsoleChannel = inputs.CurrentChannel,
             Neighbors = inputs.Context.Neighbors,
             AdditionalExcludedMacs = additionalExcludedMacs ?? [],
-            NetworkAppUpdateAvailable = !inputs.NetworkAppChannelRefused && HasNetworkAppUpdate(inputs.Console),
-            UniFiOsUpdateAvailable = !inputs.UniFiOsChannelRefused && HasUniFiOsUpdate(inputs.Console, settings.EffectiveUniFiOsChannel),
+            ExclusionExemptMacs = inputs.PinnedMacs ?? [],
+            NetworkAppUpdateAvailable = !inputs.PinnedDevicesOnly && !inputs.NetworkAppChannelRefused && HasNetworkAppUpdate(inputs.Console),
+            UniFiOsUpdateAvailable = !inputs.PinnedDevicesOnly && !inputs.UniFiOsChannelRefused && HasUniFiOsUpdate(inputs.Console, settings.EffectiveUniFiOsChannel),
             NetworkAppFromVersion = inputs.Console?.NetworkApplication?.Version,
             NetworkAppToVersion = inputs.Console?.NetworkApplication?.UpdateAvailable,
             UniFiOsFromVersion = inputs.Console?.InstalledOsVersion,

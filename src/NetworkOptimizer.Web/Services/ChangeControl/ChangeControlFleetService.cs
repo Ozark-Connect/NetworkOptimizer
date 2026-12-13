@@ -370,8 +370,8 @@ public sealed class ChangeControlFleetService : IChangeControlFleetService
                     SiteSlug = site.Slug,
                     SiteName = site.Name,
                     At = now,
-                    Title = $"{siteView.DriftObjects} objects drifted from the Baseline",
-                    Detail = "Return to Baseline opens a plan; Accept as Baseline keeps them.",
+                    Title = $"{TimeFormatHelper.Pluralize(siteView.DriftObjects.Value, "object")} drifted from the Baseline",
+                    Detail = $"Return to Baseline opens a plan; Accept as Baseline keeps {(siteView.DriftObjects == 1 ? "it" : "them")}.",
                 });
 
             // Drafts too: Save Draft is how a plan is kept for later, and this is where it is found again.

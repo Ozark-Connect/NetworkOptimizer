@@ -302,6 +302,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     private static bool IsSettled(FirmwareRolloutStep step) => step.State
         is FirmwareRolloutStepState.LitmusPassed
         or FirmwareRolloutStepState.RegressionFlagged
+        or FirmwareRolloutStepState.CheckFlagged
         or FirmwareRolloutStepState.Failed
         or FirmwareRolloutStepState.SkippedExcluded
         or FirmwareRolloutStepState.AbortedSku
@@ -745,7 +746,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         var step = steps.FirstOrDefault(s => s.Id == stepId);
         if (step == null) return false;
 
-        if (step.State is not (FirmwareRolloutStepState.LitmusPassed or FirmwareRolloutStepState.RegressionFlagged))
+        if (!IsUpgraded(step))
         {
             _logger.LogWarning(
                 "Not rolling back {Device} on site {Site}: the step is {State}, not an upgraded one",
@@ -2645,10 +2646,15 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         CancellationToken cancellationToken,
         bool healthCheckFailed = false)
     {
-        step.State = FirmwareRolloutStepState.Failed;
+        // A device that failed only the post-upgrade check is on its target build: it did not fail
+        // to upgrade, so it is flagged. Its model still stops here.
+        step.State = healthCheckFailed ? FirmwareRolloutStepState.CheckFlagged : FirmwareRolloutStepState.Failed;
         step.Error = error;
         await PersistStepAsync(step, cancellationToken);
-        _logger.LogError("{Device} on site {Site} failed its upgrade: {Error}", step.DeviceName, _siteSlug, error);
+        if (healthCheckFailed)
+            _logger.LogWarning("{Device} on site {Site} upgraded but failed its post-upgrade check: {Error}", step.DeviceName, _siteSlug, error);
+        else
+            _logger.LogError("{Device} on site {Site} failed its upgrade: {Error}", step.DeviceName, _siteSlug, error);
 
         await AbortSkuAsync(document, steps, step, error, cancellationToken, healthCheckFailed);
     }
@@ -2767,8 +2773,9 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         var settings = await _repositories.UseAsync((r, c) => r.GetSettingsAsync(c), cancellationToken);
         var window = ResourceWindowFor(settings);
 
+        // Flagged devices are on their new build too, so they get the same soak comparison.
         var due = steps.Where(s =>
-            s.State is FirmwareRolloutStepState.LitmusPassed
+            s.State is FirmwareRolloutStepState.LitmusPassed or FirmwareRolloutStepState.CheckFlagged
             && s.PostStatsJson == null
             && s.BackAt is DateTime back
             && Now >= back + CoolDownFor(s) + window);
@@ -2780,7 +2787,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             step.PostStatsJson = JsonSerializer.Serialize(post);
 
             var comparison = LitmusThresholds.Compare(ParseStats(step.PreStatsJson), post);
-            if (comparison.Verdict == ResourceComparisonVerdict.Regression)
+            if (comparison.Verdict == ResourceComparisonVerdict.Regression && step.State == FirmwareRolloutStepState.LitmusPassed)
                 step.State = FirmwareRolloutStepState.RegressionFlagged;
 
             await PersistStepAsync(step, cancellationToken);
@@ -2865,6 +2872,10 @@ public class FirmwareRolloutOrchestrator : BackgroundService
 
     private static bool IsPassed(FirmwareRolloutStep step) => step.State
         is FirmwareRolloutStepState.LitmusPassed or FirmwareRolloutStepState.RegressionFlagged;
+
+    /// <summary>On its target build, whether or not the post-upgrade check objected.</summary>
+    private static bool IsUpgraded(FirmwareRolloutStep step) =>
+        IsPassed(step) || step.State == FirmwareRolloutStepState.CheckFlagged;
 
     // --- Waves ---------------------------------------------------------------------------------
 
@@ -3279,7 +3290,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         // Don't ClearSite here: devices may still be reconnecting after the final console
         // cycle (OS or Network app restart). The WindowFreshness lapse handles it.
 
-        var upgraded = steps.Count(IsPassed);
+        var upgraded = steps.Count(IsUpgraded);
         var failed = steps.Count(s => s.State == FirmwareRolloutStepState.Failed);
         var dropped = steps.Count(s => s.State == FirmwareRolloutStepState.AbortedSku);
         var nothingToSoak = upgraded == 0 && !ConsoleSurfaceUpdated(document);
@@ -3404,8 +3415,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         // Due when the comparisons are in, not on a clock of its own: every upgraded device has
         // been measured over its own soak window, so there is nothing left to wait for. Waiting
         // past that only delayed a report whose numbers were already final.
-        var measured = steps.Where(s => s.State is FirmwareRolloutStepState.LitmusPassed
-            or FirmwareRolloutStepState.RegressionFlagged).ToList();
+        var measured = steps.Where(IsUpgraded).ToList();
         if (measured.Count > 0 && measured.Any(s => s.PostStatsJson == null))
             return;
 
@@ -3449,8 +3459,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             await RunDueResourceComparisonsAsync(steps, plan, ParseDocument(plan), cancellationToken);
 
             var settings = await _repositories.UseAsync((r, c) => r.GetSettingsAsync(c), cancellationToken);
-            var measured = steps.Where(s => s.State is FirmwareRolloutStepState.LitmusPassed
-                or FirmwareRolloutStepState.RegressionFlagged).ToList();
+            var measured = steps.Where(IsUpgraded).ToList();
 
             // No Report Ready alert: the person who ended it is looking at the report.
             await BuildSoakReportAsync(plan, steps, ParseDocument(plan), settings, measured, announce: false, cancellationToken);

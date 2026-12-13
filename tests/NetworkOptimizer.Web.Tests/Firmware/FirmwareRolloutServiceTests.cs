@@ -265,6 +265,63 @@ public class FirmwareRolloutServiceTests
     }
 
     [Fact]
+    public async Task BuildPreviewAsync_APinScopedToOneDevicePlansThatDeviceAlone()
+    {
+        // Every other device has an offer of its own (1.1.0); none of them may join this plan.
+        using var harness = HarnessWithTwoAps();
+        harness.Planning.Devices.Add(Ap("aa:bb:cc:dd:ee:03", "AP 3", model: "SKU-AP2"));
+        harness.Planning.Devices.Add(Ap("aa:bb:cc:dd:ee:05", "AP 5", model: "SKU-OTHER"));
+        var pin = new RolloutBuildPin(FirmwareUrlKind.Device, "SKU-AP1", "0.9.8", "https://example.test/family-0.9.8.bin",
+            ["SKU-AP1", "SKU-AP2"], Macs: [ApMac]);
+
+        var preview = await harness.Service.BuildPreviewAsync(Settings(), pin: pin);
+
+        LiveMacs(preview).Should().Equal(ApMac);
+        preview.Plan.Waves.SelectMany(w => w.Steps).Single().ToVersion.Should().Be("0.9.8");
+        preview.Plan.TargetImages.Should().ContainSingle().Which.Mac.Should().Be(ApMac);
+    }
+
+    [Fact]
+    public async Task BuildPreviewAsync_APinScopedToOneDeviceOverridesThatDevicesExclusion()
+    {
+        using var harness = HarnessWithTwoAps();
+        var pin = new RolloutBuildPin(FirmwareUrlKind.Device, "SKU-AP1", "0.9.8", "https://example.test/SKU-AP1-0.9.8.bin",
+            Macs: [ApMac]);
+        var settings = Settings(s => s.ExclusionsJson = $"{{\"macs\":[\"{ApMac}\",\"{PeerMac}\"]}}");
+
+        var preview = await harness.Service.BuildPreviewAsync(settings, pin: pin);
+
+        LiveMacs(preview).Should().Equal(ApMac);
+        settings.ExclusionsJson.Should().Contain(ApMac, "the standing exclusion stays stored");
+    }
+
+    [Fact]
+    public async Task BuildPreviewAsync_AnUnscopedPinKeepsExclusions()
+    {
+        using var harness = HarnessWithTwoAps();
+        var pin = new RolloutBuildPin(FirmwareUrlKind.Device, "SKU-AP1", "0.9.8", "https://example.test/SKU-AP1-0.9.8.bin");
+
+        var preview = await harness.Service.BuildPreviewAsync(
+            Settings(s => s.ExclusionsJson = $"{{\"macs\":[\"{ApMac}\"]}}"), pin: pin);
+
+        LiveMacs(preview).Should().NotContain(ApMac);
+    }
+
+    [Fact]
+    public async Task BuildPreviewAsync_APinScopedToOneDevicePlansNoConsoleUpdate()
+    {
+        using var harness = CloudGatewayHarness();
+        var pin = new RolloutBuildPin(FirmwareUrlKind.Device, "SKU-AP1", "0.9.8", "https://example.test/SKU-AP1-0.9.8.bin",
+            Macs: [ApMac]);
+
+        var preview = await harness.Service.BuildPreviewAsync(EarlyAccessOs(), pin: pin);
+
+        preview.Plan.IncludesUniFiOsUpdate.Should().BeFalse();
+        preview.Plan.IncludesUniFiNetworkUpdate.Should().BeFalse();
+        LiveMacs(preview).Should().Equal(ApMac);
+    }
+
+    [Fact]
     public async Task BuildPreviewAsync_APinnedDeviceBuildAlreadyInstalledPlansNothingForThatModel()
     {
         using var harness = HarnessWithTwoAps();

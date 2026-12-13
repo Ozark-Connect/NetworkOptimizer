@@ -1,3 +1,4 @@
+using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using FluentAssertions;
 using NetworkOptimizer.Core.Enums;
@@ -200,9 +201,9 @@ public class LinkDetectorTests
     [Fact]
     public void Optics_DriftHeatOrLowPower()
     {
-        LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -9; s.RxBest = -5; }))!.Body.Should().StartWith("SFP receive power is 4 dB below its best this week (-9 dBm).");
-        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -26))!.Body.Should().StartWith("SFP receive power is -26 dBm.");
-        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 80))!.Body.Should().Contain("The module runs at 80 °C.");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -9; s.RxBest = -5; }))!.Body.Should().StartWith("Receive power: -9 dBm, 4 dB below this week's best\n");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -26))!.Body.Should().StartWith("Receive power: -26 dBm\n");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 80))!.Body.Should().Contain("Module temperature: 80 °C\n");
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -6; s.RxBest = -5; s.Temp = 50; })).Should().BeNull();
     }
 
@@ -213,7 +214,7 @@ public class LinkDetectorTests
         LanHealthDetectors.Optics(Ev(Fabric(), s => s.RxBest = -2)).Should().BeNull("a best with no reading now is no drift");
         LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -12)).Should().BeNull("no best to drift from, and not low");
         LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 74.9)).Should().BeNull();
-        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 75))!.Body.Should().Be("The module runs at 75 °C. Clean the connectors or check the fiber's bends.");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Temp = 75))!.Body.Should().Be("Module temperature: 75 °C\nClean the connectors or check the fiber's bends");
     }
 
     [Fact]
@@ -222,9 +223,9 @@ public class LinkDetectorTests
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -7.9; s.RxBest = -5; })).Should().BeNull("2.9 dB is inside the 3 dB band");
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -8; s.RxBest = -5; })).Should().NotBeNull();
         LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -24.9)).Should().BeNull();
-        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -25))!.Body.Should().StartWith("SFP receive power is -25 dBm.");
+        LanHealthDetectors.Optics(Ev(Fabric(), s => s.Rx = -25))!.Body.Should().StartWith("Receive power: -25 dBm\n");
         LanHealthDetectors.Optics(Ev(Fabric(), s => { s.Rx = -28; s.RxBest = -20; s.Temp = 78; }))!.Body
-            .Should().Be("SFP receive power is 8 dB below its best this week (-28 dBm). The module runs at 78 °C. Clean the connectors or check the fiber's bends.");
+            .Should().Be("Receive power: -28 dBm, 8 dB below this week's best\nModule temperature: 78 °C\nClean the connectors or check the fiber's bends");
     }
 
     // ---- Below capability ----
@@ -317,20 +318,54 @@ public class LinkDetectorTests
         Id = "mesh", Kind = mlo is { Count: > 1 } ? LinkKind.FabricMeshMlo : LinkKind.FabricMesh,
         Upstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:10", DeviceName = "AP Parent", DeviceType = DeviceType.AccessPoint },
         Downstream = new LinkEnd { DeviceMac = "aa:bb:cc:00:00:20", DeviceName = "AP Child", DeviceType = DeviceType.AccessPoint },
-        UplinkDepth = depth, Mlo = mlo ?? [],
+        UplinkDepth = depth, Mlo = mlo ?? [], MeshRadio = "na",
     };
 
     private static List<string> MeshClasses(LinkEvidence ev) => LanHealthDetectors.Mesh(ev).Select(f => f.Class).ToList();
 
     [Fact]
-    public void Mesh_SignalAndRateAgainstTheirOwnNormal()
+    public void Mesh_SignalAgainstItsOwnNormal_AndTheRateAsARadioRateDrop()
     {
         var ev = Ev(MeshLink(), s =>
         {
-            s.MeshBaseline.AddRange(Enumerable.Range(0, 24).Select(i => new MeshReading(T0.AddHours(-i), -50, 866_000, 1, "p1")));
+            s.MeshBaseline.AddRange(Enumerable.Range(1, 24).Select(i => new MeshReading(T0.AddHours(-i), -50, 866_000, 1, "p1")));
             s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -60, 300_000, 1, "p1")));
         });
-        MeshClasses(ev).Should().Equal("Mesh Signal Drop", "Mesh Rate Drop");
+        MeshClasses(ev).Should().Equal("Mesh Signal Drop");
+        var rate = LanHealthDetectors.RadioRate(ev, FindingText.Utc).Single();
+        rate.Class.Should().Be(RadioRateText.MeshClass);
+        rate.Title.Should().Be("Mesh Rate Drop: AP Parent to AP Child");
+        rate.Body.Should().StartWith("Degraded since Nov 21 00:00 UTC").And.EndWith("\n5 GHz mesh: 300 Mbps, 35% of normal 866 Mbps");
+        rate.Points.Should().Be(15, "a single-radio backhaul at under half its rate scores as Mesh Rate Drop did");
+        rate.Severity.Should().Be(FindingSeverity.Warning);
+        rate.Onset.Should().Be(T0);
+        rate.ClearedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public void RadioRate_OnsetIsTheFirstHourOfTheLowRun()
+    {
+        var ev = Ev(MeshLink(), s =>
+        {
+            s.MeshBaseline.AddRange(Enumerable.Range(1, 30).Select(i => new MeshReading(T0.AddHours(-i), -45, i <= 2 ? 2_000_000 : 6_000_000, 1, "p1")));
+            s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -45, 2_000_000, 1, "p1")));
+        });
+        LanHealthDetectors.RadioRate(ev, FindingText.Utc).Single().Onset.Should().Be(T0.AddHours(-2));
+    }
+
+    [Fact]
+    public void RadioRate_BackToNormal_ListsAsResolvedWithItsSpan_AndScoresNothing()
+    {
+        var ev = Ev(MeshLink(), s =>
+        {
+            s.MeshBaseline.AddRange(Enumerable.Range(1, 24).Select(i => new MeshReading(T0.AddHours(-i), -45, 866_000, 1, "p1")));
+            s.Mesh.AddRange(Enumerable.Range(0, 6).Select(i => new MeshReading(T0.AddHours(i), -45, i < 3 ? 300_000 : 860_000, 1, "p1")));
+        });
+        var rate = LanHealthDetectors.RadioRate(ev, FindingText.Utc).Single();
+        rate.ClearedAt.Should().Be(T0.AddHours(3));
+        rate.Points.Should().Be(0);
+        rate.Severity.Should().Be(FindingSeverity.Info);
+        rate.Body.Split('\n').Should().Equal("Degraded: Nov 21 00:00 UTC - Nov 21 03:00 UTC (3 hours)", "5 GHz mesh: 300 Mbps, 35% of normal 866 Mbps");
     }
 
     [Fact]
@@ -360,43 +395,56 @@ public class LinkDetectorTests
             s.Mesh.AddRange(Enumerable.Range(0, 3).Select(i => new MeshReading(T0.AddHours(i), -45, 4_323_600, 2, "p1", recent(i))));
         });
 
+    private static List<LinkFinding> MloRate(LinkEvidence ev) => LanHealthDetectors.RadioRate(ev, FindingText.Utc).ToList();
+
     [Fact]
-    public void MloLinkRateDrop_EachLinkAtItsOwnNormal_IsBalancedWhateverTheBandGap()
+    public void RadioRate_EachMloLinkAtItsOwnNormal_IsBalancedWhateverTheBandGap()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 4_323_600))).Should().BeNull();
+        MloRate(MloEv(_ => Rates(2_161_800, 4_323_600))).Should().BeEmpty();
         // A narrower 6 GHz link with a lower rate than its partner is still at its own normal.
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_200_000, 80), _ => Rates(2_161_800, 1_200_000, 80))).Should().BeNull();
+        MloRate(MloEv(_ => Rates(2_161_800, 1_200_000, 80), _ => Rates(2_161_800, 1_200_000, 80))).Should().BeEmpty();
     }
 
     [Fact]
-    public void MloLinkRateDrop_OneLinkFallsWhileItsPartnerHolds_NamesIt()
+    public void RadioRate_OneMloLinkFallsWhileItsPartnerHolds_NamesIt()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000))).Should()
-            .Be("The 6 GHz link runs at 1.3 Gbps, 30% of its normal 4.3 Gbps. The 5 GHz link is at its normal.");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(650_000, 4_323_600))).Should()
-            .Be("The 5 GHz link runs at 650 Mbps, 30% of its normal 2.2 Gbps. The 6 GHz link is at its normal.");
+        var six = MloRate(MloEv(_ => Rates(2_161_800, 1_300_000))).Single();
+        six.Body.Split('\n').Skip(1).Should().Equal("6 GHz mesh: 1.3 Gbps, 30% of normal 4.3 Gbps", "5 GHz mesh: normal");
+        six.Body.Should().StartWith("Degraded since Nov 21 00:00 UTC");
+        six.Points.Should().Be(0, "one MLO link low while the other carries the traffic costs nothing, as MLO Link Rate Drop did");
+        six.Severity.Should().Be(FindingSeverity.Warning);
+        MloRate(MloEv(_ => Rates(650_000, 4_323_600))).Single().Body.Should()
+            .Contain("\n5 GHz mesh: 650 Mbps, 30% of normal 2.2 Gbps\n6 GHz mesh: normal");
     }
 
     [Fact]
-    public void MloLinkRateDrop_NeedsAFallBelowHalfAndAHealthyPartner()
+    public void RadioRate_MloNeedsAFallBelowHalfAndAHealthyPartner()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 2_400_000))).Should().BeNull("55% of normal is not below half");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(1_080_000, 2_161_800))).Should().BeNull("both fell together: Mesh Signal Drop covers it");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(1_600_000, 1_300_000))).Should().BeNull("the partner at 74% is not at its normal");
+        MloRate(MloEv(_ => Rates(2_161_800, 2_400_000))).Should().BeEmpty("55% of normal is not below half");
+        MloRate(MloEv(_ => Rates(1_080_000, 2_161_800))).Should().BeEmpty("both fell together: Mesh Signal Drop covers it");
+        MloRate(MloEv(_ => Rates(1_600_000, 1_300_000))).Should().BeEmpty("the partner at 74% is not at its normal");
     }
 
     [Fact]
-    public void MloLinkRateDrop_OneLowHourIsNotEnough()
+    public void RadioRate_MloOnsetIsTheFirstHourOfTheLowRun()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(i => i == 2 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600))).Should().BeNull();
+        // Normal 4.3 Gbps on 6 GHz until three hours before T0, then low through the window.
+        var ev = MloEv(_ => Rates(2_161_800, 1_300_000), i => i <= 3 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600), normalHours: 30);
+        MloRate(ev).Single().Onset.Should().Be(T0.AddHours(-3));
     }
 
     [Fact]
-    public void MloLinkRateDrop_ANewChannelOrWidthStartsANewNormal()
+    public void RadioRate_OneLowHourIsNotEnough()
     {
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 2_000_000, 160))).Should().BeNull("320 to 160 MHz has no normal yet");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000, sixChannel: 37))).Should().BeNull("a new channel has no normal yet");
-        LanHealthDetectors.MloLinkRateDrop(MloEv(_ => Rates(2_161_800, 1_300_000), normalHours: 23)).Should().BeNull("under a day of normal");
+        MloRate(MloEv(i => i == 2 ? Rates(2_161_800, 1_300_000) : Rates(2_161_800, 4_323_600))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RadioRate_ANewChannelOrWidthStartsANewNormal()
+    {
+        MloRate(MloEv(_ => Rates(2_161_800, 2_000_000, 160))).Should().BeEmpty("320 to 160 MHz has no normal yet");
+        MloRate(MloEv(_ => Rates(2_161_800, 1_300_000, sixChannel: 37))).Should().BeEmpty("a new channel has no normal yet");
+        MloRate(MloEv(_ => Rates(2_161_800, 1_300_000), normalHours: 23)).Should().BeEmpty("under a day of normal");
     }
 
     [Fact]
@@ -429,7 +477,7 @@ public class LinkDetectorTests
     [Fact]
     public void Mesh_RunsBothMloFindingsUnderTheirOwnNames()
     {
-        var rate = LanHealthDetectors.Mesh(MloEv(_ => Rates(2_161_800, 1_300_000))).Single(f => f.Class == "MLO Link Rate Drop");
+        var rate = LanHealthDetectors.RadioRate(MloEv(_ => Rates(2_161_800, 1_300_000)), FindingText.Utc).Single(f => f.Class == RadioRateText.MloClass);
         rate.Points.Should().Be(0);
         var signal = LanHealthDetectors.Mesh(SigEv(-43, -66)).Single(f => f.Class == "MLO Signal Mismatch");
         signal.Points.Should().Be(0);
@@ -677,7 +725,7 @@ public class LinkDetectorTests
         var port = new PortConfig { LinkDebounce = "Auto", Eee = true };
         var ev = Ev(Fabric(port: port), s => s.Hours.AddRange(Enumerable.Range(0, 6).Select(i => Hour(i, meanIn: i < 4 ? 50_000 : 400e6))));
         var f = LanHealthDetectors.LinkDrops(ev, [Drop(1, true), Drop(2, true), Drop(3, false), Drop(5, false)], FindingText.Utc)!;
-        f.Body.Should().Contain("Link Debounce is Auto on this port, so the switch's own drop count can miss short drops.");
+        f.Body.Should().Contain("Link Debounce: Auto, so the switch's own count can miss short drops");
         f.EeeTest.Should().BeTrue();
         f.IdleDrops.Should().BeTrue("three of four drops came in idle hours");
         var quiet = LanHealthDetectors.LinkDrops(Ev(Fabric(port: new PortConfig { LinkDebounce = "Off" })), [Drop(1, true), Drop(2, true), Drop(3, true)], FindingText.Utc)!;
@@ -685,6 +733,53 @@ public class LinkDetectorTests
         quiet.EeeTest.Should().BeFalse();
     }
 
+    [Fact]
+    public void SpeedKeepsDropping_IgnoresARunThatStartedWithASpeedSettingChange()
+    {
+        var link = Fabric(2500);
+        // Two spells at 1G, each starting as the port's speed was set: the setting, not a drop.
+        var hours = Enumerable.Range(0, 168).Select(i => (link.Id, T0.AddHours(i), i is >= 10 and < 40 or >= 100 and < 130 ? 1000 : 2500)).ToList();
+        LanHealthReportBuilder.SpeedHistories([link], hours)[link.Id].DegradedEpisodes.Should().Be(2, "without the records every drop counts");
+        var changes = new Dictionary<string, List<DateTime>> { [link.Id] = [T0.AddHours(10).AddMinutes(20), T0.AddHours(40), T0.AddHours(100).AddMinutes(45)] };
+        LanHealthReportBuilder.SpeedHistories([link], hours, changes)[link.Id].DegradedEpisodes.Should().Be(0);
+        // Set to 1 Gbps, but it fell to 100 Mbps for three hours inside the spell: that is still a drop.
+        var fell = hours.Select(h => (h.Item1, h.Item2, h.Item2 >= T0.AddHours(20) && h.Item2 < T0.AddHours(23) ? 100 : h.Item3)).ToList();
+        LanHealthReportBuilder.SpeedHistories([link], fell, changes)[link.Id].DegradedEpisodes.Should().Be(1);
+        // A drop days after the setting went back to auto-negotiation is a drop.
+        var later = hours.Select(h => (h.Item1, h.Item2, h.Item2 >= T0.AddHours(150) && h.Item2 < T0.AddHours(153) ? 1000 : h.Item3)).ToList();
+        LanHealthReportBuilder.SpeedHistories([link], later, changes)[link.Id].DegradedEpisodes.Should().Be(1);
+    }
+
+    [Fact]
+    public void SpeedKeepsDropping_APortSetByHandNow_LeavesOutItsTrailingRunAtThatSpeed()
+    {
+        var link = Fabric(1000, forced: true);
+        var hours = Enumerable.Range(0, 48).Select(i => (link.Id, T0.AddHours(i), i >= 30 ? 1000 : 2500)).ToList();
+        LanHealthReportBuilder.SpeedHistories([link], hours)[link.Id].DegradedEpisodes.Should().Be(0);
+        LanHealthReportBuilder.SpeedHistories([Fabric(1000)], hours)[link.Id].DegradedEpisodes.Should().Be(1, "on auto-negotiation the fall to 1G is a drop");
+    }
+
+    [Fact]
+    public void SpeedSettingChanges_ReadsSpeedAutonegAndProfileOnEitherPort_AndTheProfilesSpeed()
+    {
+        var link = Fabric(port: new PortConfig { PortProfileId = "prof" });
+        var macById = new Dictionary<string, string> { ["sw"] = "aa:bb:cc:00:00:02", ["ap"] = "aa:bb:cc:00:00:03", ["other"] = "aa:bb:cc:00:00:09" };
+        static string Field(string path) => $$"""[{"Path":"{{path}}","Label":"x","Old":"a","New":"b"}]""";
+        var objects = new List<ConfigChangeObject>
+        {
+            new() { ChangeId = 1, Collection = "device", ObjectId = "sw", FieldsJson = Field("port_overrides[port_idx=5].speed") },
+            new() { ChangeId = 2, Collection = "device", ObjectId = "sw", FieldsJson = Field("port_overrides[port_idx=5].autoneg") },
+            new() { ChangeId = 3, Collection = "device", ObjectId = "ap", FieldsJson = Field("port_overrides[port_idx=1].portconf_id") },
+            new() { ChangeId = 4, Collection = "portconf", ObjectId = "prof", FieldsJson = Field("speed") },
+            new() { ChangeId = 5, Collection = "device", ObjectId = "sw", FieldsJson = Field("port_overrides[port_idx=6].speed") },
+            new() { ChangeId = 6, Collection = "device", ObjectId = "other", FieldsJson = Field("port_overrides[port_idx=5].speed") },
+            new() { ChangeId = 7, Collection = "portconf", ObjectId = "prof2", FieldsJson = Field("speed") },
+            new() { ChangeId = 8, Collection = "device", ObjectId = "sw", FieldsJson = Field("port_overrides[port_idx=5].name") },
+            new() { ChangeId = 9, Collection = "device", ObjectId = "sw", FieldsJson = "port_overrides[port_idx=5].speed: not json" },
+        };
+        var at = Enumerable.Range(1, 9).ToDictionary(i => i, i => T0.AddHours(i));
+        LanHealthEngine.SpeedSettingChanges(link, at, objects, macById).Should().Equal(T0.AddHours(1), T0.AddHours(2), T0.AddHours(3), T0.AddHours(4));
+    }
     [Fact]
     public void SpeedKeepsDropping_UsesConfigOptimizersWanCheckOnTheLinksHourlySpeeds()
     {
