@@ -76,7 +76,7 @@ public class ThreatEventCompactionTests : IDisposable
 
         var r = await _repository.CompactEventsAsync(Cutoff);
 
-        r.Should().BeEquivalentTo(new { RowsBefore = 3, RowsAfter = 1, Hours = 1, HoursPending = 1 });
+        r.Should().BeEquivalentTo(new { RowsBefore = 3, RowsAfter = 1, Batches = 1, ResumeFrom = (DateTime?)null });
         var row = Rows().Should().ContainSingle().Subject;
         row.Timestamp.Should().Be(T0.AddMinutes(5));
         row.LastSeen.Should().Be(T0.AddMinutes(50));
@@ -162,21 +162,35 @@ public class ThreatEventCompactionTests : IDisposable
 
         var r = await _repository.CompactEventsAsync(Cutoff);
 
-        r.HoursPending.Should().Be(0);
+        r.RowsBefore.Should().Be(0);
         Json(Rows()).Should().Be(rows);
     }
 
     [Fact]
-    public async Task A_spent_budget_leaves_the_hours_for_the_next_run()
+    public async Task A_spent_budget_leaves_the_rest_for_the_next_run()
     {
         Seed(Flow(5), Flow(6), Flow(65), Flow(66));
 
-        var first = await _repository.CompactEventsAsync(Cutoff, TimeSpan.Zero);
-        var second = await _repository.CompactEventsAsync(Cutoff, TimeSpan.FromMinutes(1));
+        var first = await _repository.CompactEventsAsync(Cutoff, budget: TimeSpan.Zero);
+        var second = await _repository.CompactEventsAsync(Cutoff, first.ResumeFrom, TimeSpan.FromMinutes(1));
 
-        first.Should().BeEquivalentTo(new { Hours = 0, HoursPending = 2, HoursLeft = 2 });
-        second.Should().BeEquivalentTo(new { Hours = 2, HoursPending = 2, HoursLeft = 0 });
+        first.Should().BeEquivalentTo(new { Batches = 0, ResumeFrom = (DateTime?)T0 });
+        second.Should().BeEquivalentTo(new { RowsBefore = 4, RowsAfter = 2, Batches = 1, ResumeFrom = (DateTime?)null });
         Rows().Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Small_batches_end_on_whole_hours_and_resume_where_they_stopped()
+    {
+        // Hours 0, 1, and 3 each hold three same-key rows; with two rows a batch, no batch may split an hour.
+        // Batches: hour 0, hour 1, hours 2-3, then the empty rest up to the cutoff.
+        Seed(Flow(5), Flow(6), Flow(7), Flow(65), Flow(66), Flow(67), Flow(185), Flow(186), Flow(187), Flow(361));
+        var repo = new ThreatRepository(_db, NullLogger<ThreatRepository>.Instance) { CompactionBatchRows = 2 };
+
+        var all = await repo.CompactEventsAsync(Cutoff);
+
+        all.Should().BeEquivalentTo(new { RowsBefore = 9, RowsAfter = 3, Batches = 4, ResumeFrom = (DateTime?)null });
+        Rows().Where(e => e.Timestamp < Cutoff).Select(e => e.Occurrences).Should().Equal(3, 3, 3);
     }
 
     [Fact]

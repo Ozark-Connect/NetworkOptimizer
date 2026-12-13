@@ -838,101 +838,92 @@ public class ThreatRepository : IThreatRepository
         }
     }
 
-    public async Task<ThreatCompactionResult> CompactEventsAsync(DateTime before, TimeSpan? budget = null,
-        CancellationToken cancellationToken = default)
+    public async Task<ThreatCompactionResult> CompactEventsAsync(DateTime before, DateTime? from = null,
+        TimeSpan? budget = null, CancellationToken cancellationToken = default)
     {
         var started = System.Diagnostics.Stopwatch.StartNew();
         // Whole hours only, so the cutoff never splits an hour between two runs.
-        before = new DateTime(before.Year, before.Month, before.Day, before.Hour, 0, 0, DateTimeKind.Utc);
-        var serverPorts = string.Join(",", FlowInterestFilter.ServerPorts.Order());
+        before = StartOfHour(before);
+        var cursor = from is { } resume ? StartOfHour(resume) : await _context.ThreatEvents
+            .Where(e => e.EventSource == EventSource.TrafficFlow && e.Timestamp < before)
+            .Select(e => (DateTime?)e.Timestamp).MinAsync(cancellationToken) is { } oldest ? StartOfHour(oldest) : before;
 
-        // Hours holding at least one key with two or more rows. Mirrors FoldKey: SQLite groups NULLs together as
-        // the tuple comparison does. Ports are int literals from a constant set.
-#pragma warning disable EF1002
-        var hours = await _context.Database.SqlQueryRaw<string>(
-            $$"""
-            SELECT Hour AS Value FROM (
-                SELECT strftime('%Y-%m-%d %H:00:00', Timestamp) AS Hour
-                FROM ThreatEvents
-                WHERE EventSource = {0} AND Timestamp < {1}
-                GROUP BY Hour, SourceIp, DestIp, DestPort, Protocol, Action, SignatureId, SignatureName, Category,
-                    Severity, KillChainStage, Domain, Direction, Service, PatternId,
-                    CASE WHEN SourcePort IN ({{serverPorts}}) THEN SourcePort ELSE 0 END
-                HAVING COUNT(*) > 1)
-            GROUP BY Hour
-            ORDER BY Hour
-            """, (int)EventSource.TrafficFlow, before)
-            .ToListAsync(cancellationToken);
-#pragma warning restore EF1002
-
-        var result = new ThreatCompactionResult { HoursPending = hours.Count };
-        foreach (var hourText in hours)
+        var result = new ThreatCompactionResult();
+        while (cursor < before)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (started.Elapsed >= budget) break;
-            var start = DateTime.SpecifyKind(DateTime.Parse(hourText, System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc);
-            var (folded, kept) = await CompactHourAsync(start, start.AddHours(1), cancellationToken);
-            result = result with { RowsBefore = result.RowsBefore + folded, RowsAfter = result.RowsAfter + kept, Hours = result.Hours + 1 };
+            if (started.Elapsed >= budget) return result with { ResumeFrom = cursor };
+
+            // A batch ends at the hour after the row CompactionBatchRows on, found on the Timestamp index.
+            var nth = await _context.ThreatEvents
+                .Where(e => e.Timestamp >= cursor && e.Timestamp < before)
+                .OrderBy(e => e.Timestamp).Skip(CompactionBatchRows)
+                .Select(e => (DateTime?)e.Timestamp).FirstOrDefaultAsync(cancellationToken);
+            var end = nth is { } n && StartOfHour(n).AddHours(1) < before ? StartOfHour(n).AddHours(1) : before;
+
+            var (folded, kept) = await FoldBatchAsync(cursor, end, cancellationToken);
+            result = result with { RowsBefore = result.RowsBefore + folded, RowsAfter = result.RowsAfter + kept, Batches = result.Batches + 1 };
+            cursor = end;
         }
         return result;
     }
 
     /// <summary>
-    /// Folds one hour's same-key Traffic Flow rows into the earliest row of each key, in one transaction so the
-    /// collector's writes wait for an hour's work at most.
+    /// Rows per compaction transaction: about half a second of write lock on a server. Never one transaction per
+    /// hour: each rewrites the scattered index pages it touches, which wrote 30 times the database's size.
     /// </summary>
-    private async Task<(int Folded, int Kept)> CompactHourAsync(DateTime start, DateTime end, CancellationToken ct)
-    {
-        await using var tx = await _context.Database.BeginTransactionAsync(ct);
-        var rows = await _context.ThreatEvents.AsNoTracking()
-            .Where(e => e.EventSource == EventSource.TrafficFlow && e.Timestamp >= start && e.Timestamp < end)
-            .Select(e => new FoldRow(e.Id, e.Timestamp, e.LastSeen ?? e.Timestamp, e.Occurrences, e.BytesTotal,
-                new FoldKey(e.SourceIp, e.DestIp, e.DestPort, e.Protocol, e.Action, e.SignatureId, e.SignatureName,
-                    e.Category, e.Severity, e.KillChainStage, e.Domain, e.Direction, e.Service, e.PatternId,
-                    e.SourcePort)))
-            .ToListAsync(ct);
+    internal int CompactionBatchRows { get; init; } = 20_000;
 
-        int folded = 0, kept = 0;
-        var deleteIds = new List<int>();
-        foreach (var group in rows.GroupBy(r => r.Key with { SourcePort = FoldedSourcePort(r.Key.SourcePort) }))
-        {
-            if (group.Count() < 2) continue;
-            var keep = group.OrderBy(r => r.Timestamp).ThenBy(r => r.Id).First();
-            var firstSeen = keep.Timestamp;
-            var lastSeen = group.Max(r => r.LastSeen);
-            var occurrences = group.Sum(r => r.Occurrences);
-            long? bytes = group.Any(r => r.BytesTotal != null) ? group.Sum(r => r.BytesTotal ?? 0) : null;
-            var sourcePort = group.Key.SourcePort;
-            await _context.ThreatEvents.Where(e => e.Id == keep.Id).ExecuteUpdateAsync(s => s
-                .SetProperty(e => e.Timestamp, firstSeen)
-                .SetProperty(e => e.LastSeen, lastSeen)
-                .SetProperty(e => e.Occurrences, occurrences)
-                .SetProperty(e => e.BytesTotal, bytes)
-                .SetProperty(e => e.FlowDurationMs, (long?)null)
-                .SetProperty(e => e.SourcePort, sourcePort), ct);
-            deleteIds.AddRange(group.Where(r => r.Id != keep.Id).Select(r => r.Id));
-            folded += group.Count();
-            kept++;
-        }
-
-        foreach (var chunk in deleteIds.Chunk(500))
-            await _context.ThreatEvents.Where(e => chunk.Contains(e.Id)).ExecuteDeleteAsync(ct);
-        await tx.CommitAsync(ct);
-        return (folded, kept);
-    }
+    private static DateTime StartOfHour(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, 0, 0, DateTimeKind.Utc);
 
     /// <summary>
-    /// A server port stays in the key: Attack Sequences drops UDP from a server port to an ephemeral port as a late
-    /// reply. Any other source port is a client's ephemeral port and folds to 0.
+    /// Folds each hour's same-key Traffic Flow rows in [start, end) into the earliest row of the key, in one
+    /// transaction of set-based statements. Never per-row statements from .NET: they cost 20 ms of CPU a row.
     /// </summary>
-    private static int FoldedSourcePort(int sourcePort) =>
-        FlowInterestFilter.ServerPorts.Contains(sourcePort) ? sourcePort : 0;
+    private async Task<(int Folded, int Kept)> FoldBatchAsync(DateTime start, DateTime end, CancellationToken ct)
+    {
+        // The key mirrors the hourly fold: SQLite partitions NULLs together. A server source port stays in it, since
+        // Attack Sequences drops UDP from a server port as a late reply; any other source port folds to 0.
+        var sourcePort = $"CASE WHEN SourcePort IN ({string.Join(",", FlowInterestFilter.ServerPorts.Order())}) THEN SourcePort ELSE 0 END";
+        var key = $"strftime('%Y-%m-%d %H', Timestamp), SourceIp, DestIp, DestPort, Protocol, Action, SignatureId, SignatureName, " +
+                  $"Category, Severity, KillChainStage, Domain, Direction, Service, PatternId, {sourcePort}";
 
-    private sealed record FoldKey(string SourceIp, string DestIp, int DestPort, string Protocol, ThreatAction Action,
-        long SignatureId, string SignatureName, string Category, int Severity, KillChainStage KillChainStage,
-        string? Domain, string? Direction, string? Service, int? PatternId, int SourcePort);
+        await using var tx = await _context.Database.BeginTransactionAsync(ct);
+#pragma warning disable EF1002 // Interpolated text is the fixed key and constant ports; values are parameters.
+        await _context.Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS temp.ThreatFold", ct);
+        await _context.Database.ExecuteSqlRawAsync(
+            $$"""
+            CREATE TEMP TABLE ThreatFold AS
+            SELECT * FROM (
+                SELECT Id, row_number() OVER ordered AS Rn, count(*) OVER keyed AS N,
+                    max(coalesce(LastSeen, Timestamp)) OVER keyed AS Last, sum(Occurrences) OVER keyed AS Occ,
+                    sum(BytesTotal) OVER keyed AS Bytes, {{sourcePort}} AS Port
+                FROM ThreatEvents
+                WHERE EventSource = {{(int)EventSource.TrafficFlow}} AND Timestamp >= {0} AND Timestamp < {1}
+                WINDOW keyed AS (PARTITION BY {{key}}), ordered AS (PARTITION BY {{key}} ORDER BY Timestamp, Id))
+            WHERE N > 1
+            """, new object[] { start, end }, ct);
+#pragma warning restore EF1002
+        var counts = await _context.Database.SqlQueryRaw<FoldCounts>(
+            "SELECT count(*) AS Folded, coalesce(sum(Rn = 1), 0) AS Kept FROM temp.ThreatFold").SingleAsync(ct);
+        await _context.Database.ExecuteSqlRawAsync(
+            """
+            UPDATE ThreatEvents SET LastSeen = f.Last, Occurrences = f.Occ, BytesTotal = f.Bytes, FlowDurationMs = NULL,
+                SourcePort = f.Port
+            FROM temp.ThreatFold AS f WHERE f.Id = ThreatEvents.Id AND f.Rn = 1
+            """, ct);
+        await _context.Database.ExecuteSqlRawAsync(
+            "DELETE FROM ThreatEvents WHERE Id IN (SELECT Id FROM temp.ThreatFold WHERE Rn > 1)", ct);
+        await _context.Database.ExecuteSqlRawAsync("DROP TABLE temp.ThreatFold", ct);
+        await tx.CommitAsync(ct);
+        return (counts.Folded, counts.Kept);
+    }
 
-    private sealed record FoldRow(int Id, DateTime Timestamp, DateTime LastSeen, int Occurrences, long? BytesTotal, FoldKey Key);
+    private sealed class FoldCounts
+    {
+        public int Folded { get; set; }
+        public int Kept { get; set; }
+    }
 
     public async Task<int> BackfillGeoDataAsync(Action<List<ThreatEvent>> enrichAction,
         int batchSize = 1000, CancellationToken cancellationToken = default)
@@ -1388,6 +1379,7 @@ public class ThreatRepository : IThreatRepository
 
     #endregion
 }
+
 
 /// <summary>
 /// Internal DTO for mapping raw SQL timeline query results.

@@ -41,8 +41,8 @@ public class ThreatCollectionService : BackgroundService
     /// <summary>Compaction work per site per cycle. A first run on a busy site spreads over later cycles.</summary>
     private static readonly TimeSpan CompactBudget = TimeSpan.FromSeconds(15);
 
-    // Per site: the UTC day compaction last started a pass, and whether that pass still has hours left.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateOnly Day, bool Unfinished)> _compaction = new();
+    // Per site: the UTC day compaction last started a pass, and where an unfinished pass resumes.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateOnly Day, DateTime? ResumeFrom)> _compaction = new();
 
     // On-demand trigger: released by TriggerCollection(), waited on during poll sleep
     private readonly SemaphoreSlim _triggerSignal = new(0, 1);
@@ -345,7 +345,7 @@ public class ThreatCollectionService : BackgroundService
 
     /// <summary>
     /// Folds repeated Traffic Flow events older than <see cref="CompactAfter"/> into one row per hour: on the
-    /// first cycle after start, then daily in the 03:00 UTC hour, and every cycle while a pass has hours left.
+    /// first cycle after start, then daily in the 03:00 UTC hour, and every cycle while a pass has rows left.
     /// Console re-reads (a held window, the 24-hour sweep) and the pattern detectors all stay inside that age, so
     /// they only ever see raw rows.
     /// </summary>
@@ -353,22 +353,23 @@ public class ThreatCollectionService : BackgroundService
     {
         var site = NormalizeSite(siteKey);
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var due = !_compaction.TryGetValue(site, out var last) || last.Unfinished
+        var due = !_compaction.TryGetValue(site, out var last) || last.ResumeFrom != null
             || (DateTime.UtcNow.Hour == 3 && last.Day != today);
         if (!due) return;
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var r = await repository.CompactEventsAsync(DateTime.UtcNow - CompactAfter, CompactBudget, cancellationToken);
-            _compaction[site] = (last.Unfinished ? last.Day : today, r.HoursLeft > 0);
+            var r = await repository.CompactEventsAsync(DateTime.UtcNow - CompactAfter, last.ResumeFrom, CompactBudget, cancellationToken);
+            _compaction[site] = (last.ResumeFrom != null ? last.Day : today, r.ResumeFrom);
             _logger.LogInformation(
-                "Threat event compaction for site {Site}: {Before} rows folded into {After} over {Hours} of {Pending} hours in {Elapsed} ms",
-                siteKey ?? SiteSlugs.Default, r.RowsBefore, r.RowsAfter, r.Hours, r.HoursPending, sw.ElapsedMilliseconds);
+                "Threat event compaction for site {Site}: {Before} rows folded into {After} in {Batches} batches, {Elapsed} ms; resumes from {ResumeFrom}",
+                siteKey ?? SiteSlugs.Default, r.RowsBefore, r.RowsAfter, r.Batches, sw.ElapsedMilliseconds,
+                r.ResumeFrom?.ToString("o") ?? "none (done)");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Tried again tomorrow: a failure each cycle would only repeat itself.
-            _compaction[site] = (today, false);
+            _compaction[site] = (today, null);
             _logger.LogWarning(ex, "Threat event compaction failed for site {Site}", siteKey ?? SiteSlugs.Default);
         }
     }
