@@ -5341,6 +5341,18 @@ input.form-control::-webkit-date-and-time-value {
     opacity: 1;
 }
 
+/* IssuesList's buttons: one group pushed right, kept right when it wraps under the badges. */
+.issue-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.25rem;
+    margin-left: auto;
+}
+
+.issue-actions .issue-action {
+    margin-left: 0;
+}
 /* Only the first action pushes right; the ones after it sit beside it. */
 .issue-action + .issue-action {
     margin-left: 0;
