@@ -24246,7 +24246,9 @@ a.shp-issue {
     margin-top: 0.75rem;
 }
 
+/* Values line up across a row even when one label wraps (Consoles Connected on a phone). */
 .sites-overview-tiles .monitoring-stat-card {
+    justify-content: flex-start;
     flex: 1 1 90px;
     min-height: 0 !important;
     border-bottom-width: 3px;
