@@ -129,7 +129,14 @@
 
     // The same words, tooltips, and placement as Security Audit: the button ends the top row
     // (badge row on a card, context row in a group).
+    // One right-aligned group, so a second button that wraps on a narrow screen stays on the right.
     private RenderFragment RenderActions(HealthIssue issue) => __builder =>
+    {
+        if (!HasAction(issue)) return;
+        <span class="issue-actions">@RenderActionButtons(issue)</span>
+    };
+
+    private RenderFragment RenderActionButtons(HealthIssue issue) => __builder =>
     {
         if (issue.OwnerLink is { } owner)
         {
