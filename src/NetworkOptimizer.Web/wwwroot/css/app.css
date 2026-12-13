@@ -2383,8 +2383,17 @@ a.stat-card-link:active {
    Monitoring - Device Stats reuses these filters in its Device Health header. */
 #device-status,
 #device-health-charts-container > .card-header,
-#alert-rules-card > .card-header {
+#alert-rules-card > .card-header,
+.sites-filter-bar {
     container-type: inline-size;
+}
+
+/* Sites: the Device Status filters in a bar of their own above the grid. */
+.sites-filter-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
 }
 
 @container (max-width: 960px) {

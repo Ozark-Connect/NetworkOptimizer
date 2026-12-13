@@ -64,8 +64,48 @@ else
 {
     <SitesOverviewCard LinkToSwitcher="false" />
 
+    var shownSites = SiteListFilter.Visible(_sites, Facts, _siteSearch, _attentionOnly);
+    if (SiteListFilter.ShowsFilter(_sites.Count))
+    {
+        var attentionCount = _sites.Count(s => SiteListFilter.NeedsAttention(Facts(s)));
+        <div class="sites-filter-bar device-status-header">
+            <div class="device-status-title">
+                @* Only while something needs a look: a healthy fleet shows no button. *@
+                @if (attentionCount > 0)
+                {
+                    <div class="time-range-selector device-attention-toggle">
+                        <button type="button" class="time-btn @(_attentionOnly ? "active" : "")" aria-pressed="@(_attentionOnly ? "true" : "false")"
+                                @onclick="() => _attentionOnly = !_attentionOnly">Needs Attention<span class="device-attention-count">@attentionCount</span></button>
+                        @if (_attentionOnly)
+                        {
+                            <NetworkOptimizer.Web.Components.Shared.Monitoring.WanFilterResetButton Label="Clear the filter" OnReset="() => _attentionOnly = false" />
+                        }
+                    </div>
+                }
+            </div>
+            <div class="device-status-filters">
+                <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_siteSearch) ? "" : "is-active")">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                    <input class="form-control" placeholder="Filter by name or UniFi Console" aria-label="Filter sites"
+                           @bind="_siteSearch" @bind:event="oninput" @onkeydown="OnSiteSearchKey" />
+                    <span class="lt-search-hint" aria-hidden="true">Name or UniFi Console</span>
+                    @if (!string.IsNullOrWhiteSpace(_siteSearch))
+                    {
+                        <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick='() => _siteSearch = ""'>×</button>
+                    }
+                </div>
+            </div>
+        </div>
+        if (shownSites.Count == 0)
+        {
+            <div class="empty-state">
+                <p>No sites match.</p>
+            </div>
+        }
+    }
+
     <div class="sites-grid">
-        @foreach (var site in _sites)
+        @foreach (var site in shownSites)
         {
             var isCurrent = site.Slug == SiteContext.Slug;
             @* Real anchor so ctrl / cmd / shift / middle click opens the site in a new
@@ -282,6 +322,30 @@ else
     // to stop using - and a site whose only agent is disabled reads 0/0, which the markup omits
     // entirely rather than showing a count of nothing.
     private int AgentCount(int siteId) => _agents.Count(a => a.SiteId == siteId && a.Enabled);
+
+    /// <summary>The filter's search text and Needs Attention toggle; shown above <see cref="SiteListFilter.ShowAbove"/> sites.</summary>
+    private string _siteSearch = "";
+    private bool _attentionOnly;
+
+    /// <summary>What the site's card shows, for the filter.</summary>
+    private SiteListFilter.SiteFacts Facts(Site site) => new(
+        site.Name,
+        site.Slug,
+        site.HasNoConsole ? null : ConsoleHost(site.Id),
+        !site.HasNoConsole,
+        SiteConnections.GetFor(site.Slug).IsConnected,
+        AgentCount(site.Id),
+        OnlineAgentCount(site.Id),
+        LicenseState.GetStatus(site.Slug)?.State,
+        _health.TryGetValue(site.Slug, out var health)
+            ? NetworkOptimizer.Web.Services.ChangeControl.SiteHealth.SiteHealthSeriesBuilder.Level(health.Health.Latest ?? health.Health.Average)
+            : null);
+
+    private void OnSiteSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _siteSearch = "";
+    }
 
     private int OnlineAgentCount(int siteId) =>
         _agents.Count(a => a.SiteId == siteId && a.Enabled && TunnelRegistry.IsAgentLive(a));
