@@ -194,6 +194,17 @@ public class ThreatEventCompactionTests : IDisposable
     }
 
     [Fact]
+    public async Task Outside_WAL_batches_use_the_smaller_size()
+    {
+        // The test database is in-memory (journal mode "memory"), so the non-WAL size applies.
+        Seed(Flow(5), Flow(6), Flow(7), Flow(65), Flow(66), Flow(67), Flow(185), Flow(186), Flow(187));
+        var repo = new ThreatRepository(_db, NullLogger<ThreatRepository>.Instance) { CompactionBatchRows = 100, NonWalBatchRows = 2 };
+
+        var r = await repo.CompactEventsAsync(Cutoff);
+
+        r.Should().BeEquivalentTo(new { RowsBefore = 9, RowsAfter = 3, Batches = 4, ResumeFrom = (DateTime?)null });
+    }
+    [Fact]
     public async Task Noise_filters_still_hide_compacted_rows()
     {
         Seed(Flow(5), Flow(6), Flow(7, src: "192.0.2.20"));
