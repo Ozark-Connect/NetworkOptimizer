@@ -161,6 +161,20 @@ public class HealthIssue
     /// Defaults to true.
     /// </summary>
     public bool ShowOnOverview { get; set; } = true;
+
+    /// <summary>
+    /// Where the same finding is detected and shown in full, for an issue another feature owns (LAN Health's mesh
+    /// findings). The UI shows it as a button beside the issue's actions.
+    /// </summary>
+    public IssueLink? OwnerLink { get; set; }
+
+    /// <summary>When the condition began (UTC), for issues read from history. The UI shows it in the viewer's time.</summary>
+    public DateTime? StartedAt { get; set; }
+
+    /// <summary>
+    /// When the condition cleared (UTC). Set: the issue is listed as Resolved with its time span and scores nothing.
+    /// </summary>
+    public DateTime? ResolvedAt { get; set; }
 }
 
 /// <summary>

@@ -91,6 +91,8 @@ public sealed class LinkEvidence
     public int? UsualSpeedMbps { get; init; }
     public List<MeshReading> Mesh { get; init; } = [];
     public List<MeshReading> MeshBaseline { get; init; } = [];
+    /// <summary>The site's radio rate results with client evidence, from the live report; null: judge the backhaul alone.</summary>
+    public IReadOnlyList<RadioRateFinding>? RadioRate { get; set; }
     /// <summary>
     /// The first hour after the latest known firmware basis change on the link (<see cref="MeshSignalBasis"/>): the
     /// signal reading steps across one with no change in radiated power, so it compares only after it.

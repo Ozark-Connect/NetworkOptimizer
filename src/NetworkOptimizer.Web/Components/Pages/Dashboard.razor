@@ -806,10 +806,10 @@
 
     private RenderFragment RenderWiFiOptimizer => __builder =>
     {
-        <div class="card clickable-card" @onclick="@(() => NavigationManager.NavigateTo("/wifi-optimizer"))">
+        <div class="card clickable-card" @onclick="@(() => NavigationManager.NavigateTo("/wifi-optimizer#wifi-health-issues"))">
             <div class="card-header">
                 <a href="/wifi-optimizer" class="card-title-link" @onclick:stopPropagation><h2 class="card-title">Wi-Fi Optimizer</h2></a>
-                <a href="/wifi-optimizer" class="card-action" @onclick:stopPropagation>View All →</a>
+                <a href="/wifi-optimizer#wifi-health-issues" class="card-action" @onclick:stopPropagation>View All →</a>
             </div>
             <div class="card-body">
                 <NetworkOptimizer.Web.Components.Shared.WiFi.WiFiDashboardPanel

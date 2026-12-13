@@ -29,7 +29,7 @@ public static class LanHealthReportBuilder
     public static readonly TimeSpan UpgradeSuspectWindow = TimeSpan.FromDays(7);
 
     /// <summary>Mesh findings whose own onset an upgrade can explain: the backhaul's PHY rate fell.</summary>
-    public static readonly IReadOnlySet<string> MeshRateClasses = new HashSet<string> { "Mesh Rate Drop", "MLO Link Rate Drop" };
+    public static readonly IReadOnlySet<string> MeshRateClasses = RadioRateText.Classes;
 
     /// <summary>
     /// The upgrade a link's trouble started after: a rollout step on either device of the link that came back
@@ -40,7 +40,7 @@ public static class LanHealthReportBuilder
     {
         var faults = l.Findings.Any(f => f.Detector is Detectors.LinkDrops or Detectors.StableLinkErrors or Detectors.ErrorAsymmetry);
         // A rate drop carries no score points, so the link's own onset never includes it: use the finding's.
-        var meshRateOnset = l.Findings.Where(f => MeshRateClasses.Contains(f.Class)).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min();
+        var meshRateOnset = l.Findings.Where(f => MeshRateClasses.Contains(f.Class) && f.ClearedAt == null).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min();
         if ((faults ? l.Onset : meshRateOnset == default ? null : meshRateOnset) is not DateTime onset) return null;
         var step = steps
             .Where(s => s.BackAt is DateTime back && back <= onset && onset - back <= UpgradeSuspectWindow
@@ -60,17 +60,48 @@ public static class LanHealthReportBuilder
     /// Config Optimizer's WAN check: a drop is two or more hours below the usual speed in a row.
     /// </summary>
     public static Dictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory> SpeedHistories(
-        IReadOnlyList<LinkRecord> links, IEnumerable<(string LinkId, DateTime Hour, int MinMbps)> hours)
+        IReadOnlyList<LinkRecord> links, IEnumerable<(string LinkId, DateTime Hour, int MinMbps)> hours,
+        IReadOnlyDictionary<string, List<DateTime>>? settingChanges = null)
     {
         var byLink = hours.GroupBy(h => h.LinkId).ToDictionary(g => g.Key, g => g.OrderBy(h => h.Hour).Select(h => (h.Hour, h.MinMbps)).ToList());
         var result = new Dictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>();
         foreach (var l in links.Where(l => l.Kind == LinkKind.FabricWired))
-            if (byLink.TryGetValue(l.Id, out var w) && WanLinkSpeedHistoryReader.Summarize(l.Upstream.DeviceMac, l.Upstream.IfName ?? "",
+            if (byLink.TryGetValue(l.Id, out var all) && WithoutSetSpeedHours(l, all, settingChanges?.GetValueOrDefault(l.Id)) is var w
+                && w.Count > 0 && WanLinkSpeedHistoryReader.Summarize(l.Upstream.DeviceMac, l.Upstream.IfName ?? "",
                     w, TimeSpan.FromHours(1), SpeedHistoryLookback, minWindowsPerEpisode: 2) is { } h)
                 result[l.Id] = h;
         return result;
     }
 
+    /// <summary>
+    /// The hours that say something about the link. A run below its usual speed that starts within an hour of a
+    /// recorded speed setting change (the port's speed, autonegotiation, or profile, or its profile's speed) is the
+    /// setting, not a drop: its hours at the run's own speed are left out like missing hours, and any below it stay.
+    /// A port set by hand now leaves out a trailing run at its current speed, recorded or not.
+    /// </summary>
+    internal static List<(DateTime Hour, int MinMbps)> WithoutSetSpeedHours(LinkRecord link, List<(DateTime Hour, int MinMbps)> hours,
+        IReadOnlyList<DateTime>? settingChanges)
+    {
+        if (hours.Count == 0) return hours;
+        var usual = hours.Max(h => h.MinMbps);
+        var keep = new List<(DateTime Hour, int MinMbps)>(hours.Count);
+        var i = 0;
+        while (i < hours.Count)
+        {
+            if (hours[i].MinMbps >= usual) { keep.Add(hours[i++]); continue; }
+            var j = i;
+            while (j < hours.Count && hours[j].MinMbps < usual) j++;
+            var run = hours.GetRange(i, j - i);
+            // The speed the run held most: what the setting gave it.
+            var held = run.GroupBy(h => h.MinMbps).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key).First().Key;
+            var start = run[0].Hour;
+            var set = settingChanges?.Any(t => t >= start.AddHours(-1) && t < start.AddHours(2)) == true
+                || (j == hours.Count && link.Forced && link.SpeedMbps == held);
+            keep.AddRange(set ? run.Where(h => h.MinMbps < held) : run);
+            i = j;
+        }
+        return keep;
+    }
     /// <summary>An SFP module on a link now: receive power, its best this week, and temperature.</summary>
     public sealed record SfpReading(double? RxDbm, double? RxBestDbm, double? TempC);
 
@@ -438,7 +469,8 @@ public static class LanHealthReportBuilder
         IReadOnlyDictionary<string, SfpReading>? sfp = null,
         IReadOnlyDictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>? speedHistory = null,
         IReadOnlyDictionary<string, (SfpEnd Up, SfpEnd Down)>? sfpEnds = null,
-        IReadOnlyDictionary<string, List<LinkChange>>? changes = null)
+        IReadOnlyDictionary<string, List<LinkChange>>? changes = null,
+        IReadOnlyList<RadioRateFinding>? radioRate = null)
     {
         var report = new LanHealthReport { From = from, To = to, Ready = rows.Count > 0 };
         var evidence = new Dictionary<string, LinkEvidence>();
@@ -453,6 +485,7 @@ public static class LanHealthReportBuilder
                 parent == null ? null : rows.GetValueOrDefault(parent.Id) ?? [], parent == null ? null : baseline.GetValueOrDefault(parent.Id) ?? [],
                 sfp?.GetValueOrDefault(link.Id), speedHistory?.GetValueOrDefault(link.Id));
             ev.Changes = changes?.GetValueOrDefault(link.Id) ?? [];
+            ev.RadioRate = radioRate;
             ev.TroubleSince = TroubleSince(linkRows, linkBase);
             ev.ChronicSince = ChronicSince(linkRows, linkBase);
             // A test that ran during an incident on the link is kept on the link but out of the norm comparison.

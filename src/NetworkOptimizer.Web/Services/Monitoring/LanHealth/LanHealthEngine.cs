@@ -398,7 +398,7 @@ public sealed class LanHealthEngine
     }
 
     /// <summary>How far back a booted device's previous firmware is looked up.</summary>
-    internal static readonly TimeSpan PreviousFirmwareLookback = TimeSpan.FromDays(90);
+    internal static readonly TimeSpan PreviousFirmwareLookback = DeviceFirmwareHistory.PreviousLookback;
 
     /// <summary>
     /// Sets <see cref="LanHealthLinkHour.MeshSignalBasis"/> on the hour's mesh rows whose either end booted across a
@@ -435,17 +435,8 @@ public sealed class LanHealthEngine
     /// minutes of each other, so the previous boot is the latest point over ten minutes before.
     /// </summary>
     internal static List<(string Mac, string Previous, string Current)> FirmwareChanges(DateTime from, DateTime to,
-        IReadOnlySet<string> macs, IEnumerable<MonitoringInfluxClient.DeviceRebootPoint> points)
-    {
-        var known = points.Where(p => !string.IsNullOrWhiteSpace(p.FirmwareVersion)).GroupBy(p => LanLinkBuilder.Mac(p.DeviceMac))
-            .Where(g => macs.Contains(g.Key)).ToDictionary(g => g.Key, g => g.OrderBy(p => p.BootedAt).ToList());
-        var result = new List<(string, string, string)>();
-        foreach (var (mac, list) in known)
-            foreach (var boot in list.Where(p => p.BootedAt >= from && p.BootedAt < to))
-                if (list.LastOrDefault(p => p.BootedAt < boot.BootedAt.AddMinutes(-10)) is { } prior)
-                    result.Add((mac, prior.FirmwareVersion!, boot.FirmwareVersion!));
-        return result;
-    }
+        IReadOnlySet<string> macs, IEnumerable<MonitoringInfluxClient.DeviceRebootPoint> points) =>
+        DeviceFirmwareHistory.Changes(from, to, macs, points).Select(c => (c.Mac, c.Previous, c.Current)).ToList();
 
     /// <summary>The known basis change either end of an MLO mesh backhaul booted across in the hour; null when none.</summary>
     internal static string? SignalBasisChange(LinkRecord link, LanHealthLinkHour row, IEnumerable<(string Mac, string Previous, string Current)> changes)
@@ -965,6 +956,7 @@ public sealed class LanHealthEngine
         var attributed = LanHealthSpeedTests.Attribute(tests, topology.Links, from, to);
         await MarkErrorsDuringTestsAsync(attributed, rows, topology, ct);
         var forwarding = LanHealthSpeedTests.GatewayForwarding(tests, from, to);
+        var radioRate = await RadioRateAsync(topology, ct);
         var informFailures = rows.Values.SelectMany(r => r).Where(r => r.InformFailures > 0)
             .GroupBy(r => (Mac: topology.Links.FirstOrDefault(l => l.Id == r.LinkId)?.Downstream.DeviceMac ?? "", r.HourStart))
             .Where(g => g.Key.Mac.Length > 0).Select(g => (g.Key.Mac, g.Key.HourStart, g.Sum(r => r.InformFailures))).ToList();
@@ -975,7 +967,8 @@ public sealed class LanHealthEngine
             (links, evidence) => SiteEvidenceFor(topology, links, evidence, text, hours, forwarding, informFailures, stpBaseline, MacMoves.Since(from)), text, from, to, attributed,
             // Optics reads the modules now: the live report only, since a stored past hour has no reading of its own.
             await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct),
-            await LinkChangesAsync(db, topology, from, to, ct));
+            await LinkChangesAsync(db, topology, from, to, ct), radioRate);
+        report.RadioFindings.AddRange(UnlinkedRadioFindings(radioRate, topology, text, now));
         AddTestSuggestions(report, topology, tests);
         var untestedInWindow = report.Links.Where(l => l.SpeedTests.Count == 0).Select(l => l.Link.Id).ToHashSet();
         var newest = LanHealthSpeedTests.NewestSince(tests, topology.Links, untestedInWindow, now - LanHealthSpeedTests.TestedWithin);
@@ -1050,9 +1043,135 @@ public sealed class LanHealthEngine
             .Select(c => new LinkChange(DateTime.SpecifyKind(c.OccurredAt, DateTimeKind.Utc), ChangeDetail.Format(c.ActorName, c.Summary))).ToList();
     }
 
+    /// <summary>When each wired link's speed setting changed since <paramref name="since"/>, from Change Control's records.</summary>
+    private async Task<Dictionary<string, List<DateTime>>> SpeedSettingChangesAsync(NetworkOptimizerDbContext db, Topology topology,
+        DateTime since, CancellationToken ct)
+    {
+        try
+        {
+            var rows = await (from o in db.ConfigChangeObjects.AsNoTracking()
+                              join c in db.ConfigChanges.AsNoTracking() on o.ChangeId equals c.Id
+                              where c.OccurredAt >= since && (o.Collection == "device" || o.Collection == "portconf")
+                                  && (o.FieldsJson.Contains("speed") || o.FieldsJson.Contains("autoneg") || o.FieldsJson.Contains("portconf_id"))
+                              select new { Object = o, c.OccurredAt }).ToListAsync(ct);
+            if (rows.Count == 0) return [];
+            var objects = rows.Select(r => r.Object).ToList();
+            var at = rows.GroupBy(r => r.Object.ChangeId).ToDictionary(g => g.Key, g => DateTime.SpecifyKind(g.First().OccurredAt, DateTimeKind.Utc));
+            var macById = topology.Devices.Where(d => !string.IsNullOrEmpty(d.Id)).GroupBy(d => d.Id)
+                .ToDictionary(g => g.Key, g => LanLinkBuilder.Mac(g.First().Mac));
+            return topology.Links.Where(l => l.Kind == LinkKind.FabricWired).GroupBy(l => l.Id)
+                .ToDictionary(g => g.Key, g => SpeedSettingChanges(g.First(), at, objects, macById));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Without the records the history counts every drop, as it did before they were read.
+            _logger.LogDebug(ex, "LAN Health: speed setting changes unavailable for {Site}", _slug);
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// When a link's speed setting changed: speed, autonegotiation, or profile on either port, or speed or
+    /// autonegotiation in either port's profile. A row that does not parse is skipped.
+    /// </summary>
+    internal static List<DateTime> SpeedSettingChanges(LinkRecord link, IReadOnlyDictionary<int, DateTime> changeAt,
+        IReadOnlyList<ConfigChangeObject> objects, IReadOnlyDictionary<string, string> macById)
+    {
+        var ends = new[] { (link.Upstream.DeviceMac, link.Upstream.PortIdx), (link.Downstream.DeviceMac, link.Downstream.PortIdx) }
+            .Where(e => e.PortIdx != null).ToList();
+        var profiles = new[] { link.UpstreamPort.PortProfileId, link.DownstreamPort?.PortProfileId }.Where(p => !string.IsNullOrEmpty(p)).ToHashSet();
+        var result = new List<DateTime>();
+        foreach (var o in objects)
+        {
+            if (!changeAt.TryGetValue(o.ChangeId, out var when)) continue;
+            HashSet<string> paths;
+            if (o.Collection == "portconf" && profiles.Contains(o.ObjectId)) paths = ["speed", "autoneg"];
+            else if (o.Collection == "device" && macById.TryGetValue(o.ObjectId, out var mac)
+                && ends.FirstOrDefault(e => string.Equals(e.DeviceMac, mac, StringComparison.OrdinalIgnoreCase)) is { PortIdx: int p })
+                paths = [$"port_overrides[port_idx={p}].speed", $"port_overrides[port_idx={p}].autoneg", $"port_overrides[port_idx={p}].portconf_id"];
+            else continue;
+            List<NetworkOptimizer.Web.Services.ChangeControl.StoredField>? fields;
+            try { fields = System.Text.Json.JsonSerializer.Deserialize<List<NetworkOptimizer.Web.Services.ChangeControl.StoredField>>(o.FieldsJson); }
+            catch (System.Text.Json.JsonException) { continue; }
+            if (fields?.Any(f => paths.Contains(f.Path)) == true) result.Add(when);
+        }
+        result.Sort();
+        return result;
+    }
     /// <summary>The hours a report computes live: the current one, and the last closed one until the tick stores it.</summary>
     internal static List<DateTime> LiveHoursFor(DateTime now, bool previousStored) =>
         previousStored ? [FloorHour(now)] : [FloorHour(now).AddHours(-1), FloorHour(now)];
+
+    private static readonly TimeSpan RadioRateCacheFor = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan RadioRateQueryTimeout = TimeSpan.FromSeconds(15);
+    /// <summary>How long a failed or timed-out read waits before the next try; the last good results serve meanwhile.</summary>
+    private static readonly TimeSpan RadioRateRetryAfter = TimeSpan.FromMinutes(2);
+    private sealed record RadioRateCache(DateTime NextAt, List<RadioRateFinding>? Findings);
+    private volatile RadioRateCache? _radioRate;
+
+    /// <summary>
+    /// The site's radio rate results with client evidence: the rate-at-signal rollup, each mesh link's hourly mean
+    /// uplink rates, and firmware from the reboot records, refreshed every 10 minutes (the rollup moves hourly).
+    /// Null when the client history cannot be read, which leaves the mesh links judging their backhaul alone.
+    /// </summary>
+    private async Task<List<RadioRateFinding>?> RadioRateAsync(Topology topology, CancellationToken ct)
+    {
+        if (_radioRate is { } c && DateTime.UtcNow < c.NextAt) return c.Findings;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(RadioRateQueryTimeout);
+            var now = DateTime.UtcNow;
+            var from = now - RadioRateDetector.Lookback;
+            var influx = _influx();
+            var clients = (await influx.QueryWifiClientPhyHoursAsync(from, now, timeout.Token))
+                .Select(h => new RadioClientHour(h.Hour, h.ApMac, NetworkOptimizer.WiFi.Helpers.SignalClassification.ParseBand(h.Band), h.ClientMac,
+                    h.WidthMhz, h.Channel, h.Buckets.ToDictionary(b => b.Key, b => (b.Value.MedianKbps, b.Value.Samples))))
+                .ToList();
+
+            var mesh = topology.Links.Where(l => l.IsMesh).ToList();
+            var meshRates = await influx.QueryMeshUplinkRateHoursAsync(
+                mesh.Select(l => LanLinkBuilder.Mac(l.Downstream.DeviceMac)).Distinct().ToList(), from, now, timeout.Token);
+            var uplink = mesh.SelectMany(l => LanHealthDetectors.BackhaulRateHours(l, meshRates)).ToList();
+
+            var aps = clients.Select(h => LanLinkBuilder.Mac(h.ApMac)).Concat(uplink.Select(u => u.ApMac)).ToHashSet();
+            var since = from - RadioRateDetector.FirmwareWindow;
+            var boots = await influx.QueryDeviceRebootsInRangeAsync(since - DeviceFirmwareHistory.PreviousLookback, now, timeout.Token);
+            var firmware = DeviceFirmwareHistory.Changes(since, now, aps, boots)
+                .Select(f => new RadioFirmwareChange(f.Mac, f.At, f.Previous, f.Current)).ToList();
+
+            var findings = RadioRateDetector.Detect(clients, uplink, firmware, now);
+            _radioRate = new RadioRateCache(DateTime.UtcNow + RadioRateCacheFor, findings);
+            return findings;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "LAN Health: radio rate history unavailable for {Site}; mesh links judge their backhaul alone", _slug);
+            var last = _radioRate?.Findings;
+            _radioRate = new RadioRateCache(DateTime.UtcNow + RadioRateRetryAfter, last);
+            return last;
+        }
+    }
+
+    /// <summary>AP Rate Drop on APs with no mesh link (wired APs), titled by the AP: Wi-Fi Optimizer lists them.</summary>
+    internal static List<LinkFinding> UnlinkedRadioFindings(IReadOnlyList<RadioRateFinding>? results, Topology topology, FindingText text, DateTime now)
+    {
+        if (results == null) return [];
+        var meshChildren = topology.Links.Where(l => l.IsMesh).Select(l => LanLinkBuilder.Mac(l.Downstream.DeviceMac)).ToHashSet();
+        var names = topology.Devices.Where(d => !string.IsNullOrEmpty(d.Mac)).GroupBy(d => LanLinkBuilder.Mac(d.Mac))
+            .ToDictionary(g => g.Key, g => g.First().Name);
+        return results.Where(r => !meshChildren.Contains(r.ApMac)).Select(r => new LinkFinding
+        {
+            Detector = Detectors.MeshUplink,
+            Severity = r.ClearedAt == null ? FindingSeverity.Warning : FindingSeverity.Info,
+            Class = RadioRateText.ApClass,
+            Title = $"{RadioRateText.ApClass}: {(names.GetValueOrDefault(r.ApMac) is { Length: > 0 } n ? n : r.ApMac)}",
+            Body = RadioRateText.Body(r, text, now),
+            Onset = r.Start,
+            ClearedAt = r.ClearedAt,
+            Radio = (r.ApMac, r.Band),
+        }).ToList();
+    }
 
     private (DateTime At, Dictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory> ByLink)? _speedHistory;
 
@@ -1066,7 +1185,8 @@ public sealed class LanHealthEngine
             .Where(r => r.HourStart >= since && r.Kind == (int)LinkKind.FabricWired && r.SpeedMinMbps > 0)
             .Select(r => new { r.LinkId, r.HourStart, r.SpeedMinMbps }).ToListAsync(ct);
         var byLink = LanHealthReportBuilder.SpeedHistories(topology.Links,
-            rows.Select(r => (r.LinkId, DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc), r.SpeedMinMbps!.Value)));
+            rows.Select(r => (r.LinkId, DateTime.SpecifyKind(r.HourStart, DateTimeKind.Utc), r.SpeedMinMbps!.Value)),
+            await SpeedSettingChangesAsync(db, topology, since, ct));
         _speedHistory = (DateTime.UtcNow, byLink);
         return byLink;
     }

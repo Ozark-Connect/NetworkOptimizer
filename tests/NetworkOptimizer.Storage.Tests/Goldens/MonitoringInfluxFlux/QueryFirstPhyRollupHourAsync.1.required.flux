@@ -1,0 +1,6 @@
+from(bucket: "network_monitoring_longterm")
+  |> range(start: -400d)
+  |> filter(fn: (r) => r._measurement == "wifi_client" and r._field == "phy_v" and r._value >= 1)
+  |> keep(columns: ["_time"])
+  |> group()
+  |> min(column: "_time")
