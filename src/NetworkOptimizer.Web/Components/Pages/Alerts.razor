@@ -1113,13 +1113,50 @@
         @* ========== Rules Tab ========== *@
         @if (_activeTab == "rules")
         {
-            <div class="card" data-tour="alert-rules">
-                <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
-                    <h2 class="card-title">Alert Rules</h2>
-                    @if (_canConfigure)
-                    {
-                    <button class="btn btn-sm btn-primary" @onclick="StartAddRule">Add Rule</button>
-                    }
+            var disabledRuleCount = _rules.Count(r => !r.IsEnabled);
+            var ruleCategories = NetworkOptimizer.Web.Services.AlertRuleFilter.Categories(_rules);
+            var shownRules = ShownRules(disabledRuleCount, ruleCategories);
+            <div class="card" id="alert-rules-card" data-tour="alert-rules">
+                <div class="card-header device-status-header" style="display: flex; justify-content: space-between; align-items: center;">
+                    <div class="device-status-title">
+                        <h2 class="card-title">Alert Rules</h2>
+                        @if (disabledRuleCount > 0)
+                        {
+                            <div class="time-range-selector">
+                                <button type="button" class="time-btn @(_rulesDisabledOnly ? "active" : "")" aria-pressed="@(_rulesDisabledOnly ? "true" : "false")"
+                                        @onclick="() => _rulesDisabledOnly = !_rulesDisabledOnly">Disabled<span class="rules-disabled-count">@disabledRuleCount</span></button>
+                            </div>
+                        }
+                    </div>
+                    <div class="device-status-filters">
+                        @if (_rules.Count > 1)
+                        {
+                            <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_ruleSearch) ? "" : "is-active")">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                                <input class="form-control" placeholder="Filter by name or event pattern" aria-label="Filter rules"
+                                       @bind="_ruleSearch" @bind:event="oninput" @onkeydown="OnRuleSearchKey" />
+                                <span class="lt-search-hint" aria-hidden="true">Name or event pattern</span>
+                                @if (!string.IsNullOrWhiteSpace(_ruleSearch))
+                                {
+                                    <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick='() => _ruleSearch = ""'>×</button>
+                                }
+                            </div>
+                            @if (ruleCategories.Count > 1)
+                            {
+                                <select class="form-control rules-category-select" aria-label="Rule category" @bind="_ruleCategory">
+                                    <option value="">All (@_rules.Count)</option>
+                                    @foreach (var (category, count) in ruleCategories)
+                                    {
+                                        <option value="@category">@category (@count)</option>
+                                    }
+                                </select>
+                            }
+                        }
+                        @if (_canConfigure)
+                        {
+                        <button class="btn btn-sm btn-primary" @onclick="StartAddRule">Add Rule</button>
+                        }
+                    </div>
                 </div>
                 <div class="card-body">
                     @if (_rules.Count == 0)
@@ -1127,6 +1164,12 @@
                         <div class="empty-state">
                             <h3>No Alert Rules</h3>
                             <p>@(_canConfigure ? "Create rules to define which events trigger alerts." : "Rules define which events trigger alerts. A site administrator sets them up.")</p>
+                        </div>
+                    }
+                    else if (shownRules.Count == 0)
+                    {
+                        <div class="empty-state">
+                            <p>No rules match.</p>
                         </div>
                     }
                     else
@@ -1146,9 +1189,9 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    @foreach (var rule in _rules)
+                                    @foreach (var rule in shownRules)
                                     {
-                                        <tr>
+                                        <tr @key="rule.Id" id="rule-row-@rule.Id">
                                             <td>
                                                 <label class="toggle-switch">
                                                     <input type="checkbox" checked="@rule.IsEnabled" @onchange="() => ToggleRule(rule)" disabled="@(!_canConfigure)" />
@@ -1215,14 +1258,23 @@
                         <div class="form-row">
                             <div class="form-group">
                                 <label class="form-label">Event Type Pattern</label>
-                                <input type="text" class="form-control" @bind="_ruleEventPattern" placeholder="e.g., audit.* or wan.speed_degradation" />
+                                <input type="text" class="form-control" @bind="_ruleEventPattern" @bind:event="oninput" placeholder="e.g., audit.* or wan.speed_degradation" />
                                 <small class="form-text">Use <code>category.*</code> for wildcards (e.g., <code>audit.*</code> matches all audit events) - <a href="#" @onclick="() => _showEventTypeKey = true" @onclick:preventDefault style="color: var(--info-color);">View all event types</a></small>
                             </div>
+                            @if (ThresholdLink(_ruleEventPattern.Trim()) is { } editorLink)
+                            {
                             <div class="form-group">
-                                <label class="form-label">Threshold % <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Only applies to percent-based rules like Gateway CPU/Memory or speed degradation. Optical and temperature thresholds (SFP, ONT, Device temperature) are set on their Monitoring card instead - use the link icon next to the rule name in the table above.">?</span></label>
-                                <input type="number" class="form-control" @bind="_ruleThresholdPercent" min="0" max="100" step="1" placeholder="Optional" />
-                                <small class="form-text">For degradation/regression rules: minimum % drop to trigger</small>
+                                <label class="form-label">Threshold</label>
+                                <p class="form-text" style="margin-top: 0;">This alert's thresholds are set on the @editorLink.Card card. <a href="@($"/monitoring?tab={editorLink.Tab}&expand={editorLink.Expand}")" style="color: var(--info-color);">Configure thresholds</a></p>
                             </div>
+                            }
+                            else if (PercentThresholdLabel(_ruleEventPattern.Trim()) is { } percentLabel)
+                            {
+                            <div class="form-group">
+                                <label class="form-label">@percentLabel</label>
+                                <input type="number" class="form-control" @bind="_ruleThresholdPercent" min="0" max="100" step="1" placeholder="Optional" />
+                            </div>
+                            }
                         </div>
                         <div class="form-row">
                             <div class="form-group">
@@ -2092,8 +2144,8 @@
                     <div class="event-type-key-list">
                         <div @onclick='() => SelectEventType("cable_modem.ds_snr_low")'><code>cable_modem.ds_snr_low</code> <span>Downstream SNR below threshold</span></div>
                         <div @onclick='() => SelectEventType("cable_modem.uncorrectable_errors")'><code>cable_modem.uncorrectable_errors</code> <span>Uncorrectable FEC error spike</span></div>
-                        <div @onclick='() => SelectEventType("cable_modem.ds_power_out_of_range")'><code>cable_modem.ds_power_out_of_range</code> <span>DS power outside DOCSIS spec range</span></div>
-                        <div @onclick='() => SelectEventType("cable_modem.us_power_high")'><code>cable_modem.us_power_high</code> <span>US transmit power too high</span></div>
+                        <div @onclick='() => SelectEventType("cable_modem.ds_power_out_of_range")'><code>cable_modem.ds_power_out_of_range</code> <span>Downstream power outside the alert range</span></div>
+                        <div @onclick='() => SelectEventType("cable_modem.us_power_high")'><code>cable_modem.us_power_high</code> <span>Upstream transmit power too high</span></div>
                         <div @onclick='() => SelectEventType("cable_modem.channel_loss")'><code>cable_modem.channel_loss</code> <span>Locked channel count dropped</span></div>
                         <div @onclick='() => SelectEventType("cable_modem.t3_timeout")'><code>cable_modem.t3_timeout</code> <span>Modem logged a T3 timeout</span></div>
                         <div @onclick='() => SelectEventType("cable_modem.t4_timeout")'><code>cable_modem.t4_timeout</code> <span>Modem logged a T4 timeout</span></div>
@@ -2103,7 +2155,7 @@
                     </div>
                 </div>
                 <div>
-                    <h4 class="event-type-group-header">External ONT</h4>
+                    <h4 class="event-type-group-header">ONT</h4>
                     <div class="event-type-key-list">
                         <div @onclick='() => SelectEventType("ont.rx_power_low")'><code>ont.rx_power_low</code> <span>Optical RX power below threshold</span></div>
                         <div @onclick='() => SelectEventType("ont.pon_link_down")'><code>ont.pon_link_down</code> <span>PON link lost</span></div>
@@ -2524,22 +2576,48 @@
     }
 
     private bool _showOntTab = true;
+    private bool _showCmTab = true;
 
     /// <summary>
     /// Maps an alert rule to the Monitoring tab + threshold card that configures it, for the
-    /// deep-link icon shown next to the rule name. Returns null for rules with no separate
-    /// threshold card. ONT rules only map when this site shows the ONT Stats tab.
+    /// deep-link icon shown next to the rule name and the link in the rule editor. Returns null for rules with no separate
+    /// threshold card. ONT and cable modem rules only map when this site shows their tab.
     /// </summary>
-    private (string Tab, string Expand)? ThresholdLink(string eventTypePattern) => eventTypePattern switch
+    private (string Tab, string Expand, string Card)? ThresholdLink(string eventTypePattern) => eventTypePattern switch
     {
-        "monitoring.sfp_temperature" => ("sfp", "sfp-thresholds"),
-        "monitoring.sfp_rx_power" => ("sfp", "sfp-thresholds"),
-        "monitoring.sfp_tx_power" => ("sfp", "sfp-thresholds"),
-        "device.high_temperature" => ("devices", "device-temp-thresholds"),
-        "ont.rx_power_low" when _showOntTab => ("ont", "ont-thresholds"),
-        "ont.high_temperature" when _showOntTab => ("ont", "ont-thresholds"),
+        "monitoring.sfp_temperature" => ("sfp", "sfp-thresholds", "SFP Alert Thresholds"),
+        "monitoring.sfp_rx_power" => ("sfp", "sfp-thresholds", "SFP Alert Thresholds"),
+        "monitoring.sfp_tx_power" => ("sfp", "sfp-thresholds", "SFP Alert Thresholds"),
+        "device.high_temperature" => ("devices", "device-temp-thresholds", "Temperature Alert Thresholds"),
+        "ont.rx_power_low" when _showOntTab => ("ont", "ont-thresholds", "ONT Alert Thresholds"),
+        "ont.high_temperature" when _showOntTab => ("ont", "ont-thresholds", "ONT Alert Thresholds"),
+        "cable_modem.ds_power_out_of_range" when _showCmTab => ("cm", "cm-thresholds", "Cable Modem Alert Thresholds"),
         _ => null,
     };
+
+    /// <summary>Event types that carry a drop (<c>drop_percent</c>) the rule's Threshold % is checked against.</summary>
+    private static readonly string[] DropPercentEventTypes =
+        ["audit.score_dropped", "wan.speed_degradation", "speedtest.regression", "speedtest.client_regression"];
+
+    /// <summary>Event types that carry a usage reading (<c>value_percent</c>) the rule's Threshold % is checked against.</summary>
+    private static readonly string[] UsagePercentEventTypes = ["device.gateway_high_cpu", "device.gateway_high_memory"];
+
+    /// <summary>
+    /// The Threshold % field's label for a pattern, or null when no event it matches reads Threshold %
+    /// (the field is then hidden). A pattern covering both kinds gets the generic label.
+    /// </summary>
+    private static string? PercentThresholdLabel(string pattern)
+    {
+        var drop = DropPercentEventTypes.Any(e => AlertRuleEvaluator.MatchesEventType(e, pattern));
+        var usage = UsagePercentEventTypes.Any(e => AlertRuleEvaluator.MatchesEventType(e, pattern));
+        return (drop, usage) switch
+        {
+            (true, true) => "Threshold %",
+            (true, false) => "Minimum drop %",
+            (false, true) => "Usage at or above %",
+            _ => null,
+        };
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -2549,13 +2627,15 @@
         _lastTabParam = TabParam;
         _highlightAlertId = AlertParam;
 
-        // Whether this site shows the ONT Stats tab - gates the ONT rules' threshold
-        // deep-link icon so we never link to a tab the site has hidden. (SFP Stats and
+        // Whether this site shows the ONT Stats and CM Stats tabs - gates those rules' threshold
+        // deep-link icons so we never link to a tab the site has hidden. (SFP Stats and
         // Device Stats are always visible, so those rules' icons need no gate.)
         try
         {
             await using var settingsDb = SiteDb.CreateForSite(SiteContext.Slug, SiteContext.IsDefault);
-            _showOntTab = (await settingsDb.MonitoringSettings.AsNoTracking().FirstOrDefaultAsync())?.ShowOntTab ?? true;
+            var tabSettings = await settingsDb.MonitoringSettings.AsNoTracking().FirstOrDefaultAsync();
+            _showOntTab = tabSettings?.ShowOntTab ?? true;
+            _showCmTab = tabSettings?.ShowCmTab ?? true;
         }
         catch { }
 
@@ -3374,10 +3454,45 @@
             "document.getElementById('rule-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })");
     }
 
-    private void CancelRuleForm()
+    /// <summary>The Alert Rules card's search text, category (empty is All), and Disabled toggle.</summary>
+    private string _ruleSearch = "";
+    private string _ruleCategory = "";
+    private bool _rulesDisabledOnly;
+
+    /// <summary>
+    /// The rules the filters leave. A Disabled toggle with no disabled rule left, or a category no rule
+    /// is in any more, filters nothing, so the table never empties behind a control that is gone.
+    /// </summary>
+    private List<AlertRule> ShownRules(int disabledCount, List<(string Category, int Count)> categories)
+    {
+        var category = categories.Any(c => c.Category == _ruleCategory) ? _ruleCategory : null;
+        var disabledOnly = _rulesDisabledOnly && disabledCount > 0;
+        return _rules.Where(r => NetworkOptimizer.Web.Services.AlertRuleFilter.Matches(r, _ruleSearch, category, disabledOnly)).ToList();
+    }
+
+    private void OnRuleSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _ruleSearch = "";
+    }
+
+    private async Task CancelRuleForm()
     {
         _showRuleForm = false;
         _ruleError = null;
+        await ScrollToRuleAsync(_editingRuleId);
+    }
+
+    /// <summary>
+    /// Brings a rule's row back into view once the editor closes; a new rule with no row yet
+    /// (or a cancelled add) returns to the top of the Alert Rules card.
+    /// </summary>
+    private async Task ScrollToRuleAsync(int ruleId)
+    {
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(50);
+        await JS.InvokeVoidAsync("eval",
+            $"(document.getElementById('rule-row-{ruleId}') || document.getElementById('alert-rules-card'))?.scrollIntoView({{ behavior: 'smooth', block: '{(ruleId > 0 ? "center" : "start")}' }})");
     }
 
     private void SelectEventType(string eventType)
@@ -3434,11 +3549,12 @@
                     ThresholdPercent = _ruleThresholdPercent,
                     TargetDevices = string.IsNullOrEmpty(_ruleTargetDevices) ? null : _ruleTargetDevices.Trim()
                 };
-                await AlertConfig.CreateRuleAsync(rule);
+                _editingRuleId = await AlertConfig.CreateRuleAsync(rule);
             }
 
             _showRuleForm = false;
             await LoadRules();
+            await ScrollToRuleAsync(_editingRuleId);
         }
         catch (Exception ex)
         {
