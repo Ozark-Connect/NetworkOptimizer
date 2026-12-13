@@ -86,9 +86,9 @@ else
             <div class="device-status-filters">
                 <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_siteSearch) ? "" : "is-active")">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
-                    <input class="form-control" placeholder="Filter by name, UniFi Console, or model" aria-label="Filter sites"
+                    <input class="form-control" placeholder="Filter by name, Console name, or Gateway model" aria-label="Filter sites"
                            @bind="_siteSearch" @bind:event="oninput" @onkeydown="OnSiteSearchKey" />
-                    <span class="lt-search-hint" aria-hidden="true">Name, UniFi Console, or model</span>
+                    <span class="lt-search-hint" aria-hidden="true">Name, Console name, or Gateway model</span>
                     @if (!string.IsNullOrWhiteSpace(_siteSearch))
                     {
                         <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick='() => _siteSearch = ""'>×</button>
