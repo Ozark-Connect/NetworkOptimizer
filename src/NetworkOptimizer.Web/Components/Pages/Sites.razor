@@ -86,9 +86,9 @@ else
             <div class="device-status-filters">
                 <div class="lt-search device-status-search @(string.IsNullOrWhiteSpace(_siteSearch) ? "" : "is-active")">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
-                    <input class="form-control" placeholder="Filter by name or UniFi Console" aria-label="Filter sites"
+                    <input class="form-control" placeholder="Filter by name, UniFi Console, or model" aria-label="Filter sites"
                            @bind="_siteSearch" @bind:event="oninput" @onkeydown="OnSiteSearchKey" />
-                    <span class="lt-search-hint" aria-hidden="true">Name or UniFi Console</span>
+                    <span class="lt-search-hint" aria-hidden="true">Name, UniFi Console, or model</span>
                     @if (!string.IsNullOrWhiteSpace(_siteSearch))
                     {
                         <button type="button" class="lt-x lt-search-clear" aria-label="Clear the filter" data-tooltip="Clear the filter" @onclick='() => _siteSearch = ""'>×</button>
@@ -129,9 +129,9 @@ else
                         <span class="status-badge status-info">Current</span>
                     }
                 </div>
-                @if (!site.HasNoConsole && ConsoleHost(site.Id) is { Length: > 0 } host)
+                @if (!site.HasNoConsole && ConsoleLine(site.Id) is { Length: > 0 } consoleLine)
                 {
-                    <div class="site-card-console">@host</div>
+                    <div class="site-card-console">@consoleLine</div>
                 }
                 <div class="site-card-meta">
                     <span class="site-card-slug">@site.Slug</span>
@@ -291,6 +291,8 @@ else
             try
             {
                 await using var db = SiteDb.CreateForSite(site.Slug, site.IsDefault);
+                var modelSetting = await db.SystemSettings.FindAsync(UniFiConnectionService.GatewayModelKey);
+                _gatewayModels[site.Id] = string.IsNullOrWhiteSpace(modelSetting?.Value) ? null : modelSetting.Value;
                 // Prefer the real UniFi Console name; fall back to the console host.
                 var nameSetting = await db.SystemSettings.FindAsync(UniFiConnectionService.ConsoleNameKey);
                 if (!string.IsNullOrWhiteSpace(nameSetting?.Value))
@@ -309,6 +311,15 @@ else
     }
 
     private string? ConsoleHost(int siteId) => _consoleHosts.TryGetValue(siteId, out var host) ? host : null;
+
+    // Each site's gateway model, stored when the site last listed its devices; absent until it has.
+    private readonly Dictionary<int, string?> _gatewayModels = new();
+
+    private string? GatewayModel(int siteId) => _gatewayModels.TryGetValue(siteId, out var model) ? model : null;
+
+    /// <summary>The card's console line: the UniFi Console name or host, then the gateway model.</summary>
+    private string ConsoleLine(int siteId) =>
+        string.Join(" · ", new[] { ConsoleHost(siteId), GatewayModel(siteId) }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
     private static string? ExtractHost(string? url)
     {
@@ -331,7 +342,7 @@ else
     private SiteListFilter.SiteFacts Facts(Site site) => new(
         site.Name,
         site.Slug,
-        site.HasNoConsole ? null : ConsoleHost(site.Id),
+        site.HasNoConsole ? null : ConsoleLine(site.Id),
         !site.HasNoConsole,
         SiteConnections.GetFor(site.Slug).IsConnected,
         AgentCount(site.Id),

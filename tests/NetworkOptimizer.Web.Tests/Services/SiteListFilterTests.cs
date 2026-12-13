@@ -35,9 +35,11 @@ public class SiteListFilterTests
     [InlineData("BRANCH office")]
     [InlineData("branch-off")]
     [InlineData("udm-branch")]
-    public void Search_MatchesNameSlugOrConsole_EveryWord(string query)
+    [InlineData("ucg-fiber")]
+    [InlineData("branch fiber")]
+    public void Search_MatchesNameSlugConsoleOrModel_EveryWord(string query)
     {
-        SiteListFilter.Matches(Site("Branch Office", console: "UDM-Branch"), query).Should().BeTrue();
+        SiteListFilter.Matches(Site("Branch Office", console: "UDM-Branch · UCG-Fiber"), query).Should().BeTrue();
     }
 
     [Fact]

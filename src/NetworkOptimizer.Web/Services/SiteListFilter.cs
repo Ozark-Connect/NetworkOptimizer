@@ -11,7 +11,7 @@ public static class SiteListFilter
     /// <summary>Up to this many sites the page shows no filter.</summary>
     public const int ShowAbove = 10;
 
-    /// <summary>What a site card shows that the filter reads.</summary>
+    /// <summary>What a site card shows that the filter reads. <c>ConsoleName</c> is the card's console line: name or host, and gateway model.</summary>
     public sealed record SiteFacts(
         string Name,
         string Slug,
@@ -54,7 +54,7 @@ public static class SiteListFilter
 
     /// <summary>
     /// True when every whitespace-separated word of <paramref name="query"/> appears in the site's name,
-    /// slug, or UniFi Console name (case ignored). A blank query matches every site.
+    /// slug, or console line (case ignored). A blank query matches every site.
     /// </summary>
     public static bool Matches(SiteFacts site, string? query)
     {
