@@ -23801,6 +23801,11 @@ body.kiosk-mode .status-indicators {
     margin-bottom: 1.5rem;
 }
 
+/* The Sites filter bar sits 1rem under the card, as the grid sits under the bar. */
+.sites-overview-card + .sites-filter-bar {
+    margin-top: -0.5rem;
+}
+
 /* Dashboard Sites panel (Site Health, worst first) */
 .sites-health-panel {
     padding: 0;
