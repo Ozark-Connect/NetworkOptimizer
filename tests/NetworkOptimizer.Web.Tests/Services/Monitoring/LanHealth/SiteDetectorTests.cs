@@ -292,7 +292,7 @@ public class SiteDetectorTests
             DeviceHealth = new Dictionary<string, (double?, double?, double?)> { [CoreMac] = (95, 50, 82) },
         };
         var f = LanSiteDetectors.FabricDeviceHealth(s).ToList();
-        f[0].Body.Should().Be("CPU is at 95%. Temperature is 82 °C.");
+        f[0].Body.Should().Be("CPU: 95%\nTemperature: 82 °C");
         f[1].Class.Should().Be("Firmware Drift");
         f[1].Body.Should().Be("2 devices of the same model are running 2 different firmware versions (7.1.26, 7.2.120).");
     }

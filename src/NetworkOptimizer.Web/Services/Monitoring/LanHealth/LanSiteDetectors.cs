@@ -426,11 +426,11 @@ public static class LanSiteDetectors
             if (!s.DeviceHealth.TryGetValue(LanLinkBuilder.Mac(d.Mac), out var h)) continue;
             if (h.Cpu is >= 90 || h.Memory is >= 95 || h.TempC is >= 80)
                 yield return Site(Detectors.FabricDeviceHealth, "Switch Health", d.Name,
-                    string.Join(" ", new[]
+                    string.Join("\n", new[]
                     {
-                        h.Cpu is >= 90 ? $"CPU is at {h.Cpu:0}%." : null,
-                        h.Memory is >= 95 ? $"Memory is at {h.Memory:0}%." : null,
-                        h.TempC is >= 80 ? $"Temperature is {h.TempC:0} °C." : null,
+                        h.Cpu is >= 90 ? $"CPU: {h.Cpu:0}%" : null,
+                        h.Memory is >= 95 ? $"Memory: {h.Memory:0}%" : null,
+                        h.TempC is >= 80 ? $"Temperature: {h.TempC:0} °C" : null,
                     }.Where(x => x != null)), chips: "Device");
         }
         foreach (var g in s.Devices.Where(d => d.Adopted && !string.IsNullOrEmpty(d.Model)).GroupBy(d => d.Model))
