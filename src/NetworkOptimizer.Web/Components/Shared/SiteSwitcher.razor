@@ -26,6 +26,7 @@
         {
             <div class="site-switcher-backdrop" @onclick="CloseDropdown"></div>
             <div class="site-switcher-menu">
+                <div class="site-switcher-list">
                 @foreach (var site in _sites)
                 {
                     @* A real anchor whose href is this page pinned to the site. The
@@ -46,6 +47,7 @@
                         <span class="site-switcher-item-slug">@site.Slug</span>
                     </a>
                 }
+                </div>
                 <a class="site-switcher-all" href="/sites" @onclick="CloseDropdown">All sites</a>
             </div>
         }
