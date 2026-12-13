@@ -1191,7 +1191,7 @@
                                 <tbody>
                                     @foreach (var rule in shownRules)
                                     {
-                                        <tr id="rule-row-@rule.Id">
+                                        <tr @key="rule.Id" id="rule-row-@rule.Id">
                                             <td>
                                                 <label class="toggle-switch">
                                                     <input type="checkbox" checked="@rule.IsEnabled" @onchange="() => ToggleRule(rule)" disabled="@(!_canConfigure)" />
