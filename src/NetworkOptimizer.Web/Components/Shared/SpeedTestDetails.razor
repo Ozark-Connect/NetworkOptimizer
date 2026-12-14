@@ -335,7 +335,7 @@
 
                                 @if (isClickableClient)
                                 {
-                                    <a href="./wifi-optimizer?tab=client&client=@Uri.EscapeDataString(clientLinkMac)" class="@hopClasses hop-clickable" data-hop="@globalIdx"
+                                    <a href="./wifi-optimizer?tab=client&client=@Uri.EscapeDataString(clientLinkMac)" class="@hopClasses hop-clickable" data-hop="@globalIdx" data-tooltip-tap-first
                                        data-tooltip="@deviceTooltip" data-tooltip-html
                                        data-tooltip-interactive="@(hop.Type == HopType.WirelessClient ? "" : null)">
                                         <span class="hop-icon">@GetHopIconMarkup(hop)</span>
@@ -344,7 +344,7 @@
                                 }
                                 else if (deviceStatsHref != null)
                                 {
-                                    <a href="@deviceStatsHref" class="@hopClasses hop-clickable" data-hop="@globalIdx"
+                                    <a href="@deviceStatsHref" class="@hopClasses hop-clickable" data-hop="@globalIdx" data-tooltip-tap-first
                                        data-tooltip="@deviceTooltip" data-tooltip-html>
                                         <span class="hop-icon">@GetHopIconMarkup(hop)</span>
                                         <span class="hop-name">@HopName(hop)</span>
