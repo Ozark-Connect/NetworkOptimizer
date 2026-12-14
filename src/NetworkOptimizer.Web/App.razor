@@ -379,6 +379,10 @@
         // newlines kept as line breaks.
         function tooltipContent(el) {
             var raw = el.dataset.tooltip || '';
+            // A tap-first link on touch follows on the second tap, so its hint says so.
+            if (el.hasAttribute('data-tooltip-tap-first') && window.matchMedia && window.matchMedia('(hover: none)').matches) {
+                raw = raw.replace(/\bClick for /g, 'Press again for ');
+            }
             if (el.hasAttribute('data-tooltip-html')) return raw;
             return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\n/g, '<br>');
