@@ -1034,14 +1034,38 @@ public class FirmwareRolloutOrchestratorTests
         harness.Commands.UpgradeCommands.Should().ContainSingle().Which.Should().Be(ApMac);
     }
 
-    [Fact]
-    public async Task OfflineCanary_KeepsItsPeersHeld_ThenSkipsThem_AndNoPeerIsEverCommanded()
+    /// <summary>
+    /// Answers every command the way a healthy device does: into its cycle, then back on the
+    /// target. Devices in <paramref name="keptOffline"/> stay as they are.
+    /// </summary>
+    private static async Task DriveAsync(
+        RolloutHarness harness, int planId, int minutes, ISet<string>? keptOffline = null,
+        Action<List<FirmwareRolloutStep>>? eachTick = null)
     {
-        const string SecondPeer = "aa:bb:cc:dd:ee:05";
-        using var harness = new RolloutHarness();
+        for (var i = 0; i < minutes; i++)
+        {
+            await harness.TickAsync(TimeSpan.FromMinutes(1));
+            var steps = await harness.Repository.GetStepsAsync(planId);
+            eachTick?.Invoke(steps);
+            foreach (var step in steps.Where(s => keptOffline?.Contains(s.DeviceMac) != true))
+            {
+                if (!harness.Observer.Devices.TryGetValue(step.DeviceMac, out var seen)) continue;
+                if (step.State == FirmwareRolloutStepState.Commanded)
+                    harness.Observer.Devices[step.DeviceMac] = seen with { State = Upgrading };
+                else if (step.State == FirmwareRolloutStepState.Down)
+                    harness.Observer.Devices[step.DeviceMac] = seen with { State = Online, Firmware = ToVersion, UpgradeToFirmware = null };
+            }
+        }
+    }
+
+    private const string SecondPeer = "aa:bb:cc:dd:ee:05";
+
+    /// <summary>A canary in wave 1, two held peers of its model in wave 2, and another model in wave 3.</summary>
+    private static async Task<FirmwareRolloutPlan> SeedCanaryAndPeersAsync(RolloutHarness harness)
+    {
         var switchPlanStep = PlanStep(SwitchMac, model: "USL24");
         switchPlanStep.DeviceType = "usw";
-        var plan = await harness.SeedRunningPlanAsync(
+        return await harness.SeedRunningPlanAsync(
             Document(
                 Wave(1, PlanStep(ApMac, canary: true)),
                 Wave(2, PlanStep(PeerMac, held: true), PlanStep(SecondPeer, held: true)),
@@ -1050,23 +1074,53 @@ public class FirmwareRolloutOrchestratorTests
             Step(PeerMac, name: "AP 2", wave: 2, state: FirmwareRolloutStepState.Held),
             Step(SecondPeer, name: "AP 3", wave: 2, state: FirmwareRolloutStepState.Held),
             Step(SwitchMac, name: "Switch 1", model: "USL24", deviceType: "usw", wave: 3));
+    }
+
+    [Fact]
+    public async Task OfflineCanary_WithAnOnlinePeer_HandsItTheCanary_AndTheRestWaitOnIt()
+    {
+        using var harness = new RolloutHarness();
+        var plan = await SeedCanaryAndPeersAsync(harness);
         harness.Observer.Set(ApMac, Offline, FromVersion, upgradeTo: ToVersion);
         harness.Observer.Set(PeerMac, Online, FromVersion, upgradeTo: ToVersion, name: "AP 2");
         harness.Observer.Set(SecondPeer, Online, FromVersion, upgradeTo: ToVersion, name: "AP 3");
         harness.Observer.Set(SwitchMac, Online, FromVersion, upgradeTo: ToVersion, model: "USL24", name: "Switch 1");
 
-        await harness.TickAsync();
-        await harness.TickAsync(TimeSpan.FromMinutes(4));
-        (await harness.StepAsync(plan.Id, PeerMac)).State.Should().Be(FirmwareRolloutStepState.Held);
-        (await harness.StepAsync(plan.Id, SecondPeer)).State.Should().Be(FirmwareRolloutStepState.Held);
-
-        for (var i = 0; i < 12; i++)
+        var secondHeldWhilePromotedRan = false;
+        await DriveAsync(harness, plan.Id, 40, new HashSet<string> { ApMac }, steps =>
         {
-            await harness.TickAsync(TimeSpan.FromMinutes(1));
-            // The other model upgrades normally once it is commanded.
-            if (harness.Commands.UpgradeCommands.Contains(SwitchMac))
-                harness.Observer.Set(SwitchMac, Online, ToVersion, model: "USL24", name: "Switch 1");
-        }
+            var promoted = steps.Single(s => s.DeviceMac == PeerMac);
+            if (promoted.State is FirmwareRolloutStepState.Commanded or FirmwareRolloutStepState.Down)
+                secondHeldWhilePromotedRan = steps.Single(s => s.DeviceMac == SecondPeer).State == FirmwareRolloutStepState.Held;
+        });
+
+        (await harness.StepAsync(plan.Id, ApMac)).Error.Should().Be("Offline when its turn came");
+        harness.Commands.UpgradeCommands.Should().NotContain(ApMac);
+        harness.Commands.UpgradeCommands.IndexOf(PeerMac).Should().BeLessThan(
+            harness.Commands.UpgradeCommands.IndexOf(SecondPeer), "the new canary runs before its peer");
+        secondHeldWhilePromotedRan.Should().BeTrue("a peer waits until the new canary passes");
+        foreach (var mac in new[] { PeerMac, SecondPeer, SwitchMac })
+            (await harness.StepAsync(plan.Id, mac)).State.Should().Be(FirmwareRolloutStepState.LitmusPassed);
+
+        // Persisted, so a restart mid-rollout still knows which device is the canary.
+        var saved = JsonSerializer.Deserialize<RolloutPlanDocument>((await harness.PlanAsync(plan.Id))!.PlanJson)!;
+        saved.Waves.SelectMany(w => w.Steps).Single(s => s.Mac == PeerMac).IsCanary.Should().BeTrue();
+        harness.Bus.Published.Should().NotContain(e => e.EventType == RolloutAlerts.SkuAborted);
+    }
+
+    [Fact]
+    public async Task OfflineCanary_WithNoPeerOnline_SkipsItsPeers_AndOtherModelsKeepRolling()
+    {
+        using var harness = new RolloutHarness();
+        var plan = await SeedCanaryAndPeersAsync(harness);
+        harness.Observer.Set(ApMac, Offline, FromVersion, upgradeTo: ToVersion);
+        harness.Observer.Set(PeerMac, Offline, FromVersion, upgradeTo: ToVersion, name: "AP 2");
+        harness.Observer.Set(SecondPeer, (int)UniFiDeviceState.HeartbeatMissed, FromVersion, upgradeTo: ToVersion, name: "AP 3");
+        harness.Observer.Set(SwitchMac, Online, FromVersion, upgradeTo: ToVersion, model: "USL24", name: "Switch 1");
+
+        await DriveAsync(harness, plan.Id, 4, new HashSet<string> { ApMac, PeerMac, SecondPeer });
+        (await harness.StepAsync(plan.Id, PeerMac)).State.Should().Be(FirmwareRolloutStepState.Held);
+        await DriveAsync(harness, plan.Id, 20, new HashSet<string> { ApMac, PeerMac, SecondPeer });
 
         (await harness.StepAsync(plan.Id, ApMac)).Error.Should().Be("Offline when its turn came");
         foreach (var peer in new[] { PeerMac, SecondPeer })
@@ -1080,6 +1134,213 @@ public class FirmwareRolloutOrchestratorTests
         harness.Commands.UpgradeCommands.Should().Contain(SwitchMac, "other models keep rolling");
         harness.Bus.Published.Should().NotContain(e => e.EventType == RolloutAlerts.DeviceStuckOffline
             || e.EventType == RolloutAlerts.SkuAborted);
+    }
+
+    [Fact]
+    public async Task PromotedCanaryInALaterWave_RunsFirst_AndTheOfflinePeerAheadOfItMovesBehindIt()
+    {
+        // Promotion picks the first ONLINE peer. An offline peer in an earlier wave would otherwise
+        // be the lowest wave left: all held, waiting on a canary that runs after it.
+        using var harness = new RolloutHarness();
+        var switchPlanStep = PlanStep(SwitchMac, model: "USL24");
+        switchPlanStep.DeviceType = "usw";
+        var plan = await harness.SeedRunningPlanAsync(
+            Document(
+                Wave(1, PlanStep(ApMac, canary: true)),
+                Wave(2, PlanStep(SecondPeer, held: true)),
+                Wave(3, PlanStep(PeerMac, held: true)),
+                Wave(4, switchPlanStep)),
+            Step(ApMac),
+            Step(SecondPeer, name: "AP 3", wave: 2, state: FirmwareRolloutStepState.Held),
+            Step(PeerMac, name: "AP 2", wave: 3, state: FirmwareRolloutStepState.Held),
+            Step(SwitchMac, name: "Switch 1", model: "USL24", deviceType: "usw", wave: 4));
+        harness.Observer.Set(ApMac, Offline, FromVersion, upgradeTo: ToVersion);
+        harness.Observer.Set(SecondPeer, Offline, FromVersion, upgradeTo: ToVersion, name: "AP 3");
+        harness.Observer.Set(PeerMac, Online, FromVersion, upgradeTo: ToVersion, name: "AP 2");
+        harness.Observer.Set(SwitchMac, Online, FromVersion, upgradeTo: ToVersion, model: "USL24", name: "Switch 1");
+
+        await DriveAsync(harness, plan.Id, 45, new HashSet<string> { ApMac, SecondPeer });
+
+        (await harness.StepAsync(plan.Id, PeerMac)).State.Should().Be(FirmwareRolloutStepState.LitmusPassed);
+        var moved = await harness.StepAsync(plan.Id, SecondPeer);
+        moved.Wave.Should().Be(3);
+        moved.Error.Should().Be("Offline when its turn came", "released behind the new canary, then offline at its turn");
+        (await harness.StepAsync(plan.Id, SwitchMac)).State.Should().Be(FirmwareRolloutStepState.LitmusPassed);
+
+        var saved = JsonSerializer.Deserialize<RolloutPlanDocument>((await harness.PlanAsync(plan.Id))!.PlanJson)!;
+        saved.Waves.Single(w => w.Number == 2).Steps.Should().BeEmpty();
+        saved.Waves.Single(w => w.Number == 3).Steps.Select(s => s.Mac).Should().Contain(SecondPeer);
+    }
+
+    [Theory]
+    [InlineData("uap", false, true)]   // An AP with no uplink cannot take a command
+    [InlineData("uap", true, true)]    // Nor can a mesh AP that lost its parent
+    [InlineData("usw", false, false)]  // A wired switch reporting Isolated is still reachable
+    public async Task IsolatedAtItsTurn_IsSkipped_OnlyForAnApOrAMeshDevice(string deviceType, bool mesh, bool skipped)
+    {
+        using var harness = new RolloutHarness();
+        var planStep = mesh ? MeshPlanStep(ApMac, SwitchMac) : PlanStep(ApMac);
+        planStep.DeviceType = deviceType;
+        var plan = await harness.SeedRunningPlanAsync(Document(Wave(1, planStep)), Step(ApMac, deviceType: deviceType));
+        harness.Observer.Set(ApMac, (int)UniFiDeviceState.Isolated, FromVersion, upgradeTo: ToVersion, wirelessUplink: mesh);
+
+        await harness.TickAsync();
+        await harness.TickAsync(FirmwareRolloutOrchestrator.OfflineAtTurnGrace + TimeSpan.FromMinutes(1));
+
+        var step = await harness.StepAsync(plan.Id, ApMac);
+        if (skipped)
+        {
+            step.Error.Should().Be("Offline when its turn came");
+            harness.Commands.UpgradeCommands.Should().BeEmpty();
+        }
+        else
+        {
+            harness.Commands.UpgradeCommands.Should().ContainSingle().Which.Should().Be(ApMac);
+        }
+    }
+
+    [Fact]
+    public async Task IsolatedAtItsTurn_ThatFindsItsParentInsideTheGrace_IsUpgraded()
+    {
+        using var harness = new RolloutHarness();
+        var plan = await harness.SeedRunningPlanAsync(Document(Wave(1, MeshPlanStep(ApMac, SwitchMac))), Step(ApMac));
+        harness.Observer.Set(ApMac, (int)UniFiDeviceState.Isolated, FromVersion, upgradeTo: ToVersion, wirelessUplink: true);
+
+        await harness.TickAsync();
+        await harness.TickAsync(TimeSpan.FromMinutes(4));
+        harness.Observer.Set(ApMac, Online, FromVersion, upgradeTo: ToVersion, uplinkMac: SwitchMac, wirelessUplink: true);
+        await harness.TickAsync(TimeSpan.FromMinutes(2));
+
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.Commanded);
+    }
+
+    // ---- Fast: early release from the cool-down ----
+
+    /// <summary>
+    /// An AP in wave 1 under the switch in wave 2: related, so wave 2 waits on wave 1's cool-down.
+    /// </summary>
+    private static async Task<FirmwareRolloutPlan> SeedApUnderSwitchAsync(
+        RolloutHarness harness, int releaseAfterBackSeconds, bool apIsCanary)
+    {
+        var ap = PlanStep(ApMac, canary: apIsCanary);
+        ap.UplinkMac = SwitchMac;
+        var sw = PlanStep(SwitchMac, model: "USL24");
+        sw.DeviceType = "usw";
+        var document = Document(Wave(1, ap), Wave(2, sw));
+        document.ReleaseAfterBackSeconds = releaseAfterBackSeconds;
+        var plan = await harness.SeedRunningPlanAsync(document,
+            Step(ApMac),
+            Step(SwitchMac, name: "Switch 1", model: "USL24", deviceType: "usw", wave: 2));
+        harness.Observer.Set(ApMac, Online, FromVersion, upgradeTo: ToVersion, uplinkMac: SwitchMac);
+        harness.Observer.Set(SwitchMac, Online, FromVersion, upgradeTo: ToVersion, model: "USL24", name: "Switch 1");
+        return plan;
+    }
+
+    /// <summary>Commands the AP and brings it back on the target. Returns when it is cooling down.</summary>
+    private static async Task UpgradeTheApAsync(RolloutHarness harness, int planId)
+    {
+        await harness.TickAsync();
+        harness.Observer.Set(ApMac, Upgrading, FromVersion, uplinkMac: SwitchMac);
+        await harness.TickAsync(TimeSpan.FromSeconds(20));
+        harness.Observer.Set(ApMac, Online, ToVersion, uplinkMac: SwitchMac);
+        await harness.TickAsync(TimeSpan.FromSeconds(20));
+        await harness.TickAsync(TimeSpan.FromSeconds(10));
+        (await harness.StepAsync(planId, ApMac)).State.Should().Be(FirmwareRolloutStepState.CoolDown);
+    }
+
+    [Theory]
+    [InlineData(ResolvedSpacing.FastReleaseAfterBackSeconds, false, true)]
+    [InlineData(ResolvedSpacing.FastReleaseAfterBackSeconds, true, false)] // The canary proves its model
+    [InlineData(0, false, false)]                                          // No release point: the whole cool-down
+    public async Task ReleasePoint_LetsTheRelatedWaveStartBeforeTheCoolDownEnds(
+        int release, bool apIsCanary, bool releasedEarly)
+    {
+        using var harness = new RolloutHarness();
+        var plan = await SeedApUnderSwitchAsync(harness, release, apIsCanary);
+        await UpgradeTheApAsync(harness, plan.Id);
+
+        // Just short of the release point: still held.
+        await harness.TickAsync(TimeSpan.FromSeconds(60));
+        harness.Commands.UpgradeCommands.Should().NotContain(SwitchMac);
+
+        // Past it, and past the switch gap, but well inside the 5 min cool-down.
+        await harness.TickAsync(TimeSpan.FromSeconds(60));
+        await harness.TickAsync(TimeSpan.FromSeconds(60));
+        harness.Commands.UpgradeCommands.Contains(SwitchMac).Should().Be(releasedEarly);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CoolDown,
+            "the check runs to the end of the cool-down either way");
+
+        // After the cool-down, the AP passes and the switch is commanded in every case.
+        await TickMinutesAsync(harness, 5);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.LitmusPassed);
+        harness.Commands.UpgradeCommands.Should().Contain(SwitchMac);
+    }
+
+    [Theory]
+    [InlineData(ResolvedSpacing.FastReleaseAfterBackSeconds, true)]
+    [InlineData(0, false)]
+    public async Task ReleasedDevice_FailingItsCheckWhileTheSiteMoves_GetsOneMoreCoolDown(int release, bool waits)
+    {
+        using var harness = new RolloutHarness();
+        var plan = await SeedApUnderSwitchAsync(harness, release, apIsCanary: false);
+        harness.Litmus.VerdictByMac[ApMac] = LitmusVerdict.Fail("Resource use jumped after the upgrade.");
+        await UpgradeTheApAsync(harness, plan.Id);
+
+        await TickMinutesAsync(harness, 6);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(
+            waits ? FirmwareRolloutStepState.CoolDown : FirmwareRolloutStepState.CheckFlagged);
+
+        // Bounded: one extra cool-down, then it is judged on what there is.
+        await TickMinutesAsync(harness, 5);
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
+    }
+
+    [Fact]
+    public async Task ReleasedDevice_FailingItsCheckWithNothingElseMoving_IsJudgedOnTime()
+    {
+        using var harness = new RolloutHarness();
+        var document = Document(Wave(1, PlanStep(ApMac)));
+        document.ReleaseAfterBackSeconds = ResolvedSpacing.FastReleaseAfterBackSeconds;
+        var plan = await harness.SeedRunningPlanAsync(document, Step(ApMac));
+        harness.Observer.Set(ApMac, Online, FromVersion, upgradeTo: ToVersion);
+        harness.Litmus.VerdictByMac[ApMac] = LitmusVerdict.Fail("Resource use jumped after the upgrade.");
+
+        await harness.TickAsync();
+        harness.Observer.Set(ApMac, Upgrading, FromVersion);
+        await harness.TickAsync(TimeSpan.FromSeconds(20));
+        harness.Observer.Set(ApMac, Online, ToVersion);
+        await harness.TickAsync(TimeSpan.FromSeconds(20));
+        await TickMinutesAsync(harness, 6);
+
+        (await harness.StepAsync(plan.Id, ApMac)).State.Should().Be(FirmwareRolloutStepState.CheckFlagged);
+    }
+
+    /// <summary>One-minute ticks: one long tick reads as a stretch the executor could not see.</summary>
+    private static async Task TickMinutesAsync(RolloutHarness harness, int minutes)
+    {
+        for (var i = 0; i < minutes; i++)
+            await harness.TickAsync(TimeSpan.FromMinutes(1));
+    }
+
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 0)]
+    public async Task LastApHold_AppliesOnlyWhenThePlanKeepsCoverage(bool keepCoverage, int commanded)
+    {
+        using var harness = new RolloutHarness();
+        var document = Document(Wave(1, PlanStep(ApMac), PlanStep(PeerMac, model: "U7PRO")));
+        document.SiteApMacs = [ApMac, PeerMac];
+        document.KeepCoverage = keepCoverage;
+        await harness.SeedRunningPlanAsync(document,
+            Step(ApMac),
+            Step(PeerMac, name: "AP 2", model: "U7PRO"));
+        harness.Observer.Set(ApMac, Online, FromVersion, upgradeTo: ToVersion);
+        harness.Observer.Set(PeerMac, Online, FromVersion, upgradeTo: ToVersion, model: "U7PRO", name: "AP 2");
+
+        await harness.TickAsync();
+
+        harness.Commands.UpgradeCommands.Should().HaveCount(commanded,
+            "a wave taking every AP is held when coverage is kept, and runs whole on Fast");
     }
 
     [Fact]
