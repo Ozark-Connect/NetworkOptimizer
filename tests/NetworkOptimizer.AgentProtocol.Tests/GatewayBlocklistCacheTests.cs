@@ -150,4 +150,60 @@ public sealed class GatewayBlocklistCacheTests : IDisposable
 
         CachedSet.From(wire, T0).Feeds!.Single().ExpiresAt.Should().Be(T0.AddDays(1));
     }
+
+    private static GatewayBlocklistSet Change(string from, string to)
+    {
+        var delta = new GatewayBlocklistSet { Enabled = true, FeedsSplit = true, Fingerprint = to, BaseFingerprint = from, ListTtlSeconds = 86400 };
+        delta.Entries.Add(new GatewayBlockEntry { Address = "203.0.113.2", TtlSeconds = 600 });
+        return delta;
+    }
+
+    [Fact]
+    public void Takes_OnlyAChangeToTheSetItHolds()
+    {
+        Sample("fp1").Takes(Change("fp1", "fp2")).Should().BeTrue();
+        Sample("fp1").Takes(Change("fp0", "fp2")).Should().BeFalse();
+        (Sample("fp1") with { FeedsSplit = false }).Takes(Change("fp1", "fp2")).Should().BeFalse();
+        (Sample("fp1") with { Enabled = false }).Takes(Change("fp1", "fp2")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ApplyDelta_ReplacesBlocksAndExceptions()
+    {
+        var delta = Change("fp1", "fp2");
+        delta.Exceptions.Add(new GatewayBlockException { Inbound = false, Device = "192.0.2.20" });
+
+        var next = Sample("fp1").ApplyDelta(delta, T0);
+
+        next.Fingerprint.Should().Be("fp2");
+        next.Entries.Should().Equal(new CachedEntry("203.0.113.2", T0.AddSeconds(600)));
+        next.Exceptions!.Single().Device.Should().Be("192.0.2.20");
+        next.FeedsSplit.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ApplyDelta_AddsRemovesAndRenewsListEntries()
+    {
+        var delta = Change("fp1", "fp2");
+        delta.FeedsRemoved.Add("198.51.100.0/24");
+        delta.Feeds.Add(new GatewayBlockEntry { Address = "192.0.2.77", TtlSeconds = 86400 });
+        delta.OutboundRemoved.Add("198.51.100.1");
+        var now = T0.AddHours(6);
+
+        var next = Sample("fp1").ApplyDelta(delta, now);
+
+        next.Feeds.Should().Equal(new CachedEntry("198.51.100.1", now.AddDays(1)), new CachedEntry("192.0.2.77", now.AddDays(1)));
+        next.Outbound.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ApplyDelta_NoListChange_RenewsEveryListEntry()
+    {
+        var now = T0.AddHours(20);
+
+        var next = Sample("fp1").ApplyDelta(Change("fp1", "fp1"), now);
+
+        next.Feeds!.Concat(next.Outbound!).Should().OnlyContain(e => e.ExpiresAt == now.AddDays(1));
+        next.Feeds.Should().HaveCount(2);
+    }
 }

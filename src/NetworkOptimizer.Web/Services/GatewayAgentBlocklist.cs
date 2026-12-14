@@ -8,7 +8,9 @@ namespace NetworkOptimizer.Web.Services;
 /// Sends Automatic Blocking's gateway set to the On-Site Agents running on each site's gateway, and
 /// tracks what each one reports it has applied. The blocking cycle pushes every minute; a set goes
 /// out when an agent does not hold it yet, when it connects, and every few minutes regardless, which
-/// renews the public list entries' time to live.
+/// renews the public list entries' time to live. An agent with <see cref="DeltaCapability"/> that confirmed
+/// the last set gets only what changed (an unchanged set is a few bytes), and one that reconnects already
+/// holding the current set (after a server or agent restart) is not sent it again.
 /// </summary>
 public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
 {
@@ -17,6 +19,9 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
 
     /// <summary>The agent takes the public lists in their own set, with exceptions to them.</summary>
     public const string ExceptionsCapability = "gateway-blocklist-exceptions";
+
+    /// <summary>The agent takes a change against the set it confirmed, not only whole sets.</summary>
+    public const string DeltaCapability = "gateway-blocklist-delta";
 
     private static readonly TimeSpan ResendEvery = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan AckWait = TimeSpan.FromMinutes(2);
@@ -29,6 +34,8 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
     private readonly ConcurrentDictionary<int, (string Fingerprint, DateTime At)> _sent = new();
     // What each agent last reported.
     private readonly ConcurrentDictionary<int, GatewayBlocklistStatus> _status = new();
+    // The set each delta-capable agent was last sent (or was found holding): the base of its next change.
+    private readonly ConcurrentDictionary<int, Desired> _base = new();
 
     private sealed record Desired(bool Enabled, IReadOnlyList<GatewayAgentEntry> Entries, IReadOnlyList<GatewayAgentEntry> Outbound,
         string Fingerprint, IReadOnlyList<GatewayAgentEntry> Feeds, IReadOnlyList<BlockingException> Exceptions);
@@ -119,20 +126,26 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
         return null;
     }
 
-    /// <summary>Sends a newly connected gateway agent its site's set, if there is one yet.</summary>
+    /// <summary>
+    /// Sends a newly connected gateway agent its site's set, if there is one yet. A delta-capable agent
+    /// first reports what it holds; <see cref="OnStatus"/> decides then, so a current agent is not sent it again.
+    /// </summary>
     public void OnAgentConnected(AgentTunnelConnection connection)
     {
-        _sent.TryRemove(connection.AgentId, out _);
-        _status.TryRemove(connection.AgentId, out _);
+        Forget(connection.AgentId);
         if (connection.OnGateway != true || !connection.HasCapability(Capability)) return;
+        if (connection.HasCapability(DeltaCapability)) return;
         if (_desired.TryGetValue(connection.SiteSlug, out var desired))
             Send(connection, desired, DateTime.UtcNow);
     }
 
-    public void OnAgentDisconnected(AgentTunnelConnection connection)
+    public void OnAgentDisconnected(AgentTunnelConnection connection) => Forget(connection.AgentId);
+
+    private void Forget(int agentId)
     {
-        _sent.TryRemove(connection.AgentId, out _);
-        _status.TryRemove(connection.AgentId, out _);
+        _sent.TryRemove(agentId, out _);
+        _status.TryRemove(agentId, out _);
+        _base.TryRemove(agentId, out _);
     }
 
     /// <summary>
@@ -176,6 +189,10 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
     {
         var previous = _status.TryGetValue(connection.AgentId, out var p) ? p : null;
         _status[connection.AgentId] = status;
+        // The report a delta-capable agent sends on connect: answer it now rather than at the next cycle.
+        if (connection.OnGateway == true && connection.HasCapability(Capability) && connection.HasCapability(DeltaCapability)
+            && !_sent.ContainsKey(connection.AgentId) && _desired.TryGetValue(connection.SiteSlug, out var current))
+            Send(connection, current, DateTime.UtcNow);
         if (!status.Ok)
             _logger.LogWarning("Gateway blocklist on agent {Agent} ({Site}) failed: {Error}", connection.AgentName, connection.SiteSlug, status.Error);
         else if (!status.HookPresent)
@@ -210,6 +227,22 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
 
     private void Send(AgentTunnelConnection agent, Desired desired, DateTime now)
     {
+        if (agent.HasCapability(DeltaCapability) && agent.HasCapability(ExceptionsCapability) && desired.Enabled
+            && _status.TryGetValue(agent.AgentId, out var status) && status.Ok)
+        {
+            // An agent that reconnected holding the current set (a server or agent restart) is its own base.
+            if (!_base.ContainsKey(agent.AgentId) && status.Fingerprint == desired.Fingerprint)
+                _base[agent.AgentId] = desired;
+            if (_base.TryGetValue(agent.AgentId, out var held) && held.Enabled && held.Fingerprint == status.Fingerprint)
+            {
+                if (_registry.TrySend(agent.AgentId, new ServerMessage { GatewayBlocklist = Delta(held, desired, now) }))
+                {
+                    _sent[agent.AgentId] = (desired.Fingerprint, now);
+                    _base[agent.AgentId] = desired;
+                }
+                return;
+            }
+        }
         var message = new GatewayBlocklistSet { Enabled = desired.Enabled, Fingerprint = desired.Fingerprint };
         message.Entries.AddRange(Wire(desired.Entries, now));
         message.Outbound.AddRange(Wire(desired.Outbound, now));
@@ -241,7 +274,51 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
             return;
         }
         if (_registry.TrySend(agent.AgentId, new ServerMessage { GatewayBlocklist = message }))
+        {
             _sent[agent.AgentId] = (desired.Fingerprint, now);
+            if (agent.HasCapability(DeltaCapability)) _base[agent.AgentId] = desired;
+        }
+    }
+
+    /// <summary>
+    /// The change from <paramref name="held"/> to <paramref name="next"/> for an agent holding
+    /// <paramref name="held"/>: blocks and exceptions whole (a handful), the public list and outbound entries
+    /// as what was added and removed, and the time to live every kept list entry now has.
+    /// </summary>
+    private static GatewayBlocklistSet Delta(Desired held, Desired next, DateTime now)
+    {
+        var message = new GatewayBlocklistSet
+        {
+            Enabled = true,
+            Fingerprint = next.Fingerprint,
+            BaseFingerprint = held.Fingerprint,
+            FeedsSplit = true,
+            ListTtlSeconds = ListTtl(next, now),
+        };
+        message.Entries.AddRange(Wire(next.Entries, now));
+        message.Exceptions.AddRange(next.Exceptions.Select(ToWire));
+        var (feedsAdded, feedsRemoved) = Changes(held.Feeds, next.Feeds);
+        var (outAdded, outRemoved) = Changes(held.Outbound, next.Outbound);
+        message.Feeds.AddRange(Wire(feedsAdded, now));
+        message.FeedsRemoved.AddRange(feedsRemoved);
+        message.Outbound.AddRange(Wire(outAdded, now));
+        message.OutboundRemoved.AddRange(outRemoved);
+        return message;
+    }
+
+    internal static (List<GatewayAgentEntry> Added, List<string> Removed) Changes(
+        IReadOnlyList<GatewayAgentEntry> held, IReadOnlyList<GatewayAgentEntry> next)
+    {
+        var before = held.Select(e => e.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var after = next.Select(e => e.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return (next.Where(e => !before.Contains(e.Address)).ToList(), held.Select(e => e.Address).Where(a => !after.Contains(a)).ToList());
+    }
+
+    // Every list entry carries the same expiry (now + the feed time to live), so the latest one is all of them.
+    private static int ListTtl(Desired next, DateTime now)
+    {
+        var latest = next.Feeds.Concat(next.Outbound).Select(e => e.ExpiresAt).DefaultIfEmpty(now).Max();
+        return (int)Math.Clamp(Math.Ceiling((latest - now).TotalSeconds), 0, int.MaxValue);
     }
 
     private const int MaxSetBytes = 3_500_000;

@@ -22,6 +22,9 @@ public sealed class GatewayBlocklistEnforcer
     /// <summary>The agent takes the public lists in their own set, with exceptions to them.</summary>
     public const string ExceptionsCapability = "gateway-blocklist-exceptions";
 
+    /// <summary>The agent takes a change against the set it confirmed, not only whole sets.</summary>
+    public const string DeltaCapability = "gateway-blocklist-delta";
+
     // Shared with the server, which checks the gateway against them in the Security Audit.
     private const string Chain = GatewayBlocklistRules.ChainName;
     private const string BlockV4 = GatewayBlocklistRules.BlockV4;
@@ -45,7 +48,8 @@ public sealed class GatewayBlocklistEnforcer
     private readonly IReadOnlyList<string> _guardHosts;
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly object _gate = new();
-    private GatewayBlocklistSet? _pending;
+    // Pushes not yet applied, in order: a delta builds on the one before it.
+    private readonly List<GatewayBlocklistSet> _pending = new();
     // What is applied now; null until the first apply (from the cache or the server).
     private GatewayBlocklistCache.CachedSet? _applied;
     // Whether _applied came from the cache, whose list entries carry old expiries.
@@ -85,10 +89,15 @@ public sealed class GatewayBlocklistEnforcer
         }
     }
 
-    /// <summary>Takes the server's set; the worker applies the newest one.</summary>
+    /// <summary>Takes the server's set or change; the worker applies them in order.</summary>
     public void Update(GatewayBlocklistSet set)
     {
-        lock (_gate) _pending = set;
+        lock (_gate)
+        {
+            // A whole set replaces everything queued before it.
+            if (set.BaseFingerprint.Length == 0) _pending.Clear();
+            _pending.Add(set);
+        }
         try { _wake.Release(); } catch (SemaphoreFullException) { }
     }
 
@@ -124,16 +133,16 @@ public sealed class GatewayBlocklistEnforcer
                 break;
             }
 
-            GatewayBlocklistSet? pending;
+            List<GatewayBlocklistSet> pending;
             lock (_gate)
             {
-                pending = _pending;
-                _pending = null;
+                pending = [.. _pending];
+                _pending.Clear();
             }
             try
             {
-                if (pending != null)
-                    Apply(GatewayBlocklistCache.CachedSet.From(pending, DateTime.UtcNow), fromCache: false);
+                if (pending.Count > 0)
+                    ApplyPushes(pending);
                 else if (_applied is { Enabled: true } applied)
                     Recheck(applied);
                 if (_applied is { Enabled: true })
@@ -149,7 +158,38 @@ public sealed class GatewayBlocklistEnforcer
         }
     }
 
-    private void Apply(GatewayBlocklistCache.CachedSet set, bool fromCache)
+    // Folds the queued pushes into one set and applies it once. A change against a set the agent does not
+    // hold is skipped; re-reporting what it holds makes the server send the whole set.
+    private void ApplyPushes(List<GatewayBlocklistSet> pushes)
+    {
+        var now = DateTime.UtcNow;
+        var target = _applied;
+        var mismatch = false;
+        // Only changes that add or remove no list entry: the list sets need no parsing or diffing then.
+        var listsUnchanged = true;
+        foreach (var push in pushes)
+        {
+            if (push.BaseFingerprint.Length == 0)
+            {
+                target = GatewayBlocklistCache.CachedSet.From(push, now);
+                listsUnchanged = false;
+            }
+            else if (target != null && target.Takes(push))
+            {
+                target = target.ApplyDelta(push, now);
+                listsUnchanged &= push.Feeds.Count + push.FeedsRemoved.Count + push.Outbound.Count + push.OutboundRemoved.Count == 0;
+            }
+            else
+                mismatch = true;
+        }
+        if (mismatch)
+            Console.WriteLine($"Gateway blocklist: a change arrived for a set this agent does not hold (it holds {_applied?.Fingerprint ?? "none"}); asking for the whole set");
+        if (target != null && !ReferenceEquals(target, _applied))
+            Apply(target, fromCache: false, listsUnchanged);
+        else if (mismatch)
+            Announce();
+    }
+    private void Apply(GatewayBlocklistCache.CachedSet set, bool fromCache, bool listsUnchanged = false)
     {
         if (!set.Enabled)
         {
@@ -177,21 +217,31 @@ public sealed class GatewayBlocklistEnforcer
         var sets = Sets(delta);
         var skip = !fromCache && GatewayBlocklistDelta.CanSkip(_lastPushFingerprint, _lastPushFeedsSplit, set.Fingerprint, set.FeedsSplit,
             sets.All(s => s.Kind == GatewayBlocklistSetKind.Guard || _state.ContainsKey(s.Name)), refreshDue);
+        // A server change that touched no list entry leaves the list sets alone even when the blocks changed.
+        var skipLists = skip || (listsUnchanged && delta && !fromCache && !refreshDue
+            && sets.Where(s => s.Kind == GatewayBlocklistSetKind.List).All(s => _state.ContainsKey(s.Name)));
 
-        // Split only when something reads the content: an unchanged re-send with nothing to repair never does.
-        Dictionary<string, List<(string Address, int Ttl)>>? content = null;
-        var refused = 0;
+        // Split only when something reads the content: an unchanged set with nothing to repair never does.
+        Dictionary<string, List<(string Address, int Ttl)>>? blocks = null, lists = null;
+        int refusedBlocks = 0, refusedLists = 0;
         List<(string Address, int Ttl)> Content(string name)
         {
-            if (content == null)
+            if (name is BlockV4 or BlockV6)
             {
-                var (v4, v6, r1) = Split(set.Entries, now);
-                var (out4, out6, r2) = Split(set.Outbound ?? [], now);
-                var (feed4, feed6, r3) = Split(set.Feeds ?? [], now);
-                refused = r1 + r2 + r3;
-                content = new() { [BlockV4] = v4, [BlockV6] = v6, [OutV4] = out4, [OutV6] = out6, [FeedV4] = feed4, [FeedV6] = feed6 };
+                if (blocks == null)
+                {
+                    var (v4, v6, r) = Split(set.Entries, now);
+                    (blocks, refusedBlocks) = (new() { [BlockV4] = v4, [BlockV6] = v6 }, r);
+                }
+                return blocks[name];
             }
-            return content[name];
+            if (lists == null)
+            {
+                var (out4, out6, r1) = Split(set.Outbound ?? [], now);
+                var (feed4, feed6, r2) = Split(set.Feeds ?? [], now);
+                (lists, refusedLists) = (new() { [OutV4] = out4, [OutV6] = out6, [FeedV4] = feed4, [FeedV6] = feed6 }, r1 + r2);
+            }
+            return lists[name];
         }
         var (guard4, guard6) = GuardAddresses();
         var guards = new Dictionary<string, List<(string Address, int Ttl)>>
@@ -210,7 +260,7 @@ public sealed class GatewayBlocklistEnforcer
         {
             foreach (var s in sets)
             {
-                if (skip && s.Kind != GatewayBlocklistSetKind.Guard) continue;
+                if (s.Kind == GatewayBlocklistSetKind.List ? skipLists : skip && s.Kind == GatewayBlocklistSetKind.Block) continue;
                 var entries = Entries(s.Name);
                 var plan = !delta ? GatewayBlocklistSetPlan.Refill("no state")
                     : s.Kind == GatewayBlocklistSetKind.List && fromCache ? GatewayBlocklistSetPlan.Refill("cache")
@@ -221,7 +271,7 @@ public sealed class GatewayBlocklistEnforcer
                 if (plan.Full)
                 {
                     FillSet(s.Name, s.Family, entries, withTimeout: s.Kind != GatewayBlocklistSetKind.Guard);
-                    if (delta && plan.Reason != "no state" && s.Kind == GatewayBlocklistSetKind.List)
+                    if (delta && plan.Reason != "no state" && s.Kind != GatewayBlocklistSetKind.Guard)
                         refilled.Add($"{s.Name} ({plan.Reason})");
                 }
                 else if (plan.Lines.Count > 0)
@@ -262,11 +312,10 @@ public sealed class GatewayBlocklistEnforcer
         _appliedFromCache = fromCache;
         if (!fromCache) SaveCache(set, writeFeeds: listsWritten);
 
-        var (n4, n6, out46) = skip
-            ? (ActiveCount(BlockV4, now) + ActiveCount(FeedV4, now), ActiveCount(BlockV6, now) + ActiveCount(FeedV6, now),
-                ActiveCount(OutV4, now) + ActiveCount(OutV6, now))
-            : (Content(BlockV4).Count + Content(FeedV4).Count, Content(BlockV6).Count + Content(FeedV6).Count,
-                Content(OutV4).Count + Content(OutV6).Count);
+        // Counted from what was parsed, else from what each set holds.
+        int Count(string name) => (name is BlockV4 or BlockV6 ? blocks : lists)?[name].Count ?? ActiveCount(name, now);
+        var (n4, n6, out46) = (Count(BlockV4) + Count(FeedV4), Count(BlockV6) + Count(FeedV6), Count(OutV4) + Count(OutV6));
+        var refused = refusedBlocks + refusedLists;
         if (changed || errors.Count > 0 || refilled.Count > 0)
             Console.WriteLine($"Gateway blocklist: {n4} IPv4 and {n6} IPv6 entr(ies) applied"
                 + (out46 > 0 ? $", {out46} blocked outbound" : "")

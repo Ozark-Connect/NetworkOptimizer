@@ -67,6 +67,161 @@ public class GatewayAgentBlocklistTests
         sent.FeedV6.Should().Be(1);
     }
 
+    private static readonly DateTime Expires = DateTime.UtcNow.AddHours(24);
+
+    private static GatewayAgentEntry[] Feeds(params string[] addresses) => addresses.Select(a => new GatewayAgentEntry(a, Expires)).ToArray();
+
+    private static (GatewayAgentBlocklist Blocklist, AgentTunnelConnection Agent) DeltaAgent(bool delta = true)
+    {
+        var registry = new AgentTunnelRegistry(new AgentTunnelOptions(Enabled: true, Port: 0));
+        var agent = registry.Register(1, "site", "gateway");
+        agent.OnGateway = true;
+        agent.Capabilities = delta
+            ? [GatewayAgentBlocklist.Capability, GatewayAgentBlocklist.ExceptionsCapability, GatewayAgentBlocklist.DeltaCapability]
+            : [GatewayAgentBlocklist.Capability, GatewayAgentBlocklist.ExceptionsCapability];
+        return (new GatewayAgentBlocklist(registry, Mock.Of<ILogger<GatewayAgentBlocklist>>(), Mock.Of<IServiceProvider>()), agent);
+    }
+
+    private static List<GatewayBlocklistSet> Sent(AgentTunnelConnection agent)
+    {
+        var sent = new List<GatewayBlocklistSet>();
+        while (agent.Outbound.TryRead(out var message))
+            if (message.GatewayBlocklist != null) sent.Add(message.GatewayBlocklist);
+        return sent;
+    }
+
+    private static GatewayBlocklistStatus Applied(string fingerprint) =>
+        new() { Fingerprint = fingerprint, Ok = true, HookPresent = true };
+
+    [Fact]
+    public void Changes_AddedAndRemovedByAddress()
+    {
+        var (added, removed) = GatewayAgentBlocklist.Changes(Feeds("198.51.100.1", "198.51.100.2"), Feeds("198.51.100.2", "203.0.113.9"));
+
+        added.Select(e => e.Address).Should().Equal("203.0.113.9");
+        removed.Should().Equal("198.51.100.1");
+    }
+
+    [Fact]
+    public void OnAgentConnected_DeltaAgent_WaitsForItsReport()
+    {
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], [], "fp1", Feeds("198.51.100.1"));
+        Sent(agent);
+
+        blocklist.OnAgentConnected(agent);
+
+        Sent(agent).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void OnAgentConnected_OlderAgent_GetsTheWholeSetAtOnce()
+    {
+        var (blocklist, agent) = DeltaAgent(delta: false);
+        blocklist.Push("site", true, [], [], "fp1", Feeds("198.51.100.1"));
+        Sent(agent);
+
+        blocklist.OnAgentConnected(agent);
+
+        Sent(agent).Should().ContainSingle().Which.BaseFingerprint.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Reconnect_HoldingTheCurrentSet_GetsAChangeWithNoEntries()
+    {
+        // A server or agent restart: the agent reports the set the server wants, so the lists are not resent.
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], Feeds("198.51.100.5"), "fp1", Feeds("198.51.100.1", "198.51.100.2"));
+        blocklist.OnAgentConnected(agent);
+        Sent(agent);
+
+        blocklist.OnStatus(agent, Applied("fp1"));
+
+        var sent = Sent(agent).Should().ContainSingle().Subject;
+        sent.BaseFingerprint.Should().Be("fp1");
+        sent.Feeds.Should().BeEmpty();
+        sent.Outbound.Should().BeEmpty();
+        sent.FeedsRemoved.Should().BeEmpty();
+        sent.ListTtlSeconds.Should().BeInRange(86000, 86400);
+    }
+
+    [Fact]
+    public void Reconnect_HoldingAnOldSet_GetsTheWholeSet()
+    {
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], [], "fp2", Feeds("198.51.100.1"));
+        blocklist.OnAgentConnected(agent);
+        Sent(agent);
+
+        blocklist.OnStatus(agent, Applied("fp1"));
+
+        var sent = Sent(agent).Should().ContainSingle().Subject;
+        sent.BaseFingerprint.Should().BeEmpty();
+        sent.Feeds.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Push_AfterTheAgentConfirms_SendsOnlyTheChange()
+    {
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], [], "fp1", Feeds("198.51.100.1", "198.51.100.2"));
+        Sent(agent).Should().ContainSingle().Which.BaseFingerprint.Should().BeEmpty();
+        blocklist.OnStatus(agent, Applied("fp1"));
+
+        blocklist.Push("site", true, [new GatewayAgentEntry("203.0.113.7", Expires)], [], "fp2", Feeds("198.51.100.2", "198.51.100.3"));
+
+        var sent = Sent(agent).Should().ContainSingle().Subject;
+        sent.BaseFingerprint.Should().Be("fp1");
+        sent.Fingerprint.Should().Be("fp2");
+        sent.Entries.Select(e => e.Address).Should().Equal("203.0.113.7");
+        sent.Feeds.Select(e => e.Address).Should().Equal("198.51.100.3");
+        sent.FeedsRemoved.Should().Equal("198.51.100.1");
+    }
+
+    [Fact]
+    public void Push_AgentStillOnAnOlderSet_GetsTheWholeSet()
+    {
+        // The change before was never confirmed: the next one cannot build on it.
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], [], "fp1", Feeds("198.51.100.1"));
+        blocklist.OnStatus(agent, Applied("fp1"));
+        blocklist.Push("site", true, [], [], "fp2", Feeds("198.51.100.2"));
+        Sent(agent);
+
+        blocklist.Push("site", true, [], [], "fp3", Feeds("198.51.100.3"));
+
+        Sent(agent).Should().ContainSingle().Which.BaseFingerprint.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Push_SiteTurnedOff_SendsTheWholeSet()
+    {
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], [], "fp1", Feeds("198.51.100.1"));
+        blocklist.OnStatus(agent, Applied("fp1"));
+        Sent(agent);
+
+        blocklist.Push("site", false, [], [], "off");
+
+        var sent = Sent(agent).Should().ContainSingle().Subject;
+        sent.Enabled.Should().BeFalse();
+        sent.BaseFingerprint.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Push_OlderAgent_AlwaysGetsTheWholeSet()
+    {
+        var (blocklist, agent) = DeltaAgent(delta: false);
+        blocklist.Push("site", true, [], [], "fp1", Feeds("198.51.100.1"));
+        blocklist.OnStatus(agent, Applied("fp1"));
+        Sent(agent);
+
+        blocklist.Push("site", true, [], [], "fp2", Feeds("198.51.100.1", "198.51.100.2"));
+
+        var sent = Sent(agent).Should().ContainSingle().Subject;
+        sent.BaseFingerprint.Should().BeEmpty();
+        sent.Feeds.Should().HaveCount(2);
+    }
     private static (GatewayAgentBlocklist, Mock<ILogger<GatewayAgentBlocklist>>, AgentTunnelConnection) Build(bool enabled)
     {
         var registry = new AgentTunnelRegistry(new AgentTunnelOptions(Enabled: true, Port: 0));
