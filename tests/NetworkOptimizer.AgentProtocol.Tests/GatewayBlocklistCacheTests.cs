@@ -117,15 +117,19 @@ public sealed class GatewayBlocklistCacheTests : IDisposable
     }
 
     [Fact]
-    public void Load_MissingFeedsFile_IsNoFeeds()
+    public void Load_MissingFeedsFile_IsNoFeedsAndNoFingerprint()
     {
         Save(CachePath, Sample(), writeFeeds: true, Options);
         File.Delete(FeedsPath(CachePath));
+        var warnings = new List<string>();
 
-        var loaded = Load(CachePath, Options)!;
+        var loaded = Load(CachePath, Options, warnings.Add)!;
 
         loaded.Entries.Should().HaveCount(1);
         loaded.Feeds.Should().BeNull();
+        // Without its lists the set is not the one the server named: it must not be reported as held.
+        loaded.Fingerprint.Should().BeEmpty();
+        warnings.Should().ContainSingle().Which.Should().Contain("feeds cache missing");
     }
 
     [Fact]
@@ -139,6 +143,7 @@ public sealed class GatewayBlocklistCacheTests : IDisposable
 
         loaded.Entries.Should().HaveCount(1);
         loaded.Feeds.Should().BeNull();
+        loaded.Fingerprint.Should().BeEmpty();
         warnings.Should().ContainSingle().Which.Should().Contain("feeds cache unreadable");
     }
 
@@ -205,5 +210,120 @@ public sealed class GatewayBlocklistCacheTests : IDisposable
 
         next.Feeds!.Concat(next.Outbound!).Should().OnlyContain(e => e.ExpiresAt == now.AddDays(1));
         next.Feeds.Should().HaveCount(2);
+    }
+
+    // A change as the server sends it: the list counts are those of the set after the change.
+    private static GatewayBlocklistSet Change(string from, string to, int feeds, int outbound)
+    {
+        var delta = Change(from, to);
+        (delta.FeedsCount, delta.OutboundCount) = (feeds, outbound);
+        return delta;
+    }
+
+    private static GatewayBlocklistSet Whole(string fingerprint, params string[] feeds)
+    {
+        var set = new GatewayBlocklistSet { Enabled = true, FeedsSplit = true, Fingerprint = fingerprint };
+        set.Feeds.AddRange(feeds.Select(a => new GatewayBlockEntry { Address = a, TtlSeconds = 86400 }));
+        return set;
+    }
+
+    [Fact]
+    public void Fold_ChangeToTheSetHeld_Applies()
+    {
+        var applied = Sample("fp1");
+
+        var folded = Fold(applied, [Change("fp1", "fp2", feeds: 2, outbound: 1)], T0);
+
+        folded.Target!.Fingerprint.Should().Be("fp2");
+        folded.Mismatch.Should().BeFalse();
+        folded.Diverged.Should().BeFalse();
+        folded.ListsUnchanged.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Fold_ChangesInOrder_OnlyTheFirstTouchesTheLists()
+    {
+        var first = Change("fp1", "fp2", feeds: 3, outbound: 1);
+        first.Feeds.Add(new GatewayBlockEntry { Address = "192.0.2.77", TtlSeconds = 86400 });
+
+        var folded = Fold(Sample("fp1"), [first, Change("fp2", "fp3", feeds: 3, outbound: 1)], T0);
+
+        folded.Target!.Fingerprint.Should().Be("fp3");
+        folded.Target.Feeds.Should().HaveCount(3);
+        folded.ListsUnchanged.Should().BeFalse();
+        folded.Mismatch.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Fold_ChangeOnAnotherBase_IsSkipped()
+    {
+        var applied = Sample("fp1");
+
+        var folded = Fold(applied, [Change("fp0", "fp2", feeds: 2, outbound: 1)], T0);
+
+        folded.Target.Should().BeSameAs(applied);
+        folded.Mismatch.Should().BeTrue();
+        folded.Diverged.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Fold_NothingHeld_ChangeIsSkipped()
+    {
+        var folded = Fold(null, [Change("fp1", "fp2", feeds: 0, outbound: 0)], T0);
+
+        folded.Target.Should().BeNull();
+        folded.Mismatch.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Fold_WholeSetThenChange_AppliesBoth()
+    {
+        var folded = Fold(Sample("fp0"), [Whole("fp1", "198.51.100.1"), Change("fp1", "fp2", feeds: 1, outbound: 0)], T0);
+
+        folded.Target!.Fingerprint.Should().Be("fp2");
+        folded.Target.Feeds!.Select(e => e.Address).Should().Equal("198.51.100.1");
+        folded.ListsUnchanged.Should().BeFalse();
+        folded.Mismatch.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Fold_WholeSetAfterASkippedChange_ClearsTheMismatch()
+    {
+        var folded = Fold(Sample("fp1"), [Change("fp0", "fp2", feeds: 2, outbound: 1), Whole("fp3", "198.51.100.1")], T0);
+
+        folded.Target!.Fingerprint.Should().Be("fp3");
+        folded.Mismatch.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Fold_ListCountDiffers_KeepsTheContentAndDropsTheFingerprint()
+    {
+        // The feeds cache was lost: the fingerprint matches, the lists do not.
+        var applied = Sample("fp1") with { Feeds = null, Outbound = null };
+
+        var folded = Fold(applied, [Change("fp1", "fp1", feeds: 2, outbound: 1)], T0);
+
+        folded.Diverged.Should().BeTrue();
+        folded.Target!.Fingerprint.Should().BeEmpty();
+        folded.Target.Entries.Should().Equal(applied.Entries);
+        folded.Target.Feeds.Should().BeNull();
+    }
+
+    [Fact]
+    public void Fold_AfterDiverging_TakesNoFurtherChange()
+    {
+        var applied = Sample("fp1") with { Feeds = null, Outbound = null };
+
+        var folded = Fold(applied, [Change("fp1", "fp2", feeds: 2, outbound: 1), Change("fp2", "fp3", feeds: 2, outbound: 1)], T0);
+
+        folded.Target!.Fingerprint.Should().BeEmpty();
+        folded.Diverged.Should().BeTrue();
+        folded.Mismatch.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Takes_NoFingerprint_TakesNoChange()
+    {
+        (Sample("fp1") with { Fingerprint = "" }).Takes(Change("", "fp2")).Should().BeFalse();
     }
 }

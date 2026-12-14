@@ -222,6 +222,56 @@ public class GatewayAgentBlocklistTests
         sent.BaseFingerprint.Should().BeEmpty();
         sent.Feeds.Should().HaveCount(2);
     }
+
+    [Fact]
+    public void Change_StatesTheListCountsAfterIt()
+    {
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], Feeds("198.51.100.5"), "fp1", Feeds("198.51.100.1", "198.51.100.2"));
+        blocklist.OnStatus(agent, Applied("fp1"));
+        Sent(agent);
+
+        blocklist.Push("site", true, [], Feeds("198.51.100.5"), "fp2", Feeds("198.51.100.2", "198.51.100.3", "198.51.100.4"));
+
+        var sent = Sent(agent).Should().ContainSingle().Subject;
+        sent.FeedsCount.Should().Be(3);
+        sent.OutboundCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void OnStatus_NoFingerprintOnConnect_GetsTheWholeSetAtOnce()
+    {
+        // An agent with no cache: it says it holds nothing instead of waiting for the next cycle.
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], [], "fp1", Feeds("198.51.100.1"));
+        blocklist.OnAgentConnected(agent);
+        Sent(agent);
+
+        blocklist.OnStatus(agent, new GatewayBlocklistStatus { Ok = true });
+
+        var sent = Sent(agent).Should().ContainSingle().Subject;
+        sent.BaseFingerprint.Should().BeEmpty();
+        sent.Feeds.Should().ContainSingle();
+        blocklist.Problem("site", "fp1").Should().BeNull();
+    }
+
+    [Fact]
+    public void OnStatus_NoFingerprintAfterAChange_GetsTheWholeSetNotAnotherChange()
+    {
+        // The agent's lists did not match the change's count: it disowns the set it had confirmed.
+        var (blocklist, agent) = DeltaAgent();
+        blocklist.Push("site", true, [], [], "fp1", Feeds("198.51.100.1"));
+        blocklist.OnStatus(agent, Applied("fp1"));
+        blocklist.Push("site", true, [], [], "fp2", Feeds("198.51.100.1", "198.51.100.2"));
+        Sent(agent).Last().BaseFingerprint.Should().Be("fp1");
+
+        blocklist.OnStatus(agent, new GatewayBlocklistStatus { Ok = true, HookPresent = true });
+
+        var sent = Sent(agent).Should().ContainSingle().Subject;
+        sent.BaseFingerprint.Should().BeEmpty();
+        sent.Feeds.Should().HaveCount(2);
+    }
+
     private static (GatewayAgentBlocklist, Mock<ILogger<GatewayAgentBlocklist>>, AgentTunnelConnection) Build(bool enabled)
     {
         var registry = new AgentTunnelRegistry(new AgentTunnelOptions(Enabled: true, Port: 0));
