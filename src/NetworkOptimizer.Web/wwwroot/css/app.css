@@ -25771,6 +25771,11 @@ a.shp-issue {
     justify-content: flex-end;
 }
 
+/* The setup-guide boxes above carry only a top margin. */
+.firmware-rollout-config-pace {
+    margin-top: 1.5rem;
+}
+
 @media (max-width: 768px) {
     .firmware-rollout-console-verb {
         display: none;
