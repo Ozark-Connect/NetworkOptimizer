@@ -225,4 +225,71 @@ public class GatewayBlocklistDeltaTests
     {
         GatewayBlocklistDelta.ParseEntryCount("ipset v7.17: The set with the given name does not exist\n").Should().BeNull();
     }
+
+    [Fact]
+    public void PlanListChange_WritesOnlyTheChange_AndCommits()
+    {
+        var held = State(Kind.List, Feed(100));
+
+        var change = GatewayBlocklistDelta.PlanListChange(Set, held,
+            [("198.51.0.0", 0, false), ("203.0.113.7", 86400, true)])!;
+
+        change.Plan.Full.Should().BeFalse();
+        change.Plan.Lines.Should().Equal($"add {Set} 203.0.113.7 timeout 86400 -exist", $"del {Set} 198.51.0.0 -exist");
+        held.Commit(change.Added, change.Removed);
+        held.Contains("203.0.113.7").Should().BeTrue();
+        held.Contains("198.51.0.0").Should().BeFalse();
+        held.Count.Should().Be(100);
+    }
+
+    [Fact]
+    public void PlanListChange_RemovedThenAddedBack_WritesNothing()
+    {
+        var change = GatewayBlocklistDelta.PlanListChange(Set, State(Kind.List, Feed(100)),
+            [("198.51.0.5", 0, false), ("198.51.0.5", 86400, true)])!;
+
+        change.Plan.Lines.Should().BeEmpty();
+        change.Added.Should().BeEmpty();
+        change.Removed.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void PlanListChange_AddedThenRemoved_WritesNothing()
+    {
+        var change = GatewayBlocklistDelta.PlanListChange(Set, State(Kind.List, Feed(100)),
+            [("203.0.113.7", 86400, true), ("203.0.113.7", 0, false)])!;
+
+        change.Plan.Lines.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("198.51.0.5", true)]   // already held: two list entries would share one set address
+    [InlineData("203.0.113.7", false)] // removing what the set does not hold
+    public void PlanListChange_ChangeThatDoesNotFit_IsNull(string address, bool added)
+    {
+        GatewayBlocklistDelta.PlanListChange(Set, State(Kind.List, Feed(100)), [(address, 86400, added)]).Should().BeNull();
+    }
+
+    [Fact]
+    public void PlanListChange_NoTimeout_IsNull()
+    {
+        GatewayBlocklistDelta.PlanListChange(Set, State(Kind.List, Feed(100)), [("203.0.113.7", 0, true)]).Should().BeNull();
+    }
+
+    [Fact]
+    public void PlanListChange_LargeChange_IsFullRefill()
+    {
+        var ops = Enumerable.Range(0, 20).Select(i => ($"203.0.113.{i}", 86400, true)).ToList();
+
+        var change = GatewayBlocklistDelta.PlanListChange(Set, State(Kind.List, Feed(100)), ops)!;
+
+        change.Plan.Full.Should().BeTrue();
+        change.Plan.Reason.Should().Be("large change");
+    }
+
+    [Fact]
+    public void PlanListChange_BlockState_IsNull()
+    {
+        GatewayBlocklistDelta.PlanListChange(Set, State(Kind.Block, Feed(10)), []).Should().BeNull();
+    }
 }
