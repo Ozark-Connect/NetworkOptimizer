@@ -491,7 +491,8 @@
             if (el.__tapFirstGuard) return;
             el.__tapFirstGuard = true;
             el.addEventListener('click', function(e) {
-                if (el.__tapArmed) return;
+                // Read on every tap: a re-render can drop the attribute while keeping the element.
+                if (el.__tapArmed || !el.hasAttribute('data-tooltip-tap-first')) return;
                 e.preventDefault();
                 e.__tapFirstHeld = true;
                 el.__tapArmed = true;

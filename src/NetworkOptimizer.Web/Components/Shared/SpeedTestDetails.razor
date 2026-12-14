@@ -335,7 +335,7 @@
 
                                 @if (isClickableClient)
                                 {
-                                    <a href="./wifi-optimizer?tab=client&client=@Uri.EscapeDataString(clientLinkMac)" class="@hopClasses hop-clickable" data-hop="@globalIdx" data-tooltip-tap-first
+                                    <a href="./wifi-optimizer?tab=client&client=@Uri.EscapeDataString(clientLinkMac)" class="@hopClasses hop-clickable" data-hop="@globalIdx" data-tooltip-tap-first="@TapFirst(hop)"
                                        data-tooltip="@deviceTooltip" data-tooltip-html
                                        data-tooltip-interactive="@(hop.Type == HopType.WirelessClient ? "" : null)">
                                         <span class="hop-icon">@GetHopIconMarkup(hop)</span>
@@ -344,7 +344,7 @@
                                 }
                                 else if (deviceStatsHref != null)
                                 {
-                                    <a href="@deviceStatsHref" class="@hopClasses hop-clickable" data-hop="@globalIdx" data-tooltip-tap-first
+                                    <a href="@deviceStatsHref" class="@hopClasses hop-clickable" data-hop="@globalIdx" data-tooltip-tap-first="@TapFirst(hop)"
                                        data-tooltip="@deviceTooltip" data-tooltip-html>
                                         <span class="hop-icon">@GetHopIconMarkup(hop)</span>
                                         <span class="hop-name">@HopName(hop)</span>
@@ -1054,6 +1054,9 @@
         var midMs = LiveViewAtMs + DurationSeconds * 1000L;
         return NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DeviceStats(hop.DeviceMac, midMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
+
+    /// <summary>On touch, the first tap opens the tooltip; only for a hop whose tooltip says more than where it links.</summary>
+    private string? TapFirst(NetworkHop hop) => string.IsNullOrEmpty(GetDeviceTooltipBody(hop)) ? null : "";
 
     private string? GetDeviceTooltipBody(NetworkHop hop)
     {
