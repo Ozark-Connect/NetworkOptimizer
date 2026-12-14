@@ -479,6 +479,24 @@
         }
 
         // Initialize Tippy.js tooltips
+        // data-tooltip-tap-first: a link whose tooltip tells what it is. On touch, the first tap opens
+        // the tooltip and a tap while it shows follows the link. The capture listener runs before
+        // Tippy's click toggle, so it sees the state from before the tap.
+        function applyTapFirst(el, opts) {
+            if (!el.hasAttribute('data-tooltip-tap-first') ||
+                !(window.matchMedia && window.matchMedia('(hover: none)').matches)) return;
+            opts.trigger = 'click';
+            opts.onHidden = function() { el.__tapArmed = false; };
+            if (el.__tapFirstGuard) return;
+            el.__tapFirstGuard = true;
+            el.addEventListener('click', function(e) {
+                if (el.__tapArmed) return;
+                e.preventDefault();
+                e.stopPropagation();
+                el.__tapArmed = true;
+            }, true);
+        }
+
         function initTooltips() {
             // Find all tooltip icons with content siblings
             document.querySelectorAll('.tooltip-icon').forEach(function(icon) {
@@ -638,6 +656,7 @@
                         });
                     }
                 }
+                applyTapFirst(el, opts);
                 var delayMs = parseInt(el.dataset.tooltipDelay, 10);
                 if (!isNaN(delayMs)) {
                     opts.delay = [delayMs, 200];
@@ -1121,6 +1140,7 @@
                         });
                     }
                 }
+                applyTapFirst(el, opts);
                 var delayMs = parseInt(el.dataset.tooltipDelay, 10);
                 if (!isNaN(delayMs)) {
                     opts.delay = [delayMs, 200];
