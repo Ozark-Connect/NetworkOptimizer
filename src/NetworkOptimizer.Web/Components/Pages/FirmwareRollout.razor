@@ -668,6 +668,15 @@ else
                     ToggleSku="ToggleSku"
                     OnChanged="StateHasChanged" />
 
+                <div class="form-group" data-tour="firmware-pace">
+                    <label class="form-label">Pace</label>
+                    <div class="firmware-rollout-mode-row">
+                        <label class="radio-label"><input type="radio" name="fr-autopilot-pace" checked="@(_settings!.SpacingProfile == FirmwareSpacingProfile.Conservative)" @onchange="@(() => _settings!.SpacingProfile = FirmwareSpacingProfile.Conservative)" /><span>Conservative</span></label>
+                        <label class="radio-label"><input type="radio" name="fr-autopilot-pace" checked="@(_settings!.SpacingProfile == FirmwareSpacingProfile.Balanced)" @onchange="@(() => _settings!.SpacingProfile = FirmwareSpacingProfile.Balanced)" /><span>Balanced</span></label>
+                        <label class="radio-label"><input type="radio" name="fr-autopilot-pace" checked="@(_settings!.SpacingProfile == FirmwareSpacingProfile.Fast)" @onchange="@(() => _settings!.SpacingProfile = FirmwareSpacingProfile.Fast)" /><span>Fast</span></label>
+                    </div>
+                </div>
+
                 <div class="firmware-rollout-controls firmware-rollout-config-save">
                     <button class="btn btn-primary" @onclick="SaveAutopilotSettingsAsync" disabled="@(_busy || !ConfigDirty)">
                         @if (_busy) { <span class="spinner spinner-sm"></span> }
@@ -1988,6 +1997,7 @@ else
         _settings?.IncludeUniFiOs,
         _settings?.NetworkAppChannel,
         _settings?.UniFiOsChannel,
+        _settings?.SpacingProfile,
         string.Join(",", _exMacs.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),
         string.Join(",", _exSkus.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),
         string.Join(",", _exTypes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),
