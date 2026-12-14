@@ -269,7 +269,7 @@ var capabilityList = new List<string>();
 if (conntrackCapable) capabilityList.AddRange(["conntrack-accounting", ConntrackRunner.LiveTrafficCapability, ConntrackEventSocket.Capability]);
 if (liveDnsCapable) capabilityList.Add(DnsCapture.Capability);
 if (uciCaptureCapable) capabilityList.Add(UciInformCapture.Capability);
-if (blocklistCapable) capabilityList.AddRange([GatewayBlocklistEnforcer.Capability, GatewayBlocklistEnforcer.ExceptionsCapability]);
+if (blocklistCapable) capabilityList.AddRange([GatewayBlocklistEnforcer.Capability, GatewayBlocklistEnforcer.ExceptionsCapability, GatewayBlocklistEnforcer.DeltaCapability]);
 if (switchPortsCapable) capabilityList.Add(SwitchPortFollower.Capability);
 if (floodCapable) capabilityList.Add(WanFloodRules.Capability);
 else if (config.OnGateway == true) capabilityList.Add(WanFloodRules.UnavailableCapability);
@@ -459,7 +459,13 @@ while (!cts.IsCancellationRequested)
         }
         tunnel.OnConfigRevertArm = configRevert.OnArm;
         tunnel.OnConfigRevertConfirm = configRevert.OnConfirm;
-        tunnel.OnOpened = configRevert.OnConnected;
+        tunnel.OnOpened = () =>
+        {
+            configRevert.OnConnected();
+            // What the agent holds (from its cache after a restart): a server already holding the same set
+            // then sends only changes, not the whole set again.
+            blocklist?.Announce();
+        };
         configRevert.LiveSend = tunnel.TrySend;
         configRevert.TunnelUp = () => tunnel.IsOpen;
         tunnel.OnWanSpeedTestConfig = wanConfig => speedTestServer?.UpdateWanServers(
