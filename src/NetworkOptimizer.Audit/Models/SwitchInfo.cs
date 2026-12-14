@@ -11,6 +11,42 @@ public class SwitchInfo
     public required string Name { get; init; }
 
     /// <summary>
+    /// Controller device record ID, when reported
+    /// </summary>
+    public string? Id { get; init; }
+
+    /// <summary>
+    /// Whether the device is adopted by the controller
+    /// </summary>
+    public bool IsAdopted { get; init; }
+
+    /// <summary>
+    /// Whether the controller reports the device as online
+    /// </summary>
+    public bool IsOnline { get; init; }
+
+    /// <summary>
+    /// MAC address of the upstream device, when reported
+    /// </summary>
+    public string? UplinkMac { get; init; }
+
+    /// <summary>
+    /// Uplink port index on this device, when reported
+    /// </summary>
+    public int? UplinkLocalPort { get; init; }
+
+    /// <summary>
+    /// Uplink port index on the upstream device, when reported
+    /// </summary>
+    public int? UplinkRemotePort { get; init; }
+
+    /// <summary>
+    /// Wired LLDP neighbors reported by the controller, keyed by local port index.
+    /// Used to confirm the peer on active inter-switch LAG members.
+    /// </summary>
+    internal IReadOnlyList<(int PortIndex, string PeerMac)> WiredLldpPeers { get; init; } = [];
+
+    /// <summary>
     /// MAC address
     /// </summary>
     public string? MacAddress { get; init; }
@@ -98,10 +134,38 @@ public class SwitchInfo
 /// </summary>
 public class SwitchCapabilities
 {
+    private readonly int? _reportedCustomMacAclCapacity;
+
+    /// <summary>Whether UniFi supplied a switch capability object, even if it omitted the ACL counters.</summary>
+    internal bool HasReportedCapabilities { get; init; }
+
     /// <summary>
-    /// Maximum number of custom MAC ACLs supported
+    /// Maximum number of custom MAC ACLs supported, with zero as a fallback for existing callers
     /// </summary>
-    public int MaxCustomMacAcls { get; init; }
+    public int MaxCustomMacAcls
+    {
+        get => _reportedCustomMacAclCapacity ?? 0;
+        init => _reportedCustomMacAclCapacity = value;
+    }
+
+    /// <summary>
+    /// Reported custom MAC ACL capacity; null means unknown, while zero means no capacity
+    /// </summary>
+    public int? ReportedCustomMacAclCapacity
+    {
+        get => _reportedCustomMacAclCapacity;
+        init => _reportedCustomMacAclCapacity = value;
+    }
+
+    /// <summary>
+    /// Reported custom IPv4 ACL capacity; null means unknown, while zero means no capacity
+    /// </summary>
+    public int? MaxCustomIpAcls { get; init; }
+
+    /// <summary>
+    /// Reported global ACL capacity; null means unknown, while zero means no capacity
+    /// </summary>
+    public int? MaxGlobalAcls { get; init; }
 
     /// <summary>
     /// Whether 802.1X port control is enabled on this switch.

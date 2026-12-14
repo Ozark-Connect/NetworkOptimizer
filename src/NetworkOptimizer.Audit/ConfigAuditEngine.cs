@@ -43,6 +43,8 @@ public class ConfigAuditEngine
         public required List<UniFiClientResponse>? Clients { get; init; }
         public required List<UniFiClientDetailResponse>? ClientHistory { get; init; }
         public required JsonElement? SettingsData { get; init; }
+        public required JsonElement? SwitchAclRules { get; init; }
+        public required IReadOnlyList<UniFiWlanConfig>? WlanConfigs { get; init; }
         public required List<FirewallRule>? FirewallRules { get; init; }
         public required List<UniFiFirewallGroup>? FirewallGroups { get; init; }
         public required JsonElement? NatRulesData { get; init; }
@@ -442,6 +444,8 @@ public class ConfigAuditEngine
             Clients = request.Clients,
             ClientHistory = request.ClientHistory,
             SettingsData = request.SettingsData,
+            SwitchAclRules = request.SwitchAclRules,
+            WlanConfigs = request.WlanConfigs,
             FirewallRules = request.FirewallRules,
             FirewallGroups = request.FirewallGroups,
             NatRulesData = request.NatRulesData,
@@ -583,37 +587,68 @@ public class ConfigAuditEngine
     {
         _logger.LogInformation("Phase 3: Analyzing port security");
 
-        // Build allNetworks from NetworkConfigs (includes disabled networks)
-        // This is needed for rules like AccessPortVlanRule that count tagged VLANs
-        // Disabled networks are dormant config that could become active if re-enabled
-        // Include corporate, guest, and vlan-only networks - these can be tagged on switch ports
-        // (excludes WAN and VPN-client networks which can't be tagged on switch ports)
-        List<NetworkInfo>? allNetworks = null;
-        if (ctx.NetworkConfigs != null && ctx.NetworkConfigs.Count > 0)
-        {
-            allNetworks = ctx.NetworkConfigs
-                .Where(nc => !string.IsNullOrEmpty(nc.Id) && !nc.IsSystemNetwork &&
-                    (string.Equals(nc.Purpose, "corporate", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(nc.Purpose, "guest", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(nc.Purpose, "vlan-only", StringComparison.OrdinalIgnoreCase)))
-                .Select(nc => new NetworkInfo
-                {
-                    Id = nc.Id,
-                    Name = nc.Name ?? "Unknown",
-                    VlanId = nc.Vlan ?? 1,
-                    Enabled = nc.Enabled
-                })
-                .ToList();
-
-            var enabledCount = allNetworks.Count(n => n.Enabled);
-            var disabledCount = allNetworks.Count(n => !n.Enabled);
-            _logger.LogDebug("Built allNetworks from NetworkConfigs: {Total} total ({Enabled} enabled, {Disabled} disabled)",
-                allNetworks.Count, enabledCount, disabledCount);
-        }
-
-        var portIssues = ctx.SecurityEngine.AnalyzePorts(ctx.Switches, ctx.Networks, allNetworks ?? ctx.Networks);
+        var allNetworks = BuildPortAuditNetworks(ctx);
+        var portIssues = ctx.SecurityEngine.AnalyzePorts(ctx.Switches, ctx.Networks, allNetworks);
         ctx.AllIssues.AddRange(portIssues);
+        ctx.AllIssues.AddRange(SwitchAclAnalyzer.Analyze(ctx.Switches, allNetworks,
+            ctx.Clients, ctx.SettingsData, ctx.SwitchAclRules, ctx.WlanConfigs, DateTimeOffset.UtcNow, _logger));
         _logger.LogInformation("Found {IssueCount} port security issues", portIssues.Count);
+    }
+
+    private List<NetworkInfo> BuildPortAuditNetworks(AuditContext ctx)
+    {
+        if (ctx.NetworkConfigs is not { Count: > 0 } configs)
+            return ctx.Networks;
+
+        var gatewayMacs = ctx.Switches.Where(sw => sw.IsGateway && !string.IsNullOrEmpty(sw.MacAddress))
+            .Select(sw => sw.MacAddress).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A gateway's own interface is positive ownership evidence. A VLAN on a trunk or an entry
+        // in another device's network table is not.
+        var gatewayNetworks = ctx.DeviceData.UnwrapDataArray()
+            .Where(d => d.ValueKind == JsonValueKind.Object && gatewayMacs.Contains(d.GetStringOrNull("mac")))
+            .SelectMany(d => d.GetArrayOrEmpty("network_table")
+                .Where(n => n.ValueKind == JsonValueKind.Object && !string.IsNullOrEmpty(n.GetStringOrNull("gateway_interface_name")))
+                .Select(n => (Id: n.GetStringOrNull("_id"), Mac: d.GetStringOrNull("mac"))))
+            .Where(n => !string.IsNullOrEmpty(n.Id))
+            .ToLookup(n => n.Id, n => n.Mac, StringComparer.OrdinalIgnoreCase);
+
+        // Dormant corporate, guest, and VLAN-only networks still count toward port VLAN exposure.
+        // WAN and VPN-client networks can't be tagged on switch ports.
+        var networks = configs
+            .Where(nc => !string.IsNullOrEmpty(nc.Id) && !nc.IsSystemNetwork &&
+                (string.Equals(nc.Purpose, "corporate", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(nc.Purpose, "guest", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(nc.Purpose, "vlan-only", StringComparison.OrdinalIgnoreCase)))
+            .Select(nc => new NetworkInfo
+            {
+                Id = nc.Id,
+                Name = nc.Name ?? "Unknown",
+                VlanId = nc.Vlan ?? 1,
+                Subnet = nc.IpSubnet,
+                RoutingDeviceMac = ResolveRoutingDevice(nc),
+                Enabled = nc.Enabled
+            })
+            .ToList();
+
+        var enabledCount = networks.Count(n => n.Enabled);
+        _logger.LogDebug("Built allNetworks from NetworkConfigs: {Total} total ({Enabled} enabled, {Disabled} disabled)",
+            networks.Count, enabledCount, networks.Count - enabledCount);
+        return networks;
+
+        string? ResolveRoutingDevice(UniFiNetworkConfig nc)
+        {
+            if (nc.GatewayType == "switch" && !string.IsNullOrEmpty(nc.GatewayDeviceMac))
+            {
+                var owners = ctx.Switches.Where(sw => sw.Type == "usw" &&
+                    nc.GatewayDeviceMac.Equals(sw.MacAddress, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+                return owners.Count == 1 ? owners[0].MacAddress : null;
+            }
+
+            if (nc.GatewayType is not (null or "default") || nc.Purpose == "vlan-only")
+                return null;
+            var gateways = gatewayNetworks[nc.Id].Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToList();
+            return gateways.Count == 1 ? gateways[0] : null;
+        }
     }
 
     /// <summary>

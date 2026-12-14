@@ -39,8 +39,11 @@ public class UniFiWlanConfig
     [JsonPropertyName("bss_transition")]
     public bool BssTransition { get; set; }
 
+    /// <summary>
+    /// Whether AP Client Device Isolation is enabled; null when the controller omits the setting.
+    /// </summary>
     [JsonPropertyName("l2_isolation")]
-    public bool L2Isolation { get; set; }
+    public bool? L2Isolation { get; set; }
 
     /// <summary>
     /// Band steering - prefer 5GHz over 2.4GHz

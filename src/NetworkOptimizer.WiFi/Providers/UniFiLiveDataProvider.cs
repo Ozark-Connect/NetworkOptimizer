@@ -578,7 +578,7 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
                 MloEnabled = w.MloEnabled,
                 FastRoamingEnabled = w.FastRoamingEnabled,
                 BssTransitionEnabled = w.BssTransition,
-                L2IsolationEnabled = w.L2Isolation,
+                L2IsolationEnabled = w.L2Isolation ?? false,
                 BandSteeringEnabled = w.No2ghzOui,
                 EnabledBands = ParseBands(w.WlanBands),
                 MinRateSettings = new MinRateSettings

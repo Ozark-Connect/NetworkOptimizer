@@ -136,6 +136,12 @@ public class NetworkInfo
     public string? Gateway { get; init; }
 
     /// <summary>
+    /// MAC address of the UniFi gateway or Layer 3 switch that routes this network.
+    /// Null when the routing device could not be resolved.
+    /// </summary>
+    public string? RoutingDeviceMac { get; init; }
+
+    /// <summary>
     /// DNS servers for this network
     /// </summary>
     public List<string>? DnsServers { get; init; }
@@ -264,6 +270,7 @@ public class NetworkInfo
         Purpose = purpose,
         Subnet = Subnet,
         Gateway = Gateway,
+        RoutingDeviceMac = RoutingDeviceMac,
         DnsServers = DnsServers,
         AllowsRouting = AllowsRouting,
         DhcpEnabled = DhcpEnabled,

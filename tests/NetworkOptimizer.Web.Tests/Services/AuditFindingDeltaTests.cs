@@ -110,6 +110,22 @@ public class AuditFindingDeltaTests
     }
 
     [Fact]
+    public void GetIssueKey_SwitchAclGap_UsesSourceMacInsteadOfDisplayName()
+    {
+        AuditIssue Gap(string name, string mac) => new()
+        {
+            Title = AuditService.SwitchAclCoverageGapTitle,
+            DeviceName = name,
+            DeviceMac = mac,
+            DismissalScope = "iot|core|02:00:00:00:00:03"
+        };
+
+        var key = AuditService.GetIssueKey(Gap("Switch", "02:00:00:00:00:01"));
+        AuditService.GetIssueKey(Gap("Switch", "02:00:00:00:00:02")).Should().NotBe(key);
+        AuditService.GetIssueKey(Gap("Renamed switch", "02:00:00:00:00:01")).Should().Be(key);
+    }
+
+    [Fact]
     public void GetIssueKey_RuleOrderIssue_AcknowledgedUnderTheOldTextStaysAcknowledged()
     {
         // An Acknowledge stored before the slice text keyed on the old message

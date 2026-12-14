@@ -873,6 +873,7 @@ public static class ConfigCollections
                 Key = "acl_rule", DisplayName = "ACL rules", Noun = "ACL Rule", Group = "Firewall Policies",
                 FieldGroups = ConfigFieldOrder.AclRuleFields,
                 Scope = UniFiApiScope.SiteV2, ReadPath = "acl-rules", Order = 8,
+                AuditInput = true,
             },
             new()
             {
