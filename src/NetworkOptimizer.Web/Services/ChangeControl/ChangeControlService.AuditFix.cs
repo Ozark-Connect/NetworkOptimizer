@@ -12,6 +12,8 @@ public sealed partial class ChangeControlService
         var live = await Engine.ReadLiveCheckedAsync(cancellationToken);
         if (ZoneSetup.IsLegacy(live))
             throw new InvalidOperationException("This site still runs the legacy firewall. Fix it for me needs the zone-based firewall.");
+        if (DnsFixes.Unreadable(live) is { } unreadable)
+            throw new InvalidOperationException(unreadable);
         bool allowGuestPublicDns;
         DnsCheckExclusions exclusions;
         using (var scope = _scopes.CreateScope())

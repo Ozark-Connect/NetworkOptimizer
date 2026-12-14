@@ -46,6 +46,15 @@ public static class DnsFixes
         _ => "DNS: DoH Not Blocked",
     };
 
+    /// <summary>
+    /// Why no fix can be built from this read, or null. With an audit input unread (NAT rules UniFi could not return),
+    /// what is already covered is unknown, and a fix would add rules the site may already have.
+    /// </summary>
+    public static string? Unreadable(ConfigState live) =>
+        ImpactAnalyzer.UnreadInputs(live.ReadErrors) is { Count: > 0 } unread
+            ? $"{string.Join(" ", unread)} Fix it for me needs them to see what is already covered."
+            : null;
+
     private static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : n?.ToString();
 
     private static bool Off(JsonNode? n) => n is JsonValue v && v.TryGetValue<bool>(out var b) && !b;
@@ -63,7 +72,7 @@ public static class DnsFixes
         DnsCheckExclusions? exclusions = null)
     {
         exclusions ??= DnsCheckExclusions.None;
-        if (KindOf(issueType) is not { } kind || live.Get("firewall_zone").Count == 0) return null;
+        if (KindOf(issueType) is not { } kind || live.Get("firewall_zone").Count == 0 || Unreadable(live) != null) return null;
         var desired = live.Clone();
         desired.Collections["firewall_policy"] = desired.Get("firewall_policy").Select(p => (JsonObject)p.DeepClone()).ToList();
         desired.Collections["nat"] = desired.Get("nat").Select(p => (JsonObject)p.DeepClone()).ToList();

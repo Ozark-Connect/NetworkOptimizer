@@ -132,6 +132,13 @@ public static class PlanBuilder
                     // is unspecified, not unset: the target keeps its own.
                     foreach (var (k, v) in p.Right!)
                         if (!p.Left!.ContainsKey(k)) p.Left[k] = WithoutIds(v, deleted);
+                    // The reverse: a field the target's version no longer has is not written back.
+                    if (otherVersion && ConfigDiffEngine.RemovedFields(def, p.Left!, p.Right!, live.Get(def.Key), live.NetworkAppVersion) is { Count: > 0 } removed)
+                    {
+                        foreach (var k in removed) p.Left!.Remove(k);
+                        doc.Notes.Add($"{def.Noun} {ConfigState.DisplayName(def, p.Right!)}: {string.Join(", ", removed.Select(FieldLabel))} not written. " +
+                            $"UniFi Network {live.NetworkAppVersion} no longer has {(removed.Count == 1 ? "this field" : "these fields")}.");
+                    }
                     if (!options.SameSite && def.KeepTargetValues?.Invoke(p.Left!, p.Right!) is { } what)
                         doc.KeptValues.Add(what);
                     if (options.MergeLists) MergeListsInto(def, p.Left!, p.Right!);
