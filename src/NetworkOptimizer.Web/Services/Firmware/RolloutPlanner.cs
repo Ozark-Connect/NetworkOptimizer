@@ -90,48 +90,67 @@ public class RolloutPlanner
             && cloudGateway != null;
 
         int waveNumber = 0;
+
+        void Emit(List<(PlannerDevice Device, bool IsCanary, bool Held)> wave, string channel)
+        {
+            waveNumber++;
+            var planWave = new PlanWave { Number = waveNumber, Channel = channel };
+            foreach (var (device, isCanary, held) in wave)
+            {
+                deviceWave[device.Mac] = waveNumber;
+                var cls = EffectiveClass(device, settings);
+                planWave.Steps.Add(new PlanWaveStep
+                {
+                    Mac = device.Mac,
+                    Name = device.Name,
+                    Model = device.Model,
+                    DisplayModel = device.DisplayModel,
+                    DeviceType = FirmwareDeviceTypes.Code(device.Type),
+                    FromVersion = device.FromVersion,
+                    // Already the target for THIS device's channel: the gather stages each
+                    // planned channel and leaves it null where it could not reach one.
+                    ToVersion = device.ToVersion,
+                    IsCanary = isCanary,
+                    HeldForCanary = held,
+                    IsMeshParticipant = IsMeshParticipant(device, meshParents),
+                    WirelessUplink = device.WirelessUplink,
+                    UplinkMac = device.UplinkMac,
+                    EstimatedDowntimeSeconds = input.Estimator.EstimateDowntimeSeconds(device.Model, cls),
+                    OfflineBudgetSeconds = FirmwareTimingEstimator.OfflineBudgetSeconds(cls),
+                });
+                steps.Add(MakeStep(device, channel, waveNumber,
+                    held ? FirmwareRolloutStepState.Held : FirmwareRolloutStepState.Pending));
+            }
+            doc.Waves.Add(planWave);
+        }
+
         foreach (var group in ordered)
         {
             var requiresChange = !string.Equals(group.Channel, input.CurrentConsoleChannel, StringComparison.OrdinalIgnoreCase);
             var firstWave = waveNumber + 1;
 
-            var levels = Levels(group.Devices, depths).ToList();
-            DeferOfflineAheadOfCanary(levels, skuCounts, canaried);
+            // Offline devices run after every online one, so the canary is always a device that can
+            // prove the build and their offline-at-turn grace runs once, at the end, holding nothing.
+            // Ahead of the gateway, which is always last.
+            var offline = group.Devices.Where(RunsInOfflineTail).ToList();
+            var levels = Levels(group.Devices.Where(d => !RunsInOfflineTail(d)).ToList(), depths).ToList();
+            var tailDone = offline.Count == 0;
 
             foreach (var levelDevices in levels)
             {
-                foreach (var wave in BuildLevelWaves(levelDevices, meshParents, spacing, apCap, switchApLimits, input.Neighbors, skuCounts, canaried))
+                if (!tailDone && levelDevices.Any(d => d.Type == DeviceType.Gateway))
                 {
-                    waveNumber++;
-                    var planWave = new PlanWave { Number = waveNumber, Channel = group.Channel };
-                    foreach (var (device, isCanary, held) in wave)
-                    {
-                        deviceWave[device.Mac] = waveNumber;
-                        var cls = EffectiveClass(device, settings);
-                        planWave.Steps.Add(new PlanWaveStep
-                        {
-                            Mac = device.Mac,
-                            Name = device.Name,
-                            Model = device.Model,
-                            DisplayModel = device.DisplayModel,
-                            DeviceType = FirmwareDeviceTypes.Code(device.Type),
-                            FromVersion = device.FromVersion,
-                            // Already the target for THIS device's channel: the gather stages each
-                            // planned channel and leaves it null where it could not reach one.
-                            ToVersion = device.ToVersion,
-                            IsCanary = isCanary,
-                            HeldForCanary = held,
-                            IsMeshParticipant = IsMeshParticipant(device, meshParents),
-                            WirelessUplink = device.WirelessUplink,
-                            UplinkMac = device.UplinkMac,
-                            EstimatedDowntimeSeconds = input.Estimator.EstimateDowntimeSeconds(device.Model, cls),
-                            OfflineBudgetSeconds = FirmwareTimingEstimator.OfflineBudgetSeconds(cls),
-                        });
-                        steps.Add(MakeStep(device, group.Channel, waveNumber,
-                            held ? FirmwareRolloutStepState.Held : FirmwareRolloutStepState.Pending));
-                    }
-                    doc.Waves.Add(planWave);
+                    foreach (var wave in BuildOfflineWaves(offline, spacing, apCap, skuCounts, canaried))
+                        Emit(wave, group.Channel);
+                    tailDone = true;
                 }
+                foreach (var wave in BuildLevelWaves(levelDevices, meshParents, spacing, apCap, switchApLimits, input.Neighbors, skuCounts, canaried))
+                    Emit(wave, group.Channel);
+            }
+            if (!tailDone)
+            {
+                foreach (var wave in BuildOfflineWaves(offline, spacing, apCap, skuCounts, canaried))
+                    Emit(wave, group.Channel);
             }
 
             doc.ChannelGroups.Add(new PlanChannelGroup
@@ -170,6 +189,8 @@ public class RolloutPlanner
         doc.MaxApsInFlight = apCap;
         doc.SiteApMacs = input.Devices.Where(d => d.Type == DeviceType.AccessPoint).Select(d => d.Mac).ToList();
         doc.MaxSwitchesInFlight = spacing.MaxSwitchParallelism;
+        doc.KeepCoverage = spacing.KeepCoverage;
+        doc.ReleaseAfterBackSeconds = spacing.ReleaseAfterBackSeconds;
         ComputeWaveOverlap(doc, candidates, input.Devices, input.Neighbors, spacing, apCap, switchApLimits);
         ComputeTimeline(doc, spacing);
         AddNotes(doc, input, candidates);
@@ -356,50 +377,67 @@ public class RolloutPlanner
     };
 
     /// <summary>
-    /// A family's canary is its first online device in upgrade order. Family members ahead of it
-    /// are all offline, so they move down to its level, where they are held behind it: the canary
-    /// must run before every peer, and waves run in order. With no device of the family online,
-    /// nothing moves and the canary is the first device, as before; the executor skips it if it is
-    /// still offline at its turn.
+    /// Devices offline at plan time, which run after every online device of their channel group.
+    /// The gateway is never one: the rollout cannot run without it, and it goes last regardless.
     /// </summary>
-    /// <remarks>
-    /// Offline devices usually carry no live uplink, so they sit in the deepest (unknown-parent)
-    /// level. Leaving them there would hand the canary to a device that cannot take it.
-    /// </remarks>
-    private static void DeferOfflineAheadOfCanary(
-        List<List<PlannerDevice>> levels, Dictionary<string, int> skuCounts, HashSet<string> canaried)
+    private static bool RunsInOfflineTail(PlannerDevice d) => d.Offline && d.Type != DeviceType.Gateway;
+
+    /// <summary>
+    /// Waves for the devices offline at plan time. A family with no device online gets its first
+    /// one as a canary, all such canaries together, since nothing else could prove the build; the
+    /// executor skips one still offline at its turn, and its peers with it. Everything else follows
+    /// in as few waves as the caps allow, held behind its family's canary. Topology is unknown for
+    /// these (an offline device reports no live uplink), so it is not a reason to split them.
+    /// </summary>
+    private static List<List<(PlannerDevice Device, bool IsCanary, bool Held)>> BuildOfflineWaves(
+        List<PlannerDevice> offline,
+        ResolvedSpacing spacing,
+        int apCap,
+        Dictionary<string, int> skuCounts,
+        HashSet<string> canaried)
     {
-        var families = levels.SelectMany(l => l)
-            .Select(d => d.ModelFamily)
-            .Where(f => skuCounts.GetValueOrDefault(f, 0) > 1 && !canaried.Contains(f))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        var waves = new List<List<(PlannerDevice, bool, bool)>>();
+        if (offline.Count == 0) return waves;
+
+        var ordered = OrderInLevel(offline);
+        var canaries = ordered
+            .Where(d => skuCounts.GetValueOrDefault(d.ModelFamily, 0) > 1 && canaried.Add(d.ModelFamily))
             .ToList();
+        var rest = ordered.Where(d => !canaries.Contains(d)).ToList();
 
-        foreach (var family in families)
+        bool Held(PlannerDevice d) => canaried.Contains(d.ModelFamily) && skuCounts.GetValueOrDefault(d.ModelFamily, 0) > 1;
+
+        ChunkByClass(waves, canaries, spacing, apCap, _ => true, _ => false);
+        ChunkByClass(waves, rest, spacing, apCap, _ => false, Held);
+        return waves;
+    }
+
+    /// <summary>APs in waves of the AP cap, switches of the switch cap, anything else alone.</summary>
+    private static void ChunkByClass(
+        List<List<(PlannerDevice, bool, bool)>> waves,
+        List<PlannerDevice> devices,
+        ResolvedSpacing spacing,
+        int apCap,
+        Func<PlannerDevice, bool> isCanary,
+        Func<PlannerDevice, bool> held)
+    {
+        void Chunk(IEnumerable<PlannerDevice> set, int size)
         {
-            bool InFamily(PlannerDevice d) => string.Equals(d.ModelFamily, family, StringComparison.OrdinalIgnoreCase);
-
-            var canaryLevel = levels.FindIndex(l => l.Any(d => InFamily(d) && !d.Offline));
-            if (canaryLevel <= 0) continue;
-
-            var moved = new List<PlannerDevice>();
-            for (var i = 0; i < canaryLevel; i++)
-            {
-                moved.AddRange(levels[i].Where(InFamily));
-                levels[i].RemoveAll(InFamily);
-            }
-            if (moved.Count == 0) continue;
-
-            levels[canaryLevel] = OrderInLevel(levels[canaryLevel].Concat(moved));
+            foreach (var chunk in set.Chunk(Math.Max(1, size)))
+                waves.Add(chunk.Select(d => (d, isCanary(d), held(d))).ToList());
         }
 
-        levels.RemoveAll(l => l.Count == 0);
+        Chunk(devices.Where(d => d.Type == DeviceType.AccessPoint), apCap);
+        Chunk(devices.Where(d => d.Type == DeviceType.Switch), spacing.MaxSwitchParallelism);
+        foreach (var d in devices.Where(d => d.Type is not (DeviceType.AccessPoint or DeviceType.Switch)))
+            waves.Add([(d, isCanary(d), held(d))]);
     }
 
     /// <summary>
     /// Waves for one depth level: canaries solo first, non-mesh APs packed by
-    /// coverage-compatibility, mesh participants and unknowns solo, switches packed
-    /// (same-depth subtrees are disjoint in a tree), gateways solo and last.
+    /// coverage-compatibility, mesh participants packed in smaller waves (Balanced), with the other
+    /// APs (Fast) or solo (Conservative), unknowns solo, switches packed (same-depth subtrees are
+    /// disjoint in a tree), gateways solo and last.
     /// </summary>
     private static List<List<(PlannerDevice Device, bool IsCanary, bool Held)>> BuildLevelWaves(
         List<PlannerDevice> level,
@@ -413,12 +451,13 @@ public class RolloutPlanner
     {
         var waves = new List<List<(PlannerDevice, bool, bool)>>();
         var packableAps = new List<PlannerDevice>();
+        var packableMesh = new List<PlannerDevice>();
         var packableSwitches = new List<PlannerDevice>();
         var solo = new List<PlannerDevice>();
         var gateways = new List<PlannerDevice>();
 
-        // An offline canary proves nothing, so the first online device of each family is picked,
-        // and the first device only when none is online.
+        // An offline canary proves nothing. Offline devices are planned in their own tail, so a
+        // level holds online ones only; the fallback keeps that from being load-bearing here.
         var canaryOf = level
             .GroupBy(d => d.ModelFamily, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.FirstOrDefault(d => !d.Offline) ?? g.First(), StringComparer.OrdinalIgnoreCase);
@@ -434,6 +473,8 @@ public class RolloutPlanner
                 continue;
             }
             if (d.Type == DeviceType.Gateway) gateways.Add(d);
+            else if (d.Type == DeviceType.AccessPoint && spacing.PackMeshAps && !spacing.KeepCoverage) packableAps.Add(d);
+            else if (d.Type == DeviceType.AccessPoint && spacing.PackMeshAps && IsMeshParticipant(d, meshParents)) packableMesh.Add(d);
             else if (IsMeshParticipant(d, meshParents)) solo.Add(d);
             else if (d.Type == DeviceType.AccessPoint) packableAps.Add(d);
             else if (d.Type == DeviceType.Switch) packableSwitches.Add(d);
@@ -443,7 +484,13 @@ public class RolloutPlanner
         bool Held(PlannerDevice d) => canaried.Contains(d.ModelFamily) && skuCounts.GetValueOrDefault(d.ModelFamily, 0) > 1;
 
         Pack(waves, packableAps, apCap,
-            (a, b) => neighbors == null || !neighbors.AreNeighbors(a.Mac, b.Mac), Held,
+            (a, b) => !spacing.KeepCoverage || neighbors == null || !neighbors.AreNeighbors(a.Mac, b.Mac), Held,
+            (wave, d) => switchApLimits == null
+                || wave.Count(w => SameUplink(w.Item1, d)) < SwitchApLimit(switchApLimits, d));
+        // Mesh APs that reboot together re-mesh together, so their waves stay within the flat cap,
+        // and siblings, which would re-mesh onto the same parent, never share one.
+        Pack(waves, packableMesh, Math.Max(1, Math.Min(apCap, spacing.MaxApParallelism)),
+            (a, b) => (neighbors == null || !neighbors.AreNeighbors(a.Mac, b.Mac)) && !MeshSiblings(a, b), Held,
             (wave, d) => switchApLimits == null
                 || wave.Count(w => SameUplink(w.Item1, d)) < SwitchApLimit(switchApLimits, d));
         foreach (var d in solo) waves.Add([(d, false, Held(d))]);
@@ -478,6 +525,10 @@ public class RolloutPlanner
     internal static int EffectiveApCap(RolloutPlanningInput input, ResolvedSpacing spacing)
     {
         var aps = input.Devices.Count(d => d.Type == DeviceType.AccessPoint);
+        // Without the coverage rules the flat cap is the only bound, and on Fast it is unlimited.
+        if (!spacing.KeepCoverage)
+            return Math.Max(1, Math.Min(aps, spacing.MaxApParallelism));
+
         // The epsilon keeps a third of six from flooring to one.
         var share = Math.Max(1, (int)Math.Floor(aps * spacing.ApUnplacedPercent / 100.0 + 1e-9));
         var ceiling = aps >= LargeApFleet
@@ -508,7 +559,7 @@ public class RolloutPlanner
     /// </summary>
     internal static Dictionary<string, int>? SwitchApLimits(RolloutPlanningInput input, ResolvedSpacing spacing)
     {
-        if (input.Neighbors?.HasPlacementData == true) return null;
+        if (input.Neighbors?.HasPlacementData == true || !spacing.KeepCoverage) return null;
         return input.Devices
             .Where(d => d.Type == DeviceType.AccessPoint)
             .GroupBy(d => d.UplinkMac ?? string.Empty, StringComparer.OrdinalIgnoreCase)
@@ -520,6 +571,9 @@ public class RolloutPlanner
 
     private static int SwitchApLimit(Dictionary<string, int> limits, PlannerDevice d) =>
         limits.GetValueOrDefault(d.UplinkMac ?? string.Empty, 1);
+
+    private static bool MeshSiblings(PlannerDevice a, PlannerDevice b) =>
+        a.WirelessUplink && b.WirelessUplink && a.UplinkMac != null && SameUplink(a, b);
 
     private static bool SameUplink(PlannerDevice a, PlannerDevice b) =>
         string.Equals(a.UplinkMac ?? string.Empty, b.UplinkMac ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -635,7 +689,7 @@ public class RolloutPlanner
             if (ancestorsOf.TryGetValue(a.Mac, out var aa) && aa.Contains(b.Mac)) return true;
             if (ancestorsOf.TryGetValue(b.Mac, out var ab) && ab.Contains(a.Mac)) return true;
 
-            return neighbors?.AreNeighbors(a.Mac, b.Mac) == true;
+            return spacing.KeepCoverage && neighbors?.AreNeighbors(a.Mac, b.Mac) == true;
         }
 
         HashSet<string> ApUplinks(PlanWave wave) => wave.Steps
@@ -709,7 +763,7 @@ public class RolloutPlanner
                 wave.StartOffsetSeconds = at;
                 foreach (var s in wave.Steps) s.EtaOffsetSeconds = at;
                 startAt[wave.Number] = at;
-                finishAt[wave.Number] = at + WaveDurationSeconds(wave);
+                finishAt[wave.Number] = at + WaveDurationSeconds(wave, doc.ReleaseAfterBackSeconds);
             }
             if (groupWaves.Count > 0) t = groupWaves.Max(w => finishAt[w.Number]);
             if (group.RequiresConsoleChange) t += ChannelChangeSeconds;
@@ -722,15 +776,20 @@ public class RolloutPlanner
     private static int CountOf(PlanWave wave, DeviceType type) =>
         wave.Steps.Count(s => FirmwareDeviceTypes.Parse(s.DeviceType) == type);
 
-    /// <summary>Command to settled, for one wave: its slowest device plus its cool-down.</summary>
-    private static int WaveDurationSeconds(PlanWave wave)
+    /// <summary>
+    /// Command to released, for one wave: its slowest device plus its cool-down, or the shorter
+    /// release point where the plan has one and the wave holds no canary or gateway.
+    /// </summary>
+    private static int WaveDurationSeconds(PlanWave wave, int releaseAfterBackSeconds)
     {
         var hasGateway = wave.Steps.Any(s => FirmwareDeviceTypes.Parse(s.DeviceType) == DeviceType.Gateway);
         var cooldown = hasGateway
-            ? FirmwareRolloutOrchestrator.GatewayCoolDown
-            : FirmwareRolloutOrchestrator.CoolDown;
+            ? (int)FirmwareRolloutOrchestrator.GatewayCoolDown.TotalSeconds
+            : releaseAfterBackSeconds > 0 && !wave.Steps.Any(s => s.IsCanary)
+                ? releaseAfterBackSeconds
+                : (int)FirmwareRolloutOrchestrator.CoolDown.TotalSeconds;
         return (wave.Steps.Count == 0 ? 0 : wave.Steps.Max(s => s.EstimatedDowntimeSeconds))
-            + (int)cooldown.TotalSeconds
+            + cooldown
             + CommandOverheadSeconds;
     }
 
@@ -756,13 +815,25 @@ public class RolloutPlanner
         var bound = $"no more than {most} of this site's {aps} APs will be down at once";
         // AP parallelism only matters when the plan upgrades more than one AP.
         var apsUpgrading = candidates.Count(d => d.Type == DeviceType.AccessPoint);
-        if (apsUpgrading >= 2 && input.Neighbors == null)
+        if (apsUpgrading >= 2 && !doc.KeepCoverage)
+        {
+            doc.Notes.Add("Fast pace: APs at the same level upgrade together, so Wi-Fi can drop across the site while each wave reboots.");
+        }
+        else if (apsUpgrading >= 2 && input.Neighbors == null)
         {
             doc.Notes.Add($"No AP placement or roaming data, so {bound}.");
         }
         else if (apsUpgrading >= 2 && input.Neighbors?.HasPlacementData == false)
         {
             doc.Notes.Add($"AP placements are not set - parallel APs were chosen from UniFi roaming neighbors, and {bound}.");
+        }
+
+        var offline = candidates.Count(RunsInOfflineTail);
+        if (offline > 0)
+        {
+            doc.Notes.Add(offline == 1
+                ? "1 device was offline when this plan was made, so it runs last. If it is still offline at its turn, it is skipped."
+                : $"{offline} devices were offline when this plan was made, so they run last. Any still offline at their turn are skipped.");
         }
 
         if (candidates.Any(d => d.Type == DeviceType.Gateway))

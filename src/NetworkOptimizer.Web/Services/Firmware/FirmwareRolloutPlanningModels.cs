@@ -217,9 +217,38 @@ public class ResolvedSpacing
     /// <summary>
     /// How many waves may be in flight together. A device's cool-down only holds up waves it has a
     /// topology relationship with, so this is the ceiling on how much of the site moves at once.
-    /// Two on the most cautious profile: one settling device should never stall the whole rollout.
+    /// Two or more on every preset: one settling device should never stall the whole rollout.
     /// </summary>
     public int MaxWaveOverlap { get; init; }
+
+    /// <summary>
+    /// Whether the coverage rules apply: neighbor APs in separate waves, a share of each switch's
+    /// APs left up, and never every AP at once. Fast drops them, for a site that would rather lose
+    /// Wi-Fi once for a few minutes than in small pieces for an hour.
+    /// </summary>
+    public bool KeepCoverage { get; init; } = true;
+
+    /// <summary>
+    /// Whether mesh APs at the same depth share waves instead of going one at a time. Same-depth
+    /// devices are never on each other's uplink path, so this trades coverage, never reachability.
+    /// Under the coverage rules a mesh wave stays within the flat AP cap and holds one child per parent.
+    /// </summary>
+    public bool PackMeshAps { get; init; }
+
+    /// <inheritdoc cref="RolloutPlanDocument.ReleaseAfterBackSeconds"/>
+    public int ReleaseAfterBackSeconds { get; init; }
+
+    /// <summary>
+    /// Stands in for "no limit" on a parallelism knob. Finite, so the sums the planner and
+    /// executor take over it cannot overflow.
+    /// </summary>
+    public const int Unlimited = 1000;
+
+    /// <summary>
+    /// Fast's release point. Below the post-upgrade check's settle, so the check keeps running
+    /// after the next wave starts rather than gating it.
+    /// </summary>
+    public const int FastReleaseAfterBackSeconds = 120;
 
     /// <summary>Advanced-override JSON shape; every field optional on top of the preset.</summary>
     private class Overrides
@@ -238,10 +267,11 @@ public class ResolvedSpacing
     {
         var (apGap, swGap, gwGap, apPar, swPar, waveOverlap, apPct, apUnplacedPct) = profile switch
         {
-            FirmwareSpacingProfile.Conservative => (180, 300, 600, 1, 1, 2, 5, 20.0),
-            FirmwareSpacingProfile.Fast => (60, 90, 120, 6, 4, 4, 20, 50.0),
-            _ => (120, 180, 300, 3, 2, 3, 10, 100.0 / 3),
+            FirmwareSpacingProfile.Conservative => (60, 90, 120, 6, 4, 4, 20, 50.0),
+            FirmwareSpacingProfile.Fast => (0, 15, 60, Unlimited, Unlimited, Unlimited, 100, 100.0),
+            _ => (30, 45, 60, 12, 8, 6, 50, 75.0),
         };
+        var fast = profile == FirmwareSpacingProfile.Fast;
 
         Overrides? o = null;
         if (!string.IsNullOrWhiteSpace(advancedJson))
@@ -260,6 +290,9 @@ public class ResolvedSpacing
             MaxWaveOverlap = Math.Max(1, o?.MaxWaveOverlap ?? waveOverlap),
             ApCoveragePercent = Math.Clamp(o?.ApCoveragePercent ?? apPct, 1, 100),
             ApUnplacedPercent = Math.Clamp(o?.ApUnplacedPercent ?? apUnplacedPct, 1, 100),
+            KeepCoverage = !fast,
+            PackMeshAps = profile != FirmwareSpacingProfile.Conservative,
+            ReleaseAfterBackSeconds = fast ? FastReleaseAfterBackSeconds : 0,
         };
     }
 }
@@ -462,6 +495,20 @@ public class RolloutPlanDocument
     /// Persisted so the timeout that skips the wave survives a restart.
     /// </summary>
     public DateTime? LastApHoldSince { get; set; }
+
+    /// <summary>
+    /// Whether the executor holds a wave that would take the last AP still up
+    /// (<see cref="ResolvedSpacing.KeepCoverage"/>). True on every plan built before Fast could
+    /// turn it off.
+    /// </summary>
+    public bool KeepCoverage { get; set; } = true;
+
+    /// <summary>
+    /// Seconds after a device is seen back on its new build that its cool-down stops holding the
+    /// waves related to it. Zero holds them for the whole cool-down. Canaries and gateways always
+    /// hold for the whole cool-down, and the post-upgrade check runs to the end either way.
+    /// </summary>
+    public int ReleaseAfterBackSeconds { get; set; }
 
     /// <summary>Human-readable assumptions and fallbacks used (shown in the preview).</summary>
     public List<string> Notes { get; set; } = [];

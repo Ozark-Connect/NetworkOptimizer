@@ -298,6 +298,25 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         or FirmwareRolloutStepState.BackOnline
         or FirmwareRolloutStepState.CoolDown;
 
+    /// <summary>
+    /// Whether this step's cool-down may stop holding related waves before it ends: the plan sets a
+    /// release point, and the step is neither a canary (it proves its model) nor a gateway.
+    /// </summary>
+    private static bool ReleasesEarly(RolloutPlanDocument document, FirmwareRolloutStep step) =>
+        document.ReleaseAfterBackSeconds > 0 && !IsGatewayStep(step) && !IsCanary(document, step.DeviceMac);
+
+    /// <summary>
+    /// In flight and still holding waves. A device past its release point is back on its build and
+    /// only finishing its check, so it no longer holds the waves related to it or counts toward the
+    /// caps. The check itself runs to the end of the cool-down either way.
+    /// </summary>
+    private bool HoldsWaves(RolloutPlanDocument document, FirmwareRolloutStep step) =>
+        IsInFlight(step)
+        && !(step.State == FirmwareRolloutStepState.CoolDown
+            && ReleasesEarly(document, step)
+            && step.BackAt is DateTime back
+            && ElapsedObserved(back) >= TimeSpan.FromSeconds(document.ReleaseAfterBackSeconds));
+
     /// <summary>Step states nothing more will happen to as part of the rollout.</summary>
     private static bool IsSettled(FirmwareRolloutStep step) => step.State
         is FirmwareRolloutStepState.LitmusPassed
@@ -2562,6 +2581,16 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             return;
         }
 
+        // A released device is judged while later waves run, and one of them may hold its uplink.
+        // A failing reading taken while the site was moving gets the same one extra cool-down.
+        if (!verdict.Passed
+            && ReleasesEarly(document, step)
+            && steps.Any(s => s.Id != step.Id && s.CommandedAt >= backAt)
+            && ElapsedObserved(backAt) < cooldown + cooldown)
+        {
+            return;
+        }
+
         if (!verdict.Passed)
         {
             await FailStepAsync(
@@ -2913,7 +2942,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         // it, even one that goes on to hold the wave for another reason.
         foreach (var step in waveSteps)
         {
-            if (byMac.TryGetValue(step.DeviceMac, out var seen) && seen.State != (int)UniFiDeviceState.Disconnected)
+            if (byMac.TryGetValue(step.DeviceMac, out var seen) && !IsOfflineAtTurn(document, step, seen))
                 _offlineAtTurnSince.TryRemove(step.Id, out _);
         }
 
@@ -2921,13 +2950,13 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         // waves the planner found a topology relationship with. Waves are still commanded in
         // order - a blocked wave ends the pass rather than letting a later one jump it.
         var mayOverlap = document.Waves.FirstOrDefault(w => w.Number == wave)?.MayOverlapWaves ?? [];
-        var inFlightWaves = steps.Where(IsInFlight).Select(s => s.Wave).Distinct().ToList();
+        var inFlightWaves = steps.Where(s => HoldsWaves(document, s)).Select(s => s.Wave).Distinct().ToList();
         if (inFlightWaves.Any(w => w != wave && !mayOverlap.Contains(w)))
             return;
 
         // The overlap above is plan-time topology, and a mesh device can re-mesh after planning. A
         // wave holding a device that is NOW above one in flight would cut that device's path.
-        if (HoldsALiveAncestor(waveSteps, steps, byMac))
+        if (HoldsALiveAncestor(document, waveSteps, steps, byMac))
             return;
 
         var spacingLimits = ResolvedSpacing.For(settings.SpacingProfile, settings.AdvancedSpacingJson);
@@ -2940,7 +2969,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         // flight, so zero means "unset" rather than "none allowed".
         if (!inFlightWaves.Contains(wave) && document.MaxApsInFlight > 0)
         {
-            var inFlight = steps.Where(IsInFlight).ToList();
+            var inFlight = steps.Where(s => HoldsWaves(document, s)).ToList();
             if (InFlightCount(inFlight, DeviceType.AccessPoint) + InFlightCount(waveSteps, DeviceType.AccessPoint)
                     > document.MaxApsInFlight
                 || InFlightCount(inFlight, DeviceType.Switch) + InFlightCount(waveSteps, DeviceType.Switch)
@@ -2954,7 +2983,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         // that would take the last AP still up, then skip it rather than leave the site without Wi-Fi.
         if (!inFlightWaves.Contains(wave))
         {
-            if (TakesLastApUp(document, steps, waveSteps, byMac))
+            if (document.KeepCoverage && TakesLastApUp(document, steps, waveSteps, byMac))
             {
                 document.LastApHoldSince ??= Now;
                 if (Now - document.LastApHoldSince.Value >= LastApHoldTimeout)
@@ -3026,10 +3055,19 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             await EnsureChannelAsync(plan, channel, cancellationToken);
 
         var commandable = waveSteps.Where(s => s.State == FirmwareRolloutStepState.Pending).ToList();
+        var documentChanged = false;
         foreach (var step in commandable)
         {
             byMac.TryGetValue(step.DeviceMac, out var observation);
-            await CommandStepAsync(document, steps, step, observation, byMac, settings, cancellationToken);
+            documentChanged |= await CommandStepAsync(document, steps, step, observation, byMac, settings, cancellationToken);
+        }
+
+        // A canary handed to a peer moved steps between waves: the plan has to say so before the
+        // next pass reads it back.
+        if (documentChanged)
+        {
+            plan.PlanJson = JsonSerializer.Serialize(document);
+            await PersistPlanAsync(plan, cancellationToken);
         }
 
         // Anchor the gap on a command that actually went out. A step the console was too dark to
@@ -3065,7 +3103,8 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             "Firmware rollout {Id} on site {Site} is waiting for approval of wave {Wave}", plan.Id, _siteSlug, wave);
     }
 
-    private async Task CommandStepAsync(
+    /// <returns>True when the plan document changed and must be persisted.</returns>
+    private async Task<bool> CommandStepAsync(
         RolloutPlanDocument document,
         List<FirmwareRolloutStep> steps,
         FirmwareRolloutStep step,
@@ -3075,17 +3114,16 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         CancellationToken cancellationToken)
     {
         if (observation == null)
-            return;
+            return false;
 
         // A command to a device that is offline at its turn runs out its offline budget and reads
-        // as a bad build, so after a continuous grace it is skipped instead. Disconnected only:
-        // Heartbeat Missed also maps to Offline, and a device in it usually still upgrades.
-        if (observation.State == (int)UniFiDeviceState.Disconnected)
+        // as a bad build, so after a continuous grace it is skipped instead.
+        if (IsOfflineAtTurn(document, step, observation))
         {
             var offlineSince = _offlineAtTurnSince.GetOrAdd(step.Id, _ => Now);
             if (ElapsedObserved(offlineSince) >= OfflineAtTurnGrace)
-                await SkipOfflineAtTurnAsync(document, steps, step, cancellationToken);
-            return;
+                return await SkipOfflineAtTurnAsync(document, steps, step, byMac, cancellationToken);
+            return false;
         }
         _offlineAtTurnSince.TryRemove(step.Id, out _);
 
@@ -3120,7 +3158,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         {
             var waitingSince = _commandWaitSince.GetOrAdd(step.Id, _ => Now);
             if (ElapsedObserved(waitingSince) < CatalogReflectWait)
-                return;
+                return false;
         }
 
         // Historical, so the window costs nothing to widen: it is read out of what the site already
@@ -3145,7 +3183,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             step.State = FirmwareRolloutStepState.SkippedExcluded;
             step.Error = RolloutSkipReasons.AlreadyOnTarget;
             await PersistStepAsync(step, cancellationToken);
-            return;
+            return false;
         }
 
         await HoldApAgentAsync(step, cancellationToken);
@@ -3199,7 +3237,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             _logger.LogWarning(
                 "The Console refused the planned image for {Device} on site {Site} ({Message}); waiting up to {Wait} for it to stage the build",
                 step.DeviceName, _siteSlug, result.Message, CatalogReflectWait);
-            return;
+            return false;
         }
 
         // A pasted build already tried SSH with this link first; a second try only adds a timeout.
@@ -3217,7 +3255,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             await FailStepAsync(document, steps, step,
                 $"The upgrade could not be started: {result.Message ?? "no path accepted the command"}",
                 cancellationToken);
-            return;
+            return false;
         }
 
         step.State = FirmwareRolloutStepState.Commanded;
@@ -3236,18 +3274,21 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         _logger.LogInformation(
             "Commanded {Device} ({Model}) on site {Site} to upgrade to {Version}",
             step.DeviceName, step.Model, _siteSlug, step.ToVersion);
+        return false;
     }
 
     /// <summary>
     /// Settles a device that stayed offline through its turn without commanding it. A skip, not a
     /// failure: nothing is known about the build, so it never drops the model or raises an alert.
-    /// A skipped canary takes its held peers with it, since nothing else may release them; the next
-    /// plan picks them all up again with an online canary.
+    /// A skipped canary hands the job to an online held peer (<see cref="PromoteCanaryAsync"/>).
+    /// Only with no peer online does it take its held peers with it, since nothing else may release
+    /// them; the next plan picks them all up again.
     /// </summary>
-    private async Task SkipOfflineAtTurnAsync(
+    private async Task<bool> SkipOfflineAtTurnAsync(
         RolloutPlanDocument document,
         List<FirmwareRolloutStep> steps,
         FirmwareRolloutStep step,
+        IReadOnlyDictionary<string, RolloutDeviceObservation> byMac,
         CancellationToken cancellationToken)
     {
         _offlineAtTurnSince.TryRemove(step.Id, out _);
@@ -3258,7 +3299,10 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             "Skipped {Device} on site {Site}: it was offline when its turn came", step.DeviceName, _siteSlug);
 
         if (!IsCanary(document, step.DeviceMac))
-            return;
+            return false;
+
+        if (await PromoteCanaryAsync(document, steps, step, byMac, cancellationToken))
+            return true;
 
         var familyOf = FamilyLookup(document);
         var family = familyOf(step);
@@ -3273,6 +3317,64 @@ public class FirmwareRolloutOrchestrator : BackgroundService
                 "Skipped {Device} on site {Site}: its model's canary was offline when its turn came",
                 peer.DeviceName, _siteSlug);
         }
+        return false;
+    }
+
+    /// <summary>
+    /// Hands the canary job of a model whose canary was offline at its turn to an online held peer:
+    /// the first in wave order, so it runs next. Peers held in earlier waves are offline (an online
+    /// one would have been picked), and they move into the new canary's wave behind it, as the
+    /// planner places offline peers: the lowest wave left to run must not be one only they hold,
+    /// or it would wait on a canary that runs after it. Returns false when no peer is online.
+    /// </summary>
+    private async Task<bool> PromoteCanaryAsync(
+        RolloutPlanDocument document,
+        List<FirmwareRolloutStep> steps,
+        FirmwareRolloutStep skipped,
+        IReadOnlyDictionary<string, RolloutDeviceObservation> byMac,
+        CancellationToken cancellationToken)
+    {
+        var familyOf = FamilyLookup(document);
+        var family = familyOf(skipped);
+        var held = steps
+            .Where(s => s.Id != skipped.Id
+                && s.State == FirmwareRolloutStepState.Held
+                && string.Equals(familyOf(s), family, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(s => s.Wave)
+            .ThenBy(s => s.DeviceName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var promoted = held.FirstOrDefault(s =>
+            byMac.TryGetValue(s.DeviceMac, out var seen) && UniFiDeviceStateMap.IsOnline(seen.State));
+        if (promoted == null)
+            return false;
+
+        var planned = PlannedStep(document, promoted.DeviceMac);
+        if (planned != null)
+        {
+            planned.IsCanary = true;
+            planned.HeldForCanary = false;
+        }
+        promoted.State = FirmwareRolloutStepState.Pending;
+        await PersistStepAsync(promoted, cancellationToken);
+
+        var targetWave = document.Waves.FirstOrDefault(w => w.Number == promoted.Wave);
+        foreach (var peer in held.Where(s => s.Wave < promoted.Wave))
+        {
+            var from = document.Waves.FirstOrDefault(w => w.Number == peer.Wave);
+            var moved = from?.Steps.FirstOrDefault(p => string.Equals(p.Mac, peer.DeviceMac, StringComparison.OrdinalIgnoreCase));
+            if (from != null && moved != null && targetWave != null)
+            {
+                from.Steps.Remove(moved);
+                targetWave.Steps.Add(moved);
+            }
+            peer.Wave = promoted.Wave;
+            await PersistStepAsync(peer, cancellationToken);
+        }
+
+        _logger.LogInformation(
+            "{Device} on site {Site} is the {Model} canary in place of {Skipped}, which was offline at its turn",
+            promoted.DeviceName, _siteSlug, family, skipped.DeviceName);
+        return true;
     }
 
     private async Task CompleteAsync(
@@ -4203,6 +4305,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     /// overlap rules, and only while that step is moving.
     /// </summary>
     private bool HoldsALiveAncestor(
+        RolloutPlanDocument document,
         List<FirmwareRolloutStep> waveSteps,
         List<FirmwareRolloutStep> steps,
         Dictionary<string, RolloutDeviceObservation> byMac)
@@ -4211,7 +4314,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             .Where(s => s.State is FirmwareRolloutStepState.Pending or FirmwareRolloutStepState.Held)
             .Select(s => s.DeviceMac)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var moving = steps.Where(IsInFlight).ToList();
+        var moving = steps.Where(s => HoldsWaves(document, s)).ToList();
         if (starting.Count == 0 || moving.Count == 0 || byMac.Count == 0)
             return false;
 
@@ -4480,6 +4583,17 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     private static bool IsMeshUplinked(
         RolloutPlanDocument document, FirmwareRolloutStep step, RolloutDeviceObservation? observation) =>
         observation?.WirelessUplink == true || PlannedStep(document, step.DeviceMac)?.WirelessUplink == true;
+
+    /// <summary>
+    /// Whether a device not yet commanded cannot take the command: Disconnected, or an AP (or mesh
+    /// device) Isolated, which has no uplink and is searching for a mesh parent. Heartbeat Missed
+    /// stays commandable: a device in it usually still upgrades.
+    /// </summary>
+    private static bool IsOfflineAtTurn(
+        RolloutPlanDocument document, FirmwareRolloutStep step, RolloutDeviceObservation observation) =>
+        observation.State == (int)UniFiDeviceState.Disconnected
+        || (observation.State == (int)UniFiDeviceState.Isolated
+            && (IsAccessPointStep(step) || IsMeshUplinked(document, step, observation)));
 
     /// <summary>
     /// A mesh device that drops its backhaul to flash reports Isolated or Incorrect Topology rather
