@@ -656,7 +656,8 @@ message UciInformFrame {
 // ---- Gateway blocklist (Automatic Blocking on the gateway itself) ----
 // An on-gateway agent with the "gateway-blocklist" capability enforces Automatic Blocking in its
 // own ipsets, so a ban takes effect in seconds without the UniFi Console reprovisioning the gateway.
-// The server always sends the full set; the agent replaces what it holds and acks the fingerprint.
+// The server sends the full set, or to an agent that confirmed the previous set, only what changed in it;
+// the agent applies it and acks the fingerprint.
 
 message GatewayBlocklistSet {
   // False removes everything the agent added (sets, chain, jumps).
@@ -674,6 +675,15 @@ message GatewayBlocklistSet {
   repeated GatewayBlockException exceptions = 6;
   // True when feeds is used, so an empty feeds list is not read as an older server's set.
   bool feeds_split = 7;
+  // Agents with the "gateway-blocklist-delta" capability only. When set, this message changes the set
+  // with this fingerprint: entries and exceptions are whole, feeds and outbound hold only what was added,
+  // and feeds_removed / outbound_removed what was removed. An agent that does not hold that set ignores
+  // the message and re-reports what it holds, so the server sends the whole set.
+  string base_fingerprint = 8;
+  repeated string feeds_removed = 9;
+  repeated string outbound_removed = 10;
+  // With base_fingerprint: the time to live every feeds and outbound entry the agent keeps now has.
+  int32 list_ttl_seconds = 11;
 }
 
 message GatewayBlockEntry {

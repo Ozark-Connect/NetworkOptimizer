@@ -71,6 +71,36 @@ public static class GatewayBlocklistCache
             set.Feeds.Select(e => new CachedEntry(e.Address, now.AddSeconds(e.TtlSeconds))).ToList(),
             set.Exceptions.Select(CachedException.From).ToList(),
             set.FeedsSplit);
+
+        /// <summary>Whether <paramref name="delta"/> (a message with a base fingerprint) applies to this set.</summary>
+        public bool Takes(GatewayBlocklistSet delta) =>
+            Enabled && FeedsSplit && delta.Enabled && delta.FeedsSplit && Fingerprint == delta.BaseFingerprint;
+
+        /// <summary>
+        /// This set changed by <paramref name="delta"/>: entries and exceptions replaced, list entries added
+        /// and removed, and every list entry kept renewed to the message's list time to live.
+        /// </summary>
+        public CachedSet ApplyDelta(GatewayBlocklistSet delta, DateTime now)
+        {
+            var renewed = now.AddSeconds(delta.ListTtlSeconds);
+            List<CachedEntry> Merge(List<CachedEntry>? held, IEnumerable<string> removed, ICollection<GatewayBlockEntry> added)
+            {
+                var gone = new HashSet<string>(removed, StringComparer.OrdinalIgnoreCase);
+                var merged = new List<CachedEntry>((held?.Count ?? 0) + added.Count);
+                foreach (var e in held ?? [])
+                    if (!gone.Contains(e.Address)) merged.Add(e with { ExpiresAt = renewed });
+                merged.AddRange(added.Select(e => new CachedEntry(e.Address, now.AddSeconds(e.TtlSeconds))));
+                return merged;
+            }
+            return new(
+                delta.Enabled,
+                delta.Fingerprint,
+                delta.Entries.Select(e => new CachedEntry(e.Address, now.AddSeconds(e.TtlSeconds))).ToList(),
+                Merge(Outbound, delta.OutboundRemoved, delta.Outbound),
+                Merge(Feeds, delta.FeedsRemoved, delta.Feeds),
+                delta.Exceptions.Select(CachedException.From).ToList(),
+                delta.FeedsSplit);
+        }
     }
 
     public sealed record CachedEntry(string Address, DateTime ExpiresAt);
