@@ -180,6 +180,10 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     // Steps whose planned image the Console refused before staging: they wait for staging, then run every path.
     private readonly ConcurrentDictionary<int, DateTime> _urlRefused = new();
     private readonly ConcurrentDictionary<int, DateTime> _offlineAtTurnSince = new();
+
+    /// <summary>What this pass observed, by MAC; the live uplink tree the cool-down reads.</summary>
+    private IReadOnlyDictionary<string, RolloutDeviceObservation> _observed =
+        new Dictionary<string, RolloutDeviceObservation>(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _meshRepairsQueued = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _skuAbortsPublished = new(StringComparer.OrdinalIgnoreCase);
     // Devices, vantages, and devices cut off from the gateway each in-flight step has taken dark so far,
@@ -1310,6 +1314,9 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         // Before anything is judged: a deadline must never count time this pass could not watch.
         // A device missing from a console that answered is NOT this - that is the device's own news.
         await TrackVisibilityAsync(plan, document, consoleDark, await IsTunnelDownAsync(), cancellationToken);
+
+        await ReconcileStepsWithPlanAsync(document, steps, cancellationToken);
+        _observed = byMac;
 
         var inFlightSteps = steps.Where(IsInFlight).ToList();
         if (inFlightSteps.Count > 0 && settings.SuppressStandardAlerts)
@@ -2564,6 +2571,24 @@ public class FirmwareRolloutOrchestrator : BackgroundService
 
         var preStats = ParseStats(step.PreStatsJson);
         var windowFrom = backAt + ShortLitmusSettle;
+
+        // A released device is still being checked when the waves after it start, and one of them
+        // may hold its uplink. Its reboot says nothing about this device's build, so the check waits
+        // for every device above it to come back, then judges only the time after.
+        if (ReleasesEarly(document, step))
+        {
+            var above = UpstreamStepsCommandedSince(document, steps, step, backAt);
+            if (above.Any(s => s.BackAt == null && !IsSettled(s)))
+                return;
+            if (above.Where(s => s.BackAt != null).Select(s => s.BackAt!.Value).DefaultIfEmpty().Max() is var lastBack
+                && lastBack != default)
+            {
+                if (ElapsedObserved(lastBack) < cooldown)
+                    return;
+                windowFrom = lastBack + ShortLitmusSettle;
+            }
+        }
+
         var verdict = await _litmus.RunShortLitmusAsync(
             step.DeviceMac, preStats, windowFrom, Now, cancellationToken);
 
@@ -2967,13 +2992,23 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         // placements the AP cap is the only thing standing in for coverage. Count devices, not
         // waves. Plans built before overlap carry no caps and never reach here with anything in
         // flight, so zero means "unset" rather than "none allowed".
-        if (!inFlightWaves.Contains(wave) && document.MaxApsInFlight > 0)
+        // A held step takes nothing down, so only the steps ready to command count.
+        var apBudget = int.MaxValue;
+        var switchBudget = int.MaxValue;
+        if (document.MaxApsInFlight > 0)
         {
             var inFlight = steps.Where(s => HoldsWaves(document, s)).ToList();
-            if (InFlightCount(inFlight, DeviceType.AccessPoint) + InFlightCount(waveSteps, DeviceType.AccessPoint)
-                    > document.MaxApsInFlight
-                || InFlightCount(inFlight, DeviceType.Switch) + InFlightCount(waveSteps, DeviceType.Switch)
-                    > Math.Max(1, document.MaxSwitchesInFlight))
+            var ready = waveSteps.Where(s => s.State == FirmwareRolloutStepState.Pending).ToList();
+            var switchCap = Math.Max(1, document.MaxSwitchesInFlight);
+            apBudget = document.MaxApsInFlight - InFlightCount(inFlight, DeviceType.AccessPoint);
+            switchBudget = switchCap - InFlightCount(inFlight, DeviceType.Switch);
+            var overBudget = InFlightCount(ready, DeviceType.AccessPoint) > apBudget
+                || InFlightCount(ready, DeviceType.Switch) > switchBudget;
+            // A wave over the caps on its own (a canary promotion moved peers into it) would wait
+            // forever: it starts once nothing else holds them, and is commanded a cap's worth at a time.
+            var overOnItsOwn = InFlightCount(ready, DeviceType.AccessPoint) > document.MaxApsInFlight
+                || InFlightCount(ready, DeviceType.Switch) > switchCap;
+            if (!inFlightWaves.Contains(wave) && overBudget && !(overOnItsOwn && inFlight.Count == 0))
             {
                 return;
             }
@@ -3054,20 +3089,11 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         if (!string.IsNullOrWhiteSpace(channel))
             await EnsureChannelAsync(plan, channel, cancellationToken);
 
-        var commandable = waveSteps.Where(s => s.State == FirmwareRolloutStepState.Pending).ToList();
-        var documentChanged = false;
+        var commandable = CommandableNow(document, waveSteps, steps, byMac, apBudget, switchBudget);
         foreach (var step in commandable)
         {
             byMac.TryGetValue(step.DeviceMac, out var observation);
-            documentChanged |= await CommandStepAsync(document, steps, step, observation, byMac, settings, cancellationToken);
-        }
-
-        // A canary handed to a peer moved steps between waves: the plan has to say so before the
-        // next pass reads it back.
-        if (documentChanged)
-        {
-            plan.PlanJson = JsonSerializer.Serialize(document);
-            await PersistPlanAsync(plan, cancellationToken);
+            await CommandStepAsync(plan, document, steps, step, observation, byMac, settings, cancellationToken);
         }
 
         // Anchor the gap on a command that actually went out. A step the console was too dark to
@@ -3103,8 +3129,8 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             "Firmware rollout {Id} on site {Site} is waiting for approval of wave {Wave}", plan.Id, _siteSlug, wave);
     }
 
-    /// <returns>True when the plan document changed and must be persisted.</returns>
-    private async Task<bool> CommandStepAsync(
+    private async Task CommandStepAsync(
+        FirmwareRolloutPlan plan,
         RolloutPlanDocument document,
         List<FirmwareRolloutStep> steps,
         FirmwareRolloutStep step,
@@ -3114,7 +3140,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         CancellationToken cancellationToken)
     {
         if (observation == null)
-            return false;
+            return;
 
         // A command to a device that is offline at its turn runs out its offline budget and reads
         // as a bad build, so after a continuous grace it is skipped instead.
@@ -3122,8 +3148,8 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         {
             var offlineSince = _offlineAtTurnSince.GetOrAdd(step.Id, _ => Now);
             if (ElapsedObserved(offlineSince) >= OfflineAtTurnGrace)
-                return await SkipOfflineAtTurnAsync(document, steps, step, byMac, cancellationToken);
-            return false;
+                await SkipOfflineAtTurnAsync(plan, document, steps, step, byMac, cancellationToken);
+            return;
         }
         _offlineAtTurnSince.TryRemove(step.Id, out _);
 
@@ -3158,7 +3184,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         {
             var waitingSince = _commandWaitSince.GetOrAdd(step.Id, _ => Now);
             if (ElapsedObserved(waitingSince) < CatalogReflectWait)
-                return false;
+                return;
         }
 
         // Historical, so the window costs nothing to widen: it is read out of what the site already
@@ -3183,7 +3209,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             step.State = FirmwareRolloutStepState.SkippedExcluded;
             step.Error = RolloutSkipReasons.AlreadyOnTarget;
             await PersistStepAsync(step, cancellationToken);
-            return false;
+            return;
         }
 
         await HoldApAgentAsync(step, cancellationToken);
@@ -3237,7 +3263,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             _logger.LogWarning(
                 "The Console refused the planned image for {Device} on site {Site} ({Message}); waiting up to {Wait} for it to stage the build",
                 step.DeviceName, _siteSlug, result.Message, CatalogReflectWait);
-            return false;
+            return;
         }
 
         // A pasted build already tried SSH with this link first; a second try only adds a timeout.
@@ -3255,7 +3281,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             await FailStepAsync(document, steps, step,
                 $"The upgrade could not be started: {result.Message ?? "no path accepted the command"}",
                 cancellationToken);
-            return false;
+            return;
         }
 
         step.State = FirmwareRolloutStepState.Commanded;
@@ -3274,7 +3300,6 @@ public class FirmwareRolloutOrchestrator : BackgroundService
         _logger.LogInformation(
             "Commanded {Device} ({Model}) on site {Site} to upgrade to {Version}",
             step.DeviceName, step.Model, _siteSlug, step.ToVersion);
-        return false;
     }
 
     /// <summary>
@@ -3284,7 +3309,8 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     /// Only with no peer online does it take its held peers with it, since nothing else may release
     /// them; the next plan picks them all up again.
     /// </summary>
-    private async Task<bool> SkipOfflineAtTurnAsync(
+    private async Task SkipOfflineAtTurnAsync(
+        FirmwareRolloutPlan plan,
         RolloutPlanDocument document,
         List<FirmwareRolloutStep> steps,
         FirmwareRolloutStep step,
@@ -3299,10 +3325,10 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             "Skipped {Device} on site {Site}: it was offline when its turn came", step.DeviceName, _siteSlug);
 
         if (!IsCanary(document, step.DeviceMac))
-            return false;
+            return;
 
-        if (await PromoteCanaryAsync(document, steps, step, byMac, cancellationToken))
-            return true;
+        if (await PromoteCanaryAsync(plan, document, steps, step, byMac, cancellationToken))
+            return;
 
         var familyOf = FamilyLookup(document);
         var family = familyOf(step);
@@ -3317,7 +3343,36 @@ public class FirmwareRolloutOrchestrator : BackgroundService
                 "Skipped {Device} on site {Site}: its model's canary was offline when its turn came",
                 peer.DeviceName, _siteSlug);
         }
-        return false;
+    }
+
+    /// <summary>
+    /// Brings the step rows back in line with the plan after a canary promotion that a restart cut
+    /// short (the plan is written first): a step takes its planned wave, and a canary is never held.
+    /// </summary>
+    private async Task ReconcileStepsWithPlanAsync(
+        RolloutPlanDocument document, List<FirmwareRolloutStep> steps, CancellationToken cancellationToken)
+    {
+        var plannedWave = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wave in document.Waves)
+            foreach (var planned in wave.Steps)
+                plannedWave[planned.Mac] = wave.Number;
+
+        foreach (var step in steps)
+        {
+            var changed = false;
+            if (plannedWave.TryGetValue(step.DeviceMac, out var wave) && step.Wave != wave && !IsSettled(step))
+            {
+                step.Wave = wave;
+                changed = true;
+            }
+            if (step.State == FirmwareRolloutStepState.Held && IsCanary(document, step.DeviceMac))
+            {
+                step.State = FirmwareRolloutStepState.Pending;
+                changed = true;
+            }
+            if (changed)
+                await PersistStepAsync(step, cancellationToken);
+        }
     }
 
     /// <summary>
@@ -3328,6 +3383,7 @@ public class FirmwareRolloutOrchestrator : BackgroundService
     /// or it would wait on a canary that runs after it. Returns false when no peer is online.
     /// </summary>
     private async Task<bool> PromoteCanaryAsync(
+        FirmwareRolloutPlan plan,
         RolloutPlanDocument document,
         List<FirmwareRolloutStep> steps,
         FirmwareRolloutStep skipped,
@@ -3354,11 +3410,10 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             planned.IsCanary = true;
             planned.HeldForCanary = false;
         }
-        promoted.State = FirmwareRolloutStepState.Pending;
-        await PersistStepAsync(promoted, cancellationToken);
 
         var targetWave = document.Waves.FirstOrDefault(w => w.Number == promoted.Wave);
-        foreach (var peer in held.Where(s => s.Wave < promoted.Wave))
+        var movedPeers = held.Where(s => s.Wave < promoted.Wave).ToList();
+        foreach (var peer in movedPeers)
         {
             var from = document.Waves.FirstOrDefault(w => w.Number == peer.Wave);
             var moved = from?.Steps.FirstOrDefault(p => string.Equals(p.Mac, peer.DeviceMac, StringComparison.OrdinalIgnoreCase));
@@ -3367,6 +3422,23 @@ public class FirmwareRolloutOrchestrator : BackgroundService
                 from.Steps.Remove(moved);
                 targetWave.Steps.Add(moved);
             }
+            // A moved mesh device's backhaul re-pair waits for its new wave, not its old one.
+            foreach (var repair in document.MeshRepairs.Where(r =>
+                string.Equals(r.ChildMac, peer.DeviceMac, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r.ParentMac, peer.DeviceMac, StringComparison.OrdinalIgnoreCase)))
+            {
+                repair.AfterWave = Math.Max(repair.AfterWave, promoted.Wave);
+            }
+        }
+
+        // The plan first: a restart between the writes must still know which device is the canary.
+        plan.PlanJson = JsonSerializer.Serialize(document);
+        await PersistPlanAsync(plan, cancellationToken);
+
+        promoted.State = FirmwareRolloutStepState.Pending;
+        await PersistStepAsync(promoted, cancellationToken);
+        foreach (var peer in movedPeers)
+        {
             peer.Wave = promoted.Wave;
             await PersistStepAsync(peer, cancellationToken);
         }
@@ -4331,6 +4403,92 @@ public class FirmwareRolloutOrchestrator : BackgroundService
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Steps commanded since <paramref name="since"/> that sit above <paramref name="step"/>: the
+    /// gateway, anything on its live uplink chain, and its planned uplink chain within the plan.
+    /// </summary>
+    private List<FirmwareRolloutStep> UpstreamStepsCommandedSince(
+        RolloutPlanDocument document, List<FirmwareRolloutStep> steps, FirmwareRolloutStep step, DateTime since)
+    {
+        var upstream = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_observed.Count > 0)
+        {
+            // ChainToRoot stops at a cycle; index 0 is the device itself.
+            foreach (var mac in RolloutDarkSet.ChainToRoot(step.DeviceMac, RolloutDarkSet.ParentMap(_observed.Values)).Skip(1))
+                upstream.Add(mac);
+        }
+        var walked = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { step.DeviceMac };
+        for (var planned = PlannedStep(document, step.DeviceMac); planned?.UplinkMac is string uplink && walked.Add(uplink);)
+        {
+            upstream.Add(uplink);
+            planned = PlannedStep(document, uplink);
+        }
+
+        return steps
+            .Where(s => s.Id != step.Id
+                && s.CommandedAt is DateTime commanded && commanded >= since
+                && (IsGatewayStep(s) || upstream.Contains(s.DeviceMac)))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The wave's Pending steps to command on this pass. A step waits while a device in flight is
+    /// now above it (one planned with no uplink can be back under a switch that is rebooting), or
+    /// while a device below it in this same wave is still to go, so the lower one goes first
+    /// (mesh APs can re-mesh onto each other after planning). AP and switch counts stay within
+    /// what the caps leave.
+    /// </summary>
+    private List<FirmwareRolloutStep> CommandableNow(
+        RolloutPlanDocument document,
+        List<FirmwareRolloutStep> waveSteps,
+        List<FirmwareRolloutStep> steps,
+        Dictionary<string, RolloutDeviceObservation> byMac,
+        int apBudget,
+        int switchBudget)
+    {
+        var pending = waveSteps.Where(s => s.State == FirmwareRolloutStepState.Pending).ToList();
+        var parents = byMac.Count > 0 ? RolloutDarkSet.ParentMap(byMac.Values) : null;
+        var moving = steps.Where(s => HoldsWaves(document, s)).Select(s => s.DeviceMac)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // ChainToRoot stops at a cycle; index 0 is the device itself.
+        var above = parents == null
+            ? new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+            : pending.ToDictionary(s => s.DeviceMac,
+                s => RolloutDarkSet.ChainToRoot(s.DeviceMac, parents).Skip(1).ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
+        var result = new List<FirmwareRolloutStep>();
+        foreach (var step in pending)
+        {
+            if (above.TryGetValue(step.DeviceMac, out var chain))
+            {
+                if (chain.Any(moving.Contains)) continue;
+                // Two devices each above the other (a passing uplink loop) hold neither.
+                if (pending.Any(other => other.Id != step.Id
+                    && above.TryGetValue(other.DeviceMac, out var otherChain)
+                    && otherChain.Contains(step.DeviceMac, StringComparer.OrdinalIgnoreCase)
+                    && !chain.Contains(other.DeviceMac, StringComparer.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+            }
+
+            var type = FirmwareDeviceTypes.Parse(step.DeviceType);
+            if (type == DeviceType.AccessPoint)
+            {
+                if (apBudget <= 0) continue;
+                apBudget--;
+            }
+            else if (type == DeviceType.Switch)
+            {
+                if (switchBudget <= 0) continue;
+                switchBudget--;
+            }
+            result.Add(step);
+        }
+        return result;
     }
 
     private static int InFlightCount(IEnumerable<FirmwareRolloutStep> steps, DeviceType type) =>

@@ -395,9 +395,15 @@ internal sealed class FakeLitmusService : IRolloutLitmusService
     public Task<RolloutResourceStats> CaptureStatsAsync(string deviceMac, DateTime from, DateTime to, CancellationToken cancellationToken = default) =>
         Task.FromResult(StatsByMac.TryGetValue(deviceMac, out var stats) ? stats : Stats);
 
+    /// <summary>Every post-upgrade check window asked for, in order.</summary>
+    public List<(string Mac, DateTime From, DateTime To)> ShortLitmusWindows { get; } = [];
+
     public Task<LitmusVerdict> RunShortLitmusAsync(
-        string deviceMac, RolloutResourceStats? preStats, DateTime from, DateTime to, CancellationToken cancellationToken = default) =>
-        Task.FromResult(VerdictByMac.TryGetValue(deviceMac, out var verdict) ? verdict : Verdict);
+        string deviceMac, RolloutResourceStats? preStats, DateTime from, DateTime to, CancellationToken cancellationToken = default)
+    {
+        ShortLitmusWindows.Add((deviceMac, from, to));
+        return Task.FromResult(VerdictByMac.TryGetValue(deviceMac, out var verdict) ? verdict : Verdict);
+    }
 }
 
 /// <summary>Health gate the test flips.</summary>
