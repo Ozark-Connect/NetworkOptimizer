@@ -480,8 +480,9 @@
 
         // Initialize Tippy.js tooltips
         // data-tooltip-tap-first: a link whose tooltip tells what it is. On touch, the first tap opens
-        // the tooltip and a tap while it shows follows the link. The capture listener runs before
-        // Tippy's click toggle, so it sees the state from before the tap.
+        // the tooltip and a tap while it shows follows the link. The capture listener decides before
+        // Tippy's click toggle runs. Never stopPropagation there: it also skips the element's own
+        // bubble listeners, Tippy's included, so the tooltip never opens. The bubble listener stops it.
         function applyTapFirst(el, opts) {
             if (!el.hasAttribute('data-tooltip-tap-first') ||
                 !(window.matchMedia && window.matchMedia('(hover: none)').matches)) return;
@@ -492,9 +493,12 @@
             el.addEventListener('click', function(e) {
                 if (el.__tapArmed) return;
                 e.preventDefault();
-                e.stopPropagation();
+                e.__tapFirstHeld = true;
                 el.__tapArmed = true;
             }, true);
+            el.addEventListener('click', function(e) {
+                if (e.__tapFirstHeld) e.stopPropagation();
+            });
         }
 
         function initTooltips() {
