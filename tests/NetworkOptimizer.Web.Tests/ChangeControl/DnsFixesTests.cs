@@ -81,6 +81,20 @@ public class DnsFixesTests
     }
 
     [Fact]
+    public void NatRulesUnread_NoFix_AndTheReasonNamesTheRead()
+    {
+        var site = PiHoleSite();
+        DnsFixes.Build(site, IssueTypes.DnsNoDotBlock).Should().NotBeNull("the fix exists while every input reads");
+        DnsFixes.Unreadable(site).Should().BeNull();
+
+        site.Collections.Remove("nat");
+        site.ReadErrors["nat"] = "HTTP 500";
+
+        DnsFixes.Build(site, IssueTypes.DnsNoDotBlock).Should().BeNull();
+        DnsFixes.Unreadable(site).Should().Be("NAT rules can't be read from UniFi Network (HTTP 500). Fix it for me needs them to see what is already covered.");
+    }
+
+    [Fact]
     public void PiHoleSite_CopiesTheDotBlockToZeroTrust_AndLeavesTheResolverAlone()
     {
         var fix = DnsFixes.Build(PiHoleSite(), IssueTypes.DnsNoDotBlock)!;

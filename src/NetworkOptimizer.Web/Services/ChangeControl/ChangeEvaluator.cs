@@ -301,7 +301,10 @@ public sealed class ChangeEvaluator : IChangeEvaluator
                 ImpactAnalyzer.BuildInputs(before, liveDevices, liveGroups),
                 ImpactAnalyzer.BuildInputs(after, liveDevices, liveGroups, ImpactAnalyzer.SubnetMoves(before, after)),
                 after.NetworkAppVersion);
-            return result == null ? null : ImpactAnalyzer.Compare(result.Value.Before, result.Value.After);
+            if (result == null) return null;
+            var impact = ImpactAnalyzer.Compare(result.Value.Before, result.Value.After);
+            ImpactAnalyzer.NoteUnreadInputs(impact, after.ReadErrors);
+            return impact;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -345,7 +348,7 @@ public sealed class ChangeEvaluator : IChangeEvaluator
                 Source = ChangeAlerts.Source,
                 Severity = ToAlertSeverity(impact.WorstRegression),
                 Title = $"Security regression: {impact.Regressions[0].Title}",
-                Message = $"{change.Summary} ({who}). The Security Audit now finds: {lines}.",
+                Message = $"{change.Summary} ({who}). The Security Audit now finds: {lines}. {string.Join(" ", impact.UnreadInputs)}".TrimEnd(),
                 Context = context,
                 SourceUrl = ChangeAlerts.ChangeUrl(change.Id),
                 SiteSlug = slug,

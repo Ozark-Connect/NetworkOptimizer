@@ -10,6 +10,40 @@ namespace NetworkOptimizer.Web.Tests.ChangeControl;
 
 public class ImpactAnalyzerTests
 {
+    private static ImpactResult TwoRegressions()
+    {
+        var result = new ImpactResult();
+        result.Regressions.Add(new ImpactLine { Type = NetworkOptimizer.Audit.IssueTypes.DnsNo53Block, Title = "DNS: No Leak Prevention",
+            Detail = "Networks with no DNS leak protection: Home, Gaming." });
+        result.Regressions.Add(new ImpactLine { Type = "OTHER", Title = "Other", Detail = "Something else." });
+        return result;
+    }
+
+    [Fact]
+    public void NatRulesUnread_RegressionStays_AndSaysWhy()
+    {
+        var result = TwoRegressions();
+
+        ImpactAnalyzer.NoteUnreadInputs(result, new Dictionary<string, string> { ["nat"] = "HTTP 500" });
+
+        result.Regressions.Should().HaveCount(2, "config UniFi cannot read may not survive its next provision");
+        result.Regressions[0].Detail.Should().Be("NAT rules can't be read from UniFi Network (HTTP 500). The DNS redirects may not survive the next provision.");
+        result.Regressions[1].Detail.Should().Be("NAT rules can't be read from UniFi Network (HTTP 500). Something else.");
+        result.UnreadInputs.Should().Equal("NAT rules can't be read from UniFi Network (HTTP 500).");
+    }
+
+    [Fact]
+    public void EveryInputRead_DetailUnchanged()
+    {
+        var result = TwoRegressions();
+
+        // A read error on a collection the audit does not read changes nothing.
+        ImpactAnalyzer.NoteUnreadInputs(result, new Dictionary<string, string> { ["wlangroup"] = "HTTP 500" });
+
+        result.Regressions[0].Detail.Should().Be("Networks with no DNS leak protection: Home, Gaming.");
+        result.UnreadInputs.Should().BeEmpty();
+    }
+
     [Fact]
     public void Overlay_ReplacesConfig_KeepsTelemetry()
     {
