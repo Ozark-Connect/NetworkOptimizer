@@ -1102,21 +1102,7 @@ public class ClientDashboardService
         // Try to augment with UniFi controller metrics (5-minute resolution)
         try
         {
-            // Pin the fresh scope to this service's already-resolved site rather than
-            // re-resolving from the ambient HTTP context, which is not guaranteed here.
-            using var scope = _scopeFactory.CreateScope();
-            scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_siteContext.Slug);
-            var wifiService = scope.ServiceProvider.GetRequiredService<WiFiOptimizerService>();
-
-            var granularity = (to - from).TotalHours > 48
-                ? MetricGranularity.Hourly
-                : MetricGranularity.FiveMinutes;
-
-            var unifiMetrics = await wifiService.GetClientMetricsAsync(
-                mac,
-                new DateTimeOffset(from, TimeSpan.Zero),
-                new DateTimeOffset(to, TimeSpan.Zero),
-                granularity);
+            var unifiMetrics = await GetControllerClientMetricsAsync(mac, from, to);
 
             if (unifiMetrics.Count == 0)
                 return localEntries;
@@ -1135,13 +1121,7 @@ public class ClientDashboardService
 
                 if (!localTimestamps.Contains(minuteKey) && m.Signal.HasValue)
                 {
-                    var bandStr = m.Band switch
-                    {
-                        RadioBand.Band2_4GHz => "ng",
-                        RadioBand.Band5GHz => "na",
-                        RadioBand.Band6GHz => "6e",
-                        _ => null
-                    };
+                    var bandStr = RadioCode(m.Band);
 
                     var apName = CurrentName(apNameCache, m.ApMac);
 
@@ -1172,6 +1152,57 @@ public class ClientDashboardService
 
         return localEntries;
     }
+
+    /// <summary>
+    /// The band a wireless client was on over time, from the same two sources as the merged signal
+    /// history: the local log and the console's metrics. Connection History splits its bars with it,
+    /// because the console logs no event when a client changes band on the same AP.
+    /// </summary>
+    public async Task<List<ClientConnectionTimeline.BandSample>> GetBandHistoryAsync(
+        string mac, DateTime from, DateTime to)
+    {
+        await using var db = CreateSiteDb();
+        var local = await db.ClientSignalLogs
+            .Where(l => l.ClientMac == mac && l.Timestamp >= from && l.Timestamp <= to && l.Band != null)
+            .Select(l => new { l.Timestamp, l.ApMac, l.Band })
+            .ToListAsync();
+        var samples = local.Select(l => new ClientConnectionTimeline.BandSample(l.Timestamp, l.ApMac, l.Band!)).ToList();
+
+        try
+        {
+            foreach (var m in await GetControllerClientMetricsAsync(mac, from, to))
+                if (RadioCode(m.Band) is { } band)
+                    samples.Add(new ClientConnectionTimeline.BandSample(m.Timestamp.UtcDateTime, m.ApMac, band));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Band history has only the local log for {Mac}", mac);
+        }
+        return samples;
+    }
+
+    /// <summary>The console's per-client metrics: 5-minute points, or hourly past 48 hours.</summary>
+    private async Task<List<ClientWiFiMetrics>> GetControllerClientMetricsAsync(string mac, DateTime from, DateTime to)
+    {
+        // Pin the fresh scope to this service's already-resolved site rather than
+        // re-resolving from the ambient HTTP context, which is not guaranteed here.
+        using var scope = _scopeFactory.CreateScope();
+        scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_siteContext.Slug);
+        var wifiService = scope.ServiceProvider.GetRequiredService<WiFiOptimizerService>();
+
+        var granularity = (to - from).TotalHours > 48
+            ? MetricGranularity.Hourly
+            : MetricGranularity.FiveMinutes;
+
+        return await wifiService.GetClientMetricsAsync(
+            mac,
+            new DateTimeOffset(from, TimeSpan.Zero),
+            new DateTimeOffset(to, TimeSpan.Zero),
+            granularity);
+    }
+
+    private static string? RadioCode(RadioBand? band) =>
+        band?.ToUniFiCode() is { Length: > 0 } code ? code : null;
 
     /// <summary>
     /// Device name by MAC from the current device list, so history shows a renamed access point

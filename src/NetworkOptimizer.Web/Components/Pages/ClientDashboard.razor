@@ -3615,8 +3615,33 @@
             .OrderByDescending(e => e.Timestamp)
             .ToList();
 
+        await LoadBandHistoryAsync(from, to);
+
         // Build connection history chart data
         BuildConnectionChartData();
+    }
+
+    private List<ClientConnectionTimeline.BandSample> _bandHistory = new();
+    private string? _bandHistoryKey;
+    private DateTime _bandHistoryAt;
+
+    // The band readings Connection History splits its bars by. The tab refreshes every few seconds;
+    // the readings come from the console's 5-minute metrics, so a minute between reads loses nothing.
+    private async Task LoadBandHistoryAsync(DateTime from, DateTime to)
+    {
+        if (_client == null || _client.IsWired || _client.IsVpn)
+        {
+            _bandHistory = new();
+            return;
+        }
+        var key = $"{_client.Mac}|{_selectedTimeFilter}";
+        if (key == _bandHistoryKey && DateTime.UtcNow - _bandHistoryAt < TimeSpan.FromMinutes(1)) return;
+        // "All" has no start of its own: the earliest event stands in, as on the chart.
+        if (from == DateTime.MinValue)
+            from = _connectionEvents.Count > 0 ? _connectionEvents.Min(e => e.Timestamp.UtcDateTime) : to;
+        _bandHistory = await DashboardService.GetBandHistoryAsync(_client.Mac, from, to);
+        _bandHistoryKey = key;
+        _bandHistoryAt = DateTime.UtcNow;
     }
 
     private void SetActiveTab(string tab)
@@ -4766,7 +4791,8 @@
         // "All" has no start of its own: the earliest event stands in.
         if (from == DateTime.MinValue && _connectionEvents.Count > 0)
             from = _connectionEvents.Min(e => e.Timestamp.UtcDateTime);
-        _connectionTimeline = ClientConnectionTimeline.Build(_connectionEvents, from, to, connectedNow: _client?.IsOffline != true);
+        _connectionTimeline = ClientConnectionTimeline.Build(
+            _connectionEvents, from, to, connectedNow: _client?.IsOffline != true, bands: _bandHistory);
         var segments = _connectionTimeline.Segments;
         if (segments.Count == 0)
         {
@@ -4781,7 +4807,7 @@
         // Both moving edges are left out: a stretch clipped at the range start begins at now - range,
         // which moves every poll as surely as an open stretch's end does.
         var key = $"{_selectedTimeFilter}|" + string.Join(";", segments.Select(s =>
-            $"{s.Ap}/{s.Band}/{(s.Start <= from ? 0 : s.Start.Ticks)}/{(s.EndedBy == null ? 0 : s.End.Ticks)}"));
+            $"{s.Ap}/{s.Band}/{(s.Start <= from ? 0 : s.Start.Ticks)}/{(s.EndedBy == null && s.BandChangedTo == null ? 0 : s.End.Ticks)}"));
         if (key == _connectionChartKey) return;
         _connectionChartKey = key;
         _connectionChartData = new List<ConnectionBar>();
@@ -4842,11 +4868,13 @@
         string When(DateTime utc) => utc.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture);
         var band = BandLabel(seg.Band);
         var head = $"<strong>{Enc(seg.Ap)}</strong>{(band.Length > 0 ? $" &middot; {band}" : "")}";
-        var span = $"{When(seg.Start)} - {(seg.EndedBy == null ? "now" : When(seg.End))} ({TimeFormatHelper.FormatDuration(seg.End - seg.Start)})";
+        var open = seg.EndedBy == null && seg.BandChangedTo == null;
+        var span = $"{When(seg.Start)} - {(open ? "now" : When(seg.End))} ({TimeFormatHelper.FormatDuration(seg.End - seg.Start)})";
         var end = seg.EndedBy switch
         {
             ClientConnectionEventType.Roamed => $"Roamed away{(seg.EndSignal is int r ? $" at {r} dBm" : "")}",
             ClientConnectionEventType.Disconnected => "Disconnected",
+            _ when seg.BandChangedTo != null => $"Moved to {BandLabel(seg.BandChangedTo)}",
             _ => "Connected now",
         };
         var start = seg.Signal is int s ? $"{s} dBm at connect &middot; " : "";
