@@ -326,8 +326,8 @@ public class RolloutPlannerTests
 
     [Theory]
     [InlineData(FirmwareSpacingProfile.Balanced, 3, 2)]
-    [InlineData(FirmwareSpacingProfile.Conservative, 6, 5)]
-    [InlineData(FirmwareSpacingProfile.Conservative, 7, 6)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 6, 3)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 7, 3)]
     public void ApCap_PlacedSite_NeverTakesEveryApAtOnce(FirmwareSpacingProfile profile, int aps, int expected)
     {
         var oracle = new ApNeighborOracle(hasPlacementData: true, placedApCount: aps);
@@ -338,12 +338,12 @@ public class RolloutPlannerTests
     }
 
     [Theory]
-    [InlineData(FirmwareSpacingProfile.Conservative, 10, 5, false)]
-    [InlineData(FirmwareSpacingProfile.Conservative, 4, 2, false)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 10, 3, false)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 4, 1, false)]
     [InlineData(FirmwareSpacingProfile.Conservative, 3, 1, false)]
     [InlineData(FirmwareSpacingProfile.Balanced, 6, 2, false)]
-    [InlineData(FirmwareSpacingProfile.Balanced, 6, 4, true)]
-    [InlineData(FirmwareSpacingProfile.Balanced, 10, 7, true)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 6, 3, true)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 10, 5, true)]
     [InlineData(FirmwareSpacingProfile.Balanced, 2, 1, true)]
     public void ApCap_WithoutPlacementData_FollowsTheProfileShare(
         FirmwareSpacingProfile profile, int aps, int expected, bool presetNumbers)
@@ -1110,8 +1110,8 @@ public class RolloutPlannerTests
     // Mesh waves grow with the site up to Balanced's flat cap, then stop.
     [Theory]
     [InlineData(2, 2, 1)]    // Parents: one of the switch's two APs stays up
-    [InlineData(8, 8, 6)]    // Parents: 75% of the switch's APs
-    [InlineData(20, 12, 12)] // Both: the flat cap
+    [InlineData(4, 4, 2)]    // Parents: half the switch's APs
+    [InlineData(20, 6, 6)]   // Both: the flat cap
     public void Plan_Balanced_MeshWavesFollowTheSiteSize_UpToTheFlatCap(int pairs, int childWave, int parentWave)
     {
         var devices = MeshPairs(pairs);

@@ -267,9 +267,9 @@ public class ResolvedSpacing
     {
         var (apGap, swGap, gwGap, apPar, swPar, waveOverlap, apPct, apUnplacedPct) = profile switch
         {
-            FirmwareSpacingProfile.Conservative => (60, 90, 120, 6, 4, 4, 20, 50.0),
+            FirmwareSpacingProfile.Conservative => (60, 90, 120, 3, 4, 4, 10, 100.0 / 3),
             FirmwareSpacingProfile.Fast => (0, 15, 60, Unlimited, Unlimited, Unlimited, 100, 100.0),
-            _ => (30, 45, 60, 12, 8, 6, 50, 75.0),
+            _ => (30, 45, 60, 6, 8, 6, 20, 50.0),
         };
         var fast = profile == FirmwareSpacingProfile.Fast;
 

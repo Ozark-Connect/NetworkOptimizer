@@ -15,8 +15,8 @@ public class ResolvedSpacingTests
 {
     // The whole table, so a change to any preset is a deliberate edit here.
     [Theory]
-    [InlineData(FirmwareSpacingProfile.Conservative, 60, 90, 120, 6, 4, 4, 20, 50.0)]
-    [InlineData(FirmwareSpacingProfile.Balanced, 30, 45, 60, 12, 8, 6, 50, 75.0)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 60, 90, 120, 3, 4, 4, 10, 100.0 / 3)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 30, 45, 60, 6, 8, 6, 20, 50.0)]
     [InlineData(FirmwareSpacingProfile.Fast, 0, 15, 60, ResolvedSpacing.Unlimited, ResolvedSpacing.Unlimited, ResolvedSpacing.Unlimited, 100, 100.0)]
     public void For_EachPreset_UsesItsTable(
         FirmwareSpacingProfile profile, int apGap, int swGap, int gwGap, int apPar, int swPar, int overlap,
@@ -66,7 +66,7 @@ public class ResolvedSpacingTests
         spacing.ApGapSeconds.Should().Be(45);
         spacing.SwitchGapSeconds.Should().Be(45);
         spacing.GatewayGapSeconds.Should().Be(60);
-        spacing.MaxApParallelism.Should().Be(12);
+        spacing.MaxApParallelism.Should().Be(6);
         spacing.MaxSwitchParallelism.Should().Be(8);
     }
 
@@ -119,7 +119,7 @@ public class ResolvedSpacingTests
         var spacing = ResolvedSpacing.For(FirmwareSpacingProfile.Balanced, json);
 
         spacing.ApGapSeconds.Should().Be(30);
-        spacing.MaxApParallelism.Should().Be(12);
+        spacing.MaxApParallelism.Should().Be(6);
     }
 
     [Fact]
