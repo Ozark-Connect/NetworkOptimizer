@@ -251,7 +251,11 @@ public sealed class GatewayBlocklistEnforcer
         // A list change goes in from the server's own added and removed entries, with no pass over the lists,
         // while each set address came from one list entry (else a removal could drop an entry another holds).
         Dictionary<string, List<(string Address, int Ttl, bool Added)>>? listOps = null;
-        if (listChanges != null && delta && !fromCache && !refreshDue && !skipLists && _listsOneToOne)
+        // Sets whose change went in by diffing the whole set instead, for the log.
+        var diffed = new List<string>();
+        var listChangeable = listChanges is { Count: > 0 } && delta && !fromCache && !refreshDue && !skipLists;
+        if (listChangeable && !_listsOneToOne) diffed.Add("lists (shared addresses)");
+        if (listChangeable && _listsOneToOne && listChanges != null)
         {
             listOps = new() { [OutV4] = [], [OutV6] = [], [FeedV4] = [], [FeedV6] = [] };
             foreach (var change in listChanges)
@@ -277,6 +281,8 @@ public sealed class GatewayBlocklistEnforcer
                 var change = s.Kind == GatewayBlocklistSetKind.List && listOps != null && held != null
                     ? GatewayBlocklistDelta.PlanListChange(s.Name, held, listOps[s.Name])
                     : null;
+                if (s.Kind == GatewayBlocklistSetKind.List && listOps != null && change == null)
+                    diffed.Add(held == null ? $"{s.Name} (no state)" : $"{s.Name} (change does not fit)");
                 var plan = change?.Plan
                     ?? (!delta ? GatewayBlocklistSetPlan.Refill("no state")
                     : s.Kind == GatewayBlocklistSetKind.List && fromCache ? GatewayBlocklistSetPlan.Refill("cache")
@@ -339,7 +345,7 @@ public sealed class GatewayBlocklistEnforcer
         int Count(string name) => (name is BlockV4 or BlockV6 ? blocks : lists)?[name].Count ?? ActiveCount(name, now);
         var (n4, n6, out46) = (Count(BlockV4) + Count(FeedV4), Count(BlockV6) + Count(FeedV6), Count(OutV4) + Count(OutV6));
         var refused = refusedBlocks + refusedLists;
-        if (changed || errors.Count > 0 || refilled.Count > 0)
+        if (changed || errors.Count > 0 || refilled.Count > 0 || diffed.Count > 0)
             Console.WriteLine($"Gateway blocklist: {n4} IPv4 and {n6} IPv6 entr(ies) applied"
                 + (out46 > 0 ? $", {out46} blocked outbound" : "")
                 + (exceptions is { Count: > 0 } ? $", {exceptions.Count} exception(s)" : "")
@@ -347,6 +353,7 @@ public sealed class GatewayBlocklistEnforcer
                 + (inserted > 0 ? $", {inserted} jump(s) inserted" : "")
                 + (delta ? $"; {deltaLines} set change(s)" : "")
                 + (refilled.Count > 0 ? $"; full refill: {string.Join(", ", refilled)}" : "")
+                + (diffed.Count > 0 ? $"; whole-set diff: {string.Join(", ", diffed)}" : "")
                 + (errors.Count > 0 ? $"; failed: {string.Join("; ", errors)}" : ""));
         Report(set.Fingerprint, errors.Count == 0, hooked, n4, n6, errors.Count > 0 ? string.Join("; ", errors) : null);
     }
