@@ -47,7 +47,15 @@ public static class GatewayBlocklistCache
     /// <param name="Mismatch">A change was skipped: it was against a set other than the one held.</param>
     /// <param name="Diverged">A change showed the lists held are not the set's: <paramref name="Target"/> has lost its fingerprint.</param>
     /// <param name="ListsUnchanged">The run added and removed no list entry, so the list sets need no parsing.</param>
-    public sealed record Folded(CachedSet? Target, bool Mismatch, bool Diverged, bool ListsUnchanged);
+    /// <param name="ListChanges">
+    /// The list entries the run added and removed, in order, when it is made of changes only (no whole set, no
+    /// divergence): the list sets can be written from these alone. Null otherwise.
+    /// </param>
+    public sealed record Folded(CachedSet? Target, bool Mismatch, bool Diverged, bool ListsUnchanged,
+        IReadOnlyList<ListChange>? ListChanges = null);
+
+    /// <summary>One list entry a change added (with its timeout) or removed; <paramref name="Outbound"/> picks the outbound sets.</summary>
+    public sealed record ListChange(bool Outbound, string Address, int TtlSeconds, bool Added);
 
     /// <summary>
     /// Folds queued pushes, in order, onto <paramref name="applied"/>. A whole set replaces what is held. A
@@ -58,12 +66,14 @@ public static class GatewayBlocklistCache
     {
         var target = applied;
         bool mismatch = false, diverged = false, listsUnchanged = true;
+        List<ListChange>? changes = [];
         foreach (var push in pushes)
         {
             if (push.BaseFingerprint.Length == 0)
             {
                 target = CachedSet.From(push, now);
                 (mismatch, diverged, listsUnchanged) = (false, false, false);
+                changes = null;
                 continue;
             }
             if (target == null || !target.Takes(push))
@@ -76,12 +86,18 @@ public static class GatewayBlocklistCache
             {
                 target = target with { Fingerprint = "" };
                 diverged = true;
+                changes = null;
                 continue;
             }
             target = next;
             listsUnchanged &= push.Feeds.Count + push.FeedsRemoved.Count + push.Outbound.Count + push.OutboundRemoved.Count == 0;
+            // Removals first, as ApplyDelta takes them.
+            changes?.AddRange(push.FeedsRemoved.Select(a => new ListChange(false, a, 0, false)));
+            changes?.AddRange(push.OutboundRemoved.Select(a => new ListChange(true, a, 0, false)));
+            changes?.AddRange(push.Feeds.Select(e => new ListChange(false, e.Address, e.TtlSeconds, true)));
+            changes?.AddRange(push.Outbound.Select(e => new ListChange(true, e.Address, e.TtlSeconds, true)));
         }
-        return new(target, mismatch, diverged, listsUnchanged);
+        return new(target, mismatch, diverged, listsUnchanged, changes);
     }
 
     /// <summary>

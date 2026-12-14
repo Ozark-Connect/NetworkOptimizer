@@ -326,4 +326,38 @@ public sealed class GatewayBlocklistCacheTests : IDisposable
     {
         (Sample("fp1") with { Fingerprint = "" }).Takes(Change("", "fp2")).Should().BeFalse();
     }
+
+    [Fact]
+    public void Fold_Changes_ListTheListEntriesInOrder()
+    {
+        var first = Change("fp1", "fp2", feeds: 2, outbound: 1);
+        first.FeedsRemoved.Add("198.51.100.1");
+        first.Feeds.Add(new GatewayBlockEntry { Address = "192.0.2.77", TtlSeconds = 86400 });
+        var second = Change("fp2", "fp3", feeds: 2, outbound: 0);
+        second.OutboundRemoved.Add("198.51.100.1");
+
+        var folded = Fold(Sample("fp1"), [first, second], T0);
+
+        folded.ListChanges.Should().Equal(
+            new ListChange(false, "198.51.100.1", 0, false),
+            new ListChange(false, "192.0.2.77", 86400, true),
+            new ListChange(true, "198.51.100.1", 0, false));
+    }
+
+    [Fact]
+    public void Fold_WholeSetInTheRun_HasNoListChanges()
+    {
+        var folded = Fold(Sample("fp1"), [Change("fp1", "fp2", feeds: 2, outbound: 1), Whole("fp3", "192.0.2.9")], T0);
+
+        folded.ListChanges.Should().BeNull();
+    }
+
+    [Fact]
+    public void Fold_Diverged_HasNoListChanges()
+    {
+        var folded = Fold(Sample("fp1"), [Change("fp1", "fp2", feeds: 5, outbound: 1)], T0);
+
+        folded.Diverged.Should().BeTrue();
+        folded.ListChanges.Should().BeNull();
+    }
 }

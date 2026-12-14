@@ -56,6 +56,14 @@ public sealed class GatewayBlocklistSetState
         return _expiries != null && _expiries.TryGetValue(address, out expiry);
     }
 
+    /// <summary>A list or guard set's state after <paramref name="added"/> went in and <paramref name="removed"/> came out.</summary>
+    public void Commit(IEnumerable<string> added, IEnumerable<string> removed)
+    {
+        if (_addresses == null) throw new InvalidOperationException("Only a list or guard set's state is committed in place.");
+        _addresses.ExceptWith(removed);
+        _addresses.UnionWith(added);
+    }
+
     /// <summary>Entries the kernel still holds at <paramref name="now"/>: a block set's lapsed entries are gone.</summary>
     public int ActiveCount(DateTime now) => _expiries?.Count(kv => kv.Value > now) ?? _addresses!.Count;
 
@@ -75,6 +83,9 @@ public sealed record GatewayBlocklistSetPlan(bool Full, IReadOnlyList<string> Li
 {
     public static GatewayBlocklistSetPlan Refill(string reason) => new(true, [], reason);
 }
+
+/// <summary>A list set's plan from the server's change, and the addresses to commit to its state once written.</summary>
+public sealed record GatewayListChange(GatewayBlocklistSetPlan Plan, IReadOnlyList<string> Added, IReadOnlyList<string> Removed);
 
 /// <summary>
 /// The gateway agent applies only what changed in each set, so a ban change is a few lines instead of
@@ -126,6 +137,43 @@ public static class GatewayBlocklistDelta
         if (lines.Count > MaxDeltaLines || (lines.Count > 0 && lines.Count * 10L > size))
             return GatewayBlocklistSetPlan.Refill("large change");
         return new(false, lines, null);
+    }
+
+    /// <summary>
+    /// The plan for list set <paramref name="set"/> from the server's own change, in order (<paramref name="ops"/>:
+    /// canonical address, timeout, added or removed), with no pass over the set. Only valid while each canonical
+    /// address in the set came from exactly one list entry; null when the change breaks that or does not fit
+    /// <paramref name="applied"/>, and the caller diffs the whole set instead.
+    /// </summary>
+    public static GatewayListChange? PlanListChange(string set, GatewayBlocklistSetState applied,
+        IReadOnlyList<(string Address, int Ttl, bool Added)> ops)
+    {
+        if (applied.Kind != GatewayBlocklistSetKind.List) return null;
+        var added = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var removed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (address, ttl, add) in ops)
+        {
+            if (add)
+            {
+                if (ttl <= 0 || added.ContainsKey(address)) return null;
+                // Removed earlier in this change: the kernel entry stays.
+                if (removed.Remove(address)) continue;
+                if (applied.Contains(address)) return null;
+                added[address] = ttl;
+            }
+            else if (!added.Remove(address))
+            {
+                if (!applied.Contains(address) || !removed.Add(address)) return null;
+            }
+        }
+        var lines = added.Select(a => $"add {set} {a.Key} timeout {a.Value} -exist")
+            .Concat(removed.Select(a => $"del {set} {a} -exist"))
+            .ToList();
+        var size = Math.Max(applied.Count, applied.Count + added.Count - removed.Count);
+        var plan = lines.Count > MaxDeltaLines || (lines.Count > 0 && lines.Count * 10L > size)
+            ? GatewayBlocklistSetPlan.Refill("large change")
+            : new GatewayBlocklistSetPlan(false, lines, null);
+        return new(plan, added.Keys.ToList(), removed.ToList());
     }
 
     /// <summary>Whether the list sets are due their timeout-renewing full refill.</summary>
