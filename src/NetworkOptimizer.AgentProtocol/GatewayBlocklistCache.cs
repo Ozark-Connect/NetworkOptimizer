@@ -1,0 +1,117 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+
+namespace NetworkOptimizer.AgentProtocol;
+
+/// <summary>
+/// The gateway agent's blocklist cache, re-applied at start before the tunnel is up. Two files: the
+/// set itself (bans, exceptions; small, written on each change) and, beside it, the public list and
+/// outbound entries (large, written only when they change or their timeouts are renewed), so a ban
+/// change never rewrites megabytes of flash.
+/// </summary>
+public static class GatewayBlocklistCache
+{
+    /// <summary>The file beside <paramref name="cachePath"/> that holds the feed and outbound entries.</summary>
+    public static string FeedsPath(string cachePath) =>
+        Path.Combine(Path.GetDirectoryName(cachePath) ?? ".", Path.GetFileNameWithoutExtension(cachePath) + "-feeds.json");
+
+    /// <summary>
+    /// The cached set, or null when there is none. Reads the single-file form older agents wrote (feeds
+    /// inside the set) as well. A missing or unreadable feeds file loads as no feeds: they wait for the server.
+    /// </summary>
+    /// <exception cref="IOException">The set file could not be read.</exception>
+    /// <exception cref="JsonException">The set file is not a cached set.</exception>
+    public static CachedSet? Load(string cachePath, JsonSerializerOptions options, Action<string>? warn = null)
+    {
+        if (!File.Exists(cachePath)) return null;
+        var set = JsonSerializer.Deserialize<CachedSet>(File.ReadAllText(cachePath), options);
+        if (set == null || set.Feeds != null || set.Outbound != null) return set;
+        var feedsPath = FeedsPath(cachePath);
+        try
+        {
+            if (File.Exists(feedsPath) && JsonSerializer.Deserialize<CachedFeeds>(File.ReadAllText(feedsPath), options) is { } feeds)
+                return set with { Feeds = feeds.Feeds, Outbound = feeds.Outbound };
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            warn?.Invoke($"feeds cache unreadable ({ex.Message}), waiting for the server");
+        }
+        return set;
+    }
+
+    /// <summary>
+    /// Writes the set, and the feeds file too when <paramref name="writeFeeds"/> or when it does not exist
+    /// yet. Feeds go first, so a crash between the two leaves a readable pair.
+    /// </summary>
+    public static void Save(string cachePath, CachedSet set, bool writeFeeds, JsonSerializerOptions options)
+    {
+        var feedsPath = FeedsPath(cachePath);
+        if (writeFeeds || !File.Exists(feedsPath))
+            WriteAtomic(feedsPath, JsonSerializer.Serialize(new CachedFeeds(set.Feeds ?? [], set.Outbound ?? []), options));
+        WriteAtomic(cachePath, JsonSerializer.Serialize(set with { Feeds = null, Outbound = null }, options));
+    }
+
+    private static void WriteAtomic(string path, string json)
+    {
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, json);
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>The applied set as kept on disk: expiries are absolute so a restart honors them.</summary>
+    public sealed record CachedSet(bool Enabled, string Fingerprint, List<CachedEntry> Entries, List<CachedEntry>? Outbound = null,
+        List<CachedEntry>? Feeds = null, List<CachedException>? Exceptions = null, bool FeedsSplit = false)
+    {
+        public static CachedSet From(GatewayBlocklistSet set, DateTime now) => new(
+            set.Enabled,
+            set.Fingerprint,
+            set.Entries.Select(e => new CachedEntry(e.Address, now.AddSeconds(e.TtlSeconds))).ToList(),
+            set.Outbound.Select(e => new CachedEntry(e.Address, now.AddSeconds(e.TtlSeconds))).ToList(),
+            set.Feeds.Select(e => new CachedEntry(e.Address, now.AddSeconds(e.TtlSeconds))).ToList(),
+            set.Exceptions.Select(CachedException.From).ToList(),
+            set.FeedsSplit);
+    }
+
+    public sealed record CachedEntry(string Address, DateTime ExpiresAt);
+
+    /// <summary>The feed and outbound entries, in their own file beside the set.</summary>
+    public sealed record CachedFeeds(List<CachedEntry> Feeds, List<CachedEntry> Outbound);
+
+    /// <summary>An exception as kept on disk. Addresses are re-checked on apply, as entries are.</summary>
+    public sealed record CachedException(bool Inbound, string Device, string Address, List<string> Protocols, int PortFrom, int PortTo)
+    {
+        public static CachedException From(GatewayBlockException e) =>
+            new(e.Inbound, e.Device, e.Address, [.. e.Protocols], e.PortFrom, e.PortTo);
+
+        /// <summary>
+        /// The wire form for the rule builder, with malformed fields cleared so a bad push never becomes
+        /// an iptables argument. Null when nothing is left to narrow it: that would open a whole list.
+        /// </summary>
+        public GatewayBlockException? ToWire()
+        {
+            var e = new GatewayBlockException
+            {
+                Inbound = Inbound,
+                Device = Clean(Device),
+                Address = NetworkOptimizer.Core.Helpers.BlocklistEntry.Canonical(Address)?.Text ?? "",
+                PortFrom = Math.Clamp(PortFrom, 0, 65535),
+                PortTo = Math.Clamp(PortTo, 0, 65535),
+            };
+            e.Protocols.AddRange(Protocols.Where(p => p is "tcp" or "udp"));
+            if (e.Protocols.Count == 0) e.PortFrom = e.PortTo = 0;
+            if (e.PortTo < e.PortFrom) e.PortTo = e.PortFrom;
+            return e.Device.Length == 0 && e.Address.Length == 0 && e.PortFrom == 0 ? null : e;
+        }
+
+        // Any IP or CIDR (a LAN device, or a global IPv6 one); anything else is dropped.
+        private static string Clean(string value)
+        {
+            var parts = value.Split('/');
+            if (parts.Length > 2 || !IPAddress.TryParse(parts[0], out var ip)) return "";
+            var max = ip.AddressFamily == AddressFamily.InterNetworkV6 ? 128 : 32;
+            if (parts.Length == 2 && (!int.TryParse(parts[1], out var bits) || bits < 0 || bits > max)) return "";
+            return parts.Length == 2 ? $"{ip}/{parts[1]}" : ip.ToString();
+        }
+    }
+}
