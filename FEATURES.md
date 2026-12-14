@@ -526,6 +526,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 
 - Upgrade a whole site in waves, timed to the quietest window in your own traffic history
 - One canary per model first; the rest wait for its health to match pre-upgrade
+  - The canary is always online when the plan is made (an Isolated or erroring device counts as offline); if it is offline at its turn, an online peer of its model takes over
+  - Devices offline when the plan is made run last, still before the gateway, and are skipped if still offline at their turn
 - Leaf devices first, gateway last; access points that hear each other never upgrade together
 - Release channel per console, device type, or model: **Official (GA)**, **Release Candidate**, **Early Access**
 - Exclude devices, models, or device types
@@ -536,6 +538,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - After a firmware roll back, **Compare Config Snapshot** against the snapshot taken before the rollout
 - **Start now**, **Schedule once**, or **Autopilot** on every new firmware, with a heads-up
 - Pace (Conservative, Balanced, Fast), approval at every wave, minimum release age
+  - An Autopilot site changes its Pace on the **Autopilot Configuration** card
+  - Conservative upgrades mesh APs one at a time; Balanced packs them up to 6 a wave, never two under one parent; Fast upgrades each level of the site together, gives up the coverage rules, and starts the next level 2 minutes after a device is back (canaries and the gateway still get their full check)
 - Live map and step table; pause, resume, abort, postpone, deploy now, re-plan
 - **Clear to Deploy?** before a scheduled start: who is using the WAN right now, to decide whether to deploy now
 - Health gate postpones a scheduled start while critical alerts opened since it was booked are open

@@ -13,40 +13,49 @@ namespace NetworkOptimizer.Web.Tests.Firmware;
 /// </summary>
 public class ResolvedSpacingTests
 {
-    [Fact]
-    public void For_Conservative_UsesTheOneAtATimePreset()
+    // The whole table, so a change to any preset is a deliberate edit here.
+    [Theory]
+    [InlineData(FirmwareSpacingProfile.Conservative, 60, 90, 120, 3, 4, 4, 10, 100.0 / 3)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 30, 45, 60, 6, 8, 6, 20, 50.0)]
+    [InlineData(FirmwareSpacingProfile.Fast, 0, 15, 60, ResolvedSpacing.Unlimited, ResolvedSpacing.Unlimited, ResolvedSpacing.Unlimited, 100, 100.0)]
+    public void For_EachPreset_UsesItsTable(
+        FirmwareSpacingProfile profile, int apGap, int swGap, int gwGap, int apPar, int swPar, int overlap,
+        int apPct, double unplacedPct)
     {
-        var spacing = ResolvedSpacing.For(FirmwareSpacingProfile.Conservative, null);
+        var spacing = ResolvedSpacing.For(profile, null);
 
-        spacing.ApGapSeconds.Should().Be(180);
-        spacing.SwitchGapSeconds.Should().Be(300);
-        spacing.GatewayGapSeconds.Should().Be(600);
-        spacing.MaxApParallelism.Should().Be(1);
-        spacing.MaxSwitchParallelism.Should().Be(1);
+        spacing.ApGapSeconds.Should().Be(apGap);
+        spacing.SwitchGapSeconds.Should().Be(swGap);
+        spacing.GatewayGapSeconds.Should().Be(gwGap);
+        spacing.MaxApParallelism.Should().Be(apPar);
+        spacing.MaxSwitchParallelism.Should().Be(swPar);
+        spacing.MaxWaveOverlap.Should().Be(overlap);
+        spacing.ApCoveragePercent.Should().Be(apPct);
+        spacing.ApUnplacedPercent.Should().Be(unplacedPct);
+    }
+
+    [Theory]
+    [InlineData(FirmwareSpacingProfile.Conservative, true, false, 0)]
+    [InlineData(FirmwareSpacingProfile.Balanced, true, true, 0)]
+    [InlineData(FirmwareSpacingProfile.Fast, false, true, ResolvedSpacing.FastReleaseAfterBackSeconds)]
+    public void For_EachPreset_SetsItsCoverageMeshAndReleaseRules(
+        FirmwareSpacingProfile profile, bool keepCoverage, bool packMesh, int release)
+    {
+        var spacing = ResolvedSpacing.For(profile, null);
+
+        spacing.KeepCoverage.Should().Be(keepCoverage);
+        spacing.PackMeshAps.Should().Be(packMesh);
+        spacing.ReleaseAfterBackSeconds.Should().Be(release);
     }
 
     [Fact]
-    public void For_Balanced_UsesTheDefaultPreset()
+    public void FastRelease_EndsBeforeThePostUpgradeCheckStartsJudging()
     {
-        var spacing = ResolvedSpacing.For(FirmwareSpacingProfile.Balanced, null);
-
-        spacing.ApGapSeconds.Should().Be(120);
-        spacing.SwitchGapSeconds.Should().Be(180);
-        spacing.GatewayGapSeconds.Should().Be(300);
-        spacing.MaxApParallelism.Should().Be(3);
-        spacing.MaxSwitchParallelism.Should().Be(2);
-    }
-
-    [Fact]
-    public void For_Fast_UsesTheWidestPreset()
-    {
-        var spacing = ResolvedSpacing.For(FirmwareSpacingProfile.Fast, null);
-
-        spacing.ApGapSeconds.Should().Be(60);
-        spacing.SwitchGapSeconds.Should().Be(90);
-        spacing.GatewayGapSeconds.Should().Be(120);
-        spacing.MaxApParallelism.Should().Be(6);
-        spacing.MaxSwitchParallelism.Should().Be(4);
+        // The release must not wait on the check: the check judges only after its settle.
+        TimeSpan.FromSeconds(ResolvedSpacing.FastReleaseAfterBackSeconds)
+            .Should().BeLessThan(FirmwareRolloutOrchestrator.ShortLitmusSettle);
+        TimeSpan.FromSeconds(ResolvedSpacing.FastReleaseAfterBackSeconds)
+            .Should().BeLessThan(FirmwareRolloutOrchestrator.CoolDown);
     }
 
     [Fact]
@@ -55,12 +64,23 @@ public class ResolvedSpacingTests
         var spacing = ResolvedSpacing.For(FirmwareSpacingProfile.Balanced, """{"apGapSeconds":45}""");
 
         spacing.ApGapSeconds.Should().Be(45);
-        spacing.SwitchGapSeconds.Should().Be(180);
-        spacing.GatewayGapSeconds.Should().Be(300);
-        spacing.MaxApParallelism.Should().Be(3);
-        spacing.MaxSwitchParallelism.Should().Be(2);
+        spacing.SwitchGapSeconds.Should().Be(45);
+        spacing.GatewayGapSeconds.Should().Be(60);
+        spacing.MaxApParallelism.Should().Be(6);
+        spacing.MaxSwitchParallelism.Should().Be(8);
     }
 
+    [Fact]
+    public void For_Override_NeverTurnsTheCoverageRulesBackOnOrOff()
+    {
+        // The overrides tune numbers; whether the coverage rules apply is the pace's alone.
+        var fast = ResolvedSpacing.For(FirmwareSpacingProfile.Fast, """{"maxApParallelism":2}""");
+        var balanced = ResolvedSpacing.For(FirmwareSpacingProfile.Balanced, """{"maxApParallelism":500}""");
+
+        fast.KeepCoverage.Should().BeFalse();
+        fast.MaxApParallelism.Should().Be(2);
+        balanced.KeepCoverage.Should().BeTrue();
+    }
     [Fact]
     public void For_FullOverride_ReplacesEveryValue()
     {
@@ -85,8 +105,8 @@ public class ResolvedSpacingTests
     {
         var spacing = ResolvedSpacing.For(FirmwareSpacingProfile.Fast, json);
 
-        spacing.ApGapSeconds.Should().Be(60);
-        spacing.MaxApParallelism.Should().Be(6);
+        spacing.ApGapSeconds.Should().Be(0);
+        spacing.MaxApParallelism.Should().Be(ResolvedSpacing.Unlimited);
     }
 
     [Theory]
@@ -98,8 +118,8 @@ public class ResolvedSpacingTests
     {
         var spacing = ResolvedSpacing.For(FirmwareSpacingProfile.Balanced, json);
 
-        spacing.ApGapSeconds.Should().Be(120);
-        spacing.MaxApParallelism.Should().Be(3);
+        spacing.ApGapSeconds.Should().Be(30);
+        spacing.MaxApParallelism.Should().Be(6);
     }
 
     [Fact]

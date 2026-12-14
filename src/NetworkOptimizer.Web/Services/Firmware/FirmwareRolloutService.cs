@@ -321,6 +321,7 @@ public class FirmwareRolloutService : IFirmwareRolloutService
             unifiOsChannel = settings.UniFiOsChannel,
             includeUniFiOs = settings.IncludeUniFiOs,
             includeUniFiNetwork = settings.IncludeUniFiNetwork,
+            pace = settings.SpacingProfile.ToString(),
             capturedAutopilotConfig = true,
         });
     }

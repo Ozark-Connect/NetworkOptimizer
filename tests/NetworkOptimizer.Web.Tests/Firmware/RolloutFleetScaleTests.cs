@@ -88,6 +88,9 @@ public class RolloutFleetScaleTests
     [Theory]
     [InlineData(1, 1, 3, FirmwareSpacingProfile.Conservative)]
     [InlineData(2, 3, 6, FirmwareSpacingProfile.Balanced)]
+    [InlineData(4, 5, 10, FirmwareSpacingProfile.Conservative)]
+    [InlineData(4, 5, 10, FirmwareSpacingProfile.Balanced)]
+    [InlineData(1, 1, 3, FirmwareSpacingProfile.Fast)]
     [InlineData(4, 5, 10, FirmwareSpacingProfile.Fast)]
     public void Fleet_HoldsEveryOrderingInvariant(
         int dist, int access, int aps, FirmwareSpacingProfile profile)
@@ -129,8 +132,12 @@ public class RolloutFleetScaleTests
             {
                 foreach (var b in wave.Steps.Where(s => s.Mac != a.Mac))
                 {
-                    neighbors.AreNeighbors(a.Mac, b.Mac).Should().BeFalse(
-                        "{0} and {1} cover the same space and must not go down together", a.Name, b.Name);
+                    // Fast trades coverage away on purpose; reachability it never trades.
+                    if (spacing.KeepCoverage)
+                    {
+                        neighbors.AreNeighbors(a.Mac, b.Mac).Should().BeFalse(
+                            "{0} and {1} cover the same space and must not go down together", a.Name, b.Name);
+                    }
                     IsAbove(byMac, a.Mac, b.Mac).Should().BeFalse(
                         "{0} reaches the console through {1}", b.Name, a.Name);
                 }
@@ -169,7 +176,8 @@ public class RolloutFleetScaleTests
                 {
                     foreach (var b in wave.Steps)
                     {
-                        neighbors.AreNeighbors(a.Mac, b.Mac).Should().BeFalse();
+                        if (spacing.KeepCoverage)
+                            neighbors.AreNeighbors(a.Mac, b.Mac).Should().BeFalse();
                         IsAbove(byMac, a.Mac, b.Mac).Should().BeFalse();
                         IsAbove(byMac, b.Mac, a.Mac).Should().BeFalse();
                         byMac[a.Mac].ModelFamily.Should().NotBe(byMac[b.Mac].ModelFamily);
@@ -501,7 +509,7 @@ public class RolloutFleetScaleTests
     }
 
     [Fact]
-    public async Task CanaryOfflineAtItsTurn_NeverLetsAPeerRun()
+    public async Task CanaryOfflineAtItsTurn_AnOnlinePeerTakesOver_AndNoOtherPeerRunsBeforeItPasses()
     {
         var devices = MeshPlugFleet(online: 4, offline: 0);
         using var harness = new RolloutHarness();
@@ -510,21 +518,26 @@ public class RolloutFleetScaleTests
         // Online when the plan was built, gone by the time the rollout reaches it.
         var canary = doc.Waves.SelectMany(w => w.Steps).Single(s => s.IsCanary).Mac;
         var peers = devices.Where(d => d.Model == "SKU-MESH" && d.Mac != canary).Select(d => d.Mac).ToList();
+        string? stand = null;
 
         var final = await RunAsync(harness, planId, devices, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { canary },
-            steps => steps.Where(s => peers.Contains(s.DeviceMac))
-                .Should().OnlyContain(s => s.State == FirmwareRolloutStepState.Held
-                    || s.State == FirmwareRolloutStepState.AbortedSku,
-                    "no peer may leave Held without a passed canary"));
+            steps =>
+            {
+                var moving = steps.Where(s => peers.Contains(s.DeviceMac) && s.State is not
+                    (FirmwareRolloutStepState.Held or FirmwareRolloutStepState.Pending)).ToList();
+                if (moving.Count == 0) return;
+                stand ??= moving[0].DeviceMac;
+                var standIn = steps.Single(s => s.DeviceMac == stand);
+                if (standIn.State != FirmwareRolloutStepState.LitmusPassed)
+                    moving.Should().OnlyContain(s => s.DeviceMac == stand, "only the new canary runs until it passes");
+            });
 
         final.Single(s => s.DeviceMac == canary).Error.Should().Be("Offline when its turn came");
-        final.Where(s => peers.Contains(s.DeviceMac))
-            .Should().OnlyContain(s => s.State == FirmwareRolloutStepState.AbortedSku
-                && s.Error == "No online canary for this model");
-        harness.Commands.UpgradeCommands.Should().NotContain(c => peers.Contains(c) || c == canary);
+        final.Where(s => peers.Contains(s.DeviceMac)).Should().OnlyContain(s => s.State == FirmwareRolloutStepState.LitmusPassed);
+        harness.Commands.UpgradeCommands.Should().NotContain(canary);
+        harness.Commands.UpgradeCommands.First(peers.Contains).Should().Be(stand);
         final.Single(s => s.DeviceMac == MeshSwitchMac).State.Should().Be(FirmwareRolloutStepState.LitmusPassed);
     }
-
     private static int CountOf(PlanWave wave, DeviceType type) =>
         wave.Steps.Count(s => FirmwareDeviceTypes.Parse(s.DeviceType) == type);
 
