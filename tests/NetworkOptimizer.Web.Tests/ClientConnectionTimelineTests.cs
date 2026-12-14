@@ -82,4 +82,77 @@ public class ClientConnectionTimelineTests
 
         r.Segments.Should().BeEmpty("its disconnect is not in the events, so the stretch's end is unknown");
     }
+
+    private const string OfficeMac = "aa:bb:cc:dd:ee:01";
+    private const string KitchenMac = "aa:bb:cc:dd:ee:02";
+
+    private static ClientConnectionTimeline.BandSample Reading(double hour, string band, string apMac = OfficeMac) =>
+        new(Start.AddHours(hour), apMac, band);
+
+    [Fact]
+    public void A_first_event_roam_takes_the_band_the_readings_show_not_the_one_it_left_on()
+    {
+        // On 6 GHz all day, a moment on 2.4 GHz with no event, then a roam: the roam's previous band
+        // holds only at its end.
+        var roam = Roamed(20, "Office", "Kitchen", "ng", "na");
+        roam.FromApMac = OfficeMac;
+        roam.ToApMac = KitchenMac;
+        var readings = Enumerable.Range(0, 20).Select(h => Reading(h, "6e"));
+
+        var r = ClientConnectionTimeline.Build(new[] { roam }, Start, End, connectedNow: true, bands: readings);
+
+        r.Segments.Select(s => (s.Ap, s.Band, s.Start, s.End)).Should().Equal(
+            ("Office", "6e", Start, Start.AddHours(20)),
+            ("Kitchen", "na", Start.AddHours(20), End));
+        r.Segments[0].EndedBy.Should().Be(ClientConnectionEventType.Roamed);
+    }
+
+    [Fact]
+    public void A_band_change_on_one_ap_splits_its_stretch()
+    {
+        var connect = Connected(1, "Office", "na");
+        connect.ApMac = OfficeMac;
+
+        var r = ClientConnectionTimeline.Build(
+            new[] { connect }, Start, End, connectedNow: true,
+            bands: new[] { Reading(2, "na"), Reading(5, "6e"), Reading(9, "6e") });
+
+        r.Segments.Should().HaveCount(2);
+        r.Segments[0].Should().Match<ClientConnectionTimeline.Segment>(s =>
+            s.Band == "na" && s.Start == Start.AddHours(1) && s.End == Start.AddHours(5)
+            && s.BandChangedTo == "6e" && s.EndedBy == null && s.Signal == -55);
+        r.Segments[1].Should().Match<ClientConnectionTimeline.Segment>(s =>
+            s.Band == "6e" && s.Start == Start.AddHours(5) && s.End == End
+            && s.BandChangedTo == null && s.EndedBy == null && s.Signal == null);
+    }
+
+    [Fact]
+    public void A_stretch_ended_by_a_roam_keeps_the_roam_on_its_last_band()
+    {
+        var connect = Connected(1, "Office", "na");
+        connect.ApMac = OfficeMac;
+        var roam = Roamed(8, "Office", "Kitchen", "ng", "na");
+        roam.FromApMac = OfficeMac;
+        roam.ToApMac = KitchenMac;
+
+        var r = ClientConnectionTimeline.Build(
+            new[] { connect, roam }, Start, End, connectedNow: true, bands: new[] { Reading(7.5, "ng") });
+
+        r.Segments.Select(s => (s.Ap, s.Band)).Should().Equal(("Office", "na"), ("Office", "ng"), ("Kitchen", "na"));
+        r.Segments[1].Should().Match<ClientConnectionTimeline.Segment>(s =>
+            s.Start == Start.AddHours(7.5) && s.EndedBy == ClientConnectionEventType.Roamed && s.EndSignal == -72);
+        r.Roams.Should().Be(1);
+    }
+
+    [Fact]
+    public void Readings_from_another_ap_leave_the_stretch_alone()
+    {
+        var connect = Connected(1, "Office", "na");
+        connect.ApMac = OfficeMac;
+
+        var r = ClientConnectionTimeline.Build(
+            new[] { connect }, Start, End, connectedNow: true, bands: new[] { Reading(5, "ng", KitchenMac) });
+
+        r.Segments.Should().ContainSingle().Which.Band.Should().Be("na");
+    }
 }
