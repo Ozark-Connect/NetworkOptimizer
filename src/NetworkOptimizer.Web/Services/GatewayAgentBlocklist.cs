@@ -187,11 +187,21 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
     /// <summary>Records an agent's report of what it applied.</summary>
     public void OnStatus(AgentTunnelConnection connection, GatewayBlocklistStatus status)
     {
+        var deltaAgent = connection.OnGateway == true && connection.HasCapability(Capability) && connection.HasCapability(DeltaCapability);
+        // An empty fingerprint is an agent that holds no set it can vouch for (none yet, or its lists did
+        // not match a change's count). Nothing is recorded: it gets the whole set now.
+        if (deltaAgent && status.Fingerprint.Length == 0)
+        {
+            _status.TryRemove(connection.AgentId, out _);
+            _base.TryRemove(connection.AgentId, out _);
+            if (_desired.TryGetValue(connection.SiteSlug, out var whole))
+                Send(connection, whole, DateTime.UtcNow);
+            return;
+        }
         var previous = _status.TryGetValue(connection.AgentId, out var p) ? p : null;
         _status[connection.AgentId] = status;
         // The report a delta-capable agent sends on connect: answer it now rather than at the next cycle.
-        if (connection.OnGateway == true && connection.HasCapability(Capability) && connection.HasCapability(DeltaCapability)
-            && !_sent.ContainsKey(connection.AgentId) && _desired.TryGetValue(connection.SiteSlug, out var current))
+        if (deltaAgent && !_sent.ContainsKey(connection.AgentId) && _desired.TryGetValue(connection.SiteSlug, out var current))
             Send(connection, current, DateTime.UtcNow);
         if (!status.Ok)
             _logger.LogWarning("Gateway blocklist on agent {Agent} ({Site}) failed: {Error}", connection.AgentName, connection.SiteSlug, status.Error);
@@ -294,6 +304,8 @@ public sealed class GatewayAgentBlocklist : IGatewayAgentBlocklist
             BaseFingerprint = held.Fingerprint,
             FeedsSplit = true,
             ListTtlSeconds = ListTtl(next, now),
+            FeedsCount = next.Feeds.Count,
+            OutboundCount = next.Outbound.Count,
         };
         message.Entries.AddRange(Wire(next.Entries, now));
         message.Exceptions.AddRange(next.Exceptions.Select(ToWire));

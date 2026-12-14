@@ -684,6 +684,11 @@ message GatewayBlocklistSet {
   repeated string outbound_removed = 10;
   // With base_fingerprint: the time to live every feeds and outbound entry the agent keeps now has.
   int32 list_ttl_seconds = 11;
+  // With base_fingerprint: how many feeds and outbound entries the set holds once the change is applied.
+  // An agent whose own count differs does not hold the base it reported: it reports an empty fingerprint,
+  // and the server sends the whole set.
+  int32 feeds_count = 12;
+  int32 outbound_count = 13;
 }
 
 message GatewayBlockEntry {

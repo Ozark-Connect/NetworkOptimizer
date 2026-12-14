@@ -18,7 +18,8 @@ public static class GatewayBlocklistCache
 
     /// <summary>
     /// The cached set, or null when there is none. Reads the single-file form older agents wrote (feeds
-    /// inside the set) as well. A missing or unreadable feeds file loads as no feeds: they wait for the server.
+    /// inside the set) as well. A missing or unreadable feeds file loads as no feeds and an empty fingerprint:
+    /// the set no longer matches the one the server named, so the agent must not report holding it.
     /// </summary>
     /// <exception cref="IOException">The set file could not be read.</exception>
     /// <exception cref="JsonException">The set file is not a cached set.</exception>
@@ -32,12 +33,55 @@ public static class GatewayBlocklistCache
         {
             if (File.Exists(feedsPath) && JsonSerializer.Deserialize<CachedFeeds>(File.ReadAllText(feedsPath), options) is { } feeds)
                 return set with { Feeds = feeds.Feeds, Outbound = feeds.Outbound };
+            warn?.Invoke("feeds cache missing, waiting for the server");
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             warn?.Invoke($"feeds cache unreadable ({ex.Message}), waiting for the server");
         }
-        return set;
+        return set with { Fingerprint = "" };
+    }
+
+    /// <summary>What a run of queued pushes comes to.</summary>
+    /// <param name="Target">The set to apply; the set already applied when nothing in the run changed it.</param>
+    /// <param name="Mismatch">A change was skipped: it was against a set other than the one held.</param>
+    /// <param name="Diverged">A change showed the lists held are not the set's: <paramref name="Target"/> has lost its fingerprint.</param>
+    /// <param name="ListsUnchanged">The run added and removed no list entry, so the list sets need no parsing.</param>
+    public sealed record Folded(CachedSet? Target, bool Mismatch, bool Diverged, bool ListsUnchanged);
+
+    /// <summary>
+    /// Folds queued pushes, in order, onto <paramref name="applied"/>. A whole set replaces what is held. A
+    /// change applies only to the set it names, and only when the list counts it states come out right; when
+    /// they do not, the set keeps its content and loses its fingerprint, so the server sends the whole set.
+    /// </summary>
+    public static Folded Fold(CachedSet? applied, IReadOnlyList<GatewayBlocklistSet> pushes, DateTime now)
+    {
+        var target = applied;
+        bool mismatch = false, diverged = false, listsUnchanged = true;
+        foreach (var push in pushes)
+        {
+            if (push.BaseFingerprint.Length == 0)
+            {
+                target = CachedSet.From(push, now);
+                (mismatch, diverged, listsUnchanged) = (false, false, false);
+                continue;
+            }
+            if (target == null || !target.Takes(push))
+            {
+                mismatch = true;
+                continue;
+            }
+            var next = target.ApplyDelta(push, now);
+            if ((next.Feeds?.Count ?? 0) != push.FeedsCount || (next.Outbound?.Count ?? 0) != push.OutboundCount)
+            {
+                target = target with { Fingerprint = "" };
+                diverged = true;
+                continue;
+            }
+            target = next;
+            listsUnchanged &= push.Feeds.Count + push.FeedsRemoved.Count + push.Outbound.Count + push.OutboundRemoved.Count == 0;
+        }
+        return new(target, mismatch, diverged, listsUnchanged);
     }
 
     /// <summary>
@@ -74,7 +118,7 @@ public static class GatewayBlocklistCache
 
         /// <summary>Whether <paramref name="delta"/> (a message with a base fingerprint) applies to this set.</summary>
         public bool Takes(GatewayBlocklistSet delta) =>
-            Enabled && FeedsSplit && delta.Enabled && delta.FeedsSplit && Fingerprint == delta.BaseFingerprint;
+            Enabled && FeedsSplit && delta.Enabled && delta.FeedsSplit && Fingerprint.Length > 0 && Fingerprint == delta.BaseFingerprint;
 
         /// <summary>
         /// This set changed by <paramref name="delta"/>: entries and exceptions replaced, list entries added
