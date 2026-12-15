@@ -72,6 +72,7 @@ public class IpsFixesTests
         plan.Errors.Should().BeEmpty();
         plan.Operations.Should().ContainSingle().Which.Should().Match<PlanOperation>(o =>
             o.Collection == "setting" && o.Action == PlanAction.Update && o.ObjectId == SettingId);
+        plan.Operations[0].ChangeText.Should().Be("Detection Mode: Notify (IDS) to Notify and Block (IPS)");
     }
 
     [Theory]
