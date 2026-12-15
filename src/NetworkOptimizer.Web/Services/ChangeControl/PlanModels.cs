@@ -174,6 +174,15 @@ public sealed class PlanDocument
     public Dictionary<string, List<string>> KeptReferences { get; set; } = [];
 
     /// <summary>
+    /// Fields left out because the target's Network version (<see cref="RemovedFieldsVersion"/>) no longer has them:
+    /// collection display name to the objects that carried them and the field labels.
+    /// </summary>
+    public Dictionary<string, RemovedFieldSet> RemovedFields { get; set; } = [];
+
+    /// <summary>The target's Network version, for <see cref="RemovedFields"/>.</summary>
+    public string? RemovedFieldsVersion { get; set; }
+
+    /// <summary>
     /// Secrets kept at their live value because the source is from another Network version, whose stored form
     /// is unproven on this one: "Network AT&amp;T 5G: X uplink password".
     /// </summary>
@@ -208,6 +217,14 @@ public sealed class PlanDocument
         Operations.Count == 0 ? PlanTiers.Direct : Operations.Max(o => o.Tier),
         Math.Max(Regressions.Count > 0 ? PlanTiers.SecurityRegression : PlanTiers.Direct,
             Lockouts.Count > 0 ? PlanTiers.Lockout : PlanTiers.Direct));
+}
+
+/// <summary>One collection's fields a plan left out because the target's Network version no longer has them.</summary>
+public sealed class RemovedFieldSet
+{
+    /// <summary>How many objects of the collection carried them.</summary>
+    public int Objects { get; set; }
+    public List<string> Fields { get; set; } = [];
 }
 
 /// <summary>One re-cabling sheet row.</summary>
