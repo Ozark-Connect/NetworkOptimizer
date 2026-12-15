@@ -56,6 +56,20 @@ public class ThreatTrendSparkTests
         result.DomainHigh.Should().BeGreaterThanOrEqualTo(result.Normal * ThreatTrendSpark.ElevatedAt);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(50)]
+    public void Build_ChartSpansTheFirstHourToTheLast_WhateverTheMinute(int minute)
+    {
+        var now = new DateTime(2026, 1, 10, 12, minute, 0, DateTimeKind.Utc);
+        var result = ThreatTrendSpark.Build(Steady(30), now, Day)!;
+
+        result.Start.Should().Be(result.Hours[0].Time);
+        result.End.Should().Be(new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc));
+        result.Stops[0].Position.Should().Be(0);
+        result.Stops[^1].Position.Should().Be(100);
+    }
+
     [Fact]
     public void Build_StopsRunAlongTheWindow_InTheHoursColors()
     {
@@ -64,7 +78,8 @@ public class ThreatTrendSparkTests
         var result = ThreatTrendSpark.Build(buckets, Now, Day)!;
 
         result.Stops.Select(s => s.Position).Should().BeInAscendingOrder();
-        result.Stops[^1].Position.Should().BeInRange(98, 100);
+        result.Stops[0].Position.Should().Be(0);
+        result.Stops[^1].Position.Should().Be(100);
         result.Stops[^1].Color.Should().Be(ThreatTrendSpark.HighColor);
         result.Stops[0].Color.Should().Be(ThreatTrendSpark.NormalColor);
         result.Hours[^1].Color.Should().Be(ThreatTrendSpark.HighColor);

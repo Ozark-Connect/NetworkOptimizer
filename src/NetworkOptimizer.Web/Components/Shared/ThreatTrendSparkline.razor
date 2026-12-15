@@ -14,10 +14,10 @@
 {
     <div class="signal-spark-host threat-trend-spark">
         <SignalSparkline Points="_spark.Points" DomainLow="0" DomainHigh="_spark.DomainHigh" Stops="_spark.Stops"
-                         StopsAlongTime="true" Tint="@_spark.Hours[^1].Color" Window="Window" End="_end" />
+                         StopsAlongTime="true" Tint="@_spark.Hours[^1].Color" Window="ChartWindow" End="_spark.End" />
         <div class="stat-spark-area" data-spark-area @ref="_area"
              data-trace-points="@TraceJson()" data-trace-lo="0" data-trace-hi="@F(_spark.DomainHigh)"
-             data-trace-window="@F(Window.TotalMilliseconds)" data-trace-end="@F(Ms(_end))"
+             data-trace-window="@F(ChartWindow.TotalMilliseconds)" data-trace-end="@F(Ms(_spark.End))"
              data-trace-kind="count" data-trace-snap data-trace-no-seek
              data-trace-colors="@ColorsJson()" data-trace-notes="@NotesJson()"></div>
     </div>
@@ -28,6 +28,9 @@
     [Parameter, EditorRequired] public IReadOnlyList<ThreatTrendPoint> Trend { get; set; } = [];
 
     private static readonly TimeSpan Window = TimeSpan.FromHours(24);
+
+    // The chart spans the first hour's point to the current hour's, so the line meets both edges.
+    private TimeSpan ChartWindow => _spark!.End - _spark.Start;
     private ThreatTrendSpark.Result? _spark;
     private DateTime _end;
     private ElementReference _area;
