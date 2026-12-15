@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Storage.Services;
@@ -415,9 +414,9 @@ public sealed class ChangeControlSiteEngine : BackgroundService
             // The snapshot can predate a write made here: decide on the console's rules as they are now.
             var def = ConfigCollections.Get("nat")!;
             var read = await _api.SendAsync(def.Scope, HttpMethod.Get, def.ReadPath, null, ct);
-            if (!read.IsSuccess || JsonNode.Parse(read.Body) is not JsonArray rules) return;
+            if (!read.IsSuccess || ConfigSnapshotReader.ExtractList(read.Body) is not { } rules) return;
             var now = latest.Clone();
-            now.Collections["nat"] = rules.OfType<JsonObject>().ToList();
+            now.Collections["nat"] = rules;
             var unnumbered = NatRuleOrder.UnnumberedRedirects(now);
             var next = NatRuleOrder.Next(now.Get("nat"));
             foreach (var rule in unnumbered)
