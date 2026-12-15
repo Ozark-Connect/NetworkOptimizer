@@ -164,4 +164,69 @@ public class GatewayFirewallReaderTests
             new NetworkOptimizer.Audit.Models.GatewayWanPath("wan2", "Backup", "eth4"),
         ]);
     }
+
+    // The IPS section as a UCG-Fiber printed it (2026-12-15), config.json trimmed.
+    private const string IpsOutput = """
+        ###NO_IPS
+        dir=1
+        ps=ok
+        pid=2926553
+        iface_file=1
+        iface=br0
+        iface=br150
+        iface=br42
+        bridge=br0
+        bridge=br150
+        bridge=br17
+        bridge=br42
+        config={    "alert": {        "category": [],        "signature_id": []    },    "drop": {        "category": [            "BOTCC",            "CIARMY"        ],        "signature_id": []    }}
+        ###NO_END
+        """;
+
+    [Fact]
+    public void ParseIps_ReadsProcessInterfacesBridgesAndConfig()
+    {
+        var ips = GatewayFirewallReader.Parse(IpsOutput)!.Ips;
+
+        ips.Should().NotBeNull();
+        ips!.ProcessListRead.Should().BeTrue();
+        ips.Running.Should().BeTrue();
+        ips.SuricataPids.Should().Equal(2926553);
+        ips.InspectedInterfaces.Should().Equal("br0", "br150", "br42");
+        ips.Bridges.Should().Equal("br0", "br150", "br17", "br42");
+        Audit.Analyzers.IntrusionPreventionAnalyzer.DropCategoryCount(ips.ConfigJson).Should().Be(2);
+    }
+
+    [Fact]
+    public void ParseIps_NoRunIpsConfig_Null()
+    {
+        GatewayFirewallReader.Parse("###NO_IPS\n###NO_END\n")!.Ips.Should().BeNull();
+    }
+
+    [Fact]
+    public void ParseIps_PsMissing_NotReadNotRunning()
+    {
+        var ips = GatewayFirewallReader.Parse("###NO_IPS\ndir=1\niface_file=1\niface=br0\n###NO_END\n")!.Ips!;
+
+        ips.ProcessListRead.Should().BeFalse();
+        ips.Running.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ParseIps_NoSuricata_ReadButNotRunning()
+    {
+        var ips = GatewayFirewallReader.Parse("###NO_IPS\ndir=1\nps=ok\nbridge=br0\n###NO_END\n")!.Ips!;
+
+        ips.ProcessListRead.Should().BeTrue();
+        ips.Running.Should().BeFalse();
+        ips.InspectedInterfaces.Should().BeNull();
+    }
+
+    [Fact]
+    public void Command_ReadsOnly_AndMatchesSuricataByExecutableName()
+    {
+        GatewayFirewallReader.Command.Should().Contain("###NO_IPS");
+        GatewayFirewallReader.IpsCommand.Should().Contain("ps -eo pid=,args=").And.Contain("(^|\\/)suricata$")
+            .And.NotContain("pkill").And.NotContain("pgrep").And.NotContain(" > ");
+    }
 }

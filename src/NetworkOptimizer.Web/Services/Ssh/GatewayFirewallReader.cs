@@ -15,7 +15,19 @@ public sealed class GatewayFirewallReader
     private const string Ipv4Marker = "###NO_IPT4";
     private const string Ipv6Marker = "###NO_IPT6";
     private const string IpsetMarker = "###NO_IPSET";
+    private const string IpsMarker = "###NO_IPS";
     private const string EndMarker = "###NO_END";
+
+    // Suricata's state, only where /run/ips/config exists. The process is matched on its executable's name (Suricata 6
+    // runs from /usr/bin, 8 from ips_8/), never by pattern on the whole command line, which this shell's own matches.
+    // ps=ok marks that ps ran, so a gateway without ps never reads as Suricata not running.
+    private const string IpsBody =
+        "if [ -d /run/ips/config ]; then echo dir=1; " +
+        "if out=$(ps -eo pid=,args= 2>/dev/null); then echo ps=ok; echo \"$out\" | awk '$2 ~ /(^|\\/)suricata$/ {print \"pid=\" $1}'; fi; " +
+        "[ -f /run/ips/config/iface.yaml ] && { echo iface_file=1; sed -n 's/^[ -]*interface:[ ]*\\([^ ]*\\).*/iface=\\1/p' /run/ips/config/iface.yaml; }; " +
+        "for b in /sys/class/net/br*; do [ -e \"$b\" ] && echo \"bridge=${b##*/}\"; done; " +
+        "[ -f /run/ips/config/config.json ] && { printf 'config='; tr -d '\\n\\r' < /run/ips/config/config.json; echo; }; " +
+        "fi; ";
 
     // Every command is a read. udapi takes GET only; PUT, POST, DELETE, and INTERNAL write the gateway.
     internal const string Command =
@@ -23,7 +35,11 @@ public sealed class GatewayFirewallReader
         $"echo '{Ipv4Marker}'; iptables-save -t filter 2>/dev/null; " +
         $"echo '{Ipv6Marker}'; ip6tables-save -t filter 2>/dev/null; " +
         $"echo '{IpsetMarker}'; ipset list -t 2>/dev/null; " +
+        $"echo '{IpsMarker}'; " + IpsBody +
         $"echo '{EndMarker}'; true";
+
+    /// <summary>The Intrusion Prevention section alone, for the re-read after a Suricata restart window.</summary>
+    internal const string IpsCommand = $"echo '{IpsMarker}'; " + IpsBody + $"echo '{EndMarker}'; true";
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(45);
 
@@ -72,7 +88,7 @@ public sealed class GatewayFirewallReader
         foreach (var raw in output.Split('\n'))
         {
             var line = raw.TrimEnd('\r');
-            if (line is UdapiMarker or Ipv4Marker or Ipv6Marker or IpsetMarker)
+            if (line is UdapiMarker or Ipv4Marker or Ipv6Marker or IpsetMarker or IpsMarker)
             {
                 sections[line] = current = new System.Text.StringBuilder();
                 continue;
@@ -94,6 +110,36 @@ public sealed class GatewayFirewallReader
             Iptables = Section(Ipv4Marker),
             Ip6tables = Section(Ipv6Marker),
             IpsetHeaders = Section(IpsetMarker),
+            Ips = ParseIps(Section(IpsMarker)),
+        };
+    }
+
+    /// <summary>
+    /// Reads the Intrusion Prevention section again, after Suricata's restart window. Null when the read fails or ends
+    /// early, so the caller keeps what it had.
+    /// </summary>
+    public async Task<GatewayIpsState?> ReadIpsAsync(CancellationToken ct = default)
+    {
+        var (success, output) = await _ssh.RunCommandAsync(IpsCommand, Timeout, ct);
+        return success ? Parse(output)?.Ips : null;
+    }
+
+    /// <summary>The IPS section's key=value lines; null when the gateway has no <c>/run/ips/config</c>.</summary>
+    internal static GatewayIpsState? ParseIps(string? section)
+    {
+        if (section == null) return null;
+        var lines = section.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (!lines.Contains("dir=1")) return null;
+
+        string[] Values(string key) => lines.Where(l => l.StartsWith(key + "=", StringComparison.Ordinal))
+            .Select(l => l[(key.Length + 1)..]).Where(v => v.Length > 0).ToArray();
+        return new GatewayIpsState
+        {
+            ProcessListRead = lines.Contains("ps=ok"),
+            SuricataPids = Values("pid").Select(v => int.TryParse(v, out var pid) ? pid : 0).Where(p => p > 0).ToList(),
+            InspectedInterfaces = lines.Contains("iface_file=1") ? Values("iface").Distinct(StringComparer.Ordinal).ToList() : null,
+            Bridges = Values("bridge").Distinct(StringComparer.Ordinal).ToList(),
+            ConfigJson = Values("config").FirstOrDefault(),
         };
     }
 
