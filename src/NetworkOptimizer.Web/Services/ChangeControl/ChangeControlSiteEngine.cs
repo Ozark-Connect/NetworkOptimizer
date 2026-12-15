@@ -20,8 +20,9 @@ public interface IChangeEvaluator
     /// The Security Audit count of a snapshot no evaluation counts: the previous snapshot's when nothing the
     /// audit reads changed, else an audit of <paramref name="before"/> against <paramref name="after"/>.
     /// </summary>
+    /// <param name="refresh">Audit even with no input changed; when that audit cannot run, the previous count still stands.</param>
     Task CountSnapshotAsync(string siteSlug, int snapshotId, int? previousId, ConfigState before, ConfigState after,
-        bool auditInputsChanged, CancellationToken cancellationToken);
+        bool auditInputsChanged, bool refresh, CancellationToken cancellationToken);
 
     /// <summary>One summary after a Network app upgrade.</summary>
     Task NetworkAppUpgradeSummaryAsync(string slug, string? from, string? to, IReadOnlyList<ConfigChange> changes, CancellationToken ct);
@@ -578,12 +579,15 @@ public sealed class ChangeControlSiteEngine : BackgroundService
 
     /// <summary>
     /// Whether the Security Audit must run again rather than inherit the previous count. A collection one side
-    /// could not read is skipped by the diff, yet its audit result differs: the audit ran without it. Take Snapshot
-    /// and the daily snapshot always run it, so an inherited result never outlives a day.
+    /// could not read is skipped by the diff, yet its audit result differs: the audit ran without it.
     /// </summary>
-    internal static bool AuditInputsChanged(ConfigDiff? diff, ConfigSnapshotTrigger trigger) =>
-        diff == null || trigger is ConfigSnapshotTrigger.Manual or ConfigSnapshotTrigger.Daily || diff.PolicyOrder.Count > 0
+    internal static bool AuditInputsChanged(ConfigDiff? diff) =>
+        diff == null || diff.PolicyOrder.Count > 0
         || ImpactAnalyzer.Triggers(diff.Objects.Select(o => o.Collection).Concat(diff.SkippedCollections));
+
+    /// <summary>Take Snapshot and the daily snapshot audit afresh even with no input changed, so an inherited result never outlives a day.</summary>
+    internal static bool RefreshesAudit(ConfigSnapshotTrigger trigger) =>
+        trigger is ConfigSnapshotTrigger.Manual or ConfigSnapshotTrigger.Daily;
 
     /// <summary>Whether a live read got nothing usable: no collection, or no networks.</summary>
     public static bool IsUnread(ConfigState live) => live.Collections.Count == 0 || live.ReadErrors.ContainsKey("networkconf");
@@ -663,8 +667,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
             var evaluated = changes.Count > 0 && (diff!.PolicyOrder.Count > 0 || ImpactAnalyzer.Triggers(recordable.Select(o => o.Collection)));
             if (Evaluator != null && !evaluated)
             {
-                var auditInputsChanged = AuditInputsChanged(diff, trigger);
-                CountInBackground(Evaluator, snapshot.Id, previousId, previous ?? live, live, auditInputsChanged, inUpgradeWindow);
+                CountInBackground(Evaluator, snapshot.Id, previousId, previous ?? live, live, AuditInputsChanged(diff), RefreshesAudit(trigger), inUpgradeWindow);
             }
             Changed?.Invoke();
             return (true, snapshot, changes);
@@ -708,7 +711,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
     /// previous snapshot's count is final before this one inherits it.
     /// </summary>
     private void CountInBackground(IChangeEvaluator evaluator, int snapshotId, int? previousId, ConfigState before, ConfigState live,
-        bool auditInputsChanged, bool afterUpgrade)
+        bool auditInputsChanged, bool refresh, bool afterUpgrade)
     {
         _ = Task.Run(async () =>
         {
@@ -716,7 +719,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
             try
             {
                 if (afterUpgrade) await WaitForDevicesAsync();
-                await evaluator.CountSnapshotAsync(_slug, snapshotId, previousId, before, live, auditInputsChanged, CancellationToken.None);
+                await evaluator.CountSnapshotAsync(_slug, snapshotId, previousId, before, live, auditInputsChanged, refresh, CancellationToken.None);
                 Changed?.Invoke();
             }
             catch (Exception ex)

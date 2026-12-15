@@ -166,19 +166,64 @@ public class ConfigDiffEngineTests
         var unread = State(("nat", """{"_id":"r1","type":"DNAT"}"""));
         unread.Collections.Remove("nat");
         var read = State(("nat", """{"_id":"r1","type":"DNAT"}"""));
-        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(unread, read), ConfigSnapshotTrigger.Change).Should().BeTrue();
-        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(read, State(("nat", """{"_id":"r1","type":"DNAT"}"""))), ConfigSnapshotTrigger.Change).Should().BeFalse();
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(unread, read)).Should().BeTrue();
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(read, State(("nat", """{"_id":"r1","type":"DNAT"}""")))).Should().BeFalse();
 
         // A collection the audit does not read keeps the previous count.
         var noWlans = State();
         noWlans.Collections.Remove("wlanconf");
-        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(noWlans, State()), ConfigSnapshotTrigger.Change).Should().BeFalse();
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(noWlans, State())).Should().BeFalse();
+    }
 
-        // Take Snapshot and the daily snapshot audit afresh, so a result inherited from a bad read cannot persist.
-        var same = ConfigDiffEngine.Compare(State(), State());
-        ChangeControlSiteEngine.AuditInputsChanged(same, ConfigSnapshotTrigger.Manual).Should().BeTrue();
-        ChangeControlSiteEngine.AuditInputsChanged(same, ConfigSnapshotTrigger.Daily).Should().BeTrue();
-        ChangeControlSiteEngine.AuditInputsChanged(same, ConfigSnapshotTrigger.Change).Should().BeFalse();
+    [Theory]
+    [InlineData(ConfigSnapshotTrigger.Manual, true)]
+    [InlineData(ConfigSnapshotTrigger.Daily, true)]
+    [InlineData(ConfigSnapshotTrigger.Change, false)]
+    [InlineData(ConfigSnapshotTrigger.BeforeApply, false)]
+    public void RefreshesAudit_TakeSnapshotAndDaily(ConfigSnapshotTrigger trigger, bool refreshes) =>
+        ChangeControlSiteEngine.RefreshesAudit(trigger).Should().Be(refreshes);
+
+    private static ConfigSnapshot Counted(int? count) => new() { AuditIssueCount = count, AuditIssuesJson = count == null ? null : "[\"old\"]" };
+
+    private static ImpactResult Clean() => new() { AfterIssueCount = 0 };
+
+    [Fact]
+    public async Task CountAsync_NothingChanged_Inherits_WithoutAuditing()
+    {
+        var snap = new ConfigSnapshot();
+        var audited = false;
+        (await ChangeEvaluator.CountAsync(snap, Counted(1), auditInputsChanged: false, refresh: false,
+            () => { audited = true; return Task.FromResult<ImpactResult?>(Clean()); })).Should().BeTrue();
+        audited.Should().BeFalse();
+        snap.AuditIssueCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CountAsync_Refresh_AuditsAfresh_OverAnInheritedResult()
+    {
+        var snap = new ConfigSnapshot();
+        (await ChangeEvaluator.CountAsync(snap, Counted(1), auditInputsChanged: false, refresh: true,
+            () => Task.FromResult<ImpactResult?>(Clean()))).Should().BeTrue();
+        snap.AuditIssueCount.Should().Be(0);
+        snap.AuditIssuesJson.Should().Be("[]");
+    }
+
+    [Fact]
+    public async Task CountAsync_RefreshThatCannotAudit_KeepsTheInheritedCount()
+    {
+        var snap = new ConfigSnapshot();
+        (await ChangeEvaluator.CountAsync(snap, Counted(1), auditInputsChanged: false, refresh: true,
+            () => Task.FromResult<ImpactResult?>(null))).Should().BeTrue();
+        snap.AuditIssueCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CountAsync_InputsChanged_AuditFails_LeavesItUncounted()
+    {
+        var snap = new ConfigSnapshot();
+        (await ChangeEvaluator.CountAsync(snap, Counted(1), auditInputsChanged: true, refresh: false,
+            () => Task.FromResult<ImpactResult?>(null))).Should().BeFalse();
+        snap.AuditIssueCount.Should().BeNull("the previous count describes other config");
     }
 
     [Fact]
