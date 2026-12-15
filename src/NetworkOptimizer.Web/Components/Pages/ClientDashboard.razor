@@ -1271,7 +1271,7 @@
                     }
                     @if (!_tabLoading && !_dataUsageLoading && (_dataUsage == null || (_dataUsage.Wan.Count == 0 && _dataUsage.Lan.Count == 0)))
                     {
-                        <div class="empty-state">
+                        <div class="empty-state" id="client-data-usage">
                             <p>No usage recorded for this time range.</p>
                         </div>
                     }
@@ -1281,7 +1281,7 @@
                            their height on every breakpoint and the spinner sits over them. *@
                         var usageLoading = _tabLoading || _dataUsageLoading || _dataUsage == null;
                         var u = _dataUsage ?? new ClientDataUsage();
-                        <div class="usage-grid">
+                        <div class="usage-grid" id="client-data-usage">
                             <div class="card results-card usage-card @(_usageView == "wan" ? "is-active" : "")" @onclick="@(() => SetUsageViewAsync("wan"))">
                                 <h3>WAN</h3>
                                 <div class="usage-card-body @(usageLoading ? "is-loading" : "")">
