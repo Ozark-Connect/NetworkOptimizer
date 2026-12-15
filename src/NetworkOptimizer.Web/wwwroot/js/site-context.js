@@ -209,10 +209,11 @@ function noHighlight(id, block, variant, radius) {
     });
 }
 
-// A same-page jump to a section 16 px under its scroll box's top. Live content above it (a flow list
-// refreshing) can change height while the smooth scroll runs, so once it settles it goes again, up to
-// three times. A wheel or touch from the reader ends it.
-window.noScrollToSection = function (id) {
+// A same-page jump to a section 16 px under its scroll box's top, or under the bottom of a sticky
+// `covers` element pinned there. Content above (a live list) and the covers themselves (a header that
+// collapses on scroll) change size while it runs, so it re-aims the same smooth scroll each frame
+// rather than correcting after it stops. A wheel or touch from the reader ends it.
+window.noScrollToSection = function (id, covers) {
     var el = document.getElementById(id);
     if (!el) return;
     noYieldRestore();
@@ -223,30 +224,44 @@ window.noScrollToSection = function (id) {
     }
     var isDoc = !sc || sc === document.body;
     if (isDoc) sc = document.scrollingElement || document.documentElement;
-    var events = isDoc ? window : sc;
-    var tries = 0, quiet = 0;
-    function offset() { return el.getBoundingClientRect().top - (isDoc ? 0 : sc.getBoundingClientRect().top) - 16; }
-    function go() {
-        sc.scrollTo({ top: sc.scrollTop + offset(), behavior: 'smooth' });
-        clearTimeout(quiet);
-        quiet = setTimeout(settled, 400);
+    var coverEls = covers ? Array.prototype.slice.call(document.querySelectorAll(covers)) : [];
+    function edge() {
+        var top = isDoc ? 0 : sc.getBoundingClientRect().top, at = top;
+        coverEls.forEach(function (c) {
+            if (!c.isConnected || c.contains(el)) return;
+            var r = c.getBoundingClientRect();
+            if (r.height > 0 && r.top <= top + 1 && r.bottom > at) at = r.bottom;
+        });
+        return at;
     }
-    function onScroll() { clearTimeout(quiet); quiet = setTimeout(settled, 200); }
+    function goal() {
+        var want = sc.scrollTop + el.getBoundingClientRect().top - edge() - 16;
+        return Math.max(0, Math.min(want, sc.scrollHeight - sc.clientHeight));
+    }
+    var dest = -1, started = performance.now(), still = started, lastTop = -1, done = false;
     function stop() {
-        clearTimeout(quiet);
-        events.removeEventListener('scroll', onScroll);
+        done = true;
         window.removeEventListener('wheel', stop);
         window.removeEventListener('touchstart', stop);
     }
-    function settled() {
-        var off = offset();
-        var room = off < 0 ? sc.scrollTop > 1 : sc.scrollHeight - sc.clientHeight - sc.scrollTop > 1;
-        if (Math.abs(off) > 4 && room && tries++ < 3) go(); else stop();
+    function frame(now) {
+        if (done) return;
+        var g = goal();
+        if (dest < 0 || Math.abs(g - dest) > 4) {
+            dest = g;
+            sc.scrollTo({ top: g, behavior: 'smooth' });
+            still = now;
+        } else if (Math.abs(sc.scrollTop - lastTop) > 0.5) {
+            still = now;
+        }
+        lastTop = sc.scrollTop;
+        // Ends once nothing has moved for 600 ms (the header's collapse runs 300 ms after the scroll), or at 3 s.
+        if (now - still > 600 || now - started > 3000) stop();
+        else requestAnimationFrame(frame);
     }
-    events.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('wheel', stop, { passive: true });
     window.addEventListener('touchstart', stop, { passive: true });
-    go();
+    requestAnimationFrame(frame);
 };
 
 // A card or section: ringed. Pass a CSS length as `radius` for a target that is not card-shaped,

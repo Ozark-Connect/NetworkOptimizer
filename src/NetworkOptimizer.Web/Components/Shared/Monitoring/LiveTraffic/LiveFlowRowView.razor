@@ -372,7 +372,7 @@
                 @f.DestinationIp
             }
         </dd>
-        <dt>Addresses</dt><dd>@f.ClientIp to @f.DestinationIp</dd>
+        <dt>Addresses</dt><dd>@f.ClientIp to <span class="lt-kv-dest" @attributes="DestinationCard(f)">@f.DestinationIp</span></dd>
         @if (!string.IsNullOrEmpty(f.RemoteSite))
         {
             <dt>Site</dt><dd>@f.RemoteSite</dd>
