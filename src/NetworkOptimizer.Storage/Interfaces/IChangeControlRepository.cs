@@ -47,6 +47,12 @@ public interface IChangeControlRepository
     /// <summary>Writes a snapshot's mutable fields (pin, baseline, audit results).</summary>
     Task UpdateSnapshotAsync(ConfigSnapshot snapshot, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Writes only a snapshot's Security Audit count. The count runs in the background for seconds: a whole-row write would
+    /// put back the Baseline mark and pin it read before, undoing an Accept as Baseline made meanwhile.
+    /// </summary>
+    Task UpdateSnapshotAuditAsync(ConfigSnapshot snapshot, CancellationToken cancellationToken = default);
+
     /// <summary>The snapshot marked Baseline, or null.</summary>
     Task<ConfigSnapshot?> GetBaselineSnapshotAsync(CancellationToken cancellationToken = default);
 

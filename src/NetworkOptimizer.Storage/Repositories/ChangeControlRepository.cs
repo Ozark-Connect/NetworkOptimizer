@@ -149,6 +149,12 @@ public class ChangeControlRepository : RepositoryBase, IChangeControlRepository
             await _context.SaveChangesAsync(cancellationToken);
         }, nameof(UpdateSnapshotAsync));
 
+    public Task UpdateSnapshotAuditAsync(ConfigSnapshot snapshot, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(() => _context.ConfigSnapshots.Where(s => s.Id == snapshot.Id).ExecuteUpdateAsync(u => u
+            .SetProperty(s => s.AuditIssueCount, snapshot.AuditIssueCount)
+            .SetProperty(s => s.AuditRegressionCount, snapshot.AuditRegressionCount)
+            .SetProperty(s => s.AuditIssuesJson, snapshot.AuditIssuesJson), cancellationToken), nameof(UpdateSnapshotAuditAsync));
+
     public Task<ConfigSnapshot?> GetBaselineSnapshotAsync(CancellationToken cancellationToken = default) =>
         ExecuteAsync(() => _context.ConfigSnapshots.AsNoTracking()
             .FirstOrDefaultAsync(s => s.IsBaseline, cancellationToken), nameof(GetBaselineSnapshotAsync));
