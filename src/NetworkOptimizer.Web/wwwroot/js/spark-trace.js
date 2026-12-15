@@ -20,8 +20,12 @@ function ensureMarks() {
 }
 
 let tracingHost = null;
+// The marks live on <body>, so they outlive a tile that leaves the page (a link or a navigation
+// under the pointer): watched while shown, they go with it.
+const gone = new MutationObserver(() => { if (tracingHost && !tracingHost.isConnected) hide(); });
 
 function hide() {
+    gone.disconnect();
     if (dot) dot.style.display = 'none';
     if (label) label.style.display = 'none';
     tracingHost?.classList.remove('spark-tracing');
@@ -98,7 +102,12 @@ function readAt(host, clientX) {
 function show(host, r) {
     ensureMarks();
     // The line's live end dot steps aside: the tracer is that dot, moved to the pointer.
-    if (tracingHost !== host) { tracingHost?.classList.remove('spark-tracing'); tracingHost = host; host.classList.add('spark-tracing'); }
+    if (tracingHost !== host) {
+        tracingHost?.classList.remove('spark-tracing');
+        tracingHost = host;
+        host.classList.add('spark-tracing');
+        gone.observe(document.body, { childList: true, subtree: true });
+    }
     dot.style.display = label.style.display = 'block';
     dot.style.left = `${r.x}px`;
     dot.style.top = `${r.y}px`;
@@ -124,9 +133,9 @@ export function bind(area) {
     });
     host.addEventListener('pointerleave', hide);
     host.addEventListener('click', (e) => {
+        hide();
         const r = readAt(host, e.clientX);
         if (!r || (!r.href && !r.seek)) return;
-        hide();
         const at = Math.round(r.t);
         // A page without a Live View map of its own opens Live View at the moment instead.
         if (r.href) {
