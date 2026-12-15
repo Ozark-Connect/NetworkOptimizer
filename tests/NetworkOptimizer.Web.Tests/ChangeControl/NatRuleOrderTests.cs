@@ -17,15 +17,26 @@ public sealed class NatRuleOrderTests : IDisposable
 {
     private static JsonObject Net(string id, string name, string subnet) => new()
     {
-        ["_id"] = id, ["name"] = name, ["ip_subnet"] = subnet, ["purpose"] = "corporate", ["enabled"] = true, ["internet_access_enabled"] = true,
+        ["_id"] = id,
+        ["name"] = name,
+        ["ip_subnet"] = subnet,
+        ["purpose"] = "corporate",
+        ["enabled"] = true,
+        ["internet_access_enabled"] = true,
     };
 
     private static JsonObject Redirect(string id, string name, string network, int? index)
     {
         var r = new JsonObject
         {
-            ["_id"] = id, ["description"] = name, ["type"] = "DNAT", ["enabled"] = true, ["protocol"] = "tcp_udp", ["ip_version"] = "IPV4",
-            ["in_interface"] = network, ["ip_address"] = "10.0.1.1",
+            ["_id"] = id,
+            ["description"] = name,
+            ["type"] = "DNAT",
+            ["enabled"] = true,
+            ["protocol"] = "tcp_udp",
+            ["ip_version"] = "IPV4",
+            ["in_interface"] = network,
+            ["ip_address"] = "10.0.1.1",
             ["source_filter"] = new JsonObject { ["filter_type"] = "NETWORK_CONF", ["network_conf_id"] = network, ["firewall_group_ids"] = new JsonArray(), ["invert_address"] = false },
             ["destination_filter"] = new JsonObject { ["filter_type"] = "ADDRESS_AND_PORT", ["address"] = "10.0.1.1", ["port"] = "53", ["invert_address"] = true, ["firewall_group_ids"] = new JsonArray() },
         };
@@ -37,8 +48,14 @@ public sealed class NatRuleOrderTests : IDisposable
     {
         var r = new JsonObject
         {
-            ["_id"] = id, ["description"] = "Web server", ["type"] = "DNAT", ["enabled"] = true, ["protocol"] = "tcp", ["ip_version"] = "IPV4",
-            ["in_interface"] = "wan", ["ip_address"] = "10.0.1.20",
+            ["_id"] = id,
+            ["description"] = "Web server",
+            ["type"] = "DNAT",
+            ["enabled"] = true,
+            ["protocol"] = "tcp",
+            ["ip_version"] = "IPV4",
+            ["in_interface"] = "wan",
+            ["ip_address"] = "10.0.1.20",
             ["destination_filter"] = new JsonObject { ["filter_type"] = "ADDRESS_AND_PORT", ["port"] = "443", ["firewall_group_ids"] = new JsonArray() },
         };
         if (index != null) r["rule_index"] = index.Value;
@@ -171,6 +188,19 @@ public sealed class NatRuleOrderTests : IDisposable
         await engine.NumberNatRedirectsAsync(CancellationToken.None);
 
         console.Requests.Where(r => r.Path == "nat/d-iot").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task OneRefusedRule_TheOthersAreStillNumbered()
+    {
+        var console = new FakeConsole(Site(Redirect("d-home", "Home", "n-home", 4), Redirect("d-iot", "IoT", "n-iot", null), Redirect("d-cam", "Cams", "n-cam", null)));
+        console.Refuse["nat/d-iot"] = 400;
+        var engine = new ChangeControlSiteEngine("default", console, new SqliteAccessor(_connection), new MemoryBlobs(), NullLogger.Instance);
+
+        await engine.PollNowAsync(CancellationToken.None);
+
+        NatRuleOrder.Index(console.State.Get("nat").Single(r => ConfigState.IdOf(r) == "d-cam")).Should().Be(5, "the refused rule takes no number");
+        NatRuleOrder.Index(console.State.Get("nat").Single(r => ConfigState.IdOf(r) == "d-iot")).Should().BeNull();
     }
 
     [Fact]
