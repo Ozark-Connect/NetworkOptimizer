@@ -1384,8 +1384,9 @@
             // A reload tears down the page (circuit, Blazor's retries, our timers), so
             // whichever recovery path fires first wins; the guard just stops a later
             // tick from calling reload again after one is already in flight.
-            function safeReload() {
+            function safeReload(reason) {
                 if (reloading) return;
+                console.info('[reconnect] reload: ' + reason);
                 reloading = true;
                 window.scrollRestoration.reload();
             }
@@ -1410,11 +1411,12 @@
                 if (stuckSpinnerTimer) return;
                 stuckSpinnerTimer = setInterval(async function () {
                     if (!disconnectedAt || Date.now() - disconnectedAt < STUCK_AFTER_MS) return;
-                    if (!(await serverAlive())) return;
+                    if (!(await serverAlive())) { console.info('[reconnect] stuck spinner: server not answering'); return; }
                     let rejoined = false;
-                    try { rejoined = await Blazor.reconnect(); } catch { return; }
+                    try { rejoined = await Blazor.reconnect(); } catch (err) { console.info('[reconnect] stuck spinner: Blazor.reconnect threw', err); return; }
+                    console.info('[reconnect] stuck spinner: Blazor.reconnect returned ' + rejoined);
                     // Rejoined: the dialog hides and the observer checks the circuit.
-                    if (!rejoined) safeReload();
+                    if (!rejoined) safeReload('stuck spinner rejoin refused');
                 }, STUCK_SPINNER_MS);
             }
 
@@ -1438,6 +1440,7 @@
                             // Record when we started showing the reconnect modal, and which circuit dropped
                             disconnectedAt = Date.now();
                             circuitAtDrop = window.__noCircuit || null;
+                            console.info('[reconnect] dropped; circuit token ' + (circuitAtDrop ? 'held' : 'missing'));
                             startStuckSpinnerWatch();
                         } else if (!isShowing && !isFailed && disconnectedAt) {
                             const disconnectDuration = Date.now() - disconnectedAt;
@@ -1447,14 +1450,17 @@
                             stopStuckSpinnerWatch();
                             if (!dropped) {
                                 // No token to ask (the circuit never rendered): reload after a real drop.
-                                if (disconnectDuration >= MIN_DISCONNECT_TIME_MS) safeReload();
+                                if (disconnectDuration >= MIN_DISCONNECT_TIME_MS) safeReload('no circuit token, down ' + disconnectDuration + ' ms');
                             } else {
-                                sameCircuit(dropped).then(function (same) { if (!same) safeReload(); });
+                                sameCircuit(dropped).then(function (same) {
+                                    console.info('[reconnect] back after ' + disconnectDuration + ' ms; same circuit: ' + same);
+                                    if (!same) safeReload('not the same circuit');
+                                });
                             }
                         } else if (isFailed) {
                             disconnectedAt = null;
                             stopStuckSpinnerWatch();
-                            safeReload();
+                            safeReload('dialog ' + reconnectModal.className);
                         }
                     }
                 });
@@ -1543,7 +1549,7 @@
                 }
                 // Still no circuit and no modal - server may be down. Reload
                 // only if it answers; otherwise we'd strand on a blank page.
-                if (await serverIsUp()) window.scrollRestoration.reload();
+                if (await serverIsUp()) { console.info('[reconnect] reload: resume probe got no answer from the circuit'); window.scrollRestoration.reload(); }
             });
         })();
     </script>
