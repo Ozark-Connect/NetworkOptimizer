@@ -289,12 +289,10 @@
     private AlertsList? _alertsList;
     private int _activeAlertsKey = 0;
     private AdminPasswordSource _passwordSource = AdminPasswordSource.None;
-    private ApexChartOptions<ThreatTrendPoint> _threatSparklineOptions = CreateThreatSparklineOptions();
 
     protected override async Task OnInitializedAsync()
     {
         _ = ClientIcons.LoadIntoAsync(map => InvokeAsync(() => { _clientIcons = map; StateHasChanged(); }));
-        ChartTimeFormat.ApplyTimeAxis(_threatSparklineOptions.Xaxis.Labels, DisplayTime);
         NavigationManager.LocationChanged += OnLocationChanged;
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
         _siteSlug = SiteContext.Slug;
@@ -625,17 +623,7 @@
                 }
                 else
                 {
-                    <ApexChart TItem="ThreatTrendPoint"
-                               Options="_threatSparklineOptions"
-                               Height="@("120px")">
-                        <ApexPointSeries TItem="ThreatTrendPoint"
-                                         Items="_threatTrend"
-                                         Name="Events"
-                                         SeriesType="SeriesType.Area"
-                                         XValue="e => DisplayTime.ToChart(e.Hour)"
-                                         YValue="e => (decimal)e.Count"
-                                         OrderBy="e => e.X" />
-                    </ApexChart>
+                    <ThreatTrendSparkline Trend="_threatTrend" />
                 }
             </div>
         </div>
@@ -1468,42 +1456,6 @@
         >= 1_000 => $"{value:N0}",
         _ => value.ToString()
     };
-
-    private static ApexChartOptions<ThreatTrendPoint> CreateThreatSparklineOptions()
-    {
-        return new ApexChartOptions<ThreatTrendPoint>
-        {
-            Chart = new Chart
-            {
-                Background = "transparent",
-                Sparkline = new ChartSparkline { Enabled = true },
-                Animations = new Animations { Enabled = true, Speed = 300 }
-            },
-            Colors = new List<string> { "#2ba89a" },
-            Stroke = new Stroke { Curve = Curve.Smooth, Width = 2 },
-            Fill = new Fill
-            {
-                Type = new List<FillType> { FillType.Gradient },
-                Gradient = new FillGradient
-                {
-                    ShadeIntensity = 0.3,
-                    OpacityFrom = 0.4,
-                    OpacityTo = 0.05
-                }
-            },
-            Tooltip = new Tooltip
-            {
-                Theme = Mode.Dark,
-                X = new TooltipX { Format = "HH:mm", Formatter = ChartTimeFormat.TooltipTime }
-            },
-            Xaxis = new XAxis
-            {
-                Type = XAxisType.Datetime,
-                Labels = new XAxisLabels()
-            },
-            Yaxis = new List<YAxis> { new YAxis { Min = 0 } }
-        };
-    }
 
     private void NavigateToOntChart()
     {
