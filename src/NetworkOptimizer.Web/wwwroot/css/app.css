@@ -3208,6 +3208,31 @@ a.stat-card-link:active {
     }
 }
 
+/* Dashboard Threat Trends (ThreatTrendSparkline): the chart is the card's whole body, so it shows at full
+   strength rather than faint behind text, and glows in its own color on hover. */
+.threat-trend-spark {
+    height: 120px;
+}
+
+.threat-trend-spark > .stat-spark-area {
+    top: 0.25rem;
+    bottom: 0;
+    height: auto;
+}
+
+.threat-trend-spark[data-spark-ready] > .signal-spark,
+.threat-trend-spark[data-spark-ready] > .signal-spark-wash {
+    opacity: 1;
+}
+
+.threat-trend-spark .signal-spark {
+    --spark-glow: currentColor;
+}
+
+.threat-trend-spark .signal-spark-level {
+    display: none;
+}
+
 /* On a tile the span caption sits in the tile's upper-left corner, out of the chart strip:
    --spark-top/--spark-left place the strip within the tile, so subtracting them lands on the tile. */
 .monitoring-stat-card.signal-spark-host .signal-spark-span {

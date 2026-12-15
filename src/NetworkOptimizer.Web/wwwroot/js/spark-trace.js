@@ -52,6 +52,16 @@ function valueAt(points, t) {
     return points[points.length - 1][1];
 }
 
+// data-trace-bands: [[from, color], ...] ascending; a value takes the last band it reaches, else null.
+function bandColor(area, v) {
+    if (!area.dataset.traceBands) return null;
+    let bands = [];
+    try { bands = JSON.parse(area.dataset.traceBands); } catch { return null; }
+    let color = null;
+    for (const [from, c] of bands) if (v >= from) color = c;
+    return color;
+}
+
 // Where the pointer sits on the line, or null when it is off the chart.
 function readAt(host, clientX) {
     const area = host.querySelector('[data-trace-points]');
@@ -62,15 +72,27 @@ function readAt(host, clientX) {
     const points = series(area);
     if (points.length < 2) return null;
     const windowMs = +area.dataset.traceWindow;
-    const end = points[points.length - 1][0];
-    const t = end - windowMs + (clientX - box.left) / box.width * windowMs;
-    const v = valueAt(points, t);
+    // The window ends at data-trace-end when set (hour buckets end before now), else at the last point.
+    const end = area.dataset.traceEnd ? +area.dataset.traceEnd : points[points.length - 1][0];
+    let t = end - windowMs + (clientX - box.left) / box.width * windowMs;
+    let x = clientX;
+    let v;
+    if ('traceSnap' in area.dataset) {
+        // Buckets: the nearest one, read as it is, never a count between two that never happened.
+        if (t < points[0][0] - windowMs / points.length) return null;
+        const p = points.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a);
+        [t, v] = p;
+        x = box.left + (t - (end - windowMs)) / windowMs * box.width;
+    } else {
+        v = valueAt(points, t);
+    }
     if (v == null) return null;
     const lo = +area.dataset.traceLo, hi = +area.dataset.traceHi;
     const frac = hi > lo ? Math.min(1, Math.max(0, (v - lo) / (hi - lo))) : 0;
     return {
-        t, v, x: clientX, y: box.top + (1 - frac) * box.height,
-        kind: area.dataset.traceKind, href: area.dataset.traceHref, color: getComputedStyle(chart).color,
+        t, v, x, y: box.top + (1 - frac) * box.height,
+        kind: area.dataset.traceKind, href: area.dataset.traceHref, seek: !('traceNoSeek' in area.dataset),
+        color: bandColor(area, v) ?? getComputedStyle(chart).color,
     };
 }
 
@@ -83,7 +105,8 @@ function show(host, r) {
     dot.style.top = `${r.y}px`;
     dot.style.color = r.color;
     const time = window.noTime ? window.noTime.timeLabel(r.t, false) : new Date(r.t).toLocaleTimeString();
-    label.textContent = `${time} · ${r.kind === 'bps' ? formatBps(r.v) : r.v.toFixed(1)}`;
+    const value = r.kind === 'bps' ? formatBps(r.v) : r.kind === 'count' ? new Intl.NumberFormat().format(Math.round(r.v)) : r.v.toFixed(1);
+    label.textContent = `${time} · ${value}`;
     // Above the dot, kept on screen.
     const w = label.offsetWidth;
     label.style.left = `${Math.min(window.innerWidth - w - 4, Math.max(4, r.x - w / 2))}px`;
@@ -103,7 +126,7 @@ export function bind(area) {
     host.addEventListener('pointerleave', hide);
     host.addEventListener('click', (e) => {
         const r = readAt(host, e.clientX);
-        if (!r) return;
+        if (!r || (!r.href && !r.seek)) return;
         hide();
         const at = Math.round(r.t);
         // A page without a Live View map of its own opens Live View at the moment instead.
