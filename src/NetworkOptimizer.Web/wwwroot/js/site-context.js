@@ -183,7 +183,7 @@ function noYieldRestore() {
 }
 
 function noHighlight(id, block, variant, radius) {
-    var el = document.getElementById(id);
+    var el = typeof id === 'string' ? document.getElementById(id) : id;
     if (!el) return;
     noYieldRestore();
     // false: ring it where it is, the caller has scrolled already.
@@ -325,6 +325,16 @@ window.noTabScroll = {
 
 // A table row: tinted, because an offset ring around a row collides with the rows either side.
 window.noHighlightRow = function (id, block) { noHighlight(id, block || 'center', 'nav-highlight-row'); };
+
+// The row in a section whose data-row-key is `key`, centered and tinted; the section itself when no row matches
+// (a filter hides it, or it has none).
+window.noScrollToRowIn = function (sectionId, key) {
+    var section = document.getElementById(sectionId);
+    if (!section) return;
+    var row = key ? section.querySelector('[data-row-key="' + CSS.escape(key) + '"]') : null;
+    if (!row) { window.noScrollTo(sectionId); return; }
+    noHighlight(row, 'center', 'nav-highlight-row');
+};
 
 // A link from another page landing on a row (a speed test ?result=): the charts, map, and cards above it are still
 // growing when it renders, so one scroll lands short. Centered at once, then held there while they settle, then tinted.
