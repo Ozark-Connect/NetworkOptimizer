@@ -373,6 +373,24 @@ public static class ImpactAnalyzer
             .ToList();
 
     /// <summary>
+    /// <paramref name="before"/> with each audit input it could not read taken from <paramref name="after"/>: unknown
+    /// is audited as unchanged. Audited without it, the before side reports what the input covers as missing, and
+    /// the change after a failed read claims to resolve it. The after side keeps its own gaps (<see cref="NoteUnreadInputs"/>).
+    /// </summary>
+    public static ConfigState WithUnreadFrom(ConfigState before, ConfigState after)
+    {
+        var fill = ConfigCollections.All.Where(d => d.AuditInput && !before.Collections.ContainsKey(d.Key) && after.Collections.ContainsKey(d.Key)).ToList();
+        if (fill.Count == 0) return before;
+        var copy = before.Clone();
+        foreach (var d in fill)
+        {
+            copy.Collections[d.Key] = after.Get(d.Key).Select(o => (JsonObject)o.DeepClone()).ToList();
+            copy.ReadErrors.Remove(d.Key);
+        }
+        return copy;
+    }
+
+    /// <summary>
     /// Names the cause on each regression when the after state could not read an input the audit uses. The regression
     /// stays: config UniFi cannot read is config its next provision may not push. A DNS coverage finding with the NAT
     /// rules unread says so instead of claiming the networks have no redirect.

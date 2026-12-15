@@ -33,6 +33,32 @@ public class ImpactAnalyzerTests
     }
 
     [Fact]
+    public void BeforeUnread_TakesTheInputFromAfter_SoNoFalseResolved()
+    {
+        var after = State(("nat", """{"_id":"r1","type":"DNAT"}"""), ("wlanconf", """{"_id":"w1","name":"Home"}"""));
+        var before = State(("wlanconf", """{"_id":"w1","name":"Home"}"""));
+        before.Collections.Remove("nat");
+        before.ReadErrors["nat"] = "HTTP 500";
+
+        var filled = ImpactAnalyzer.WithUnreadFrom(before, after);
+
+        filled.Get("nat").Should().ContainSingle().Which["_id"]!.ToString().Should().Be("r1");
+        filled.ReadErrors.Should().NotContainKey("nat");
+        before.Collections.Should().NotContainKey("nat", "the stored state is not changed");
+        ImpactAnalyzer.WithUnreadFrom(after, after).Should().BeSameAs(after, "a full read is audited as read");
+    }
+
+    [Fact]
+    public void AfterUnread_IsNotFilled_ItsGapStaysAFinding()
+    {
+        var before = State(("nat", """{"_id":"r1","type":"DNAT"}"""));
+        var after = State();
+        after.Collections.Remove("nat");
+
+        ImpactAnalyzer.WithUnreadFrom(before, after).Should().BeSameAs(before);
+    }
+
+    [Fact]
     public void EveryInputRead_DetailUnchanged()
     {
         var result = TwoRegressions();
