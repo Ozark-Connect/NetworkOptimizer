@@ -51,8 +51,8 @@ public static class ThreatTrendSpark
         /// <summary>Where the chart starts and ends: the first and last hours' points, so the line runs edge to edge.</summary>
         public DateTime Start => Hours[0].Time;
 
-        /// <summary>The chart's end, the current hour's point.</summary>
-        public DateTime End => Hours[^1].Time;
+        /// <summary>The chart's end: one second past the current hour's point, as a sparkline draws only points before its end.</summary>
+        public DateTime End => Hours[^1].Time.AddSeconds(1);
 
         /// <summary>The hours as sparkline points.</summary>
         public IReadOnlyList<SparkPoint> Points => Hours.Select(h => new SparkPoint(h.Time, h.Count)).ToList();

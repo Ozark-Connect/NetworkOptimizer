@@ -65,9 +65,15 @@ public class ThreatTrendSparkTests
         var result = ThreatTrendSpark.Build(Steady(30), now, Day)!;
 
         result.Start.Should().Be(result.Hours[0].Time);
-        result.End.Should().Be(new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc));
+        result.End.Should().Be(new DateTime(2026, 1, 10, 12, 0, 1, DateTimeKind.Utc));
         result.Stops[0].Position.Should().Be(0);
-        result.Stops[^1].Position.Should().Be(100);
+        result.Stops[^1].Position.Should().BeApproximately(100, 0.01);
+
+        // The drawn line itself reaches both edges: the sparkline keeps only points before its end.
+        var path = NetworkOptimizer.Web.Services.Monitoring.SparklinePath.Build(result.Points, null, result.End, result.End - result.Start,
+            0, result.DomainHigh, maxGap: TimeSpan.FromHours(2));
+        path.Line.Should().StartWith("M0,");
+        path.EndX.Should().BeGreaterThan(99.99);
     }
 
     [Fact]
@@ -79,7 +85,7 @@ public class ThreatTrendSparkTests
 
         result.Stops.Select(s => s.Position).Should().BeInAscendingOrder();
         result.Stops[0].Position.Should().Be(0);
-        result.Stops[^1].Position.Should().Be(100);
+        result.Stops[^1].Position.Should().BeApproximately(100, 0.01);
         result.Stops[^1].Color.Should().Be(ThreatTrendSpark.HighColor);
         result.Stops[0].Color.Should().Be(ThreatTrendSpark.NormalColor);
         result.Hours[^1].Color.Should().Be(ThreatTrendSpark.HighColor);
