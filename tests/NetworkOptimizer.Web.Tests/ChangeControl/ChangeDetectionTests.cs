@@ -670,8 +670,8 @@ public class ChangeDetectionTests
 
     [Theory]
     [InlineData("disabled", "Off")]
-    [InlineData("ids", "Notify")]
-    [InlineData("ips", "Notify and Block")]
+    [InlineData("ids", "Notify (IDS)")]
+    [InlineData("ips", "Notify and Block (IPS)")]
     public void IntrusionPrevention_ReadsAsSettingsCyberSecure(string stored, string shown)
     {
         ChangeDescriber.LabelFor("ips_mode").Should().Be("Detection Mode");

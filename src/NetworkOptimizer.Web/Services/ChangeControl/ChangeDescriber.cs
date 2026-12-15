@@ -76,7 +76,7 @@ public static partial class ChangeDescriber
         ["tagged_vlan_mgmt"] = new(StringComparer.OrdinalIgnoreCase) { ["auto"] = "Allow All", ["block_all"] = "Block All", ["custom"] = "Custom" },
         // forward is the older field UniFi still writes alongside tagged_vlan_mgmt.
         ["forward"] = new(StringComparer.OrdinalIgnoreCase) { ["all"] = "Allow All", ["native"] = "Block All", ["customize"] = "Custom" },
-        ["ips_mode"] = new(StringComparer.Ordinal) { ["disabled"] = "Off", ["ids"] = "Notify", ["ips"] = "Notify and Block" },
+        ["ips_mode"] = new(StringComparer.Ordinal) { ["disabled"] = "Off", ["ids"] = "Notify (IDS)", ["ips"] = "Notify and Block (IPS)" },
     };
 
     // UniFi field shorthand and acronyms, as a title shows them. Every other word is capitalized.
