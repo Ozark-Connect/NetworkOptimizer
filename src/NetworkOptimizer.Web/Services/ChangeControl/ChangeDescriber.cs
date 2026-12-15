@@ -63,6 +63,8 @@ public static partial class ChangeDescriber
         ["egress_rate_limit_kbps_enabled"] = "Egress Rate Limit", ["precision_time_protocol_enabled"] = "Precision Time Protocol (PTP)",
         ["stp_edge_state"] = "Port Mode",
         ["direct_connect_enabled"] = "Direct Remote Connection",
+        // CyberSecure - Intrusion Prevention, as Settings - CyberSecure names them.
+        ["ips_mode"] = "Detection Mode", ["enabled_networks"] = "Selected Networks",
     };
 
     // A field's values as UniFi Network's options name them, keyed by field then stored value.
@@ -74,6 +76,7 @@ public static partial class ChangeDescriber
         ["tagged_vlan_mgmt"] = new(StringComparer.OrdinalIgnoreCase) { ["auto"] = "Allow All", ["block_all"] = "Block All", ["custom"] = "Custom" },
         // forward is the older field UniFi still writes alongside tagged_vlan_mgmt.
         ["forward"] = new(StringComparer.OrdinalIgnoreCase) { ["all"] = "Allow All", ["native"] = "Block All", ["customize"] = "Custom" },
+        ["ips_mode"] = new(StringComparer.Ordinal) { ["disabled"] = "Off", ["ids"] = "Notify", ["ips"] = "Notify and Block" },
     };
 
     // UniFi field shorthand and acronyms, as a title shows them. Every other word is capitalized.
