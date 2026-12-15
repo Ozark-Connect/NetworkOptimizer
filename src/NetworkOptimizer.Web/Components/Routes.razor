@@ -8,6 +8,7 @@
 @inject ICallerContext Caller
 @inject ISiteAccessFilter SiteAccess
 @inject IJSRuntime JS
+@implements IDisposable
 
 @if (_siteResolved)
 {
@@ -97,9 +98,15 @@
         if (!firstRender) return;
         try
         {
-            await JS.InvokeVoidAsync("noCircuitStarted");
+            // The token lets the page tell a reconnect to this circuit from a new one (App.razor).
+            _token = DotNetObjectReference.Create(new CircuitLiveness.CircuitToken());
+            await JS.InvokeVoidAsync("noCircuitStarted", _token, _token.Value.Id);
         }
         catch (JSDisconnectedException) { }
         catch (JSException) { }
     }
+
+    private DotNetObjectReference<CircuitLiveness.CircuitToken>? _token;
+
+    public void Dispose() => _token?.Dispose();
 }

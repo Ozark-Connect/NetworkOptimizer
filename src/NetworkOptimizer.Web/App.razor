@@ -1348,17 +1348,34 @@
         window.addEventListener('resize', updateTabScrollState);
         setInterval(scanTabStrips, 1000);
 
-        // Auto-reload when Blazor reconnects after a real disconnection
-        // After server restart, client state is stale and causes loading issues
-        // But don't reload on quick reconnects during normal page refresh
+        // After a reconnect, keep the page when it rejoined the same circuit: the server held every component's
+        // state, and a reload would throw away forms and scroll. Reload when the circuit is new (a .NET 10 resume
+        // re-creates components from scratch, a restarted server holds none) or cannot answer.
         const reconnectModal = document.getElementById('components-reconnect-modal');
         if (reconnectModal) {
             let disconnectedAt = null;
+            let circuitAtDrop = null;
             let reloading = false;
             let stuckSpinnerTimer = null;
-            const MIN_DISCONNECT_TIME_MS = 1500; // Only reload if disconnected > 1.5s
+            const MIN_DISCONNECT_TIME_MS = 1500; // With no circuit token: only reload if disconnected > 1.5s
             const STUCK_SPINNER_MS = 5000;       // Probe cadence while the spinner is up
+            const STUCK_AFTER_MS = 10000;        // Blazor's own retries get this long before we step in
             const HEALTH_TIMEOUT_MS = 2000;      // Give the liveness probe this long to answer
+            const TOKEN_TIMEOUT_MS = 3000;       // Give the circuit token this long to answer
+
+            // True when the circuit recorded at the drop answers with its own id.
+            async function sameCircuit(c) {
+                if (!c || window.__noCircuit !== c) return false;
+                try {
+                    const id = await Promise.race([
+                        c.token.invokeMethodAsync('CircuitId'),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('token timeout')), TOKEN_TIMEOUT_MS))
+                    ]);
+                    return id === c.id;
+                } catch {
+                    return false;
+                }
+            }
 
             // A reload tears down the page (circuit, Blazor's retries, our timers), so
             // whichever recovery path fires first wins; the guard just stops a later
@@ -1369,15 +1386,9 @@
                 window.scrollRestoration.reload();
             }
 
-            // Endless-spinner safety hatch. Blazor can sit in the "reconnecting" state
-            // indefinitely when the socket is wedged (dead but still open to it) or its
-            // retries stall - the page stays frozen behind the modal with no class
-            // transition for the observer to react to. While the spinner is up, probe
-            // the server every few seconds: if the SERVER answers, the circuit is wedged
-            // but the app is fine, so reload into a fresh page; if it doesn't answer it's
-            // a restart/outage, so do nothing and let Blazor keep retrying (reloading into
-            // a dead server would only strand us). The ?probe= marker distinguishes these
-            // from deploy health checks in the access logs.
+            // Stuck-spinner hatch: Blazor's retries back off to 30 s and can stall. Once the spinner has been up
+            // STUCK_AFTER_MS and the server answers, rejoin the circuit ourselves; reload only when the server no
+            // longer holds it. No answer is a restart or outage: Blazor keeps retrying. ?probe= marks these in logs.
             async function serverAlive() {
                 const ctrl = new AbortController();
                 const t = setTimeout(() => ctrl.abort(), HEALTH_TIMEOUT_MS);
@@ -1394,7 +1405,12 @@
             function startStuckSpinnerWatch() {
                 if (stuckSpinnerTimer) return;
                 stuckSpinnerTimer = setInterval(async function () {
-                    if (await serverAlive()) safeReload();
+                    if (!disconnectedAt || Date.now() - disconnectedAt < STUCK_AFTER_MS) return;
+                    if (!(await serverAlive())) return;
+                    let rejoined = false;
+                    try { rejoined = await Blazor.reconnect(); } catch { return; }
+                    // Rejoined: the dialog hides and the observer checks the circuit.
+                    if (!rejoined) safeReload();
                 }, STUCK_SPINNER_MS);
             }
 
@@ -1411,19 +1427,25 @@
                         const classList = reconnectModal.classList;
                         const isShowing = classList.contains('components-reconnect-show');
                         const isFailed = classList.contains('components-reconnect-failed') ||
-                                        classList.contains('components-reconnect-rejected');
+                                        classList.contains('components-reconnect-rejected') ||
+                                        classList.contains('components-reconnect-resume-failed');
 
                         if (isShowing && !disconnectedAt) {
-                            // Record when we started showing the reconnect modal
+                            // Record when we started showing the reconnect modal, and which circuit dropped
                             disconnectedAt = Date.now();
+                            circuitAtDrop = window.__noCircuit || null;
                             startStuckSpinnerWatch();
                         } else if (!isShowing && !isFailed && disconnectedAt) {
-                            // Successfully reconnected - only reload if we were disconnected long enough
                             const disconnectDuration = Date.now() - disconnectedAt;
+                            const dropped = circuitAtDrop;
                             disconnectedAt = null;
+                            circuitAtDrop = null;
                             stopStuckSpinnerWatch();
-                            if (disconnectDuration >= MIN_DISCONNECT_TIME_MS) {
-                                safeReload();
+                            if (!dropped) {
+                                // No token to ask (the circuit never rendered): reload after a real drop.
+                                if (disconnectDuration >= MIN_DISCONNECT_TIME_MS) safeReload();
+                            } else {
+                                sameCircuit(dropped).then(function (same) { if (!same) safeReload(); });
                             }
                         } else if (isFailed) {
                             disconnectedAt = null;
@@ -1503,23 +1525,15 @@
                 const GIVE_UP_AFTER_MS = 12000;
                 const deadline = Date.now() + GIVE_UP_AFTER_MS;
 
-                if (blazorHandlingDrop()) {
-                    while (Date.now() < deadline) {
-                        if (!blazorHandlingDrop()) break;
-                        if (await serverIsUp()) { window.scrollRestoration.reload(); return; }
-                        await new Promise(r => setTimeout(r, 1000));
-                    }
-                    return;
-                }
+                // Never reload while Blazor shows its dialog: it retries at once on resume, and a
+                // rejoin keeps the page. The reconnect-modal observer decides once it settles.
+                if (blazorHandlingDrop()) return;
 
                 // No modal - probe the circuit. One probe isn't enough: Blazor
                 // is often mid-reconnect on resume and the first ping times out
                 // on a circuit that's about to work.
                 while (Date.now() < deadline) {
-                    if (blazorHandlingDrop()) {
-                        if (await serverIsUp()) window.scrollRestoration.reload();
-                        return;
-                    }
+                    if (blazorHandlingDrop()) return;
                     if (await circuitAlive()) return;
                     await new Promise(r => setTimeout(r, 1000));
                 }
