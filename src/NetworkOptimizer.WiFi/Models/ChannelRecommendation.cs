@@ -255,6 +255,13 @@ public class InterferenceGraph
     /// </summary>
     public Dictionary<(int Channel, int Width), (int Utilization, int? NoiseFloor)>[] ScanChannelData { get; set; } = [];
 
+    /// <summary>
+    /// The same buckets with the scan's own noise floor, before a sibling's signal was taken out
+    /// of it. An upper bound on the channel's ambient energy, read only where the cleaned reading
+    /// is missing and a bound is the conservative choice.
+    /// </summary>
+    public Dictionary<(int Channel, int Width), (int Utilization, int? NoiseFloor)>[] RawScanChannelData { get; set; } = [];
+
     public List<MeshConstraint> MeshConstraints { get; set; } = new();
 
     /// <summary>Whether scan results existed for this band (UniFi provided RF scan data)</summary>

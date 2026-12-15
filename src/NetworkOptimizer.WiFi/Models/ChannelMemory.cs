@@ -94,6 +94,13 @@ public record RememberedNeighborSighting(
     string? Ssid);
 
 /// <summary>
+/// What the AP-to-AP signal memory holds for one (observer, source) pair over the recent window.
+/// </summary>
+/// <param name="SignalDbm">Strongest signal heard in the window, in dBm</param>
+/// <param name="DaysHeard">Distinct days the source was heard on - the depth of the evidence</param>
+public readonly record struct RememberedSiblingSignal(int SignalDbm, int DaysHeard);
+
+/// <summary>
 /// One aggregate of client PHY-rate telemetry for an AP radio, bucketed by channel, signal band
 /// and day. Storage-neutral so the engine project stays decoupled from the telemetry store.
 ///

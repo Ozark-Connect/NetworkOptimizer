@@ -333,7 +333,8 @@ public class ChannelMemoryCollectionService : BackgroundService
         // Only after the commit: a failed cycle keeps its agent hours for the retry, exactly
         // like the untouched watermark keeps the console window.
         airtime?.PruneBefore(collectEnd.UtcDateTime);
-        await _repository.PruneAsync(RetentionDays, ChannelMemoryHelper.NeighborRetentionDays, cancellationToken);
+        await _repository.PruneAsync(RetentionDays, ChannelMemoryHelper.NeighborRetentionDays,
+                ChannelMemoryHelper.SiblingSignalRetentionDays, cancellationToken);
 
         _logger.LogDebug(
             "Channel memory collection: {Samples} samples across {Aps} APs, {Changes} new change records " +

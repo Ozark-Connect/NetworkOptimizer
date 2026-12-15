@@ -250,7 +250,7 @@ public class ChannelMemoryRepository : IChannelMemoryRepository
     }
 
     /// <inheritdoc />
-    public async Task PruneAsync(int retentionDays, int neighborRetentionDays, CancellationToken cancellationToken = default)
+    public async Task PruneAsync(int retentionDays, int neighborRetentionDays, int siblingSignalRetentionDays, CancellationToken cancellationToken = default)
     {
         await using var db = await CreateSiteDb(cancellationToken);
         var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
@@ -271,8 +271,9 @@ public class ChannelMemoryRepository : IChannelMemoryRepository
             .Where(n => n.LastSeenUtc < neighborCutoff)
             .ExecuteDeleteAsync(cancellationToken);
 
+        var siblingCutoff = DateTime.UtcNow.AddDays(-siblingSignalRetentionDays).Date;
         var siblingsPruned = await db.ApSiblingSignals
-            .Where(r => r.BucketDate < neighborCutoff.Date)
+            .Where(r => r.BucketDate < siblingCutoff)
             .ExecuteDeleteAsync(cancellationToken);
 
         if (outcomesPruned > 0 || changesPruned > 0 || sightingsPruned > 0 || siblingsPruned > 0)

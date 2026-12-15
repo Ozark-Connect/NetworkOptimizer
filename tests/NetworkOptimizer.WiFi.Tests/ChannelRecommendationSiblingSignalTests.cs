@@ -142,7 +142,7 @@ public class ChannelRecommendationSiblingSignalTests
         // [aggressor, victim]: A's signal at B is what B heard of A.
         graph.SiblingSignalDbm[0, 1].Should().Be(-70);
         graph.SiblingSignalDbm[1, 0].Should().Be(-60);
-        graph.DirectionalWeights[0, 1].Should().BeApproximately(ChannelSpanHelper.SignalToInterferenceWeight(-70), 1e-9);
+        graph.DirectionalWeights[0, 1].Should().BeApproximately(ChannelSpanHelper.SignalToInterferenceWeight(-65), 1e-9, "a pair heard on too few days never drops below the unplaced default");
         graph.DirectionalWeights[1, 0].Should().BeApproximately(ChannelSpanHelper.SignalToInterferenceWeight(-60), 1e-9);
         graph.InternalWeights[0, 1].Should().BeApproximately(ChannelSpanHelper.SignalToInterferenceWeight(-60), 1e-9, "the worst direction");
     }
@@ -227,7 +227,7 @@ public class ChannelRecommendationSiblingSignalTests
     public void RememberedSignal_FillsAPairTheLiveScansMissed()
     {
         var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 11), Ap(MacB, "B", 6) };
-        var remembered = new Dictionary<(string, string), int> { [(MacA, MacB)] = -39 };
+        var remembered = new Dictionary<(string, string), RememberedSiblingSignal> { [(MacA, MacB)] = new(-39, 1) };
         var scans = new List<ChannelScanResult>
         {
             new() { ApMac = MacA, Band = RadioBand.Band2_4GHz, Channels = new() { Bucket(6, 15, -37) } }
@@ -247,7 +247,7 @@ public class ChannelRecommendationSiblingSignalTests
     public void LiveAndRememberedSignal_TakeTheStronger(int live, int remembered, int expected)
     {
         var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 11), Ap(MacB, "B", 6) };
-        var memory = new Dictionary<(string, string), int> { [(MacA, MacB)] = remembered };
+        var memory = new Dictionary<(string, string), RememberedSiblingSignal> { [(MacA, MacB)] = new(remembered, 1) };
 
         var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, null, new() { ScanOfA(live, 6, null) }, null,
             rememberedSiblingSignals: memory);
@@ -304,5 +304,73 @@ public class ChannelRecommendationSiblingSignalTests
         var plan = _service.Optimize(graph, RadioBand.Band2_4GHz, reg, options);
 
         plan.Recommendations.First(r => r.ApMac == MacA).RecommendedChannel.Should().Be(6);
+    }
+
+    [Theory]
+    [InlineData(-72, -72)] // the loudest outside network on ch 6 is what is left
+    [InlineData(-30, -37)] // never above the reading itself
+    public void SiblingExplainedReading_TakesTheStrongestOutsideNetworkOnTheChannel(int outsideSignal, int expected)
+    {
+        var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 11), Ap(MacB, "B", 6) };
+        var scan = ScanOfA(-39, 6, null, Bucket(6, 15, -37));
+        scan.Neighbors.Add(new NeighborNetwork { Bssid = "00:11:22:33:44:55", Channel = 6, Signal = outsideSignal });
+        scan.Neighbors.Add(new NeighborNetwork { Bssid = "00:11:22:33:44:56", Channel = 1, Signal = -45 });                    // off the channel
+        scan.Neighbors.Add(new NeighborNetwork { Bssid = "00:11:22:33:44:57", Channel = 6, Signal = -40, Confidence = 0.5 }); // remembered, not live
+
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, null, new() { scan }, null);
+
+        graph.ScanChannelData[0][(6, 20)].Should().Be((15, (int?)expected));
+        graph.RawScanChannelData[0][(6, 20)].NoiseFloor.Should().Be(-37, "the raw reading is kept beside it");
+    }
+
+    [Theory]
+    [InlineData(0, -65)]  // never heard before today: the default holds
+    [InlineData(2, -65)]  // two days is still thin
+    [InlineData(3, -78)]  // three days of sightings: the measurement stands
+    public void UnplacedPair_WeakMeasurementLowersTheDefault_OnlyAfterEnoughDays(int daysHeard, int expectedDbm)
+    {
+        var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 1), Ap(MacB, "B", 6) };
+        var memory = new Dictionary<(string, string), RememberedSiblingSignal>();
+        if (daysHeard > 0) memory[(MacA, MacB)] = new(-78, daysHeard);
+
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, null, new() { ScanOfA(-78, 6, null) }, null,
+            rememberedSiblingSignals: memory);
+
+        graph.InternalWeights[0, 1].Should().BeApproximately(ChannelSpanHelper.SignalToInterferenceWeight(expectedDbm), 1e-9);
+        graph.SiblingSignalDbm[1, 0].Should().Be(-78, "the measurement still explains readings at any depth");
+    }
+
+    [Fact]
+    public void UnplacedPair_LoudMeasurementRaisesTheDefault_AtOnce()
+    {
+        var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 1), Ap(MacB, "B", 6) };
+
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, null, new() { ScanOfA(-50, 6, null) }, null);
+
+        graph.InternalWeights[0, 1].Should().Be(1.0);
+    }
+
+    [Fact]
+    public void Optimize_CurrentChannelReadingASiblingExplains_StillHoldsTheApOffALouderChannel()
+    {
+        // B's current ch 6 reading (-58) was a sibling's signal and no outside network stands in, so
+        // the cleaned reading is empty. Its raw value still bounds ch 6, and ch 11 reads -37 with
+        // nothing of ours on it: the guard holds B on ch 6.
+        var reg = new RegulatoryChannelData { Channels2_4GHz = new() { [20] = new[] { 1, 6, 11 } } };
+        var options = new RecommendationOptions { DfsPreference = DfsPreference.IncludeWithPenalty };
+        var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 1), Ap(MacB, "B", 6) };
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, null, null, reg, options);
+        graph.InternalWeights[0, 1] = graph.InternalWeights[1, 0] = 1.0;
+        graph.DirectionalWeights[0, 1] = graph.DirectionalWeights[1, 0] = 1.0;
+        graph.ExternalLoad[0] = new() { { 1, 0.2 }, { 6, 30.0 }, { 11, 10.0 } };
+        graph.DirectlyObservedChannels[0] = new() { 1, 6, 11 };
+        graph.ExternalLoad[1] = new() { { 1, 18.0 }, { 6, 30.0 }, { 11, 0.3 } };
+        graph.DirectlyObservedChannels[1] = new() { 1, 6, 11 };
+        graph.ScanChannelData[1] = new() { { (6, 20), (26, (int?)null) }, { (11, 20), (25, (int?)(-37)) } };
+        graph.RawScanChannelData[1] = new() { { (6, 20), (26, (int?)(-58)) }, { (11, 20), (25, (int?)(-37)) } };
+
+        var plan = _service.Optimize(graph, RadioBand.Band2_4GHz, reg, options);
+
+        plan.Recommendations.First(r => r.ApMac == MacB).RecommendedChannel.Should().Be(6);
     }
 }
