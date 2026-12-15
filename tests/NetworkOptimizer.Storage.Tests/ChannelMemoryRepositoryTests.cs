@@ -250,4 +250,48 @@ public class ChannelMemoryRepositoryTests : IDisposable
         await _repository.SetCollectionWatermarkAsync(mark.AddHours(6));
         (await _repository.GetCollectionWatermarkAsync()).Should().Be(mark.AddHours(6));
     }
+
+    [Fact]
+    public async Task UpsertSiblingSignals_KeepsTheDaysStrongest_CountsCycles_AndSplitsDays()
+    {
+        const string observer = "aa:bb:cc:dd:ee:01", source = "AA:BB:CC:DD:EE:02";
+        var day = new DateTime(2026, 6, 20, 0, 0, 0, DateTimeKind.Utc);
+
+        // One cycle: the same pair twice in the batch (two BSSIDs of the source).
+        await _repository.UpsertSiblingSignalsAsync(new[]
+        {
+            new SiblingSignalSample(observer, source, "ng", -45, day.AddHours(3)),
+            new SiblingSignalSample(observer, source, "ng", -40, day.AddHours(3))
+        });
+        // Second cycle, weaker, same day; third cycle the next day.
+        await _repository.UpsertSiblingSignalsAsync(new[] { new SiblingSignalSample(observer, source, "ng", -50, day.AddHours(9)) });
+        await _repository.UpsertSiblingSignalsAsync(new[] { new SiblingSignalSample(observer, source, "ng", -60, day.AddDays(1).AddHours(1)) });
+
+        var rows = (await _repository.GetSiblingSignalsSinceAsync(day)).OrderBy(r => r.BucketDate).ToList();
+
+        rows.Should().HaveCount(2);
+        rows[0].SourceMac.Should().Be("aa:bb:cc:dd:ee:02");
+        rows[0].SignalDbm.Should().Be(-40);
+        rows[0].SampleCount.Should().Be(2);
+        rows[0].LastSeenUtc.Should().Be(day.AddHours(9));
+        rows[1].SignalDbm.Should().Be(-60);
+
+        (await _repository.GetSiblingSignalsSinceAsync(day.AddDays(1).AddHours(12))).Should().ContainSingle("a mid-day bound keeps that whole day");
+    }
+
+    [Fact]
+    public async Task Prune_RemovesSiblingSignalDaysPastTheNeighborRetention()
+    {
+        var today = DateTime.UtcNow.Date;
+        await _repository.UpsertSiblingSignalsAsync(new[]
+        {
+            new SiblingSignalSample("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "ng", -40, today.AddDays(-61)),
+            new SiblingSignalSample("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "ng", -41, today)
+        });
+
+        await _repository.PruneAsync(retentionDays: 365, neighborRetentionDays: 60);
+
+        (await _repository.GetSiblingSignalsSinceAsync(today.AddDays(-90))).Should().ContainSingle()
+            .Which.SignalDbm.Should().Be(-41);
+    }
 }

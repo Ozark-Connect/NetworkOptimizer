@@ -96,6 +96,7 @@ public class NetworkOptimizerDbContext : DbContext
     public DbSet<ApChannelOutcome> ApChannelOutcomes { get; set; }
     public DbSet<ApChannelChange> ApChannelChanges { get; set; }
     public DbSet<ApNeighborSighting> ApNeighborSightings { get; set; }
+    public DbSet<ApSiblingSignal> ApSiblingSignals { get; set; }
     public DbSet<Site> Sites { get; set; }
     public DbSet<WanContext> WanContexts { get; set; }
 
@@ -800,6 +801,14 @@ public class NetworkOptimizerDbContext : DbContext
             entity.ToTable("ApNeighborSightings");
             entity.HasIndex(e => new { e.ApMac, e.Band, e.Bssid, e.Channel }).IsUnique();
             entity.HasIndex(e => e.LastSeenUtc);
+        });
+
+        // ApSiblingSignal configuration (measured AP-to-AP signal memory)
+        modelBuilder.Entity<ApSiblingSignal>(entity =>
+        {
+            entity.ToTable("ApSiblingSignals");
+            entity.HasIndex(e => new { e.ObserverMac, e.SourceMac, e.Band, e.BucketDate }).IsUnique();
+            entity.HasIndex(e => e.BucketDate);
         });
 
         modelBuilder.Entity<WanProfile>(entity =>

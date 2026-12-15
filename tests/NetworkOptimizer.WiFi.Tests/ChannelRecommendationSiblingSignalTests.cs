@@ -197,6 +197,64 @@ public class ChannelRecommendationSiblingSignalTests
         graph.ScanChannelData[0][(6, 20)].NoiseFloor.Should().Be(-50, "a modeled signal never explains a measured reading");
     }
 
+    private static ApPropagationContext PlacedApart(double longitudeDeg) => new()
+    {
+        ApsByMac = new()
+        {
+            [MacA] = new PropagationAp { Mac = MacA, Latitude = 0, Longitude = 0, Floor = 1, TxPowerDbm = 20, AntennaGainDbi = 3 },
+            [MacB] = new PropagationAp { Mac = MacB, Latitude = 0, Longitude = longitudeDeg, Floor = 1, TxPowerDbm = 20, AntennaGainDbi = 3 }
+        },
+        WallsByFloor = new()
+    };
+
+    [Fact]
+    public void PlacedPair_TakesTheStrongerOfModelAndMeasurement()
+    {
+        var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 1), Ap(MacB, "B", 6) };
+        var props = PlacedApart(0.0015); // about 170 m: a weak but nonzero model weight
+        var modelOnly = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, props, new(), null);
+        var weakerMeasured = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, props, new() { ScanOfA(-95, 6, null) }, null);
+        var strongerMeasured = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, props, new() { ScanOfA(-39, 6, null) }, null);
+
+        modelOnly.InternalWeights[0, 1].Should().BeInRange(0.01, 0.99, "the fixture needs room on both sides of the model");
+        weakerMeasured.InternalWeights[0, 1].Should().Be(modelOnly.InternalWeights[0, 1], "a weak sighting never lowers the model");
+        weakerMeasured.DirectionalWeights.Should().BeEquivalentTo(modelOnly.DirectionalWeights);
+        strongerMeasured.InternalWeights[0, 1].Should().Be(1.0, "a measured line-of-sight path raises it");
+        strongerMeasured.SiblingSignalDbm[1, 0].Should().Be(-39);
+    }
+
+    [Fact]
+    public void RememberedSignal_FillsAPairTheLiveScansMissed()
+    {
+        var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 11), Ap(MacB, "B", 6) };
+        var remembered = new Dictionary<(string, string), int> { [(MacA, MacB)] = -39 };
+        var scans = new List<ChannelScanResult>
+        {
+            new() { ApMac = MacA, Band = RadioBand.Band2_4GHz, Channels = new() { Bucket(6, 15, -37) } }
+        };
+
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, null, scans, null,
+            rememberedSiblingSignals: remembered);
+
+        graph.SiblingSignalDbm[1, 0].Should().Be(-39);
+        graph.InternalWeights[0, 1].Should().Be(1.0);
+        graph.ScanChannelData[0][(6, 20)].NoiseFloor.Should().BeNull("the remembered signal explains B's reading too");
+    }
+
+    [Theory]
+    [InlineData(-70, -39, -39)] // a weak live sample never lowers the remembered signal
+    [InlineData(-39, -70, -39)] // a louder live sighting raises it at once
+    public void LiveAndRememberedSignal_TakeTheStronger(int live, int remembered, int expected)
+    {
+        var aps = new List<AccessPointSnapshot> { Ap(MacA, "A", 11), Ap(MacB, "B", 6) };
+        var memory = new Dictionary<(string, string), int> { [(MacA, MacB)] = remembered };
+
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, null, new() { ScanOfA(live, 6, null) }, null,
+            rememberedSiblingSignals: memory);
+
+        graph.SiblingSignalDbm[1, 0].Should().Be(expected);
+    }
+
     [Fact]
     public void NoSiteSightings_LeavesWeightsAndReadingsAsBefore()
     {
