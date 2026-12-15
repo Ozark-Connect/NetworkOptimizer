@@ -486,7 +486,7 @@
                             };
                             var runnable = IsRunnable(device);
                             var rowResult = RowResultFor(_unifiRowMessages, device.IpAddress);
-                            <tr class="@(rowResult != null ? "has-result" : null)">
+                            <tr class="@(rowResult != null ? "has-result" : null)" data-row-key="@device.IpAddress">
                                 <td class="device-pick-cell">
                                     <label class="device-pick">
                                         <DeviceIcon Model="@device.FriendlyModelName" Size="md" />
@@ -629,7 +629,7 @@
                         @foreach (var device in devices)
                         {
                             var rowResult = RowResultFor(_otherRowMessages, device.Host, device.Name);
-                            <tr class="@(rowResult != null ? "has-result" : null)">
+                            <tr class="@(rowResult != null ? "has-result" : null)" data-row-key="@device.Host">
                                 <td class="hide-mobile">@device.Name</td>
                                 <td class="hide-mobile"><code>@device.Host</code></td>
                                 <td class="show-mobile">
@@ -2974,7 +2974,7 @@
             d.Host.Equals(result.DeviceHost, StringComparison.OrdinalIgnoreCase));
         if (savedDevice != null)
         {
-            await ScrollTo("saved-devices-test");
+            await JS.InvokeVoidAsync("noScrollToRowIn", "saved-devices-test", savedDevice.Host);
             await RunSpeedTest(savedDevice);
             return;
         }
@@ -2984,7 +2984,7 @@
             d.IpAddress?.Equals(result.DeviceHost, StringComparison.OrdinalIgnoreCase) == true);
         if (discovered != null)
         {
-            await ScrollTo("unifi-test");
+            await JS.InvokeVoidAsync("noScrollToRowIn", "unifi-test", discovered.IpAddress);
             await RunSpeedTestOnDiscovered(discovered);
             return;
         }
