@@ -177,6 +177,12 @@
                 @ApFilterChip()
             </div>
             <div class="card-body">
+                @if (filteredNeighbors.Count == 0)
+                {
+                    <div class="no-results">No neighboring networks detected on this band.</div>
+                }
+                else
+                {
                 <div class="table-responsive">
                     <table class="data-table">
                         <thead>
@@ -238,10 +244,12 @@
                         <button class="btn btn-sm btn-secondary" disabled="@(_currentPage >= TotalPages)" @onclick="GoToNextPage">Next <AppIcon Name="chevron-right" /></button>
                     </div>
                 }
+                }
             </div>
         </div>
 
-        @if (filteredSiteAps.Count > 0)
+        @* Shown whenever the site has sibling sightings, so a band or AP filter with none says so. *@
+        @if (siteApNeighbors.Count > 0)
         {
             <div class="card" data-tour="rf-site-aps">
                 <div class="card-header">
@@ -249,6 +257,13 @@
                     @ApFilterChip()
                 </div>
                 <div class="card-body">
+                    @{ var siteRows = filteredSiteAps; }
+                    @if (siteRows.Count == 0)
+                    {
+                        <div class="no-results">No site access points detected on this band.</div>
+                    }
+                    else
+                    {
                     <div class="table-responsive">
                         <table class="data-table">
                             <thead>
@@ -264,7 +279,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach (var item in filteredSiteAps)
+                                @foreach (var item in siteRows)
                                 {
                                     <tr>
                                         <td>
@@ -317,6 +332,7 @@
                             </tbody>
                         </table>
                     </div>
+                    }
                 </div>
             </div>
         }
