@@ -51,7 +51,7 @@ public sealed class ChangeEvaluator : IChangeEvaluator
         if (impact != null && changes.FirstOrDefault()?.SnapshotId is { } snapshotId && await repo.GetSnapshotAsync(snapshotId, cancellationToken) is { } snap)
         {
             SetAuditCount(snap, impact);
-            await repo.UpdateSnapshotAsync(snap, cancellationToken);
+            await repo.UpdateSnapshotAuditAsync(snap, cancellationToken);
         }
 
         foreach (var change in changes)
@@ -143,7 +143,7 @@ public sealed class ChangeEvaluator : IChangeEvaluator
 
         var previous = previousId is { } id ? await repo.GetSnapshotAsync(id, cancellationToken) : null;
         if (await CountAsync(snap, previous, auditInputsChanged, refresh, () => RunImpactAsync(scope.ServiceProvider, before, after, cancellationToken)))
-            await repo.UpdateSnapshotAsync(snap, cancellationToken);
+            await repo.UpdateSnapshotAuditAsync(snap, cancellationToken);
     }
 
     /// <summary>
