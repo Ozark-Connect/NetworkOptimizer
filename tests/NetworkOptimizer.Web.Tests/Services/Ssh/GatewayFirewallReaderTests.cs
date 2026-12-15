@@ -165,7 +165,7 @@ public class GatewayFirewallReaderTests
         ]);
     }
 
-    // The IPS section as a UCG-Fiber printed it (2026-12-15), config.json trimmed.
+    // The IPS section as a UCG-Fiber printed it, config.json trimmed.
     private const string IpsOutput = """
         ###NO_IPS
         dir=1
