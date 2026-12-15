@@ -15,18 +15,6 @@
       "listLabel": "Fast now upgrades each level of a site together",
       "body": "Every **Pace** is faster. **Fast** now upgrades each level of the site at once, mesh APs included, so Wi-Fi can drop across the site while a wave reboots. **Balanced** now upgrades mesh APs several at a time. If you had **Fast**, you are on **Balanced** now.\n\nA model's canary is never an offline device, and if it goes offline before its turn, an online device of the same model takes over.",
       "placement": "top"
-    },
-    {
-      "id": "threat-timeline-drag",
-      "level": "minor",
-      "badge": "improved",
-      "url": "/threats",
-      "selector": "[data-tour=\"threat-timeline\"]",
-      "optional": true,
-      "title": "Drag to Set the Time Range",
-      "listLabel": "Drag across the Threat Timeline to narrow the whole Overview",
-      "body": "Drag across the **Threat Timeline** to set the page's time range to that span. Every card on **Overview** follows it.\n\nThe **Clear the filter** icon at the right of the title bar takes you back to the range you had.",
-      "placement": "bottom"
     }
   ]
 }
