@@ -2344,6 +2344,11 @@ a.stat-card-link:active {
 
 /* Alerts & Schedule - Rules: the category dropdown sits beside the search at its own width, level with it.
    Scoped under the filters so it outranks .form-control { width: 100% }, which comes later. */
+/* The Disabled toggle sits between the title and the search: the same 0.75rem each side as the row's other controls. */
+#alert-rules-card .device-status-header {
+    column-gap: 0.75rem;
+}
+
 .device-status-filters .rules-category-select {
     width: auto;
     flex: 0 0 auto;
