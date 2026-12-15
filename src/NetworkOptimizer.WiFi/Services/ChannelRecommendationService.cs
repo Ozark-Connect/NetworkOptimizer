@@ -468,6 +468,7 @@ public class ChannelRecommendationService
             Nodes = new List<ApNode>(n),
             InternalWeights = new double[n, n],
             DirectionalWeights = new double[n, n],
+            SiblingSignalDbm = new double?[n, n],
             ExternalLoad = new Dictionary<int, double>[n],
             ExternalNeighbors = new Dictionary<(int Channel, int Width), double>[n],
             DirectlyObservedChannels = new HashSet<int>[n],
@@ -555,19 +556,25 @@ public class ChannelRecommendationService
             graph.ScanChannelData[i] = new Dictionary<(int, int), (int, int?)>();
         }
 
-        // Build pairwise internal interference weights
+        // Build pairwise internal interference weights, from what each AP's scan heard of its
+        // siblings where it heard them, else from placement.
         var bandStr = band.ToPropagationBand();
+        var heard = MeasureSiblingSignals(bandAps, band, scanResults);
+        int? Heard(int observer, int source) => heard.TryGetValue((observer, source), out var s) ? s : null;
         for (int i = 0; i < n; i++)
         {
             for (int j = i + 1; j < n; j++)
             {
                 var w = ComputeInternalWeight(
-                    bandAps[i], bandAps[j], band, bandStr, propContext);
+                    bandAps[i], bandAps[j], band, bandStr, propContext,
+                    measured1to2: Heard(j, i), measured2to1: Heard(i, j));
                 graph.InternalWeights[i, j] = w.Symmetric;
                 graph.InternalWeights[j, i] = w.Symmetric;
                 // Directional [aggressor, victim]: Forward is i's signal at j, Reverse is j's at i.
                 graph.DirectionalWeights[i, j] = w.Forward;
                 graph.DirectionalWeights[j, i] = w.Reverse;
+                graph.SiblingSignalDbm[i, j] = w.ForwardDbm;
+                graph.SiblingSignalDbm[j, i] = w.ReverseDbm;
             }
         }
 
@@ -2427,13 +2434,37 @@ public class ChannelRecommendationService
     /// <summary>
     /// Compute internal interference weights between two APs. Returns the symmetric worst-case
     /// weight (for mutual contention), plus the two directional weights: Forward = ap1's signal
-    /// reaching ap2 (ap1 as aggressor at ap2), Reverse = ap2's signal reaching ap1.
+    /// reaching ap2 (ap1 as aggressor at ap2), Reverse = ap2's signal reaching ap1, and the
+    /// measured signals behind them (null when the weights come from the model or the default).
+    /// A direction a scan measured wins over the placement model, which misses paths around
+    /// buildings (outdoor APs with line of sight to each other read 30 dB stronger than modeled).
+    /// A direction with no measurement takes the reverse one: path loss is reciprocal, so only
+    /// the two radios' transmit power differs (antenna gain counts at both ends and cancels).
     /// </summary>
-    private (double Symmetric, double Forward, double Reverse) ComputeInternalWeight(
+    private (double Symmetric, double Forward, double Reverse, double? ForwardDbm, double? ReverseDbm) ComputeInternalWeight(
         AccessPointSnapshot ap1, AccessPointSnapshot ap2,
         RadioBand band, string bandStr,
-        ApPropagationContext? propContext)
+        ApPropagationContext? propContext,
+        int? measured1to2 = null, int? measured2to1 = null)
     {
+        if (measured1to2 is not null || measured2to1 is not null)
+        {
+            var txDelta = (ap1.Radios.FirstOrDefault(r => r.Band == band)?.TxPower is int tx1 &&
+                           ap2.Radios.FirstOrDefault(r => r.Band == band)?.TxPower is int tx2) ? tx1 - tx2 : 0;
+            var s12 = measured1to2 ?? measured2to1!.Value + txDelta;
+            var s21 = measured2to1 ?? measured1to2!.Value - txDelta;
+            var worst = Math.Max(s12, s21);
+            _logger.LogDebug(
+                "[ChannelRec] Internal weight {AP1} <-> {AP2}: signal {S1to2}/{S2to1} dBm, worst={Worst} dBm, weight={Weight:F3} ({Source})",
+                ap1.Name, ap2.Name, s12, s21, worst, ChannelSpanHelper.SignalToInterferenceWeight(worst),
+                measured1to2 is not null && measured2to1 is not null ? "measured" : "measured one way, reciprocal");
+            return (
+                ChannelSpanHelper.SignalToInterferenceWeight(worst),
+                ChannelSpanHelper.SignalToInterferenceWeight(s12),
+                ChannelSpanHelper.SignalToInterferenceWeight(s21),
+                s12, s21);
+        }
+
         var mac1 = ap1.Mac.ToLowerInvariant();
         var mac2 = ap2.Mac.ToLowerInvariant();
 
@@ -2480,7 +2511,8 @@ public class ChannelRecommendationService
             return (
                 ChannelSpanHelper.SignalToInterferenceWeight(worstSignal),
                 ChannelSpanHelper.SignalToInterferenceWeight((int)signal1to2),
-                ChannelSpanHelper.SignalToInterferenceWeight((int)signal2to1));
+                ChannelSpanHelper.SignalToInterferenceWeight((int)signal2to1),
+                null, null);
         }
 
         // One or both unplaced - use conservative default (symmetric)
@@ -2489,7 +2521,35 @@ public class ChannelRecommendationService
             "[ChannelRec] Internal weight {AP1} <-> {AP2}: weight={Weight:F3} (default, unplaced)",
             ap1.Name, ap2.Name, defaultWeight);
 
-        return (defaultWeight, defaultWeight, defaultWeight);
+        return (defaultWeight, defaultWeight, defaultWeight, null, null);
+    }
+
+    /// <summary>
+    /// The strongest signal each AP's scan heard from each sibling on this band, keyed
+    /// (observer index, source index). Reads site-BSSID sightings only; an AP's own BSSIDs are skipped.
+    /// </summary>
+    private static Dictionary<(int Observer, int Source), int> MeasureSiblingSignals(
+        List<AccessPointSnapshot> bandAps, RadioBand band, List<ChannelScanResult>? scanResults)
+    {
+        var result = new Dictionary<(int, int), int>();
+        if (scanResults == null) return result;
+
+        var macToIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < bandAps.Count; i++)
+            macToIndex[bandAps[i].Mac] = i;
+
+        foreach (var scan in scanResults.Where(s => s.Band == band))
+        {
+            if (!macToIndex.TryGetValue(scan.ApMac, out var observer)) continue;
+            foreach (var nb in scan.Neighbors)
+            {
+                if (!nb.IsSiteBssid || nb.Signal is not int signal || string.IsNullOrEmpty(nb.OwnApMac)) continue;
+                if (!macToIndex.TryGetValue(nb.OwnApMac, out var source) || source == observer) continue;
+                if (!result.TryGetValue((observer, source), out var best) || signal > best)
+                    result[(observer, source)] = signal;
+            }
+        }
+        return result;
     }
 
     private static PropagationAp ClonePropAp(PropagationAp source, RadioSnapshot radio)
@@ -2742,7 +2802,7 @@ public class ChannelRecommendationService
             graph.Nodes[nodeIdx].PropagatedStress = channels;
     }
 
-    private static void BuildScanChannelData(
+    private void BuildScanChannelData(
         InterferenceGraph graph,
         List<AccessPointSnapshot> bandAps,
         RadioBand band,
@@ -2769,10 +2829,63 @@ public class ChannelRecommendationService
                     // Key by (channel, width) so a channel's BW20 and BW160 readings coexist; the
                     // scorer (ScanOverSpan) picks the right one for the operating width.
                     var key = (chInfo.Channel, chInfo.Width ?? 20);
-                    graph.ScanChannelData[apIndex][key] = (chInfo.Utilization ?? 0, chInfo.NoiseFloor);
+                    var noiseFloor = chInfo.NoiseFloor;
+                    if (noiseFloor is int nf &&
+                        SiblingExplainingReading(graph, band, apIndex, key.Channel, key.Item2, nf, scan.SpectrumTableTime) is int sibling)
+                    {
+                        _logger.LogDebug(
+                            "[ChannelRec] {ApName} {Band} ch{Channel}/{Width}: scan reading {Reading} dBm is {Sibling}'s signal ({Signal:F0} dBm), not channel noise",
+                            graph.Nodes[apIndex].Name, band, key.Channel, key.Item2, nf,
+                            graph.Nodes[sibling].Name, graph.SiblingSignalDbm[sibling, apIndex]);
+                        noiseFloor = null;
+                    }
+                    graph.ScanChannelData[apIndex][key] = (chInfo.Utilization ?? 0, noiseFloor);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// How far a spectrum reading may sit above a sibling's signal and still be that sibling. The
+    /// reading is the loudest energy on the channel; louder than this means something else. Tunable.
+    /// </summary>
+    private const double SiblingReadingAboveSignalDb = 6.0;
+
+    /// <summary>
+    /// How far a spectrum reading may sit below a sibling's signal and still be that sibling (beacon
+    /// RSSI and the scan's level differ, and a reciprocal or modeled signal adds error). Further
+    /// below, the sibling was not on the channel when the scan ran. Tunable.
+    /// </summary>
+    private const double SiblingReadingBelowSignalDb = 10.0;
+
+    /// <summary>
+    /// The sibling whose own signal explains a spectrum reading, or null. The scan's
+    /// "interference" dBm is the loudest energy on the channel, which is often one of our own
+    /// APs; that cost is already the internal term's, and it must move with the plan, so a
+    /// sibling-explained reading is no noise floor. The sibling must have sat on an overlapping
+    /// channel when the scan ran: its current channel, plus the channels it left in the soak
+    /// window when the scan time is unknown or predates its last change.
+    /// </summary>
+    private static int? SiblingExplainingReading(
+        InterferenceGraph graph, RadioBand band, int apIndex, int channel, int width, int readingDbm,
+        DateTimeOffset? scanTime)
+    {
+        var bucketSpan = ChannelSpanHelper.GetChannelSpan(band, channel, width, null);
+        for (int j = 0; j < graph.Nodes.Count; j++)
+        {
+            if (j == apIndex || graph.SiblingSignalDbm[j, apIndex] is not double signal) continue;
+            if (readingDbm - signal > SiblingReadingAboveSignalDb || signal - readingDbm > SiblingReadingBelowSignalDb) continue;
+
+            var sibling = graph.Nodes[j];
+            var channels = new List<int> { sibling.CurrentChannel };
+            if (sibling.SoakInfo is { } soak && (scanTime is not { } t || t < soak.LastChangeAt))
+                channels.AddRange(soak.SoakedChannels);
+
+            foreach (var ch in channels)
+                if (ChannelSpanHelper.SpansOverlap(bucketSpan, SpanFor(band, sibling, ch, sibling.CurrentWidth)))
+                    return j;
+        }
+        return null;
     }
 
     private static void BuildMeshConstraints(
