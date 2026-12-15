@@ -48,13 +48,19 @@ public static class ThreatTrendSpark
     /// <summary>The chart's input: every hour, oldest first, the current (still filling) hour last.</summary>
     public sealed record Result(IReadOnlyList<Hour> Hours, double Normal, double DomainHigh, IReadOnlyList<GaugeStop> Stops)
     {
+        /// <summary>Where the chart starts and ends: the first and last hours' points, so the line runs edge to edge.</summary>
+        public DateTime Start => Hours[0].Time;
+
+        /// <summary>The chart's end, the current hour's point.</summary>
+        public DateTime End => Hours[^1].Time;
+
         /// <summary>The hours as sparkline points.</summary>
         public IReadOnlyList<SparkPoint> Points => Hours.Select(h => new SparkPoint(h.Time, h.Count)).ToList();
     }
 
     /// <summary>
     /// Fills the hours the timeline skips with zero, over <paramref name="window"/> ending at the hour holding
-    /// <paramref name="nowUtc"/>, which is also where the chart's window ends. Null when there are no events.
+    /// <paramref name="nowUtc"/>. The chart spans the first hour's point to the last. Null when there are no events.
     /// </summary>
     public static Result? Build(IReadOnlyList<ThreatTrendPoint> buckets, DateTime nowUtc, TimeSpan window)
     {
@@ -87,8 +93,7 @@ public static class ThreatTrendSpark
 
         // A stop per hour, and steps between neighbors along the heat scale: SVG blends two stops straight
         // through RGB, so teal next to red would pass through gray instead of amber.
-        var start = nowUtc - window;
-        double X(DateTime t) => Math.Clamp((t - start).TotalSeconds / window.TotalSeconds * 100, 0, 100);
+        double X(DateTime t) => Math.Clamp((t - firstHour).TotalSeconds / (lastHour - firstHour).TotalSeconds * 100, 0, 100);
         var stops = new List<GaugeStop>();
         for (var i = 0; i < hours.Count; i++)
         {
