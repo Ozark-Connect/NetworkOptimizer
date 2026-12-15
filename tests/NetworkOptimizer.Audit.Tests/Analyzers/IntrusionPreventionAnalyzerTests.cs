@@ -104,12 +104,12 @@ public class IntrusionPreventionAnalyzerTests
     }
 
     [Fact]
-    public void Notify_InformationalNotifyOnlyFinding()
+    public void Notify_RecommendedNotifyOnlyFinding()
     {
         var issue = Analyze(Setting("ids", Home, Iot, Guest, Servers)).Should().ContainSingle().Subject;
 
         issue.Type.Should().Be(IssueTypes.IpsNotifyOnly);
-        issue.Severity.Should().Be(AuditSeverity.Informational);
+        issue.Severity.Should().Be(AuditSeverity.Recommended);
         issue.ScoreImpact.Should().Be(2);
         issue.Message.Should().Be("Detection Mode is set to Notify, so the gateway detects known attacks but does not block them.");
     }

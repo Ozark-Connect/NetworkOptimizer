@@ -214,7 +214,8 @@ public static class IntrusionPreventionAnalyzer
     private static AuditIssue NotifyOnly() => new()
     {
         Type = IssueTypes.IpsNotifyOnly,
-        Severity = AuditSeverity.Informational,
+        // Recommended, not Informational: Change Control counts only issues, so Notify and Block to Notify is then a regression.
+        Severity = AuditSeverity.Recommended,
         Message = "Detection Mode is set to Notify, so the gateway detects known attacks but does not block them.",
         RecommendedAction = "Set Detection Mode to Notify and Block in Settings - CyberSecure. Notify uses the same gateway resources, so blocking costs no extra throughput.",
         RuleId = RuleId,
