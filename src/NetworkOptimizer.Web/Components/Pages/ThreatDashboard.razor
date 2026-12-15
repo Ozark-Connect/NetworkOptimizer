@@ -2459,6 +2459,11 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender && await JS.InvokeAsync<bool>("eval", "!!window.matchMedia?.('(pointer: coarse)').matches"))
+        {
+            _timelineChartOptions.Chart.Zoom.Enabled = false;
+            if (_timelineChart != null) _chartNeedsUpdate = true;
+        }
         if (_fragmentPending) _ = ScrollToFragmentAsync();
         if (_chartNeedsUpdate)
         {
@@ -3634,8 +3639,9 @@ else
                 Background = "transparent",
                 Stacked = true,
                 Toolbar = new Toolbar { Show = false },
-                // A drag across the chart sets the page's time range (OnTimelineZoomedAsync).
-                Zoom = new Zoom { Enabled = true },
+                // A drag across the chart sets the page's time range (OnTimelineZoomedAsync). As on every zoomable
+                // chart: no wheel zoom, and off on touch (OnAfterRenderAsync) so a swipe scrolls the page.
+                Zoom = new Zoom { Enabled = true, AllowMouseWheelZoom = false },
                 Animations = new Animations
                 {
                     Enabled = true,
