@@ -136,8 +136,10 @@ public static class PlanBuilder
                     if (otherVersion && ConfigDiffEngine.RemovedFields(def, p.Left!, p.Right!, live.Get(def.Key), live.NetworkAppVersion) is { Count: > 0 } removed)
                     {
                         foreach (var k in removed) p.Left!.Remove(k);
-                        // One row per collection: a column the upgrade dropped is gone from every object of it.
-                        if (!doc.RemovedFields.TryGetValue(def.DisplayName, out var set)) doc.RemovedFields[def.DisplayName] = set = new RemovedFieldSet();
+                        // One line per collection: a column the upgrade dropped is gone from every object of it. Each
+                        // setting is its own object with its own fields, so settings get a line each.
+                        var group = def.Key == "setting" ? $"{def.DisplayName} {ConfigState.DisplayName(def, p.Right!)}" : def.DisplayName;
+                        if (!doc.RemovedFields.TryGetValue(group, out var set)) doc.RemovedFields[group] = set = new RemovedFieldSet();
                         set.Objects++;
                         foreach (var label in removed.Select(FieldLabel))
                             if (!set.Fields.Contains(label)) set.Fields.Add(label);

@@ -405,6 +405,22 @@ public class NetworkUpgradeDiffTests
     }
 
     [Fact]
+    public void ReturnToBaseline_SettingsRemovedFrom_GetALineEach()
+    {
+        var baseline = Versioned("11.1.65",
+            ("setting", """{"_id":"s1","key":"ssl_inspection","enabled":false,"identity_certificate_all_users":"on"}"""),
+            ("setting", """{"_id":"s2","key":"ips","enabled":true,"honeypot":[]}"""));
+        var upgraded = Versioned("11.2.48",
+            ("setting", """{"_id":"s1","key":"ssl_inspection","enabled":false}"""),
+            ("setting", """{"_id":"s2","key":"ips","enabled":true,"honeypots":[]}"""));
+
+        var doc = PlanBuilder.Build(baseline, upgraded, new PlanOptions());
+
+        doc.RemovedFields.Keys.Should().BeEquivalentTo("Settings ssl_inspection", "Settings ips");
+        doc.RemovedFields.Values.Should().OnlyContain(s => s.Objects == 1 && s.Fields.Count == 1);
+    }
+
+    [Fact]
     public void ReturnToBaseline_AColumnRemovedFromEveryObject_IsOneRowForItsCollection()
     {
         var baseline = Versioned("11.1.65",
