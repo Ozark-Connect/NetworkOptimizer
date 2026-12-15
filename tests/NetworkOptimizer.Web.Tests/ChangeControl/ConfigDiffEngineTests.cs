@@ -161,6 +161,21 @@ public class ConfigDiffEngineTests
     }
 
     [Fact]
+    public void AuditInputsChanged_AnAuditInputUnreadOnOneSide_RunsTheAuditAgain()
+    {
+        var unread = State(("nat", """{"_id":"r1","type":"DNAT"}"""));
+        unread.Collections.Remove("nat");
+        var read = State(("nat", """{"_id":"r1","type":"DNAT"}"""));
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(unread, read)).Should().BeTrue();
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(read, State(("nat", """{"_id":"r1","type":"DNAT"}""")))).Should().BeFalse();
+
+        // A collection the audit does not read keeps the previous count.
+        var noWlans = State();
+        noWlans.Collections.Remove("wlanconf");
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(noWlans, State())).Should().BeFalse();
+    }
+
+    [Fact]
     public void Matcher_CrossSite_MatchesNetworksByVlan_NotById()
     {
         var def = ConfigCollections.Get("networkconf")!;

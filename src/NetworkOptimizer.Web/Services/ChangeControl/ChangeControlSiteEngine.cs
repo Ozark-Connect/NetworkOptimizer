@@ -576,6 +576,14 @@ public sealed class ChangeControlSiteEngine : BackgroundService
         return live;
     }
 
+    /// <summary>
+    /// Whether the Security Audit must run again rather than inherit the previous count. A collection one side
+    /// could not read is skipped by the diff, yet its audit result differs: the audit ran without it.
+    /// </summary>
+    internal static bool AuditInputsChanged(ConfigDiff? diff) =>
+        diff == null || diff.PolicyOrder.Count > 0
+        || ImpactAnalyzer.Triggers(diff.Objects.Select(o => o.Collection).Concat(diff.SkippedCollections));
+
     /// <summary>Whether a live read got nothing usable: no collection, or no networks.</summary>
     public static bool IsUnread(ConfigState live) => live.Collections.Count == 0 || live.ReadErrors.ContainsKey("networkconf");
 
@@ -654,7 +662,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
             var evaluated = changes.Count > 0 && (diff!.PolicyOrder.Count > 0 || ImpactAnalyzer.Triggers(recordable.Select(o => o.Collection)));
             if (Evaluator != null && !evaluated)
             {
-                var auditInputsChanged = diff == null || diff.PolicyOrder.Count > 0 || ImpactAnalyzer.Triggers(diff.Objects.Select(o => o.Collection));
+                var auditInputsChanged = AuditInputsChanged(diff);
                 CountInBackground(Evaluator, snapshot.Id, previousId, previous ?? live, live, auditInputsChanged, inUpgradeWindow);
             }
             Changed?.Invoke();
