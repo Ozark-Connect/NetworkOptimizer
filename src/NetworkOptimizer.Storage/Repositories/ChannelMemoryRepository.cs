@@ -190,7 +190,67 @@ public class ChannelMemoryRepository : IChannelMemoryRepository
     }
 
     /// <inheritdoc />
-    public async Task PruneAsync(int retentionDays, int neighborRetentionDays, CancellationToken cancellationToken = default)
+    public async Task UpsertSiblingSignalsAsync(
+        IReadOnlyCollection<SiblingSignalSample> samples, CancellationToken cancellationToken = default)
+    {
+        if (samples.Count == 0) return;
+
+        await using var db = await CreateSiteDb(cancellationToken);
+
+        // Group first: two Adds for the same key would violate the unique index.
+        var grouped = samples.GroupBy(s => (
+            Observer: s.ObserverMac.ToLowerInvariant(),
+            Source: s.SourceMac.ToLowerInvariant(),
+            s.Band,
+            Day: s.SeenAtUtc.Date));
+
+        foreach (var group in grouped)
+        {
+            var key = group.Key;
+            var maxSignal = group.Max(s => s.SignalDbm);
+            var lastSeen = group.Max(s => s.SeenAtUtc);
+
+            var row = await db.ApSiblingSignals.FirstOrDefaultAsync(r =>
+                r.ObserverMac == key.Observer && r.SourceMac == key.Source &&
+                r.Band == key.Band && r.BucketDate == key.Day, cancellationToken);
+
+            if (row == null)
+            {
+                db.ApSiblingSignals.Add(new ApSiblingSignal
+                {
+                    ObserverMac = key.Observer,
+                    SourceMac = key.Source,
+                    Band = key.Band,
+                    BucketDate = key.Day,
+                    SignalDbm = maxSignal,
+                    SampleCount = 1,
+                    LastSeenUtc = lastSeen
+                });
+                continue;
+            }
+
+            row.SampleCount++;
+            row.SignalDbm = Math.Max(row.SignalDbm, maxSignal);
+            if (lastSeen > row.LastSeenUtc) row.LastSeenUtc = lastSeen;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<List<ApSiblingSignal>> GetSiblingSignalsSinceAsync(
+        DateTime sinceUtc, CancellationToken cancellationToken = default)
+    {
+        await using var db = await CreateSiteDb(cancellationToken);
+        var since = sinceUtc.Date;
+        return await db.ApSiblingSignals
+            .AsNoTracking()
+            .Where(r => r.BucketDate >= since)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task PruneAsync(int retentionDays, int neighborRetentionDays, int siblingSignalRetentionDays, CancellationToken cancellationToken = default)
     {
         await using var db = await CreateSiteDb(cancellationToken);
         var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
@@ -211,9 +271,14 @@ public class ChannelMemoryRepository : IChannelMemoryRepository
             .Where(n => n.LastSeenUtc < neighborCutoff)
             .ExecuteDeleteAsync(cancellationToken);
 
-        if (outcomesPruned > 0 || changesPruned > 0 || sightingsPruned > 0)
-            _logger.LogDebug("Channel memory prune: removed {Outcomes} outcome buckets, {Changes} change records, {Sightings} neighbor sightings",
-                outcomesPruned, changesPruned, sightingsPruned);
+        var siblingCutoff = DateTime.UtcNow.AddDays(-siblingSignalRetentionDays).Date;
+        var siblingsPruned = await db.ApSiblingSignals
+            .Where(r => r.BucketDate < siblingCutoff)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        if (outcomesPruned > 0 || changesPruned > 0 || sightingsPruned > 0 || siblingsPruned > 0)
+            _logger.LogDebug("Channel memory prune: removed {Outcomes} outcome buckets, {Changes} change records, {Sightings} neighbor sightings, {Siblings} AP-to-AP signal days",
+                outcomesPruned, changesPruned, sightingsPruned, siblingsPruned);
     }
 
     /// <inheritdoc />

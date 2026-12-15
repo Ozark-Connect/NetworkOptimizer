@@ -333,7 +333,8 @@ public class ChannelMemoryCollectionService : BackgroundService
         // Only after the commit: a failed cycle keeps its agent hours for the retry, exactly
         // like the untouched watermark keeps the console window.
         airtime?.PruneBefore(collectEnd.UtcDateTime);
-        await _repository.PruneAsync(RetentionDays, ChannelMemoryHelper.NeighborRetentionDays, cancellationToken);
+        await _repository.PruneAsync(RetentionDays, ChannelMemoryHelper.NeighborRetentionDays,
+                ChannelMemoryHelper.SiblingSignalRetentionDays, cancellationToken);
 
         _logger.LogDebug(
             "Channel memory collection: {Samples} samples across {Aps} APs, {Changes} new change records " +
@@ -470,9 +471,39 @@ public class ChannelMemoryCollectionService : BackgroundService
             }
         }
 
+        await PersistSiblingSignalsAsync(scans, now, cancellationToken);
+
         if (samples.Count == 0) return;
         await _repository.UpsertNeighborSightingsAsync(samples, cancellationToken);
         _logger.LogDebug("Neighbor memory: upserted {Count} sightings", samples.Count);
+    }
+
+    /// <summary>
+    /// Persist how loud each site AP is at each other, from the site-BSSID sightings in the same
+    /// scans, so the engine keeps a measured AP-to-AP signal when one run's snapshot missed it.
+    /// </summary>
+    private async Task PersistSiblingSignalsAsync(
+        List<ChannelScanResult> scans, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var samples = new List<SiblingSignalSample>();
+        foreach (var scan in scans)
+        {
+            var bandCode = scan.Band.ToUniFiCode();
+            if (string.IsNullOrEmpty(bandCode) || string.IsNullOrEmpty(scan.ApMac)) continue;
+            var observer = scan.ApMac.ToLowerInvariant();
+
+            foreach (var nb in scan.Neighbors)
+            {
+                if (!nb.IsSiteBssid || string.IsNullOrEmpty(nb.OwnApMac) || nb.Signal is not int signal) continue;
+                var source = nb.OwnApMac.ToLowerInvariant();
+                if (source == observer) continue;
+                samples.Add(new SiblingSignalSample(observer, source, bandCode, signal, (nb.LastSeen ?? now).UtcDateTime));
+            }
+        }
+
+        if (samples.Count == 0) return;
+        await _repository.UpsertSiblingSignalsAsync(samples, cancellationToken);
+        _logger.LogDebug("AP-to-AP signal memory: upserted {Count} sightings", samples.Count);
     }
 
     private static DateTime Max(DateTime a, DateTime b) => a > b ? a : b;

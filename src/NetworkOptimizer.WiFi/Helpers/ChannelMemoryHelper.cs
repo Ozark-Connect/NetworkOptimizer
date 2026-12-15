@@ -114,6 +114,21 @@ public static class ChannelMemoryHelper
     public const int NeighborRetentionDays = 60;
 
     /// <summary>
+    /// How many recent days of remembered AP-to-AP signal back up the live scans. Short, so an AP
+    /// that was moved or turned down ages out within a week. Tunable.
+    /// </summary>
+    public static readonly TimeSpan SiblingSignalMemoryWindow = TimeSpan.FromDays(7);
+
+    /// <summary>How long an AP-to-AP signal row is kept: the window the engine reads, doubled.</summary>
+    public const int SiblingSignalRetentionDays = 14;
+
+    /// <summary>
+    /// Distinct days a pair must be heard on before its measured signal may lower an unplaced
+    /// pair's default weight. Fewer days can be one weak off-channel sample. Tunable.
+    /// </summary>
+    public const int SiblingSignalMinDaysToLower = 3;
+
+    /// <summary>
     /// Determine which channel an AP was on at a given timestamp by walking the
     /// channel change event timeline backwards.
     /// </summary>
