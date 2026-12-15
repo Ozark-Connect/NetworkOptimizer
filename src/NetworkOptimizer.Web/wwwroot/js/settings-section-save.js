@@ -2,6 +2,7 @@
 // its save row. On desktop, while a card is on screen and that row is not, a floating copy of the
 // row's Save sits where the real one would, at the bottom of the card's visible area, and clicks it.
 // An edit inside a card marks it unsaved until that button's save succeeds; leaving Settings then asks.
+// A card's add form (details.add-form) counts the same way, settled by its own Add or Update button.
 
 const DESKTOP = '(min-width: 769px)';
 const MIN_VISIBLE = 160;   // px of a card on screen before a floating Save is worth showing
@@ -14,8 +15,15 @@ let frame = 0;
 let observer = null;
 const listeners = [];
 
-function saveRow(card) {
-    const rows = card.querySelectorAll(':scope > .card-body > .action-buttons');
+// A card's add form (Add a Modem) is tracked on its own: the card has no Save of its own, and the
+// form commits with its own Add or Update button.
+const FORM = 'details.add-form';
+const isForm = unit => unit.matches(FORM);
+
+function saveRow(unit) {
+    const rows = isForm(unit)
+        ? unit.querySelectorAll('.action-buttons')
+        : unit.querySelectorAll(':scope > .card-body > .action-buttons');
     return rows.length ? rows[rows.length - 1] : null;
 }
 
@@ -32,6 +40,7 @@ function saveButton(card) {
 // Any of these in the save row settles the card's edits (UniFi Console Connection saves on Connect);
 // Test, Download, or Disconnect does not.
 const SETTLES = /^(Sav(e|ing)|Updat(e|ing)|Connect(ing)?|Clear(ing)?)\b/i;
+const settles = (unit, button) => SETTLES.test(label(button)) || (isForm(unit) && /^Add\b/i.test(label(button)));
 
 // Floated only for a plain save row: a lone Save, or Save with Cancel. A row that also tests,
 // connects, or deploys is left where it is.
@@ -48,6 +57,13 @@ function floatableSave(card) {
 function cardOf(el) {
     const card = el?.closest?.('.card');
     return card && card.parentElement === container ? card : null;
+}
+
+/** What an edit at el marks unsaved: its card's add form when it is in one, else the card. */
+function unitOf(el) {
+    const card = cardOf(el);
+    const form = card && el.closest(FORM);
+    return form && card.contains(form) ? form : card;
 }
 
 // After a save click, the card's own message says how it went. A new error or warning keeps the card
@@ -73,10 +89,11 @@ let result = null;             // the check or cross element
 let resultAnchor = null;       // the floating button it sits beside
 let resultTimer = 0;
 
-function messages(card) {
-    const row = saveRow(card);
+function messages(unit) {
+    const row = saveRow(unit);
     const seen = new Map();
-    for (const el of card.querySelectorAll(`${SUCCESS}, ${PROBLEM}`)) {
+    // An add form reports below itself, in its card.
+    for (const el of unit.closest('.card').querySelectorAll(`${SUCCESS}, ${PROBLEM}`)) {
         // A save reports under its own buttons. A notice above them (Satellite Imagery's licensing warning, a list's
         // failed download) is standing text, not this save's result.
         if (row && !(row.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
@@ -243,9 +260,9 @@ function onEdit(e) {
     const t = e.target;
     if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement)) return;
     if (t.type === 'file' || t.closest('[data-autosave]')) return;
-    const card = cardOf(t);
-    if (!card || !saveButton(card) || saveRow(card).contains(t)) return;
-    markUnsaved(card);
+    const unit = unitOf(t);
+    if (!unit || !saveButton(unit) || saveRow(unit).contains(t)) return;
+    markUnsaved(unit);
 }
 
 // An edit made while a save is out is not covered by that save, whatever it reports.
@@ -256,15 +273,20 @@ function markUnsaved(card) {
 
 // data-marks-unsaved: a button that changes the card's form without an input event (a preset).
 function onClick(e) {
-    const card = cardOf(e.target);
+    const card = unitOf(e.target);
     if (!card) return;
     const button = e.target.closest('button');
     // Once a quiet save has counted as done, a message after another button (Test) is that button's.
     checkSettles();
     const s = settling.get(card);
     if (s?.cleared && button && button !== s.button) settling.delete(card);
-    if (button && saveRow(card)?.contains(button) && SETTLES.test(label(button))) {
+    if (button && saveRow(card)?.contains(button) && settles(card, button)) {
         if (!button.disabled) startSettle(card, button);
+    }
+    // An add form's Cancel throws its edits away.
+    else if (button && isForm(card) && saveRow(card)?.contains(button) && /^Cancel$/i.test(label(button))) {
+        settling.delete(card);
+        unsaved.delete(card);
     }
     else if (e.target.closest('[data-marks-unsaved]') && saveButton(card)) markUnsaved(card);
 }
@@ -272,7 +294,7 @@ function onClick(e) {
 /** Names of the cards with unsaved edits, for the leave prompt. */
 function unsavedTitles() {
     return [...unsaved].filter(c => c.isConnected)
-        .map(c => c.querySelector('.card-title')?.textContent.trim() || 'a section');
+        .map(c => c.closest('.card').querySelector('.card-title')?.textContent.trim() || 'a section');
 }
 
 export function mount(el) {
