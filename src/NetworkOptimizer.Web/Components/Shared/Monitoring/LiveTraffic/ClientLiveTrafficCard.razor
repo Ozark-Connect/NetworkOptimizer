@@ -261,7 +261,8 @@
     {
         try
         {
-            await JS.InvokeVoidAsync("noScrollToSection", id);
+            // Under the client's sticky header, and the top bar while a phone shows it.
+            await JS.InvokeVoidAsync("noScrollToSection", id, ".top-bar, .identity-bar");
         }
         catch (Exception ex)
         {
