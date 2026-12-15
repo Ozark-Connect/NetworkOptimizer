@@ -164,6 +164,9 @@ public sealed class PlanDocument
     /// </summary>
     public List<string> Unwritable { get; set; } = [];
 
+    /// <summary>The per-object notes as built, so ones saying the same thing about several objects can share a row. Not stored.</summary>
+    internal List<ObjectNote> ObjectNotes { get; } = [];
+
     /// <summary>Per-site generated values a plan onto another site kept from the target, in plain words.</summary>
     public List<string> KeptValues { get; set; } = [];
 
@@ -278,3 +281,6 @@ public sealed class PlanResult
     public List<string> VerifyDifferences { get; set; } = [];
     public string? WatchOutcome { get; set; }
 }
+
+/// <summary>A note about one object: its text, its collection's display name, its name, and the same note for several objects.</summary>
+internal sealed record ObjectNote(string Text, string Collection, string Name, string PluralRest);

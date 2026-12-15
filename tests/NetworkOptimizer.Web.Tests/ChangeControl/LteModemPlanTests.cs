@@ -45,6 +45,51 @@ public class LteModemPlanTests
     }
 
     [Fact]
+    public void NoModem_BackupOnForSeveralNetworks_SharesOneNote()
+    {
+        static string Named(string json, string id, string name, int vlan) =>
+            json.Replace("\"IoT\"", $"\"{name}\"").Replace("\"vlan\":30", $"\"vlan\":{vlan}").Replace("\"s1\"", $"\"{id}\"").Replace("\"t1\"", $"\"{id}\"");
+        var source = State(
+            ("networkconf", Named(Network("s1", on: true, $"[\"{SourceModem}\"]", mdns: true), "s1", "IoT", 30)),
+            ("networkconf", Named(Network("s1", on: true, $"[\"{SourceModem}\"]", mdns: true), "s2", "Home", 40)));
+        var target = State(
+            ("networkconf", Named(Network("t1", on: false), "t1", "IoT", 30)),
+            ("networkconf", Named(Network("t1", on: false), "t2", "Home", 40)));
+
+        var doc = PlanBuilder.Build(source, target, OtherSite);
+
+        doc.Notes.Where(n => n.Contains("cellular modem")).Should().Equal(
+            "Networks IoT, Home: LTE/5G backup is on, but this console has no LAN-connected cellular modem; their modem lists are left out.");
+    }
+
+    [Fact]
+    public void SameNoteOnObjectsOfOneCollection_SharesARowAtTheFirstOnesPlace()
+    {
+        var doc = new PlanDocument();
+        void Add(string collection, string noun, string name, string rest, string plural, bool unwritable = false)
+        {
+            var text = $"{noun} {name}: {rest}";
+            doc.Notes.Add(text);
+            if (unwritable) doc.Unwritable.Add(text);
+            doc.ObjectNotes.Add(new ObjectNote(text, collection, name, plural));
+        }
+        doc.Notes.Add("Settings: not readable on the UniFi Console, not written.");
+        Add("Networks", "Network", "IoT", "managed by X, which re-provisions it.", "managed by X, which re-provisions them.", unwritable: true);
+        Add("Networks", "Network", "Home", "built into UniFi; never deleted.", "built into UniFi; never deleted.");
+        Add("Networks", "Network", "Guest", "managed by X, which re-provisions it.", "managed by X, which re-provisions them.", unwritable: true);
+        Add("WLANs", "WLAN", "Lab", "built into UniFi; never deleted.", "built into UniFi; never deleted.");
+
+        PlanBuilder.JoinObjectNotes(doc);
+
+        doc.Notes.Should().Equal(
+            "Settings: not readable on the UniFi Console, not written.",
+            "Networks IoT, Guest: managed by X, which re-provisions them.",
+            "Network Home: built into UniFi; never deleted.",
+            "WLAN Lab: built into UniFi; never deleted.");
+        doc.Unwritable.Should().Equal("Networks IoT, Guest: managed by X, which re-provisions them.");
+    }
+
+    [Fact]
     public void NoModem_BackupOff_WritesItOff_WithNoList()
     {
         var doc = PlanBuilder.Build(Source(on: false), Target(Network("t1", on: true)), OtherSite);
