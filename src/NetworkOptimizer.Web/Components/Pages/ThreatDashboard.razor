@@ -2438,6 +2438,7 @@ else
     private ApexChart<KillChainItem>? _killChainChart;
     private ApexChart<ActionBreakdownItem>? _actionChart;
     private bool _chartNeedsUpdate;
+    private bool _chartNeedsInPlaceUpdate;
     private bool _timelineChartNewlyCreated;
     private ApexChartOptions<TimelineBucket> _timelineChartOptions = CreateTimelineChartOptions();
     private ApexChartOptions<KillChainItem> _killChainChartOptions = CreateKillChainChartOptions();
@@ -2471,6 +2472,14 @@ else
             await RenderTimelineChartWithRetry();
             try { if (_killChainChart != null) await _killChainChart.UpdateSeriesAsync(true); } catch { }
             try { if (_actionChart != null) await _actionChart.UpdateSeriesAsync(true); } catch { }
+        }
+        else if (_chartNeedsInPlaceUpdate)
+        {
+            _chartNeedsInPlaceUpdate = false;
+            // Options for the pinned x range, then the series: neither rebuilds the chart.
+            try { if (_timelineChart != null) { await _timelineChart.UpdateOptionsAsync(false, false, false); await _timelineChart.UpdateSeriesAsync(false); } } catch { }
+            try { if (_killChainChart != null) await _killChainChart.UpdateSeriesAsync(false); } catch { }
+            try { if (_actionChart != null) await _actionChart.UpdateSeriesAsync(false); } catch { }
         }
         else if (_timelineChartNewlyCreated && _timelineChart != null)
         {
@@ -2697,6 +2706,8 @@ else
             {
                 if (_lookingUpIp != null) return; // Don't refresh during CTI lookup
                 CollectionService.TriggerCollection();
+                // A custom or dragged range that has ended is a fixed past window: nothing new lands in it.
+                if (_timeRange == "custom" && _customTo < DateTime.UtcNow) return;
                 await InvokeAsync(async () =>
                 {
                     await LoadDataAsync(background: true);
@@ -2941,7 +2952,10 @@ else
                 // Newly created single-series charts auto-render fine, but
                 // the multi-series timeline does not - flag it for a deferred
                 // RenderAsync once Blazor has mounted the component.
-                if (chartExisted)
+                // A timed refresh updates in place: a full RenderAsync rebuilds the chart and it flashes.
+                if (chartExisted && background)
+                    _chartNeedsInPlaceUpdate = true;
+                else if (chartExisted)
                     _chartNeedsUpdate = true;
                 else
                     _timelineChartNewlyCreated = true;
