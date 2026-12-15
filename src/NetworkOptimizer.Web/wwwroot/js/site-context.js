@@ -209,6 +209,46 @@ function noHighlight(id, block, variant, radius) {
     });
 }
 
+// A same-page jump to a section 16 px under its scroll box's top. Live content above it (a flow list
+// refreshing) can change height while the smooth scroll runs, so once it settles it goes again, up to
+// three times. A wheel or touch from the reader ends it.
+window.noScrollToSection = function (id) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    noYieldRestore();
+    var sc = el.parentElement;
+    for (; sc && sc !== document.body; sc = sc.parentElement) {
+        var oy = getComputedStyle(sc).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && sc.scrollHeight > sc.clientHeight + 4) break;
+    }
+    var isDoc = !sc || sc === document.body;
+    if (isDoc) sc = document.scrollingElement || document.documentElement;
+    var events = isDoc ? window : sc;
+    var tries = 0, quiet = 0;
+    function offset() { return el.getBoundingClientRect().top - (isDoc ? 0 : sc.getBoundingClientRect().top) - 16; }
+    function go() {
+        sc.scrollTo({ top: sc.scrollTop + offset(), behavior: 'smooth' });
+        clearTimeout(quiet);
+        quiet = setTimeout(settled, 400);
+    }
+    function onScroll() { clearTimeout(quiet); quiet = setTimeout(settled, 200); }
+    function stop() {
+        clearTimeout(quiet);
+        events.removeEventListener('scroll', onScroll);
+        window.removeEventListener('wheel', stop);
+        window.removeEventListener('touchstart', stop);
+    }
+    function settled() {
+        var off = offset();
+        var room = off < 0 ? sc.scrollTop > 1 : sc.scrollHeight - sc.clientHeight - sc.scrollTop > 1;
+        if (Math.abs(off) > 4 && room && tries++ < 3) go(); else stop();
+    }
+    events.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('wheel', stop, { passive: true });
+    window.addEventListener('touchstart', stop, { passive: true });
+    go();
+};
+
 // A card or section: ringed. Pass a CSS length as `radius` for a target that is not card-shaped,
 // e.g. "var(--border-radius)" for a form or control inside a card.
 window.noHighlightTarget = function (id, block, radius) { noHighlight(id, block, 'nav-highlight', radius); };

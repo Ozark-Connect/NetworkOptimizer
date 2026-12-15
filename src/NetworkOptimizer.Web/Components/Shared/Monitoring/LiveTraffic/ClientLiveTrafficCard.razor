@@ -261,7 +261,7 @@
     {
         try
         {
-            await JS.InvokeVoidAsync("eval", $"document.getElementById('{id}')?.scrollIntoView({{ behavior: 'smooth', block: 'start' }})");
+            await JS.InvokeVoidAsync("noScrollToSection", id);
         }
         catch (Exception ex)
         {
