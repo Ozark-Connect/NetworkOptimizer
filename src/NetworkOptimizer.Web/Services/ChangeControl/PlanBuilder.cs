@@ -245,6 +245,7 @@ public static class PlanBuilder
         doc.WatchInternet = doc.Operations.Any(o => o.WanPath);
         doc.Collections = doc.Operations.Select(o => o.Collection).Distinct().ToList();
         doc.DeviceMap = options.DeviceMap.ToDictionary(k => k.Key, k => k.Value);
+        JoinObjectNotes(doc);
         return doc;
     }
 
@@ -356,8 +357,8 @@ public static class PlanBuilder
         if (owned != null)
         {
             // Once per name: another site's feature can own several same-named objects, one per zone pair.
-            if (live == null && $"{def.Noun} {name}: managed by {owned}, which re-provisions it." is var note && !doc.Notes.Contains(note))
-                doc.Notes.Add(note);
+            if (live == null)
+                AddObjectNote(doc, def, name, $"managed by {owned}, which re-provisions it.", $"managed by {owned}, which re-provisions them.");
             return null;
         }
 
@@ -368,33 +369,37 @@ public static class PlanBuilder
             // UniFi's own warning, per lock state: a locked Site Manager object deleted here reappears at the next sync.
             if (ConfigCollections.FabricTemplate(live!) != null)
             {
-                AddUnwritable(doc, ConfigCollections.FabricLocked(live!)
-                    ? $"{def.Noun} {name}: created through Site Manager. Remove it from Site Manager, or it reappears after the next sync. Not deleted."
-                    : $"{def.Noun} {name}: created through Site Manager. To permanently delete it, remove it from Site Manager. Not deleted.");
+                if (ConfigCollections.FabricLocked(live!))
+                    AddObjectNote(doc, def, name, "created through Site Manager. Remove it from Site Manager, or it reappears after the next sync. Not deleted.",
+                        "created through Site Manager. Remove them from Site Manager, or they reappear after the next sync. Not deleted.", unwritable: true);
+                else
+                    AddObjectNote(doc, def, name, "created through Site Manager. To permanently delete it, remove it from Site Manager. Not deleted.",
+                        "created through Site Manager. To permanently delete them, remove them from Site Manager. Not deleted.", unwritable: true);
                 return null;
             }
             // A WLAN's own AP group (Specific APs on that WLAN) is removed by UniFi with the WLAN; deleting it
             // ourselves races that removal, and fails while the WLAN still points at it.
             if (def.Key == "apgroups" && live!["for_wlanconf"] is JsonValue fw && fw.TryGetValue<bool>(out var forWlan) && forWlan)
             {
-                doc.Notes.Add($"{def.Noun} {name}: belongs to a WLAN; UniFi removes it with that WLAN.");
+                AddObjectNote(doc, def, name, "belongs to a WLAN; UniFi removes it with that WLAN.", "each belong to a WLAN; UniFi removes each with its WLAN.");
                 return null;
             }
             if (DeleteCascade.CannotDelete(def, live!))
             {
-                doc.Notes.Add($"{def.Noun} {name}: built into UniFi; never deleted.");
+                AddObjectNote(doc, def, name, "built into UniFi; never deleted.", "built into UniFi; never deleted.");
                 return null;
             }
             var forgets = write.DeletePath == null && write.BatchDeletePath == null && write.ForgetPath != null;
             var forget = forgets && options.ForgetClients;
             if (forgets && !forget)
             {
-                doc.Notes.Add($"{def.Noun} {name}: not in the source; {options.KeptClientsBy ?? "this plan"} never forgets clients. Remove it in Edit to forget it.");
+                AddObjectNote(doc, def, name, $"not in the source; {options.KeptClientsBy ?? "this plan"} never forgets clients. Remove it in Edit to forget it.",
+                    $"not in the source; {options.KeptClientsBy ?? "this plan"} never forgets clients. Remove them in Edit to forget them.");
                 return null;
             }
             if (!forget && write.DeletePath == null && write.BatchDeletePath == null)
             {
-                doc.Notes.Add($"{def.Noun} {name}: is not in the source, and UniFi has no delete for it; left in place.");
+                AddObjectNote(doc, def, name, "is not in the source, and UniFi has no delete for it; left in place.", "are not in the source, and UniFi has no delete for them; left in place.");
                 return null;
             }
             if (forget)
@@ -473,8 +478,7 @@ public static class PlanBuilder
         // After the keeps above: a snapshot list equal to the live one can still name a modem gone since.
         if (def.Key == "networkconf" && ApplyLteModems(remapped, live, lanModems) is { } lte)
         {
-            var note = $"{def.Noun} {name}: {lte.Note}";
-            if (!doc.Notes.Contains(note)) doc.Notes.Add(note);
+            AddObjectNote(doc, def, name, lte.Note, lte.PluralNote);
             if (lte.Blocked) return null;
         }
         // Onto another site, an update must not write an ID that means nothing here: a template saved
@@ -500,10 +504,11 @@ public static class PlanBuilder
             {
                 if (def.Key == "device")
                 {
-                    doc.Notes.Add($"Device {name} ({desired["mac"]}): not adopted on this console. Its config is written when it adopts.");
+                    AddObjectNote(doc, def, $"{name} ({desired["mac"]})", "not adopted on this console. Its config is written when it adopts.",
+                        "not adopted on this console. Their config is written when they adopt.");
                     return null;
                 }
-                doc.Notes.Add($"{def.Noun} {name}: UniFi has no create for it; not written.");
+                AddObjectNote(doc, def, name, "UniFi has no create for it; not written.", "UniFi has no create for them; not written.");
                 return null;
             }
             // An ID that matches nothing here (an object deleted since, or one the source never captured) is refused
@@ -516,7 +521,8 @@ public static class PlanBuilder
                 var (pruned, single) = PruneUnresolved(remapped[field], idMap, liveById, creates);
                 if (single)
                 {
-                    doc.Notes.Add($"{def.Noun} {name}: not created. Its {FieldLabel(field).ToLowerInvariant()} is an object that is not on this console.");
+                    AddObjectNote(doc, def, name, $"not created. Its {FieldLabel(field).ToLowerInvariant()} is an object that is not on this console.",
+                        $"not created. Each one's {FieldLabel(field).ToLowerInvariant()} is an object that is not on this console.");
                     return null;
                 }
                 remapped[field] = pruned;
@@ -560,7 +566,8 @@ public static class PlanBuilder
         // The console refuses a local edit to a locked Fabric object, whatever the source; Site Manager is where it changes.
         if (ConfigCollections.FabricLocked(live))
         {
-            AddUnwritable(doc, $"{def.Noun} {name}: centrally managed by the Fabric and cannot be edited locally. Change it in Site Manager.");
+            AddObjectNote(doc, def, name, "centrally managed by the Fabric and cannot be edited locally. Change it in Site Manager.",
+                "centrally managed by the Fabric and cannot be edited locally. Change them in Site Manager.", unwritable: true);
             return null;
         }
 
@@ -690,7 +697,7 @@ public static class PlanBuilder
     /// the list the network already has here. With backup off, no list. Returns a plan note, and whether the
     /// network cannot be written, or null.
     /// </summary>
-    internal static (string Note, bool Blocked)? ApplyLteModems(JsonObject network, JsonObject? live, IReadOnlyList<string>? lanModems)
+    internal static (string Note, string PluralNote, bool Blocked)? ApplyLteModems(JsonObject network, JsonObject? live, IReadOnlyList<string>? lanModems)
     {
         static void KeepLive(JsonObject n, JsonObject? l)
         {
@@ -707,14 +714,16 @@ public static class PlanBuilder
         if (lanModems.Count == 0)
         {
             KeepLive(network, live);
-            return ("LTE/5G backup is on, but this console has no LAN-connected cellular modem; its modem list is left out.", false);
+            return ("LTE/5G backup is on, but this console has no LAN-connected cellular modem; its modem list is left out.",
+                "LTE/5G backup is on, but this console has no LAN-connected cellular modem; their modem lists are left out.", false);
         }
         var wanted = (network[LteDevicesField] as JsonArray ?? []).Select(e => e?.ToString()).OfType<string>().ToList();
         var here = wanted.Where(m => lanModems.Contains(m, StringComparer.OrdinalIgnoreCase)).ToList();
         if (here.Count > 0)
         {
             network[LteDevicesField] = new JsonArray(here.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray());
-            return here.Count < wanted.Count ? ("modems not on this console were left out of its LTE/5G backup modem list.", false) : null;
+            return here.Count < wanted.Count ? ("modems not on this console were left out of its LTE/5G backup modem list.",
+                "modems not on this console were left out of their LTE/5G backup modem lists.", false) : null;
         }
         if (lanModems.Count == 1)
         {
@@ -732,7 +741,8 @@ public static class PlanBuilder
             KeepLive(network, live);
             return null;
         }
-        return ("not written. LTE/5G backup is on and this console has several LAN-connected cellular modems: choose which ones it uses under Applies To in UniFi Network, then build the plan again.", true);
+        return ("not written. LTE/5G backup is on and this console has several LAN-connected cellular modems: choose which ones it uses under Applies To in UniFi Network, then build the plan again.",
+            "not written. LTE/5G backup is on and this console has several LAN-connected cellular modems: choose which ones each uses under Applies To in UniFi Network, then build the plan again.", true);
     }
 
     // Fields a WLAN create cannot set (scratch site, Network 11.0.97, 2026-10-29): UniFi stores WPA3 off
@@ -1494,6 +1504,39 @@ public static class PlanBuilder
         if (kept.Count == 0) return;
         foreach (var p in matches.Values.SelectMany(m => m.Pairs).Where(p => p.Left != null && p.Right != null))
             AddBack(p.Left!, p.Right!, kept, fillAbsent: true);
+    }
+
+    /// <summary>
+    /// A note about one object, "{Noun} {name}: {rest}", noted once. <paramref name="pluralRest"/> is the same note for
+    /// several objects, which <see cref="JoinObjectNotes"/> uses. Unwritable: also a reason the plan may be empty.
+    /// </summary>
+    private static void AddObjectNote(PlanDocument doc, ConfigCollectionDef def, string name, string rest, string pluralRest, bool unwritable = false)
+    {
+        var text = $"{def.Noun} {name}: {rest}";
+        if (doc.Notes.Contains(text)) return;
+        doc.Notes.Add(text);
+        if (unwritable) doc.Unwritable.Add(text);
+        doc.ObjectNotes.Add(new ObjectNote(text, def.DisplayName, name, pluralRest));
+    }
+
+    /// <summary>
+    /// Objects of one collection with the same note share one row, "Networks IoT, Home: {pluralRest}", at the first
+    /// one's place in <see cref="PlanDocument.Notes"/> and <see cref="PlanDocument.Unwritable"/>.
+    /// </summary>
+    internal static void JoinObjectNotes(PlanDocument doc)
+    {
+        foreach (var group in doc.ObjectNotes.GroupBy(n => (n.Collection, n.PluralRest)).Where(g => g.Count() > 1))
+        {
+            var texts = group.Select(n => n.Text).ToHashSet();
+            var joined = $"{group.Key.Collection} {string.Join(", ", group.Select(n => n.Name))}: {group.Key.PluralRest}";
+            foreach (var list in new[] { doc.Notes, doc.Unwritable })
+            {
+                var at = list.FindIndex(texts.Contains);
+                if (at < 0) continue;
+                list.RemoveAll(texts.Contains);
+                list.Insert(at, joined);
+            }
+        }
     }
 
     /// <summary>A change the console will not take (a Fabric's object): noted once, and kept as a reason the plan may be empty.</summary>
