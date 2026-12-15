@@ -56,7 +56,7 @@
 
 <div class="audit-container">
     <!-- Audit Controls -->
-    <div class="card">
+    <div class="card" data-tour="audit-controls">
         <div class="card-body">
             <div class="audit-controls">
                                     <button class="btn btn-primary" @onclick="RunAudit" disabled="@(isRunning || !ConnectionService.IsConnected || IsLicenseRestricted)" style="min-width: 140px;">
@@ -268,7 +268,7 @@
                             {
                                 // Single item: render as a regular issue card (not collapsible)
                                 var issue = firstIssue;
-                                <div class="issue-item issue-@GetSeverityCssClass(issue.Severity)" data-tour="@(IsIpsFinding(issue.Type) ? "ips-finding" : null)">
+                                <div class="issue-item issue-@GetSeverityCssClass(issue.Severity)">
                                     <div class="issue-icon">
                                         @((MarkupString)GetSeverityIcon(issue.Severity))
                                     </div>
@@ -372,7 +372,7 @@
                             else
                             {
                                 // Multiple items: render as collapsible group
-                                <div class="issue-type-group issue-@highestSeverityCss" data-tour="@(IsIpsFinding(firstIssue.Type) ? "ips-finding" : null)">
+                                <div class="issue-type-group issue-@highestSeverityCss">
                                     <div class="issue-type-header @(isExpanded ? "expanded" : "")"
                                          @onclick="() => ToggleIssueType(groupKey)">
                                         <div class="issue-type-icon">
@@ -959,8 +959,6 @@
     private (string Key, string Message)? _fixError;
 
     // One finding per network shares a type, so the spinner and the refusal follow the type and the network.
-    private static bool IsIpsFinding(string type) => type.StartsWith("IPS_", StringComparison.Ordinal);
-
     private static string FixKey(NetworkOptimizer.Web.Services.AuditIssue issue) => issue.NetworkId is { } id ? issue.Type + "/" + id : issue.Type;
 
     // Fix it for me: builds the plan from live config and opens Review Plan; nothing is written until apply.

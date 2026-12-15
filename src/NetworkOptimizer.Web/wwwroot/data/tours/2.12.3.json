@@ -20,12 +20,12 @@
       "id": "security-audit-intrusion-prevention",
       "level": "minor",
       "url": "/audit",
-      "selector": "[data-tour=\"ips-finding\"]",
+      "selector": "[data-tour=\"audit-controls\"]",
       "optional": true,
       "title": "CyberSecure Intrusion Prevention",
       "listLabel": "Security Audit checks that Intrusion Prevention is on and blocking",
-      "body": "Security Audit now flags Intrusion Prevention when it is off, set to Notify only, or leaving out a network. With Gateway SSH, it also checks that the gateway inspects every selected network.\n\n**Fix it for me** builds the change as a Change Control plan for you to review.",
-      "placement": "top"
+      "body": "Security Audit now checks that Intrusion Prevention (Suricata) is configured correctly: turned on, blocking rather than Notify only, and covering every network. With Gateway SSH, it also checks that Suricata on the gateway inspects every selected network.\n\n**Fix it for me** builds the change as a Change Control plan for you to review.",
+      "placement": "bottom"
     }
   ]
 }
