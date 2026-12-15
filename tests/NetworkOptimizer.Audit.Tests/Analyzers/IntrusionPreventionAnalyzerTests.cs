@@ -139,10 +139,25 @@ public class IntrusionPreventionAnalyzerTests
         Analyze(Setting("ips", Home, Iot, Guest)).Should().ContainSingle().Which.CurrentNetwork.Should().Be("Servers");
     }
 
+    [Theory]
+    [InlineData(NetworkPurpose.Gaming)]
+    [InlineData(NetworkPurpose.Media)]
+    [InlineData(NetworkPurpose.Printer)]
+    [InlineData(NetworkPurpose.Dmz)]
+    [InlineData(NetworkPurpose.Unknown)]
+    [InlineData(NetworkPurpose.ManagementAccess)]
+    public void ExcludedClientAndServerPurposes_Flagged(NetworkPurpose purpose)
+    {
+        var networks = new List<NetworkInfo> { Network(Home, "Home", 1, NetworkPurpose.Home), Network("net-x", "Extra", 70, purpose) };
+        var configs = new List<UniFiNetworkConfig> { Config(Home, null), Config("net-x", 70) };
+
+        IntrusionPreventionAnalyzer.Analyze(Setting("ips", Home), CapableGateway, networks, configs, null)
+            .Should().ContainSingle().Which.CurrentNetwork.Should().Be("Extra");
+    }
     [Fact]
     public void ExcludedManagementAndSecurityNetworks_NotFlagged()
     {
-        // Management is held to UniFi's services by the firewall findings; Security, Printer, Media, Gaming are not flagged.
+        // Management is held to UniFi's services by the firewall findings; Security seldom reaches the internet.
         Analyze(Setting("ips", Home, Iot, Guest, Servers)).Should().BeEmpty();
     }
 
