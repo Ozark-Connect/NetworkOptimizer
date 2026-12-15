@@ -215,6 +215,7 @@ public static class PlanBuilder
                 doc.Operations.Add(then);
         }
 
+        NatRuleOrder.NumberCreates(doc, live);
         AddPolicyOrder(doc, desired, live, idMap, creates, liveCtx, options);
         OwnedPoliciesGoWithTheirZone(doc, live, liveCtx);
         CheckReferrers(doc, live, desired, idMap);
