@@ -86,6 +86,16 @@ public sealed class NatRuleOrderTests : IDisposable
         NatRuleOrder.UnnumberedRedirects(site).Select(ConfigState.IdOf).Should().Equal("d-iot");
     }
 
+    [Fact]
+    public void UnnumberedRedirects_IncludesADisabledOne()
+    {
+        // Network 11.2 fails the NAT read on any rule without an index, enabled or not.
+        var off = Redirect("d-cam", "Cams", "n-cam", null);
+        off["enabled"] = false;
+
+        NatRuleOrder.UnnumberedRedirects(Site(off)).Select(ConfigState.IdOf).Should().Equal("d-cam");
+    }
+
     // The engine against a fake console and a real repository.
     private readonly SqliteConnection _connection = new("DataSource=:memory:");
 
@@ -148,6 +158,19 @@ public sealed class NatRuleOrderTests : IDisposable
         // The stored snapshot still shows the rule unnumbered; the console's own rules decide, so nothing is written twice.
         await engine.NumberNatRedirectsAsync(CancellationToken.None);
         console.Requests.Where(r => r.Path.StartsWith("nat/")).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RefusedWrite_IsNotRetriedEveryPoll()
+    {
+        var console = new FakeConsole(Site(Redirect("d-iot", "IoT", "n-iot", null)));
+        console.Refuse["nat/d-iot"] = 400;
+        var engine = new ChangeControlSiteEngine("default", console, new SqliteAccessor(_connection), new MemoryBlobs(), NullLogger.Instance);
+        await engine.PollNowAsync(CancellationToken.None);
+
+        await engine.NumberNatRedirectsAsync(CancellationToken.None);
+
+        console.Requests.Where(r => r.Path == "nat/d-iot").Should().ContainSingle();
     }
 
     [Fact]
