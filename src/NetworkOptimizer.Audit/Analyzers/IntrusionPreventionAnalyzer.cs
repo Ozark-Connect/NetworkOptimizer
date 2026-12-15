@@ -42,10 +42,13 @@ public static class IntrusionPreventionAnalyzer
     /// <summary>Metadata: the network a per-network finding is about (also its dismissal scope).</summary>
     public const string NetworkIdKey = "network_id";
 
-    /// <summary>Network purposes whose traffic Intrusion Prevention should see: user devices, IoT, and servers.</summary>
-    public static readonly IReadOnlySet<NetworkPurpose> FlaggedPurposes = new HashSet<NetworkPurpose>
+    /// <summary>
+    /// Network purposes left out of the Network Excluded finding. Management is held to UniFi's services by the firewall
+    /// findings, and Security (cameras, NVRs) seldom reaches the internet. Every other purpose carries clients or servers.
+    /// </summary>
+    public static readonly IReadOnlySet<NetworkPurpose> UnflaggedPurposes = new HashSet<NetworkPurpose>
     {
-        NetworkPurpose.Home, NetworkPurpose.Corporate, NetworkPurpose.IoT, NetworkPurpose.Guest, NetworkPurpose.Server,
+        NetworkPurpose.Management, NetworkPurpose.Security,
     };
 
     // UniFi Network's inter-VLAN routing network, which its Selected Networks picker leaves out.
@@ -113,7 +116,7 @@ public static class IntrusionPreventionAnalyzer
         // The UI stops adding networks at the model's cap; never recommend one past it.
         if (selected.Count < IpsNetworkLimits.HardCap(gateway.Model, gateway.MemoryBytes))
         {
-            foreach (var r in routed.Where(r => !selected.Contains(r.Network.Id) && FlaggedPurposes.Contains(r.Network.Purpose)))
+            foreach (var r in routed.Where(r => !selected.Contains(r.Network.Id) && !UnflaggedPurposes.Contains(r.Network.Purpose)))
                 issues.Add(NetworkExcluded(r.Network));
         }
 

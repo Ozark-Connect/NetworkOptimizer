@@ -703,7 +703,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
   - Per-network exclusions for each check (DNAT / port 53, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
 - **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
-- CyberSecure **Intrusion Prevention** findings (General) - Intrusion Prevention off, Detection Mode set to Notify only, and Home, Corporate, IoT, Guest, or Server networks left out of Selected Networks (up to the gateway model's Selected Networks limit)
+- CyberSecure **Intrusion Prevention** findings (General) - Intrusion Prevention off, Detection Mode set to Notify only, and networks left out of Selected Networks (all but Management and Security networks) (up to the gateway model's Selected Networks limit)
   - With Gateway SSH: Suricata not running, a selected network the gateway does not inspect, or Notify and Block blocking no categories (Suricata 6 and 8)
   - A turned-off finding needs a gateway that reports Suricata support (firmware 5.1.21+); UniFi Express is never flagged
   - **Fix it for me** moves Notify to Notify and Block, adds an excluded network (refused at the model's limit), or turns Intrusion Prevention on with the categories and networks UniFi Network picks itself, as a [Change Control](#change-control) plan; refused when the console does not return those defaults
