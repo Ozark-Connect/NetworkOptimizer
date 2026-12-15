@@ -2,7 +2,7 @@
   "id": "2.12.3",
   "kind": "whats-new",
   "title": "What's new in v2.12.3",
-  "summary": "A much faster Firmware Rollout pace",
+  "summary": "A much faster Firmware Rollout pace, and Intrusion Prevention checks in Security Audit",
   "steps": [
     {
       "id": "firmware-rollout-pace",
