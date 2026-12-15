@@ -92,6 +92,11 @@ export async function mount(card, dotNet, expanded, preset) {
     charts.addEventListener('latency-target-hover', state.onHover);
     state.onFilterCleared = () => { if (state.selected) select(state, null); };
     charts.addEventListener('latency-filter-cleared', state.onFilterCleared);
+    // A pick fades every other line, so a chip added beside it drew faded: let go once another target shows.
+    state.onFilterChanged = e => {
+        if (state.selected && e.detail.targetIds.some(id => id !== state.selected)) select(state, null);
+    };
+    charts.addEventListener('latency-filter-changed', state.onFilterChanged);
     state.observer = new IntersectionObserver(([entry]) => { state.visible = entry.isIntersecting; }, { threshold: 0 });
     state.observer.observe(card);
     state.media = window.matchMedia(PHONE);
@@ -142,6 +147,7 @@ export function unmount() {
     clearTimeout(state.drawRetry);
     state.charts.removeEventListener('latency-view', state.onView);
     state.charts.removeEventListener('latency-filter-cleared', state.onFilterCleared);
+    state.charts.removeEventListener('latency-filter-changed', state.onFilterChanged);
     state.charts.removeEventListener('latency-target-hover', state.onHover);
     state.observer.disconnect();
     state.media.removeEventListener('change', state.onMedia);

@@ -386,6 +386,7 @@ function renderBadges(container) {
                     group.ids.forEach(id => { visibility[id] = !groupVisible; });
                 }
             }
+            emitFilterChanged(container);
 
             updateChartVisibility();
             renderBadges(container);
@@ -503,6 +504,12 @@ export function currentMapView() {
 // The reader put every target back on the charts: the Path Map lets go of its pick with them.
 function emitFilterCleared(container) {
     container?.dispatchEvent(new CustomEvent('latency-filter-cleared'));
+}
+
+// The reader picked chips by hand: the Path Map lets go of a pick that no longer matches the lines drawn.
+function emitFilterChanged(container) {
+    const targetIds = targetMeta.filter(t => visibility[t.id] !== false).map(t => t.id);
+    container?.dispatchEvent(new CustomEvent('latency-filter-changed', { detail: { targetIds } }));
 }
 
 function emitTargetHover(ids) {
