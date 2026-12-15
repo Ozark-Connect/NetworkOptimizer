@@ -399,7 +399,29 @@ public class NetworkUpgradeDiffTests
         var doc = PlanBuilder.Build(SslBaseline(), SslUpgraded(), new PlanOptions());
 
         doc.Operations.Should().BeEmpty();
-        doc.Notes.Should().ContainSingle(n => n.Contains("not written. UniFi Network 11.2.48 no longer has this field."));
+        doc.RemovedFieldsVersion.Should().Be("11.2.48");
+        doc.RemovedFields.Should().ContainSingle().Which.Value.Fields.Should().ContainSingle();
+        doc.Notes.Should().NotContain(n => n.Contains("no longer has"), "the field shows once, in the Kept row");
+    }
+
+    [Fact]
+    public void ReturnToBaseline_AColumnRemovedFromEveryObject_IsOneRowForItsCollection()
+    {
+        var baseline = Versioned("11.1.65",
+            ("portconf", """{"_id":"p1","name":"Trunk","egress_rate_limit_kbps":100}"""),
+            ("portconf", """{"_id":"p2","name":"Cameras","egress_rate_limit_kbps":200}"""),
+            ("portconf", """{"_id":"p3","name":"Lab","egress_rate_limit_kbps":300}"""));
+        var upgraded = Versioned("11.2.48",
+            ("portconf", """{"_id":"p1","name":"Trunk"}"""),
+            ("portconf", """{"_id":"p2","name":"Cameras"}"""),
+            ("portconf", """{"_id":"p3","name":"Lab"}"""));
+
+        var doc = PlanBuilder.Build(baseline, upgraded, new PlanOptions());
+
+        doc.Operations.Should().BeEmpty();
+        var set = doc.RemovedFields.Should().ContainSingle().Which.Value;
+        set.Objects.Should().Be(3);
+        set.Fields.Should().ContainSingle();
     }
 
     [Fact]
