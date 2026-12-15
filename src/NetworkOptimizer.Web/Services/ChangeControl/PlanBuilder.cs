@@ -607,7 +607,8 @@ public static class PlanBuilder
         }
         // Display rows only; the write uses Body.
         update.Fields = ChangeDescriber.ForDisplay(update.Fields);
-        update.ChangeText = ChangeDescriber.ChangeText(diff, updateCtx, updateCtx);
+        // From the display rows, so the one-line text reads values as they do ("Notify (IDS)", not "ids").
+        update.ChangeText = ChangeDescriber.ChangeText(update.Fields);
         ApplyTags(update, diff);
         update.ManagementPath = diff.ManagementPath;
         update.WanPath = diff.WanPath;
