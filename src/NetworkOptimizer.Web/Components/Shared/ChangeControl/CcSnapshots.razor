@@ -59,7 +59,7 @@
     else
     {
         <div class="cc-phone-only">
-            <label class="cc-snap-card">
+            <label class="cc-snap-card @(_selected.Contains(Now) ? "is-selected" : null)">
                 <input type="checkbox" checked="@_selected.Contains(Now)" @onchange="() => ToggleSelect(Now)" />
                 <div>
                     <div class="cc-change-card-head"><b>Now</b><span>@IssueBadge(_list.LiveIssueCount, 0)</span></div>
@@ -68,7 +68,7 @@
             </label>
             @foreach (var s in Filtered().Take(_shown))
             {
-                <label class="cc-snap-card">
+                <label class="cc-snap-card @(_selected.Contains(s.Id) ? "is-selected" : null)">
                     <input type="checkbox" checked="@_selected.Contains(s.Id)" @onchange="() => ToggleSelect(s.Id)" />
                     <div>
                         <div class="cc-change-card-head">
@@ -110,7 +110,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    <tr>
+                    <tr class="@(_selected.Contains(Now) ? "cc-row-selected" : null)">
                         <td><label class="checkbox-label"><input type="checkbox" checked="@_selected.Contains(Now)" @onchange="() => ToggleSelect(Now)" /><span></span></label></td>
                         <td class="col-time">Now</td>
                         <td>Live config</td>
@@ -131,7 +131,7 @@
                     @RowError(Now)
                     @foreach (var s in Filtered().Take(_shown))
                     {
-                        <tr>
+                        <tr class="@(_selected.Contains(s.Id) ? "cc-row-selected" : null)">
                             <td><label class="checkbox-label"><input type="checkbox" checked="@_selected.Contains(s.Id)" @onchange="() => ToggleSelect(s.Id)" /><span></span></label></td>
                             <td class="col-time">@CcFormat.Time(DisplayTime, s.TakenAt)</td>
                             <td>

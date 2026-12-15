@@ -30994,6 +30994,17 @@ body:has(.top-bar-hidden) .btn-fit {
     margin-top: 2px;
 }
 
+/* A snapshot ticked for Compare: the app's selected-item color, with its edge drawn down the left of a row. */
+.change-control .cc-snap-card.is-selected,
+.change-control .data-table tr.cc-row-selected > td {
+    background: var(--selected-bg);
+}
+
+.change-control .cc-snap-card.is-selected,
+.change-control .data-table tr.cc-row-selected > td:first-child {
+    box-shadow: inset 2px 0 0 var(--primary-hover);
+}
+
 @media (max-width: 768px) {
     .change-control .cc-card-footer .btn {
         flex: 1 1 40%;
