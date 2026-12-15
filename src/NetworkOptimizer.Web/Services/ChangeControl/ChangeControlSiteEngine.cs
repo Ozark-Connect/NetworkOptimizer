@@ -56,6 +56,9 @@ public sealed class ChangeControlSiteEngine : BackgroundService
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan UnexplainedCfgQuiet = TimeSpan.FromMinutes(5);
+    // A NAT rule order write the console refused is tried again this much later, not every poll.
+    private static readonly TimeSpan NatRepairRetry = TimeSpan.FromHours(6);
+    private DateTime _natRepairAfter;
 
     private readonly string _slug;
     // The site's console zone, or null when not known; the daily snapshot runs on the site's hours.
@@ -364,9 +367,10 @@ public sealed class ChangeControlSiteEngine : BackgroundService
                 state.LastDailySnapshotAt = now;
             if (appChanged && taken.Ok && Evaluator != null)
                 await Evaluator.NetworkAppUpgradeSummaryAsync(_slug, state.NetworkAppVersion, appVersion, taken.Changes, ct);
-            if (taken.Ok)
-                await NumberNatRedirectsAsync(ct);
         }
+        // Every poll: a cached check, and a NAT read only when the latest Snapshot shows a rule to number.
+        if (snapshotOk)
+            await NumberNatRedirectsAsync(ct);
         if (dailyDue && Evaluator != null && hasAny)
             await Evaluator.DigestAsync(this, await CountIncidentsAfterChangesAsync(now, ct), ct);
         if (Evaluator != null)
@@ -402,11 +406,12 @@ public sealed class ChangeControlSiteEngine : BackgroundService
 
     /// <summary>
     /// Gives a DNS redirect DNAT rule with no rule_index one, after the highest (<see cref="NatRuleOrder"/>). Earlier
-    /// Fix it for me creates left it out, and Network 11.2 cannot read a NAT list holding such a rule. Runs after each
-    /// stored snapshot, so the daily one reaches every site while its NAT rules can still be read.
+    /// Fix it for me creates left it out, and Network 11.2 cannot read a NAT list holding such a rule. Runs every poll,
+    /// so it reaches every site while its NAT rules can still be read.
     /// </summary>
     internal async Task NumberNatRedirectsAsync(CancellationToken ct)
     {
+        if (DateTime.UtcNow < _natRepairAfter) return;
         try
         {
             var (latest, _) = await LatestStateAsync(ct);
@@ -429,9 +434,12 @@ public sealed class ChangeControlSiteEngine : BackgroundService
                 {
                     _logger.LogWarning("Change Control could not set the rule order on NAT rule {Rule} for site {Site}: HTTP {Status} {Error}",
                         name, _slug, response.Status, response.ErrorCode);
+                    _natRepairAfter = DateTime.UtcNow.Add(NatRepairRetry);
                     continue;
                 }
                 _logger.LogInformation("Change Control set rule order {Index} on NAT rule {Rule} for site {Site}", next, name, _slug);
+                // Keep the cached Snapshot in step, so the next poll does not read the NAT list again for it.
+                if (latest.Get("nat").FirstOrDefault(r => ConfigState.IdOf(r) == id) is { } cached) cached[NatRuleOrder.Field] = next;
                 _audit?.Log(AuditEventBuilder.FromSystem(AuditCategories.Action, AuditActions.ChangeControlNatRuleNumbered,
                     targetType: "nat", targetId: id, targetName: name, siteSlug: _slug,
                     details: new { rule_index = next, reason = "A NAT rule with no rule order cannot be read by UniFi Network 11.2" }));
@@ -441,6 +449,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Change Control could not check NAT rule order for site {Site}", _slug);
+            _natRepairAfter = DateTime.UtcNow.Add(NatRepairRetry);
         }
     }
 

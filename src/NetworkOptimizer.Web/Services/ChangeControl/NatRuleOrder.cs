@@ -36,14 +36,22 @@ public static class NatRuleOrder
     }
 
     /// <summary>
-    /// DNS redirect DNAT rules with no index. UniFi's own form always writes one, so these came through the API; each
-    /// redirect matches only its own Network, so numbering it after the others changes nothing it matches.
+    /// DNS redirect DNAT rules with no index, disabled ones too (Network 11.2 fails on any). UniFi's own form always
+    /// writes one, so these came through the API; each redirect matches only its own Network, so numbering it after the
+    /// others changes nothing it matches.
     /// </summary>
     public static List<JsonObject> UnnumberedRedirects(ConfigState live) =>
         live.Collections.ContainsKey("nat")
             ? live.Get("nat").Where(r => Index(r) == null && r["is_predefined"]?.ToString() != "true"
-                && r["in_interface"]?.ToString() is { Length: > 0 } && LockoutChecker.RedirectsDns(live, r)).ToList()
+                && r["in_interface"]?.ToString() is { Length: > 0 } && LockoutChecker.RedirectsDns(live, AsEnabled(r))).ToList()
             : [];
+
+    private static JsonObject AsEnabled(JsonObject rule)
+    {
+        var copy = (JsonObject)rule.DeepClone();
+        copy["enabled"] = true;
+        return copy;
+    }
 
     /// <summary>The update body that gives a rule its index: the rule as the write allowlist sends it, plus the index.</summary>
     public static JsonObject NumberedBody(ConfigCollectionDef def, JsonObject rule, int index)
