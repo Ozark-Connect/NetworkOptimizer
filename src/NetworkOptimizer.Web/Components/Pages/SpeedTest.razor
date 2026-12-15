@@ -2969,9 +2969,13 @@
     {
         if (isRunningTest || _batchRunning) return;
 
-        // Try saved devices first
+        // Try saved devices first. A hostname device's results are stored under the IP iperf3 connected to,
+        // so match those by name, as the device rows do.
         var savedDevice = devices.FirstOrDefault(d =>
-            d.Host.Equals(result.DeviceHost, StringComparison.OrdinalIgnoreCase));
+            d.Host.Equals(result.DeviceHost, StringComparison.OrdinalIgnoreCase))
+            ?? devices.FirstOrDefault(d =>
+                !string.IsNullOrEmpty(result.DeviceName) && d.Name.Equals(result.DeviceName, StringComparison.OrdinalIgnoreCase)
+                && !System.Net.IPAddress.TryParse(d.Host, out _));
         if (savedDevice != null)
         {
             await JS.InvokeVoidAsync("noScrollToRowIn", "saved-devices-test", savedDevice.Host);
