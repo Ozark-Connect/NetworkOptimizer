@@ -578,10 +578,11 @@ public sealed class ChangeControlSiteEngine : BackgroundService
 
     /// <summary>
     /// Whether the Security Audit must run again rather than inherit the previous count. A collection one side
-    /// could not read is skipped by the diff, yet its audit result differs: the audit ran without it.
+    /// could not read is skipped by the diff, yet its audit result differs: the audit ran without it. Take Snapshot
+    /// and the daily snapshot always run it, so an inherited result never outlives a day.
     /// </summary>
-    internal static bool AuditInputsChanged(ConfigDiff? diff) =>
-        diff == null || diff.PolicyOrder.Count > 0
+    internal static bool AuditInputsChanged(ConfigDiff? diff, ConfigSnapshotTrigger trigger) =>
+        diff == null || trigger is ConfigSnapshotTrigger.Manual or ConfigSnapshotTrigger.Daily || diff.PolicyOrder.Count > 0
         || ImpactAnalyzer.Triggers(diff.Objects.Select(o => o.Collection).Concat(diff.SkippedCollections));
 
     /// <summary>Whether a live read got nothing usable: no collection, or no networks.</summary>
@@ -662,7 +663,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
             var evaluated = changes.Count > 0 && (diff!.PolicyOrder.Count > 0 || ImpactAnalyzer.Triggers(recordable.Select(o => o.Collection)));
             if (Evaluator != null && !evaluated)
             {
-                var auditInputsChanged = AuditInputsChanged(diff);
+                var auditInputsChanged = AuditInputsChanged(diff, trigger);
                 CountInBackground(Evaluator, snapshot.Id, previousId, previous ?? live, live, auditInputsChanged, inUpgradeWindow);
             }
             Changed?.Invoke();

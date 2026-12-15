@@ -166,13 +166,19 @@ public class ConfigDiffEngineTests
         var unread = State(("nat", """{"_id":"r1","type":"DNAT"}"""));
         unread.Collections.Remove("nat");
         var read = State(("nat", """{"_id":"r1","type":"DNAT"}"""));
-        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(unread, read)).Should().BeTrue();
-        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(read, State(("nat", """{"_id":"r1","type":"DNAT"}""")))).Should().BeFalse();
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(unread, read), ConfigSnapshotTrigger.Change).Should().BeTrue();
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(read, State(("nat", """{"_id":"r1","type":"DNAT"}"""))), ConfigSnapshotTrigger.Change).Should().BeFalse();
 
         // A collection the audit does not read keeps the previous count.
         var noWlans = State();
         noWlans.Collections.Remove("wlanconf");
-        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(noWlans, State())).Should().BeFalse();
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(noWlans, State()), ConfigSnapshotTrigger.Change).Should().BeFalse();
+
+        // Take Snapshot and the daily snapshot audit afresh, so a result inherited from a bad read cannot persist.
+        var same = ConfigDiffEngine.Compare(State(), State());
+        ChangeControlSiteEngine.AuditInputsChanged(same, ConfigSnapshotTrigger.Manual).Should().BeTrue();
+        ChangeControlSiteEngine.AuditInputsChanged(same, ConfigSnapshotTrigger.Daily).Should().BeTrue();
+        ChangeControlSiteEngine.AuditInputsChanged(same, ConfigSnapshotTrigger.Change).Should().BeFalse();
     }
 
     [Fact]
