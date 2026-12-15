@@ -453,7 +453,8 @@ public class ChannelRecommendationService
         Dictionary<string, IReadOnlyList<ClientRateSample>>? clientRates = null,
         Dictionary<string, Dictionary<int, double>>? historicalCredibility = null,
         Dictionary<string, Dictionary<int, double>>? historicalNoiseFloor = null,
-        Dictionary<string, RadioWidthEvidence>? widthEvidence = null)
+        Dictionary<string, RadioWidthEvidence>? widthEvidence = null,
+        IReadOnlyDictionary<(string ObserverMac, string SourceMac), int>? rememberedSiblingSignals = null)
     {
         var opts = options ?? new RecommendationOptions();
 
@@ -556,10 +557,10 @@ public class ChannelRecommendationService
             graph.ScanChannelData[i] = new Dictionary<(int, int), (int, int?)>();
         }
 
-        // Build pairwise internal interference weights, from what each AP's scan heard of its
-        // siblings where it heard them, else from placement.
+        // Build pairwise internal interference weights: the stronger of what the scans heard of
+        // each sibling (live or remembered) and what placement models.
         var bandStr = band.ToPropagationBand();
-        var heard = MeasureSiblingSignals(bandAps, band, scanResults);
+        var heard = MeasureSiblingSignals(bandAps, band, scanResults, rememberedSiblingSignals);
         int? Heard(int observer, int source) => heard.TryGetValue((observer, source), out var s) ? s : null;
         for (int i = 0; i < n; i++)
         {
@@ -2435,11 +2436,11 @@ public class ChannelRecommendationService
     /// Compute internal interference weights between two APs. Returns the symmetric worst-case
     /// weight (for mutual contention), plus the two directional weights: Forward = ap1's signal
     /// reaching ap2 (ap1 as aggressor at ap2), Reverse = ap2's signal reaching ap1, and the
-    /// measured signals behind them (null when the weights come from the model or the default).
-    /// A direction a scan measured wins over the placement model, which misses paths around
-    /// buildings (outdoor APs with line of sight to each other read 30 dB stronger than modeled).
-    /// A direction with no measurement takes the reverse one: path loss is reciprocal, so only
-    /// the two radios' transmit power differs (antenna gain counts at both ends and cancels).
+    /// measured signals behind them (null where no scan heard the pair).
+    /// Each direction takes the stronger of the propagation model and the measurement: the model
+    /// misses paths around buildings (outdoor APs with line of sight read 30 dB stronger than
+    /// modeled), and a measurement can be one weak off-channel sample, so neither lowers the other.
+    /// An unplaced pair has no model, so a measurement replaces the conservative default.
     /// </summary>
     private (double Symmetric, double Forward, double Reverse, double? ForwardDbm, double? ReverseDbm) ComputeInternalWeight(
         AccessPointSnapshot ap1, AccessPointSnapshot ap2,
@@ -2447,27 +2448,23 @@ public class ChannelRecommendationService
         ApPropagationContext? propContext,
         int? measured1to2 = null, int? measured2to1 = null)
     {
+        // A pair heard one way takes the reverse too: path loss is reciprocal, so only the two
+        // radios' transmit power differs (antenna gain counts at both ends and cancels).
+        double? meas12 = null, meas21 = null;
         if (measured1to2 is not null || measured2to1 is not null)
         {
             var txDelta = (ap1.Radios.FirstOrDefault(r => r.Band == band)?.TxPower is int tx1 &&
                            ap2.Radios.FirstOrDefault(r => r.Band == band)?.TxPower is int tx2) ? tx1 - tx2 : 0;
-            var s12 = measured1to2 ?? measured2to1!.Value + txDelta;
-            var s21 = measured2to1 ?? measured1to2!.Value - txDelta;
-            var worst = Math.Max(s12, s21);
-            _logger.LogDebug(
-                "[ChannelRec] Internal weight {AP1} <-> {AP2}: signal {S1to2}/{S2to1} dBm, worst={Worst} dBm, weight={Weight:F3} ({Source})",
-                ap1.Name, ap2.Name, s12, s21, worst, ChannelSpanHelper.SignalToInterferenceWeight(worst),
-                measured1to2 is not null && measured2to1 is not null ? "measured" : "measured one way, reciprocal");
-            return (
-                ChannelSpanHelper.SignalToInterferenceWeight(worst),
-                ChannelSpanHelper.SignalToInterferenceWeight(s12),
-                ChannelSpanHelper.SignalToInterferenceWeight(s21),
-                s12, s21);
+            meas12 = measured1to2 ?? measured2to1!.Value + txDelta;
+            meas21 = measured2to1 ?? measured1to2!.Value - txDelta;
         }
+        var measuredSource = measured1to2 is not null && measured2to1 is not null ? "measured" : "measured one way, reciprocal";
 
         var mac1 = ap1.Mac.ToLowerInvariant();
         var mac2 = ap2.Mac.ToLowerInvariant();
 
+        double model12, model21;
+        string modelSource;
         if (propContext != null &&
             propContext.ApsByMac.TryGetValue(mac1, out var prop1) &&
             propContext.ApsByMac.TryGetValue(mac2, out var prop2))
@@ -2489,54 +2486,85 @@ public class ChannelRecommendationService
                     segmentsByFloor[floor] = _propagationService.PrecomputeWallSegments(walls);
             }
 
-            // Compute signal in both directions, use worst case
+            // Compute signal in both directions
             var freqMhz = Data.MaterialAttenuation.GetCenterFrequencyMhz(bandStr);
             // Each end is an AP: the ray ends at its height, not a client's.
-            var signal1to2 = _propagationService.ComputeSignalAtPoint(
+            model12 = _propagationService.ComputeSignalAtPoint(
                 p1, p2.Latitude, p2.Longitude, p2.Floor,
                 bandStr, freqMhz, segmentsByFloor, propContext.Buildings,
                 receiverHeightM: PropagationService.ResolveApHeight(p2));
-            var signal2to1 = _propagationService.ComputeSignalAtPoint(
+            model21 = _propagationService.ComputeSignalAtPoint(
                 p2, p1.Latitude, p1.Longitude, p1.Floor,
                 bandStr, freqMhz, segmentsByFloor, propContext.Buildings,
                 receiverHeightM: PropagationService.ResolveApHeight(p1));
-
-            var worstSignal = (int)Math.Max(signal1to2, signal2to1);
-
-            _logger.LogDebug(
-                "[ChannelRec] Internal weight {AP1} <-> {AP2}: signal {S1to2:F0}/{S2to1:F0} dBm, worst={Worst} dBm, weight={Weight:F3} (propagation)",
-                ap1.Name, ap2.Name, signal1to2, signal2to1, worstSignal,
-                ChannelSpanHelper.SignalToInterferenceWeight(worstSignal));
-
-            return (
-                ChannelSpanHelper.SignalToInterferenceWeight(worstSignal),
-                ChannelSpanHelper.SignalToInterferenceWeight((int)signal1to2),
-                ChannelSpanHelper.SignalToInterferenceWeight((int)signal2to1),
-                null, null);
+            modelSource = "propagation";
+        }
+        else if (meas12 is not null)
+        {
+            // One or both unplaced: the measurement stands in for the default.
+            model12 = double.NegativeInfinity;
+            model21 = double.NegativeInfinity;
+            modelSource = "unplaced";
+        }
+        else
+        {
+            // One or both unplaced and unheard - use conservative default (symmetric)
+            model12 = DefaultUnplacedSignalDbm;
+            model21 = DefaultUnplacedSignalDbm;
+            modelSource = "default, unplaced";
         }
 
-        // One or both unplaced - use conservative default (symmetric)
-        var defaultWeight = ChannelSpanHelper.SignalToInterferenceWeight(DefaultUnplacedSignalDbm);
-        _logger.LogDebug(
-            "[ChannelRec] Internal weight {AP1} <-> {AP2}: weight={Weight:F3} (default, unplaced)",
-            ap1.Name, ap2.Name, defaultWeight);
+        var s12 = Math.Max(model12, meas12 ?? double.NegativeInfinity);
+        var s21 = Math.Max(model21, meas21 ?? double.NegativeInfinity);
+        var worstSignal = (int)Math.Max(s12, s21);
+        var source = meas12 is null ? modelSource
+            : s12 > model12 || s21 > model21 ? $"{measuredSource}, over {modelSource}"
+            : $"{modelSource}, over {measuredSource}";
 
-        return (defaultWeight, defaultWeight, defaultWeight, null, null);
+        _logger.LogDebug(
+            "[ChannelRec] Internal weight {AP1} <-> {AP2}: signal {S1to2:F0}/{S2to1:F0} dBm, worst={Worst} dBm, weight={Weight:F3} ({Source}; model {M1to2:F0}/{M2to1:F0}, measured {Me1to2}/{Me2to1})",
+            ap1.Name, ap2.Name, s12, s21, worstSignal,
+            ChannelSpanHelper.SignalToInterferenceWeight(worstSignal), source,
+            model12, model21, meas12?.ToString("F0") ?? "-", meas21?.ToString("F0") ?? "-");
+
+        return (
+            ChannelSpanHelper.SignalToInterferenceWeight(worstSignal),
+            ChannelSpanHelper.SignalToInterferenceWeight((int)s12),
+            ChannelSpanHelper.SignalToInterferenceWeight((int)s21),
+            meas12, meas21);
     }
 
     /// <summary>
     /// The strongest signal each AP's scan heard from each sibling on this band, keyed
     /// (observer index, source index). Reads site-BSSID sightings only; an AP's own BSSIDs are skipped.
+    /// Each pair takes the stronger of the live sighting and the remembered one (recent days'
+    /// strongest), so one snapshot that missed a pair or caught a weak sample never lowers it.
     /// </summary>
     private static Dictionary<(int Observer, int Source), int> MeasureSiblingSignals(
-        List<AccessPointSnapshot> bandAps, RadioBand band, List<ChannelScanResult>? scanResults)
+        List<AccessPointSnapshot> bandAps, RadioBand band, List<ChannelScanResult>? scanResults,
+        IReadOnlyDictionary<(string ObserverMac, string SourceMac), int>? remembered = null)
     {
         var result = new Dictionary<(int, int), int>();
-        if (scanResults == null) return result;
 
         var macToIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < bandAps.Count; i++)
             macToIndex[bandAps[i].Mac] = i;
+
+        if (remembered != null)
+        {
+            var live = MeasureSiblingSignals(bandAps, band, scanResults);
+            foreach (var ((observerMac, sourceMac), signal) in remembered)
+            {
+                if (!macToIndex.TryGetValue(observerMac, out var o) || !macToIndex.TryGetValue(sourceMac, out var s) || o == s) continue;
+                result[(o, s)] = signal;
+            }
+            foreach (var (key, signal) in live)
+                if (!result.TryGetValue(key, out var kept) || signal > kept)
+                    result[key] = signal;
+            return result;
+        }
+
+        if (scanResults == null) return result;
 
         foreach (var scan in scanResults.Where(s => s.Band == band))
         {

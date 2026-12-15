@@ -1294,6 +1294,31 @@ public class WiFiOptimizerService : IWiFiScanService
     }
 
     /// <summary>
+    /// The remembered AP-to-AP signal per band: each (observer, source) pair's strongest sighting
+    /// over the recent window. Null on any failure, which leaves the engine on the live scans alone.
+    /// </summary>
+    private async Task<Dictionary<RadioBand, Dictionary<(string ObserverMac, string SourceMac), int>>?> GetRememberedSiblingSignalsAsync()
+    {
+        try
+        {
+            var rows = await _channelMemoryRepository.GetSiblingSignalsSinceAsync(
+                DateTime.UtcNow - ChannelMemoryHelper.SiblingSignalMemoryWindow);
+            return rows
+                .GroupBy(r => RadioBandExtensions.FromUniFiCode(r.Band))
+                .Where(g => g.Key != RadioBand.Unknown)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.GroupBy(r => (r.ObserverMac, r.SourceMac))
+                          .ToDictionary(p => p.Key, p => p.Max(r => r.SignalDbm)));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to load remembered AP-to-AP signals");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Fold the persisted long-term neighbor memory into the pooled scan results (see
     /// <see cref="ChannelMemoryHelper.MergeRememberedNeighbors"/>). Used by the channel
     /// recommendation only; degrades gracefully to the live-only picture on any failure.
@@ -1888,6 +1913,7 @@ public class WiFiOptimizerService : IWiFiScanService
             // Fetch historical radio stats paired with channel change events (UniFi metrics
             // window + persisted long-term outcome memory) and soak-period state
             var historicalContext = await GetHistoricalContextAsync(aps);
+            var siblingSignals = await GetRememberedSiblingSignalsAsync();
 
             // What clients actually achieved per channel. Entirely optional - any failure leaves
             // this null and the recommender scores exactly as it did before it existed.
@@ -1916,7 +1942,8 @@ public class WiFiOptimizerService : IWiFiScanService
                         clientRates?.GetValueOrDefault(band),
                         historicalContext?.Credibility.GetValueOrDefault(band),
                         historicalContext?.NoiseFloor.GetValueOrDefault(band),
-                        BuildWidthEvidence(aps, clients, band));
+                        BuildWidthEvidence(aps, clients, band),
+                        siblingSignals?.GetValueOrDefault(band));
 
                     var plan = _channelRecommendationService.Optimize(
                         graph, band, regulatoryData, bandOptions, hasBuildingData);
