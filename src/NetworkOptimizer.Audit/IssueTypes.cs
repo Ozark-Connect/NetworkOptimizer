@@ -58,6 +58,14 @@ public static class IssueTypes
     public const string UpnpNonHomeNetwork = "UPNP_NON_HOME_NETWORK";
     public const string UpnpPrivilegedPort = "UPNP_PRIVILEGED_PORT";
     public const string UpnpPortsExposed = "UPNP_PORTS_EXPOSED";
+
+    // CyberSecure Intrusion Prevention: the ips setting, then the gateway's own Suricata state
+    public const string IpsOff = "IPS_OFF";
+    public const string IpsNotifyOnly = "IPS_NOTIFY_ONLY";
+    public const string IpsNetworkExcluded = "IPS_NETWORK_EXCLUDED";
+    public const string IpsNotRunning = "IPS_NOT_RUNNING";
+    public const string IpsNetworkNotInspected = "IPS_NETWORK_NOT_INSPECTED";
+    public const string IpsNotBlocking = "IPS_NOT_BLOCKING";
     public const string StaticPortForward = "STATIC_PORT_FORWARD";
     public const string StaticPrivilegedPort = "STATIC_PRIVILEGED_PORT";
 

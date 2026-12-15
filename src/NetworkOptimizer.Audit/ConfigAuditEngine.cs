@@ -335,6 +335,7 @@ public class ConfigAuditEngine
         await ExecutePhase5b_AnalyzeDnsSecurityAsync(ctx);
         ExecutePhase5c_AnalyzeUpnpSecurity(ctx);
         ExecutePhase5c2_AnalyzeNetwork11Features(ctx);
+        ExecutePhase5c3_AnalyzeIntrusionPrevention(ctx);
         ExecutePhase5d_AnalyzeThreatExposure(ctx);
         ExecutePhase5e_AnalyzeConsoleAccess(ctx);
         ExecutePhase5f_AnalyzeGatewayFirewall(ctx);
@@ -1102,6 +1103,20 @@ public class ConfigAuditEngine
         var automationIssues = PortAutomationAnalyzer.Analyze(ctx.PortAutomations, ctx.PortProfiles, ctx.Networks, gatewayName);
         ctx.AllIssues.AddRange(automationIssues);
         if (automationIssues.Count > 0) _logger.LogInformation("Found {IssueCount} Port Automation issues", automationIssues.Count);
+    }
+
+    /// <summary>
+    /// Phase 5c3: CyberSecure Intrusion Prevention, from the ips setting and, with gateway SSH, the gateway's Suricata.
+    /// </summary>
+    private void ExecutePhase5c3_AnalyzeIntrusionPrevention(AuditContext ctx)
+    {
+        var gatewayName = ctx.Switches.FirstOrDefault(s => s.IsGateway)?.Name ?? "Gateway";
+        var issues = IntrusionPreventionAnalyzer.Analyze(
+            IntrusionPreventionAnalyzer.ReadSetting(ctx.SettingsData),
+            IntrusionPreventionAnalyzer.ReadGateway(ctx.DeviceData, gatewayName),
+            ctx.Networks, ctx.NetworkConfigs, ctx.GatewayFirewall?.Ips);
+        ctx.AllIssues.AddRange(issues);
+        if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} Intrusion Prevention issues", issues.Count);
     }
 
     /// <summary>

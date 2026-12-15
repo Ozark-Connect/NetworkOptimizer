@@ -53,6 +53,16 @@ public class UniFiNetworkConfig
     [JsonConverter(typeof(FlexibleBoolConverter))]
     public bool VlanEnabled { get; set; }
 
+    /// <summary>Who routes the network: "default" (the gateway) or "switch" (a Layer 3 switch). Absent means the gateway.</summary>
+    [JsonPropertyName("gateway_type")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? GatewayType { get; set; }
+
+    /// <summary>An SD-WAN underlay network, which UniFi Network does not offer for Intrusion Prevention.</summary>
+    [JsonPropertyName("sdwan_underlay")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
+    public bool SdwanUnderlay { get; set; }
+
     [JsonPropertyName("vlan")]
     [JsonConverter(typeof(FlexibleIntConverter))]
     public int? Vlan { get; set; }
