@@ -560,7 +560,8 @@ else
 {
     @* ---- Landing ---- *@
     <div class="card" data-tour="firmware-rollout">
-        <div class="card-body firmware-rollout-landing">
+        @* With no Pace field on the page (Autopilot off, or below Site Admin), the tour's Pace step lands here. *@
+        <div class="card-body firmware-rollout-landing" data-tour="@(PaceFieldShown ? null : "firmware-pace")">
             @if (_settings?.Mode == FirmwareRolloutMode.Autopilot)
             {
                 @if (_autopilotHold != null)
@@ -1050,8 +1051,15 @@ else
 
     private UniFiConnectionService? _connection;
 
+    private bool _isSiteAdmin;
+
+    /// <summary>Whether the landing page renders the Autopilot Configuration card's Pace field.</summary>
+    private bool PaceFieldShown => _isSiteAdmin && _settings?.Mode == FirmwareRolloutMode.Autopilot && _preview != null;
+
     protected override async Task OnInitializedAsync()
     {
+        if (AuthState != null)
+            _isSiteAdmin = (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteAdmin)).Succeeded;
         _connection = ConnectionRegistry.GetFor(SiteContext.Slug);
         _connection.OnConnectionChanged += OnConnectionChanged;
         // History needs none of the rollout state, so it shows while the slower reads (Autopilot preview) run.
