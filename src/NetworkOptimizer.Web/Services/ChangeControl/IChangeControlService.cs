@@ -192,10 +192,13 @@ public interface IChangeControlService
     [AuditAction(AuditActions.ChangeControlPlanSaved, TargetType = "config_plan")]
     Task<int> BuildZonePlanAsync(ZoneChoices choices, int? replaces = null, CancellationToken cancellationToken = default);
 
-    /// <summary>Fix it for me: builds the plan that fixes a Security Audit finding (DnsFixes.Types). Throws when there is nothing to fix.</summary>
+    /// <summary>
+    /// Fix it for me: builds the plan that fixes a Security Audit finding (DnsFixes.Types, IpsFixes.Types). <paramref name="target"/>
+    /// is the finding's network id for a per-network finding. Throws when there is nothing to fix or the fix is refused.
+    /// </summary>
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.ChangeControlPlanSaved, TargetType = "config_plan")]
-    Task<int> BuildAuditFixPlanAsync(string issueType, CancellationToken cancellationToken = default);
+    Task<int> BuildAuditFixPlanAsync(string issueType, string? target = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Builds a plan that translates a legacy-firewall snapshot's rules into zone policies on this

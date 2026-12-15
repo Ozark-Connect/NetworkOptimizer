@@ -2062,6 +2062,7 @@ public partial class AuditService : IAuditScanService
                         + Audit.Models.IpFamilyText.Suffix(Audit.Models.IpFamilyText.IsIpv6Only(issue.Metadata)),
                 Description = issue.Message,
                 DismissalScope = GetDismissalScope(issue),
+                NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
                 Recommendation = issue.RecommendedAction ?? GetDefaultRecommendation(issue.Type),
                 ActionHref = ActionHrefFor(issue, _siteContext.Slug),
                 ActionLabel = ActionHrefFor(issue, _siteContext.Slug) == null ? null : "Upgrade Agent",
@@ -2793,6 +2794,8 @@ public class AuditIssue
     /// Stable identity text for the dismissal key when <see cref="Description"/> carries live counts.
     /// </summary>
     public string? DismissalScope { get; set; }
+    /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
+    public string? NetworkId { get; set; }
     public string Recommendation { get; set; } = "";
     public string? DeviceName { get; set; }
     public string? DeviceMac { get; set; }

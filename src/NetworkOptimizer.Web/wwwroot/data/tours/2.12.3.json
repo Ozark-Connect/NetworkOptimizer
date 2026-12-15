@@ -15,6 +15,17 @@
       "listLabel": "Fast now upgrades each level of a site together",
       "body": "Every **Pace** is faster. **Fast** now upgrades each level of the site at once, mesh APs included, so Wi-Fi can drop across the site while a wave reboots. **Balanced** now upgrades mesh APs several at a time. If you had **Fast**, you are on **Balanced** now.\n\nA model's canary is never an offline device, and if it goes offline before its turn, an online device of the same model takes over.",
       "placement": "top"
+    },
+    {
+      "id": "security-audit-intrusion-prevention",
+      "level": "minor",
+      "url": "/audit",
+      "selector": "[data-tour=\"ips-finding\"]",
+      "optional": true,
+      "title": "CyberSecure Intrusion Prevention",
+      "listLabel": "Security Audit checks that Intrusion Prevention is on and blocking",
+      "body": "Security Audit now flags Intrusion Prevention when it is off, set to Notify only, or leaving out a network. With Gateway SSH, it also checks that the gateway inspects every selected network.\n\n**Fix it for me** builds the change as a Change Control plan for you to review.",
+      "placement": "top"
     }
   ]
 }

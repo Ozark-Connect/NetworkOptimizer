@@ -135,19 +135,27 @@ public static class IntrusionPreventionAnalyzer
         var result = new List<RoutedNetwork>();
         foreach (var network in networks)
         {
-            if (!byId.TryGetValue(network.Id, out var config) || !config.Enabled || !network.Enabled)
-                continue;
-            if (config.Purpose is not ("corporate" or "guest") || config.SdwanUnderlay)
-                continue;
-            if (string.Equals(config.GatewayType, "switch", StringComparison.OrdinalIgnoreCase))
-                continue;
-            var vlan = config.VlanEnabled && config.Vlan is > 0 ? config.Vlan.Value : 0;
-            if (vlan == InterVlanRoutingVlan)
-                continue;
-            result.Add(new RoutedNetwork(network, vlan == 0 ? "br0" : $"br{vlan}"));
+            if (network.Enabled && byId.TryGetValue(network.Id, out var config) && IsSelectable(config))
+                result.Add(new RoutedNetwork(network, BridgeOf(config)));
         }
         return result;
     }
+
+    /// <summary>
+    /// UniFi Network's Selected Networks picker offers this network (corporate or guest, not inter-VLAN routing, not an
+    /// SD-WAN underlay), it is enabled, and the gateway routes it rather than a Layer 3 switch.
+    /// </summary>
+    public static bool IsSelectable(UniFiNetworkConfig config) =>
+        config.Enabled
+        && config.Purpose is ("corporate" or "guest")
+        && !config.SdwanUnderlay
+        && !string.Equals(config.GatewayType, "switch", StringComparison.OrdinalIgnoreCase)
+        && VlanOf(config) != InterVlanRoutingVlan;
+
+    /// <summary>The gateway bridge Suricata captures for this network: <c>br0</c> untagged, <c>brN</c> for VLAN N.</summary>
+    public static string BridgeOf(UniFiNetworkConfig config) => VlanOf(config) is var vlan and > 0 ? $"br{vlan}" : "br0";
+
+    private static int VlanOf(UniFiNetworkConfig config) => config.VlanEnabled && config.Vlan is > 0 ? config.Vlan.Value : 0;
 
     private static IEnumerable<AuditIssue> GatewayChecks(IntrusionPreventionSetting setting, string gatewayName,
         GatewayIpsState state, List<RoutedNetwork> selectedRouted)
