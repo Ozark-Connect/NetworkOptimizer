@@ -365,6 +365,8 @@ public sealed class ChangeControlSiteEngine : BackgroundService
                 state.LastDailySnapshotAt = now;
             if (appChanged && taken.Ok && Evaluator != null)
                 await Evaluator.NetworkAppUpgradeSummaryAsync(_slug, state.NetworkAppVersion, appVersion, taken.Changes, ct);
+            if (taken.Ok)
+                await NumberNatRedirectsAsync(ct);
         }
         if (dailyDue && Evaluator != null && hasAny)
             await Evaluator.DigestAsync(this, await CountIncidentsAfterChangesAsync(now, ct), ct);
@@ -397,6 +399,50 @@ public sealed class ChangeControlSiteEngine : BackgroundService
 
         if (state.LastRetentionAt == null || now - state.LastRetentionAt > TimeSpan.FromHours(6))
             await RunRetentionAsync(settings, state, now, ct);
+    }
+
+    /// <summary>
+    /// Gives a DNS redirect DNAT rule with no rule_index one, after the highest (<see cref="NatRuleOrder"/>). Earlier
+    /// Fix it for me creates left it out, and Network 11.2 cannot read a NAT list holding such a rule. Runs after each
+    /// stored snapshot, so the daily one reaches every site while its NAT rules can still be read.
+    /// </summary>
+    internal async Task NumberNatRedirectsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var (latest, _) = await LatestStateAsync(ct);
+            if (latest == null || NatRuleOrder.UnnumberedRedirects(latest).Count == 0) return;
+            // The snapshot can predate a write made here: decide on the console's rules as they are now.
+            var def = ConfigCollections.Get("nat")!;
+            var read = await _api.SendAsync(def.Scope, HttpMethod.Get, def.ReadPath, null, ct);
+            if (!read.IsSuccess || JsonNode.Parse(read.Body) is not JsonArray rules) return;
+            var now = latest.Clone();
+            now.Collections["nat"] = rules.OfType<JsonObject>().ToList();
+            var unnumbered = NatRuleOrder.UnnumberedRedirects(now);
+            var next = NatRuleOrder.Next(now.Get("nat"));
+            foreach (var rule in unnumbered)
+            {
+                var id = ConfigState.IdOf(rule);
+                var name = ConfigState.DisplayName(def, rule);
+                var body = NatRuleOrder.NumberedBody(def, rule, next);
+                var response = await _api.SendAsync(def.Scope, def.Write!.UpdateMethod, def.Write.UpdatePath!.Replace("{id}", id), body.ToJsonString(), ct);
+                if (!response.IsSuccess)
+                {
+                    _logger.LogWarning("Change Control could not set the rule order on NAT rule {Rule} for site {Site}: HTTP {Status} {Error}",
+                        name, _slug, response.Status, response.ErrorCode);
+                    continue;
+                }
+                _logger.LogInformation("Change Control set rule order {Index} on NAT rule {Rule} for site {Site}", next, name, _slug);
+                _audit?.Log(AuditEventBuilder.FromSystem(AuditCategories.Action, AuditActions.ChangeControlNatRuleNumbered,
+                    targetType: "nat", targetId: id, targetName: name, siteSlug: _slug,
+                    details: new { rule_index = next, reason = "A NAT rule with no rule order cannot be read by UniFi Network 11.2" }));
+                next++;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Change Control could not check NAT rule order for site {Site}", _slug);
+        }
     }
 
     /// <summary>Linked incidents in the last day that started within two hours after a config change.</summary>
