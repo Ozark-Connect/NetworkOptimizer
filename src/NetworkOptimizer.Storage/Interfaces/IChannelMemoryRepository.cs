@@ -119,10 +119,10 @@ public interface IChannelMemoryRepository
 
     /// <summary>
     /// Delete outcome buckets and change records older than the retention window, and neighbor
-    /// sightings unseen for longer than their (shorter) retention. The most recent change record
-    /// per (AP, band) is always kept - it carries the last known config.
+    /// sightings and AP-to-AP signal days past their own (shorter) retentions. The most recent
+    /// change record per (AP, band) is always kept - it carries the last known config.
     /// </summary>
-    Task PruneAsync(int retentionDays, int neighborRetentionDays, CancellationToken cancellationToken = default);
+    Task PruneAsync(int retentionDays, int neighborRetentionDays, int siblingSignalRetentionDays, CancellationToken cancellationToken = default);
 
     /// <summary>End of the window the collector last aggregated, or null if it has never run.</summary>
     Task<DateTime?> GetCollectionWatermarkAsync(CancellationToken cancellationToken = default);

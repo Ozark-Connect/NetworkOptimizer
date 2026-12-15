@@ -1295,9 +1295,10 @@ public class WiFiOptimizerService : IWiFiScanService
 
     /// <summary>
     /// The remembered AP-to-AP signal per band: each (observer, source) pair's strongest sighting
-    /// over the recent window. Null on any failure, which leaves the engine on the live scans alone.
+    /// over the recent window, and how many days it was heard on. Null on any failure, which
+    /// leaves the engine on the live scans alone.
     /// </summary>
-    private async Task<Dictionary<RadioBand, Dictionary<(string ObserverMac, string SourceMac), int>>?> GetRememberedSiblingSignalsAsync()
+    private async Task<Dictionary<RadioBand, Dictionary<(string ObserverMac, string SourceMac), RememberedSiblingSignal>>?> GetRememberedSiblingSignalsAsync()
     {
         try
         {
@@ -1309,7 +1310,8 @@ public class WiFiOptimizerService : IWiFiScanService
                 .ToDictionary(
                     g => g.Key,
                     g => g.GroupBy(r => (r.ObserverMac, r.SourceMac))
-                          .ToDictionary(p => p.Key, p => p.Max(r => r.SignalDbm)));
+                          .ToDictionary(p => p.Key, p => new RememberedSiblingSignal(
+                              p.Max(r => r.SignalDbm), p.Select(r => r.BucketDate).Distinct().Count())));
         }
         catch (Exception ex)
         {

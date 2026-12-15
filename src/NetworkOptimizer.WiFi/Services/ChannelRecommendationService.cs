@@ -454,7 +454,7 @@ public class ChannelRecommendationService
         Dictionary<string, Dictionary<int, double>>? historicalCredibility = null,
         Dictionary<string, Dictionary<int, double>>? historicalNoiseFloor = null,
         Dictionary<string, RadioWidthEvidence>? widthEvidence = null,
-        IReadOnlyDictionary<(string ObserverMac, string SourceMac), int>? rememberedSiblingSignals = null)
+        IReadOnlyDictionary<(string ObserverMac, string SourceMac), RememberedSiblingSignal>? rememberedSiblingSignals = null)
     {
         var opts = options ?? new RecommendationOptions();
 
@@ -470,6 +470,7 @@ public class ChannelRecommendationService
             InternalWeights = new double[n, n],
             DirectionalWeights = new double[n, n],
             SiblingSignalDbm = new double?[n, n],
+            RawScanChannelData = new Dictionary<(int, int), (int, int?)>[n],
             ExternalLoad = new Dictionary<int, double>[n],
             ExternalNeighbors = new Dictionary<(int Channel, int Width), double>[n],
             DirectlyObservedChannels = new HashSet<int>[n],
@@ -555,6 +556,7 @@ public class ChannelRecommendationService
             graph.DirectlyObservedChannels[i] = new HashSet<int>();
             graph.HistoricallyObservedChannels[i] = new Dictionary<int, double>();
             graph.ScanChannelData[i] = new Dictionary<(int, int), (int, int?)>();
+            graph.RawScanChannelData[i] = new Dictionary<(int, int), (int, int?)>();
         }
 
         // Build pairwise internal interference weights: the stronger of what the scans heard of
@@ -562,13 +564,18 @@ public class ChannelRecommendationService
         var bandStr = band.ToPropagationBand();
         var heard = MeasureSiblingSignals(bandAps, band, scanResults, rememberedSiblingSignals);
         int? Heard(int observer, int source) => heard.TryGetValue((observer, source), out var s) ? s : null;
+        int DaysHeard(int observer, int source) =>
+            rememberedSiblingSignals != null &&
+            rememberedSiblingSignals.TryGetValue((bandAps[observer].Mac.ToLowerInvariant(), bandAps[source].Mac.ToLowerInvariant()), out var m)
+                ? m.DaysHeard : 0;
         for (int i = 0; i < n; i++)
         {
             for (int j = i + 1; j < n; j++)
             {
                 var w = ComputeInternalWeight(
                     bandAps[i], bandAps[j], band, bandStr, propContext,
-                    measured1to2: Heard(j, i), measured2to1: Heard(i, j));
+                    measured1to2: Heard(j, i), measured2to1: Heard(i, j),
+                    measuredMayLower: Math.Max(DaysHeard(i, j), DaysHeard(j, i)) >= ChannelMemoryHelper.SiblingSignalMinDaysToLower);
                 graph.InternalWeights[i, j] = w.Symmetric;
                 graph.InternalWeights[j, i] = w.Symmetric;
                 // Directional [aggressor, victim]: Forward is i's signal at j, Reverse is j's at i.
@@ -1851,7 +1858,13 @@ public class ChannelRecommendationService
 
         // Noise-floor arm: the AP's OWN scan of each channel (ambient, uncontaminated by own traffic).
         // Higher (less negative) dBm = louder = worse.
-        var curNf = ScanOverSpan(graph, band, apIndex, node.CurrentChannel, node.CurrentWidth)?.NoiseFloor;
+        // Where a sibling explained the current channel's reading and no outside network stands in,
+        // the raw reading bounds it from above: a high bound only makes this arm harder to trip.
+        var curNf = ScanOverSpan(graph, band, apIndex, node.CurrentChannel, node.CurrentWidth)?.NoiseFloor
+            ?? (apIndex < graph.RawScanChannelData.Length
+                ? ScanOverSpan(graph.RawScanChannelData[apIndex], node.CurrentChannel, node.CurrentWidth,
+                    SpanFor(band, node, node.CurrentChannel, node.CurrentWidth))?.NoiseFloor
+                : null);
         var recNf = ScanOverSpan(graph, band, apIndex, recChannel, recWidth)?.NoiseFloor;
         var noiseFloorArm = curNf is int cnf && recNf is int rnf &&
             rnf >= ElevatedNoiseFloorDbm &&
@@ -2440,13 +2453,14 @@ public class ChannelRecommendationService
     /// Each direction takes the stronger of the propagation model and the measurement: the model
     /// misses paths around buildings (outdoor APs with line of sight read 30 dB stronger than
     /// modeled), and a measurement can be one weak off-channel sample, so neither lowers the other.
-    /// An unplaced pair has no model, so a measurement replaces the conservative default.
+    /// An unplaced pair has no model: a measurement raises the conservative default at once, and
+    /// lowers it only once the pair has been heard on enough days (<paramref name="measuredMayLower"/>).
     /// </summary>
     private (double Symmetric, double Forward, double Reverse, double? ForwardDbm, double? ReverseDbm) ComputeInternalWeight(
         AccessPointSnapshot ap1, AccessPointSnapshot ap2,
         RadioBand band, string bandStr,
         ApPropagationContext? propContext,
-        int? measured1to2 = null, int? measured2to1 = null)
+        int? measured1to2 = null, int? measured2to1 = null, bool measuredMayLower = false)
     {
         // A pair heard one way takes the reverse too: path loss is reciprocal, so only the two
         // radios' transmit power differs (antenna gain counts at both ends and cancels).
@@ -2499,16 +2513,16 @@ public class ChannelRecommendationService
                 receiverHeightM: PropagationService.ResolveApHeight(p1));
             modelSource = "propagation";
         }
-        else if (meas12 is not null)
+        else if (meas12 is not null && measuredMayLower)
         {
-            // One or both unplaced: the measurement stands in for the default.
+            // One or both unplaced, heard on enough days: the measurement stands in for the default.
             model12 = double.NegativeInfinity;
             model21 = double.NegativeInfinity;
             modelSource = "unplaced";
         }
         else
         {
-            // One or both unplaced and unheard - use conservative default (symmetric)
+            // One or both unplaced, unheard or thinly heard - conservative default (symmetric)
             model12 = DefaultUnplacedSignalDbm;
             model21 = DefaultUnplacedSignalDbm;
             modelSource = "default, unplaced";
@@ -2542,7 +2556,7 @@ public class ChannelRecommendationService
     /// </summary>
     private static Dictionary<(int Observer, int Source), int> MeasureSiblingSignals(
         List<AccessPointSnapshot> bandAps, RadioBand band, List<ChannelScanResult>? scanResults,
-        IReadOnlyDictionary<(string ObserverMac, string SourceMac), int>? remembered = null)
+        IReadOnlyDictionary<(string ObserverMac, string SourceMac), RememberedSiblingSignal>? remembered = null)
     {
         var result = new Dictionary<(int, int), int>();
 
@@ -2553,10 +2567,10 @@ public class ChannelRecommendationService
         if (remembered != null)
         {
             var live = MeasureSiblingSignals(bandAps, band, scanResults);
-            foreach (var ((observerMac, sourceMac), signal) in remembered)
+            foreach (var ((observerMac, sourceMac), memory) in remembered)
             {
                 if (!macToIndex.TryGetValue(observerMac, out var o) || !macToIndex.TryGetValue(sourceMac, out var s) || o == s) continue;
-                result[(o, s)] = signal;
+                result[(o, s)] = memory.SignalDbm;
             }
             foreach (var (key, signal) in live)
                 if (!result.TryGetValue(key, out var kept) || signal > kept)
@@ -2858,19 +2872,45 @@ public class ChannelRecommendationService
                     // scorer (ScanOverSpan) picks the right one for the operating width.
                     var key = (chInfo.Channel, chInfo.Width ?? 20);
                     var noiseFloor = chInfo.NoiseFloor;
+                    graph.RawScanChannelData[apIndex][key] = (chInfo.Utilization ?? 0, noiseFloor);
                     if (noiseFloor is int nf &&
                         SiblingExplainingReading(graph, band, apIndex, key.Channel, key.Item2, nf, scan.SpectrumTableTime) is int sibling)
                     {
+                        noiseFloor = StrongestExternalSignal(band, scan, key.Channel, key.Item2) is int external
+                            ? Math.Min(nf, external)
+                            : null;
                         _logger.LogDebug(
-                            "[ChannelRec] {ApName} {Band} ch{Channel}/{Width}: scan reading {Reading} dBm is {Sibling}'s signal ({Signal:F0} dBm), not channel noise",
+                            "[ChannelRec] {ApName} {Band} ch{Channel}/{Width}: scan reading {Reading} dBm is {Sibling}'s signal ({Signal:F0} dBm), not channel noise; strongest outside network there: {External}",
                             graph.Nodes[apIndex].Name, band, key.Channel, key.Item2, nf,
-                            graph.Nodes[sibling].Name, graph.SiblingSignalDbm[sibling, apIndex]);
-                        noiseFloor = null;
+                            graph.Nodes[sibling].Name, graph.SiblingSignalDbm[sibling, apIndex],
+                            noiseFloor is int kept ? $"{kept} dBm" : "none heard");
                     }
                     graph.ScanChannelData[apIndex][key] = (chInfo.Utilization ?? 0, noiseFloor);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The strongest network outside the site that this scan heard live on a bucket's channels,
+    /// or null. It stands in for a reading a sibling explains: the reading is the loudest energy
+    /// on the channel, so with our own AP taken out, the loudest outside network is what is left.
+    /// Remembered sightings are skipped: a stand-in for a live reading takes live evidence only.
+    /// </summary>
+    private static int? StrongestExternalSignal(RadioBand band, ChannelScanResult scan, int channel, int width)
+    {
+        // A 2.4 GHz bucket is its own channel number: neighbors two channels off still cover it.
+        var bucket = band == RadioBand.Band2_4GHz
+            ? (channel, channel)
+            : ChannelSpanHelper.GetChannelSpan(band, channel, width, null);
+        int? strongest = null;
+        foreach (var nb in scan.Neighbors)
+        {
+            if (nb.IsOwnNetwork || nb.IsSiteBssid || nb.Signal is not int signal || nb.Channel <= 0 || nb.Confidence < 1.0) continue;
+            if (!ChannelSpanHelper.SpansOverlap(bucket, ChannelSpanHelper.GetChannelSpan(band, nb.Channel, nb.Width ?? 20, null))) continue;
+            if (strongest is not int s || signal > s) strongest = signal;
+        }
+        return strongest;
     }
 
     /// <summary>
@@ -2881,7 +2921,7 @@ public class ChannelRecommendationService
 
     /// <summary>
     /// How far a spectrum reading may sit below a sibling's signal and still be that sibling (beacon
-    /// RSSI and the scan's level differ, and a reciprocal or modeled signal adds error). Further
+    /// RSSI and the scan's level differ, and a reciprocal signal adds error). Further
     /// below, the sibling was not on the channel when the scan ran. Tunable.
     /// </summary>
     private const double SiblingReadingBelowSignalDb = 10.0;
@@ -2890,7 +2930,7 @@ public class ChannelRecommendationService
     /// The sibling whose own signal explains a spectrum reading, or null. The scan's
     /// "interference" dBm is the loudest energy on the channel, which is often one of our own
     /// APs; that cost is already the internal term's, and it must move with the plan, so a
-    /// sibling-explained reading is no noise floor. The sibling must have sat on an overlapping
+    /// sibling-explained reading gives way to the loudest outside network. The sibling must have sat on an overlapping
     /// channel when the scan ran: its current channel, plus the channels it left in the soak
     /// window when the scan time is unknown or predates its last change.
     /// </summary>

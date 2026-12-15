@@ -145,7 +145,7 @@ public class ChannelMemoryRepositoryTests : IDisposable
             Sample(DateTime.UtcNow.AddDays(-1), channel: 6)
         });
 
-        await _repository.PruneAsync(retentionDays: 365, neighborRetentionDays: 60);
+        await _repository.PruneAsync(retentionDays: 365, neighborRetentionDays: 60, siblingSignalRetentionDays: 14);
 
         var outcomes = await _repository.GetOutcomesSinceAsync(DateTime.UtcNow.AddDays(-500));
         outcomes.Should().HaveCount(1);
@@ -232,7 +232,7 @@ public class ChannelMemoryRepositoryTests : IDisposable
             Sighting(DateTime.UtcNow.AddDays(-5), bssid: "22:33:44:55:66:77")
         });
 
-        await _repository.PruneAsync(retentionDays: 365, neighborRetentionDays: 60);
+        await _repository.PruneAsync(retentionDays: 365, neighborRetentionDays: 60, siblingSignalRetentionDays: 14);
 
         var rows = await _repository.GetNeighborSightingsSinceAsync(DateTime.MinValue);
         rows.Should().ContainSingle().Which.Bssid.Should().Be("22:33:44:55:66:77");
@@ -280,16 +280,16 @@ public class ChannelMemoryRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task Prune_RemovesSiblingSignalDaysPastTheNeighborRetention()
+    public async Task Prune_RemovesSiblingSignalDaysPastTheirOwnRetention()
     {
         var today = DateTime.UtcNow.Date;
         await _repository.UpsertSiblingSignalsAsync(new[]
         {
-            new SiblingSignalSample("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "ng", -40, today.AddDays(-61)),
+            new SiblingSignalSample("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "ng", -40, today.AddDays(-15)),
             new SiblingSignalSample("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "ng", -41, today)
         });
 
-        await _repository.PruneAsync(retentionDays: 365, neighborRetentionDays: 60);
+        await _repository.PruneAsync(retentionDays: 365, neighborRetentionDays: 60, siblingSignalRetentionDays: 14);
 
         (await _repository.GetSiblingSignalsSinceAsync(today.AddDays(-90))).Should().ContainSingle()
             .Which.SignalDbm.Should().Be(-41);
