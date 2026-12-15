@@ -726,7 +726,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - Collects IPS events (IPS v1 and v2), traffic flows, and [Web Application Firewall](#web-application-firewall) events, with history backfill
 - Suricata signature enrichment
 - Hover an external address or host name anywhere in Threat Intelligence or a Web Application Firewall event for its card: copy, and **Trace**
-- **Overview** - totals, threat timeline, kill chain distribution, blocked vs detected
+- **Overview** - totals, threat timeline (drag across it to set the time range), kill chain distribution, blocked vs detected
   - **Top Sources**, **Top Targeted Ports**, **Attack Patterns** (scan, brute force, exploit campaign, DDoS)
   - **Protection Setup** - checklist from watching to blocking, with **Turn On Recommended**
 - **Blocking** - every blocked source with its reason and end time, plus those shared from your other sites by site; **Release**; each links to its IP details

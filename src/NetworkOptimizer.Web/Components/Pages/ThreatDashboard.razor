@@ -351,10 +351,15 @@ else
         <div class="chart-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
             <div class="chart-header">
                 <h3 class="chart-title">Threat Timeline</h3>
+                @if (_rangeBeforeDrag != null)
+                {
+                    <NetworkOptimizer.Web.Components.Shared.Monitoring.WanFilterResetButton Label="Clear the filter" OnReset="ClearTimelineDragAsync" />
+                }
             </div>
             <div class="threat-chart-body">
                 <ApexChart @ref="_timelineChart" TItem="TimelineBucket"
                            Options="_timelineChartOptions"
+                           OnZoomed="OnTimelineZoomedAsync"
                            Height="@("280px")">
 
                     <ApexPointSeries TItem="TimelineBucket"
@@ -3125,6 +3130,7 @@ else
     private async Task SetTimeRange(string range)
     {
         if (_timeRange == range) return;
+        _rangeBeforeDrag = null;
         _timeRange = range;
         _showCustomRange = false;
         await LoadDataAsync();
@@ -3577,14 +3583,39 @@ else
 
     private async Task ApplyCustomRange()
     {
+        _rangeBeforeDrag = null;
         _timeRange = "custom";
         _showCustomRange = false;
         await SetupClickOutsideHandler();
         await LoadDataAsync();
     }
 
+    // The range in force before the first drag on the Threat Timeline; null when no drag is in force.
+    // Later drags keep it, so clearing goes back to the range the user picked, not a narrower drag.
+    private (string Range, DateTime? From, DateTime? To)? _rangeBeforeDrag;
+
+    private async Task OnTimelineZoomedAsync(ZoomedData<TimelineBucket> data)
+    {
+        if (!data.IsZoomed || data.XAxis?.Min is not { } min || data.XAxis?.Max is not { } max || max <= min) return;
+        _rangeBeforeDrag ??= (_timeRange, _customFrom, _customTo);
+        _customFrom = DisplayTime.FromChart(DateTimeOffset.FromUnixTimeMilliseconds((long)min).UtcDateTime);
+        _customTo = DisplayTime.FromChart(DateTimeOffset.FromUnixTimeMilliseconds((long)max).UtcDateTime);
+        _timeRange = "custom";
+        _showCustomRange = false;
+        await LoadDataAsync();
+    }
+
+    private async Task ClearTimelineDragAsync()
+    {
+        if (_rangeBeforeDrag is not { } before) return;
+        _rangeBeforeDrag = null;
+        (_timeRange, _customFrom, _customTo) = before;
+        await LoadDataAsync();
+    }
+
     private async Task ClearCustomRange()
     {
+        _rangeBeforeDrag = null;
         _timeRange = "24h";
         _customFrom = null;
         _customTo = null;
@@ -3603,7 +3634,8 @@ else
                 Background = "transparent",
                 Stacked = true,
                 Toolbar = new Toolbar { Show = false },
-                Zoom = new Zoom { Enabled = false },
+                // A drag across the chart sets the page's time range (OnTimelineZoomedAsync).
+                Zoom = new Zoom { Enabled = true },
                 Animations = new Animations
                 {
                     Enabled = true,
