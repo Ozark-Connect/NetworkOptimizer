@@ -4179,30 +4179,28 @@
                                                                 <input type="checkbox" checked="@AgentCoversSite(site.Id)"
                                                                        disabled="@(!AgentsFor(site.Id).Any())"
                                                                        @onchange="e => ToggleAgentCoversSite(site, (bool)e.Value!)" />
-                                                                An agent collects for this site - @(_siteHasMultipleWans
+                                                                An agent collects for this site: @(_siteHasMultipleWans
                                                                     ? "default path discovery and probes, and SNMP"
-                                                                    : "probes, path discovery and SNMP") run there instead of on this
-                                                                server. Turn on if this server is off-site, or you want a separate
-                                                                agent.@if (_siteHasMultipleWans)
-                                                                {<text> Agent(s) can still probe for @(SiteHasGatewayAgent(site.Id) ? "Multi-WAN and WAN usage" : "Multi-WAN") monitoring with this off.</text>}
+                                                                    : "probes, path discovery and SNMP") run there, not on this server.
+                                                                Use it when this server is off-site or you want a separate agent.@if (_siteHasMultipleWans)
+                                                                {<text> Agents still run @(SiteHasGatewayAgent(site.Id) ? "Multi-WAN and WAN usage" : "Multi-WAN") monitoring with this off.</text>}
                                                                 else if (SiteHasGatewayAgent(site.Id))
-                                                                {<text> Agent(s) can still provide WAN usage monitoring with this off.</text>}
+                                                                {<text> Agents still run WAN usage monitoring with this off.</text>}
                                                             </label>
                                                             @if (AgentCoversSite(site.Id))
                                                             {
                                                                 <label class="checkbox-toggle">
                                                                     <input type="checkbox" checked="@ConsoleViaAgent(site.Id)"
                                                                            @onchange="e => ToggleConsoleViaAgent(site, (bool)e.Value!)" />
-                                                                    Reach this site's UniFi Console through the agent tunnel - no VPN or
-                                                                    port-forward to the console needed. Applies on the next connect.
+                                                                    Reach this site's UniFi Console through the agent tunnel, with no VPN or
+                                                                    port-forward. Applies on the next connect.
                                                                 </label>
                                                                 <label class="checkbox-toggle">
                                                                     <input type="checkbox" checked="@SshViaAgent(site.Id)"
                                                                            @onchange="e => ToggleSshViaAgent(site, (bool)e.Value!)" />
-                                                                    Reach this site's devices through the agent tunnel: SSH to the gateway
-                                                                    and devices, plus modem and ONT status pages. No VPN needed for gateway WAN
-                                                                    speed tests, LAN speed tests, or modem / ONT monitoring. Applies within
-                                                                    a minute.
+                                                                    Reach this site's devices through the agent tunnel, with no VPN: SSH for WAN
+                                                                    and LAN speed tests, AP Telemetry, and cable modem, ONT, cellular, and
+                                                                    Starlink stats. Applies within a minute.
                                                                 </label>
                                                             }
                                                             <AdminOnly>
@@ -4226,16 +4224,15 @@
                                                             <label class="checkbox-toggle">
                                                                 <input type="checkbox" checked="@ConsoleViaAgent(site.Id)"
                                                                        @onchange="e => ToggleConsoleViaAgent(site, (bool)e.Value!)" />
-                                                                Reach this site's UniFi Console through the agent tunnel - no VPN or
-                                                                port-forward to the console needed. Applies on the next connect.
+                                                                Reach this site's UniFi Console through the agent tunnel, with no VPN or
+                                                                port-forward. Applies on the next connect.
                                                             </label>
                                                             <label class="checkbox-toggle">
                                                                 <input type="checkbox" checked="@SshViaAgent(site.Id)"
                                                                        @onchange="e => ToggleSshViaAgent(site, (bool)e.Value!)" />
-                                                                Reach this site's devices through the agent tunnel: SSH to the gateway
-                                                                and devices, plus modem and ONT status pages. No VPN needed for gateway WAN
-                                                                speed tests, LAN speed tests, or modem / ONT monitoring. Applies within
-                                                                a minute.
+                                                                Reach this site's devices through the agent tunnel, with no VPN: SSH for WAN
+                                                                and LAN speed tests, AP Telemetry, and cable modem, ONT, cellular, and
+                                                                Starlink stats. Applies within a minute.
                                                             </label>
                                                             <div class="form-group site-config-override">
                                                                 <label class="form-label">Client speed test target override (optional)</label>
