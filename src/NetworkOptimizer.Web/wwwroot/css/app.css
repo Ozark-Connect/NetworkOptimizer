@@ -21520,8 +21520,8 @@ tr.stats-row-filtered {
     font-size: 0.75rem;
 }
 .lan-health .lan-health-pts { color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
-.lan-health .lan-health-view { margin-left: auto; }
-.lan-health .lan-health-view + .lan-health-view { margin-left: 0; }
+/* A finding's buttons: one group pushed right, kept right when the second wraps. */
+.lan-health .lan-health-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; margin-left: auto; }
 .lan-health .lan-health-links .card-header { flex-wrap: wrap; gap: 0.5rem; }
 .lan-health .lan-health-row { cursor: pointer; }
 .lan-health .lan-health-row:hover { background: var(--bg-hover); }
@@ -21621,7 +21621,8 @@ tr.stats-row-filtered {
 
 @media (max-width: 768px) {
     .lan-health .lan-health-cards { display: flex; }
-    .lan-health .lan-health-view { margin-left: 0; min-height: 44px; }
+    .lan-health .lan-health-actions { margin-left: 0; justify-content: flex-start; }
+    .lan-health .lan-health-view { min-height: 44px; }
     .lan-health .lan-health-chips { grid-column: 1 / -1; }
     .lan-health .lan-health-link-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
