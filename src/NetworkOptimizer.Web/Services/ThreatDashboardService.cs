@@ -527,7 +527,9 @@ public class ThreatDashboardService : IThreatFilterAdminService
             var points = timeline.Select(b => new ThreatTrendPoint
             {
                 Hour = DateTime.SpecifyKind(b.Hour, DateTimeKind.Utc),
-                Count = b.Total
+                Count = b.Total,
+                High = b.Severity4,
+                Critical = b.Severity5
             }).ToList();
             return (total, points);
         }
@@ -1204,6 +1206,12 @@ public record ThreatTrendPoint
 {
     public DateTime Hour { get; init; }
     public int Count { get; init; }
+
+    /// <summary>Events of severity 4 (High) in the hour.</summary>
+    public int High { get; init; }
+
+    /// <summary>Events of severity 5 (Critical) in the hour.</summary>
+    public int Critical { get; init; }
 }
 
 /// <summary>

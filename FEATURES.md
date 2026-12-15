@@ -23,7 +23,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - **Quick Stats** - UniFi Devices, Security Score, Adaptive SQM Status, Security Findings, Threat Events (24h), Wi-Fi Health
 - **Active Alerts** - top three open alerts, with Acknowledge and Resolve in place; click one to open it on Alerts & Schedule
 - **Security Posture**, **Adaptive SQM**, **Threat Trends**, and **Recent Security Findings** cards
-  - **Threat Trends**: the last 24 hours of threat events, the line turning amber then red where an hour runs well above the day's normal; hover to read each hour's count
+  - **Threat Trends**: the last 24 hours of threat events, the line turning amber then red where an hour runs well above the day's normal or carries High or Critical events; hover to read each hour's count and its High and Critical events
 - **WAN Speed Test**, **LAN Speed Test**, and **Wi-Fi Optimizer** summary cards
   - Each recent speed test opens its result, expanded, on its page
 - **Device Status** - every device's IP, model, firmware, uptime, clients, and ping
