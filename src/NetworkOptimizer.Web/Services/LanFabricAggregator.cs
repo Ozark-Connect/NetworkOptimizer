@@ -44,6 +44,9 @@ public sealed class LanFabricAggregator
     // its bridged flow is this block on the wirelessly-uplinked unit. Keyed by device MAC.
     private readonly ConcurrentDictionary<string, PortByteSnapshot> _uplinkBytePrev = new();
     private readonly ConcurrentDictionary<string, (double DownBps, double UpBps)> _uplinkRateLatest = new();
+    // When the wireless-uplink pass last wrote each device's aggregate: an entry still stamped
+    // with that time is its own, and anything newer came from another writer (SNMP vwiresta).
+    private readonly ConcurrentDictionary<string, DateTime> _synthesizedAt = new();
 
     /// <summary>Latest computed rate for a switch port, or null.</summary>
     public (double DownBps, double UpBps)? PortRate(string switchMac, int portIdx) =>
@@ -383,17 +386,18 @@ public sealed class LanFabricAggregator
                 }
             }
 
-            // SNMP first-pass (vwiresta) is the most accurate source. Only
-            // overwrite if SNMP didn't get a chance (e.g. AP unreachable via
-            // SNMP) - i.e. the live-stats entry has no aggregate yet.
+            // SNMP (vwiresta) is the most accurate source, so an aggregate it wrote stands. One this
+            // pass wrote itself is replaced every pass: never "any value stands", or a Device Bridge
+            // (no SNMP) kept its first reading until the entry was pruned.
             if (anyContribution)
             {
                 var existing = liveStats.GetForDevice(dev.Mac);
-                bool snmpAlreadySet = existing?.RateInBps.HasValue == true
-                                      || existing?.RateOutBps.HasValue == true;
-                if (!snmpAlreadySet)
+                bool hasRate = existing?.RateInBps.HasValue == true || existing?.RateOutBps.HasValue == true;
+                bool ours = _synthesizedAt.TryGetValue(devMac, out var wroteAt) && existing?.LastRateUpdate == wroteAt;
+                if (!hasRate || ours)
                 {
                     liveStats.RecordInterfaceAggregate(dev.Mac, sumIn, sumOut, now);
+                    _synthesizedAt[devMac] = now;
                 }
             }
         }

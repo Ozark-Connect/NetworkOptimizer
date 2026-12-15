@@ -132,6 +132,62 @@ public class LanFabricAggregatorTests
         stats.RateOutBps.Should().Be(20, "child downloads sum into RateOutBps");
     }
 
+    private const string BridgeMac = "aa:bb:cc:00:00:08";
+
+    private static UniFiDeviceResponse DeviceBridge(long txBytes, long rxBytes) => new()
+    {
+        Mac = BridgeMac,
+        Type = "udb",
+        Model = "UDB",
+        Uplink = new UplinkInfo { UplinkMac = KitchenMac, Type = "wireless" },
+        PortTable = [new SwitchPort { PortIdx = 1, TxBytes = txBytes, RxBytes = rxBytes }],
+    };
+
+    [Fact]
+    public void DeviceBridge_LiveRateFollowsEachConsoleRead()
+    {
+        // A Device Bridge has no SNMP, so this pass is its only writer: its own earlier value
+        // must not read as an SNMP aggregate and freeze the live rate.
+        var fabric = new LanFabricAggregator();
+        var liveStats = NewLiveStats();
+        var t0 = DateTime.UtcNow;
+        fabric.UpdateUnifiPortRates([DeviceBridge(0, 0)], t0);
+
+        fabric.UpdateUnifiPortRates([DeviceBridge(10_000, 1_000)], t0.AddSeconds(10));
+        fabric.WriteAggregates([DeviceBridge(10_000, 1_000)], liveStats, t0.AddSeconds(10));
+        var first = liveStats.GetForDevice(BridgeMac)!.RateOutBps;
+
+        fabric.UpdateUnifiPortRates([DeviceBridge(40_000, 2_000)], t0.AddSeconds(20));
+        fabric.WriteAggregates([DeviceBridge(40_000, 2_000)], liveStats, t0.AddSeconds(20));
+
+        liveStats.GetForDevice(BridgeMac)!.RateOutBps.Should().NotBe(first).And.Be(24_000, "port TX 30,000 B in 10 s, downloads to the bridged client");
+    }
+
+    [Fact]
+    public void MeshAp_SnmpAggregateWrittenAfterASynthesis_Stands()
+    {
+        // The synthesis covered the AP until SNMP read it; from then on SNMP's value is the one shown.
+        var fabric = new LanFabricAggregator();
+        var liveStats = NewLiveStats();
+        var t0 = DateTime.UtcNow;
+        var devices = new List<UniFiDeviceResponse>
+        {
+            Ap(KitchenMac, uplinkMac: null),
+            Ap(FrontYardMac, uplinkMac: KitchenMac, uplinkType: "wireless"),
+            Switch(GarageMac, uplinkMac: FrontYardMac, uplinkRemotePort: 1),
+        };
+        liveStats.RecordInterfaceAggregate(GarageMac, 10, 20, t0);
+        fabric.WriteAggregates(devices, liveStats, t0);
+        liveStats.GetForDevice(FrontYardMac)!.RateInBps.Should().Be(10, "no SNMP yet: the synthesis writes");
+
+        liveStats.RecordInterfaceAggregate(FrontYardMac, 50, 75, t0.AddSeconds(1));
+        fabric.WriteAggregates(devices, liveStats, t0.AddSeconds(2));
+
+        var stats = liveStats.GetForDevice(FrontYardMac)!;
+        stats.RateInBps.Should().Be(50, "SNMP's vwiresta aggregate stands");
+        stats.RateOutBps.Should().Be(75);
+    }
+
     [Fact]
     public void AgreeingMeshChild_IsNotTreatedAsAbsorbed()
     {
