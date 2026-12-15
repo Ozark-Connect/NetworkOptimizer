@@ -57,7 +57,8 @@ else if (_active != null && !_wizardOpen)
         </div>
     }
     <div class="card" data-tour="firmware-rollout">
-        <div class="card-header">
+        @* The Pace fields are hidden while a rollout is pending or running: the tour's Pace step lands here. *@
+        <div class="card-header" data-tour="firmware-pace">
             <h2 class="card-title">@ActiveTitle</h2>
             <div class="firmware-rollout-controls">
                 <SiteAdminOnly>
