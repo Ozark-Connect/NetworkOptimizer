@@ -462,7 +462,7 @@
                                 the least real interference:
                             </p>
                             <ul>
-                                <li><strong>Signal propagation</strong> - how far each AP's signal reaches, from your floor plan, wall materials, and per-radio antenna patterns, raised where your APs hear each other louder.</li>
+                                <li><strong>Signal propagation</strong> - how far each AP's signal reaches, from your floor plan, wall materials, and per-radio antenna patterns, corrected by how loudly your APs hear each other.</li>
                                 <li><strong>Transmit-power aware</strong> - each AP's real EIRP is applied directionally, so a low-power AP counts as a gentler neighbor.</li>
                                 <li><strong>Real contention, not raw signal</strong> - interference is measured against the CCA threshold, where radios defer, so barely-audible signals are not over-counted.</li>
                                 <li><strong>Measured airtime and noise floor</strong> - each channel's utilization and noise floor from spectrum scans, minus your own APs, so congestion and non-Wi-Fi interference (radar, microwaves) count with no network visible. An AP Agent access point is read every 30 seconds, so its neighbor data is seconds old and its per-channel measurement continuous. An AP is never moved onto a channel that measures worse than where it sits.</li>
