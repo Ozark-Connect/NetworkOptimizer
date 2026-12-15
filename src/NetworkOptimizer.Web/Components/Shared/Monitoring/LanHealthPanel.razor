@@ -95,13 +95,18 @@ else
                                     <span class="lan-health-chip">@chip</span>
                                 }
                                 <span class="lan-health-pts">@(f.ScoreImpact >= 0.05 ? $"-{(f.ScoreImpact < 1 ? f.ScoreImpact.ToString("0.#") : Math.Round(f.ScoreImpact).ToString("0"))} pts" : "0 pts")</span>
-                                @if (!string.IsNullOrEmpty(f.LinkId))
+                                @if (!string.IsNullOrEmpty(f.LinkId) || LanHealthWifiFindings.IsShown(f))
                                 {
-                                    <button class="btn btn-secondary btn-sm lan-health-view" @onclick="() => OpenLink(f.LinkId)">View Link</button>
-                                }
-                                @if (LanHealthWifiFindings.IsShown(f))
-                                {
-                                    <a class="btn btn-secondary btn-sm lan-health-view" href="/wifi-optimizer#wifi-health-issues">View in Wi-Fi Optimizer</a>
+                                    <span class="lan-health-actions">
+                                        @if (!string.IsNullOrEmpty(f.LinkId))
+                                        {
+                                            <button class="btn btn-secondary btn-sm lan-health-view" @onclick="() => OpenLink(f.LinkId)">View Link</button>
+                                        }
+                                        @if (LanHealthWifiFindings.IsShown(f))
+                                        {
+                                            <a class="btn btn-secondary btn-sm lan-health-view" href="/wifi-optimizer#wifi-health-issues">View in Wi-Fi Optimizer</a>
+                                        }
+                                    </span>
                                 }
                             </div>
                         </div>
