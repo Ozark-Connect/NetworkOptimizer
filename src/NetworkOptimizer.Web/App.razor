@@ -1460,7 +1460,15 @@
                         } else if (isFailed) {
                             disconnectedAt = null;
                             stopStuckSpinnerWatch();
-                            safeReload('dialog ' + reconnectModal.className);
+                            // A rejoin by Blazor.reconnect() disposes Blazor's own retry loop, which then marks the dialog
+                            // failed with the circuit already back. Ask the circuit first; reload only when it cannot answer.
+                            const failedClass = reconnectModal.className;
+                            sameCircuit(window.__noCircuit).then(function (same) {
+                                console.info('[reconnect] ' + failedClass + '; circuit answers: ' + same);
+                                if (!same) { safeReload('dialog ' + failedClass); return; }
+                                reconnectModal.classList.remove('components-reconnect-failed', 'components-reconnect-rejected', 'components-reconnect-resume-failed');
+                                reconnectModal.classList.add('components-reconnect-hide');
+                            });
                         }
                     }
                 });
