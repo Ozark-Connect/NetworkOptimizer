@@ -5,7 +5,7 @@ using NetworkOptimizer.UniFi.Models;
 namespace NetworkOptimizer.Web.Services;
 
 /// <summary>
-/// Persists each mesh child's backhaul PHY as a wifi_client point keyed by its base MAC, so
+/// Persists each mesh child's backhaul PHY as a wifi_client backhaul point keyed by its base MAC, so
 /// playback can scrub the maps' Link speed the way it scrubs a client's connection. The
 /// historic resolver routes these to the DEVICE node - a mesh AP is not a client. Shared by
 /// the directly-monitored fast tier and the agent-relayed path so both sites record
@@ -13,8 +13,12 @@ namespace NetworkOptimizer.Web.Services;
 /// </summary>
 public static class MeshBackhaulPhyRecorder
 {
-    public static void Record(IReadOnlyList<UniFiDeviceResponse> devices, MonitoringInfluxClient influx, DateTime now)
+    private static readonly OncePerDeviceList Written = new();
+
+    /// <summary>Writes the device list's mesh backhauls once; false when this list was already written.</summary>
+    public static bool Record(IReadOnlyList<UniFiDeviceResponse> devices, MonitoringInfluxClient influx, DateTime now)
     {
+        if (!Written.FirstTime(devices)) return false;
         var claims = UniFiDiscovery.BuildMeshParentByChild(devices);
         // Mesh children of one parent and band share a series; a tick apiece keeps each point.
         long tickOffset = 0;
@@ -51,16 +55,15 @@ public static class MeshBackhaulPhyRecorder
             if (string.IsNullOrEmpty(band)) band = "unknown";
             if ((txKbps <= 0 && rxKbps <= 0) || string.IsNullOrEmpty(parentMac)) continue;
 
-            _ = influx.WriteWifiClientThroughputAsync(
-                apMac: parentMac,
+            _ = influx.WriteMeshBackhaulAsync(
+                parentMac: parentMac,
                 band: band,
-                clientMac: dev.Mac,
-                txThroughputBps: null,
-                rxThroughputBps: null,
+                childMac: dev.Mac,
                 signalDbm: dev.Uplink?.Signal,
-                timestamp: now.AddTicks(tickOffset++),
                 txRateKbps: txKbps > 0 ? txKbps : null,
-                rxRateKbps: rxKbps > 0 ? rxKbps : null);
+                rxRateKbps: rxKbps > 0 ? rxKbps : null,
+                timestamp: now.AddTicks(tickOffset++));
         }
+        return true;
     }
 }

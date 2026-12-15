@@ -30,12 +30,15 @@ public static class BridgeInterfaceRecorder
     /// </summary>
     public const string DownlinkIfName = "bridge-downlink";
 
+    private static readonly OncePerDeviceList Written = new();
+
     /// <summary>
     /// Writes the bridged flow of every DeviceBridge and wirelessly-uplinked BuildingBridge unit
     /// in <paramref name="devices"/> (nested UBB peers included) to interface_counters. Call right
     /// after <see cref="LanFabricAggregator.WriteAggregates"/> (its live sibling), once
     /// <see cref="LanFabricAggregator.UpdateUnifiPortRates"/> has run so the rates are populated.
-    /// No-op until a rate is available (needs a prior byte sample to delta).
+    /// No-op until a rate is available (needs a prior byte sample to delta). The rates come from the
+    /// console's counters, so each device list is written once.
     /// </summary>
     public static void Record(
         LanFabricAggregator fabric,
@@ -43,7 +46,7 @@ public static class BridgeInterfaceRecorder
         MonitoringInfluxClient influx,
         DateTime now)
     {
-        if (!influx.IsConfigured) return;
+        if (!influx.IsConfigured || !Written.FirstTime(devices)) return;
 
         foreach (var dev in devices.Concat(UniFiDiscovery.BuildingBridgePeers(devices)))
         {
