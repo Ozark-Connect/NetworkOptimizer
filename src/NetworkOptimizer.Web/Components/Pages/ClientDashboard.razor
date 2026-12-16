@@ -4434,7 +4434,17 @@
                 Zoom = new Zoom { Enabled = false }
             },
             Theme = new Theme { Mode = Mode.Dark },
-            PlotOptions = new PlotOptions { Bar = new PlotOptionsBar { ColumnWidth = "70%" } },
+            PlotOptions = new PlotOptions
+            {
+                Bar = new PlotOptionsBar { ColumnWidth = "70%", BorderRadius = 5, BorderRadiusApplication = BorderRadiusApplication.End }
+            },
+            // The meter face (app.css --meter-face): a full-strength 1px edge around the series color at 42%.
+            Stroke = new Stroke { Show = true, Width = 1 },
+            Fill = new Fill
+            {
+                Type = new List<FillType> { FillType.Solid },
+                Opacity = new List<double> { 0.42 }
+            },
             Xaxis = new XAxis
             {
                 Type = XAxisType.Datetime,

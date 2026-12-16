@@ -1796,13 +1796,14 @@
     .learn-bar {
         flex: 1;
         min-height: 2px;
-        border-radius: 2px 2px 0 0;
-        background: var(--speed-download-color);
-        opacity: 0.85;
+        --bar: var(--speed-download-color);
+        border: 1px solid var(--bar);
+        border-radius: var(--bar-end-radius) var(--bar-end-radius) 0 0;
+        background: color-mix(in srgb, var(--bar) 42%, transparent);
     }
 
     .learn-bar.up {
-        background: var(--speed-upload-color);
+        --bar: var(--speed-upload-color);
     }
 
     .learn-strip-axis {
