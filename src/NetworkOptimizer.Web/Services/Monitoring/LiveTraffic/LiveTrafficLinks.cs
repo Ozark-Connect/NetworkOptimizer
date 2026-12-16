@@ -32,8 +32,9 @@ public static class LiveTrafficLinks
     /// The Network Tools vantage key Trace opens on (<see cref="ProbeVantages.KeyFor"/>), for an address
     /// a known WAN vantage probes. Null leaves Network Tools on its own default.
     /// </param>
+    /// <param name="parts">Parts of a router hostname and what each is ("ae1013-0", "Link bundle"), one card line each.</param>
     public static Dictionary<string, object>? DestinationCard(string? address, string? name = null, bool threatsLink = true,
-        string? traceFrom = null)
+        string? traceFrom = null, IReadOnlyList<(string Token, string Label)>? parts = null)
     {
         if (string.IsNullOrWhiteSpace(address)) return null;
         if (IPAddress.TryParse(address, out var ip))
@@ -49,7 +50,21 @@ public static class LiveTrafficLinks
         if (!string.IsNullOrEmpty(name) && name != address) card["data-dest-name"] = name;
         if (threatsLink && ThreatsDrilldown(address) is { } threats) card["data-dest-link"] = threats;
         if (!string.IsNullOrEmpty(traceFrom)) card["data-dest-from"] = traceFrom;
+        if (parts is { Count: > 0 }) card["data-dest-parts"] = string.Join('\n', parts.Select(p => $"{p.Token}\t{p.Label}"));
         return card;
+    }
+
+    /// <summary>
+    /// What a trace hop's hostname names: its interface type, and the token that placed the hop when its
+    /// hostname did ("sn6", "San Antonio (Location)").
+    /// </summary>
+    public static IReadOnlyList<(string Token, string Label)> HostnameParts(string? hostname, HopLocationView? location)
+    {
+        var parts = new List<(string Token, string Label)>();
+        if (RouterInterfaceNames.Describe(hostname) is { } iface) parts.Add(iface);
+        if (location is { Source: HopLocationSource.Hostname, HostnameToken: { Length: > 0 } token, City: { Length: > 0 } city })
+            parts.Add((token, $"{city} (Location)"));
+        return parts;
     }
 
     /// <summary>The flow's client: see <see cref="Client(string?, string?)"/>.</summary>

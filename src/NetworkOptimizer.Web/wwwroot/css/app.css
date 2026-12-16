@@ -10358,6 +10358,10 @@ h3 > .tooltip-icon-sm {
     vertical-align: -1px;
 }
 
+/* A router hostname's part and what it is ("ae1013-0 Link bundle") on a trace hop's card. */
+.tippy-box[data-theme~='custom'] .tip-name-part { color: var(--text-secondary); }
+.tippy-box[data-theme~='custom'] .tip-name-part code { color: var(--text-primary); }
+
 /* Copy beside an address or domain on a Live Traffic hover card. */
 .tippy-box[data-theme~='custom'] .tip-copy {
     display: inline-flex;

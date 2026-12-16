@@ -66,6 +66,28 @@ public class DestinationCardTests
     }
 
     [Fact]
+    public void HostnameParts_NameTheInterfaceAndTheTokenThatPlacedTheHop()
+    {
+        var placed = new NetworkOptimizer.Web.Services.Monitoring.HopLocationView("US", "San Antonio, United States", "",
+            "San Antonio", 29.42, -98.49, NetworkOptimizer.Web.Services.Monitoring.HopLocationSource.Hostname) { HostnameToken = "sn6" };
+
+        var parts = LiveTrafficLinks.HostnameParts("ae1013-0.icr01.sn6.example.net", placed);
+        var card = LiveTrafficLinks.DestinationCard("203.0.113.7", "ae1013-0.icr01.sn6.example.net", parts: parts);
+
+        card!["data-dest-parts"].Should().Be("ae1013-0\tLink bundle\nsn6\tSan Antonio (Location)");
+    }
+
+    [Fact]
+    public void HostnameParts_NoLocationLine_WhenAnotherSourcePlacedTheHop()
+    {
+        var geo = new NetworkOptimizer.Web.Services.Monitoring.HopLocationView("US", "Seattle, United States", "",
+            "Seattle", 47.61, -122.33, NetworkOptimizer.Web.Services.Monitoring.HopLocationSource.GeoLite2);
+
+        LiveTrafficLinks.HostnameParts("be5.ibr02.example.net", geo).Should().Equal([("be5", "Link bundle")]);
+        LiveTrafficLinks.DestinationCard("203.0.113.7", parts: []).Should().NotContainKey("data-dest-parts");
+    }
+
+    [Fact]
     public void NameEqualToAddress_IsNotRepeated()
     {
         var card = LiveTrafficLinks.DestinationCard("203.0.113.7", "203.0.113.7");
