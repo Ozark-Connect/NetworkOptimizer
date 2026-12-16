@@ -794,6 +794,7 @@ Requires UniFi OS 6.0 or later on the gateway.
 ### Trusted Sources
 
 - Every site's WAN IPv4 and IPv6 addresses and public IPv6 prefixes, tracked automatically as they change
+  - Hover an address in Settings - Security & Alerts for copy and **Trace**
   - A replaced address stays trusted for a week; one a WAN held only briefly (while reconnecting) goes as soon as it does
 - Never blocked anywhere, by any site, on any target
 - Published to UniFi Network as Network Lists, kept current through WAN address changes
