@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Web.Services;
 using NetworkOptimizer.Web.Services.ChangeControl;
@@ -1480,6 +1481,96 @@ public class ZoneSetupTests
         var again = ZoneSetup.Desired(edited, ZoneSetup.Build(edited, withServers, ZoneSetup.TrustMode));
         again.Get("firewallgroup").Single()["group_members"]!.AsArray().Select(m => m!.ToString()).Should().Equal("443", "9000");
         Policy(again, "Internal", "Servers")!["destination"]!["port_group_id"]!.ToString().Should().Be("g-srv");
+    }
+
+    private static (ConfigState Live, List<NetworkInfo> Networks) WithServersNetwork()
+    {
+        var live = WithSubnetsAndGateway();
+        live.Collections["networkconf"].Add(new JsonObject { ["_id"] = "n-srv", ["name"] = "Servers", ["vlan"] = 60, ["ip_subnet"] = "10.0.60.1/24" });
+        live.Collections["firewall_zone"].First(z => z["_id"]!.ToString() == "z-int")["network_ids"]!.AsArray().Add("n-srv");
+        return (live, Networks.Append(Net("n-srv", "Servers", 60, NetworkPurpose.Server)).ToList());
+    }
+
+    private static List<string> ServerGroupMembers(ConfigState desired) =>
+        desired.Get("firewallgroup").Single(g => g["name"]!.ToString() == ZoneSetup.ServerServicesGroup)["group_members"]!.AsArray().Select(m => m!.ToString()).ToList();
+
+    [Fact]
+    public void Servers_HoldingNetworkOptimizer_TheNewGroupCarriesItsPorts()
+    {
+        var (live, networks) = WithServersNetwork();
+        var board = ZoneSetup.Build(live, networks, ZoneSetup.TrustMode);
+
+        var plan = ZoneSetup.Plan(live, board, self: new SelfEndpoint("10.0.60.20", ["8042", "3005", "5201"]));
+
+        var members = ServerGroupMembers(plan.Desired);
+        members.Should().Contain(["8042", "3005"]).And.Contain(ZoneSetup.ServerServicesPorts);
+        members.Count(m => m == "5201").Should().Be(1, "a port the list already holds is not added twice");
+        plan.Notes.Should().NotContain(n => n.Contains("Network Optimizer's ports"));
+    }
+
+    [Fact]
+    public void Servers_WithoutNetworkOptimizer_TheNewGroupIsTheStandardList()
+    {
+        var (live, networks) = WithServersNetwork();
+        var board = ZoneSetup.Build(live, networks, ZoneSetup.TrustMode);
+
+        // On another network of the site, and on no network of it (a remote managed site).
+        foreach (var address in new[] { "10.0.1.20", "198.51.100.7" })
+            ServerGroupMembers(ZoneSetup.Plan(live, board, self: new SelfEndpoint(address, ["8042", "3005"])).Desired)
+                .Should().Equal(ZoneSetup.ServerServicesPorts, address);
+    }
+
+    [Fact]
+    public void Servers_ProxiedPortInsideAListedRange_IsNotAddedAgain()
+    {
+        var (live, networks) = WithServersNetwork();
+        var board = ZoneSetup.Build(live, networks, ZoneSetup.TrustMode);
+
+        var plan = ZoneSetup.Plan(live, board, self: new SelfEndpoint("10.0.60.20", ["5001", "443"]));
+
+        ServerGroupMembers(plan.Desired).Should().Equal(ZoneSetup.ServerServicesPorts, "5000-5001 and 443 already cover both");
+    }
+
+    [Fact]
+    public void Servers_AnExistingGroupMissingOurPorts_IsKeptAndNoted()
+    {
+        var (live, networks) = WithServersNetwork();
+        live.Collections["firewallgroup"] = [new JsonObject { ["_id"] = "g-srv", ["name"] = ZoneSetup.ServerServicesGroup, ["group_type"] = "port-group", ["group_members"] = new JsonArray("443", "3000-3010") }];
+        var board = ZoneSetup.Build(live, networks, ZoneSetup.TrustMode);
+
+        var plan = ZoneSetup.Plan(live, board, self: new SelfEndpoint("10.0.60.20", ["8042", "3005", "5201"]));
+
+        ServerGroupMembers(plan.Desired).Should().Equal("443", "3000-3010");
+        plan.Notes.Should().ContainSingle(n => n.Contains("Network Optimizer's ports"))
+            .Which.Should().Be("Server Services does not include Network Optimizer's ports (8042, 5201). Add them to reach Network Optimizer from Internal.");
+    }
+
+    [Theory]
+    [InlineData(null, null, null, null, new[] { "8042", "3005", "5201" })]
+    [InlineData("optimizer.example.com", null, null, null, new[] { "443", "3005", "5201" })]
+    [InlineData("optimizer.example.com", "8443", "true", null, new[] { "8443", "443", "5201" })]
+    [InlineData("optimizer.example.com", null, "true", "9443", new[] { "443", "9443", "5201" })]
+    [InlineData(null, "not-a-port", null, null, new[] { "8042", "3005", "5201" })]
+    public void SelfEndpoint_PortsFollowTheProxyConfig(string? proxyHost, string? proxyPort, string? speedHttps, string? speedHttpsPort, string[] expected)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["HOST_IP"] = "192.0.2.10", ["REVERSE_PROXIED_HOST_NAME"] = proxyHost, ["REVERSE_PROXIED_PORT"] = proxyPort,
+            ["OPENSPEEDTEST_HTTPS"] = speedHttps, ["OPENSPEEDTEST_HTTPS_PORT"] = speedHttpsPort,
+        };
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        var self = SelfEndpoint.From(config, () => null)!;
+
+        self.Address.Should().Be("192.0.2.10");
+        self.Ports.Should().Equal(expected);
+    }
+
+    [Fact]
+    public void SelfEndpoint_NoAddress_IsNull()
+    {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+        SelfEndpoint.From(config, () => null).Should().BeNull();
     }
 
     [Fact]

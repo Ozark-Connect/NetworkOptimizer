@@ -83,6 +83,26 @@ public sealed class ZoneSetupView
 /// <param name="Rehomed">IDs of operator policies moved to a new zone pair; they write after the zones.</param>
 public sealed record ZonePlan(ConfigState Desired, List<string> Notes, HashSet<string> Rehomed);
 
+/// <summary>Network Optimizer's own LAN address and the ports clients reach its web UI, speed test, and iperf3 on.</summary>
+public sealed record SelfEndpoint(string Address, IReadOnlyList<string> Ports)
+{
+    /// <summary>
+    /// From the install's config: a reverse-proxied web UI or speed test is reached on the proxy's HTTPS port, else
+    /// directly (8042, OPENSPEEDTEST_PORT). Null when no address is known.
+    /// </summary>
+    public static SelfEndpoint? From(IConfiguration configuration, Func<string?>? detectLocalIp = null)
+    {
+        var speedTest = OpenSpeedTestSettings.Load(configuration, detectLocalIp);
+        if (string.IsNullOrEmpty(speedTest.FallbackIp)) return null;
+        var proxiedPort = configuration["REVERSE_PROXIED_PORT"];
+        var web = string.IsNullOrEmpty(configuration["REVERSE_PROXIED_HOST_NAME"]) ? "8042"
+            : string.IsNullOrEmpty(proxiedPort) ? "443" : proxiedPort;
+        string[] ports = [web, speedTest.HttpsEnabled ? speedTest.HttpsPort : speedTest.Port, "5201"];
+        return new SelfEndpoint(speedTest.FallbackIp,
+            ports.Where(p => int.TryParse(p, out var port) && port is > 0 and <= 65535).Distinct().ToList());
+    }
+}
+
 /// <summary>
 /// Set Up Zones (spec "Legacy firewall to ZBF migration, and zone setup"): proposes zones from the
 /// Security Audit's network purposes, by trust level or by purpose, lets the user regroup, and turns
@@ -422,16 +442,18 @@ public static class ZoneSetup
     }
 
     /// <summary>The desired config for the board: zone membership and the policies it needs.</summary>
-    public static ConfigState Desired(ConfigState live, ZoneSetupView board, IReadOnlyDictionary<string, string>? clientNetworks = null) =>
-        Plan(live, board, clientNetworks: clientNetworks).Desired;
+    public static ConfigState Desired(ConfigState live, ZoneSetupView board, IReadOnlyDictionary<string, string>? clientNetworks = null,
+        SelfEndpoint? self = null) =>
+        Plan(live, board, clientNetworks: clientNetworks, self: self).Desired;
 
     /// <summary>The desired config for the board, with its plan notes and the operator policies it re-homes.</summary>
     /// <param name="live">Live config, read before any write.</param>
     /// <param name="board">The board.</param>
     /// <param name="informAddresses">Where devices inform to; a zone that would lose that path gets an allow.</param>
     /// <param name="clientNetworks">Client MAC to the network it last connected on (rest/user <c>last_connection_network_id</c>), for clients with no fixed IP.</param>
+    /// <param name="self">Network Optimizer's address and ports; in a Servers zone, the Server Services group carries the ports.</param>
     public static ZonePlan Plan(ConfigState live, ZoneSetupView board, IReadOnlyList<string>? informAddresses = null,
-        IReadOnlyDictionary<string, string>? clientNetworks = null)
+        IReadOnlyDictionary<string, string>? clientNetworks = null, SelfEndpoint? self = null)
     {
         var notes = new List<string>();
         var desired = live.Clone();
@@ -539,6 +561,7 @@ public static class ZoneSetup
         // Parsed once: the loop below adds only Set Up Zones policies, which never count.
         var operatorAllows = OperatorAllows(desired, policies);
         JsonObject? Covering(string src, string dst) => OperatorAllow(operatorAllows, src, dst);
+        var ownPorts = OwnServerPorts(desired, board, self);
 
         foreach (var a in active)
             foreach (var b in active.Where(b => b != a))
@@ -556,7 +579,7 @@ public static class ZoneSetup
                     notes.Add($"{allow.Name}: covered by your rule {Str(whole, "name")}; not added.");
                     continue;
                 }
-                var groupId = allow.ServerGroup ? ServerServicesGroupId(desired, ref n) : null;
+                var groupId = allow.ServerGroup ? ServerServicesGroupId(desired, ownPorts, a.Name, notes, ref n) : null;
                 Put(ids[a.Key], ids[b.Key], "ALLOW", allow.Name, allow.Ports, groupId: groupId);
             }
 
@@ -664,19 +687,39 @@ public static class ZoneSetup
         return desired;
     }
 
-    /// <summary>The Server Services port group: the operator's when it exists (never changed), else one the plan creates.</summary>
-    private static string ServerServicesGroupId(ConfigState desired, ref int n)
+    /// <summary>
+    /// The Server Services port group: the operator's when it exists (never changed; a note names the
+    /// <paramref name="ownPorts"/> it lacks), else one the plan creates with them added.
+    /// </summary>
+    private static string ServerServicesGroupId(ConfigState desired, IReadOnlyList<string> ownPorts, string from, List<string> notes, ref int n)
     {
         if (!desired.Collections.TryGetValue("firewallgroup", out var groups)) desired.Collections["firewallgroup"] = groups = [];
         if (groups.FirstOrDefault(g => Str(g, "name") == ServerServicesGroup && Str(g, "group_type") == "port-group") is { } existing)
+        {
+            var members = (existing["group_members"] as JsonArray ?? []).Select(Str).OfType<string>().ToList();
+            var missing = MissingPorts(members, ownPorts);
+            var note = $"{ServerServicesGroup} does not include Network Optimizer's ports ({string.Join(", ", missing)}). Add them to reach Network Optimizer from {from}.";
+            if (missing.Count > 0 && !notes.Contains(note)) notes.Add(note);
             return ConfigState.IdOf(existing);
+        }
         var group = new JsonObject
         {
             ["_id"] = NewPolicyPrefix + "group-" + ++n, ["name"] = ServerServicesGroup, ["group_type"] = "port-group",
-            ["group_members"] = new JsonArray(ServerServicesPorts.Select(p => (JsonNode?)p).ToArray()),
+            ["group_members"] = new JsonArray(ServerServicesPorts.Concat(MissingPorts(ServerServicesPorts, ownPorts)).Select(p => (JsonNode?)p).ToArray()),
         };
         groups.Add(group);
         return ConfigState.IdOf(group);
+    }
+
+    /// <summary>The <paramref name="ports"/> no member of the group covers, by the Audit's port matching (ranges included).</summary>
+    private static List<string> MissingPorts(IReadOnlyCollection<string> members, IReadOnlyList<string> ports) =>
+        ports.Distinct().Where(p => !Audit.Analyzers.FirewallGroupHelper.IncludesPort(string.Join(",", members), p)).ToList();
+
+    /// <summary>Network Optimizer's own ports, when its address sits on a network the board puts in a Servers zone; else none.</summary>
+    private static IReadOnlyList<string> OwnServerPorts(ConfigState desired, ZoneSetupView board, SelfEndpoint? self)
+    {
+        if (self == null || self.Ports.Count == 0 || NetworkOfEntry(self.Address, desired.Get("networkconf")) is not { } networkId) return [];
+        return board.Zones.Any(z => z.Role == ZoneRole.Servers && z.Key != UnassignedKey && z.NetworkIds.Contains(networkId)) ? self.Ports : [];
     }
 
     /// <summary>The networks a policy side names: by network ID, or by an address inside a network's subnet. Client and ANY sides name none.</summary>
