@@ -31413,6 +31413,11 @@ body:has(.top-bar-hidden) .btn-fit {
         display: none;
     }
 
+    /* From, to and Why sit under the policy name here, so the table fits the phone. */
+    .change-control .cc-zone-bottom .data-table {
+        min-width: 0;
+    }
+
     .change-control .cc-zone {
         min-height: 0;
     }
