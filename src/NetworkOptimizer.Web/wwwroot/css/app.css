@@ -12130,11 +12130,17 @@ h3 > .tooltip-icon-sm {
     font-size: 0.875rem;
 }
 
-/* Satisfaction/Signal colors */
-.satisfaction-excellent, .signal-excellent { color: #22c55e; }
-.satisfaction-good, .signal-good { color: #84cc16; }
-.satisfaction-fair, .signal-fair { color: #fbbf24; }
-.satisfaction-poor, .signal-poor { color: #ef4444; }
+/* Signal colors */
+.signal-excellent { color: #22c55e; }
+.signal-good { color: #84cc16; }
+.signal-fair { color: #fbbf24; }
+.signal-poor { color: #ef4444; }
+
+/* Satisfaction takes the grade colors, as the Wi-Fi Health dial and the Load Balance and Channels scores do. */
+.satisfaction-excellent { color: var(--success-color); }
+.satisfaction-good { color: var(--good-color); }
+.satisfaction-fair { color: var(--warning-color); }
+.satisfaction-poor { color: var(--danger-color); }
 
 /* WiFi Health Issues List */
 .wifi-issues-list {
@@ -13892,11 +13898,11 @@ h3 > .tooltip-icon-sm {
     color: var(--text-primary);
 }
 
-/* A satisfaction score in a details row keeps its tier color over .info-value's. */
-.info-value.satisfaction-excellent { color: #22c55e; }
-.info-value.satisfaction-good { color: #84cc16; }
-.info-value.satisfaction-fair { color: #fbbf24; }
-.info-value.satisfaction-poor { color: #ef4444; }
+/* A satisfaction score in a details row keeps its grade color over .info-value's. */
+.info-value.satisfaction-excellent { color: var(--success-color); }
+.info-value.satisfaction-good { color: var(--good-color); }
+.info-value.satisfaction-fair { color: var(--warning-color); }
+.info-value.satisfaction-poor { color: var(--danger-color); }
 
 /* A row holding the bars aligns on the text baseline: the bars have no text, so their baseline is
    their bottom edge, which puts the bar bottoms on the dBm text's baseline. */
