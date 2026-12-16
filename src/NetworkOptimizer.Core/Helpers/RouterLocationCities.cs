@@ -237,9 +237,9 @@ public static class RouterLocationCities
             NotPlaces: ["icn", "ien", "mag", "fab", "sdn"]),
         new("Linode", 63949, ["linode.com"], RouterNamingScheme.AirportCode,
             new Dictionary<string, string> { ["rin"] = "Dallas" }),
-        // Beside airport codes, Microsoft names its data center regions with two letters ("icr01.sn6", "sn1-96cb-1a").
+        // Beside airport codes, Microsoft names data center regions with its own codes ("icr01.sn6", "sn1-96cb-1a", "owr01.fty01").
         new("Microsoft", 8075, ["msn.net"], RouterNamingScheme.AirportCode,
-            new Dictionary<string, string> { ["sn"] = "San Antonio" }),
+            new Dictionary<string, string> { ["sn"] = "San Antonio", ["fty"] = "Atlanta" }),
         new("Meta", 32934, ["tfbnw.net"], RouterNamingScheme.AirportCode),
         new("IIJ", 2497, ["iij.net"], RouterNamingScheme.OwnCode,
             new Dictionary<string, string> { ["tky"] = "Tokyo", ["osk"] = "Osaka" }),
