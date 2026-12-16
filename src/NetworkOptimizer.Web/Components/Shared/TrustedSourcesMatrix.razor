@@ -10,13 +10,7 @@
 @if (_rows.Count > 0 && Sites.Count > 1)
 {
     <div class="form-group trusted-matrix" id="trusted-sources-matrix">
-        <label class="form-label">
-            Trusted Sources
-            @if (_addressesJson != null)
-            {
-                <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@_addressesJson" data-tooltip-addresses>?</span>
-            }
-        </label>
+        <label class="form-label">Trusted Sources</label>
         <small class="form-help">
             Each row's site trusts the ticked sites: it never blocks their addresses, and its Trusted Sources Network Lists in UniFi Network include them.
             Extra addresses are added in each site's Settings - Security & Alerts.
@@ -28,7 +22,7 @@
                         <th>Site</th>
                         @foreach (var col in Sites)
                         {
-                            <th class="trusted-matrix-cell">@col.Name</th>
+                            <th class="trusted-matrix-cell">@SiteName(col)</th>
                         }
                     </tr>
                 </thead>
@@ -36,7 +30,7 @@
                     @foreach (var row in _rows)
                     {
                         <tr>
-                            <td>@row.Name</td>
+                            <td>@SiteName(row)</td>
                             @foreach (var col in Sites)
                             {
                                 var self = col.Slug == row.Slug;
@@ -66,27 +60,32 @@
     private Dictionary<string, HashSet<string>> _trusted = [];
     private bool _busy;
     private string? _message;
-    // Each site's current WAN addresses for the label's tooltip, as App.razor's addressesHtml reads them; null with none.
-    private string? _addressesJson;
+    // Each site's current WAN addresses as JSON for its name's tooltip (App.razor's addressesHtml); absent with none.
+    private Dictionary<string, string> _addresses = [];
+
+    // A site's name, with its current WAN addresses on hover when it has any: each copies, and Trace opens Network Tools.
+    private RenderFragment SiteName(Site site) => _addresses.TryGetValue(site.Slug, out var json)
+        ? @<span class="trusted-site-name" data-tooltip="@json" data-tooltip-addresses data-tooltip-interactive>@site.Name</span>
+        : @<text>@site.Name</text>;
 
     protected override async Task OnParametersSetAsync()
     {
         var user = (await AuthState.GetAuthenticationStateAsync()).User;
         var rows = new List<Site>();
         var trusted = new Dictionary<string, HashSet<string>>();
-        var addresses = new List<object>();
+        var addresses = new Dictionary<string, string>();
         foreach (var site in Sites)
         {
             if ((await Authz.AuthorizeAsync(user, site.Slug, Policies.SiteViewer)).Succeeded
                 && await SiteBlocking.GetSiteAddressesAsync(site.Slug) is { Count: > 0 } wan)
-                addresses.Add(new { name = site.Name, addresses = wan });
+                addresses[site.Slug] = System.Text.Json.JsonSerializer.Serialize(wan);
             if (!(await Authz.AuthorizeAsync(user, site.Slug, Policies.SiteAdmin)).Succeeded) continue;
             rows.Add(site);
             trusted[site.Slug] = (await SiteBlocking.GetTrustedSitesAsync(site.Slug)).ToHashSet();
         }
         _rows = rows;
         _trusted = trusted;
-        _addressesJson = addresses.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(addresses) : null;
+        _addresses = addresses;
     }
 
     private async Task Set(string row, string col, bool on)

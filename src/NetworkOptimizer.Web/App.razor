@@ -725,17 +725,14 @@
                 + (note ? '<div>' + escapeHtml(note) + '</div>' : '')
                 + '<div class="tip-links">' + (link ? tipLink(link, 'Threats') : '') + tipLink(trace, 'Trace') + '</div>';
         }
-        // Sites and their current WAN addresses (the Trusted Sources matrix), as JSON [{ name, addresses }]: each
-        // address copies, and traces from the site in context the way Live Traffic's destination card does.
+        // A site's current WAN addresses (a Trusted Sources matrix name), as a JSON array: each address copies,
+        // and traces from the site in context the way Live Traffic's destination card does.
         function addressesHtml(raw) {
-            var sites;
-            try { sites = JSON.parse(raw); } catch (e) { return ''; }
-            return sites.map(function (site) {
-                return '<div><strong>' + escapeHtml(site.name) + '</strong></div>'
-                    + site.addresses.map(function (ip) {
-                        var trace = '/network-tools?target=' + encodeURIComponent(ip) + '#run-a-probe';
-                        return '<div>' + escapeHtml(ip) + tipCopy(ip) + ' ' + tipLink(trace, 'Trace') + '</div>';
-                    }).join('');
+            var addresses;
+            try { addresses = JSON.parse(raw); } catch (e) { return ''; }
+            return addresses.map(function (ip) {
+                var trace = '/network-tools?target=' + encodeURIComponent(ip) + '#run-a-probe';
+                return '<div>' + escapeHtml(ip) + tipCopy(ip) + ' ' + tipLink(trace, 'Trace') + '</div>';
             }).join('');
         }
         // A client: the name as its Client Performance (or a network device's Device Stats) link, then the cell's detail, one line each.
