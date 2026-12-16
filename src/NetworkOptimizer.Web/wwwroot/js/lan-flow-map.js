@@ -5667,20 +5667,24 @@ export class LanFlowMap {
     // One wheel step in Map mode (px > 0: scrolled down, back). It zooms along the cursor's line toward the building or
     // ground under it, by a share of the distance to that point. Points past the reach count as at the reach, so a
     // cursor near the horizon moves at walk pace rather than leaping. A cursor on the sky walks along the ground.
+    // Up against a roof or wall it steps through to the far side; up against the ground it walks.
     _wheelMove(x, y, px) {
         const pace = this._mapPace();
         this._dollyPending ??= new THREE.Vector3();
         const from = this.camera.position.clone().add(this._dollyPending);
-        const { ray, dist } = this._cursorHit(x, y, from);
+        const { ray, dist, building } = this._cursorHit(x, y, from);
         const walk = () => this._queueWalk(-pace * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK)));
         if (!Number.isFinite(dist)) { walk(); return; }
         const reach = Math.min(dist, Math.max(pace * WHEEL_WALK / WHEEL_ZOOM, WHEEL_REACH_HEIGHTS * Math.max(0, from.y)));
         const near = Math.min(dist, PINCH_NEAREST_M * (this._anchorScale || 1));
         const far = Math.max(dist, this.controls.maxDistance);
         const want = -reach * Math.max(-0.45, Math.min(0.45, px * WHEEL_ZOOM));
-        const move = Math.min(dist - near, Math.max(dist - far, want));
-        // Up against the point (a wall a meter ahead), the wheel walks on through it.
-        if (want > 0 && move < want / 2) { walk(); return; }
+        let move = Math.min(dist - near, Math.max(dist - far, want));
+        if (want > 0 && move < want / 2) {
+            if (!building) { walk(); return; }
+            const s = this._anchorScale || 1, next = this._cursorHit(x, y, from, dist + 1e-3 * s).dist;
+            move = Math.min(dist + 0.05 * s, (dist + next) / 2);
+        }
         if (move) this._dollyPending.addScaledVector(ray.direction, move);
     }
 
@@ -5758,8 +5762,9 @@ export class LanFlowMap {
     }
 
     // The line from the camera (or from origin, where a queued move will leave it) through screen point x, y, and the
-    // distance along it to the nearest shown building surface or the ground: Infinity on the sky.
-    _cursorHit(x, y, origin) {
+    // distance along it to the nearest shown building surface (past skip, when given) or the ground: Infinity on the
+    // sky. building: the nearest is a building surface.
+    _cursorHit(x, y, origin, skip = 0) {
         const rect = this.renderer.domElement.getBoundingClientRect();
         const ndc = new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
         this._raycaster.setFromCamera(ndc, this.camera);
@@ -5768,12 +5773,14 @@ export class LanFlowMap {
         let dist = Infinity;
         const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
         if (this.buildingGroup) {
-            const hit = this._raycaster.intersectObject(this.buildingGroup, true).find((h) => shown(h.object));
+            const hit = this._raycaster.intersectObject(this.buildingGroup, true)
+                .find((h) => h.distance > skip && shown(h.object));
             if (hit) dist = hit.distance;
         }
+        const building = Number.isFinite(dist);
         const ground = ray.intersectPlane(PINCH_GROUND, new THREE.Vector3());
-        if (ground) dist = Math.min(dist, ground.distanceTo(ray.origin));
-        return { ray: ray.clone(), dist };
+        const groundDist = ground ? ground.distanceTo(ray.origin) : Infinity;
+        return { ray: ray.clone(), dist: Math.min(dist, groundDist), building: building && dist <= groundDist };
     }
 
     // Moves the camera and its pivot along the line to anchor, so the distance scales by ratio (under 1: closer) and
