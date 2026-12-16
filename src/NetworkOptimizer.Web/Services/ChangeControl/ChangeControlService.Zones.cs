@@ -70,7 +70,8 @@ public sealed partial class ChangeControlService
                 var deleted = board.Zones.Where(z => z.Delete).Select(z => z.ExistingId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var op in doc.Operations.Where(o => o.Collection == "firewall_zone" && o.Action == PlanAction.Delete && o.ObjectId != null && deleted.Contains(o.ObjectId)))
                     op.Reasons = ["No networks left after the move"];
-                foreach (var e in board.Exceptions.Where(e => e.Enabled)) doc.Notes.Add($"Exception: {e.Name} ({e.FromTo}). {e.Why}.");
+                // A covered exception gets the plan's own "not added" note instead.
+                foreach (var e in board.Exceptions.Where(e => e.Enabled && e.CoveredBy == null)) doc.Notes.Add($"Exception: {e.Name} ({e.FromTo}). {e.Why}.");
                 doc.Notes.AddRange(zonePlan.Notes);
                 foreach (var c in checks.Where(c => c.Level != "ok")) doc.Notes.Add($"Security Audit check: {c.Label}: {c.Status}.");
                 doc.Context["zone_checks"] = pass ? "pass" : "fail";
