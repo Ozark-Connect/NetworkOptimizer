@@ -399,8 +399,16 @@ else
                                      OrderBy="e => e.X" />
                 </ApexChart>
 
-                @* Severity Filter Badges (below chart, same pattern as WAN Speed Test) *@
-                <div class="wan-filter-badges">
+                @* Severity Filter Badges (below chart, same pattern as WAN Speed Test). The reserved gutter
+                   keeps the clear control off the chips at any width, as chart-filter.js does when it cannot measure. *@
+                <div class="wan-filter-badges @(SevShowAll ? "" : "wan-filter-badges-reserved")">
+                    @if (!SevShowAll)
+                    {
+                        @* Centered on the first chip line, as chart-filter.js places it. *@
+                        <div class="wan-filter-controls" style="top: 0.25rem;">
+                            <NetworkOptimizer.Web.Components.Shared.Monitoring.WanFilterResetButton Label="Clear series filter" OnReset="ClearSeverityFilterAsync" />
+                        </div>
+                    }
                     <button class="wan-filter-badge @(ShowSev5 ? "active" : "inactive")"
                             @onclick="(e) => ToggleSeverity(5, e)">
                         <span class="wan-badge-dot" style="background-color: #ef4444"></span>
@@ -3166,6 +3174,12 @@ else
             case 1: _showSev1 = !_showSev1; break;
         }
 
+        await LoadDataAsync();
+    }
+
+    private async Task ClearSeverityFilterAsync()
+    {
+        _showSev5 = _showSev4 = _showSev3 = _showSev2 = _showSev1 = false;
         await LoadDataAsync();
     }
 
