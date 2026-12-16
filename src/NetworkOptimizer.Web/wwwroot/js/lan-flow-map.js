@@ -5669,15 +5669,15 @@ export class LanFlowMap {
     // One wheel step in Map mode (px > 0: scrolled down, back). It zooms along the cursor's line toward the building or
     // ground under it, by a share of the distance to that point. Points past the reach count as at the reach, so a
     // cursor near the horizon moves at walk pace rather than leaping. A cursor on the sky walks along the ground.
-    // At a roof, wall, or upper floor it stops, holds for WALL_PUSH_PX, then steps through when another building surface
-    // lies behind it. Up against the ground, or a surface with only ground or sky behind it (the lowest floor, an outside
-    // wall from inside), it walks.
+    // In, it steps through a roof or upper floor at once, and through a wall after holding for WALL_PUSH_PX, when another
+    // building surface lies behind it. Up against the ground, or a surface with only ground or sky behind it (the lowest
+    // floor, an outside wall from inside), it walks. Out, it holds at any surface behind the camera before backing through.
     // A step is never shorter than a walk step: a share of the distance alone crawled to a stop at every wall.
     _wheelMove(x, y, px) {
         const pace = this._mapPace();
         this._dollyPending ??= new THREE.Vector3();
         const from = this.camera.position.clone().add(this._dollyPending);
-        const { ray, dist, building } = this._cursorHit(x, y, from);
+        const { ray, dist, building, flat } = this._cursorHit(x, y, from);
         const walkStep = pace * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK));
         const walk = () => this._queueWalk(-walkStep);
         if (!Number.isFinite(dist)) { walk(); return; }
@@ -5687,18 +5687,27 @@ export class LanFlowMap {
         let want = -reach * Math.max(-0.45, Math.min(0.45, px * WHEEL_ZOOM));
         if (Math.abs(want) < Math.abs(walkStep)) want = -walkStep;
         let move = Math.min(dist - near, Math.max(dist - far, want));
-        const pushed = this._wallPush || 0;
+        const pushed = this._wallPush || 0, s = this._anchorScale || 1;
         this._wallPush = 0;
+        if (want < 0) {
+            // Backing out: a roof, ceiling, or wall behind the camera stops the step, then holds like a wall going in.
+            this._raycaster.ray.set(from, ray.direction.clone().negate());
+            const back = this._surfaceHit()?.distance ?? Infinity, gap = back - PINCH_NEAREST_M * s;
+            if (-want > gap) {
+                if (gap > 0.05 * s) move = -gap;
+                else if (pushed + px < WALL_PUSH_PX) { this._wallPush = pushed + px; return; }
+                else move = Math.min(move, -(back + 0.05 * s));
+            }
+        }
         // The step reaches the surface.
         if (want > 0 && move < want) {
-            const s = this._anchorScale || 1;
             // Past the surface's own thickness (a wall, a slab's underside).
             const past = building ? this._cursorHit(x, y, from, dist + 0.3 * s) : null;
             if (!past?.building) {
                 if (move < want / 2) { walk(); return; }
-            } else if (dist - near > 0.05 * s) {
-                // A step that would carry through stops at the surface first.
-            } else if (pushed - px < WALL_PUSH_PX) {
+            } else if (!flat && dist - near > 0.05 * s) {
+                // A step that would carry through a wall stops at the wall first.
+            } else if (!flat && pushed - px < WALL_PUSH_PX) {
                 // At the surface: it holds until the wheel has pushed WALL_PUSH_PX more, then steps through.
                 this._wallPush = pushed - px;
                 return;
@@ -5784,24 +5793,28 @@ export class LanFlowMap {
 
     // The line from the camera (or from origin, where a queued move will leave it) through screen point x, y, and the
     // distance along it to the nearest shown building surface (past skip, when given) or the ground: Infinity on the
-    // sky. building: the nearest is a building surface.
+    // sky. building: the nearest is a building surface; flat: that surface is a roof or floor rather than a wall.
     _cursorHit(x, y, origin, skip = 0) {
         const rect = this.renderer.domElement.getBoundingClientRect();
         const ndc = new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
         this._raycaster.setFromCamera(ndc, this.camera);
         const ray = this._raycaster.ray;
         if (origin) ray.origin.copy(origin);
-        let dist = Infinity;
-        const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
-        if (this.buildingGroup) {
-            const hit = this._raycaster.intersectObject(this.buildingGroup, true)
-                .find((h) => h.distance > skip && shown(h.object));
-            if (hit) dist = hit.distance;
-        }
-        const building = Number.isFinite(dist);
+        const hit = this._surfaceHit(skip);
+        const dist = hit?.distance ?? Infinity;
         const ground = ray.intersectPlane(PINCH_GROUND, new THREE.Vector3());
         const groundDist = ground ? ground.distanceTo(ray.origin) : Infinity;
-        return { ray: ray.clone(), dist: Math.min(dist, groundDist), building: building && dist <= groundDist };
+        const building = !!hit && dist <= groundDist;
+        const up = hit?.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y : 0;
+        const flat = building && Math.abs(up) > 0.5;
+        return { ray: ray.clone(), dist: Math.min(dist, groundDist), building, flat };
+    }
+
+    // The nearest shown building surface along the raycaster's ray, past skip, or null.
+    _surfaceHit(skip = 0) {
+        if (!this.buildingGroup) return null;
+        const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+        return this._raycaster.intersectObject(this.buildingGroup, true).find((h) => h.distance > skip && shown(h.object)) ?? null;
     }
 
     // Moves the camera and its pivot along the line to anchor, so the distance scales by ratio (under 1: closer) and
