@@ -5667,7 +5667,8 @@ export class LanFlowMap {
     // One wheel step in Map mode (px > 0: scrolled down, back). It zooms along the cursor's line toward the building or
     // ground under it, by a share of the distance to that point. Points past the reach count as at the reach, so a
     // cursor near the horizon moves at walk pace rather than leaping. A cursor on the sky walks along the ground.
-    // Up against a roof or wall it steps through to the far side; up against the ground it walks.
+    // Up against a roof, wall, or upper floor it steps through when another building surface lies behind it. Up against
+    // the ground, or a surface with only ground or sky behind it (the lowest floor, an outside wall from inside), it walks.
     _wheelMove(x, y, px) {
         const pace = this._mapPace();
         this._dollyPending ??= new THREE.Vector3();
@@ -5681,9 +5682,11 @@ export class LanFlowMap {
         const want = -reach * Math.max(-0.45, Math.min(0.45, px * WHEEL_ZOOM));
         let move = Math.min(dist - near, Math.max(dist - far, want));
         if (want > 0 && move < want / 2) {
-            if (!building) { walk(); return; }
-            const s = this._anchorScale || 1, next = this._cursorHit(x, y, from, dist + 1e-3 * s).dist;
-            move = Math.min(dist + 0.05 * s, (dist + next) / 2);
+            const s = this._anchorScale || 1;
+            // Past the surface's own thickness (a wall, a slab's underside).
+            const past = building ? this._cursorHit(x, y, from, dist + 0.3 * s) : null;
+            if (!past?.building) { walk(); return; }
+            move = Math.min(dist + 0.05 * s, (dist + past.dist) / 2);
         }
         if (move) this._dollyPending.addScaledVector(ray.direction, move);
     }
