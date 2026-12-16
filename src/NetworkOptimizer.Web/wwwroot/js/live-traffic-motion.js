@@ -8,6 +8,7 @@
 const DURATION = 300;
 const MAX_SLIDE = 240; // px: about four rows
 const MIN_VISIBLE = 40; // px of the expanded row still on screen for it to keep its place
+const OFFSCREEN_MARGIN = 120; // px past the view a row may sit, at either end of its slide, and still slide
 
 const RELEASE_SCREENS = 1; // the user's own scrolling, in screen heights, that lets the expanded row go
 const REARM_IDLE = 250; // ms of no scrolling that counts as the user settling on what is in view
@@ -215,6 +216,10 @@ function settle(root, listSelector) {
         }
         if (reduced()) continue;
 
+        // Only rows on screen at either end of the slide move: every slide re-styles its row each frame,
+        // and a long list sliding off screen held the page near 15 fps (the Sankey beside it included).
+        const [viewTop, viewBottom] = viewOf(scroller ?? scrollerOf(container));
+        const listTop = container.getBoundingClientRect().top;
         for (const row of rows) {
             const key = row.dataset.flip;
             if (held && key === openKey) continue;
@@ -223,6 +228,9 @@ function settle(root, listSelector) {
             if (from === undefined) continue;
             const delta = from - pos.get(key) + carry;
             if (Math.abs(delta) < 1) continue;
+            const nowTop = listTop + pos.get(key);
+            if (Math.max(nowTop, nowTop + delta) + OFFSCREEN_MARGIN < viewTop
+                || Math.min(nowTop, nowTop + delta) - OFFSCREEN_MARGIN > viewBottom) continue;
             row.getAnimations?.().forEach(a => a.cancel());
             // A long jump would sweep through the list and push past its edges: fade in place instead.
             row.animate(
