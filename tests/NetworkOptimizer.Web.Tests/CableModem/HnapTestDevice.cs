@@ -161,6 +161,9 @@ internal sealed class HnapTestDevice : IDeviceDialer, IAsyncDisposable
                 _connections.Add(ServeAsync(await listener.AcceptTcpClientAsync(_stop.Token), tls));
         }
         catch (OperationCanceledException) { }
+        // On Linux, stopping the listener can fail the pending accept before the token cancels it.
+        catch (SocketException) when (_stop.IsCancellationRequested) { }
+        catch (ObjectDisposedException) when (_stop.IsCancellationRequested) { }
     }
 
     private async Task ServeAsync(TcpClient client, bool tls)
