@@ -256,6 +256,9 @@ public class RouterHostnameLocatorTests
     [InlineData("hbg-bb2-link.ip.twelve99.net", "Hamburg")]
     [InlineData("hnk-b4-link.ip.twelve99.net", "Hong Kong")]
     [InlineData("be11.ibr02.cpt20.ntwk.msn.net", "Cape Town")]
+    [InlineData("be26.ear01.dfw33.ntwk.msn.net", "Dallas")]
+    [InlineData("ae1013-0.icr01.sn6.ntwk.msn.net", "San Antonio")]
+    [InlineData("ae21-0.sn1-96cb-1a.ntwk.msn.net", "San Antonio")]
     [InlineData("sk-bts04a-rd1-ae-7-0.aorta.net", "Bratislava")]
     public void Locate_AKnownOperator_IsReadWithItsOwnScheme(string hostname, string city)
     {
@@ -280,7 +283,11 @@ public class RouterHostnameLocatorTests
     {
         RouterLocationCities.Operators.SelectMany(o => o.Domains).Should().OnlyHaveUniqueItems();
         foreach (var op in RouterLocationCities.Operators)
-            (op.OwnCodes?.Keys ?? []).Should().OnlyContain(k => System.Text.RegularExpressions.Regex.IsMatch(k, "^[a-z]{3,4}$"), op.Name);
+        {
+            (op.OwnCodes?.Keys ?? []).Should().OnlyContain(k => System.Text.RegularExpressions.Regex.IsMatch(k, "^[a-z]{2,4}$"), op.Name);
+            // A two-letter code must never be an interface prefix, which leads most router names ("ae21-0", "be5").
+            (op.OwnCodes?.Keys ?? []).Should().NotContain(["ae", "be", "et", "ge", "xe", "te", "po", "hu", "gi", "lo", "eth", "bundle"], op.Name);
+        }
     }
 
     [Theory]
