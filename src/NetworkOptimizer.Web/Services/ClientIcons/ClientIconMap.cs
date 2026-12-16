@@ -21,6 +21,7 @@ public sealed class ClientIconMap
     private readonly IReadOnlyDictionary<string, string> _deviceCatalogUrlByMac;
     private readonly IReadOnlyDictionary<string, int> _rankByMac;
     private readonly IReadOnlyDictionary<string, ClientBody> _bodyByMac;
+    private readonly string? _gatewayUrl;
 
     /// <param name="slug">The site the icons are served for.</param>
     /// <param name="keyByMac">Cached icon key per lowercase MAC.</param>
@@ -28,11 +29,13 @@ public sealed class ClientIconMap
     /// <param name="deviceCatalogUrlByMac">Each UniFi device's catalog icon URL, by its lowercase MAC.</param>
     /// <param name="rankByMac">How specific each client's icon is; see <see cref="RankFor"/>.</param>
     /// <param name="bodyByMac">Each client's 3D map body; see <see cref="BodyFor"/>.</param>
+    /// <param name="gatewayUrl">The site gateway's image URL; see <see cref="GatewayUrl"/>.</param>
     public ClientIconMap(string slug, IReadOnlyDictionary<string, string> keyByMac,
         IReadOnlyDictionary<string, string>? deviceUrlByIp = null,
         IReadOnlyDictionary<string, string>? deviceCatalogUrlByMac = null,
         IReadOnlyDictionary<string, int>? rankByMac = null,
-        IReadOnlyDictionary<string, ClientBody>? bodyByMac = null)
+        IReadOnlyDictionary<string, ClientBody>? bodyByMac = null,
+        string? gatewayUrl = null)
     {
         _slug = slug;
         _keyByMac = keyByMac;
@@ -40,7 +43,14 @@ public sealed class ClientIconMap
         _deviceCatalogUrlByMac = deviceCatalogUrlByMac ?? NoDevices;
         _rankByMac = rankByMac ?? NoRanks;
         _bodyByMac = bodyByMac ?? NoBodies;
+        _gatewayUrl = gatewayUrl;
     }
+
+    /// <summary>
+    /// The site gateway's image, for a result that names the gateway by its SSH host (a host name or
+    /// an address the device list does not report). Null when the site has no gateway image.
+    /// </summary>
+    public string? GatewayUrl => _gatewayUrl;
 
     /// <summary>
     /// A client's body on the 3D map, by what kind of device it is. The smallest body when the

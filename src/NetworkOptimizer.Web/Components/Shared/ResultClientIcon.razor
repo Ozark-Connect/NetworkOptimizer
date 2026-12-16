@@ -1,7 +1,8 @@
 @using NetworkOptimizer.UniFi.Models
 
 @* The mark before a speed test result's client or device: Tailscale's for a tailnet device, Teleport's for a
-   Teleport client, else the client's UniFi Network icon, else the UniFi device's image, else nothing. *@
+   Teleport client, else the client's UniFi Network icon, else the UniFi device's image (the gateway's for a
+   gateway LAN test), else nothing. *@
 
 @if (SpeedTestClientSource.IsTailscale(Host, Tailnet.IsPeer))
 {
@@ -11,7 +12,7 @@ else if (Result != null && SpeedTestClientSource.IsTeleport(Result, Networks))
 {
     <VpnIcon Type="HopType.Teleport" Size="16" Class="client-teleport-icon result-tailscale-icon" />
 }
-else if ((Icons.UrlFor(Mac) ?? Icons.DeviceUrlFor(Host)) is { } url)
+else if ((Icons.UrlFor(Mac) ?? Icons.DeviceUrlFor(Host) ?? GatewayUrl) is { } url)
 {
     <ClientIcon Url="@url" Size="22" Class="client-icon-inline" />
 }
@@ -34,4 +35,9 @@ else if ((Icons.UrlFor(Mac) ?? Icons.DeviceUrlFor(Host)) is { } url)
 
     /// <summary>The site's client icons.</summary>
     [Parameter] public ClientIconMap Icons { get; set; } = ClientIconMap.Empty;
+
+    // A gateway LAN test stores the SSH host it reached, which the device list may not carry.
+    private string? GatewayUrl =>
+        Result is { DeviceType: "Gateway", Direction: NetworkOptimizer.Storage.Models.SpeedTestDirection.ServerToDevice }
+            ? Icons.GatewayUrl : null;
 }

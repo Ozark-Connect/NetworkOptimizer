@@ -218,6 +218,16 @@ public class ClientIconSourceTests
         ClientIconMap.Empty.UrlFor("aa:bb:cc:dd:ee:ff").Should().BeNull();
         ClientIconMap.Empty.DeviceUrlFor("192.0.2.2").Should().BeNull();
         ClientIconMap.Empty.DeviceCatalogUrlFor("aa:bb:cc:dd:ee:ff").Should().BeNull();
+        ClientIconMap.Empty.GatewayUrl.Should().BeNull();
+    }
+
+    [Fact]
+    public void Map_CarriesTheGatewayImage()
+    {
+        var map = new ClientIconMap("site-a", new Dictionary<string, string>(), gatewayUrl: "/images/devices/ucg-fiber.png");
+
+        map.GatewayUrl.Should().Be("/images/devices/ucg-fiber.png");
+        map.DeviceUrlFor("gateway-host").Should().BeNull();
     }
 
     [Fact]
