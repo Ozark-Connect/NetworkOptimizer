@@ -9437,6 +9437,13 @@ a.path-hop.hop-clickable:hover {
     margin-top: 0.5rem;
 }
 
+/* A site name with its WAN addresses on hover: dotted, like an abbr, so the card is findable. */
+.trusted-matrix .trusted-site-name {
+    cursor: help;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+}
+
 .automatic-blocking .ab-target {
     margin-bottom: 1.5rem;
 }
