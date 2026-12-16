@@ -49,6 +49,12 @@ public class AgentConnectionAlertMonitor : BackgroundService
     private readonly SiteTunnelRouting _tunnelRouting;
     private readonly IServiceScopeFactory? _scopes;
     private readonly NetworkOptimizer.Alerts.Interfaces.INotificationTimeZoneResolver? _notificationClock;
+    private readonly Firmware.RolloutSuppressionRegistry? _expectedOutages;
+    private readonly SiteConnectionRegistry? _connections;
+
+    // The last sweep that held alerts because this server's own WAN path was down. Sweep loop only.
+    private DateTime? _lastHeldAt;
+    private bool _holding;
 
     private const string OfflineEventType = "agent.offline";
     private const string ReconnectedEventType = "agent.reconnected";
@@ -65,8 +71,12 @@ public class AgentConnectionAlertMonitor : BackgroundService
         SiteTunnelRouting tunnelRouting,
         ILogger<AgentConnectionAlertMonitor> logger,
         IServiceScopeFactory? scopes = null,
-        NetworkOptimizer.Alerts.Interfaces.INotificationTimeZoneResolver? notificationClock = null)
+        NetworkOptimizer.Alerts.Interfaces.INotificationTimeZoneResolver? notificationClock = null,
+        Firmware.RolloutSuppressionRegistry? expectedOutages = null,
+        SiteConnectionRegistry? connections = null)
     {
+        _expectedOutages = expectedOutages;
+        _connections = connections;
         _scopes = scopes;
         _notificationClock = notificationClock;
         _mainDbFactory = mainDbFactory;
@@ -123,6 +133,7 @@ public class AgentConnectionAlertMonitor : BackgroundService
         var now = DateTime.UtcNow;
         var seen = new HashSet<int>();
         var live = agents.ToDictionary(e => e.Agent.Id, e => _tunnelRegistry.IsAgentLive(e.Agent));
+        UpdateHold(now);
 
         foreach (var entry in agents)
         {
@@ -149,6 +160,7 @@ public class AgentConnectionAlertMonitor : BackgroundService
 
             // A tunnel that reconnects inside the grace never reads as offline, so it needs its own alert.
             if (_tunnelRegistry.IsUnstable(agent.Id)
+                && !HoldsUnstable(now, _lastHeldAt)
                 && (!_unstableAlertedAt.TryGetValue(agent.Id, out var lastUnstable) || now - lastUnstable >= UnstableRealert))
             {
                 _unstableAlertedAt[agent.Id] = now;
@@ -183,7 +195,7 @@ public class AgentConnectionAlertMonitor : BackgroundService
                 continue;
             }
 
-            if (!state.Alerted && now - state.OfflineSince >= OfflineThreshold)
+            if (!state.Alerted && !_holding && now - OfflineClockStart(state.OfflineSince, _lastHeldAt) >= OfflineThreshold)
             {
                 state.Alerted = true;
                 var lastSeen = agent.LastSeenAt is { } seenAt
@@ -231,6 +243,38 @@ public class AgentConnectionAlertMonitor : BackgroundService
         foreach (var staleId in _unstableAlertedAt.Keys.Where(id => !seen.Contains(id)).ToList())
             _unstableAlertedAt.Remove(staleId);
     }
+
+    /// <summary>
+    /// Holds every agent's alerts while this server's own path to the WAN is down for a planned event on the
+    /// default site (a gateway update or restart, or a switch upstream of the server): no agent can reach it
+    /// then. A default site marked as hosting only (no UniFi Console) never holds.
+    /// </summary>
+    private void UpdateHold(DateTime now)
+    {
+        var holding = _expectedOutages != null
+            && _connections?.GetDefault().HasNoConsole != true
+            && _expectedOutages.IsServerWanPathDown(now);
+        if (holding) _lastHeldAt = now;
+        if (holding != _holding)
+            _logger.LogInformation(holding
+                ? "This server's WAN path is down for a planned event on the default site; holding On-Site Agent alerts"
+                : "This server's WAN path is back; On-Site Agent alerts resume after their grace");
+        _holding = holding;
+    }
+
+    /// <summary>
+    /// When an agent's offline grace starts: when it went offline, or when the last hold ended if later. An agent
+    /// still down after a hold then gets the full grace to reconnect, as it would after any outage of its own.
+    /// </summary>
+    internal static DateTime OfflineClockStart(DateTime offlineSince, DateTime? lastHeldAt) =>
+        lastHeldAt is { } held && held > offlineSince ? held : offlineSince;
+
+    /// <summary>
+    /// Whether the unstable alert waits: the reconnects a hold causes count toward it for
+    /// <see cref="AgentTunnelRegistry.UnstableWindow"/> after the hold ends.
+    /// </summary>
+    internal static bool HoldsUnstable(DateTime now, DateTime? lastHeldAt) =>
+        lastHeldAt is { } held && now - held < AgentTunnelRegistry.UnstableWindow;
 
     private Monitoring.OpenAlertSeed OpenAtStart(string siteSlug)
     {

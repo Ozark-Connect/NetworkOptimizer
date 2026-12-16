@@ -800,6 +800,7 @@ Requires UniFi OS 6.0 or later on the gateway.
   - A **+ Cloudflare** variant for hosts proxied through Cloudflare
 - Pushed to the WAF as its `trusted` allow list
 - Choose which of your other sites each site trusts; add your own addresses and **Blocking Exceptions**
+  - Each site's current WAN addresses on hover, with copy and **Trace**
 
 ## Web Application Firewall
 
@@ -930,6 +931,7 @@ Requires Gateway SSH.
   - One **UniFi Network Not Hearing From Devices** alert when most of a site's devices go quiet together
   - One offline alert per device, however many sources notice
   - On-Site Agent offline alert only after 3 minutes continuously offline
+  - No On-Site Agent alerts while the server's own WAN path is down for a planned gateway update or restart, or a switch restart upstream of it
 - Delivery: Email (SMTP), Discord, Slack, Microsoft Teams, ntfy, webhooks with HMAC signing
   - Minimum severity per channel; daily or weekly digest
   - Each alert names the site it came from; webhooks retry with backoff

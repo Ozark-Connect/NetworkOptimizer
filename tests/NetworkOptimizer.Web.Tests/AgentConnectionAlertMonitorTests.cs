@@ -38,6 +38,32 @@ public class AgentConnectionAlertMonitorTests
     public void AgentSubject_NamesTheKind(string name, bool onGateway, string? lanIp, string expected)
         => AgentConnectionAlertMonitor.AgentSubject(name, onGateway, lanIp).Should().Be(expected);
 
+    private static readonly DateTime T0 = new(2026, 12, 16, 15, 46, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void OfflineClockStart_NoHold_IsWhenItWentOffline()
+        => AgentConnectionAlertMonitor.OfflineClockStart(T0, null).Should().Be(T0);
+
+    [Fact]
+    public void OfflineClockStart_AHoldEndingLater_RestartsTheGraceThere()
+    {
+        // Offline at 15:46, held through 15:55: the 3-minute grace runs from 15:55.
+        var heldUntil = T0.AddMinutes(9);
+        AgentConnectionAlertMonitor.OfflineClockStart(T0, heldUntil).Should().Be(heldUntil);
+    }
+
+    [Fact]
+    public void OfflineClockStart_AnOlderHold_DoesNotShortenOrExtendTheGrace()
+        => AgentConnectionAlertMonitor.OfflineClockStart(T0, T0.AddHours(-2)).Should().Be(T0);
+
+    [Fact]
+    public void HoldsUnstable_ForTheUnstableWindowAfterAHold()
+    {
+        AgentConnectionAlertMonitor.HoldsUnstable(T0.AddMinutes(1), T0).Should().BeTrue();
+        AgentConnectionAlertMonitor.HoldsUnstable(T0 + AgentTunnelRegistry.UnstableWindow, T0).Should().BeFalse();
+        AgentConnectionAlertMonitor.HoldsUnstable(T0, null).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
