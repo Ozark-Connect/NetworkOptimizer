@@ -378,6 +378,103 @@ public class NetworkUpgradeDiffTests
         doc.Operations.Should().BeEmpty();
     }
 
+    // Network 11.2 dropped identity_certificate_all_users from the ssl_inspection setting.
+    private static ConfigState SslBaseline() => Versioned("11.1.65",
+        ("setting", """{"_id":"s1","key":"ssl_inspection","enabled":false,"identity_certificate_all_users":"on"}"""));
+
+    private static ConfigState SslUpgraded(string version = "11.2.48") => Versioned(version,
+        ("setting", """{"_id":"s1","key":"ssl_inspection","enabled":false}"""));
+
+    [Fact]
+    public void FieldTheUpgradeRemoved_IsNotDrift_ButStaysInChangeHistory()
+    {
+        DriftCalculator.Drift(SslBaseline(), SslUpgraded(), new PlanOptions()).Should().BeEmpty();
+        ConfigDiffEngine.Compare(SslBaseline(), SslUpgraded()).Objects.Should().ContainSingle()
+            .Which.Fields.Should().ContainSingle(f => f.Path == "identity_certificate_all_users");
+    }
+
+    [Fact]
+    public void ReturnToBaseline_LeavesOutAFieldTheUpgradeRemoved_WithANote()
+    {
+        var doc = PlanBuilder.Build(SslBaseline(), SslUpgraded(), new PlanOptions());
+
+        doc.Operations.Should().BeEmpty();
+        doc.RemovedFieldsVersion.Should().Be("11.2.48");
+        doc.RemovedFields.Should().ContainSingle().Which.Value.Fields.Should().ContainSingle();
+        doc.Notes.Should().NotContain(n => n.Contains("no longer has"), "the field shows once, in the Kept row");
+    }
+
+    [Fact]
+    public void ReturnToBaseline_SettingsRemovedFrom_GetALineEach()
+    {
+        var baseline = Versioned("11.1.65",
+            ("setting", """{"_id":"s1","key":"ssl_inspection","enabled":false,"identity_certificate_all_users":"on"}"""),
+            ("setting", """{"_id":"s2","key":"ips","enabled":true,"honeypot":[]}"""));
+        var upgraded = Versioned("11.2.48",
+            ("setting", """{"_id":"s1","key":"ssl_inspection","enabled":false}"""),
+            ("setting", """{"_id":"s2","key":"ips","enabled":true,"honeypots":[]}"""));
+
+        var doc = PlanBuilder.Build(baseline, upgraded, new PlanOptions());
+
+        doc.RemovedFields.Keys.Should().BeEquivalentTo("Settings ssl_inspection", "Settings ips");
+        doc.RemovedFields.Values.Should().OnlyContain(s => s.Objects == 1 && s.Fields.Count == 1);
+    }
+
+    [Fact]
+    public void ReturnToBaseline_AColumnRemovedFromEveryObject_IsOneRowForItsCollection()
+    {
+        var baseline = Versioned("11.1.65",
+            ("portconf", """{"_id":"p1","name":"Trunk","egress_rate_limit_kbps":100}"""),
+            ("portconf", """{"_id":"p2","name":"Cameras","egress_rate_limit_kbps":200}"""),
+            ("portconf", """{"_id":"p3","name":"Lab","egress_rate_limit_kbps":300}"""));
+        var upgraded = Versioned("11.2.48",
+            ("portconf", """{"_id":"p1","name":"Trunk"}"""),
+            ("portconf", """{"_id":"p2","name":"Cameras"}"""),
+            ("portconf", """{"_id":"p3","name":"Lab"}"""));
+
+        var doc = PlanBuilder.Build(baseline, upgraded, new PlanOptions());
+
+        doc.Operations.Should().BeEmpty();
+        var set = doc.RemovedFields.Should().ContainSingle().Which.Value;
+        set.Objects.Should().Be(3);
+        set.Fields.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void FieldMissingOnTheSameVersion_StillDrifts_AndIsWritten()
+    {
+        var baseline = SslBaseline();
+        DriftCalculator.Drift(baseline, SslUpgraded("11.1.65"), new PlanOptions()).Should().ContainSingle();
+        PlanBuilder.Build(baseline, SslUpgraded("11.1.65"), new PlanOptions()).Operations.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void FieldAnotherObjectStillCarries_IsNotRemoved()
+    {
+        // Network 11 leaves a null override network out; another client still has the field, so it exists.
+        var baseline = Versioned("11.1.65",
+            ("networkconf", """{"_id":"n2","name":"IoT","vlan":30,"vlan_enabled":true}"""),
+            ("user", """{"_id":"u1","mac":"aa:bb:cc:dd:ee:01","name":"Cam","virtual_network_override_enabled":true,"virtual_network_override_id":"n2"}"""),
+            ("user", """{"_id":"u2","mac":"aa:bb:cc:dd:ee:02","name":"TV","virtual_network_override_enabled":true,"virtual_network_override_id":"n2"}"""));
+        var current = Versioned("11.2.48",
+            ("networkconf", """{"_id":"n2","name":"IoT","vlan":30,"vlan_enabled":true}"""),
+            ("user", """{"_id":"u1","mac":"aa:bb:cc:dd:ee:01","name":"Cam","virtual_network_override_enabled":false}"""),
+            ("user", """{"_id":"u2","mac":"aa:bb:cc:dd:ee:02","name":"TV","virtual_network_override_enabled":true,"virtual_network_override_id":"n2"}"""));
+
+        var op = PlanBuilder.Build(baseline, current, new PlanOptions()).Operations.Should().ContainSingle().Subject;
+        op.Body!["virtual_network_override_id"]!.ToString().Should().Be("n2");
+    }
+
+    [Fact]
+    public void BeforeNetwork11_AMissingFieldIsNeverRemoved()
+    {
+        var def = ConfigCollections.Get("setting")!;
+        var other = SslBaseline().Get("setting")[0];
+        var mongo = SslUpgraded("10.6.109").Get("setting");
+        ConfigDiffEngine.RemovedFields(def, other, mongo[0], mongo, "10.6.109").Should().BeEmpty();
+        ConfigDiffEngine.RemovedFields(def, other, mongo[0], mongo, "11.2.48").Should().Equal("identity_certificate_all_users");
+    }
+
     [Fact]
     public void RestoreOfPreUpgradeSnapshot_RecreatesOnlyTheDeletedRoute()
     {

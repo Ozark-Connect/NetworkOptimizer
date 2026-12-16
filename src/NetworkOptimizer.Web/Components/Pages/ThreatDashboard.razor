@@ -351,10 +351,15 @@ else
         <div class="chart-card" data-charts-loading data-charts-ready="@CardReady"><CardLoadingOverlay />
             <div class="chart-header">
                 <h3 class="chart-title">Threat Timeline</h3>
+                @if (_rangeBeforeDrag != null)
+                {
+                    <NetworkOptimizer.Web.Components.Shared.Monitoring.WanFilterResetButton Label="Clear the filter" OnReset="ClearTimelineDragAsync" />
+                }
             </div>
-            <div class="threat-chart-body">
+            <div class="threat-chart-body" id="threat-timeline-body" @onmouseleave="OnTimelineLeaveAsync">
                 <ApexChart @ref="_timelineChart" TItem="TimelineBucket"
                            Options="_timelineChartOptions"
+                           OnZoomed="OnTimelineZoomedAsync"
                            Height="@("280px")">
 
                     <ApexPointSeries TItem="TimelineBucket"
@@ -394,8 +399,16 @@ else
                                      OrderBy="e => e.X" />
                 </ApexChart>
 
-                @* Severity Filter Badges (below chart, same pattern as WAN Speed Test) *@
-                <div class="wan-filter-badges">
+                @* Severity Filter Badges (below chart, same pattern as WAN Speed Test). The reserved gutter
+                   keeps the clear control off the chips at any width, as chart-filter.js does when it cannot measure. *@
+                <div class="wan-filter-badges @(SevShowAll ? "" : "wan-filter-badges-reserved")">
+                    @if (!SevShowAll)
+                    {
+                        @* Centered on the first chip line, as chart-filter.js places it. *@
+                        <div class="wan-filter-controls" style="top: 0.25rem;">
+                            <NetworkOptimizer.Web.Components.Shared.Monitoring.WanFilterResetButton Label="Clear series filter" OnReset="ClearSeverityFilterAsync" />
+                        </div>
+                    }
                     <button class="wan-filter-badge @(ShowSev5 ? "active" : "inactive")"
                             @onclick="(e) => ToggleSeverity(5, e)">
                         <span class="wan-badge-dot" style="background-color: #ef4444"></span>
@@ -634,7 +647,7 @@ else
                                         }
                                         <td>@FormatNumber(port.EventCount)</td>
                                         <td class="hide-mobile">@FormatNumber(port.UniqueSourceIps)</td>
-                                        <td class="hide-mobile text-truncate-300">@PrettifySignature(port.TopSignature)</td>
+                                        <td class="hide-mobile text-truncate-300" data-tooltip="@SignatureTooltip(port.TopSignature)">@PrettifySignature(port.TopSignature)</td>
                                     </tr>
                                 }
                             </tbody>
@@ -980,7 +993,7 @@ else
                                                 {
                                                     <span class="stage-bar"
                                                           data-tooltip="@GetKillChainLabel(stage.Stage): @stage.EventCount events, @PrettifySignature(stage.TopSignature)"
-                                                          style="min-width:@(Math.Max(24, stage.EventCount * 2))px; background:@GetStageColor(stage.Stage);">
+                                                          style="min-width:@(Math.Max(24, stage.EventCount * 2))px; --bar:@GetStageColor(stage.Stage);">
                                                         @GetStageAbbrev(stage.Stage)
                                                     </span>
                                                 }
@@ -1509,7 +1522,7 @@ else
                                 @foreach (var sig in _drilldownData.TopSignatures)
                                 {
                                     <tr>
-                                        <td class="text-truncate-400">@PrettifySignature(sig.Name)</td>
+                                        <td class="text-truncate-400" data-tooltip="@SignatureTooltip(sig.Name)">@PrettifySignature(sig.Name)</td>
                                         <td class="hide-mobile">
                                             @if (string.IsNullOrEmpty(sig.Category))
                                             {
@@ -1709,7 +1722,7 @@ else
                                 @foreach (var sig in _portDrilldownData.TopSignatures)
                                 {
                                     <tr>
-                                        <td>@PrettifySignature(sig.Name)</td>
+                                        <td data-tooltip="@SignatureTooltip(sig.Name)">@PrettifySignature(sig.Name)</td>
                                         <td>@foreach (var part in SplitCategory(sig.Category)) { <span class="category-badge @part.CssClass">@part.Label</span> }</td>
                                         <td>@sig.EventCount</td>
                                     </tr>
@@ -1835,7 +1848,7 @@ else
                                 @foreach (var sig in _protocolDrilldownData.TopSignatures)
                                 {
                                     <tr>
-                                        <td>@PrettifySignature(sig.Name)</td>
+                                        <td data-tooltip="@SignatureTooltip(sig.Name)">@PrettifySignature(sig.Name)</td>
                                         <td>@foreach (var part in SplitCategory(sig.Category)) { <span class="category-badge @part.CssClass">@part.Label</span> }</td>
                                         <td>@sig.EventCount</td>
                                     </tr>
@@ -1867,6 +1880,11 @@ else
     /* Override built-in ApexCharts legend text spacing (default: 15px pad / -15px margin = 0 net) */
     .apexcharts-legend-text {
         padding-left: 20px !important;
+    }
+
+    /* A chart card here has no fill of its own and sits on the page, so its loading overlay takes the page color. */
+    .threat-page .chart-card[data-charts-loading] > .charts-loading-overlay {
+        background: var(--bg-primary);
     }
 
     /* Horizontal distribution bars (matches Wi-Fi Optimizer load-bar pattern) */
@@ -1901,14 +1919,18 @@ else
     .reputation-unknown { background: var(--bg-hover); color: var(--text-muted); }
 
     /* Kill chain stage bars in attack sequences table */
+    /* The label face (app.css --brand-face): a 1px edge in the stage color around it at 34%, fainter than a meter since a label sits on it. */
     .stage-bar {
         display: inline-block;
+        box-sizing: border-box;
         height: 22px;
         max-width: 120px;
-        border-radius: 0 var(--border-radius) var(--border-radius) 0;
+        border: 1px solid var(--bar);
+        border-radius: 0 var(--bar-end-radius) var(--bar-end-radius) 0;
+        background: color-mix(in srgb, var(--bar) 34%, transparent);
         font-size: 0.7rem;
         color: white;
-        line-height: 22px;
+        line-height: 20px;
         text-align: center;
         padding: 0 4px;
         overflow: hidden;
@@ -2433,6 +2455,7 @@ else
     private ApexChart<KillChainItem>? _killChainChart;
     private ApexChart<ActionBreakdownItem>? _actionChart;
     private bool _chartNeedsUpdate;
+    private bool _chartNeedsInPlaceUpdate;
     private bool _timelineChartNewlyCreated;
     private ApexChartOptions<TimelineBucket> _timelineChartOptions = CreateTimelineChartOptions();
     private ApexChartOptions<KillChainItem> _killChainChartOptions = CreateKillChainChartOptions();
@@ -2454,6 +2477,11 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender && await JS.InvokeAsync<bool>("eval", "!!window.matchMedia?.('(pointer: coarse)').matches"))
+        {
+            _timelineChartOptions.Chart.Zoom.Enabled = false;
+            if (_timelineChart != null) _chartNeedsUpdate = true;
+        }
         if (_fragmentPending) _ = ScrollToFragmentAsync();
         if (_chartNeedsUpdate)
         {
@@ -2461,6 +2489,16 @@ else
             await RenderTimelineChartWithRetry();
             try { if (_killChainChart != null) await _killChainChart.UpdateSeriesAsync(true); } catch { }
             try { if (_actionChart != null) await _actionChart.UpdateSeriesAsync(true); } catch { }
+        }
+        else if (_chartNeedsInPlaceUpdate)
+        {
+            _chartNeedsInPlaceUpdate = false;
+            // Under the pointer the Threat Timeline holds its update, as the WAN chart does: an update mid-drag restarts
+            // the selection from the chart's corner. Leaving the chart applies it.
+            if (await TimelineHoveredAsync()) _timelineUpdateHeld = true;
+            else await ApplyTimelineInPlaceAsync();
+            try { if (_killChainChart != null) await _killChainChart.UpdateSeriesAsync(false); } catch { }
+            try { if (_actionChart != null) await _actionChart.UpdateSeriesAsync(false); } catch { }
         }
         else if (_timelineChartNewlyCreated && _timelineChart != null)
         {
@@ -2474,6 +2512,26 @@ else
     /// RenderAsync can fail with NRE if called before JS is ready.
     /// Retry briefly to let JS catch up.
     /// </summary>
+    private bool _timelineUpdateHeld;
+
+    private async Task<bool> TimelineHoveredAsync()
+    {
+        try { return await JS.InvokeAsync<bool>("eval", "!!document.querySelector('#threat-timeline-body:hover')"); }
+        catch { return false; }
+    }
+
+    private async Task OnTimelineLeaveAsync()
+    {
+        if (_timelineUpdateHeld) await ApplyTimelineInPlaceAsync();
+    }
+
+    // Options for the pinned x range, then the series: neither rebuilds the chart.
+    private async Task ApplyTimelineInPlaceAsync()
+    {
+        _timelineUpdateHeld = false;
+        try { if (_timelineChart != null) { await _timelineChart.UpdateOptionsAsync(false, false, false); await _timelineChart.UpdateSeriesAsync(false); } } catch { }
+    }
+
     private async Task RenderTimelineChartWithRetry()
     {
         if (_timelineChart == null) return;
@@ -2687,6 +2745,8 @@ else
             {
                 if (_lookingUpIp != null) return; // Don't refresh during CTI lookup
                 CollectionService.TriggerCollection();
+                // A custom or dragged range that has ended is a fixed past window: nothing new lands in it.
+                if (_timeRange == "custom" && _customTo < DateTime.UtcNow) return;
                 await InvokeAsync(async () =>
                 {
                     await LoadDataAsync(background: true);
@@ -2931,7 +2991,10 @@ else
                 // Newly created single-series charts auto-render fine, but
                 // the multi-series timeline does not - flag it for a deferred
                 // RenderAsync once Blazor has mounted the component.
-                if (chartExisted)
+                // A timed refresh updates in place: a full RenderAsync rebuilds the chart and it flashes.
+                if (chartExisted && background)
+                    _chartNeedsInPlaceUpdate = true;
+                else if (chartExisted)
                     _chartNeedsUpdate = true;
                 else
                     _timelineChartNewlyCreated = true;
@@ -3125,6 +3188,7 @@ else
     private async Task SetTimeRange(string range)
     {
         if (_timeRange == range) return;
+        _rangeBeforeDrag = null;
         _timeRange = range;
         _showCustomRange = false;
         await LoadDataAsync();
@@ -3141,6 +3205,12 @@ else
             case 1: _showSev1 = !_showSev1; break;
         }
 
+        await LoadDataAsync();
+    }
+
+    private async Task ClearSeverityFilterAsync()
+    {
+        _showSev5 = _showSev4 = _showSev3 = _showSev2 = _showSev1 = false;
         await LoadDataAsync();
     }
 
@@ -3577,14 +3647,39 @@ else
 
     private async Task ApplyCustomRange()
     {
+        _rangeBeforeDrag = null;
         _timeRange = "custom";
         _showCustomRange = false;
         await SetupClickOutsideHandler();
         await LoadDataAsync();
     }
 
+    // The range in force before the first drag on the Threat Timeline; null when no drag is in force.
+    // Later drags keep it, so clearing goes back to the range the user picked, not a narrower drag.
+    private (string Range, DateTime? From, DateTime? To)? _rangeBeforeDrag;
+
+    private async Task OnTimelineZoomedAsync(ZoomedData<TimelineBucket> data)
+    {
+        if (!data.IsZoomed || data.XAxis?.Min is not { } min || data.XAxis?.Max is not { } max || max <= min) return;
+        _rangeBeforeDrag ??= (_timeRange, _customFrom, _customTo);
+        _customFrom = DisplayTime.FromChart(DateTimeOffset.FromUnixTimeMilliseconds((long)min).UtcDateTime);
+        _customTo = DisplayTime.FromChart(DateTimeOffset.FromUnixTimeMilliseconds((long)max).UtcDateTime);
+        _timeRange = "custom";
+        _showCustomRange = false;
+        await LoadDataAsync();
+    }
+
+    private async Task ClearTimelineDragAsync()
+    {
+        if (_rangeBeforeDrag is not { } before) return;
+        _rangeBeforeDrag = null;
+        (_timeRange, _customFrom, _customTo) = before;
+        await LoadDataAsync();
+    }
+
     private async Task ClearCustomRange()
     {
+        _rangeBeforeDrag = null;
         _timeRange = "24h";
         _customFrom = null;
         _customTo = null;
@@ -3603,7 +3698,9 @@ else
                 Background = "transparent",
                 Stacked = true,
                 Toolbar = new Toolbar { Show = false },
-                Zoom = new Zoom { Enabled = false },
+                // A drag across the chart sets the page's time range (OnTimelineZoomedAsync). As on every zoomable
+                // chart: no wheel zoom, and off on touch (OnAfterRenderAsync) so a swipe scrolls the page.
+                Zoom = new Zoom { Enabled = true, AllowMouseWheelZoom = false },
                 Animations = new Animations
                 {
                     Enabled = true,
@@ -3670,16 +3767,27 @@ else
                 Toolbar = new Toolbar { Show = false },
                 Animations = new Animations { Enabled = true, Speed = 300 }
             },
+            // Hover only: a click would mark a bar as selected, which reads as a filter this chart does not apply.
+            States = new States { Active = new StatesActive { Filter = new StatesFilter { Type = StatesFilterType.none } } },
             Colors = new List<string> { "#64748b", "#3b82f6", "#f59e0b", "#ef4444", "#a78bfa" },
             PlotOptions = new PlotOptions
             {
                 Bar = new PlotOptionsBar
                 {
                     Horizontal = true,
-                    BorderRadius = 4,
+                    BorderRadius = 5,
+                    BorderRadiusApplication = BorderRadiusApplication.End,
                     BarHeight = "60%",
                     Distributed = true
                 }
+            },
+            // The meter face (app.css --meter-face): a full-strength 1px edge around the bar's color at 42%.
+            // Distributed bars take each stroke color from Colors by data point.
+            Stroke = new Stroke { Show = true, Width = 1 },
+            Fill = new Fill
+            {
+                Type = new List<FillType> { FillType.Solid },
+                Opacity = new List<double> { 0.42 }
             },
             Xaxis = new XAxis
             {
@@ -3720,6 +3828,8 @@ else
                 Background = "transparent",
                 Animations = new Animations { Enabled = true, Speed = 300 }
             },
+            // Hover only: a click would mark a slice as selected, which reads as a filter this chart does not apply.
+            States = new States { Active = new StatesActive { Filter = new StatesFilter { Type = StatesFilterType.none } } },
             Colors = new List<string> { "#ef4444", "#f59e0b" },
             Legend = new Legend
             {
@@ -3732,6 +3842,7 @@ else
             {
                 Pie = new PlotOptionsPie
                 {
+                    ExpandOnClick = false,
                     Donut = new PlotOptionsDonut
                     {
                         Size = "65%"
@@ -3917,6 +4028,12 @@ else
         return TitleCaseWithProtocols(trimmed);
     }
 
+    /// <summary>What a UniFi Network policy name means, for the names that do not say it themselves; null for the rest.</summary>
+    private static string? SignatureTooltip(string? sig) => sig switch
+    {
+        "Malicious Hosts" => "UniFi Network CyberSecure's Malicious Hosts protection blocked this traffic: the host has a bad reputation score.",
+        _ => null
+    };
     private static string PrettifySignature(string? sig)
     {
         if (string.IsNullOrEmpty(sig)) return "-";

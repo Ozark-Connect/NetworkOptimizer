@@ -124,6 +124,7 @@
                             <th class="sortable hide-mobile @GetSortClass("Ssid")" @onclick='() => SetSort("Ssid")'>SSID</th>
                             <th class="sortable @GetSortClass("Band")" @onclick='() => SetSort("Band")'>Band</th>
                             <th class="sortable @GetSortClass("Signal")" @onclick='() => SetSort("Signal")'>Signal</th>
+                            <th class="sortable hide-mobile @GetSortClass("Satisfaction")" @onclick='() => SetSort("Satisfaction")'>Satisfaction</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -138,6 +139,7 @@
                                 <td class="hide-mobile">@(string.IsNullOrEmpty(client.Essid) ? "-" : client.Essid)</td>
                                 <td>@if (client.IsOnline && client.Band != RadioBand.Unknown) { <span class="band-badge @BandBadge.CssClass(client.Band)">@client.Band.ToDisplayString()</span> } else { <text>-</text> }</td>
                                 <td class="@SignalClassification.GetSignalClass(client.Signal, client.Band)" style="color: @SignalClassification.GetSignalColor(client.Signal, client.Band)">@(client.IsOnline && client.Signal.HasValue ? $"{client.Signal} dBm" : "-")</td>
+                                <td class="hide-mobile @SatisfactionClass(client)">@(ShownSatisfaction(client) is { } sat ? $"{sat}%" : "-")</td>
                             </tr>
                         }
                     </tbody>
@@ -247,6 +249,13 @@
                                 @(_selectedClient.Signal?.ToString() ?? "-") dBm
                             </span>
                             <SignalBarsInline Dbm="_selectedClient.Signal" Band="_selectedClient.Band" />
+                        </div>
+                    }
+                    @if (ShownSatisfaction(_selectedClient) is { } satisfaction)
+                    {
+                        <div class="info-item">
+                            <span class="info-label">Satisfaction:</span>
+                            <span class="info-value @SatisfactionClass(_selectedClient)">@satisfaction%</span>
                         </div>
                     }
                     <div class="info-item">
@@ -568,7 +577,7 @@
             {
                 Background = "transparent",
                 Toolbar = new Toolbar { Show = false },
-                Zoom = new Zoom { Enabled = true },
+                Zoom = new Zoom { Enabled = true, AllowMouseWheelZoom = false },
                 Animations = new Animations { Enabled = true, Speed = 300 }
             },
             Xaxis = new XAxis
@@ -1038,6 +1047,7 @@
             "Ssid" => _sortDescending ? clients.OrderByDescending(c => c.Essid ?? "") : clients.OrderBy(c => c.Essid ?? ""),
             "Band" => _sortDescending ? clients.OrderByDescending(c => c.Band) : clients.OrderBy(c => c.Band),
             "Signal" => _sortDescending ? clients.OrderByDescending(c => c.Signal ?? int.MinValue) : clients.OrderBy(c => c.Signal ?? int.MinValue),
+            "Satisfaction" => _sortDescending ? clients.OrderByDescending(c => ShownSatisfaction(c) ?? int.MinValue) : clients.OrderBy(c => ShownSatisfaction(c) ?? int.MinValue),
             _ => clients
         };
     }
@@ -1046,6 +1056,13 @@
         => GetSortedClients().Skip((_currentPage - 1) * _pageSize).Take(_pageSize);
 
     private int TotalPages => (int)Math.Ceiling(GetFilteredClients().Count() / (double)_pageSize);
+
+    // UniFi's satisfaction score, shown only for an online client that has one.
+    private static int? ShownSatisfaction(WirelessClientSnapshot client) =>
+        client.IsOnline && SatisfactionClassification.HasScore(client.Satisfaction) ? client.Satisfaction : null;
+
+    private static string SatisfactionClass(WirelessClientSnapshot client) =>
+        ShownSatisfaction(client) is { } sat ? "satisfaction-" + SatisfactionClassification.Tier(sat) : "";
 
     private void SetSort(string column)
     {

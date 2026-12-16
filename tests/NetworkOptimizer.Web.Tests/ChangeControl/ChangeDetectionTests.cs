@@ -668,6 +668,17 @@ public class ChangeDetectionTests
         ChangeDescriber.LabelFor("direct_connect_enabled").Should().Be("Direct Remote Connection");
     }
 
+    [Theory]
+    [InlineData("disabled", "Off")]
+    [InlineData("ids", "Notify (IDS)")]
+    [InlineData("ips", "Notify and Block (IPS)")]
+    public void IntrusionPrevention_ReadsAsSettingsCyberSecure(string stored, string shown)
+    {
+        ChangeDescriber.LabelFor("ips_mode").Should().Be("Detection Mode");
+        ChangeDescriber.LabelFor("enabled_networks").Should().Be("Selected Networks");
+        ChangeDescriber.DisplayValue(stored, "ips_mode").Should().Be(shown);
+    }
+
     [Fact]
     public void Labels_CellularAndIPv6Acronyms_AreUpperCase()
     {

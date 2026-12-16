@@ -494,6 +494,15 @@ const DRAWN_WALL_M = 0.15;
 // Map mode's walk per wheel pixel, as a share of the ground distance in view (_mapWalk): a wheel notch (100 px) steps
 // a twentieth of the way, as W held for a sixth of a second does.
 const WHEEL_WALK = 0.0005;
+// Map mode's zoom per wheel pixel, as a share of the distance to the point under the cursor: a notch moves 15% of it.
+const WHEEL_ZOOM = 0.0015;
+// A wheel zoom counts no point farther than this many camera heights away (_wheelMove), and never less than one walk
+// notch's reach: a cursor near the horizon then moves as the walk does.
+const WHEEL_REACH_HEIGHTS = 2;
+// Map mode's wheel resistance (_wheelMove): a step within WHEEL_RESIST_M of a wall going in, or of any surface going
+// out, shrinks to WHEEL_RESIST of itself.
+const WHEEL_RESIST_M = 1.5;
+const WHEEL_RESIST = 0.4;
 // A finger's tilt (up and down) as a share of its sideways turn: a vertical swipe tipped the view too far.
 const TOUCH_TILT = 0.75;
 const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
@@ -861,13 +870,14 @@ export class LanFlowMap {
         document.addEventListener('pointerup', spanLift, true);
         document.addEventListener('pointercancel', spanLift, true);
         this._spanLift = spanLift;
-        // Map mode has no zoom: the wheel walks forward (up) and back (down) at the pace of the ground in view, once the
-        // map has the wheel (wheel-gate.js; always in fullscreen). Disarmed, it scrolls the page.
+        // Map mode's wheel zooms toward the point under the cursor, and walks forward (up) and back (down) when the
+        // cursor is on the sky (_wheelMove), once the map has the wheel (wheel-gate.js; always in fullscreen).
+        // Disarmed, it scrolls the page.
         this.renderer.domElement.addEventListener('wheel', (e) => {
             if (this._controlMode !== 'map' || !this._mapArmed()) return;
             e.preventDefault();
             const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
-            this._queueWalk(-this._mapPace() * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK)));
+            this._wheelMove(e.clientX, e.clientY, px);
         }, { passive: false });
         // A finger OrbitControls never saw lift stays down in it, and every later drag runs as two fingers
         // (no rotate, no pan). Track the fingers it was given; a new gesture cancels any still down first.
@@ -3826,7 +3836,7 @@ export class LanFlowMap {
                     }
                 }
                 if (this._controlMode === 'map') this._easeWalk(dt);
-                else this._walkPending = 0;
+                else { this._walkPending = 0; this._dollyPending?.set(0, 0, 0); }
                 if (this.controls && this._controlMode === 'map') this.controls.panSpeed = this._mapPace() / this._headTurnR();
                 this.controls?.update();
                 if (now >= (this._flyInUntil || 0)) this._holdHeadTurn();
@@ -5611,7 +5621,7 @@ export class LanFlowMap {
     // ---- Control mode: how the mouse and fingers move the camera, per user, every site ----
 
     // Map (Google Maps 3D, MapControls): one finger or a left-drag slides the view across the ground; a pinch zooms
-    // toward the fingers and the wheel walks forward and back; two fingers or a right-drag turn and tilt round a
+    // toward the fingers and the wheel toward the cursor; two fingers or a right-drag turn and tilt round a
     // pivot ahead of the camera. Orbit: the OrbitControls defaults this map shipped with before Map: one finger
     // or a left-drag rotates, two fingers or a right-drag pan in screen space, zoom heads for the pivot.
     _applyControlMode(mode) {
@@ -5658,14 +5668,68 @@ export class LanFlowMap {
         this._walkPending = (this._walkPending || 0) + dist;
     }
 
-    // Each frame takes the same share of what is left to walk (about 85% in the first 0.15 s), whatever the frame rate.
+    // One wheel step in Map mode (px > 0: scrolled down, back). It zooms along the cursor's line toward the building or
+    // ground under it, by a share of the distance to that point. Points past the reach count as at the reach, so a
+    // cursor near the horizon moves at walk pace rather than leaping. A cursor on the sky walks along the ground.
+    // In, it steps through a roof or upper floor freely, and through a wall with resistance, when another building
+    // surface lies behind it. Up against the ground, or a surface with only ground or sky behind it (the lowest floor, an
+    // outside wall from inside), it walks. Out, any surface behind the camera resists. Resistance shrinks the step within
+    // WHEEL_RESIST_M of the surface, never stops it: a stop with dead notches before passing felt notchy.
+    // A step is never shorter than a walk step: a share of the distance alone crawled to a stop at every wall.
+    _wheelMove(x, y, px) {
+        const pace = this._mapPace(), s = this._anchorScale || 1;
+        this._dollyPending ??= new THREE.Vector3();
+        const from = this.camera.position.clone().add(this._dollyPending);
+        const { ray, dist, building, flat } = this._cursorHit(x, y, from);
+        const walkStep = pace * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK));
+        const walk = () => this._queueWalk(-walkStep);
+        if (!Number.isFinite(dist)) { walk(); return; }
+        const reach = Math.min(dist, Math.max(pace * WHEEL_WALK / WHEEL_ZOOM, WHEEL_REACH_HEIGHTS * Math.max(0, from.y)));
+        let want = -reach * Math.max(-0.45, Math.min(0.45, px * WHEEL_ZOOM));
+        if (Math.abs(want) < Math.abs(walkStep)) want = -walkStep;
+        // A step that reaches a surface lands clear of its thickness (a wall, a slab), never inside or just short of it.
+        const through = (step, at) => (step > at - 0.05 * s ? Math.max(step, at + 0.2 * s) : step);
+        let move;
+        if (want < 0) {
+            this._raycaster.ray.set(from, ray.direction.clone().negate());
+            const back = this._surfaceHit()?.distance ?? Infinity;
+            const step = through(-want * (back < WHEEL_RESIST_M * s ? WHEEL_RESIST : 1), back);
+            move = Math.max(dist - Math.max(dist, this.controls.maxDistance), -step);
+        } else {
+            // Past the surface's own thickness (a wall, a slab's underside).
+            const past = building ? this._cursorHit(x, y, from, dist + 0.3 * s) : null;
+            if (past?.building) {
+                const step = through(want * (!flat && dist < WHEEL_RESIST_M * s ? WHEEL_RESIST : 1), dist);
+                move = Math.min(step, (dist + past.dist) / 2);
+            } else {
+                move = Math.min(dist - Math.min(dist, PINCH_NEAREST_M * s), want);
+                if (move < want / 2) { walk(); return; }
+            }
+        }
+        if (move) this._dollyPending.addScaledVector(ray.direction, move);
+    }
+
+    // Each frame takes the same share of what is left to walk or zoom (about 85% in the first 0.15 s), whatever the
+    // frame rate.
     _easeWalk(dt) {
+        const share = 1 - Math.exp(-dt * WALK_EASE), tiny = 1e-3 * (this._anchorScale || 1);
         const left = this._walkPending;
-        if (!left) return;
-        let step = left * (1 - Math.exp(-dt * WALK_EASE));
-        if (Math.abs(left - step) < 1e-3 * (this._anchorScale || 1)) step = left;
-        this._walkPending = left - step;
-        this._mapWalk(step);
+        if (left) {
+            let step = left * share;
+            if (Math.abs(left - step) < tiny) step = left;
+            this._walkPending = left - step;
+            this._mapWalk(step);
+        }
+        const dolly = this._dollyPending;
+        if (dolly && dolly.lengthSq()) {
+            const step = dolly.length() * (1 - share) < tiny ? dolly.clone() : dolly.clone().multiplyScalar(share);
+            dolly.sub(step);
+            this.camera.position.add(step);
+            this.controls.target.add(step);
+            this._camUser = true;
+            this.controls.update();
+            this.controls.dispatchEvent({ type: 'change' });
+        }
     }
 
     // The way the camera faces along the ground (unnormalized). Looking straight down the view direction has no
@@ -5713,20 +5777,35 @@ export class LanFlowMap {
     // The point a Map mode pinch zooms toward: the nearest shown building surface under the fingers, else the ground,
     // else a point a few turning radii out along that line (fingers on the sky).
     _pinchAnchor(x, y) {
+        let { ray, dist } = this._cursorHit(x, y);
+        if (!Number.isFinite(dist)) dist = this._headTurnR() * 3;
+        return ray.at(Math.min(dist, this.controls.maxDistance), new THREE.Vector3());
+    }
+
+    // The line from the camera (or from origin, where a queued move will leave it) through screen point x, y, and the
+    // distance along it to the nearest shown building surface (past skip, when given) or the ground: Infinity on the
+    // sky. building: the nearest is a building surface; flat: that surface is a roof or floor rather than a wall.
+    _cursorHit(x, y, origin, skip = 0) {
         const rect = this.renderer.domElement.getBoundingClientRect();
         const ndc = new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
         this._raycaster.setFromCamera(ndc, this.camera);
         const ray = this._raycaster.ray;
-        let dist = Infinity;
-        const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
-        if (this.buildingGroup) {
-            const hit = this._raycaster.intersectObject(this.buildingGroup, true).find((h) => shown(h.object));
-            if (hit) dist = hit.distance;
-        }
+        if (origin) ray.origin.copy(origin);
+        const hit = this._surfaceHit(skip);
+        const dist = hit?.distance ?? Infinity;
         const ground = ray.intersectPlane(PINCH_GROUND, new THREE.Vector3());
-        if (ground) dist = Math.min(dist, ground.distanceTo(ray.origin));
-        if (!Number.isFinite(dist)) dist = this._headTurnR() * 3;
-        return ray.at(Math.min(dist, this.controls.maxDistance), new THREE.Vector3());
+        const groundDist = ground ? ground.distanceTo(ray.origin) : Infinity;
+        const building = !!hit && dist <= groundDist;
+        const up = hit?.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y : 0;
+        const flat = building && Math.abs(up) > 0.5;
+        return { ray: ray.clone(), dist: Math.min(dist, groundDist), building, flat };
+    }
+
+    // The nearest shown building surface along the raycaster's ray, past skip, or null.
+    _surfaceHit(skip = 0) {
+        if (!this.buildingGroup) return null;
+        const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+        return this._raycaster.intersectObject(this.buildingGroup, true).find((h) => h.distance > skip && shown(h.object)) ?? null;
     }
 
     // Moves the camera and its pivot along the line to anchor, so the distance scales by ratio (under 1: closer) and
@@ -5762,8 +5841,8 @@ export class LanFlowMap {
     }
 
     // Map mode keeps the camera's distance: a turn circles the view's center at a fixed radius, and W/S and Q/E move
-    // the camera and that center together. OrbitControls never zooms there: the wheel walks, and a pinch moves camera and
-    // pivot together (_pinchDolly). Orbit zooms once the wheel gate arms it (wheel-gate.js).
+    // the camera and that center together. OrbitControls never zooms there: the wheel (_wheelMove) and a pinch (_pinchDolly) move camera and
+    // pivot together. Orbit zooms once the wheel gate arms it (wheel-gate.js).
     _syncZoom() {
         if (this.controls) this.controls.enableZoom = (this._zoomArmed ?? true) && this._controlMode !== 'map';
     }
@@ -5798,8 +5877,6 @@ export class LanFlowMap {
         const keys = (ks) => ks.map((k) => `<span class="kbd">${k}</span>`).join(' ');
         body.querySelector('[data-help="pan-keys"]').innerHTML = map ? keys(['W', 'A', 'S', 'D']) : keys(['A', 'D']);
         body.querySelector('[data-help="zoom-keys"]').innerHTML = map ? '' : ` or ${keys(['W', 'S'])}`;
-        // Map mode has no zoom (_syncZoom): the wheel walks forward and back instead (_mapWalk).
-        body.querySelector('[data-help="zoom-label"]').textContent = map ? 'Forward / Back' : 'Zoom';
         body.querySelector('[data-help="fast-row"]').style.display = map ? '' : 'none';
     }
 

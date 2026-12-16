@@ -13,7 +13,7 @@
     <div class="signal-spark join-@Join.ToString().ToLowerInvariant() @EndClass" aria-hidden="true" @ref="_chart" style="@(Tint != null ? $"color: {Tint}" : null)" data-end-y="@(_path.EndY?.ToString("0.##", CultureInfo.InvariantCulture))">
         <svg class="signal-spark-svg" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
             <defs>
-                <linearGradient id="@_inkId" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="0">
+                <linearGradient id="@_inkId" gradientUnits="userSpaceOnUse" x1="0" y1="@(StopsAlongTime ? "0" : "100")" x2="@(StopsAlongTime ? "100" : "0")" y2="0">
                     @foreach (var stop in Stops)
                     {
                         <stop offset="@Pct(stop.Position)" style="stop-color: @stop.Color" />
@@ -65,7 +65,7 @@
         <div class="signal-spark-wash @EndClass" aria-hidden="true" style="@(Tint != null ? $"color: {Tint}" : null)">
             <svg class="signal-spark-svg" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
                 <g mask="url(#@_pastMaskId)">
-                    <path class="signal-spark-area" d="@_path.Area" fill="currentColor" mask="url(#@_maskId)" />
+                    <path class="signal-spark-area" d="@_path.Area" fill="@(StopsAlongTime ? $"url(#{_inkId})" : "currentColor")" mask="url(#@_maskId)" />
                 </g>
             </svg>
         </div>
@@ -90,6 +90,12 @@
 
     /// <summary>The gauge's color stops, so the line takes the track's color at its own height.</summary>
     [Parameter] public IReadOnlyList<GaugeStop> Stops { get; set; } = [];
+
+    /// <summary>
+    /// <see cref="Stops"/> run left to right along the window (0 its start, 100 its end) instead of up the scale:
+    /// each moment takes its own color, and the fill under the line takes the same colors.
+    /// </summary>
+    [Parameter] public bool StopsAlongTime { get; set; }
 
     /// <summary>The signal-* class of the live reading, which colors the end dot and the fill under the line.</summary>
     [Parameter] public string? EndClass { get; set; }

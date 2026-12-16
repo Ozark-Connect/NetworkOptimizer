@@ -379,6 +379,11 @@
         // newlines kept as line breaks.
         function tooltipContent(el) {
             var raw = el.dataset.tooltip || '';
+            // A tap-first link on touch follows on the second tap, so its hint says so.
+            if (el.hasAttribute('data-tooltip-tap-first') && window.matchMedia && window.matchMedia('(hover: none)').matches) {
+                raw = raw.replace(/\bClick for /g, 'Press again for ');
+            }
+            if (el.hasAttribute('data-tooltip-addresses')) return addressesHtml(raw);
             if (el.hasAttribute('data-tooltip-html')) return raw;
             return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\n/g, '<br>');
@@ -479,6 +484,29 @@
         }
 
         // Initialize Tippy.js tooltips
+        // data-tooltip-tap-first: a link whose tooltip tells what it is. On touch, the first tap opens
+        // the tooltip and a tap while it shows follows the link. The capture listener decides before
+        // Tippy's click toggle runs. Never stopPropagation there: it also skips the element's own
+        // bubble listeners, Tippy's included, so the tooltip never opens. The bubble listener stops it.
+        function applyTapFirst(el, opts) {
+            if (!el.hasAttribute('data-tooltip-tap-first') ||
+                !(window.matchMedia && window.matchMedia('(hover: none)').matches)) return;
+            opts.trigger = 'click';
+            opts.onHidden = function() { el.__tapArmed = false; };
+            if (el.__tapFirstGuard) return;
+            el.__tapFirstGuard = true;
+            el.addEventListener('click', function(e) {
+                // Read on every tap: a re-render can drop the attribute while keeping the element.
+                if (el.__tapArmed || !el.hasAttribute('data-tooltip-tap-first')) return;
+                e.preventDefault();
+                e.__tapFirstHeld = true;
+                el.__tapArmed = true;
+            }, true);
+            el.addEventListener('click', function(e) {
+                if (e.__tapFirstHeld) e.stopPropagation();
+            });
+        }
+
         function initTooltips() {
             // Find all tooltip icons with content siblings
             document.querySelectorAll('.tooltip-icon').forEach(function(icon) {
@@ -638,6 +666,7 @@
                         });
                     }
                 }
+                applyTapFirst(el, opts);
                 var delayMs = parseInt(el.dataset.tooltipDelay, 10);
                 if (!isNaN(delayMs)) {
                     opts.delay = [delayMs, 200];
@@ -695,6 +724,16 @@
                 + '<div>' + escapeHtml(ip) + tipCopy(ip) + '</div>'
                 + (note ? '<div>' + escapeHtml(note) + '</div>' : '')
                 + '<div class="tip-links">' + (link ? tipLink(link, 'Threats') : '') + tipLink(trace, 'Trace') + '</div>';
+        }
+        // A site's current WAN addresses (a Trusted Sources matrix name), as a JSON array: each address copies,
+        // and traces from the site in context the way Live Traffic's destination card does.
+        function addressesHtml(raw) {
+            var addresses;
+            try { addresses = JSON.parse(raw); } catch (e) { return ''; }
+            return addresses.map(function (ip) {
+                var trace = '/network-tools?target=' + encodeURIComponent(ip) + '#run-a-probe';
+                return '<div>' + escapeHtml(ip) + tipCopy(ip) + ' ' + tipLink(trace, 'Trace') + '</div>';
+            }).join('');
         }
         // A client: the name as its Client Performance (or a network device's Device Stats) link, then the cell's detail, one line each.
         // The address line ("192.0.2.10 · TCP 51512") copies the address alone.
@@ -960,7 +999,9 @@
             if (tailscaleBadge) { showLinkCard(tailscaleBadge, tailscaleAppHtml); return; }
             if (!host) {
                 // The destination card rides any page that marks an external address (LiveTrafficLinks.DestinationCard).
-                var anyDest = !e.target.closest('.lt-client') && e.target.closest('[data-dest-ip]');
+                // Client Performance's Live Traffic card keeps its cells for filtering; only a flow's Addresses line carries it.
+                var anyDest = e.target.closest('[data-dest-ip]');
+                if (anyDest && anyDest.closest('.lt-client') && !anyDest.closest('.lt-kv-dest')) anyDest = null;
                 var anyDestIp = anyDest && anyDest.getAttribute('data-dest-ip');
                 // A clicked filter chip stays quiet until the pointer has left it (see clickedChipDest).
                 if (clickedChipDest && anyDestIp !== clickedChipDest) clickedChipDest = null;
@@ -968,6 +1009,8 @@
                 if (anyDestIp) return;
                 // Client Performance's Live Traffic card takes only this card, not the others.
                 var cardHost = e.target.closest('.lt-client');
+                var cardPeer = cardHost && e.target.closest('.lt-kv-dest[data-client-link]');
+                if (cardPeer && cardHost.contains(cardPeer)) { showLinkCard(cardPeer, clientHtml); return; }
                 var cardApp = cardHost && e.target.closest('[data-app-unnamed]');
                 if (cardApp && cardHost.contains(cardApp)) { showLinkCard(cardApp, unnamedAppHtml); return; }
                 var cardTailscale = cardHost && e.target.closest('[data-app-tailscale]');
@@ -1121,6 +1164,7 @@
                         });
                     }
                 }
+                applyTapFirst(el, opts);
                 var delayMs = parseInt(el.dataset.tooltipDelay, 10);
                 if (!isNaN(delayMs)) {
                     opts.delay = [delayMs, 200];
@@ -1319,36 +1363,48 @@
         window.addEventListener('resize', updateTabScrollState);
         setInterval(scanTabStrips, 1000);
 
-        // Auto-reload when Blazor reconnects after a real disconnection
-        // After server restart, client state is stale and causes loading issues
-        // But don't reload on quick reconnects during normal page refresh
+        // After a reconnect, keep the page when it rejoined the same circuit: the server held every component's
+        // state, and a reload would throw away forms and scroll. Reload when the circuit is new (a .NET 10 resume
+        // re-creates components from scratch, a restarted server holds none) or cannot answer.
         const reconnectModal = document.getElementById('components-reconnect-modal');
         if (reconnectModal) {
             let disconnectedAt = null;
+            let circuitAtDrop = null;
             let reloading = false;
             let stuckSpinnerTimer = null;
-            const MIN_DISCONNECT_TIME_MS = 1500; // Only reload if disconnected > 1.5s
+            const MIN_DISCONNECT_TIME_MS = 1500; // With no circuit token: only reload if disconnected > 1.5s
             const STUCK_SPINNER_MS = 5000;       // Probe cadence while the spinner is up
+            const STUCK_AFTER_MS = 10000;        // Blazor's own retries get this long before we step in
             const HEALTH_TIMEOUT_MS = 2000;      // Give the liveness probe this long to answer
+            const TOKEN_TIMEOUT_MS = 3000;       // Give the circuit token this long to answer
+
+            // True when the circuit recorded at the drop answers with its own id.
+            async function sameCircuit(c) {
+                if (!c || window.__noCircuit !== c) return false;
+                try {
+                    const id = await Promise.race([
+                        c.token.invokeMethodAsync('CircuitId'),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('token timeout')), TOKEN_TIMEOUT_MS))
+                    ]);
+                    return id === c.id;
+                } catch {
+                    return false;
+                }
+            }
 
             // A reload tears down the page (circuit, Blazor's retries, our timers), so
             // whichever recovery path fires first wins; the guard just stops a later
             // tick from calling reload again after one is already in flight.
-            function safeReload() {
+            function safeReload(reason) {
                 if (reloading) return;
+                console.info('[reconnect] reload: ' + reason);
                 reloading = true;
                 window.scrollRestoration.reload();
             }
 
-            // Endless-spinner safety hatch. Blazor can sit in the "reconnecting" state
-            // indefinitely when the socket is wedged (dead but still open to it) or its
-            // retries stall - the page stays frozen behind the modal with no class
-            // transition for the observer to react to. While the spinner is up, probe
-            // the server every few seconds: if the SERVER answers, the circuit is wedged
-            // but the app is fine, so reload into a fresh page; if it doesn't answer it's
-            // a restart/outage, so do nothing and let Blazor keep retrying (reloading into
-            // a dead server would only strand us). The ?probe= marker distinguishes these
-            // from deploy health checks in the access logs.
+            // Stuck-spinner hatch: Blazor's retries back off to 30 s and can stall. Once the spinner has been up
+            // STUCK_AFTER_MS and the server answers, rejoin the circuit ourselves; reload only when the server no
+            // longer holds it. No answer is a restart or outage: Blazor keeps retrying. ?probe= marks these in logs.
             async function serverAlive() {
                 const ctrl = new AbortController();
                 const t = setTimeout(() => ctrl.abort(), HEALTH_TIMEOUT_MS);
@@ -1365,7 +1421,13 @@
             function startStuckSpinnerWatch() {
                 if (stuckSpinnerTimer) return;
                 stuckSpinnerTimer = setInterval(async function () {
-                    if (await serverAlive()) safeReload();
+                    if (!disconnectedAt || Date.now() - disconnectedAt < STUCK_AFTER_MS) return;
+                    if (!(await serverAlive())) { console.info('[reconnect] stuck spinner: server not answering'); return; }
+                    let rejoined = false;
+                    try { rejoined = await Blazor.reconnect(); } catch (err) { console.info('[reconnect] stuck spinner: Blazor.reconnect threw', err); return; }
+                    console.info('[reconnect] stuck spinner: Blazor.reconnect returned ' + rejoined);
+                    // Rejoined: the dialog hides and the observer checks the circuit.
+                    if (!rejoined) safeReload('stuck spinner rejoin refused');
                 }, STUCK_SPINNER_MS);
             }
 
@@ -1382,24 +1444,42 @@
                         const classList = reconnectModal.classList;
                         const isShowing = classList.contains('components-reconnect-show');
                         const isFailed = classList.contains('components-reconnect-failed') ||
-                                        classList.contains('components-reconnect-rejected');
+                                        classList.contains('components-reconnect-rejected') ||
+                                        classList.contains('components-reconnect-resume-failed');
 
                         if (isShowing && !disconnectedAt) {
-                            // Record when we started showing the reconnect modal
+                            // Record when we started showing the reconnect modal, and which circuit dropped
                             disconnectedAt = Date.now();
+                            circuitAtDrop = window.__noCircuit || null;
+                            console.info('[reconnect] dropped; circuit token ' + (circuitAtDrop ? 'held' : 'missing'));
                             startStuckSpinnerWatch();
                         } else if (!isShowing && !isFailed && disconnectedAt) {
-                            // Successfully reconnected - only reload if we were disconnected long enough
                             const disconnectDuration = Date.now() - disconnectedAt;
+                            const dropped = circuitAtDrop;
                             disconnectedAt = null;
+                            circuitAtDrop = null;
                             stopStuckSpinnerWatch();
-                            if (disconnectDuration >= MIN_DISCONNECT_TIME_MS) {
-                                safeReload();
+                            if (!dropped) {
+                                // No token to ask (the circuit never rendered): reload after a real drop.
+                                if (disconnectDuration >= MIN_DISCONNECT_TIME_MS) safeReload('no circuit token, down ' + disconnectDuration + ' ms');
+                            } else {
+                                sameCircuit(dropped).then(function (same) {
+                                    console.info('[reconnect] back after ' + disconnectDuration + ' ms; same circuit: ' + same);
+                                    if (!same) safeReload('not the same circuit');
+                                });
                             }
                         } else if (isFailed) {
                             disconnectedAt = null;
                             stopStuckSpinnerWatch();
-                            safeReload();
+                            // A rejoin by Blazor.reconnect() disposes Blazor's own retry loop, which then marks the dialog
+                            // failed with the circuit already back. Ask the circuit first; reload only when it cannot answer.
+                            const failedClass = reconnectModal.className;
+                            sameCircuit(window.__noCircuit).then(function (same) {
+                                console.info('[reconnect] ' + failedClass + '; circuit answers: ' + same);
+                                if (!same) { safeReload('dialog ' + failedClass); return; }
+                                reconnectModal.classList.remove('components-reconnect-failed', 'components-reconnect-rejected', 'components-reconnect-resume-failed');
+                                reconnectModal.classList.add('components-reconnect-hide');
+                            });
                         }
                     }
                 });
@@ -1474,29 +1554,21 @@
                 const GIVE_UP_AFTER_MS = 12000;
                 const deadline = Date.now() + GIVE_UP_AFTER_MS;
 
-                if (blazorHandlingDrop()) {
-                    while (Date.now() < deadline) {
-                        if (!blazorHandlingDrop()) break;
-                        if (await serverIsUp()) { window.scrollRestoration.reload(); return; }
-                        await new Promise(r => setTimeout(r, 1000));
-                    }
-                    return;
-                }
+                // Never reload while Blazor shows its dialog: it retries at once on resume, and a
+                // rejoin keeps the page. The reconnect-modal observer decides once it settles.
+                if (blazorHandlingDrop()) return;
 
                 // No modal - probe the circuit. One probe isn't enough: Blazor
                 // is often mid-reconnect on resume and the first ping times out
                 // on a circuit that's about to work.
                 while (Date.now() < deadline) {
-                    if (blazorHandlingDrop()) {
-                        if (await serverIsUp()) window.scrollRestoration.reload();
-                        return;
-                    }
+                    if (blazorHandlingDrop()) return;
                     if (await circuitAlive()) return;
                     await new Promise(r => setTimeout(r, 1000));
                 }
                 // Still no circuit and no modal - server may be down. Reload
                 // only if it answers; otherwise we'd strand on a blank page.
-                if (await serverIsUp()) window.scrollRestoration.reload();
+                if (await serverIsUp()) { console.info('[reconnect] reload: resume probe got no answer from the circuit'); window.scrollRestoration.reload(); }
             });
         })();
     </script>

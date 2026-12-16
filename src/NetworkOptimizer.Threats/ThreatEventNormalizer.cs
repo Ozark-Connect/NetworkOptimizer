@@ -179,14 +179,14 @@ public class ThreatEventNormalizer
                     if (!string.IsNullOrEmpty(mac)) sourceMac = mac.ToLowerInvariant();
                 }
 
-                var severity = MapFlowSeverity(risk, action);
+                var severity = MapFlowSeverity(risk, action, direction);
                 var threatAction = action.Equals("blocked", StringComparison.OrdinalIgnoreCase)
                     ? ThreatAction.Blocked
                     : ThreatAction.Detected;
 
                 // Extract real IPS signature data when available
                 long signatureId = 0;
-                var signatureName = $"Flow: {service} {direction} {action}";
+                var signatureName = IntrusionPreventionPolicyName(flow) ?? $"Flow: {service} {direction} {action}";
                 var category = $"{risk} risk {direction} {service}";
                 if (flow.TryGetProperty("ips", out var ips) && ips.ValueKind == JsonValueKind.Object)
                 {
@@ -244,6 +244,29 @@ public class ThreatEventNormalizer
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// The name of the Intrusion Prevention policy that acted on the flow ("Malicious Hosts"), or null.
+    /// Network 11.2 lists Malicious Hosts drops as flows with this policy and no IPS signature.
+    /// </summary>
+    [NetworkOptimizer.Core.VendorSpecific("UniFi", "traffic-flows policies[] type INTRUSION_PREVENTION")]
+    internal static string? IntrusionPreventionPolicyName(JsonElement flow)
+    {
+        if (flow.ValueKind != JsonValueKind.Object
+            || !flow.TryGetProperty("policies", out var policies) || policies.ValueKind != JsonValueKind.Array)
+            return null;
+        foreach (var policy in policies.EnumerateArray())
+        {
+            // String values only: the generic getter turns a number or object into its JSON text.
+            if (policy.ValueKind == JsonValueKind.Object
+                && policy.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                && string.Equals(type.GetString(), "INTRUSION_PREVENTION", StringComparison.OrdinalIgnoreCase)
+                && policy.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
+                && name.GetString()?.Trim() is { Length: > 0 } text)
+                return text;
+        }
+        return null;
     }
 
     /// <summary>
@@ -323,13 +346,16 @@ public class ThreatEventNormalizer
         _ => 1
     };
 
-    internal static int MapFlowSeverity(string risk, string action)
+    internal static int MapFlowSeverity(string risk, string action, string direction = "")
     {
         var isBlocked = action.Equals("blocked", StringComparison.OrdinalIgnoreCase);
+        var isIncoming = direction.Equals("incoming", StringComparison.OrdinalIgnoreCase);
         return risk.ToLowerInvariant() switch
         {
             "high" when isBlocked => 5,
             "high" => 4,
+            // Network 11.2 rates blocked internet scans medium; a firewall drop of a probe is Low.
+            "medium" when isBlocked && isIncoming => 2,
             "medium" when isBlocked => 4,
             "medium" => 3,
             "low" when isBlocked => 2,

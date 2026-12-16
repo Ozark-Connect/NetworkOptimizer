@@ -117,19 +117,19 @@ else
         }
     </div>
 
-    <div class="cc-two-col cc-zone-bottom @(_showAll ? "" : "hide-mobile")">
+    <div class="cc-two-col cc-zone-bottom">
         <div class="card">
             <div class="card-header"><h3 class="card-title">Exceptions<span class="card-title-suffix">proposed as named policies</span></h3></div>
             <div class="table-responsive">
                 <table class="data-table">
-                    <thead><tr><th></th><th>Policy</th><th>From, to</th><th class="hide-mobile">Why</th></tr></thead>
+                    <thead><tr><th></th><th>Policy</th><th class="hide-mobile">From, to</th><th class="hide-mobile">Why</th></tr></thead>
                     <tbody>
                         @foreach (var e in b.Exceptions)
                         {
                             <tr class="@(e.Applicable ? "" : "muted-text")">
                                 <td><label class="checkbox-label"><input type="checkbox" checked="@e.Enabled" disabled="@(!e.Applicable)" @onchange="() => ToggleExceptionAsync(e)" /><span></span></label></td>
-                                <td>@e.Name</td>
-                                <td>@e.FromTo</td>
+                                <td>@e.Name<small class="form-help cc-phone-only">@e.FromTo · @e.Why</small></td>
+                                <td class="hide-mobile">@e.FromTo</td>
                                 <td class="hide-mobile">@e.Why</td>
                             </tr>
                         }
@@ -137,7 +137,7 @@ else
                 </table>
             </div>
         </div>
-        <div class="card hide-mobile">@ChecksCard()</div>
+        <div class="card @(_showAll ? "" : "hide-mobile")">@ChecksCard()</div>
     </div>
     <div class="card cc-phone-only">
         <div class="cc-setting-row" style="border-top:0">
@@ -342,11 +342,7 @@ else
     private string HiddenOnPhone(ZoneSetupView b)
     {
         var empty = b.Zones.Where(z => z.Key != ZoneSetup.UnassignedKey && z.NetworkIds.Count == 0 && !z.Emptied).Select(z => z.Name).ToList();
-        var exceptions = b.Exceptions.Count(e => e.Applicable);
-        var parts = new List<string>();
-        if (empty.Count > 0) parts.Add(string.Join(", ", empty));
-        if (exceptions > 0) parts.Add(CcFormat.Plural(exceptions, "exception", "exceptions"));
-        return string.Join(", and ", parts);
+        return string.Join(", ", empty);
     }
 
     private async Task SetModeAsync(string mode)

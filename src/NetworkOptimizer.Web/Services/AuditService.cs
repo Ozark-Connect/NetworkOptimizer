@@ -291,6 +291,24 @@ public partial class AuditService : IAuditScanService
     /// The stable part of a portless finding's identity, when its message carries live counts.
     /// Null means the message itself identifies the finding.
     /// </summary>
+    /// <summary>How long Suricata can be down on its own: a respawn takes about 4 s, applying new settings about 12 s.</summary>
+    internal static readonly TimeSpan SuricataRestartWindow = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// With Intrusion Prevention on and no Suricata process found, reads again after <see cref="SuricataRestartWindow"/>,
+    /// so a restart in progress never reads as not running. Keeps the first read when the second fails.
+    /// </summary>
+    private async Task<Audit.Models.GatewayFirewallSnapshot?> RecheckSuricataAsync(Ssh.GatewayFirewallReader reader,
+        Audit.Models.GatewayFirewallSnapshot? snapshot, System.Text.Json.JsonElement? settingsData)
+    {
+        if (snapshot?.Ips is not { ProcessListRead: true, Running: false }
+            || Audit.Analyzers.IntrusionPreventionAnalyzer.ReadSetting(settingsData) is not { IsOn: true, EnabledNetworks.Count: > 0 })
+            return snapshot;
+        _logger.LogInformation("Intrusion Prevention is on but Suricata is not running; reading again in {Seconds} s", SuricataRestartWindow.TotalSeconds);
+        await Task.Delay(SuricataRestartWindow);
+        return await reader.ReadIpsAsync() is { } again ? snapshot with { Ips = again } : snapshot;
+    }
+
     internal static string? GetDismissalScope(AuditModels.AuditIssue issue) => issue.Type switch
     {
         // One per gateway (or per management network); the counts and lists change between audits
@@ -305,6 +323,9 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.AllowSubvertsDeny when issue.Metadata?.TryGetValue("dismissal_scope", out var scope) == true => scope?.ToString(),
         // One per forwarded port; the threat count changes every audit. A change of source restriction re-raises it.
         Audit.IssueTypes.ThreatExposedPortForward => $"{GetMetadata(issue, "port")}|{GetMetadata(issue, "source_restriction")}",
+        // One per site, or one per network: the network's id, so a rename keeps the acknowledgement
+        Audit.IssueTypes.IpsOff or Audit.IssueTypes.IpsNotifyOnly or Audit.IssueTypes.IpsNotRunning or Audit.IssueTypes.IpsNotBlocking => "",
+        Audit.IssueTypes.IpsNetworkExcluded or Audit.IssueTypes.IpsNetworkNotInspected => GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey),
         _ => null
     };
 
@@ -1793,9 +1814,11 @@ public partial class AuditService : IAuditScanService
             {
                 try
                 {
-                    gatewayFirewall = await new Ssh.GatewayFirewallReader(_gatewaySsh, _logger).ReadAsync();
+                    var reader = new Ssh.GatewayFirewallReader(_gatewaySsh, _logger);
+                    gatewayFirewall = await reader.ReadAsync();
                     if (gatewayFirewall != null)
                         gatewayWans = await GatewayWanPathsAsync(networkConfigs);
+                    gatewayFirewall = await RecheckSuricataAsync(reader, gatewayFirewall, settingsData);
                 }
                 catch (Exception ex)
                 {
@@ -2039,6 +2062,7 @@ public partial class AuditService : IAuditScanService
                         + Audit.Models.IpFamilyText.Suffix(Audit.Models.IpFamilyText.IsIpv6Only(issue.Metadata)),
                 Description = issue.Message,
                 DismissalScope = GetDismissalScope(issue),
+                NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
                 Recommendation = issue.RecommendedAction ?? GetDefaultRecommendation(issue.Type),
                 ActionHref = ActionHrefFor(issue, _siteContext.Slug),
                 ActionLabel = ActionHrefFor(issue, _siteContext.Slug) == null ? null : "Upgrade Agent",
@@ -2434,6 +2458,14 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.UpnpPrivilegedPort => "UPnP: Privileged Port Exposed",
             Audit.IssueTypes.UpnpPortsExposed => "UPnP: Ports Exposed",
             Audit.IssueTypes.StaticPortForward => "Port Forwards: Static Rules",
+
+            // CyberSecure Intrusion Prevention
+            Audit.IssueTypes.IpsOff => "CyberSecure: Intrusion Prevention Off",
+            Audit.IssueTypes.IpsNotifyOnly => "CyberSecure: Intrusion Prevention Notify Only",
+            Audit.IssueTypes.IpsNetworkExcluded => "CyberSecure: Network Excluded from Intrusion Prevention",
+            Audit.IssueTypes.IpsNotRunning => "CyberSecure: Intrusion Prevention Not Running",
+            Audit.IssueTypes.IpsNetworkNotInspected => "CyberSecure: Selected Network Not Inspected",
+            Audit.IssueTypes.IpsNotBlocking => "CyberSecure: Notify and Block Not Blocking",
             Audit.IssueTypes.StaticPrivilegedPort => "Port Forwards: Privileged Ports",
             Audit.IssueTypes.WanPassthroughVlan => "WAN: Passthrough VLANs Bypass the Firewall",
             Audit.IssueTypes.PortAutomationTrustedNetwork => "Port Automation: Trusted Network by Vendor or MAC OUI",
@@ -2762,6 +2794,8 @@ public class AuditIssue
     /// Stable identity text for the dismissal key when <see cref="Description"/> carries live counts.
     /// </summary>
     public string? DismissalScope { get; set; }
+    /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
+    public string? NetworkId { get; set; }
     public string Recommendation { get; set; } = "";
     public string? DeviceName { get; set; }
     public string? DeviceMac { get; set; }

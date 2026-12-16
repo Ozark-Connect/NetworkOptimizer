@@ -20,8 +20,12 @@ function ensureMarks() {
 }
 
 let tracingHost = null;
+// The marks live on <body>, so they outlive a tile that leaves the page (a link or a navigation
+// under the pointer): watched while shown, they go with it.
+const gone = new MutationObserver(() => { if (tracingHost && !tracingHost.isConnected) hide(); });
 
 function hide() {
+    gone.disconnect();
     if (dot) dot.style.display = 'none';
     if (label) label.style.display = 'none';
     tracingHost?.classList.remove('spark-tracing');
@@ -52,6 +56,13 @@ function valueAt(points, t) {
     return points[points.length - 1][1];
 }
 
+// data-trace-colors / data-trace-notes: one entry per point, in order; the snapped point's entry, else null.
+function perPoint(area, attr, index) {
+    const raw = area.dataset[attr];
+    if (!raw || index < 0) return null;
+    try { return JSON.parse(raw)[index] || null; } catch { return null; }
+}
+
 // Where the pointer sits on the line, or null when it is off the chart.
 function readAt(host, clientX) {
     const area = host.querySelector('[data-trace-points]');
@@ -62,28 +73,48 @@ function readAt(host, clientX) {
     const points = series(area);
     if (points.length < 2) return null;
     const windowMs = +area.dataset.traceWindow;
-    const end = points[points.length - 1][0];
-    const t = end - windowMs + (clientX - box.left) / box.width * windowMs;
-    const v = valueAt(points, t);
+    // The window ends at data-trace-end when set (hour buckets end before now), else at the last point.
+    const end = area.dataset.traceEnd ? +area.dataset.traceEnd : points[points.length - 1][0];
+    let t = end - windowMs + (clientX - box.left) / box.width * windowMs;
+    let x = clientX;
+    let v;
+    let index = -1;
+    if ('traceSnap' in area.dataset) {
+        // Buckets: the nearest one, read as it is, never a count between two that never happened.
+        if (t < points[0][0] - windowMs / points.length) return null;
+        index = points.reduce((best, p, i) => Math.abs(p[0] - t) < Math.abs(points[best][0] - t) ? i : best, 0);
+        [t, v] = points[index];
+        x = box.left + (t - (end - windowMs)) / windowMs * box.width;
+    } else {
+        v = valueAt(points, t);
+    }
     if (v == null) return null;
     const lo = +area.dataset.traceLo, hi = +area.dataset.traceHi;
     const frac = hi > lo ? Math.min(1, Math.max(0, (v - lo) / (hi - lo))) : 0;
     return {
-        t, v, x: clientX, y: box.top + (1 - frac) * box.height,
-        kind: area.dataset.traceKind, href: area.dataset.traceHref, color: getComputedStyle(chart).color,
+        t, v, x, y: box.top + (1 - frac) * box.height,
+        kind: area.dataset.traceKind, href: area.dataset.traceHref, seek: !('traceNoSeek' in area.dataset),
+        color: perPoint(area, 'traceColors', index) ?? getComputedStyle(chart).color,
+        note: perPoint(area, 'traceNotes', index),
     };
 }
 
 function show(host, r) {
     ensureMarks();
     // The line's live end dot steps aside: the tracer is that dot, moved to the pointer.
-    if (tracingHost !== host) { tracingHost?.classList.remove('spark-tracing'); tracingHost = host; host.classList.add('spark-tracing'); }
+    if (tracingHost !== host) {
+        tracingHost?.classList.remove('spark-tracing');
+        tracingHost = host;
+        host.classList.add('spark-tracing');
+        gone.observe(document.body, { childList: true, subtree: true });
+    }
     dot.style.display = label.style.display = 'block';
     dot.style.left = `${r.x}px`;
     dot.style.top = `${r.y}px`;
     dot.style.color = r.color;
     const time = window.noTime ? window.noTime.timeLabel(r.t, false) : new Date(r.t).toLocaleTimeString();
-    label.textContent = `${time} · ${r.kind === 'bps' ? formatBps(r.v) : r.v.toFixed(1)}`;
+    const value = r.kind === 'bps' ? formatBps(r.v) : r.kind === 'count' ? new Intl.NumberFormat().format(Math.round(r.v)) : r.v.toFixed(1);
+    label.textContent = r.note ? `${time} · ${value} · ${r.note}` : `${time} · ${value}`;
     // Above the dot, kept on screen.
     const w = label.offsetWidth;
     label.style.left = `${Math.min(window.innerWidth - w - 4, Math.max(4, r.x - w / 2))}px`;
@@ -102,9 +133,9 @@ export function bind(area) {
     });
     host.addEventListener('pointerleave', hide);
     host.addEventListener('click', (e) => {
-        const r = readAt(host, e.clientX);
-        if (!r) return;
         hide();
+        const r = readAt(host, e.clientX);
+        if (!r || (!r.href && !r.seek)) return;
         const at = Math.round(r.t);
         // A page without a Live View map of its own opens Live View at the moment instead.
         if (r.href) {

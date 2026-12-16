@@ -1257,6 +1257,34 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
     }
 
     /// <summary>
+    /// A mesh child's backhaul on <c>wifi_client</c> under its parent and band, in <c>backhaul_*</c> fields of its
+    /// own: a mesh AP is not a client, and every client reader (counts, PHY by band, rollups) reads the client fields.
+    /// Only the maps' playback reads these, to scrub a mesh link's speed.
+    /// </summary>
+    public Task WriteMeshBackhaulAsync(string parentMac, string band, string childMac, double? signalDbm,
+        long? txRateKbps, long? rxRateKbps, DateTime timestamp)
+    {
+        if (!IsConfigured) return Task.CompletedTask;
+        Enqueue(BuildMeshBackhaulPoint(parentMac, band, childMac, signalDbm, txRateKbps, rxRateKbps, timestamp), longterm: false);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The point <see cref="WriteMeshBackhaulAsync"/> writes.</summary>
+    public static PointData BuildMeshBackhaulPoint(string parentMac, string band, string childMac, double? signalDbm,
+        long? txRateKbps, long? rxRateKbps, DateTime timestamp)
+    {
+        var point = PointData.Measurement("wifi_client")
+            .Tag("device_mac", NormalizeMac(parentMac))
+            .Tag("band", band.ToLowerInvariant())
+            .Field(InfluxFieldNames.BackhaulChildMac, NormalizeMac(childMac))
+            .Timestamp(timestamp.ToUniversalTime(), WritePrecision.Ns);
+        if (signalDbm.HasValue) point = point.Field(InfluxFieldNames.BackhaulSignalDbm, signalDbm.Value);
+        if (txRateKbps is > 0) point = point.Field(InfluxFieldNames.BackhaulTxRateKbps, txRateKbps.Value);
+        if (rxRateKbps is > 0) point = point.Field(InfluxFieldNames.BackhaulRxRateKbps, rxRateKbps.Value);
+        return point;
+    }
+
+    /// <summary>
     /// One live ping of a client, written as added fields on <c>wifi_client</c> under its access point and band, or
     /// <c>wired_client</c> under its switch and port, tagged <c>client_mac</c>. Read it with <c>r._field =~ /^ping_/</c>
     /// and <c>r.client_mac</c>. <c>ping_received</c> is 1 or 0,
@@ -5133,9 +5161,9 @@ union(tables: [means, chan])
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
   |> filter(fn: (r) => r._measurement == {FluxLiteral.Quote(measurement)})
-  |> filter(fn: (r) => r._field == ""tx_throughput_bps"" or r._field == ""rx_throughput_bps"" or r._field == ""client_mac"" or r._field == ""signal_dbm"" or r._field == ""tx_rate_kbps"" or r._field == ""rx_rate_kbps"" or r._field == ""client_name"")
+  |> filter(fn: (r) => r._field == ""tx_throughput_bps"" or r._field == ""rx_throughput_bps"" or r._field == ""client_mac"" or r._field == ""signal_dbm"" or r._field == ""tx_rate_kbps"" or r._field == ""rx_rate_kbps"" or r._field == ""client_name"" or r._field =~ /^backhaul_/)
   |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")
-  |> filter(fn: (r) => (exists r.tx_throughput_bps and r.tx_throughput_bps > 0.0) or (exists r.rx_throughput_bps and r.rx_throughput_bps > 0.0) or exists r.signal_dbm or (exists r.port and exists r.client_mac))";
+  |> filter(fn: (r) => (exists r.tx_throughput_bps and r.tx_throughput_bps > 0.0) or (exists r.rx_throughput_bps and r.rx_throughput_bps > 0.0) or exists r.signal_dbm or (exists r.port and exists r.client_mac) or exists r.backhaul_child_mac)";
 
         var results = new List<ClientThroughputPoint>();
         await foreach (var record in QueryFluxAsync(flux, ct))
@@ -5143,12 +5171,13 @@ union(tables: [means, chan])
             results.Add(new ClientThroughputPoint
             {
                 Time = ToUtc(record.GetTimeInDateTime() ?? DateTime.UtcNow),
-                ClientMac = record.GetValueByKey("client_mac") as string,
+                // A mesh backhaul point reads as its child's row: the maps key it by MAC and route it to the device node.
+                ClientMac = record.GetValueByKey("client_mac") as string ?? record.GetValueByKey(InfluxFieldNames.BackhaulChildMac) as string,
                 TxThroughputBps = AsDoubleOrNull(record.GetValueByKey("tx_throughput_bps")),
                 RxThroughputBps = AsDoubleOrNull(record.GetValueByKey("rx_throughput_bps")),
-                SignalDbm = (int?)AsDoubleOrNull(record.GetValueByKey("signal_dbm")),
-                TxRateKbps = (long?)AsDoubleOrNull(record.GetValueByKey("tx_rate_kbps")),
-                RxRateKbps = (long?)AsDoubleOrNull(record.GetValueByKey("rx_rate_kbps")),
+                SignalDbm = (int?)(AsDoubleOrNull(record.GetValueByKey("signal_dbm")) ?? AsDoubleOrNull(record.GetValueByKey(InfluxFieldNames.BackhaulSignalDbm))),
+                TxRateKbps = (long?)(AsDoubleOrNull(record.GetValueByKey("tx_rate_kbps")) ?? AsDoubleOrNull(record.GetValueByKey(InfluxFieldNames.BackhaulTxRateKbps))),
+                RxRateKbps = (long?)(AsDoubleOrNull(record.GetValueByKey("rx_rate_kbps")) ?? AsDoubleOrNull(record.GetValueByKey(InfluxFieldNames.BackhaulRxRateKbps))),
                 Band = record.GetValueByKey("band") as string,
                 ApMac = record.GetValueByKey("device_mac") as string,
                 Port = (int?)AsDoubleOrNull(record.GetValueByKey("port")),

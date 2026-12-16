@@ -177,6 +177,12 @@
                 @ApFilterChip()
             </div>
             <div class="card-body">
+                @if (filteredNeighbors.Count == 0)
+                {
+                    <div class="no-results">No neighboring networks detected on this band.</div>
+                }
+                else
+                {
                 <div class="table-responsive">
                     <table class="data-table">
                         <thead>
@@ -198,7 +204,7 @@
                                     <td>
                                         @if (string.IsNullOrEmpty(item.Network.Ssid))
                                         {
-                                            <span class="hidden-ssid">@BssidIdentifier.GetDisplayName(null, item.Network.Bssid)</span>
+                                            <span class="hidden-ssid">@BssidIdentifier.GetDisplayName(null, item.Network.Bssid, _clientNames)</span>
                                         }
                                         else
                                         {
@@ -238,10 +244,12 @@
                         <button class="btn btn-sm btn-secondary" disabled="@(_currentPage >= TotalPages)" @onclick="GoToNextPage">Next <AppIcon Name="chevron-right" /></button>
                     </div>
                 }
+                }
             </div>
         </div>
 
-        @if (filteredSiteAps.Count > 0)
+        @* Shown whenever the site has sibling sightings, so a band or AP filter with none says so. *@
+        @if (siteApNeighbors.Count > 0)
         {
             <div class="card" data-tour="rf-site-aps">
                 <div class="card-header">
@@ -249,6 +257,13 @@
                     @ApFilterChip()
                 </div>
                 <div class="card-body">
+                    @{ var siteRows = filteredSiteAps; }
+                    @if (siteRows.Count == 0)
+                    {
+                        <div class="no-results">No site access points detected on this band.</div>
+                    }
+                    else
+                    {
                     <div class="table-responsive">
                         <table class="data-table">
                             <thead>
@@ -264,7 +279,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach (var item in filteredSiteAps)
+                                @foreach (var item in siteRows)
                                 {
                                     <tr>
                                         <td>
@@ -317,6 +332,7 @@
                             </tbody>
                         </table>
                     </div>
+                    }
                 </div>
             </div>
         }
@@ -947,6 +963,8 @@
     private List<RfNeighborRow> allNeighbors = new();
     // Site BSSIDs as sibling APs hear them (Site Access Points card); never counted as neighbors
     private List<RfNeighborRow> siteApNeighbors = new();
+    // Wireless client names by MAC, so a hidden Wi-Fi Direct BSSID can name the client it derives from
+    private IReadOnlyDictionary<string, string> _clientNames = new Dictionary<string, string>();
     private List<ChannelDensity> _channelDensityData = new();
     private double _maxInterferenceScore;
 
@@ -982,12 +1000,14 @@
             var apTask = WiFiService.GetAccessPointsAsync();
             var scanTask = WiFiService.GetChannelScanResultsAsync(startTime: start, endTime: end);
             var regulatoryTask = WiFiService.GetRegulatoryChannelsAsync();
+            var clientNamesTask = LoadClientNamesAsync(forceRefresh: false);
 
-            await Task.WhenAll(apTask, scanTask, regulatoryTask);
+            await Task.WhenAll(apTask, scanTask, regulatoryTask, clientNamesTask);
 
             accessPoints = apTask.Result;
             scanResults = scanTask.Result;
             regulatoryChannels = regulatoryTask.Result;
+            _clientNames = clientNamesTask.Result;
 
             Logger.LogInformation("Spectrum: Loaded {ApCount} APs, {ScanCount} scan results",
                 accessPoints.Count, scanResults.Count);
@@ -1010,6 +1030,21 @@
         }
     }
 
+    /// <summary>Wireless client names by MAC; empty on failure, since the names only label hidden BSSIDs.</summary>
+    private async Task<IReadOnlyDictionary<string, string>> LoadClientNamesAsync(bool forceRefresh)
+    {
+        try
+        {
+            var clients = await WiFiService.GetWirelessClientsAsync(forceRefresh);
+            return BssidIdentifier.IndexClientNames(clients.Select(c => ((string?)c.Mac, (string?)c.Name)));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Spectrum: wireless clients unavailable for Wi-Fi Direct names");
+            return new Dictionary<string, string>();
+        }
+    }
+
     private async Task RefreshData()
     {
         isLoading = true;
@@ -1021,12 +1056,14 @@
             var apTask = WiFiService.GetAccessPointsAsync(forceRefresh: true);
             var scanTask = WiFiService.GetChannelScanResultsAsync(forceRefresh: true, startTime: start, endTime: end);
             var regulatoryTask = WiFiService.GetRegulatoryChannelsAsync();
+            var clientNamesTask = LoadClientNamesAsync(forceRefresh: true);
 
-            await Task.WhenAll(apTask, scanTask, regulatoryTask);
+            await Task.WhenAll(apTask, scanTask, regulatoryTask, clientNamesTask);
 
             accessPoints = apTask.Result;
             scanResults = scanTask.Result;
             regulatoryChannels = regulatoryTask.Result;
+            _clientNames = clientNamesTask.Result;
 
             // Site BSSIDs leave every external view; their siblings' sightings get their own card.
             allNeighbors = RfEnvironmentNeighbors.ExternalNeighbors(scanResults);

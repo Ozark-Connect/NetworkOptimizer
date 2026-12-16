@@ -24,7 +24,7 @@ public static class RolloutSnapshotBuilder
                 Model = d.Model,
                 DisplayModel = d.FriendlyModelName,
                 Type = d.Type,
-                Offline = d.State == (int)NetworkOptimizer.UniFi.Models.UniFiDeviceState.Disconnected,
+                Offline = IsOfflineForPlanning(d.State),
                 Upgradable = d.Upgradable,
                 FromVersion = string.IsNullOrEmpty(d.Firmware) ? null : d.Firmware,
                 ToVersion = d.UpgradeToFirmware,
@@ -40,6 +40,16 @@ public static class RolloutSnapshotBuilder
         }
         return result;
     }
+
+    /// <summary>
+    /// Offline for planning: every state UniFi files under Offline or Error, so Heartbeat Missed and
+    /// an Isolated mesh AP with no uplink count. Transitional states (provisioning, upgrading) are a
+    /// device mid-step, not gone, so they keep their place in the plan.
+    /// </summary>
+    internal static bool IsOfflineForPlanning(int state) =>
+        NetworkOptimizer.UniFi.Models.UniFiDeviceStateMap.ToStatus(state).Kind
+            is NetworkOptimizer.Core.Models.DeviceStatusKind.Offline
+            or NetworkOptimizer.Core.Models.DeviceStatusKind.Error;
 }
 
 /// <summary>

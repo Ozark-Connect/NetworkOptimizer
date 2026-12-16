@@ -225,7 +225,7 @@
         <!-- Metrics - Time Series Charts -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.Metrics InitialApMac="@_initialApMac" InitialBand="@_initialBand" InitialRange="@_initialRange" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.Metrics @key="_tabRefreshKey" InitialApMac="@_initialApMac" InitialBand="@_initialBand" InitialRange="@_initialRange" />
             </div>
         </div>
     }
@@ -266,7 +266,7 @@
         <!-- Roaming Analytics -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.RoamingAnalytics OnClientClick="HandleMapClientClick" InitialEdge="@_initialEdge" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.RoamingAnalytics @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" InitialEdge="@_initialEdge" />
             </div>
         </div>
     }
@@ -275,7 +275,7 @@
         <!-- Channel Analysis -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.ChannelAnalysis OnClientClick="HandleMapClientClick" InitialBand="@_initialBand" InitialChannel="@_initialChannel" AutoRunRecommendation="@_autoRunRecommendation" OnPlanApplied="LoadChannelRecommendationsAsync" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.ChannelAnalysis @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" InitialBand="@_initialBand" InitialChannel="@_initialChannel" AutoRunRecommendation="@_autoRunRecommendation" OnPlanApplied="LoadChannelRecommendationsAsync" />
             </div>
         </div>
     }
@@ -284,7 +284,7 @@
         <!-- Spectrum Analysis -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.SpectrumAnalysis OnClientClick="HandleMapClientClick" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.SpectrumAnalysis @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" />
             </div>
         </div>
     }
@@ -293,7 +293,7 @@
         <!-- AP Load Balance -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.ApLoadBalance OnClientClick="HandleMapClientClick" OnNavigateToClients="HandleApLoadBalanceNavigate" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.ApLoadBalance @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" OnNavigateToClients="HandleApLoadBalanceNavigate" />
             </div>
         </div>
     }
@@ -302,7 +302,7 @@
         <!-- Power & Coverage Analysis -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.PowerCoverageAnalysis OnClientClick="HandleMapClientClick" OnNavigateToClients="HandleSignalRangeNavigate" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.PowerCoverageAnalysis @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" OnNavigateToClients="HandleSignalRangeNavigate" />
             </div>
         </div>
     }
@@ -311,7 +311,7 @@
         <!-- Band Steering Analysis -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.BandSteeringAnalysis OnClientClick="HandleMapClientClick" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.BandSteeringAnalysis @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" />
             </div>
         </div>
     }
@@ -320,7 +320,7 @@
         <!-- Airtime Fairness Analysis -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.AirtimeFairness OnClientClick="HandleMapClientClick" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.AirtimeFairness @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" />
             </div>
         </div>
     }
@@ -329,7 +329,7 @@
         <!-- Environmental Correlation -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.EnvironmentalCorrelation OnClientClick="HandleMapClientClick" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.EnvironmentalCorrelation @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" />
             </div>
         </div>
     }
@@ -338,7 +338,7 @@
         <!-- Connectivity Flow -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.ConnectivityFlow OnClientClick="HandleMapClientClick" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.ConnectivityFlow @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" />
             </div>
         </div>
     }
@@ -1005,6 +1005,8 @@
     private bool _initialWeakSignal;
     // Bumped by the stat cards so Client Stats re-applies their filter even when it is already open.
     private int _clientTimelineKey;
+    // Bumped by RefreshData so pull-to-refresh rebuilds the open tab, whose component loads its own data.
+    private int _tabRefreshKey;
     private string? _scrollToOverviewCard;
     private bool _autoRunRecommendation;
     private string? _initialEdge;
@@ -1548,6 +1550,8 @@
         }
         finally
         {
+            _tabRefreshKey++;
+            _clientTimelineKey++;
             _refreshing = false;
             StateHasChanged();
         }
@@ -1695,13 +1699,7 @@
         _ => "bar-poor"
     };
 
-    private string GetSatisfactionClass(int satisfaction) => satisfaction switch
-    {
-        >= 80 => "satisfaction-excellent",
-        >= 60 => "satisfaction-good",
-        >= 40 => "satisfaction-fair",
-        _ => "satisfaction-poor"
-    };
+    private static string GetSatisfactionClass(int satisfaction) => "satisfaction-" + NetworkOptimizer.WiFi.Helpers.SatisfactionClassification.Tier(satisfaction);
 
 
     private string GetUtilizationClass(int utilization) => utilization switch

@@ -4,6 +4,7 @@ using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Core;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
+using IssueTypes = NetworkOptimizer.Audit.IssueTypes;
 
 namespace NetworkOptimizer.Web.Services.ChangeControl;
 
@@ -34,6 +35,9 @@ public sealed class ImpactResult
 
     /// <summary>The highest severity among the regressions, or null.</summary>
     public AuditSeverity? WorstRegression { get; set; }
+
+    /// <summary>One sentence per audit input the after state could not read; empty when every input read.</summary>
+    public List<string> UnreadInputs { get; } = [];
 }
 
 /// <summary>
@@ -354,6 +358,52 @@ public static class ImpactAnalyzer
         foreach (var issue in beforeIssues.DistinctBy(IssueKey).Where(i => !afterKeys.Contains(MatchKey(i, beforeIds))))
             result.Fixes.Add(Line(issue, "Fix"));
         return result;
+    }
+
+    /// <summary>Findings whose network coverage the NAT rules decide (a DNAT redirect counts as coverage).</summary>
+    private static readonly HashSet<string> DnsRedirectTypes = new(StringComparer.Ordinal)
+    {
+        IssueTypes.DnsNo53Block, IssueTypes.Dns53PartialCoverage, IssueTypes.DnsDnatPartialCoverage,
+    };
+
+    /// <summary>"NAT rules can't be read from UniFi Network (HTTP 500).", one per audit input that failed to read.</summary>
+    public static List<string> UnreadInputs(IReadOnlyDictionary<string, string> readErrors) =>
+        ConfigCollections.All.Where(d => d.AuditInput && readErrors.ContainsKey(d.Key))
+            .Select(d => $"{(d.Key == "nat" ? "NAT rules" : d.DisplayName)} can't be read from UniFi Network ({readErrors[d.Key]}).")
+            .ToList();
+
+    /// <summary>
+    /// <paramref name="before"/> with each audit input it could not read taken from <paramref name="after"/>: unknown
+    /// is audited as unchanged. Audited without it, the before side reports what the input covers as missing, and
+    /// the change after a failed read claims to resolve it. The after side keeps its own gaps (<see cref="NoteUnreadInputs"/>).
+    /// </summary>
+    public static ConfigState WithUnreadFrom(ConfigState before, ConfigState after)
+    {
+        var fill = ConfigCollections.All.Where(d => d.AuditInput && !before.Collections.ContainsKey(d.Key) && after.Collections.ContainsKey(d.Key)).ToList();
+        if (fill.Count == 0) return before;
+        var copy = before.Clone();
+        foreach (var d in fill)
+        {
+            copy.Collections[d.Key] = after.Get(d.Key).Select(o => (JsonObject)o.DeepClone()).ToList();
+            copy.ReadErrors.Remove(d.Key);
+        }
+        return copy;
+    }
+
+    /// <summary>
+    /// Names the cause on each regression when the after state could not read an input the audit uses. The regression
+    /// stays: config UniFi cannot read is config its next provision may not push. A DNS coverage finding with the NAT
+    /// rules unread says so instead of claiming the networks have no redirect.
+    /// </summary>
+    public static void NoteUnreadInputs(ImpactResult result, IReadOnlyDictionary<string, string> readErrors)
+    {
+        result.UnreadInputs.AddRange(UnreadInputs(readErrors));
+        if (result.UnreadInputs.Count == 0) return;
+        var cause = string.Join(" ", result.UnreadInputs);
+        foreach (var line in result.Regressions)
+            line.Detail = readErrors.ContainsKey("nat") && DnsRedirectTypes.Contains(line.Type)
+                ? $"{cause} The DNS redirects may not survive the next provision."
+                : $"{cause} {line.Detail}".Trim();
     }
 
     private static ImpactLine Line(AuditIssue issue, string kind) => new()

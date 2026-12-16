@@ -74,7 +74,11 @@ public sealed class ConfigDiff
 public static partial class ConfigDiffEngine
 {
     /// <summary>Compares two states of the same site (IDs are meaningful on both sides).</summary>
-    public static ConfigDiff Compare(ConfigState before, ConfigState after, bool sameSite = true)
+    /// <param name="dropUpgradeRemoved">
+    /// Across an upgrade, leave out fields the after version no longer has (<see cref="RemovedFields"/>): Drift from
+    /// Baseline, where the Baseline cannot be returned to there. Change history keeps them, as the upgrade's own change.
+    /// </param>
+    public static ConfigDiff Compare(ConfigState before, ConfigState after, bool sameSite = true, bool dropUpgradeRemoved = false)
     {
         var diff = new ConfigDiff();
         var beforeCtx = new ConfigIdentityContext(before.NamesById());
@@ -105,6 +109,7 @@ public static partial class ConfigDiffEngine
                 // A secret the new version no longer returns (Network 11's x_uplink_password) is hidden, not changed.
                 var skip = upgraded && pair.Left != null && pair.Right != null
                     ? added.Concat(pair.Left.Select(p => p.Key).Where(k => !pair.Right.ContainsKey(k) && ConfigCollections.IsSecretField(def, k)))
+                        .Concat(dropUpgradeRemoved ? RemovedFields(def, pair.Left, pair.Right, after.Get(def.Key), after.NetworkAppVersion) : [])
                         .ToHashSet(StringComparer.Ordinal)
                     : added;
                 var objDiff = CompareObjects(def, pair.Left, pair.Right, mgmtNetworks, idMap, skip);
@@ -169,6 +174,23 @@ public static partial class ConfigDiffEngine
             if (ConfigCollections.NetworkKey(n) == "vlan:1") ids.Add(ConfigState.IdOf(n));
         return ids;
     }
+
+    /// <summary>
+    /// Top-level fields an object had in another Network version that <paramref name="version"/> no longer has: absent
+    /// from the object and from every other object of its collection (Network 11 still leaves some null fields out, a
+    /// client's override network among them). A setting is the only object of its key, so it decides alone. Only from
+    /// Network 11; MongoDB left any unset field out. Secrets stay: Network 11 stores some it no longer returns.
+    /// </summary>
+    public static List<string> RemovedFields(ConfigCollectionDef def, JsonObject other, JsonObject current,
+        IReadOnlyList<JsonObject> currentCollection, string? version) =>
+        StoresEveryField(version)
+            ? other.Select(p => p.Key).Where(k => !current.ContainsKey(k) && !ConfigCollections.IsSecretField(def, k)
+                && (def.Key == "setting" || currentCollection.All(o => !o.ContainsKey(k)))).ToList()
+            : [];
+
+    /// <summary>True from Network 11 (PostgreSQL), which returns its columns on every object.</summary>
+    internal static bool StoresEveryField(string? version) =>
+        version != null && int.TryParse(version.Split('.')[0], out var major) && major >= 11;
 
     /// <summary>
     /// Top-level fields present on every paired object after and on none before: columns a Network app

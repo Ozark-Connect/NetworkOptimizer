@@ -56,7 +56,7 @@
 
 <div class="audit-container">
     <!-- Audit Controls -->
-    <div class="card">
+    <div class="card" data-tour="audit-controls">
         <div class="card-body">
             <div class="audit-controls">
                                     <button class="btn btn-primary" @onclick="RunAudit" disabled="@(isRunning || !ConnectionService.IsConnected || IsLicenseRestricted)" style="min-width: 140px;">
@@ -300,10 +300,10 @@
                                             {
                                                 <SiteOperatorOnly><a class="btn btn-sm btn-primary issue-action" title="Review a Set Up Zones plan for this network isolation finding" href="@SiteContextService.WithSiteParam("/change-control/migrate?task=zones", SiteContext.Slug)" @onclick:stopPropagation="true">Fix with zones</a></SiteOperatorOnly>
                                             }
-                                            @if (NetworkOptimizer.Web.Services.ChangeControl.DnsFixes.Types.Contains(issue.Type))
+                                            @if (NetworkOptimizer.Web.Services.ChangeControl.DnsFixes.Types.Contains(issue.Type) || NetworkOptimizer.Web.Services.ChangeControl.IpsFixes.Types.Contains(issue.Type))
                                             {
-                                                <SiteOperatorOnly><button class="btn btn-sm btn-primary issue-action" disabled="@(_fixing != null)" @onclick="() => FixForMeAsync(issue.Type)" @onclick:stopPropagation="true">
-                                                    @if (_fixing == issue.Type)
+                                                <SiteOperatorOnly><button class="btn btn-sm btn-primary issue-action" disabled="@(_fixing != null)" @onclick="() => FixForMeAsync(issue)" @onclick:stopPropagation="true">
+                                                    @if (_fixing == FixKey(issue))
                                                     {
                                                         <span class="spinner spinner-sm"></span>
                                                     }
@@ -316,7 +316,7 @@
                                         </div>
                                         <div class="issue-title">@issue.Title</div>
                                         <div class="issue-description">@FormatIssueText(issue.Description)</div>
-                                        @if (_fixError is { } fixError && fixError.Type == issue.Type)
+                                        @if (_fixError is { } fixError && fixError.Key == FixKey(issue))
                                         {
                                             <div class="alert alert-danger issue-fix-error">@fixError.Message</div>
                                         }
@@ -956,26 +956,30 @@
     ];
 
     private string? _fixing;
-    private (string Type, string Message)? _fixError;
+    private (string Key, string Message)? _fixError;
+
+    // One finding per network shares a type, so the spinner and the refusal follow the type and the network.
+    private static string FixKey(NetworkOptimizer.Web.Services.AuditIssue issue) => issue.NetworkId is { } id ? issue.Type + "/" + id : issue.Type;
 
     // Fix it for me: builds the plan from live config and opens Review Plan; nothing is written until apply.
-    private async Task FixForMeAsync(string issueType)
+    private async Task FixForMeAsync(NetworkOptimizer.Web.Services.AuditIssue issue)
     {
-        _fixing = issueType;
+        var key = FixKey(issue);
+        _fixing = key;
         _fixError = null;
         try
         {
-            var planId = await ChangeControl.BuildAuditFixPlanAsync(issueType);
+            var planId = await ChangeControl.BuildAuditFixPlanAsync(issue.Type, issue.NetworkId);
             NavigationManager.NavigateTo(SiteContextService.WithSiteParam($"/change-control/plans/{planId}", SiteContext.Slug));
         }
         catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
         {
-            _fixError = (issueType, ex.Message);
+            _fixError = (key, ex.Message);
         }
         catch (Exception ex)
         {
-            Logger.LogWarning(ex, "Fix it for me failed for {IssueType}", issueType);
-            _fixError = (issueType, "The plan could not be built. Check the UniFi Console connection and try again.");
+            Logger.LogWarning(ex, "Fix it for me failed for {IssueType}", issue.Type);
+            _fixError = (key, "The plan could not be built. Check the UniFi Console connection and try again.");
         }
         finally
         {

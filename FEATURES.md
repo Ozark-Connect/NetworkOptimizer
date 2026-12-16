@@ -23,6 +23,7 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
 - **Quick Stats** - UniFi Devices, Security Score, Adaptive SQM Status, Security Findings, Threat Events (24h), Wi-Fi Health
 - **Active Alerts** - top three open alerts, with Acknowledge and Resolve in place; click one to open it on Alerts & Schedule
 - **Security Posture**, **Adaptive SQM**, **Threat Trends**, and **Recent Security Findings** cards
+  - **Threat Trends**: the last 24 hours of threat events, the line turning amber then red where an hour runs well above the day's normal or carries High or Critical events; hover to read each hour's count and its High and Critical events
 - **WAN Speed Test**, **LAN Speed Test**, and **Wi-Fi Optimizer** summary cards
   - Each recent speed test opens its result, expanded, on its page
 - **Device Status** - every device's IP, model, firmware, uptime, clients, and ping
@@ -46,12 +47,14 @@ an On-Site Agent, AP Telemetry, InfluxDB, or HTTPS.
   - Last-24-hour sparkline behind the signal reading (downstream SNR, Rx optical power, cellular signal quality), on the gauge's own scale; hover to bring it forward (InfluxDB)
   - Last-24-hour RSRP sparkline in the Cellular **5G NR** and **LTE** boxes, shown on hover with the live reading (InfluxDB)
   - Data usage of the WAN a UniFi cellular modem (tunneled over the LAN or on a gateway WAN port) or a cellular gateway's built-in modem carries, beside the cell details: used against cap, days remaining, billing cycle; click it for Alerts & Schedule - Data Usage (shown when the WAN is tracked there)
-- Sites overview (multi-site): site, agent, and agents-online counts
+- Sites overview (multi-site): sites, consoles connected, agents online, and sites that need attention
 
 ## Multi-Site
 
 - Manage many UniFi sites from one server, each with its own database and InfluxDB buckets
 - **Sites** page - per-site cards with console status, license, agents online, Site Health, and quick switch
+  - Each card shows the UniFi Console and the gateway model
+  - Over 10 sites: filter by name, Console name, or Gateway model, or to sites that need attention
 - Dashboard **Sites** card - every site's Site Health and top issue, worst first; the top issue opens the page to investigate it (ISP Health, Wi-Fi Optimizer, Device Stats, or Network Performance on the LAN scope); **Less** / **More** views; click a row to switch to that site; a Firmware Rollout that is scheduled, running, paused, soaking, or reported in the last 24 hours shows on its site and opens Firmware Rollout (a finished one opens its report); a rollout under way or starting within 24 hours ranks its site above degraded sites, below down ones
 - Site switcher in the top bar on every page
 - **Add a site** wizard - create the site, connect its console, then set up an [On-Site Agent](#on-site-agent) or skip it; a console this server cannot reach connects through the agent, set up first
@@ -124,7 +127,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Buildings with wings get a gable roof per wing, joined in valleys, and floors that follow the drawn outline
   - A Wi-Fi client's tooltip names its access point above its SSID (the access point at that time, in playback)
   - Search by name or MAC (Ctrl+F or Cmd+F focuses it while the 2D or 3D map has focus or is fullscreen), filter by band, WASD (in Map mode W/S move forward and back, in Orbit they zoom), Q/E (height), and mouse camera, fullscreen
-  - Moves like a map: one finger or a left-drag moves across the site, a pinch zooms toward your fingers (and holds the turn still while it does), the wheel walks forward and back, two fingers or a right-drag turn and tilt around a point just ahead of you
+  - Moves like a map: one finger or a left-drag moves across the site, a pinch zooms toward your fingers (and holds the turn still while it does), the wheel zooms toward the cursor (and walks forward and back when the cursor is on the sky), two fingers or a right-drag turn and tilt around a point just ahead of you
   - Wired links run like real cabling from your floor plans' walls: down the wall, under the floor or over the ceiling, and up to the other device; underground between buildings, through the soffit to an eave device, up to a satellite dish in the attic; desk switches lay their devices' cables out in nested lanes; cables to devices sitting together run as one bundle off the wall and split there; Sonos speakers sharing one switch port (one on the cable, the rest on their own mesh) draw as Wi-Fi links from where the port's cable splits; tidy right angles where no walls are drawn but devices are placed; straight links on a site with no walls and no placed devices
   - Rendered look: sun shadows, ambient occlusion, soft room lighting on the floors, plank, concrete (basements and garages) or OSB (sheds) floors, and a see-through ground showing basements and buried runs
   - Dollhouse walls: walls facing the camera, and the roof seen from above, fade as you orbit, so you see into every room
@@ -524,6 +527,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 
 - Upgrade a whole site in waves, timed to the quietest window in your own traffic history
 - One canary per model first; the rest wait for its health to match pre-upgrade
+  - The canary is always online when the plan is made (an Isolated or erroring device counts as offline); if it is offline at its turn, an online peer of its model takes over
+  - Devices offline when the plan is made run last, still before the gateway, and are skipped if still offline at their turn
 - Leaf devices first, gateway last; access points that hear each other never upgrade together
 - Release channel per console, device type, or model: **Official (GA)**, **Release Candidate**, **Early Access**
 - Exclude devices, models, or device types
@@ -534,6 +539,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - After a firmware roll back, **Compare Config Snapshot** against the snapshot taken before the rollout
 - **Start now**, **Schedule once**, or **Autopilot** on every new firmware, with a heads-up
 - Pace (Conservative, Balanced, Fast), approval at every wave, minimum release age
+  - An Autopilot site changes its Pace on the **Autopilot Configuration** card
+  - Conservative upgrades mesh APs one at a time; Balanced packs them up to 6 a wave, never two under one parent; Fast upgrades each level of the site together, gives up the coverage rules, and starts the next level 2 minutes after a device is back (canaries and the gateway still get their full check)
 - Live map and step table; pause, resume, abort, postpone, deploy now, re-plan
 - **Clear to Deploy?** before a scheduled start: who is using the WAN right now, to decide whether to deploy now
 - Health gate postpones a scheduled start while critical alerts opened since it was booked are open
@@ -582,6 +589,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **RF Environment** - neighboring networks, channel density heatmap, cleanest channels, DFS status
   - **Run quick scan** spectrum scan from Channels; per-AP neighbor scans every 30 seconds ([AP Telemetry](#ap-telemetry))
   - **Site Access Points** - your own APs' BSSIDs as their sibling APs hear them, kept out of the neighbor counts
+  - Hidden neighbors named where the BSSID tells: a Wi-Fi Direct network named after the connected Client it comes from, plus Xbox Wi-Fi Direct and Wi-Fi Aware (NAN) clusters
 - **Environment** - performance by time of day and weekly interference heatmap
 
 ### Channels (Channel Recommendation)
@@ -589,7 +597,8 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - Current channel map, radios table, and channel issues per band
 - **Recommend Best Channels** - a physical RF model of the site, solved for the plan with the least real interference
   - Propagation from floor plan, walls, and antenna patterns, each AP's real transmit power, and contention at the CCA threshold
-  - Measured airtime, noise floor, triangulated neighbors, and months of per-channel outcome history beyond the console's retention
+  - How loud each AP is at its neighbors, as their scans heard it (remembered for a week), wherever that is louder than the floor-plan model
+  - Measured airtime, noise floor (the site's own APs told apart from outside interference), triangulated neighbors, and months of per-channel outcome history beyond the console's retention
   - Searches the whole site, then checks each AP: every move clears an improvement bar and never lands on a measurably worse channel
   - Respects mesh and MLO backhaul, DFS preference (include, avoid, prefer), regulatory limits, and **Pin Channel**
   - Width recommendations from actual client usage ([AP Telemetry](#ap-telemetry))
@@ -602,6 +611,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Client Stats** - searchable client table, signal and TX retry history, connection events
   - Each client's UniFi Network icon in the table and its details
   - Each client's SSID, as a sortable column (desktop) and in its details
+  - Each client's UniFi satisfaction score, as a sortable column (desktop) and in its details
 - **Roaming** - roaming topology, AP pair success rates, 802.11r usage, roaming clients
 - **Power & Coverage** - signal distribution (click a bar to list its clients in Client Stats), EIRP per AP, coverage quality, overlap
 - **Load Balance** - clients per AP and imbalance
@@ -694,6 +704,11 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
   - Per-network exclusions for each check (DNAT / port 53, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
 - **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
+- CyberSecure **Intrusion Prevention** findings (General) - Intrusion Prevention off, Detection Mode set to Notify only, and networks left out of Selected Networks (all but Management and Security networks) (up to the gateway model's Selected Networks limit)
+  - With Gateway SSH: Suricata not running, a selected network the gateway does not inspect, or Notify and Block blocking no categories (Suricata 6 and 8)
+  - A turned-off finding needs a gateway that reports Suricata support (firmware 5.1.21+); UniFi Express is never flagged
+  - **Fix it for me** moves Notify to Notify and Block, adds an excluded network (refused at the model's limit), or turns Intrusion Prevention on with the categories and networks UniFi Network picks itself, as a [Change Control](#change-control) plan; refused when the console does not return those defaults
+  - In [Change Control](#change-control), turning Intrusion Prevention off or down to Notify counts as a regression
 - **Console Access** - API Keys and Local Admin accounts unused for 7+ days (when the UniFi Console Connection can read them)
 - **Gateway Firewall** - checks the gateway enforces your configuration: WANs and networks in their zones, every enabled policy present, disabled ones gone (Gateway SSH)
   - Automatic Blocking on the gateway's [On-Site Agent](#on-site-agent): rules hooked in once, unchanged, and holding the blocklist
@@ -717,7 +732,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - Collects IPS events (IPS v1 and v2), traffic flows, and [Web Application Firewall](#web-application-firewall) events, with history backfill
 - Suricata signature enrichment
 - Hover an external address or host name anywhere in Threat Intelligence or a Web Application Firewall event for its card: copy, and **Trace**
-- **Overview** - totals, threat timeline, kill chain distribution, blocked vs detected
+- **Overview** - totals, threat timeline (drag across it to set the time range), kill chain distribution, blocked vs detected
   - **Top Sources**, **Top Targeted Ports**, **Attack Patterns** (scan, brute force, exploit campaign, DDoS)
   - **Protection Setup** - checklist from watching to blocking, with **Turn On Recommended**
 - **Blocking** - every blocked source with its reason and end time, plus those shared from your other sites by site; **Release**; each links to its IP details
@@ -743,7 +758,7 @@ Set up in **Settings - Security & Alerts**, per site.
 
 - Blocks the sources the WAF and attack pattern detection flag, with longer bans for repeat offenders
 - **Where Blocks Are Enforced** - the gateway, the [Web Application Firewall](#web-application-firewall), and **Cloudflare Edge Blocking**
-  - With an [On-Site Agent](#on-site-agent) on the gateway, blocks apply in seconds with no gateway reprovisioning
+  - With an [On-Site Agent](#on-site-agent) on the gateway, blocks apply in seconds with no gateway reprovisioning, and a change sends and writes only the entries that changed
   - Gateway policies follow the site's zones, including zones added later in UniFi Network
 - Every site starts in **Detection Only**, which writes nothing; **Turn On Recommended** switches it to **Blocking**
   - Picks the **Home** or **Self-Hosting** profile from the site's port forwards; **Business** and **Lockdown** in the profile picker
@@ -779,6 +794,7 @@ Requires UniFi OS 6.0 or later on the gateway.
 ### Trusted Sources
 
 - Every site's WAN IPv4 and IPv6 addresses and public IPv6 prefixes, tracked automatically as they change
+  - Hover an address in Settings - Security & Alerts for copy and **Trace**
   - A replaced address stays trusted for a week; one a WAN held only briefly (while reconnecting) goes as soon as it does
 - Never blocked anywhere, by any site, on any target
 - Published to UniFi Network as Network Lists, kept current through WAN address changes
@@ -786,6 +802,7 @@ Requires UniFi OS 6.0 or later on the gateway.
   - A **+ Cloudflare** variant for hosts proxied through Cloudflare
 - Pushed to the WAF as its `trusted` allow list
 - Choose which of your other sites each site trusts; add your own addresses and **Blocking Exceptions**
+  - Hover a site's name (row or column) for its current WAN addresses, with copy and **Trace**
 
 ## Web Application Firewall
 
@@ -916,6 +933,7 @@ Requires Gateway SSH.
   - One **UniFi Network Not Hearing From Devices** alert when most of a site's devices go quiet together
   - One offline alert per device, however many sources notice
   - On-Site Agent offline alert only after 3 minutes continuously offline
+  - No On-Site Agent alerts while the server's own WAN path is down for a planned gateway update or restart, or a switch restart upstream of it
 - Delivery: Email (SMTP), Discord, Slack, Microsoft Teams, ntfy, webhooks with HMAC signing
   - Minimum severity per channel; daily or weekly digest
   - Each alert names the site it came from; webhooks retry with backoff

@@ -67,6 +67,19 @@ public class RolloutPlannerTests
         bool upgradable = true, string? displayModel = null) =>
         Device(mac, DeviceType.Gateway, model, name, uplinkMac: null, upgradable, displayModel: displayModel);
 
+    /// <summary>
+    /// The numbers these tests were written against: small enough that a handful of devices fills
+    /// a wave, so each rule binds visibly. Pinned through the override, so a preset retune changes
+    /// the preset tests and leaves the rule tests alone.
+    /// </summary>
+    private static readonly System.Text.Json.Nodes.JsonObject RuleNumbers = new()
+    {
+        ["apGapSeconds"] = 120, ["switchGapSeconds"] = 180, ["gatewayGapSeconds"] = 300,
+        ["maxApParallelism"] = 3, ["maxSwitchParallelism"] = 2, ["maxWaveOverlap"] = 3,
+        ["apCoveragePercent"] = 10, ["apUnplacedPercent"] = 100.0 / 3,
+    };
+
+    /// <summary>Balanced is pinned to <see cref="RuleNumbers"/> (under any override) unless asked not to.</summary>
     private static FirmwareRolloutSettings Settings(
         string globalChannel = FirmwareChannels.Release,
         string perDeviceTypeChannelsJson = "{}",
@@ -75,17 +88,31 @@ public class RolloutPlannerTests
         FirmwareSpacingProfile profile = FirmwareSpacingProfile.Balanced,
         string? advancedSpacingJson = null,
         bool includeUniFiNetwork = false,
-        bool includeUniFiOs = false) => new()
+        bool includeUniFiOs = false,
+        bool presetNumbers = false) => new()
         {
             GlobalChannel = globalChannel,
             PerDeviceTypeChannelsJson = perDeviceTypeChannelsJson,
             PerSkuChannelsJson = perSkuChannelsJson,
             ExclusionsJson = exclusionsJson,
             SpacingProfile = profile,
-            AdvancedSpacingJson = advancedSpacingJson,
+            AdvancedSpacingJson = profile == FirmwareSpacingProfile.Balanced && !presetNumbers
+                ? Pinned(advancedSpacingJson)
+                : advancedSpacingJson,
             IncludeUniFiNetwork = includeUniFiNetwork,
             IncludeUniFiOs = includeUniFiOs,
         };
+
+    private static string Pinned(string? overrides)
+    {
+        var merged = (System.Text.Json.Nodes.JsonObject)RuleNumbers.DeepClone();
+        if (!string.IsNullOrWhiteSpace(overrides))
+        {
+            foreach (var (key, value) in System.Text.Json.Nodes.JsonNode.Parse(overrides)!.AsObject())
+                merged[key] = value?.DeepClone();
+        }
+        return merged.ToJsonString();
+    }
 
     private static RolloutPlanResult Plan(
         IEnumerable<PlannerDevice> devices,
@@ -261,12 +288,12 @@ public class RolloutPlannerTests
     }
 
     [Theory]
-    [InlineData(FirmwareSpacingProfile.Conservative)]
-    [InlineData(FirmwareSpacingProfile.Balanced)]
-    [InlineData(FirmwareSpacingProfile.Fast)]
-    public void ApCap_TwoApsWithoutAnyData_NeverGoDownTogether(FirmwareSpacingProfile profile)
+    [InlineData(FirmwareSpacingProfile.Conservative, false)]
+    [InlineData(FirmwareSpacingProfile.Balanced, false)]
+    [InlineData(FirmwareSpacingProfile.Balanced, true)]
+    public void ApCap_TwoApsWithoutAnyData_NeverGoDownTogether(FirmwareSpacingProfile profile, bool presetNumbers)
     {
-        var doc = Plan(ApFleet(2, "15"), Settings(profile: profile)).Document;
+        var doc = Plan(ApFleet(2, "15"), Settings(profile: profile, presetNumbers: presetNumbers)).Document;
 
         doc.Waves.Should().HaveCount(2);
         doc.Waves.Should().OnlyContain(w => w.Steps.Count == 1);
@@ -299,8 +326,8 @@ public class RolloutPlannerTests
 
     [Theory]
     [InlineData(FirmwareSpacingProfile.Balanced, 3, 2)]
-    [InlineData(FirmwareSpacingProfile.Fast, 6, 5)]
-    [InlineData(FirmwareSpacingProfile.Fast, 7, 6)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 6, 3)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 7, 3)]
     public void ApCap_PlacedSite_NeverTakesEveryApAtOnce(FirmwareSpacingProfile profile, int aps, int expected)
     {
         var oracle = new ApNeighborOracle(hasPlacementData: true, placedApCount: aps);
@@ -311,13 +338,17 @@ public class RolloutPlannerTests
     }
 
     [Theory]
-    [InlineData(FirmwareSpacingProfile.Conservative, 10, 1)]
-    [InlineData(FirmwareSpacingProfile.Balanced, 6, 2)]
-    [InlineData(FirmwareSpacingProfile.Fast, 4, 2)]
-    [InlineData(FirmwareSpacingProfile.Fast, 3, 1)]
-    public void ApCap_WithoutPlacementData_FollowsTheProfileShare(FirmwareSpacingProfile profile, int aps, int expected)
+    [InlineData(FirmwareSpacingProfile.Conservative, 10, 3, false)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 4, 1, false)]
+    [InlineData(FirmwareSpacingProfile.Conservative, 3, 1, false)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 6, 2, false)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 6, 3, true)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 10, 5, true)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 2, 1, true)]
+    public void ApCap_WithoutPlacementData_FollowsTheProfileShare(
+        FirmwareSpacingProfile profile, int aps, int expected, bool presetNumbers)
     {
-        var doc = Plan(ApFleet(aps, "18"), Settings(profile: profile)).Document;
+        var doc = Plan(ApFleet(aps, "18"), Settings(profile: profile, presetNumbers: presetNumbers)).Document;
 
         doc.MaxApsInFlight.Should().Be(expected);
     }
@@ -1056,6 +1087,68 @@ public class RolloutPlannerTests
 
         WaveOf(doc, "aa:bb:cc:dd:ee:06").Should().Be(WaveOf(doc, "aa:bb:cc:dd:ee:07"));
         doc.Waves.Single(w => w.Number == WaveOf(doc, meshParent)).Steps.Should().ContainSingle();
+    }
+
+    /// <summary>
+    /// <paramref name="pairs"/> wired APs on one switch, each with one mesh child. Every device is its
+    /// own model, so no canary splits the waves.
+    /// </summary>
+    private static List<PlannerDevice> MeshPairs(int pairs, int childrenOfFirst = 1)
+    {
+        var devices = new List<PlannerDevice> { Gw(upgradable: false), Sw(DistSwitchMac, "Switch-1", "SKU-SW1", GatewayMac, upgradable: false) };
+        for (var i = 0; i < pairs; i++)
+        {
+            var parent = $"aa:bb:cc:01:00:{i:x2}";
+            devices.Add(Ap(parent, $"AP-{i}", $"SKU-P{i}", DistSwitchMac));
+            for (var c = 0; c < (i == 0 ? childrenOfFirst : 1); c++)
+                devices.Add(Ap($"aa:bb:cc:02:{c:x2}:{i:x2}", $"Mesh-{i}-{c}", $"SKU-C{i}-{c}", parent,
+                    wirelessUplink: true, meshInterface: "vwiresta0"));
+        }
+        return devices;
+    }
+
+    // Mesh waves grow with the site up to Balanced's flat cap, then stop.
+    [Theory]
+    [InlineData(2, 2, 1)]    // Parents: one of the switch's two APs stays up
+    [InlineData(4, 4, 2)]    // Parents: half the switch's APs
+    [InlineData(20, 6, 6)]   // Both: the flat cap
+    public void Plan_Balanced_MeshWavesFollowTheSiteSize_UpToTheFlatCap(int pairs, int childWave, int parentWave)
+    {
+        var devices = MeshPairs(pairs);
+
+        var doc = Plan(devices, Settings(presetNumbers: true)).Document;
+
+        var children = devices.Where(d => d.WirelessUplink).Select(d => d.Mac).ToHashSet();
+        var parents = devices.Where(d => d.Type == DeviceType.AccessPoint && !d.WirelessUplink).Select(d => d.Mac).ToHashSet();
+        doc.Waves.Where(w => w.Steps.Any(s => children.Contains(s.Mac))).Max(w => w.Steps.Count).Should().Be(childWave);
+        doc.Waves.Where(w => w.Steps.Any(s => parents.Contains(s.Mac))).Max(w => w.Steps.Count).Should().Be(parentWave);
+        doc.Waves.Should().OnlyContain(w => !w.Steps.Any(s => children.Contains(s.Mac)) || w.Steps.All(s => children.Contains(s.Mac)),
+            "mesh waves never mix a level's children with anything else");
+    }
+
+    [Theory]
+    [InlineData(FirmwareSpacingProfile.Conservative, 1)]
+    [InlineData(FirmwareSpacingProfile.Balanced, 1)] // Siblings re-mesh onto one parent: never together
+    [InlineData(FirmwareSpacingProfile.Fast, 4)]
+    public void Plan_ChildrenOfOneMeshParent_ShareAWaveOnlyOnFast(FirmwareSpacingProfile profile, int largestWave)
+    {
+        var devices = MeshPairs(pairs: 6, childrenOfFirst: 4);
+        var siblings = devices.Where(d => d.UplinkMac == "aa:bb:cc:01:00:00").Select(d => d.Mac).ToHashSet();
+
+        var doc = Plan(devices, Settings(profile: profile, presetNumbers: true)).Document;
+
+        doc.Waves.Max(w => w.Steps.Count(s => siblings.Contains(s.Mac))).Should().Be(largestWave);
+    }
+
+    [Fact]
+    public void Plan_Conservative_KeepsEveryMeshDeviceSolo()
+    {
+        var devices = MeshPairs(8);
+        var mesh = devices.Where(d => d.Type == DeviceType.AccessPoint).Select(d => d.Mac).ToHashSet();
+
+        var doc = Plan(devices, Settings(profile: FirmwareSpacingProfile.Conservative)).Document;
+
+        doc.Waves.Where(w => w.Steps.Any(s => mesh.Contains(s.Mac))).Should().OnlyContain(w => w.Steps.Count == 1);
     }
 
     // ---- Switch packing -------------------------------------------------------------

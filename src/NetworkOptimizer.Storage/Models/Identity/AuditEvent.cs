@@ -267,6 +267,7 @@ public static class AuditActions
     public const string ChangeControlAttentionDismissed = "change_control.attention.dismissed";
     public const string ChangeControlAttentionRestored = "change_control.attention.restored";
     public const string ChangeControlChangeRecomputed = "change_control.change.recomputed";
+    public const string ChangeControlNatRuleNumbered = "change_control.nat_rule.numbered";
     public const string LiveTrafficCustomAppSaved = "live_traffic.custom_app.saved";
     public const string LiveTrafficCustomAppMoved = "live_traffic.custom_app.moved";
     public const string LiveTrafficCustomAppDeleted = "live_traffic.custom_app.deleted";

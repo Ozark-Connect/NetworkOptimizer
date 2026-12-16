@@ -210,6 +210,13 @@ public class InterferenceGraph
     /// </summary>
     public double[,] DirectionalWeights { get; set; } = new double[0, 0];
 
+    /// <summary>
+    /// Signal in dBm [aggressor, victim]: the aggressor AP's signal at the victim, as the victim's
+    /// scan heard it, or as the aggressor's scan heard the victim (corrected for transmit power).
+    /// Null when neither scan heard the other: a modeled signal never explains a measured reading.
+    /// </summary>
+    public double?[,] SiblingSignalDbm { get; set; } = new double?[0, 0];
+
     /// <summary>Per-AP external load by channel number. ExternalLoad[apIndex][channel] = total weight</summary>
     public Dictionary<int, double>[] ExternalLoad { get; set; } = [];
 
@@ -247,6 +254,13 @@ public class InterferenceGraph
     /// operating-width bucket and otherwise aggregates the finest sub-channels across the span.
     /// </summary>
     public Dictionary<(int Channel, int Width), (int Utilization, int? NoiseFloor)>[] ScanChannelData { get; set; } = [];
+
+    /// <summary>
+    /// The same buckets with the scan's own noise floor, before a sibling's signal was taken out
+    /// of it. An upper bound on the channel's ambient energy, read only where the cleaned reading
+    /// is missing and a bound is the conservative choice.
+    /// </summary>
+    public Dictionary<(int Channel, int Width), (int Utilization, int? NoiseFloor)>[] RawScanChannelData { get; set; } = [];
 
     public List<MeshConstraint> MeshConstraints { get; set; } = new();
 

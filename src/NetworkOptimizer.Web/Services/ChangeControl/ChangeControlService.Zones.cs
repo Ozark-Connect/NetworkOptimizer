@@ -20,6 +20,12 @@ public sealed class ZoneChoices
 
 public sealed partial class ChangeControlService
 {
+    /// <summary>
+    /// This install's address and ports, for a Servers zone that holds it. Default site only: a managed site's
+    /// subnets can repeat the local LAN's, so the address alone does not say the install sits there.
+    /// </summary>
+    private SelfEndpoint? Self => _configuration == null || !_site.IsDefault ? null : SelfEndpoint.From(_configuration);
+
     private async Task<(ZoneSetupView Board, ConfigState Live, List<NetworkOptimizer.Audit.Models.NetworkInfo> Networks)> ZoneBoardAsync(ZoneChoices choices, CancellationToken ct)
     {
         var live = await Engine.ReadLiveCheckedAsync(ct);
@@ -39,7 +45,8 @@ public sealed partial class ChangeControlService
         }
         if (runChecks && !board.LegacyFirewall && Engine.Evaluator != null)
         {
-            var impact = await Engine.Evaluator.RunImpactAsync(_site.Slug, live, ZoneSetup.Desired(live, board, await ClientNetworksAsync(cancellationToken)), cancellationToken);
+            var impact = await Engine.Evaluator.RunImpactAsync(_site.Slug, live,
+                ZoneSetup.Desired(live, board, await ClientNetworksAsync(cancellationToken), Self), cancellationToken);
             (board.Checks, var pass) = ZoneSetup.Checks(board, networks, impact);
             board.ChecksPass = pass;
         }
@@ -51,7 +58,7 @@ public sealed partial class ChangeControlService
         var (board, live, networks) = await ZoneBoardAsync(choices, cancellationToken);
         if (board.LegacyFirewall)
             throw new InvalidOperationException("This site still runs the legacy firewall. Zones need the zone-based firewall first.");
-        var zonePlan = ZoneSetup.Plan(live, board, await Plans.InformAddressesAsync(cancellationToken), await ClientNetworksAsync(cancellationToken));
+        var zonePlan = ZoneSetup.Plan(live, board, await Plans.InformAddressesAsync(cancellationToken), await ClientNetworksAsync(cancellationToken), Self);
         var desired = zonePlan.Desired;
         var impact = Engine.Evaluator == null ? null : await Engine.Evaluator.RunImpactAsync(_site.Slug, live, desired, cancellationToken);
         var (checks, pass) = ZoneSetup.Checks(board, networks, impact);
@@ -63,7 +70,8 @@ public sealed partial class ChangeControlService
                 var deleted = board.Zones.Where(z => z.Delete).Select(z => z.ExistingId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var op in doc.Operations.Where(o => o.Collection == "firewall_zone" && o.Action == PlanAction.Delete && o.ObjectId != null && deleted.Contains(o.ObjectId)))
                     op.Reasons = ["No networks left after the move"];
-                foreach (var e in board.Exceptions.Where(e => e.Enabled)) doc.Notes.Add($"Exception: {e.Name} ({e.FromTo}). {e.Why}.");
+                // A covered exception gets the plan's own "not added" note instead.
+                foreach (var e in board.Exceptions.Where(e => e.Enabled && e.CoveredBy == null)) doc.Notes.Add($"Exception: {e.Name} ({e.FromTo}). {e.Why}.");
                 doc.Notes.AddRange(zonePlan.Notes);
                 foreach (var c in checks.Where(c => c.Level != "ok")) doc.Notes.Add($"Security Audit check: {c.Label}: {c.Status}.");
                 doc.Context["zone_checks"] = pass ? "pass" : "fail";

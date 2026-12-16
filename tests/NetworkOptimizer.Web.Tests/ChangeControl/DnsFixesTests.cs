@@ -81,6 +81,20 @@ public class DnsFixesTests
     }
 
     [Fact]
+    public void NatRulesUnread_NoFix_AndTheReasonNamesTheRead()
+    {
+        var site = PiHoleSite();
+        DnsFixes.Build(site, IssueTypes.DnsNoDotBlock).Should().NotBeNull("the fix exists while every input reads");
+        DnsFixes.Unreadable(site).Should().BeNull();
+
+        site.Collections.Remove("nat");
+        site.ReadErrors["nat"] = "HTTP 500";
+
+        DnsFixes.Build(site, IssueTypes.DnsNoDotBlock).Should().BeNull();
+        DnsFixes.Unreadable(site).Should().Be("NAT rules can't be read from UniFi Network (HTTP 500). Fix it for me needs them to see what is already covered.");
+    }
+
+    [Fact]
     public void PiHoleSite_CopiesTheDotBlockToZeroTrust_AndLeavesTheResolverAlone()
     {
         var fix = DnsFixes.Build(PiHoleSite(), IssueTypes.DnsNoDotBlock)!;
@@ -356,7 +370,12 @@ public class DnsFixesTests
         copy["source_filter"]!["network_conf_id"]!.ToString().Should().Be("n-cam");
         copy["destination_filter"]!["address"]!.ToString().Should().Be("10.0.40.1", "the template excluded its own network's gateway");
         copy["ip_address"]!.ToString().Should().Be("10.0.1.1", "the native gateway resolves for every network");
-        copy.ContainsKey("rule_index").Should().BeFalse();
+        copy.ContainsKey("rule_index").Should().BeFalse("the plan numbers it against the live rules");
+
+        // Network 11.2 cannot read a NAT list holding a rule without rule_index: the create sends the next one.
+        site.Collections["nat"][1]["rule_index"] = 3;
+        var doc = PlanBuilder.Build(fix.Desired, site, new PlanOptions { Collections = new HashSet<string> { "firewall_policy", "nat", "firewallgroup" }, DeleteMissing = false });
+        doc.Operations.Single(o => o.Collection == "nat" && o.Action == PlanAction.Create).Body!["rule_index"]!.GetValue<int>().Should().Be(4);
     }
 
     [Fact]

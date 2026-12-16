@@ -62,8 +62,10 @@
         show('failed');
     }
 
-    // A late start still wins: it cancels a pending retry and clears the panel.
-    window.noCircuitStarted = function () {
+    // A late start still wins: it cancels a pending retry and clears the panel. `token` and `id` name the
+    // circuit, for App.razor's reconnect check.
+    window.noCircuitStarted = function (token, id) {
+        if (token) window.__noCircuit = { token: token, id: id };
         started = true;
         clearTimeout(startTimer);
         clearTimeout(reloadTimer);

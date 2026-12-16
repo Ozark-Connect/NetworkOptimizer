@@ -24,7 +24,7 @@ public static class DriftCalculator
         // (the networks its PPSKs name) match through Compare but are not the template's, so they never drift.
         if (!options.SameSite) baseline = AsAPlanWouldWrite(baseline, current, options);
         var diff = options.SameSite
-            ? ConfigDiffEngine.Compare(baseline, current)
+            ? ConfigDiffEngine.Compare(baseline, current, dropUpgradeRemoved: true)
             : ConfigDiffEngine.Compare(baseline, Restrict(current, baseline), sameSite: false);
         var beforeNames = ConfigIdentityContext.ForBefore(baseline, current);
         var afterNames = new ConfigIdentityContext(current.NamesById());

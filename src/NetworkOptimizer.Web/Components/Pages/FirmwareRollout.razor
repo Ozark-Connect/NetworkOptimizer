@@ -57,7 +57,8 @@ else if (_active != null && !_wizardOpen)
         </div>
     }
     <div class="card" data-tour="firmware-rollout">
-        <div class="card-header">
+        @* The Pace fields are hidden while a rollout is pending or running: the tour's Pace step lands here. *@
+        <div class="card-header" data-tour="firmware-pace">
             <h2 class="card-title">@ActiveTitle</h2>
             <div class="firmware-rollout-controls">
                 <SiteAdminOnly>
@@ -414,7 +415,7 @@ else if (_wizardOpen)
                     }
                 }
 
-                <div class="form-group">
+                <div class="form-group" data-tour="firmware-pace">
                     <label class="form-label">Pace</label>
                     <div class="firmware-rollout-mode-row">
                         <label class="radio-label"><input type="radio" name="fr-pace" checked="@(_settings.SpacingProfile == FirmwareSpacingProfile.Conservative)" @onchange="@(() => _settings.SpacingProfile = FirmwareSpacingProfile.Conservative)" /><span>Conservative</span></label>
@@ -559,7 +560,8 @@ else
 {
     @* ---- Landing ---- *@
     <div class="card" data-tour="firmware-rollout">
-        <div class="card-body firmware-rollout-landing">
+        @* With no Pace field on the page (Autopilot off, or below Site Admin), the tour's Pace step lands here. *@
+        <div class="card-body firmware-rollout-landing" data-tour="@(PaceFieldShown ? null : "firmware-pace")">
             @if (_settings?.Mode == FirmwareRolloutMode.Autopilot)
             {
                 @if (_autopilotHold != null)
@@ -667,6 +669,15 @@ else
                     UpdateTooltip="UpdateTooltip"
                     ToggleSku="ToggleSku"
                     OnChanged="StateHasChanged" />
+
+                <div class="form-group firmware-rollout-config-pace" data-tour="firmware-pace">
+                    <label class="form-label">Pace</label>
+                    <div class="firmware-rollout-mode-row">
+                        <label class="radio-label"><input type="radio" name="fr-autopilot-pace" checked="@(_settings!.SpacingProfile == FirmwareSpacingProfile.Conservative)" @onchange="@(() => _settings!.SpacingProfile = FirmwareSpacingProfile.Conservative)" /><span>Conservative</span></label>
+                        <label class="radio-label"><input type="radio" name="fr-autopilot-pace" checked="@(_settings!.SpacingProfile == FirmwareSpacingProfile.Balanced)" @onchange="@(() => _settings!.SpacingProfile = FirmwareSpacingProfile.Balanced)" /><span>Balanced</span></label>
+                        <label class="radio-label"><input type="radio" name="fr-autopilot-pace" checked="@(_settings!.SpacingProfile == FirmwareSpacingProfile.Fast)" @onchange="@(() => _settings!.SpacingProfile = FirmwareSpacingProfile.Fast)" /><span>Fast</span></label>
+                    </div>
+                </div>
 
                 <div class="firmware-rollout-controls firmware-rollout-config-save">
                     <button class="btn btn-primary" @onclick="SaveAutopilotSettingsAsync" disabled="@(_busy || !ConfigDirty)">
@@ -1040,8 +1051,15 @@ else
 
     private UniFiConnectionService? _connection;
 
+    private bool _isSiteAdmin;
+
+    /// <summary>Whether the landing page renders the Autopilot Configuration card's Pace field.</summary>
+    private bool PaceFieldShown => _isSiteAdmin && _settings?.Mode == FirmwareRolloutMode.Autopilot && _preview != null;
+
     protected override async Task OnInitializedAsync()
     {
+        if (AuthState != null)
+            _isSiteAdmin = (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteAdmin)).Succeeded;
         _connection = ConnectionRegistry.GetFor(SiteContext.Slug);
         _connection.OnConnectionChanged += OnConnectionChanged;
         // History needs none of the rollout state, so it shows while the slower reads (Autopilot preview) run.
@@ -1988,6 +2006,7 @@ else
         _settings?.IncludeUniFiOs,
         _settings?.NetworkAppChannel,
         _settings?.UniFiOsChannel,
+        _settings?.SpacingProfile,
         string.Join(",", _exMacs.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),
         string.Join(",", _exSkus.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),
         string.Join(",", _exTypes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),

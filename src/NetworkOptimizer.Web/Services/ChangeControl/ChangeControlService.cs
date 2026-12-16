@@ -32,8 +32,10 @@ public sealed partial class ChangeControlService : IChangeControlService
         IEffectiveSiteRoleResolver roles, IDbContextFactory<NetworkOptimizerDbContext> mainDb, MonitoringInfluxClient influx,
         IspHealthService isp, ConfigTemplateStore templates, NetworkOptimizer.Alerts.Interfaces.IAlertRepository alerts,
         ISiteAccessFilter access, Gates.IAuditContext audit, IServiceScopeFactory scopes, ILogger<ChangeControlService> logger,
-        IDisplayTimeZone? displayTime = null, NetworkOptimizer.Alerts.Interfaces.INotificationTimeZoneResolver? siteClock = null)
+        IDisplayTimeZone? displayTime = null, NetworkOptimizer.Alerts.Interfaces.INotificationTimeZoneResolver? siteClock = null,
+        IConfiguration? configuration = null)
     {
+        _configuration = configuration;
         _displayTime = displayTime;
         _siteClock = siteClock;
         _scopes = scopes;
@@ -51,6 +53,7 @@ public sealed partial class ChangeControlService : IChangeControlService
         _logger = logger;
     }
 
+    private readonly IConfiguration? _configuration;
     private readonly IDisplayTimeZone? _displayTime;
     private readonly NetworkOptimizer.Alerts.Interfaces.INotificationTimeZoneResolver? _siteClock;
 

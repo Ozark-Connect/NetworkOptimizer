@@ -51,7 +51,7 @@ public sealed class ChangeEvaluator : IChangeEvaluator
         if (impact != null && changes.FirstOrDefault()?.SnapshotId is { } snapshotId && await repo.GetSnapshotAsync(snapshotId, cancellationToken) is { } snap)
         {
             SetAuditCount(snap, impact);
-            await repo.UpdateSnapshotAsync(snap, cancellationToken);
+            await repo.UpdateSnapshotAuditAsync(snap, cancellationToken);
         }
 
         foreach (var change in changes)
@@ -133,7 +133,7 @@ public sealed class ChangeEvaluator : IChangeEvaluator
 
     /// <inheritdoc />
     public async Task CountSnapshotAsync(string siteSlug, int snapshotId, int? previousId, ConfigState before, ConfigState after,
-        bool auditInputsChanged, CancellationToken cancellationToken)
+        bool auditInputsChanged, bool refresh, CancellationToken cancellationToken)
     {
         await using var scope = _scopes.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(siteSlug);
@@ -142,17 +142,30 @@ public sealed class ChangeEvaluator : IChangeEvaluator
         if (await repo.GetSnapshotAsync(snapshotId, cancellationToken) is not { } snap) return;
 
         var previous = previousId is { } id ? await repo.GetSnapshotAsync(id, cancellationToken) : null;
-        if (!auditInputsChanged && previous?.AuditIssueCount != null)
-        {
-            snap.AuditIssueCount = previous.AuditIssueCount;
-            snap.AuditIssuesJson = previous.AuditIssuesJson;
-            snap.AuditRegressionCount = 0;
-        }
-        else if (await RunImpactAsync(scope.ServiceProvider, before, after, cancellationToken) is { } impact)
-            SetAuditCount(snap, impact);
-        else
-            return;
-        await repo.UpdateSnapshotAsync(snap, cancellationToken);
+        if (await CountAsync(snap, previous, auditInputsChanged, refresh, () => RunImpactAsync(scope.ServiceProvider, before, after, cancellationToken)))
+            await repo.UpdateSnapshotAuditAsync(snap, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sets <paramref name="snap"/>'s audit count: inherited when no input changed and no refresh is asked, else
+    /// audited. A refresh whose audit cannot run keeps the inherited count. False when nothing was set.
+    /// </summary>
+    internal static async Task<bool> CountAsync(ConfigSnapshot snap, ConfigSnapshot? previous, bool auditInputsChanged, bool refresh,
+        Func<Task<ImpactResult?>> audit)
+    {
+        var canInherit = !auditInputsChanged && previous?.AuditIssueCount != null;
+        if (canInherit && !refresh) Inherit(snap, previous!);
+        else if (await audit() is { } impact) SetAuditCount(snap, impact);
+        else if (canInherit) Inherit(snap, previous!);
+        else return false;
+        return true;
+    }
+
+    private static void Inherit(ConfigSnapshot snap, ConfigSnapshot previous)
+    {
+        snap.AuditIssueCount = previous.AuditIssueCount;
+        snap.AuditIssuesJson = previous.AuditIssuesJson;
+        snap.AuditRegressionCount = 0;
     }
 
     private static void SetAuditCount(ConfigSnapshot snap, ImpactResult impact)
@@ -287,6 +300,7 @@ public sealed class ChangeEvaluator : IChangeEvaluator
             // and an audit joining the two would lose every port-to-network link on the before side.
             if (!string.Equals(before.NetworkAppVersion, after.NetworkAppVersion, StringComparison.OrdinalIgnoreCase))
                 before = ConfigDiffEngine.InAfterIds(before, after);
+            before = ImpactAnalyzer.WithUnreadFrom(before, after);
             List<NetworkOptimizer.UniFi.Models.UniFiFirewallGroup>? liveGroups = null;
             try
             {
@@ -301,7 +315,10 @@ public sealed class ChangeEvaluator : IChangeEvaluator
                 ImpactAnalyzer.BuildInputs(before, liveDevices, liveGroups),
                 ImpactAnalyzer.BuildInputs(after, liveDevices, liveGroups, ImpactAnalyzer.SubnetMoves(before, after)),
                 after.NetworkAppVersion);
-            return result == null ? null : ImpactAnalyzer.Compare(result.Value.Before, result.Value.After);
+            if (result == null) return null;
+            var impact = ImpactAnalyzer.Compare(result.Value.Before, result.Value.After);
+            ImpactAnalyzer.NoteUnreadInputs(impact, after.ReadErrors);
+            return impact;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -345,7 +362,7 @@ public sealed class ChangeEvaluator : IChangeEvaluator
                 Source = ChangeAlerts.Source,
                 Severity = ToAlertSeverity(impact.WorstRegression),
                 Title = $"Security regression: {impact.Regressions[0].Title}",
-                Message = $"{change.Summary} ({who}). The Security Audit now finds: {lines}.",
+                Message = $"{change.Summary} ({who}). The Security Audit now finds: {lines}. {string.Join(" ", impact.UnreadInputs)}".TrimEnd(),
                 Context = context,
                 SourceUrl = ChangeAlerts.ChangeUrl(change.Id),
                 SiteSlug = slug,

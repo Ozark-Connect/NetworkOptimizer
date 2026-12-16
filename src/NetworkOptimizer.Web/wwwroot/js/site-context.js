@@ -183,7 +183,7 @@ function noYieldRestore() {
 }
 
 function noHighlight(id, block, variant, radius) {
-    var el = document.getElementById(id);
+    var el = typeof id === 'string' ? document.getElementById(id) : id;
     if (!el) return;
     noYieldRestore();
     // false: ring it where it is, the caller has scrolled already.
@@ -208,6 +208,61 @@ function noHighlight(id, block, variant, radius) {
         }, 1800);
     });
 }
+
+// A same-page jump to a section 16 px under its scroll box's top, or under the bottom of a sticky
+// `covers` element pinned there. Content above (a live list) and the covers themselves (a header that
+// collapses on scroll) change size while it runs, so it re-aims the same smooth scroll each frame
+// rather than correcting after it stops. A wheel or touch from the reader ends it.
+window.noScrollToSection = function (id, covers) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    noYieldRestore();
+    var sc = el.parentElement;
+    for (; sc && sc !== document.body; sc = sc.parentElement) {
+        var oy = getComputedStyle(sc).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && sc.scrollHeight > sc.clientHeight + 4) break;
+    }
+    var isDoc = !sc || sc === document.body;
+    if (isDoc) sc = document.scrollingElement || document.documentElement;
+    var coverEls = covers ? Array.prototype.slice.call(document.querySelectorAll(covers)) : [];
+    function edge() {
+        var top = isDoc ? 0 : sc.getBoundingClientRect().top, at = top;
+        coverEls.forEach(function (c) {
+            if (!c.isConnected || c.contains(el)) return;
+            var r = c.getBoundingClientRect();
+            if (r.height > 0 && r.top <= top + 1 && r.bottom > at) at = r.bottom;
+        });
+        return at;
+    }
+    function goal() {
+        var want = sc.scrollTop + el.getBoundingClientRect().top - edge() - 16;
+        return Math.max(0, Math.min(want, sc.scrollHeight - sc.clientHeight));
+    }
+    var dest = -1, started = performance.now(), still = started, lastTop = -1, done = false;
+    function stop() {
+        done = true;
+        window.removeEventListener('wheel', stop);
+        window.removeEventListener('touchstart', stop);
+    }
+    function frame(now) {
+        if (done) return;
+        var g = goal();
+        if (dest < 0 || Math.abs(g - dest) > 4) {
+            dest = g;
+            sc.scrollTo({ top: g, behavior: 'smooth' });
+            still = now;
+        } else if (Math.abs(sc.scrollTop - lastTop) > 0.5) {
+            still = now;
+        }
+        lastTop = sc.scrollTop;
+        // Ends once nothing has moved for 600 ms (the header's collapse runs 300 ms after the scroll), or at 3 s.
+        if (now - still > 600 || now - started > 3000) stop();
+        else requestAnimationFrame(frame);
+    }
+    window.addEventListener('wheel', stop, { passive: true });
+    window.addEventListener('touchstart', stop, { passive: true });
+    requestAnimationFrame(frame);
+};
 
 // A card or section: ringed. Pass a CSS length as `radius` for a target that is not card-shaped,
 // e.g. "var(--border-radius)" for a form or control inside a card.
@@ -325,6 +380,16 @@ window.noTabScroll = {
 
 // A table row: tinted, because an offset ring around a row collides with the rows either side.
 window.noHighlightRow = function (id, block) { noHighlight(id, block || 'center', 'nav-highlight-row'); };
+
+// The row in a section whose data-row-key is `key`, centered and tinted; the section itself when no row matches
+// (a filter hides it, or it has none).
+window.noScrollToRowIn = function (sectionId, key) {
+    var section = document.getElementById(sectionId);
+    if (!section) return;
+    var row = key ? section.querySelector('[data-row-key="' + CSS.escape(key) + '"]') : null;
+    if (!row) { window.noScrollTo(sectionId); return; }
+    noHighlight(row, 'center', 'nav-highlight-row');
+};
 
 // A link from another page landing on a row (a speed test ?result=): the charts, map, and cards above it are still
 // growing when it renders, so one scroll lands short. Centered at once, then held there while they settle, then tinted.

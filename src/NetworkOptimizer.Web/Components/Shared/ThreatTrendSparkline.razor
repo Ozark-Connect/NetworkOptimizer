@@ -1,0 +1,79 @@
+@using System.Globalization
+@using NetworkOptimizer.Web.Services.Monitoring
+@inject IJSRuntime JS
+@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
+@implements IAsyncDisposable
+
+@*
+    The Dashboard Threat Trends chart: the last 24 hours of threat events as a sparkline, each hour colored by
+    the worse of its volume against normal and its severity (ThreatTrendSpark). A dot follows the pointer from
+    hour to hour with that hour's count and any High or Critical events (spark-trace.js); a click falls
+    through to the card's link.
+*@
+@if (_spark != null)
+{
+    <div class="signal-spark-host threat-trend-spark">
+        <SignalSparkline Points="_spark.Points" DomainLow="0" DomainHigh="_spark.DomainHigh" Stops="_spark.Stops"
+                         StopsAlongTime="true" Tint="@_spark.Hours[^1].Color" Window="ChartWindow" End="_spark.End" />
+        <div class="stat-spark-area" data-spark-area @ref="_area"
+             data-trace-points="@TraceJson()" data-trace-lo="0" data-trace-hi="@F(_spark.DomainHigh)"
+             data-trace-window="@F(ChartWindow.TotalMilliseconds)" data-trace-end="@F(Ms(_spark.End))"
+             data-trace-kind="count" data-trace-snap data-trace-no-seek
+             data-trace-colors="@ColorsJson()" data-trace-notes="@NotesJson()"></div>
+    </div>
+}
+
+@code {
+    /// <summary>Hourly event counts, as the threat timeline returns them (empty hours left out).</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<ThreatTrendPoint> Trend { get; set; } = [];
+
+    private static readonly TimeSpan Window = TimeSpan.FromHours(24);
+
+    // The chart spans the first hour's point to the current hour's, so the line meets both edges.
+    private TimeSpan ChartWindow => _spark!.End - _spark.Start;
+    private ThreatTrendSpark.Result? _spark;
+    private DateTime _end;
+    private ElementReference _area;
+    private IJSObjectReference? _module;
+
+    protected override void OnParametersSet()
+    {
+        _end = DateTime.UtcNow;
+        _spark = ThreatTrendSpark.Build(Trend, _end, Window);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_spark == null) return;
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", FileVersionProvider.AddFileVersionToPath("", "/js/spark-trace.js"));
+            await _module.InvokeVoidAsync("bind", _area);
+        }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { if (_module != null) await _module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private string TraceJson() =>
+        System.Text.Json.JsonSerializer.Serialize(_spark!.Hours.Select(h => new[] { Ms(h.Time), (double)h.Count }));
+
+    // One per hour, in the points' order: the tracer dot takes the hour's own color, as the line does.
+    private string ColorsJson() => System.Text.Json.JsonSerializer.Serialize(_spark!.Hours.Select(h => h.Color));
+
+    // One per hour: the severe events behind an hour's color, after its count ("2 Critical · 60 High").
+    private string NotesJson() => System.Text.Json.JsonSerializer.Serialize(_spark!.Hours.Select(h =>
+        string.Join(" · ", new[] { h.Critical > 0 ? $"{h.Critical:N0} Critical" : null, h.High > 0 ? $"{h.High:N0} High" : null }
+            .Where(s => s != null))));
+
+    private static double Ms(DateTime utc) =>
+        new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+
+    private static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+}

@@ -10,6 +10,66 @@ namespace NetworkOptimizer.Web.Tests.ChangeControl;
 
 public class ImpactAnalyzerTests
 {
+    private static ImpactResult TwoRegressions()
+    {
+        var result = new ImpactResult();
+        result.Regressions.Add(new ImpactLine { Type = NetworkOptimizer.Audit.IssueTypes.DnsNo53Block, Title = "DNS: No Leak Prevention",
+            Detail = "Networks with no DNS leak protection: Home, Gaming." });
+        result.Regressions.Add(new ImpactLine { Type = "OTHER", Title = "Other", Detail = "Something else." });
+        return result;
+    }
+
+    [Fact]
+    public void NatRulesUnread_RegressionStays_AndSaysWhy()
+    {
+        var result = TwoRegressions();
+
+        ImpactAnalyzer.NoteUnreadInputs(result, new Dictionary<string, string> { ["nat"] = "HTTP 500" });
+
+        result.Regressions.Should().HaveCount(2, "config UniFi cannot read may not survive its next provision");
+        result.Regressions[0].Detail.Should().Be("NAT rules can't be read from UniFi Network (HTTP 500). The DNS redirects may not survive the next provision.");
+        result.Regressions[1].Detail.Should().Be("NAT rules can't be read from UniFi Network (HTTP 500). Something else.");
+        result.UnreadInputs.Should().Equal("NAT rules can't be read from UniFi Network (HTTP 500).");
+    }
+
+    [Fact]
+    public void BeforeUnread_TakesTheInputFromAfter_SoNoFalseResolved()
+    {
+        var after = State(("nat", """{"_id":"r1","type":"DNAT"}"""), ("wlanconf", """{"_id":"w1","name":"Home"}"""));
+        var before = State(("wlanconf", """{"_id":"w1","name":"Home"}"""));
+        before.Collections.Remove("nat");
+        before.ReadErrors["nat"] = "HTTP 500";
+
+        var filled = ImpactAnalyzer.WithUnreadFrom(before, after);
+
+        filled.Get("nat").Should().ContainSingle().Which["_id"]!.ToString().Should().Be("r1");
+        filled.ReadErrors.Should().NotContainKey("nat");
+        before.Collections.Should().NotContainKey("nat", "the stored state is not changed");
+        ImpactAnalyzer.WithUnreadFrom(after, after).Should().BeSameAs(after, "a full read is audited as read");
+    }
+
+    [Fact]
+    public void AfterUnread_IsNotFilled_ItsGapStaysAFinding()
+    {
+        var before = State(("nat", """{"_id":"r1","type":"DNAT"}"""));
+        var after = State();
+        after.Collections.Remove("nat");
+
+        ImpactAnalyzer.WithUnreadFrom(before, after).Should().BeSameAs(before);
+    }
+
+    [Fact]
+    public void EveryInputRead_DetailUnchanged()
+    {
+        var result = TwoRegressions();
+
+        // A read error on a collection the audit does not read changes nothing.
+        ImpactAnalyzer.NoteUnreadInputs(result, new Dictionary<string, string> { ["wlangroup"] = "HTTP 500" });
+
+        result.Regressions[0].Detail.Should().Be("Networks with no DNS leak protection: Home, Gaming.");
+        result.UnreadInputs.Should().BeEmpty();
+    }
+
     [Fact]
     public void Overlay_ReplacesConfig_KeepsTelemetry()
     {

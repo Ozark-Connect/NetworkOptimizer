@@ -2344,6 +2344,11 @@ a.stat-card-link:active {
 
 /* Alerts & Schedule - Rules: the category dropdown sits beside the search at its own width, level with it.
    Scoped under the filters so it outranks .form-control { width: 100% }, which comes later. */
+/* The Disabled toggle sits between the title and the search: the same 0.75rem each side as the row's other controls. */
+#alert-rules-card .device-status-header {
+    column-gap: 0.75rem;
+}
+
 .device-status-filters .rules-category-select {
     width: auto;
     flex: 0 0 auto;
@@ -2383,8 +2388,17 @@ a.stat-card-link:active {
    Monitoring - Device Stats reuses these filters in its Device Health header. */
 #device-status,
 #device-health-charts-container > .card-header,
-#alert-rules-card > .card-header {
+#alert-rules-card > .card-header,
+.sites-filter-bar {
     container-type: inline-size;
+}
+
+/* Sites: the Device Status filters in a bar of their own above the grid. */
+.sites-filter-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
 }
 
 @container (max-width: 960px) {
@@ -3197,6 +3211,31 @@ a.stat-card-link:active {
         left: 0;
         right: 0.2rem;
     }
+}
+
+/* Dashboard Threat Trends (ThreatTrendSparkline): the chart is the card's whole body, so it shows at full
+   strength rather than faint behind text, and glows in its own color on hover. */
+.threat-trend-spark {
+    height: 120px;
+}
+
+.threat-trend-spark > .stat-spark-area {
+    top: 0.25rem;
+    bottom: 0;
+    height: auto;
+}
+
+.threat-trend-spark[data-spark-ready] > .signal-spark,
+.threat-trend-spark[data-spark-ready] > .signal-spark-wash {
+    opacity: 1;
+}
+
+.threat-trend-spark .signal-spark {
+    --spark-glow: currentColor;
+}
+
+.threat-trend-spark .signal-spark-level {
+    display: none;
 }
 
 /* On a tile the span caption sits in the tile's upper-left corner, out of the chart strip:
@@ -9398,6 +9437,13 @@ a.path-hop.hop-clickable:hover {
     margin-top: 0.5rem;
 }
 
+/* A site name with its WAN addresses on hover: dotted, like an abbr, so the card is findable. */
+.trusted-matrix .trusted-site-name {
+    cursor: help;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+}
+
 .automatic-blocking .ab-target {
     margin-bottom: 1.5rem;
 }
@@ -12084,11 +12130,17 @@ h3 > .tooltip-icon-sm {
     font-size: 0.875rem;
 }
 
-/* Satisfaction/Signal colors */
-.satisfaction-excellent, .signal-excellent { color: #22c55e; }
-.satisfaction-good, .signal-good { color: #84cc16; }
-.satisfaction-fair, .signal-fair { color: #fbbf24; }
-.satisfaction-poor, .signal-poor { color: #ef4444; }
+/* Signal colors */
+.signal-excellent { color: #22c55e; }
+.signal-good { color: #84cc16; }
+.signal-fair { color: #fbbf24; }
+.signal-poor { color: #ef4444; }
+
+/* Satisfaction takes the grade colors, as the Wi-Fi Health dial and the Load Balance and Channels scores do. */
+.satisfaction-excellent { color: var(--success-color); }
+.satisfaction-good { color: var(--good-color); }
+.satisfaction-fair { color: var(--warning-color); }
+.satisfaction-poor { color: var(--danger-color); }
 
 /* WiFi Health Issues List */
 .wifi-issues-list {
@@ -13845,6 +13897,12 @@ h3 > .tooltip-icon-sm {
     font-weight: 500;
     color: var(--text-primary);
 }
+
+/* A satisfaction score in a details row keeps its grade color over .info-value's. */
+.info-value.satisfaction-excellent { color: var(--success-color); }
+.info-value.satisfaction-good { color: var(--good-color); }
+.info-value.satisfaction-fair { color: var(--warning-color); }
+.info-value.satisfaction-poor { color: var(--danger-color); }
 
 /* A row holding the bars aligns on the text baseline: the bars have no text, so their baseline is
    their bottom edge, which puts the bar bottoms on the dBm text's baseline. */
@@ -21481,8 +21539,8 @@ tr.stats-row-filtered {
     font-size: 0.75rem;
 }
 .lan-health .lan-health-pts { color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
-.lan-health .lan-health-view { margin-left: auto; }
-.lan-health .lan-health-view + .lan-health-view { margin-left: 0; }
+/* A finding's buttons: one group pushed right, kept right when the second wraps. */
+.lan-health .lan-health-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; margin-left: auto; }
 .lan-health .lan-health-links .card-header { flex-wrap: wrap; gap: 0.5rem; }
 .lan-health .lan-health-row { cursor: pointer; }
 .lan-health .lan-health-row:hover { background: var(--bg-hover); }
@@ -21582,7 +21640,8 @@ tr.stats-row-filtered {
 
 @media (max-width: 768px) {
     .lan-health .lan-health-cards { display: flex; }
-    .lan-health .lan-health-view { margin-left: 0; min-height: 44px; }
+    .lan-health .lan-health-actions { margin-left: 0; justify-content: flex-start; }
+    .lan-health .lan-health-view { min-height: 44px; }
     .lan-health .lan-health-chips { grid-column: 1 / -1; }
     .lan-health .lan-health-link-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -23599,6 +23658,13 @@ body.kiosk-mode .status-indicators {
     padding: 0.35rem;
 }
 
+/* The sites scroll; All sites stays below them. Keyboard focus scrolls an item into view. */
+.site-switcher-list {
+    max-height: min(26rem, calc(100dvh - 9rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
 .site-switcher-item {
     display: flex;
     align-items: center;
@@ -23783,6 +23849,11 @@ body.kiosk-mode .status-indicators {
 .sites-overview-card {
     padding: 1rem 1.25rem;
     margin-bottom: 1.5rem;
+}
+
+/* The Sites filter bar sits 1rem under the card, as the grid sits under the bar. */
+.sites-overview-card + .sites-filter-bar {
+    margin-top: -0.5rem;
 }
 
 /* Dashboard Sites panel (Site Health, worst first) */
@@ -24225,7 +24296,9 @@ a.shp-issue {
     margin-top: 0.75rem;
 }
 
+/* Values line up across a row even when one label wraps (Consoles Connected on a phone). */
 .sites-overview-tiles .monitoring-stat-card {
+    justify-content: flex-start;
     flex: 1 1 90px;
     min-height: 0 !important;
     border-bottom-width: 3px;
@@ -24240,6 +24313,7 @@ a.shp-issue {
 .sites-overview-tiles .sites-tile-blue .stat-value { color: #3b82f6; }
 .sites-overview-tiles .sites-tile-purple { border-bottom-color: #a78bfa; }
 .sites-overview-tiles .sites-tile-purple .stat-value { color: #a78bfa; }
+.sites-overview-tiles .sites-tile-attention .stat-value { color: var(--danger-color); }
 
 .sites-overview-cta {
     margin-left: auto;
@@ -25745,6 +25819,11 @@ a.shp-issue {
 .firmware-rollout-config-save {
     margin-top: 1.5rem;
     justify-content: flex-end;
+}
+
+/* The setup-guide boxes above carry only a top margin. */
+.firmware-rollout-config-pace {
+    margin-top: 1.5rem;
 }
 
 @media (max-width: 768px) {
@@ -30934,6 +31013,17 @@ body:has(.top-bar-hidden) .btn-fit {
     margin-top: 2px;
 }
 
+/* A snapshot ticked for Compare: the app's selected-item color, with its edge drawn down the left of a row. */
+.change-control .cc-snap-card.is-selected,
+.change-control .data-table tr.cc-row-selected > td {
+    background: var(--selected-bg);
+}
+
+.change-control .cc-snap-card.is-selected,
+.change-control .data-table tr.cc-row-selected > td:first-child {
+    box-shadow: inset 2px 0 0 var(--primary-hover);
+}
+
 @media (max-width: 768px) {
     .change-control .cc-card-footer .btn {
         flex: 1 1 40%;
@@ -31340,6 +31430,11 @@ body:has(.top-bar-hidden) .btn-fit {
 @media (max-width: 768px) {
     .change-control .cc-zone-empty {
         display: none;
+    }
+
+    /* From, to and Why sit under the policy name here, so the table fits the phone. */
+    .change-control .cc-zone-bottom .data-table {
+        min-width: 0;
     }
 
     .change-control .cc-zone {

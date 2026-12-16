@@ -35,6 +35,25 @@ public class RestartRulesTests
         Id = id, DeviceMac = mac, DueAtUtc = due, CreatedAt = due.AddHours(-1), Status = status,
     };
 
+    [Theory]
+    [InlineData(Sw, Sw, true)]   // the server plugs into the restarted switch
+    [InlineData(Sw, Ap, true)]   // the server hangs off an AP below it
+    [InlineData(Ap2, Ap, false)] // a sibling AP is not on the server's path
+    [InlineData(Ap, Sw, false)]  // a device below the server's switch is not either
+    [InlineData(Sw, "aabbcc000002", true)] // any MAC format
+    public void CutsOffServer_OnlyForTheServersOwnPath(string restarted, string serverAttach, bool expected)
+        => RestartRules.CutsOffServer(Tree(), restarted, serverAttach).Should().Be(expected);
+
+    [Theory]
+    [InlineData(Sw, true)]
+    [InlineData(Ap, false)]
+    public void CutsOffServer_AnUnplacedServer_CountsAsCutOffByAnySwitch(string restarted, bool expected)
+        => RestartRules.CutsOffServer(Tree(), restarted, null).Should().Be(expected);
+
+    [Fact]
+    public void CutsOffServer_ADeviceTheConsoleDoesNotList_IsNot()
+        => RestartRules.CutsOffServer(Tree(), "aa:bb:cc:00:00:99", null).Should().BeFalse();
+
     [Fact]
     public void Topology_DepthAndSubtree_FollowTheUplinks()
     {

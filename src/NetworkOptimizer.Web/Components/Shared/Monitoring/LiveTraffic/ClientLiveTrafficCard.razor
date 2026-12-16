@@ -16,9 +16,10 @@
             {
                 <span class="lan-flow-map-mode">Live</span>
             }
+            <a href="" class="lt-title-jump" @onclick='() => JumpToAsync("client-data-usage")' @onclick:preventDefault>Data Usage &darr;</a>
             @if (IsLive)
             {
-                <a href="" class="lt-title-jump" @onclick="JumpToLiveDnsAsync" @onclick:preventDefault>Live DNS &darr;</a>
+                <a href="" class="lt-title-jump" @onclick='() => JumpToAsync("client-live-dns")' @onclick:preventDefault>Live DNS &darr;</a>
             }
         </div>
         @* One group, so the switch and the jumps wrap together on a phone and never split apart. *@
@@ -252,16 +253,20 @@
 
     private Task OnFeedChanged() => InvokeAsync(StateHasChanged);
 
-    /// <summary>The client's Live DNS card, further down Data / Apps; it shows whenever this card is live.</summary>
-    private async Task JumpToLiveDnsAsync()
+    /// <summary>
+    /// Scrolls to a section further down Data / Apps: the usage figures (always shown) or the
+    /// Live DNS card (shown whenever this card is live).
+    /// </summary>
+    private async Task JumpToAsync(string id)
     {
         try
         {
-            await JS.InvokeVoidAsync("eval", "document.getElementById('client-live-dns')?.scrollIntoView({ behavior: 'smooth', block: 'start' })");
+            // Under the client's sticky header, and the top bar while a phone shows it.
+            await JS.InvokeVoidAsync("noScrollToSection", id, ".top-bar, .identity-bar");
         }
         catch (Exception ex)
         {
-            Logger.LogDebug(ex, "Jump to Live DNS failed");
+            Logger.LogDebug(ex, "Jump to {Section} failed", id);
         }
     }
 

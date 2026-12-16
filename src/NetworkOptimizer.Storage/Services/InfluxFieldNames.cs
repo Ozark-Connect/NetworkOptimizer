@@ -119,6 +119,18 @@ public static class InfluxFieldNames
     /// <summary>The console's near-PoE-limit flag.</summary>
     public const string PoeNearLimit = "poe_near_limit";
 
+    /// <summary>wifi_client: the mesh child's base MAC on a backhaul point. Older backhaul points carry it as client_mac.</summary>
+    public const string BackhaulChildMac = "backhaul_child_mac";
+
+    /// <summary>wifi_client: a mesh backhaul's signal in dBm (the child's view).</summary>
+    public const string BackhaulSignalDbm = "backhaul_signal_dbm";
+
+    /// <summary>wifi_client: a mesh backhaul's TX PHY rate in Kbps, the child's view (summed over MLO links).</summary>
+    public const string BackhaulTxRateKbps = "backhaul_tx_rate_kbps";
+
+    /// <summary>wifi_client: a mesh backhaul's RX PHY rate in Kbps, the child's view (summed over MLO links).</summary>
+    public const string BackhaulRxRateKbps = "backhaul_rx_rate_kbps";
+
     /// <summary>Mesh uplink signal in dBm (the child's view).</summary>
     public const string UplinkSignalDbm = "uplink_signal_dbm";
 

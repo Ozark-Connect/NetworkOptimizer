@@ -60,12 +60,24 @@ public class RolloutSnapshotBuilderTests
         planner.IpAddress.Should().Be("192.0.2.10");
     }
 
+    // Every value UniFi defines, plus one it does not: an offline device must never be the canary,
+    // and a device mid-step must never be planned as gone.
     [Theory]
-    [InlineData(0, true)]   // Disconnected
-    [InlineData(1, false)]  // Connected
-    [InlineData(4, false)]  // Upgrading
-    [InlineData(6, false)]  // HeartbeatMissed
-    public void FromDevices_OnlyADisconnectedDevice_IsOffline(int state, bool offline)
+    [InlineData(0, true)]    // Disconnected
+    [InlineData(1, false)]   // Connected
+    [InlineData(2, false)]   // Pending
+    [InlineData(3, false)]   // FirmwareMismatch
+    [InlineData(4, false)]   // Upgrading
+    [InlineData(5, false)]   // Provisioning
+    [InlineData(6, true)]    // HeartbeatMissed
+    [InlineData(7, false)]   // Adopting
+    [InlineData(8, false)]   // Deleting
+    [InlineData(9, true)]    // InformError
+    [InlineData(10, true)]   // AdoptionFailed
+    [InlineData(11, true)]   // Isolated: a mesh AP with no uplink
+    [InlineData(13, true)]   // IncorrectTopology
+    [InlineData(99, true)]   // Unrecognized
+    public void FromDevices_OfflineOrErrorState_IsOfflineForPlanning(int state, bool offline)
     {
         var device = Discovered();
         device.State = state;

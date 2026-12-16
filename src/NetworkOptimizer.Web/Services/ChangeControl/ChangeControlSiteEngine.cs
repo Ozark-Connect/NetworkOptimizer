@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Storage.Services;
@@ -20,8 +19,9 @@ public interface IChangeEvaluator
     /// The Security Audit count of a snapshot no evaluation counts: the previous snapshot's when nothing the
     /// audit reads changed, else an audit of <paramref name="before"/> against <paramref name="after"/>.
     /// </summary>
+    /// <param name="refresh">Audit even with no input changed; when that audit cannot run, the previous count still stands.</param>
     Task CountSnapshotAsync(string siteSlug, int snapshotId, int? previousId, ConfigState before, ConfigState after,
-        bool auditInputsChanged, CancellationToken cancellationToken);
+        bool auditInputsChanged, bool refresh, CancellationToken cancellationToken);
 
     /// <summary>One summary after a Network app upgrade.</summary>
     Task NetworkAppUpgradeSummaryAsync(string slug, string? from, string? to, IReadOnlyList<ConfigChange> changes, CancellationToken ct);
@@ -56,6 +56,9 @@ public sealed class ChangeControlSiteEngine : BackgroundService
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan UnexplainedCfgQuiet = TimeSpan.FromMinutes(5);
+    // A NAT rule order write the console refused is tried again this much later, not every poll.
+    private static readonly TimeSpan NatRepairRetry = TimeSpan.FromHours(6);
+    private DateTime _natRepairAfter;
 
     private readonly string _slug;
     // The site's console zone, or null when not known; the daily snapshot runs on the site's hours.
@@ -365,6 +368,9 @@ public sealed class ChangeControlSiteEngine : BackgroundService
             if (appChanged && taken.Ok && Evaluator != null)
                 await Evaluator.NetworkAppUpgradeSummaryAsync(_slug, state.NetworkAppVersion, appVersion, taken.Changes, ct);
         }
+        // Every poll: a cached check, and a NAT read only when the latest Snapshot shows a rule to number.
+        if (snapshotOk)
+            await NumberNatRedirectsAsync(ct);
         if (dailyDue && Evaluator != null && hasAny)
             await Evaluator.DigestAsync(this, await CountIncidentsAfterChangesAsync(now, ct), ct);
         if (Evaluator != null)
@@ -396,6 +402,55 @@ public sealed class ChangeControlSiteEngine : BackgroundService
 
         if (state.LastRetentionAt == null || now - state.LastRetentionAt > TimeSpan.FromHours(6))
             await RunRetentionAsync(settings, state, now, ct);
+    }
+
+    /// <summary>
+    /// Gives a DNS redirect DNAT rule with no rule_index one, after the highest (<see cref="NatRuleOrder"/>). Earlier
+    /// Fix it for me creates left it out, and Network 11.2 cannot read a NAT list holding such a rule. Runs every poll,
+    /// so it reaches every site while its NAT rules can still be read.
+    /// </summary>
+    internal async Task NumberNatRedirectsAsync(CancellationToken ct)
+    {
+        if (DateTime.UtcNow < _natRepairAfter) return;
+        try
+        {
+            var (latest, _) = await LatestStateAsync(ct);
+            if (latest == null || NatRuleOrder.UnnumberedRedirects(latest).Count == 0) return;
+            // The snapshot can predate a write made here: decide on the console's rules as they are now.
+            var def = ConfigCollections.Get("nat")!;
+            var read = await _api.SendAsync(def.Scope, HttpMethod.Get, def.ReadPath, null, ct);
+            if (!read.IsSuccess || ConfigSnapshotReader.ExtractList(read.Body) is not { } rules) return;
+            var now = latest.Clone();
+            now.Collections["nat"] = rules;
+            var unnumbered = NatRuleOrder.UnnumberedRedirects(now);
+            var next = NatRuleOrder.Next(now.Get("nat"));
+            foreach (var rule in unnumbered)
+            {
+                var id = ConfigState.IdOf(rule);
+                var name = ConfigState.DisplayName(def, rule);
+                var body = NatRuleOrder.NumberedBody(def, rule, next);
+                var response = await _api.SendAsync(def.Scope, def.Write!.UpdateMethod, def.Write.UpdatePath!.Replace("{id}", id), body.ToJsonString(), ct);
+                if (!response.IsSuccess)
+                {
+                    _logger.LogWarning("Change Control could not set the rule order on NAT rule {Rule} for site {Site}: HTTP {Status} {Error}",
+                        name, _slug, response.Status, response.ErrorCode);
+                    _natRepairAfter = DateTime.UtcNow.Add(NatRepairRetry);
+                    continue;
+                }
+                _logger.LogInformation("Change Control set rule order {Index} on NAT rule {Rule} for site {Site}", next, name, _slug);
+                // Keep the cached Snapshot in step, so the next poll does not read the NAT list again for it.
+                if (latest.Get("nat").FirstOrDefault(r => ConfigState.IdOf(r) == id) is { } cached) cached[NatRuleOrder.Field] = next;
+                _audit?.Log(AuditEventBuilder.FromSystem(AuditCategories.Action, AuditActions.ChangeControlNatRuleNumbered,
+                    targetType: "nat", targetId: id, targetName: name, siteSlug: _slug,
+                    details: new { rule_index = next, reason = "A NAT rule with no rule order cannot be read by UniFi Network 11.2" }));
+                next++;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Change Control could not check NAT rule order for site {Site}", _slug);
+            _natRepairAfter = DateTime.UtcNow.Add(NatRepairRetry);
+        }
     }
 
     /// <summary>Linked incidents in the last day that started within two hours after a config change.</summary>
@@ -576,6 +631,18 @@ public sealed class ChangeControlSiteEngine : BackgroundService
         return live;
     }
 
+    /// <summary>
+    /// Whether the Security Audit must run again rather than inherit the previous count. A collection one side
+    /// could not read is skipped by the diff, yet its audit result differs: the audit ran without it.
+    /// </summary>
+    internal static bool AuditInputsChanged(ConfigDiff? diff) =>
+        diff == null || diff.PolicyOrder.Count > 0
+        || ImpactAnalyzer.Triggers(diff.Objects.Select(o => o.Collection).Concat(diff.SkippedCollections));
+
+    /// <summary>Take Snapshot and the daily snapshot audit afresh even with no input changed, so an inherited result never outlives a day.</summary>
+    internal static bool RefreshesAudit(ConfigSnapshotTrigger trigger) =>
+        trigger is ConfigSnapshotTrigger.Manual or ConfigSnapshotTrigger.Daily;
+
     /// <summary>Whether a live read got nothing usable: no collection, or no networks.</summary>
     public static bool IsUnread(ConfigState live) => live.Collections.Count == 0 || live.ReadErrors.ContainsKey("networkconf");
 
@@ -654,8 +721,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
             var evaluated = changes.Count > 0 && (diff!.PolicyOrder.Count > 0 || ImpactAnalyzer.Triggers(recordable.Select(o => o.Collection)));
             if (Evaluator != null && !evaluated)
             {
-                var auditInputsChanged = diff == null || diff.PolicyOrder.Count > 0 || ImpactAnalyzer.Triggers(diff.Objects.Select(o => o.Collection));
-                CountInBackground(Evaluator, snapshot.Id, previousId, previous ?? live, live, auditInputsChanged, inUpgradeWindow);
+                CountInBackground(Evaluator, snapshot.Id, previousId, previous ?? live, live, AuditInputsChanged(diff), RefreshesAudit(trigger), inUpgradeWindow);
             }
             Changed?.Invoke();
             return (true, snapshot, changes);
@@ -699,7 +765,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
     /// previous snapshot's count is final before this one inherits it.
     /// </summary>
     private void CountInBackground(IChangeEvaluator evaluator, int snapshotId, int? previousId, ConfigState before, ConfigState live,
-        bool auditInputsChanged, bool afterUpgrade)
+        bool auditInputsChanged, bool refresh, bool afterUpgrade)
     {
         _ = Task.Run(async () =>
         {
@@ -707,7 +773,7 @@ public sealed class ChangeControlSiteEngine : BackgroundService
             try
             {
                 if (afterUpgrade) await WaitForDevicesAsync();
-                await evaluator.CountSnapshotAsync(_slug, snapshotId, previousId, before, live, auditInputsChanged, CancellationToken.None);
+                await evaluator.CountSnapshotAsync(_slug, snapshotId, previousId, before, live, auditInputsChanged, refresh, CancellationToken.None);
                 Changed?.Invoke();
             }
             catch (Exception ex)

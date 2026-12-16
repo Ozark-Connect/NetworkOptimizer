@@ -71,8 +71,10 @@ builder.Services.AddDataProtection()
     .SetApplicationName("NetworkOptimizer");
 
 // Add services to the container
+// A phone that backgrounds the app drops its socket within seconds. Hold the circuit 30 minutes (default 3) so
+// coming back rejoins it with forms and scroll intact instead of reloading.
 builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents();
+    .AddInteractiveServerComponents(o => o.DisconnectedCircuitRetentionPeriod = TimeSpan.FromMinutes(30));
 
 // Configure logging with Serilog
 // Read log levels from configuration (supports env vars like Logging__LogLevel__NetworkOptimizer=Debug)
