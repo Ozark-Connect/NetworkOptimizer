@@ -1882,6 +1882,11 @@ else
         padding-left: 20px !important;
     }
 
+    /* A chart card here has no fill of its own and sits on the page, so its loading overlay takes the page color. */
+    .threat-page .chart-card[data-charts-loading] > .charts-loading-overlay {
+        background: var(--bg-primary);
+    }
+
     /* Horizontal distribution bars (matches Wi-Fi Optimizer load-bar pattern) */
     .threat-bar-track {
         background: var(--bg-inset);
