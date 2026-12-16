@@ -5669,24 +5669,28 @@ export class LanFlowMap {
     // cursor near the horizon moves at walk pace rather than leaping. A cursor on the sky walks along the ground.
     // Up against a roof, wall, or upper floor it steps through when another building surface lies behind it. Up against
     // the ground, or a surface with only ground or sky behind it (the lowest floor, an outside wall from inside), it walks.
+    // A step is never shorter than a walk step: a share of the distance alone crawled to a stop at every wall.
     _wheelMove(x, y, px) {
         const pace = this._mapPace();
         this._dollyPending ??= new THREE.Vector3();
         const from = this.camera.position.clone().add(this._dollyPending);
         const { ray, dist, building } = this._cursorHit(x, y, from);
-        const walk = () => this._queueWalk(-pace * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK)));
+        const walkStep = pace * Math.max(-0.3, Math.min(0.3, px * WHEEL_WALK));
+        const walk = () => this._queueWalk(-walkStep);
         if (!Number.isFinite(dist)) { walk(); return; }
         const reach = Math.min(dist, Math.max(pace * WHEEL_WALK / WHEEL_ZOOM, WHEEL_REACH_HEIGHTS * Math.max(0, from.y)));
         const near = Math.min(dist, PINCH_NEAREST_M * (this._anchorScale || 1));
         const far = Math.max(dist, this.controls.maxDistance);
-        const want = -reach * Math.max(-0.45, Math.min(0.45, px * WHEEL_ZOOM));
+        let want = -reach * Math.max(-0.45, Math.min(0.45, px * WHEEL_ZOOM));
+        if (Math.abs(want) < Math.abs(walkStep)) want = -walkStep;
         let move = Math.min(dist - near, Math.max(dist - far, want));
-        if (want > 0 && move < want / 2) {
+        // The step reaches the surface.
+        if (want > 0 && move < want) {
             const s = this._anchorScale || 1;
             // Past the surface's own thickness (a wall, a slab's underside).
             const past = building ? this._cursorHit(x, y, from, dist + 0.3 * s) : null;
-            if (!past?.building) { walk(); return; }
-            move = Math.min(dist + 0.05 * s, (dist + past.dist) / 2);
+            if (past?.building) move = Math.min(Math.max(want, dist + 0.05 * s), (dist + past.dist) / 2);
+            else if (move < want / 2) { walk(); return; }
         }
         if (move) this._dollyPending.addScaledVector(ray.direction, move);
     }
