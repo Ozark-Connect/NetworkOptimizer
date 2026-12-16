@@ -179,7 +179,7 @@ public class ThreatEventNormalizer
                     if (!string.IsNullOrEmpty(mac)) sourceMac = mac.ToLowerInvariant();
                 }
 
-                var severity = MapFlowSeverity(risk, action);
+                var severity = MapFlowSeverity(risk, action, direction);
                 var threatAction = action.Equals("blocked", StringComparison.OrdinalIgnoreCase)
                     ? ThreatAction.Blocked
                     : ThreatAction.Detected;
@@ -323,13 +323,16 @@ public class ThreatEventNormalizer
         _ => 1
     };
 
-    internal static int MapFlowSeverity(string risk, string action)
+    internal static int MapFlowSeverity(string risk, string action, string direction = "")
     {
         var isBlocked = action.Equals("blocked", StringComparison.OrdinalIgnoreCase);
+        var isIncoming = direction.Equals("incoming", StringComparison.OrdinalIgnoreCase);
         return risk.ToLowerInvariant() switch
         {
             "high" when isBlocked => 5,
             "high" => 4,
+            // Network 11.2 rates blocked internet scans medium; a firewall drop of a probe is Low.
+            "medium" when isBlocked && isIncoming => 2,
             "medium" when isBlocked => 4,
             "medium" => 3,
             "low" when isBlocked => 2,

@@ -533,4 +533,71 @@ public class ThreatEventNormalizerTests
         var result = ThreatEventNormalizer.MapFlowSeverity(risk, action);
         Assert.Equal(expected, result);
     }
+
+    [Theory]
+    [InlineData("medium", "blocked", "incoming", 2)]
+    [InlineData("medium", "blocked", "outgoing", 4)]
+    [InlineData("medium", "blocked", "local", 4)]
+    [InlineData("medium", "allowed", "incoming", 3)]
+    [InlineData("high", "blocked", "incoming", 5)]
+    [InlineData("low", "blocked", "incoming", 2)]
+    public void MapFlowSeverity_BlockedIncomingMediumIsLow(string risk, string action, string direction, int expected)
+    {
+        Assert.Equal(expected, ThreatEventNormalizer.MapFlowSeverity(risk, action, direction));
+    }
+
+    [Fact]
+    public void NormalizeFlowEvents_BlockedScanFromExternalZoneRatedMedium_IsLow()
+    {
+        var json = JsonSerializer.Serialize(new
+        {
+            data = new object[]
+            {
+                new
+                {
+                    id = "flow-scan",
+                    time = 1700000000000L,
+                    source = new { ip = "198.51.100.23", port = 53459, zone_name = "External" },
+                    destination = new { ip = "203.0.113.10", port = 44074, zone_name = "Gateway" },
+                    protocol = "TCP",
+                    action = "blocked",
+                    risk = "medium",
+                    direction = "outgoing",
+                    service = "OTHER"
+                }
+            }
+        });
+
+        var results = _normalizer.NormalizeFlowEvents(JsonDocument.Parse(json).RootElement);
+
+        var evt = Assert.Single(results);
+        Assert.Equal("incoming", evt.Direction);
+        Assert.Equal(2, evt.Severity);
+    }
+
+    [Fact]
+    public void NormalizeFlowEvents_BlockedIncomingMediumWithIpsSignature_KeepsSuricataSeverity()
+    {
+        var json = JsonSerializer.Serialize(new
+        {
+            data = new object[]
+            {
+                new
+                {
+                    id = "flow-ips",
+                    time = 1700000000000L,
+                    source = new { ip = "198.51.100.23", port = 40000, zone_name = "External" },
+                    destination = new { ip = "203.0.113.10", port = 443 },
+                    protocol = "TCP",
+                    action = "blocked",
+                    risk = "medium",
+                    service = "HTTPS",
+                    ips = new { signature = "ET EXPLOIT Test", signature_id = 2000001L, category_name = "Attempted Administrator Privilege Gain", advanced_information = "IPS Alert 2: test" }
+                }
+            }
+        });
+
+        var evt = Assert.Single(_normalizer.NormalizeFlowEvents(JsonDocument.Parse(json).RootElement));
+        Assert.Equal(4, evt.Severity);
+    }
 }
