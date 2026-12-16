@@ -1245,13 +1245,7 @@
         _ => "interf-low"
     };
 
-    private string GetSatisfactionClass(int sat) => sat switch
-    {
-        >= 80 => "sat-excellent",
-        >= 60 => "sat-good",
-        >= 40 => "sat-fair",
-        _ => "sat-poor"
-    };
+    private static string GetSatisfactionClass(int sat) => "sat-" + NetworkOptimizer.WiFi.Helpers.SatisfactionClassification.Tier(sat);
 
     private string GetBandClass(RadioBand band) => band switch
     {
