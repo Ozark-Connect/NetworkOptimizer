@@ -331,7 +331,7 @@
                                 var hopClasses = $"path-hop {(hop.IsBottleneck ? "bottleneck" : "")} {GetHopTypeClass(hop.Type)}";
                                 var isClickableClient = hop.Type == HopType.WirelessClient && !string.IsNullOrEmpty(Result?.ClientMac ?? hop.DeviceMac);
                                 var clientLinkMac = Result?.ClientMac ?? hop.DeviceMac;
-                                var deviceStatsHref = isClickableClient ? null : DeviceStatsHref(hop);
+                                var deviceStatsHref = isClickableClient ? null : DeviceStatsHref(hop) ?? ClientPerformanceHref(hop);
 
                                 @if (isClickableClient)
                                 {
@@ -1054,6 +1054,18 @@
         var midMs = LiveViewAtMs + DurationSeconds * 1000L;
         return NetworkOptimizer.Web.Services.Monitoring.MonitoringLinks.DeviceStats(hop.DeviceMac, midMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
+
+    /// <summary>
+    /// A wired Client or Server hop's Client Performance page. The tested Client's own link is left out where
+    /// the trace already sits on that Client's page.
+    /// </summary>
+    private string? ClientPerformanceHref(NetworkHop hop) => hop.Type switch
+    {
+        // A UniFi device other than a Gateway, Switch, or Access Point is also a Client hop; only it carries a model.
+        HopType.Client when !HideClientDashboardLink && string.IsNullOrEmpty(hop.DeviceModel) =>ClientPerformanceLink.Href(hop.DeviceMac, hop.DeviceIp, "tab=speed&range=30d"),
+        HopType.Server => ClientPerformanceLink.Href(hop.DeviceMac, hop.DeviceIp),
+        _ => null
+    };
 
     /// <summary>On touch, the first tap opens the tooltip; only for a hop whose tooltip says more than where it links.</summary>
     private string? TapFirst(NetworkHop hop) => string.IsNullOrEmpty(GetDeviceTooltipBody(hop)) ? null : "";
