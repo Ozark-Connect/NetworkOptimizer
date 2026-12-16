@@ -499,8 +499,10 @@ const WHEEL_ZOOM = 0.0015;
 // A wheel zoom counts no point farther than this many camera heights away (_wheelMove), and never less than one walk
 // notch's reach: a cursor near the horizon then moves as the walk does.
 const WHEEL_REACH_HEIGHTS = 2;
-// Wheel pixels a Map mode zoom holds at a roof, wall, or floor before it steps through (_wheelMove): two notches.
-const WALL_PUSH_PX = 200;
+// Map mode's wheel resistance (_wheelMove): a step within WHEEL_RESIST_M of a wall going in, or of any surface going
+// out, shrinks to WHEEL_RESIST of itself.
+const WHEEL_RESIST_M = 1.5;
+const WHEEL_RESIST = 0.4;
 // A finger's tilt (up and down) as a share of its sideways turn: a vertical swipe tipped the view too far.
 const TOUCH_TILT = 0.75;
 const WALK_EASE = 12;     // the rate (per second) a scroll's walk eases out at (_easeWalk)
@@ -5669,12 +5671,13 @@ export class LanFlowMap {
     // One wheel step in Map mode (px > 0: scrolled down, back). It zooms along the cursor's line toward the building or
     // ground under it, by a share of the distance to that point. Points past the reach count as at the reach, so a
     // cursor near the horizon moves at walk pace rather than leaping. A cursor on the sky walks along the ground.
-    // In, it steps through a roof or upper floor at once, and through a wall after holding for WALL_PUSH_PX, when another
-    // building surface lies behind it. Up against the ground, or a surface with only ground or sky behind it (the lowest
-    // floor, an outside wall from inside), it walks. Out, it holds at any surface behind the camera before backing through.
+    // In, it steps through a roof or upper floor freely, and through a wall with resistance, when another building
+    // surface lies behind it. Up against the ground, or a surface with only ground or sky behind it (the lowest floor, an
+    // outside wall from inside), it walks. Out, any surface behind the camera resists. Resistance shrinks the step within
+    // WHEEL_RESIST_M of the surface, never stops it: a stop with dead notches before passing felt notchy.
     // A step is never shorter than a walk step: a share of the distance alone crawled to a stop at every wall.
     _wheelMove(x, y, px) {
-        const pace = this._mapPace();
+        const pace = this._mapPace(), s = this._anchorScale || 1;
         this._dollyPending ??= new THREE.Vector3();
         const from = this.camera.position.clone().add(this._dollyPending);
         const { ray, dist, building, flat } = this._cursorHit(x, y, from);
@@ -5682,37 +5685,25 @@ export class LanFlowMap {
         const walk = () => this._queueWalk(-walkStep);
         if (!Number.isFinite(dist)) { walk(); return; }
         const reach = Math.min(dist, Math.max(pace * WHEEL_WALK / WHEEL_ZOOM, WHEEL_REACH_HEIGHTS * Math.max(0, from.y)));
-        const near = Math.min(dist, PINCH_NEAREST_M * (this._anchorScale || 1));
-        const far = Math.max(dist, this.controls.maxDistance);
         let want = -reach * Math.max(-0.45, Math.min(0.45, px * WHEEL_ZOOM));
         if (Math.abs(want) < Math.abs(walkStep)) want = -walkStep;
-        let move = Math.min(dist - near, Math.max(dist - far, want));
-        const pushed = this._wallPush || 0, s = this._anchorScale || 1;
-        this._wallPush = 0;
+        // A step that reaches a surface lands clear of its thickness (a wall, a slab), never inside or just short of it.
+        const through = (step, at) => (step > at - 0.05 * s ? Math.max(step, at + 0.2 * s) : step);
+        let move;
         if (want < 0) {
-            // Backing out: a roof, ceiling, or wall behind the camera stops the step, then holds like a wall going in.
             this._raycaster.ray.set(from, ray.direction.clone().negate());
-            const back = this._surfaceHit()?.distance ?? Infinity, gap = back - PINCH_NEAREST_M * s;
-            if (-want > gap) {
-                if (gap > 0.05 * s) move = -gap;
-                else if (pushed + px < WALL_PUSH_PX) { this._wallPush = pushed + px; return; }
-                else move = Math.min(move, -(back + 0.05 * s));
-            }
-        }
-        // The step reaches the surface.
-        if (want > 0 && move < want) {
+            const back = this._surfaceHit()?.distance ?? Infinity;
+            const step = through(-want * (back < WHEEL_RESIST_M * s ? WHEEL_RESIST : 1), back);
+            move = Math.max(dist - Math.max(dist, this.controls.maxDistance), -step);
+        } else {
             // Past the surface's own thickness (a wall, a slab's underside).
             const past = building ? this._cursorHit(x, y, from, dist + 0.3 * s) : null;
-            if (!past?.building) {
-                if (move < want / 2) { walk(); return; }
-            } else if (!flat && dist - near > 0.05 * s) {
-                // A step that would carry through a wall stops at the wall first.
-            } else if (!flat && pushed - px < WALL_PUSH_PX) {
-                // At the surface: it holds until the wheel has pushed WALL_PUSH_PX more, then steps through.
-                this._wallPush = pushed - px;
-                return;
+            if (past?.building) {
+                const step = through(want * (!flat && dist < WHEEL_RESIST_M * s ? WHEEL_RESIST : 1), dist);
+                move = Math.min(step, (dist + past.dist) / 2);
             } else {
-                move = Math.min(Math.max(want, dist + 0.05 * s), (dist + past.dist) / 2);
+                move = Math.min(dist - Math.min(dist, PINCH_NEAREST_M * s), want);
+                if (move < want / 2) { walk(); return; }
             }
         }
         if (move) this._dollyPending.addScaledVector(ray.direction, move);
