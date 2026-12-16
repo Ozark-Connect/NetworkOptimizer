@@ -261,6 +261,8 @@ public class RouterHostnameLocatorTests
     [InlineData("ae21-0.sn1-96cb-1a.ntwk.msn.net", "San Antonio")]
     [InlineData("be3.owr01.fty01.ntwk.msn.net", "Atlanta")]
     [InlineData("be31.rwa01.ch4.ntwk.msn.net", "Chicago")]
+    [InlineData("be1011.rwa02.bl7.ntwk.msn.net", "Ashburn")]
+    [InlineData("be1010.rwa02.co7.ntwk.msn.net", "Quincy")]
     [InlineData("sk-bts04a-rd1-ae-7-0.aorta.net", "Bratislava")]
     public void Locate_AKnownOperator_IsReadWithItsOwnScheme(string hostname, string city)
     {

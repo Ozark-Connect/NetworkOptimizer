@@ -112,6 +112,7 @@ public static class RouterLocationCities
         new("Seattle", "WA", "US", 47.61, -122.33, ["sea"], ["sttlwa"], ["seattle"]),
         new("Portland", "OR", "US", 45.52, -122.68, ["pdx"], ["ptldor"], ["portland"]),
         new("Boise", "ID", "US", 43.62, -116.21, ["boi"], ["boisid"], ["boise"]),
+        new("Quincy", "WA", "US", 47.23, -119.85, [], ["qncywa"], []),
         new("Ashburn", "VA", "US", 39.04, -77.49, ["iad", "ash"], ["asbnva"], ["ashburn"]),
         new("Reston", "VA", "US", 38.96, -77.36, [], ["rstnva"], ["reston"]),
         new("Washington", "DC", "US", 38.90, -77.04, ["dca", "wdc", "was"], ["wshndc"], ["washington"]),
@@ -239,7 +240,7 @@ public static class RouterLocationCities
             new Dictionary<string, string> { ["rin"] = "Dallas" }),
         // Beside airport codes, Microsoft names data center regions with its own codes ("icr01.sn6", "sn1-96cb-1a", "owr01.fty01").
         new("Microsoft", 8075, ["msn.net"], RouterNamingScheme.AirportCode,
-            new Dictionary<string, string> { ["sn"] = "San Antonio", ["fty"] = "Atlanta", ["ch"] = "Chicago" }),
+            new Dictionary<string, string> { ["sn"] = "San Antonio", ["fty"] = "Atlanta", ["ch"] = "Chicago", ["bl"] = "Ashburn", ["co"] = "Quincy" }),
         new("Meta", 32934, ["tfbnw.net"], RouterNamingScheme.AirportCode),
         new("IIJ", 2497, ["iij.net"], RouterNamingScheme.OwnCode,
             new Dictionary<string, string> { ["tky"] = "Tokyo", ["osk"] = "Osaka" }),
