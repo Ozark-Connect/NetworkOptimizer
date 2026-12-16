@@ -647,7 +647,7 @@ else
                                         }
                                         <td>@FormatNumber(port.EventCount)</td>
                                         <td class="hide-mobile">@FormatNumber(port.UniqueSourceIps)</td>
-                                        <td class="hide-mobile text-truncate-300">@PrettifySignature(port.TopSignature)</td>
+                                        <td class="hide-mobile text-truncate-300" data-tooltip="@SignatureTooltip(port.TopSignature)">@PrettifySignature(port.TopSignature)</td>
                                     </tr>
                                 }
                             </tbody>
@@ -1522,7 +1522,7 @@ else
                                 @foreach (var sig in _drilldownData.TopSignatures)
                                 {
                                     <tr>
-                                        <td class="text-truncate-400">@PrettifySignature(sig.Name)</td>
+                                        <td class="text-truncate-400" data-tooltip="@SignatureTooltip(sig.Name)">@PrettifySignature(sig.Name)</td>
                                         <td class="hide-mobile">
                                             @if (string.IsNullOrEmpty(sig.Category))
                                             {
@@ -1722,7 +1722,7 @@ else
                                 @foreach (var sig in _portDrilldownData.TopSignatures)
                                 {
                                     <tr>
-                                        <td>@PrettifySignature(sig.Name)</td>
+                                        <td data-tooltip="@SignatureTooltip(sig.Name)">@PrettifySignature(sig.Name)</td>
                                         <td>@foreach (var part in SplitCategory(sig.Category)) { <span class="category-badge @part.CssClass">@part.Label</span> }</td>
                                         <td>@sig.EventCount</td>
                                     </tr>
@@ -1848,7 +1848,7 @@ else
                                 @foreach (var sig in _protocolDrilldownData.TopSignatures)
                                 {
                                     <tr>
-                                        <td>@PrettifySignature(sig.Name)</td>
+                                        <td data-tooltip="@SignatureTooltip(sig.Name)">@PrettifySignature(sig.Name)</td>
                                         <td>@foreach (var part in SplitCategory(sig.Category)) { <span class="category-badge @part.CssClass">@part.Label</span> }</td>
                                         <td>@sig.EventCount</td>
                                     </tr>
@@ -3983,6 +3983,12 @@ else
         return TitleCaseWithProtocols(trimmed);
     }
 
+    /// <summary>What a UniFi Network policy name means, for the names that do not say it themselves; null for the rest.</summary>
+    private static string? SignatureTooltip(string? sig) => sig switch
+    {
+        "Malicious Hosts" => "UniFi Network CyberSecure's Malicious Hosts protection blocked this traffic: the host has a bad reputation score.",
+        _ => null
+    };
     private static string PrettifySignature(string? sig)
     {
         if (string.IsNullOrEmpty(sig)) return "-";
