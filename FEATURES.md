@@ -611,6 +611,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 - **Client Stats** - searchable client table, signal and TX retry history, connection events
   - Each client's UniFi Network icon in the table and its details
   - Each client's SSID, as a sortable column (desktop) and in its details
+  - Each client's UniFi satisfaction score, as a sortable column (desktop) and in its details
 - **Roaming** - roaming topology, AP pair success rates, 802.11r usage, roaming clients
 - **Power & Coverage** - signal distribution (click a bar to list its clients in Client Stats), EIRP per AP, coverage quality, overlap
 - **Load Balance** - clients per AP and imbalance
@@ -800,7 +801,7 @@ Requires UniFi OS 6.0 or later on the gateway.
   - A **+ Cloudflare** variant for hosts proxied through Cloudflare
 - Pushed to the WAF as its `trusted` allow list
 - Choose which of your other sites each site trusts; add your own addresses and **Blocking Exceptions**
-  - Each site's current WAN addresses on hover, with copy and **Trace**
+  - Hover a site's name (row or column) for its current WAN addresses, with copy and **Trace**
 
 ## Web Application Firewall
 

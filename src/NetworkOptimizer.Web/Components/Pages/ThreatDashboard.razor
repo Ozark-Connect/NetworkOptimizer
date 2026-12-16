@@ -356,7 +356,7 @@ else
                     <NetworkOptimizer.Web.Components.Shared.Monitoring.WanFilterResetButton Label="Clear the filter" OnReset="ClearTimelineDragAsync" />
                 }
             </div>
-            <div class="threat-chart-body">
+            <div class="threat-chart-body" id="threat-timeline-body" @onmouseleave="OnTimelineLeaveAsync">
                 <ApexChart @ref="_timelineChart" TItem="TimelineBucket"
                            Options="_timelineChartOptions"
                            OnZoomed="OnTimelineZoomedAsync"
@@ -2489,8 +2489,10 @@ else
         else if (_chartNeedsInPlaceUpdate)
         {
             _chartNeedsInPlaceUpdate = false;
-            // Options for the pinned x range, then the series: neither rebuilds the chart.
-            try { if (_timelineChart != null) { await _timelineChart.UpdateOptionsAsync(false, false, false); await _timelineChart.UpdateSeriesAsync(false); } } catch { }
+            // Under the pointer the Threat Timeline holds its update, as the WAN chart does: an update mid-drag restarts
+            // the selection from the chart's corner. Leaving the chart applies it.
+            if (await TimelineHoveredAsync()) _timelineUpdateHeld = true;
+            else await ApplyTimelineInPlaceAsync();
             try { if (_killChainChart != null) await _killChainChart.UpdateSeriesAsync(false); } catch { }
             try { if (_actionChart != null) await _actionChart.UpdateSeriesAsync(false); } catch { }
         }
@@ -2506,6 +2508,26 @@ else
     /// RenderAsync can fail with NRE if called before JS is ready.
     /// Retry briefly to let JS catch up.
     /// </summary>
+    private bool _timelineUpdateHeld;
+
+    private async Task<bool> TimelineHoveredAsync()
+    {
+        try { return await JS.InvokeAsync<bool>("eval", "!!document.querySelector('#threat-timeline-body:hover')"); }
+        catch { return false; }
+    }
+
+    private async Task OnTimelineLeaveAsync()
+    {
+        if (_timelineUpdateHeld) await ApplyTimelineInPlaceAsync();
+    }
+
+    // Options for the pinned x range, then the series: neither rebuilds the chart.
+    private async Task ApplyTimelineInPlaceAsync()
+    {
+        _timelineUpdateHeld = false;
+        try { if (_timelineChart != null) { await _timelineChart.UpdateOptionsAsync(false, false, false); await _timelineChart.UpdateSeriesAsync(false); } } catch { }
+    }
+
     private async Task RenderTimelineChartWithRetry()
     {
         if (_timelineChart == null) return;

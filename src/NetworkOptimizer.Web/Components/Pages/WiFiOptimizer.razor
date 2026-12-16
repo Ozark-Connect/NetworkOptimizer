@@ -1699,13 +1699,7 @@
         _ => "bar-poor"
     };
 
-    private string GetSatisfactionClass(int satisfaction) => satisfaction switch
-    {
-        >= 80 => "satisfaction-excellent",
-        >= 60 => "satisfaction-good",
-        >= 40 => "satisfaction-fair",
-        _ => "satisfaction-poor"
-    };
+    private static string GetSatisfactionClass(int satisfaction) => "satisfaction-" + NetworkOptimizer.WiFi.Helpers.SatisfactionClassification.Tier(satisfaction);
 
 
     private string GetUtilizationClass(int utilization) => utilization switch

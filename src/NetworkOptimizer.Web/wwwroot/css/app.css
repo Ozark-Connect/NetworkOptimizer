@@ -13892,6 +13892,12 @@ h3 > .tooltip-icon-sm {
     color: var(--text-primary);
 }
 
+/* A satisfaction score in a details row keeps its tier color over .info-value's. */
+.info-value.satisfaction-excellent { color: #22c55e; }
+.info-value.satisfaction-good { color: #84cc16; }
+.info-value.satisfaction-fair { color: #fbbf24; }
+.info-value.satisfaction-poor { color: #ef4444; }
+
 /* A row holding the bars aligns on the text baseline: the bars have no text, so their baseline is
    their bottom edge, which puts the bar bottoms on the dBm text's baseline. */
 .info-item:has(> .signal-bars-inline) {
