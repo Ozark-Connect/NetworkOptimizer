@@ -576,6 +576,85 @@ public class ThreatEventNormalizerTests
     }
 
     [Fact]
+    public void NormalizeFlowEvents_MaliciousHostsDrop_NamedByItsPolicyAndLow()
+    {
+        // Network 11.2 shape: an Intrusion Prevention policy, no ips object, no source zone.
+        var json = """
+        {"data":[{"action":"blocked","count":1,"direction":"incoming","id":"flow-mh","protocol":"TCP","risk":"medium","service":"OTHER",
+          "destination":{"ip":"203.0.113.10","port":51930,"zone_name":"Gateway"},
+          "source":{"ip":"198.51.100.24","port":55725,"region":"US"},
+          "policies":[{"internal_type":"SIGNATURE","ips_category":"MALICIOUS_HOSTS","name":"Malicious Hosts","type":"INTRUSION_PREVENTION"}],
+          "time":1797400091664}]}
+        """;
+
+        var evt = Assert.Single(_normalizer.NormalizeFlowEvents(JsonDocument.Parse(json).RootElement));
+
+        Assert.Equal("Malicious Hosts", evt.SignatureName);
+        Assert.Equal(0L, evt.SignatureId);
+        Assert.Equal("incoming", evt.Direction);
+        Assert.Equal(2, evt.Severity);
+    }
+
+    [Theory]
+    [InlineData("""{"policies":null}""")]
+    [InlineData("""{"policies":{"name":"Malicious Hosts","type":"INTRUSION_PREVENTION"}}""")]
+    [InlineData("""{"policies":[null,"x",5,[]]}""")]
+    [InlineData("""{"policies":[{"name":5,"type":"INTRUSION_PREVENTION"}]}""")]
+    [InlineData("""{"policies":[{"name":{"a":1},"type":"INTRUSION_PREVENTION"}]}""")]
+    [InlineData("""{"policies":[{"name":"   ","type":"INTRUSION_PREVENTION"}]}""")]
+    [InlineData("""{"policies":[{"name":null,"type":"INTRUSION_PREVENTION"}]}""")]
+    [InlineData("""{"policies":[{"name":"Malicious Hosts","type":7}]}""")]
+    [InlineData("""{"policies":[{"name":"Malicious Hosts"}]}""")]
+    [InlineData("""{}""")]
+    public void IntrusionPreventionPolicyName_UnusableShapes_ReturnNull(string flow)
+    {
+        Assert.Null(ThreatEventNormalizer.IntrusionPreventionPolicyName(JsonDocument.Parse(flow).RootElement));
+    }
+
+    [Fact]
+    public void IntrusionPreventionPolicyName_SkipsOtherPoliciesAndTrims()
+    {
+        var flow = JsonDocument.Parse("""
+            {"policies":[{"type":"FIREWALL","name":"Block All"},{"type":"intrusion_prevention","name":" Malicious Hosts "}]}
+            """).RootElement;
+
+        Assert.Equal("Malicious Hosts", ThreatEventNormalizer.IntrusionPreventionPolicyName(flow));
+    }
+
+    [Fact]
+    public void NormalizeFlowEvents_IpsSignatureWinsOverPolicyName()
+    {
+        var json = """
+        {"data":[{"action":"blocked","direction":"incoming","id":"flow-sig","protocol":"TCP","risk":"medium","service":"HTTPS",
+          "destination":{"ip":"203.0.113.10","port":443},"source":{"ip":"198.51.100.24","port":40000,"zone_name":"External"},
+          "policies":[{"internal_type":"SIGNATURE","name":"Malicious Hosts","type":"INTRUSION_PREVENTION"}],
+          "ips":{"signature":"ET EXPLOIT Test","signature_id":2000001,"category_name":"Attempted Administrator Privilege Gain","advanced_information":"IPS Alert 2: test"},
+          "time":1797400091664}]}
+        """;
+
+        var evt = Assert.Single(_normalizer.NormalizeFlowEvents(JsonDocument.Parse(json).RootElement));
+
+        Assert.Equal("ET EXPLOIT Test", evt.SignatureName);
+        Assert.Equal(2000001L, evt.SignatureId);
+    }
+
+    [Fact]
+    public void NormalizeFlowEvents_FirewallPolicyDrop_KeepsFlowName()
+    {
+        var json = """
+        {"data":[{"action":"blocked","direction":"incoming","id":"flow-rb","protocol":"TCP","risk":"low","service":"SSH",
+          "destination":{"ip":"203.0.113.10","port":22},
+          "source":{"ip":"198.51.100.24","port":40000,"zone_name":"External"},
+          "policies":[{"internal_type":"REGION_BLOCKING","name":"Region Blocking","type":"PROTECTION"}],
+          "time":1797400091664}]}
+        """;
+
+        var evt = Assert.Single(_normalizer.NormalizeFlowEvents(JsonDocument.Parse(json).RootElement));
+
+        Assert.Equal("Flow: SSH incoming blocked", evt.SignatureName);
+    }
+
+    [Fact]
     public void NormalizeFlowEvents_BlockedIncomingMediumWithIpsSignature_KeepsSuricataSeverity()
     {
         var json = JsonSerializer.Serialize(new
