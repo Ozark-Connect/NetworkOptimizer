@@ -3771,10 +3771,19 @@ else
                 Bar = new PlotOptionsBar
                 {
                     Horizontal = true,
-                    BorderRadius = 4,
+                    BorderRadius = 5,
+                    BorderRadiusApplication = BorderRadiusApplication.End,
                     BarHeight = "60%",
                     Distributed = true
                 }
+            },
+            // The meter face (app.css --meter-face): a full-strength 1px edge around the bar's color at 42%.
+            // Distributed bars take each stroke color from Colors by data point.
+            Stroke = new Stroke { Show = true, Width = 1 },
+            Fill = new Fill
+            {
+                Type = new List<FillType> { FillType.Solid },
+                Opacity = new List<double> { 0.42 }
             },
             Xaxis = new XAxis
             {
