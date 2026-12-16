@@ -993,7 +993,7 @@ else
                                                 {
                                                     <span class="stage-bar"
                                                           data-tooltip="@GetKillChainLabel(stage.Stage): @stage.EventCount events, @PrettifySignature(stage.TopSignature)"
-                                                          style="min-width:@(Math.Max(24, stage.EventCount * 2))px; background:@GetStageColor(stage.Stage);">
+                                                          style="min-width:@(Math.Max(24, stage.EventCount * 2))px; --bar:@GetStageColor(stage.Stage);">
                                                         @GetStageAbbrev(stage.Stage)
                                                     </span>
                                                 }
@@ -1919,14 +1919,18 @@ else
     .reputation-unknown { background: var(--bg-hover); color: var(--text-muted); }
 
     /* Kill chain stage bars in attack sequences table */
+    /* The label face (app.css --brand-face): a 1px edge in the stage color around it at 34%, fainter than a meter since a label sits on it. */
     .stage-bar {
         display: inline-block;
+        box-sizing: border-box;
         height: 22px;
         max-width: 120px;
-        border-radius: 0 var(--border-radius) var(--border-radius) 0;
+        border: 1px solid var(--bar);
+        border-radius: 0 var(--bar-end-radius) var(--bar-end-radius) 0;
+        background: color-mix(in srgb, var(--bar) 34%, transparent);
         font-size: 0.7rem;
         color: white;
-        line-height: 22px;
+        line-height: 20px;
         text-align: center;
         padding: 0 4px;
         overflow: hidden;
