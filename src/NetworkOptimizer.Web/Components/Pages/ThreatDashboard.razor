@@ -3741,6 +3741,8 @@ else
                 Toolbar = new Toolbar { Show = false },
                 Animations = new Animations { Enabled = true, Speed = 300 }
             },
+            // Hover only: a click would mark a bar as selected, which reads as a filter this chart does not apply.
+            States = new States { Active = new StatesActive { Filter = new StatesFilter { Type = StatesFilterType.none } } },
             Colors = new List<string> { "#64748b", "#3b82f6", "#f59e0b", "#ef4444", "#a78bfa" },
             PlotOptions = new PlotOptions
             {
@@ -3791,6 +3793,8 @@ else
                 Background = "transparent",
                 Animations = new Animations { Enabled = true, Speed = 300 }
             },
+            // Hover only: a click would mark a slice as selected, which reads as a filter this chart does not apply.
+            States = new States { Active = new StatesActive { Filter = new StatesFilter { Type = StatesFilterType.none } } },
             Colors = new List<string> { "#ef4444", "#f59e0b" },
             Legend = new Legend
             {
@@ -3803,6 +3807,7 @@ else
             {
                 Pie = new PlotOptionsPie
                 {
+                    ExpandOnClick = false,
                     Donut = new PlotOptionsDonut
                     {
                         Size = "65%"
