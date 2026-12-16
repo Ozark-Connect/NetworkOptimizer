@@ -31,6 +31,11 @@ public static class LanHealthDetectors
     /// 10GBASE-T limit. Below it the physical layer is within spec, and a device or firmware fault is the better suspect.
     /// </summary>
     public const double CableErrorsPerMillion = 1;
+    /// <summary>
+    /// Receive errors per million packets at or below which a link is within spec: a 1e-12 bit error rate (10GBASE-T,
+    /// NBASE-T, fiber; the strictest) on 1500-byte frames. A busy link passes the per-day floor at this rate with no fault.
+    /// </summary>
+    public const double InSpecErrorsPerMillion = 0.012;
     /// <summary>A storm needs both: well above the port's own normal, and above this absolute floor.</summary>
     public const double StormFloorPps = 50;
     public const double StormBaselineFactor = 10;
@@ -340,8 +345,10 @@ public static class LanHealthDetectors
         var days = Math.Max(1.0 / 24, (ev.To - ev.From).TotalDays);
         var perDay = errors / days;
         if (perDay <= ErrorsPerDayFloor) return null;
-        var asym = ErrorAsymmetry(ev);
         var packets = (ev.Upstream.RxPackets ?? 0) + (ev.Downstream.RxPackets ?? 0);
+        // Window errors over window packets: the same span on both sides of the ratio.
+        if (packets > 0 && errors / packets * 1e6 <= InSpecErrorsPerMillion) return null;
+        var asym = ErrorAsymmetry(ev);
         // The body counts the current run only: a burst before a quiet day is a different event.
         var runErrors = InCurrentRun(ev, bursts).Sum(i => i.Count);
         double? perMillion = packets > 0 ? runErrors / packets * 1e6 : null;

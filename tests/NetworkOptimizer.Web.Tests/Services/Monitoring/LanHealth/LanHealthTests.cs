@@ -637,6 +637,26 @@ public class LanHealthTests
             body.Should().Contain("At this rate the cable is an unlikely cause").And.NotContain("keystones");
     }
 
+    [Theory]
+    // 12 errors in 3B packets: 0.004 per million, inside a 1e-12 bit error rate.
+    [InlineData(3_000_000_000L, false)]
+    // 12 errors in 900M packets: 0.013 per million, just past it.
+    [InlineData(900_000_000L, true)]
+    public void LinkErrors_WithinSpecRate_IsNothing_EvenPastThePerDayFloor(long packets, bool finding)
+    {
+        var now = new DateTime(2026, 1, 20, 0, 0, 0, DateTimeKind.Utc);
+        var ev = new LinkEvidence
+        {
+            Link = ApLink(), From = now.AddHours(-48), To = now,
+            Upstream = new EndCounters { RxErrors = 12, RxPackets = packets / 2 }, Downstream = new EndCounters { RxErrors = 0, RxPackets = packets / 2 },
+        };
+        var burst = new LinkIncident { Start = now.AddHours(-3), End = now.AddHours(-3).AddMinutes(5), Kind = IncidentKind.ErrorBurst, Count = 12 };
+
+        var f = LanHealthDetectors.StableLinkErrors(ev, [burst], FindingText.Utc);
+
+        (f != null).Should().Be(finding, "12 in 48h is 6 a day, past the floor; only the rate decides");
+    }
+
     [Fact]
     public void LinkDrops_OnsetIsTheCurrentRun_DurationWeightKeepsTheChronicStart()
     {
