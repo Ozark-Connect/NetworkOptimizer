@@ -92,6 +92,8 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
         public Dictionary<string, string> Devices = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>Catalog icon URL per UniFi device MAC, whether or not a bundled image exists.</summary>
         public Dictionary<string, string> DeviceCatalog = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>The site gateway's image URL, for results that name the gateway by host name.</summary>
+        public string? Gateway;
         /// <summary>UniFi's fingerprint database, which tells a vendor's device from a generic one.</summary>
         public UniFiFingerprintDatabase? Fingerprints;
         /// <summary>Each client's 3D map body, every client ever read; replaced whole, never mutated.</summary>
@@ -109,7 +111,8 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
     /// Device maps are absent from a file an older build wrote.
     /// </summary>
     private sealed record StoredMap(Dictionary<string, StoredIcon> Clients,
-        Dictionary<string, string>? Devices = null, Dictionary<string, string>? DeviceCatalog = null);
+        Dictionary<string, string>? Devices = null, Dictionary<string, string>? DeviceCatalog = null,
+        string? Gateway = null);
 
     private sealed record StoredIcon(string Key, string Url, bool SiteOwned);
 
@@ -224,12 +227,13 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             state.Clients = clients;
 
             await FetchMissingAsync(slug, clients.Values, ct);
-            var (devices, deviceCatalog) = await ResolveDevicesAsync(slug, ct);
+            var (devices, deviceCatalog, gateway) = await ResolveDevicesAsync(slug, ct);
             // An empty device list is a connection not ready yet, not a site with no devices: keep the last one.
             if (devices.Count == 0 && state.Devices.Count > 0)
-                (devices, deviceCatalog) = (state.Devices, state.DeviceCatalog);
-            changed |= !SameUrls(devices, state.Devices) || !SameUrls(deviceCatalog, state.DeviceCatalog);
-            (state.Devices, state.DeviceCatalog) = (devices, deviceCatalog);
+                (devices, deviceCatalog, gateway) = (state.Devices, state.DeviceCatalog, state.Gateway);
+            changed |= !SameUrls(devices, state.Devices) || !SameUrls(deviceCatalog, state.DeviceCatalog)
+                || gateway != state.Gateway;
+            (state.Devices, state.DeviceCatalog, state.Gateway) = (devices, deviceCatalog, gateway);
             if (changed)
                 Save(slug, state);
             state.Fingerprints = await _fingerprints.GetDatabaseAsync(_connections.GetFor(slug), ct) ?? state.Fingerprints;
@@ -246,13 +250,15 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
 
     /// <summary>
     /// Each UniFi device's image by IP: the product image bundled with the app, else the icon UniFi
-    /// Network shows for its model, from Ubiquiti's device catalog.
+    /// Network shows for its model, from Ubiquiti's device catalog. A gateway is listed under its LAN
+    /// address as well as the reported one (its WAN address), and its image is also returned alone.
     /// </summary>
-    private async Task<(Dictionary<string, string> ByIp, Dictionary<string, string> CatalogByMac)> ResolveDevicesAsync(
+    private async Task<(Dictionary<string, string> ByIp, Dictionary<string, string> CatalogByMac, string? Gateway)> ResolveDevicesAsync(
         string slug, CancellationToken ct)
     {
         var byIp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var catalogByMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string? gateway = null;
         var catalog = await GetCatalogAsync(ct);
         foreach (var device in await _connections.GetFor(slug).GetDiscoveredDevicesAsync(ct))
         {
@@ -266,10 +272,18 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             }
             if (catalogUrl != null && !string.IsNullOrWhiteSpace(device.Mac))
                 catalogByMac[ClientIconMap.NormalizeMac(device.Mac)] = catalogUrl;
-            if (!string.IsNullOrWhiteSpace(device.IpAddress) && (BundledImage(device.FriendlyModelName) ?? catalogUrl) is { } url)
+            if ((BundledImage(device.FriendlyModelName) ?? catalogUrl) is not { } url)
+                continue;
+            if (!string.IsNullOrWhiteSpace(device.IpAddress))
                 byIp[device.IpAddress] = url;
+            if (device.Type.IsGateway())
+            {
+                if (!string.IsNullOrWhiteSpace(device.LanIpAddress))
+                    byIp.TryAdd(device.LanIpAddress, url);
+                gateway ??= url;
+            }
         }
-        return (byIp, catalogByMac);
+        return (byIp, catalogByMac, gateway);
     }
 
     /// <summary>
@@ -476,7 +490,7 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             cached[mac] = icon.Key;
             ranks[mac] = Rank(icon, state.Fingerprints);
         }
-        return new ClientIconMap(slug, cached, state.Devices, state.DeviceCatalog, ranks, state.Bodies);
+        return new ClientIconMap(slug, cached, state.Devices, state.DeviceCatalog, ranks, state.Bodies, state.Gateway);
     }
 
     /// <summary>
@@ -618,6 +632,7 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
                             StringComparer.OrdinalIgnoreCase);
                     state.Devices = LoadUrls(stored.Devices);
                     state.DeviceCatalog = LoadUrls(stored.DeviceCatalog);
+                    state.Gateway = stored.Gateway is { } g && IsDeviceImageUrl(g) ? g : null;
                     state.Map = BuildMap(slug, state);
                 }
             }
@@ -637,7 +652,7 @@ public sealed class ClientIconRegistry : ISiteScopedRegistry
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             var stored = new StoredMap(
                 state.Clients.ToDictionary(kv => kv.Key, kv => new StoredIcon(kv.Value.Key, kv.Value.SourceUrl, kv.Value.SiteOwned)),
-                state.Devices, state.DeviceCatalog);
+                state.Devices, state.DeviceCatalog, state.Gateway);
             var temp = file + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(stored, JsonOptions));
             File.Move(temp, file, overwrite: true);
