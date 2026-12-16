@@ -224,7 +224,18 @@ public static partial class NewObjects
     public static IEnumerable<(string Path, string Message)> Refused(ConfigCollectionDef def, JsonObject obj)
     {
         if (def.Key == "firewall_policy" && Bool(obj, "create_allow_respond") && Str(obj, "action") is { } action && action != "ALLOW")
-            yield return ("create_allow_respond", $"A new {def.Noun} creates return traffic (create_allow_respond) only with action ALLOW.");
+            yield return ("create_allow_respond", $"A new {def.Noun} can turn on Auto Allow Return Traffic (create_allow_respond) only with action ALLOW.");
+    }
+
+    /// <summary>Field combinations UniFi creates but that likely do not work as meant, as (field path, message).</summary>
+    public static IEnumerable<(string Path, string Message)> Warnings(ConfigCollectionDef def, JsonObject obj)
+    {
+        // The skeleton starts as BLOCK with return traffic off; switched to ALLOW, it stays off and the
+        // replies hit the zone pair's default drop. Matching Established or Related is its own return path.
+        if (def.Key == "firewall_policy" && Str(obj, "action") == "ALLOW" && !Bool(obj, "create_allow_respond")
+            && Str(obj, "connection_state_type") != "RESPOND_ONLY"
+            && !(obj["connection_states"] is JsonArray states && states.Any(s => s?.ToString() is "ESTABLISHED" or "RELATED")))
+            yield return ("create_allow_respond", $"A new {def.Noun} with action ALLOW and Auto Allow Return Traffic off (create_allow_respond: false) drops its replies unless another policy allows them.");
     }
 
     // Nested defaults (a policy's source) keep UniFi's fields and take the skeleton's blanks.

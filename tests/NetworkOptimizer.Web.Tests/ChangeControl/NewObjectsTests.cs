@@ -127,8 +127,44 @@ public class NewObjectsTests
             .Replace("zone: \n", "zone: Internal\n").Replace("create_allow_respond: false", "create_allow_respond: true"));
 
         parsed.Problems.Should().ContainSingle(p => p.Level == "Error")
-            .Which.Message.Should().Be("A new Firewall Policy creates return traffic (create_allow_respond) only with action ALLOW.");
+            .Which.Message.Should().Be("A new Firewall Policy can turn on Auto Allow Return Traffic (create_allow_respond) only with action ALLOW.");
     }
+
+    private const string NoReturnTraffic =
+        "A new Firewall Policy with action ALLOW and Auto Allow Return Traffic off (create_allow_respond: false) drops its replies unless another policy allows them.";
+
+    private static YamlParseResult AddPolicy(Func<string, string> edit) =>
+        AddAndParse(Site(), "firewall_policy", null, i => edit(i.Replace("- name: \n", "- name: Allow IoT\n").Replace("zone: \n", "zone: Internal\n")));
+
+    [Fact]
+    public void Policy_SwitchedToAllow_WithReturnTrafficOff_IsAWarning()
+    {
+        var parsed = AddPolicy(i => i.Replace("action: BLOCK", "action: ALLOW"));
+
+        parsed.Problems.Should().NotContain(p => p.Level == "Error");
+        parsed.Problems.Should().ContainSingle(p => p.Level == "Warning").Which.Message.Should().Be(NoReturnTraffic);
+    }
+
+    [Fact]
+    public void Policy_AllowWithReturnTraffic_IsClean() =>
+        AddPolicy(i => i.Replace("action: BLOCK", "action: ALLOW").Replace("create_allow_respond: false", "create_allow_respond: true"))
+            .Problems.Should().BeEmpty();
+
+    [Fact]
+    public void Policy_Block_WithReturnTrafficOff_IsClean() =>
+        AddPolicy(i => i).Problems.Should().BeEmpty();
+
+    [Theory]
+    [InlineData("connection_state_type: RESPOND_ONLY")]
+    [InlineData("connection_state_type: CUSTOM\n  connection_states: [ESTABLISHED, RELATED]")]
+    public void Policy_AllowMatchingReturnTraffic_IsClean(string states) =>
+        AddPolicy(i => i.Replace("action: BLOCK", "action: ALLOW") + "  " + states + "\n")
+            .Problems.Should().NotContain(p => p.Message == NoReturnTraffic);
+
+    [Fact]
+    public void Policy_AllowOnlyNew_WithReturnTrafficOff_IsAWarning() =>
+        AddPolicy(i => i.Replace("action: BLOCK", "action: ALLOW") + "  connection_state_type: CUSTOM\n  connection_states: [NEW]\n")
+            .Problems.Should().Contain(p => p.Level == "Warning" && p.Message == NoReturnTraffic);
 
     [Fact]
     public void Wlan_Blank_NameIsAnError_PassphraseAWarning()
