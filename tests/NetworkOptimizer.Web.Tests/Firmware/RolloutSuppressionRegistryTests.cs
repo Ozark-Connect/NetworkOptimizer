@@ -25,6 +25,37 @@ public class RolloutSuppressionRegistryTests
     private static readonly DateTime Now = new(2026, 8, 14, 3, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public void ServerWanPath_DownWhileTheDefaultSitesGatewayCycles_AndLapses()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        registry.RefreshOsCycle(SiteManagementService.DefaultSiteSlug, Now);
+
+        registry.IsServerWanPathDown(Now).Should().BeTrue();
+        registry.IsServerWanPathDown(Now + RolloutSuppressionRegistry.WindowFreshness + TimeSpan.FromSeconds(1)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ServerWanPath_DownWhenAStepCutsTheServerOff()
+    {
+        var registry = new RolloutSuppressionRegistry();
+        registry.RefreshWanDark(SiteManagementService.DefaultSiteSlug, RolloutObserverLocator.ServerVantage, Now);
+
+        registry.IsServerWanPathDown(Now).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ServerWanPath_OtherSitesAndOtherVantages_DoNotCount()
+    {
+        // A secondary site's "server" vantage is its on-site agent, never this server.
+        var registry = new RolloutSuppressionRegistry();
+        registry.RefreshOsCycle(Site, Now);
+        registry.RefreshWanDark(Site, RolloutObserverLocator.ServerVantage, Now);
+        registry.RefreshWanDark(SiteManagementService.DefaultSiteSlug, "agent-3", Now);
+
+        registry.IsServerWanPathDown(Now).Should().BeFalse();
+    }
+
+    [Fact]
     public void ARefreshedWindowSuppresses()
     {
         var registry = new RolloutSuppressionRegistry();

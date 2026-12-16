@@ -75,6 +75,22 @@ public static class RestartRules
         type == DeviceType.Gateway ? TimeSpan.FromMinutes(15) : TimeSpan.FromMinutes(10);
 
     /// <summary>
+    /// Whether restarting the device cuts this server off from the gateway: the server hangs off it or off
+    /// something below it. A server that could not be placed counts as cut off by any switch, as the
+    /// Firmware Rollout treats an unplaced vantage.
+    /// </summary>
+    /// <param name="topology">The site's uplink tree.</param>
+    /// <param name="mac">The restarted device.</param>
+    /// <param name="serverAttachMac">The device the server hangs off, or null when it could not be placed.</param>
+    public static bool CutsOffServer(RestartTopology topology, string mac, string? serverAttachMac)
+    {
+        if (topology.Find(mac) is not { } node) return false;
+        if (string.IsNullOrEmpty(serverAttachMac)) return node.Type == DeviceType.Switch;
+        return string.Equals(MacNormalizer.Normalize(serverAttachMac), MacNormalizer.Normalize(node.Mac), StringComparison.OrdinalIgnoreCase)
+            || topology.IsAbove(node.Mac, serverAttachMac);
+    }
+
+    /// <summary>
     /// Why the device may not restart now, or null when it may. Covers the device, everything above
     /// it, and everything below it: a switch restart cuts PoE to an AP that may be mid-flash.
     /// </summary>

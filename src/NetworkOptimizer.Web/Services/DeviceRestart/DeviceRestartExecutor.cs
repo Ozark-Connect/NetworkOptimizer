@@ -41,6 +41,8 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
     private readonly ConcurrentDictionary<string, DateTime> _lastPoeSample = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Per site, this process's last pass that could have run a due request (see <see cref="RestartRules.Missed"/>).</summary>
     private readonly ConcurrentDictionary<string, DateTime> _lastPass = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Default-site requests by id: whether the restart cuts this server off from the gateway.</summary>
+    private readonly ConcurrentDictionary<int, bool> _cutsOffServer = new();
     private readonly SemaphoreSlim _tickLock = new(1, 1);
     private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
 
@@ -402,6 +404,7 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
         request.Attempts++;
 
         ExpectBoots(slug, request, node, topology, method == DeviceRestartMethod.PoeCycle ? poe : null, now);
+        await PlaceServerAsync(slug, request, topology, ct);
         RefreshWindows(slug, request, topology);
 
         string? error = null;
@@ -501,6 +504,7 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
         RestartTopology topology, DateTime commandedAt, DateTime now, CancellationToken ct)
     {
         var slug = reader.SiteSlug;
+        await PlaceServerAsync(slug, request, topology, ct);
         RefreshWindows(slug, request, topology);
 
         if (RestartRules.BootedAt(node, now) is { } booted && booted >= commandedAt - BootSlack && node.IsOnline)
@@ -545,6 +549,38 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
             _suppression.RefreshOsCycle(slug, now);
             _suppression.RefreshConsoleCycle(slug, now);
         }
+        if (IsDefault(slug) && _cutsOffServer.TryGetValue(request.Id, out var cutOff) && cutOff)
+            _suppression.RefreshWanDark(SiteManagementService.DefaultSiteSlug, RolloutObserverLocator.ServerVantage, now);
+    }
+
+    private static bool IsDefault(string slug) =>
+        string.IsNullOrEmpty(slug) || string.Equals(slug, SiteManagementService.DefaultSiteSlug, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Works out once per default-site request whether it cuts this server off from the gateway, so the
+    /// windows can say so while the console is dark. Best effort: a failure leaves the request unplaced.
+    /// </summary>
+    private async Task PlaceServerAsync(string slug, DeviceRestartRequest request, RestartTopology topology, CancellationToken ct)
+    {
+        if (!IsDefault(slug) || _cutsOffServer.ContainsKey(request.Id)) return;
+        try
+        {
+            var position = await _services.GetRequiredService<SpeedTestServiceRegistry>().GetDefault().PathAnalyzer
+                .DiscoverServerPositionAsync(cancellationToken: ct);
+            // The tracer anchors a gateway-resident server at the gateway with no switch.
+            var attach = !string.IsNullOrEmpty(position?.SwitchMac) ? position.SwitchMac
+                : topology.Find(position?.Mac) is { Type: DeviceType.Gateway } gateway ? gateway.Mac
+                : null;
+            var cutOff = RestartRules.CutsOffServer(topology, request.DeviceMac, attach);
+            _cutsOffServer[request.Id] = cutOff;
+            if (cutOff)
+                _logger.LogInformation("Device restart {Site}: {Device} cuts this server off from the gateway; holding On-Site Agent alerts",
+                    slug, request.DeviceName);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Device restart {Site}: server position for {Device} not found", slug, request.DeviceName);
+        }
     }
 
     private void Settle(string slug, DeviceRestartRequest request, DeviceRestartStatus status, string? reason, DateTime now)
@@ -552,6 +588,7 @@ public sealed class DeviceRestartExecutor : BackgroundService, ISiteScopedRegist
         request.Status = status;
         request.StatusReason = reason;
         request.CompletedAt = now;
+        _cutsOffServer.TryRemove(request.Id, out _);
         _logger.LogInformation("Device restart {Site}: {Device} {Status}{Reason}", slug, request.DeviceName, status, reason == null ? "" : $": {reason}");
         Audit(slug, request, AuditOutcomes.Success, status == DeviceRestartStatus.Done ? "done" : "done_by_upstream", reason);
     }

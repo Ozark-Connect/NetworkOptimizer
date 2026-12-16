@@ -201,6 +201,15 @@ public class RolloutSuppressionRegistry
             && now.ToUniversalTime() - at <= WindowFreshness;
 
     /// <summary>
+    /// Whether this server's own path to the WAN is down for a planned event on the default site: its gateway is
+    /// mid-update or restart, or a step or restart has cut the server off from the gateway.
+    /// </summary>
+    /// <param name="now">Current time.</param>
+    public bool IsServerWanPathDown(DateTime now) =>
+        IsOsCycling(SiteManagementService.DefaultSiteSlug, now)
+        || IsWanDark(SiteManagementService.DefaultSiteSlug, RolloutObserverLocator.ServerVantage, now);
+
+    /// <summary>
     /// Marks a device as inside its rollout window as of now. Called every pass while the device's
     /// step is in flight.
     /// </summary>
