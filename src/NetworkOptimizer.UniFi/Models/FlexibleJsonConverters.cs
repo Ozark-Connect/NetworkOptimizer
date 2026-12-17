@@ -243,6 +243,51 @@ public class FlexibleStringListConverter : JsonConverter<List<string>?>
 }
 
 /// <summary>
+/// Tolerant positional list of ints: each number or numeric string reads as its value, any other entry as null,
+/// so every entry keeps its index. Anything but an array reads as null.
+/// </summary>
+public sealed class FlexibleNullableIntListConverter : JsonConverter<List<int?>?>
+{
+    public override List<int?>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            FlexibleJson.SkipValue(ref reader);
+            return null;
+        }
+        var list = new List<int?>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            list.Add(reader.TokenType switch
+            {
+                JsonTokenType.Number when reader.TryGetInt32(out var i) => i,
+                JsonTokenType.Number when reader.TryGetDouble(out var d) && d is >= int.MinValue and <= int.MaxValue => (int)d,
+                JsonTokenType.String when int.TryParse(reader.GetString(), out var s) => s,
+                _ => null,
+            });
+            if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject) FlexibleJson.SkipValue(ref reader);
+        }
+        return list;
+    }
+
+    public override void Write(Utf8JsonWriter writer, List<int?>? value, JsonSerializerOptions options)
+    {
+        if (value == null)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+        writer.WriteStartArray();
+        foreach (var v in value)
+        {
+            if (v.HasValue) writer.WriteNumberValue(v.Value);
+            else writer.WriteNullValue();
+        }
+        writer.WriteEndArray();
+    }
+}
+
+/// <summary>
 /// Tolerant list of IDs that may be strings or numbers (Port Automation vendor IDs are numbers): each string or
 /// number reads as its text, other entries are skipped, and anything but an array reads as null.
 /// </summary>

@@ -749,7 +749,9 @@ public sealed class ApAgentTelemetryCollector
                 tcpLatAvgMs: s.TcpLatAvgMs,
                 idleSeconds: s.IdleSeconds,
                 ccq: s.Ccq,
-                nss: s.Nss);
+                nss: s.Nss,
+                satisfactionReason: s.SatisfactionSubscores is { } subs ? NetworkOptimizer.WiFi.Helpers.SatisfactionReasons.BitsFrom(subs) : null,
+                satisfactionSubscores: NetworkOptimizer.WiFi.Helpers.SatisfactionReasons.Format(s.SatisfactionSubscores));
         }
     }
 

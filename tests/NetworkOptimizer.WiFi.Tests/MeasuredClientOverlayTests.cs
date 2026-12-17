@@ -243,4 +243,48 @@ public class MeasuredClientOverlayTests
         client.Signal.Should().Be(-70);
         client.Band.Should().Be(RadioBand.Band2_4GHz);
     }
+
+    [Fact]
+    public void Satisfaction_AndItsReasons_ComeFromOneSource()
+    {
+        var console = Console("00:11:22:33:44:55", CoveredAp);
+        console.Satisfaction = 99;
+        console.SatisfactionReason = 2048;
+        var measured = new MeasuredWirelessClient
+        {
+            Mac = "00:11:22:33:44:55", ApMac = CoveredAp, MeasuredAt = DateTimeOffset.UtcNow, Band = RadioBand.Band5GHz, Channel = 44, ChannelWidth = 80, Signal = -54, Rssi = 38,
+            Satisfaction = 60, SatisfactionReason = 1024, SatisfactionSubscores = [-1, 100, -1, 100, 100, -1, -1, -1, 100, 100, 60],
+        };
+
+        MeasuredClientOverlay.Apply([console], ByAp(measured));
+
+        console.Satisfaction.Should().Be(60);
+        console.SatisfactionReason.Should().Be(1024);
+        console.SatisfactionSubscores.Should().Equal(measured.SatisfactionSubscores);
+    }
+
+    [Fact]
+    public void AMeasuredScoreWithoutReasons_ClearsTheConsoleReasons()
+    {
+        var console = Console("00:11:22:33:44:55", CoveredAp);
+        console.Satisfaction = 99;
+        console.SatisfactionReason = 2048;
+
+        MeasuredClientOverlay.Apply([console], ByAp(Measured("00:11:22:33:44:55", CoveredAp)));
+
+        console.Satisfaction.Should().Be(97);
+        console.SatisfactionReason.Should().BeNull("the console's reason explains its own score, not the AP's");
+    }
+
+    [Fact]
+    public void AnUnmeasuredClient_KeepsTheConsoleReason()
+    {
+        var console = Console("00:11:22:33:44:55", BareAp);
+        console.Satisfaction = 99;
+        console.SatisfactionReason = 2048;
+
+        MeasuredClientOverlay.Apply([console], ByAp(Measured("66:77:88:99:aa:bb", CoveredAp)));
+
+        console.SatisfactionReason.Should().Be(2048);
+    }
 }

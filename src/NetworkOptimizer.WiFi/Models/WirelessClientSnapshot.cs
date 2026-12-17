@@ -62,6 +62,12 @@ public class WirelessClientSnapshot
     /// <summary>Client satisfaction score (0-100)</summary>
     public int? Satisfaction { get; set; }
 
+    /// <summary>Why <see cref="Satisfaction"/> is below 100, as UniFi's bitmask (see SatisfactionReasons).</summary>
+    public int? SatisfactionReason { get; set; }
+
+    /// <summary>Each reason's own score, indexed by bit, where the AP Agent reported them.</summary>
+    public IReadOnlyList<int?>? SatisfactionSubscores { get; set; }
+
     /// <summary>Wi-Fi protocol (ac, ax, be, etc.)</summary>
     public string? WifiProtocol { get; set; }
 

@@ -1402,6 +1402,7 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
             Noise = activeLink?.Noise ?? client.Noise,
             Rssi = activeLink?.Rssi ?? client.Rssi,
             Satisfaction = client.Satisfaction,
+            SatisfactionReason = client.SatisfactionReason,
             WifiProtocol = client.RadioProto,
             WifiGeneration = ParseWifiGeneration(client.RadioProto),
             TxRate = activeLink?.TxRate ?? client.TxRate,

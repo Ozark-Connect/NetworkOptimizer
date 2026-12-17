@@ -1520,7 +1520,8 @@ public class MonitoringCollectionAgent : BackgroundService
                     rxThroughputBps: rxThroughputBps,
                     isMlo: c.IsMlo,
                     timestamp: now.AddTicks(tickOffset++),
-                    idleSeconds: c.IdleTime);
+                    idleSeconds: c.IdleTime,
+                    satisfactionReason: c.Satisfaction.HasValue ? c.SatisfactionReason : null);
             }
         }
 
