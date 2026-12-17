@@ -366,6 +366,14 @@ public sealed class ApAgentClient
     [JsonPropertyName("satisfaction")]
     public int? Satisfaction { get; set; }
 
+    /// <summary>
+    /// The AP's score per satisfaction reason, indexed by reason bit (-1 = not evaluated, 100 = fine);
+    /// <see cref="Satisfaction"/> is the lowest. Positional, so an unreadable entry stays as null.
+    /// </summary>
+    [JsonPropertyName("satisfaction_subscores")]
+    [JsonConverter(typeof(NetworkOptimizer.UniFi.Models.FlexibleNullableIntListConverter))]
+    public List<int?>? SatisfactionSubscores { get; set; }
+
     /// <summary>What the client can do, as opposed to what it is doing.</summary>
     [JsonPropertyName("capabilities")]
     public ApAgentClientCapabilities? Capabilities { get; set; }

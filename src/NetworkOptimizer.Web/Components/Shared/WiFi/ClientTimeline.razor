@@ -124,7 +124,7 @@
                             <th class="sortable hide-mobile @GetSortClass("Ssid")" @onclick='() => SetSort("Ssid")'>SSID</th>
                             <th class="sortable @GetSortClass("Band")" @onclick='() => SetSort("Band")'>Band</th>
                             <th class="sortable @GetSortClass("Signal")" @onclick='() => SetSort("Signal")'>Signal</th>
-                            <th class="sortable hide-mobile @GetSortClass("Satisfaction")" @onclick='() => SetSort("Satisfaction")'>Satisfaction</th>
+                            <th class="sortable hide-mobile @GetSortClass("Satisfaction")" data-tour="wifi-client-satisfaction" @onclick='() => SetSort("Satisfaction")'>Satisfaction</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -139,7 +139,7 @@
                                 <td class="hide-mobile">@(string.IsNullOrEmpty(client.Essid) ? "-" : client.Essid)</td>
                                 <td>@if (client.IsOnline && client.Band != RadioBand.Unknown) { <span class="band-badge @BandBadge.CssClass(client.Band)">@client.Band.ToDisplayString()</span> } else { <text>-</text> }</td>
                                 <td class="@SignalClassification.GetSignalClass(client.Signal, client.Band)" style="color: @SignalClassification.GetSignalColor(client.Signal, client.Band)">@(client.IsOnline && client.Signal.HasValue ? $"{client.Signal} dBm" : "-")</td>
-                                <td class="hide-mobile @SatisfactionClass(client)">@(ShownSatisfaction(client) is { } sat ? $"{sat}%" : "-")</td>
+                                <td class="hide-mobile @SatisfactionClass(client)">@if (ShownSatisfaction(client) is { } sat) { <span class="@(ReasonLines(client) != null ? "satisfaction-has-reasons" : null)" data-tooltip="@ReasonLines(client)" data-tooltip-rest>@sat%</span> } else { <text>-</text> }</td>
                             </tr>
                         }
                     </tbody>
@@ -256,6 +256,15 @@
                         <div class="info-item">
                             <span class="info-label">Satisfaction:</span>
                             <span class="info-value @SatisfactionClass(_selectedClient)">@satisfaction%</span>
+                            @if (ShownReasons(_selectedClient) is { Count: > 0 } reasons)
+                            {
+                                <span class="info-value satisfaction-reasons">
+                                    @for (var i = 0; i < reasons.Count; i++)
+                                    {
+                                        @(i > 0 ? " · " : "")<span>@SatisfactionReasons.Text(reasons[i])</span>
+                                    }
+                                </span>
+                            }
                         </div>
                     }
                     <div class="info-item">
@@ -1060,6 +1069,13 @@
     // UniFi's satisfaction score, shown only for an online client that has one.
     private static int? ShownSatisfaction(WirelessClientSnapshot client) =>
         client.IsOnline && SatisfactionClassification.HasScore(client.Satisfaction) ? client.Satisfaction : null;
+
+    // UniFi's reasons for a score below 100; nothing for a full or hidden score.
+    private static IReadOnlyList<SatisfactionReasons.Reason> ShownReasons(WirelessClientSnapshot client) =>
+        ShownSatisfaction(client) is < 100 ? SatisfactionReasons.From(client.SatisfactionReason, client.SatisfactionSubscores) : [];
+
+    private static string? ReasonLines(WirelessClientSnapshot client) =>
+        ShownReasons(client) is { Count: > 0 } reasons ? SatisfactionReasons.Lines(reasons) : null;
 
     private static string SatisfactionClass(WirelessClientSnapshot client) =>
         ShownSatisfaction(client) is { } sat ? "satisfaction-" + SatisfactionClassification.Tier(sat) : "";

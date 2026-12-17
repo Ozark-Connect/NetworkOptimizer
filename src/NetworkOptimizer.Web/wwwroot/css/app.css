@@ -13902,6 +13902,12 @@ h3 > .tooltip-icon-sm {
     color: var(--text-primary);
 }
 
+/* UniFi's reasons beside a satisfaction score; a score with reasons is dotted so its card is findable. */
+.info-value.satisfaction-reasons { color: var(--text-secondary); font-weight: 400; }
+.info-value.satisfaction-reasons > span { white-space: nowrap; }
+.info-item:has(> .satisfaction-reasons) { flex-wrap: wrap; row-gap: 0.25rem; }
+.satisfaction-has-reasons { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+
 /* A satisfaction score in a details row keeps its grade color over .info-value's. */
 .info-value.satisfaction-excellent { color: var(--success-color); }
 .info-value.satisfaction-good { color: var(--good-color); }

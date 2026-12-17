@@ -90,7 +90,13 @@ public static class MeasuredClientOverlay
         snapshot.TxRate = measured.TxRate ?? (sameBand ? snapshot.TxRate : null);
         snapshot.RxRate = measured.RxRate ?? (sameBand ? snapshot.RxRate : null);
 
-        if (measured.Satisfaction.HasValue) snapshot.Satisfaction = measured.Satisfaction;
+        // The score and its reasons move together, so a shown score never carries another read's reasons.
+        if (measured.Satisfaction.HasValue)
+        {
+            snapshot.Satisfaction = measured.Satisfaction;
+            snapshot.SatisfactionReason = measured.SatisfactionReason;
+            snapshot.SatisfactionSubscores = measured.SatisfactionSubscores;
+        }
     }
 
     /// <summary>

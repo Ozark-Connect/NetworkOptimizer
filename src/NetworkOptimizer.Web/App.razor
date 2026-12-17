@@ -595,7 +595,8 @@
                     allowHTML: true,
                     trigger: el.hasAttribute('data-tooltip-hover') ? 'mouseenter' : 'mouseenter click',
                     hideOnClick: true,
-                    delay: [100, 200],
+                    // data-tooltip-rest: a packed target (a table cell) opens only after the pointer rests.
+                    delay: [el.hasAttribute('data-tooltip-rest') ? 500 : 100, 200],
                     placement: 'top',
                     theme: 'custom',
                     appendTo: document.body,
@@ -1106,7 +1107,8 @@
                     allowHTML: true,
                     trigger: el.hasAttribute('data-tooltip-hover') ? 'mouseenter' : 'mouseenter click',
                     hideOnClick: true,
-                    delay: [100, 200],
+                    // data-tooltip-rest: a packed target (a table cell) opens only after the pointer rests.
+                    delay: [el.hasAttribute('data-tooltip-rest') ? 500 : 100, 200],
                     placement: 'top',
                     theme: 'custom',
                     appendTo: document.body,

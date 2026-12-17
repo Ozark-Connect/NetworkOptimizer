@@ -1157,7 +1157,9 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
         double? tcpLatAvgMs = null,
         int? ccq = null,
         int? nss = null,
-        long? idleSeconds = null)
+        long? idleSeconds = null,
+        int? satisfactionReason = null,
+        string? satisfactionSubscores = null)
     {
         if (!IsConfigured) return Task.CompletedTask;
         var point = PointData.Measurement("wifi_client")
@@ -1196,6 +1198,11 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
 
         // Additive: older points carry no idle and readers fall back to recency.
         if (idleSeconds.HasValue) point = point.Field("idle_seconds", idleSeconds.Value);
+
+        // Additive: why satisfaction is below 100 (a bitmask), and the AP's per-reason scores as a
+        // comma-joined list, written only while one of them is below 100.
+        if (satisfactionReason.HasValue) point = point.Field("satisfaction_reason", satisfactionReason.Value);
+        if (!string.IsNullOrEmpty(satisfactionSubscores)) point = point.Field("satisfaction_subscores", satisfactionSubscores);
 
         Enqueue(point, longterm: false);
         return Task.CompletedTask;
@@ -6112,6 +6119,10 @@ union(tables: [
         public int? Channel { get; init; }
         public int? ChannelWidth { get; init; }
         public int? Satisfaction { get; init; }
+        /// <summary>Why satisfaction is below 100, as UniFi's bitmask. Absent on older points.</summary>
+        public int? SatisfactionReason { get; init; }
+        /// <summary>The AP's per-reason scores, comma-joined; only while one is below 100.</summary>
+        public string? SatisfactionSubscores { get; init; }
         public int? Nss { get; init; }
         public int? Ccq { get; init; }
         public long? TxRetries { get; init; }
@@ -6142,7 +6153,7 @@ union(tables: [
         builder.AppendLine($@"from(bucket: {FluxLiteral.Quote(_bucket)})");
         builder.AppendLine($@"  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})");
         builder.AppendLine(@"  |> filter(fn: (r) => r._measurement == ""wifi_client"")");
-        builder.AppendLine(@"  |> filter(fn: (r) => r._field == ""client_mac"" or r._field == ""signal_dbm"" or r._field == ""noise_dbm"" or r._field == ""rssi"" or r._field == ""tx_rate_kbps"" or r._field == ""rx_rate_kbps"" or r._field == ""tx_throughput_bps"" or r._field == ""rx_throughput_bps"" or r._field == ""channel"" or r._field == ""channel_width"" or r._field == ""satisfaction"" or r._field == ""nss"" or r._field == ""ccq"" or r._field == ""tx_retries"" or r._field == ""tx_attempts"" or r._field == ""latency_avg_ms"" or r._field == ""idle_seconds"")");
+        builder.AppendLine(@"  |> filter(fn: (r) => r._field == ""client_mac"" or r._field == ""signal_dbm"" or r._field == ""noise_dbm"" or r._field == ""rssi"" or r._field == ""tx_rate_kbps"" or r._field == ""rx_rate_kbps"" or r._field == ""tx_throughput_bps"" or r._field == ""rx_throughput_bps"" or r._field == ""channel"" or r._field == ""channel_width"" or r._field == ""satisfaction"" or r._field == ""satisfaction_reason"" or r._field == ""satisfaction_subscores"" or r._field == ""nss"" or r._field == ""ccq"" or r._field == ""tx_retries"" or r._field == ""tx_attempts"" or r._field == ""latency_avg_ms"" or r._field == ""idle_seconds"")");
         if (aggregateWindow is { } window)
             builder.AppendLine($@"  |> aggregateWindow(every: {ToFluxDuration(window)}, fn: last, createEmpty: false)");
         builder.AppendLine(@"  |> pivot(rowKey:[""_time""], columnKey: [""_field""], valueColumn: ""_value"")");
@@ -6168,6 +6179,8 @@ union(tables: [
                 Channel = (int?)AsDoubleOrNull(record.GetValueByKey("channel")),
                 ChannelWidth = (int?)AsDoubleOrNull(record.GetValueByKey("channel_width")),
                 Satisfaction = (int?)AsDoubleOrNull(record.GetValueByKey("satisfaction")),
+                SatisfactionReason = (int?)AsDoubleOrNull(record.GetValueByKey("satisfaction_reason")),
+                SatisfactionSubscores = record.GetValueByKey("satisfaction_subscores") as string,
                 Nss = (int?)AsDoubleOrNull(record.GetValueByKey("nss")),
                 Ccq = (int?)AsDoubleOrNull(record.GetValueByKey("ccq")),
                 TxRetries = (long?)AsDoubleOrNull(record.GetValueByKey("tx_retries")),

@@ -613,6 +613,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Each client's UniFi Network icon in the table and its details
   - Each client's SSID, as a sortable column (desktop) and in its details
   - Each client's UniFi satisfaction score, as a sortable column (desktop) and in its details
+    - Why a score is below 100: UniFi's reasons (DNS Timeout, High Wi-Fi Retries, and ten more) on hover in the table and beside the score in its details; with AP Telemetry, each reason with its own score
 - **Roaming** - roaming topology, AP pair success rates, 802.11r usage, roaming clients
 - **Power & Coverage** - signal distribution (click a bar to list its clients in Client Stats), EIRP per AP, coverage quality, overlap
 - **Load Balance** - clients per AP and imbalance

@@ -218,4 +218,31 @@ public class MeasuredClientReducerTests
         samples[0].Signal.Should().Be(-70);
         samples[0].Band.Should().Be(RadioBand.Band2_4GHz);
     }
+
+    [Fact]
+    public void Reduce_CarriesTheReasonAndSubscores()
+    {
+        var row = AgentRow("00:11:22:33:44:55", CoveredAp, Now) with
+        {
+            Satisfaction = 60,
+            SatisfactionReason = 1024,
+            SatisfactionSubscores = "-1,100,-1,100,100,-1,-1,-1,100,100,60,100,100,100,100,100",
+        };
+
+        var client = MeasuredClientReducer.Reduce([row], new HashSet<string> { CoveredAp }, null, Now, MaxAge)[CoveredAp].Single();
+
+        client.SatisfactionReason.Should().Be(1024);
+        client.SatisfactionSubscores!.Count.Should().Be(16);
+        client.SatisfactionSubscores[10].Should().Be(60);
+    }
+
+    [Fact]
+    public void Reduce_OlderRow_HasNoReason()
+    {
+        var client = MeasuredClientReducer.Reduce([AgentRow("00:11:22:33:44:55", CoveredAp, Now)],
+            new HashSet<string> { CoveredAp }, null, Now, MaxAge)[CoveredAp].Single();
+
+        client.SatisfactionReason.Should().BeNull();
+        client.SatisfactionSubscores.Should().BeNull();
+    }
 }

@@ -1,0 +1,20 @@
+{
+  "id": "2.12.4",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.4",
+  "summary": "Why a client's Wi-Fi satisfaction dropped",
+  "steps": [
+    {
+      "id": "wifi-satisfaction-reasons",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/wifi-optimizer?tab=client",
+      "selector": "[data-tour=\"wifi-client-satisfaction\"]",
+      "optional": true,
+      "title": "Satisfaction Reasons",
+      "listLabel": "See why a client's Wi-Fi satisfaction dropped",
+      "body": "Hover a client's **Satisfaction** score to see what UniFi took points off for, such as **DNS Timeout** or **High Wi-Fi Retries**. The client's details show the same reasons beside its score.\n\nWith AP Telemetry, each reason also shows its own score, which UniFi Network does not show.",
+      "placement": "bottom"
+    }
+  ]
+}

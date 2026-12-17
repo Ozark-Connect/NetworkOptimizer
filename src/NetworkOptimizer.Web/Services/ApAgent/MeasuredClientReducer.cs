@@ -77,6 +77,8 @@ public static class MeasuredClientReducer
                 TxRate = Positive(row.TxRateKbps),
                 RxRate = Positive(row.RxRateKbps),
                 Satisfaction = row.Satisfaction,
+                SatisfactionReason = row.SatisfactionReason,
+                SatisfactionSubscores = NetworkOptimizer.WiFi.Helpers.SatisfactionReasons.Parse(row.SatisfactionSubscores),
                 ObservedBands = BandsFor(clientMac, observedBands),
             };
 
