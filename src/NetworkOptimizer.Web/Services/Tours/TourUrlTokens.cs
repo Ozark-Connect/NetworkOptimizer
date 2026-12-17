@@ -32,7 +32,13 @@ public static class TourUrlTokens
     /// </summary>
     public const string WiredClientIp = "wired-client-ip";
 
-    private static readonly string[] Names = [WifiClientIp, ClientIp, WiredClientIp];
+    /// <summary>
+    /// The MAC of the online wireless client with the lowest UniFi satisfaction below 100, one UniFi gives
+    /// a reason for first. Nothing when every client scores 100.
+    /// </summary>
+    public const string LowestSatisfactionClientMac = "lowest-satisfaction-client-mac";
+
+    private static readonly string[] Names = [WifiClientIp, ClientIp, WiredClientIp, LowestSatisfactionClientMac];
 
     /// <summary>One placeholder as it appears in a url.</summary>
     /// <param name="Placeholder">The literal text to substitute, braces included.</param>
@@ -158,6 +164,7 @@ public sealed class TourUrlTokenResolver
                 TourUrlTokens.WifiClientIp => await ClientIpAsync(siteSlug, wirelessOnly: true),
                 TourUrlTokens.ClientIp => await ClientIpAsync(siteSlug, wirelessOnly: false),
                 TourUrlTokens.WiredClientIp => await WiredClientIpAsync(siteSlug),
+                TourUrlTokens.LowestSatisfactionClientMac => await LowestSatisfactionClientMacAsync(siteSlug),
                 _ => null,
             };
         }
@@ -262,6 +269,46 @@ public sealed class TourUrlTokenResolver
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Tour could not resolve a wired client for site {Site}", siteSlug);
+            return null;
+        }
+    }
+
+    /// <summary>A client in the running for <see cref="TourUrlTokens.LowestSatisfactionClientMac"/>.</summary>
+    /// <param name="Mac">The client's MAC.</param>
+    /// <param name="Satisfaction">UniFi's satisfaction score.</param>
+    /// <param name="Reason">UniFi's satisfaction_reason bitmask.</param>
+    public readonly record struct SatisfactionCandidate(string Mac, int? Satisfaction, int? Reason);
+
+    /// <summary>
+    /// The client a satisfaction-reasons step should open: the lowest score below 100, preferring one UniFi
+    /// names a reason for, since a score without one has nothing extra to show.
+    /// </summary>
+    public static string? PickLowestSatisfaction(IReadOnlyList<SatisfactionCandidate> candidates) =>
+        candidates
+            .Where(c => c.Satisfaction is < 100)
+            .OrderByDescending(c => NetworkOptimizer.WiFi.Helpers.SatisfactionReasons.From(c.Reason, null).Count > 0)
+            .ThenBy(c => c.Satisfaction)
+            .ThenBy(c => c.Mac, StringComparer.Ordinal)
+            .Select(c => c.Mac)
+            .FirstOrDefault();
+
+    private async Task<string?> LowestSatisfactionClientMacAsync(string siteSlug)
+    {
+        try
+        {
+            var connection = _connections.GetFor(siteSlug);
+            if (!connection.IsConnected || connection.Client == null)
+                return null;
+
+            var clients = await connection.Client.GetClientsAsync() ?? new List<UniFiClientResponse>();
+            return PickLowestSatisfaction(clients
+                .Where(c => !c.IsWired && !string.IsNullOrEmpty(c.Mac))
+                .Select(c => new SatisfactionCandidate(c.Mac.ToLowerInvariant(), c.Satisfaction, c.SatisfactionReason))
+                .ToList());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Tour could not resolve a low-satisfaction client for site {Site}", siteSlug);
             return null;
         }
     }

@@ -94,4 +94,42 @@ public class TourUrlTokenResolverTests
         Assert.Equal(TourUrlTokens.WiredClientIp, use.Name);
         Assert.True(use.Required);
     }
+
+    [Fact]
+    public void LowestSatisfaction_PrefersAClientWithANamedReason()
+    {
+        var pick = PickLowestSatisfaction(new[]
+        {
+            new SatisfactionCandidate("00:11:22:33:44:01", 40, Reason: null),
+            new SatisfactionCandidate("00:11:22:33:44:02", 60, Reason: 1024),
+            new SatisfactionCandidate("00:11:22:33:44:03", 99, Reason: 2),
+        });
+        Assert.Equal("00:11:22:33:44:02", pick);
+    }
+
+    [Fact]
+    public void LowestSatisfaction_FallsBackToTheLowestScore()
+    {
+        var pick = PickLowestSatisfaction(new[]
+        {
+            new SatisfactionCandidate("00:11:22:33:44:01", 90, Reason: 0),
+            new SatisfactionCandidate("00:11:22:33:44:02", 70, Reason: 1 << 13),
+        });
+        Assert.Equal("00:11:22:33:44:02", pick);
+    }
+
+    [Fact]
+    public void LowestSatisfaction_NothingWhenEveryClientScores100()
+    {
+        Assert.Null(PickLowestSatisfaction(new[]
+        {
+            new SatisfactionCandidate("00:11:22:33:44:01", 100, Reason: 0),
+            new SatisfactionCandidate("00:11:22:33:44:02", null, Reason: null),
+        }));
+    }
+
+    [Fact]
+    public void LowestSatisfaction_DropsTheStepWhenUnresolved() =>
+        Assert.Null(Fill("/wifi-optimizer?tab=client&client={!lowest-satisfaction-client-mac}",
+            new Dictionary<string, string?> { ["lowest-satisfaction-client-mac"] = null }));
 }
