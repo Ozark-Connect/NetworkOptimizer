@@ -124,7 +124,7 @@
                             <th class="sortable hide-mobile @GetSortClass("Ssid")" @onclick='() => SetSort("Ssid")'>SSID</th>
                             <th class="sortable @GetSortClass("Band")" @onclick='() => SetSort("Band")'>Band</th>
                             <th class="sortable @GetSortClass("Signal")" @onclick='() => SetSort("Signal")'>Signal</th>
-                            <th class="sortable hide-mobile @GetSortClass("Satisfaction")" data-tour="wifi-client-satisfaction" @onclick='() => SetSort("Satisfaction")'>Satisfaction</th>
+                            <th class="sortable hide-mobile @GetSortClass("Satisfaction")" @onclick='() => SetSort("Satisfaction")'>Satisfaction</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -253,7 +253,7 @@
                     }
                     @if (ShownSatisfaction(_selectedClient) is { } satisfaction)
                     {
-                        <div class="info-item">
+                        <div class="info-item" data-tour="wifi-client-satisfaction">
                             <span class="info-label">Satisfaction:</span>
                             <span class="info-value @SatisfactionClass(_selectedClient)">@satisfaction%</span>
                             @if (ShownReasons(_selectedClient) is { Count: > 0 } reasons)
