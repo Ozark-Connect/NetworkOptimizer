@@ -1100,11 +1100,10 @@ else
                                         }
                                         <td class="hide-mobile">@note@for (var g = 0; g < during.Count; g++)
                                             {
-                                                @(note.Length > 0 || g > 0 ? " · " : "")@during[g].Label
-                                                @foreach (var t in during[g].Tests.Where(t => t.ResultId > 0))
+                                                @(note.Length > 0 || g > 0 ? " · " : "")<span class="lan-health-out-link">@during[g].Label@foreach (var t in during[g].Tests.Where(t => t.ResultId > 0))
                                                 {
-                                                    @(" ")<a href="@SpeedTestHref(t)" data-tooltip="View this speed test"><LinkOutIcon Size="13" /></a>
-                                                }
+                                                    <a href="@SpeedTestHref(t)" data-tooltip="View this speed test"><LinkOutIcon Size="13" /></a>
+                                                }</span>
                                             }</td>
                                     </tr>
                                 }
