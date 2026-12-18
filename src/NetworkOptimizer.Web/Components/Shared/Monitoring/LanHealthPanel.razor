@@ -1041,7 +1041,13 @@ else
         <div class="card">
             <div class="card-header"><h2 class="card-title">Timeline (@RangeLabel)</h2></div>
             <div class="card-body">
-                @{ var timeline = l.Incidents.Where(i => i.Kind != IncidentKind.DiscardBurst).OrderByDescending(i => i.Start).Take(200).ToList(); }
+                @{
+                    var timeline = l.Incidents.Where(i => i.Kind != IncidentKind.DiscardBurst).OrderByDescending(i => i.Start).Take(200).ToList();
+                    // Load is read only for Error bursts: the column shows only when the window has one.
+                    var showLoad = timeline.Any(i => i.Kind == IncidentKind.ErrorBurst);
+                    var loadDownTip = $"{link.Upstream.DeviceName} to {link.Downstream.DeviceName}";
+                    var loadUpTip = $"{link.Downstream.DeviceName} to {link.Upstream.DeviceName}";
+                }
                 @if (timeline.Count > 0) {<div id="lan-health-timeline" class="lan-health-timeline-chart"></div>}
                 @if (timeline.Count == 0)
                 {
@@ -1051,22 +1057,43 @@ else
                 {
                     <div class="table-responsive">
                         <table class="data-table">
-                            <thead><tr><th>Time</th><th>Event</th><th>Seen By</th><th class="hide-mobile">Note</th></tr></thead>
+                            <thead><tr><th>Time</th><th>Event</th><th>Seen By</th>@if (showLoad) {<th class="hide-mobile">Load</th>}<th class="hide-mobile">Note</th></tr></thead>
                             <tbody>
                                 @foreach (var i in timeline)
                                 {
+                                    var at = i.ErrorsAt ?? i.At;
+                                    var note = Note(i);
+                                    var during = i.IsExplained ? new List<LinkSpeedTest>() : l.SpeedTests.Where(t => ReferenceEquals(t.MarkedBy, i)).OrderBy(t => t.At).ToList();
                                     <tr class="@(i.IsExplained ? "lan-health-explained" : "")">
-                                        <td>@if (i.SeenBy.Contains(LinkSource.FabricProbe) && _link is { } pl && ProbeHref(pl, i.At, TimeSpan.FromMinutes(15)) is { } th)
+                                        <td>@if (i.SeenBy.Contains(LinkSource.FabricProbe) && _link is { } pl && ProbeHref(pl, at, TimeSpan.FromMinutes(15)) is { } th)
                                             {
-                                                <a href="@th" data-tooltip="View the Latency Target at this time">@TimeFormatHelper.FormatLocalDateTime(i.At, DisplayTime.Zone, DisplayTime.Format)</a>
+                                                <a href="@th" data-tooltip="View the Latency Target at this time">@TimeFormatHelper.FormatLocalDateTime(at, DisplayTime.Zone, DisplayTime.Format)</a>
                                             }
                                             else
                                             {
-                                                @TimeFormatHelper.FormatLocalDateTime(i.At, DisplayTime.Zone, DisplayTime.Format)
+                                                @TimeFormatHelper.FormatLocalDateTime(at, DisplayTime.Zone, DisplayTime.Format)
                                             }</td>
                                         <td>@EventLabel(i)@(i.Explained is ExplainReason er ? $" ({ShortReason(er, i.ExplainedDetail)})" : "")</td>
                                         <td>@string.Join(" · ", i.SeenBy.Select(s => SourceName(s, link)))</td>
-                                        <td class="hide-mobile">@Note(i)</td>
+                                        @if (showLoad)
+                                        {
+                                            <td class="lan-health-load hide-mobile">@if (i.LoadDownBps != null || i.LoadUpBps != null)
+                                                {
+                                                    <span class="speed-down" data-tooltip="@loadDownTip">↓ @(i.LoadDownBps is double ld ? DisplayFormatters.FormatRate(ld) : "-")</span> <span class="speed-up" data-tooltip="@loadUpTip">↑ @(i.LoadUpBps is double lu ? DisplayFormatters.FormatRate(lu) : "-")</span>
+                                                }
+                                                else if (i.Kind == IncidentKind.ErrorBurst)
+                                                {
+                                                    @("-")
+                                                }</td>
+                                        }
+                                        <td class="hide-mobile">@note@if (during.Count > 0)
+                                            {
+                                                @(note.Length > 0 ? " · " : "")@(during.Count == 1 ? "During a speed test" : $"During {Pluralize(during.Count, "speed test")}")
+                                                @foreach (var t in during.Where(t => t.ResultId > 0))
+                                                {
+                                                    @(" ")<a href="@SpeedTestHref(t)" data-tooltip="View this speed test"><LinkOutIcon Size="13" /></a>
+                                                }
+                                            }</td>
                                     </tr>
                                 }
                             </tbody>

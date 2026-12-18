@@ -334,17 +334,13 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
     }
 
     /// <summary>Raw readings of a few fields on one device's ports, for a link's timeline. Bounded by the caller to one link and a few days.</summary>
+    /// <param name="portKeys">When given, only series whose if_name or port_id is one of these: one port, not a whole switch.</param>
     public async Task<IReadOnlyList<(DateTime Time, string IfName, string PortId, string Field, double Value)>> QueryLanPortRawAsync(
-        string deviceMac, DateTime from, DateTime to, IReadOnlyList<string> fields, CancellationToken ct = default)
+        string deviceMac, DateTime from, DateTime to, IReadOnlyList<string> fields, CancellationToken ct = default,
+        IReadOnlyCollection<string>? portKeys = null)
     {
         if (!IsConfigured || fields.Count == 0) return Array.Empty<(DateTime, string, string, string, double)>();
-        var fieldFilter = string.Join(" or ", fields.Select(f => $"r._field == {FluxLiteral.Quote(f)}"));
-        var flux = $@"
-from(bucket: {FluxLiteral.Quote(_bucket)})
-  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
-  |> filter(fn: (r) => r._measurement == ""interface_counters"" and r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
-  |> filter(fn: (r) => {fieldFilter})
-";
+        var flux = LanPortRawFlux(_bucket, deviceMac, from, to, fields, portKeys);
         var results = new List<(DateTime, string, string, string, double)>();
         await foreach (var record in QueryFluxAsync(flux, ct))
         {
@@ -354,5 +350,23 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
                 record.GetValueByKey("port_id") as string ?? "", record.GetField() ?? "", d));
         }
         return results.OrderBy(r => r.Item1).ToList();
+    }
+
+    internal static string LanPortRawFlux(string? bucket, string deviceMac, DateTime from, DateTime to, IReadOnlyList<string> fields,
+        IReadOnlyCollection<string>? portKeys)
+    {
+        var fieldFilter = string.Join(" or ", fields.Select(f => $"r._field == {FluxLiteral.Quote(f)}"));
+        var flux = $@"
+from(bucket: {FluxLiteral.Quote(bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""interface_counters"" and r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
+  |> filter(fn: (r) => {fieldFilter})
+";
+        if (portKeys is { Count: > 0 })
+        {
+            var keys = string.Join(" or ", portKeys.Distinct().Select(k => $"r.if_name == {FluxLiteral.Quote(k)} or r.port_id == {FluxLiteral.Quote(k)}"));
+            flux += $"  |> filter(fn: (r) => {keys})\n";
+        }
+        return flux;
     }
 }

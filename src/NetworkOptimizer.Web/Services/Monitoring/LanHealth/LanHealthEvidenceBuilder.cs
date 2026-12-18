@@ -462,7 +462,7 @@ public static class LanHealthEvidenceBuilder
                 && string.Equals(e.DeviceMac, link.Downstream.DeviceMac, StringComparison.OrdinalIgnoreCase)
                 && !x.Explain.Any(w => e.Time >= w.Start && e.Time <= w.End
                     && (w.DeviceMac.Length == 0 || string.Equals(w.DeviceMac, link.Downstream.DeviceMac, StringComparison.OrdinalIgnoreCase)))),
-            IncidentsJson = Trim(LanHealthIncidentJson.Serialize(incidents), 16000),
+            IncidentsJson = StoredIncidents(incidents),
             CoverageJson = Trim(JsonSerializer.Serialize(LinkEventAligner.Coverage(incidents, distinctObservers)
                 .Select(c => new LanHealthIncidentJson.CoverageDto((int)c.Source, c.Caught, c.Total, c.Observing))), 2000),
             Version = version,
@@ -481,7 +481,7 @@ public static class LanHealthEvidenceBuilder
         LinkRecord link, IReadOnlyList<PortFieldStats> ports, IReadOnlyDictionary<(string, string), int> nameMap)
     {
         var up = SeriesFor(link.Upstream, ports, nameMap);
-        var downIf = link.Downstream.IsAccessPoint && link.Kind == LinkKind.FabricWired && string.IsNullOrEmpty(link.Downstream.IfName) ? "eth0" : null;
+        var downIf = DownstreamExtraIfName(link);
         var down = link.Kind == LinkKind.FabricWired ? SeriesFor(link.Downstream, ports, nameMap, downIf) : new EndSeries();
         var chipSpeed = up.Rows.Where(r => IsChip(r) && r.Field == InfluxFieldNames.ChipLinkSpeedMbps)
             .Select(r => r.Max).OfType<double>().DefaultIfEmpty(0).Max();
@@ -490,6 +490,32 @@ public static class LanHealthEvidenceBuilder
         if (!chipHere) up.Rows.RemoveAll(r => r.PortId.StartsWith("swchip:", StringComparison.Ordinal));
         return (up, down, downIf, chipHere, chipHere && up.Has(InfluxFieldNames.ChipRxCrcErrors));
     }
+
+    /// <summary>A wired AP's uplink interface when the topology names none: its series are eth0's.</summary>
+    internal static string? DownstreamExtraIfName(LinkRecord link) =>
+        link.Downstream.IsAccessPoint && link.Kind == LinkKind.FabricWired && string.IsNullOrEmpty(link.Downstream.IfName) ? "eth0" : null;
+
+    /// <summary>
+    /// The if_name and port_id values <see cref="SeriesFor"/> can match for one end, so a raw read stays on that
+    /// port instead of the whole device.
+    /// </summary>
+    internal static List<string> PortKeys(LinkEnd end, IReadOnlyDictionary<(string Mac, string IfName), int> nameMap, string? extraIfName = null)
+    {
+        var keys = new List<string>();
+        foreach (var n in new[] { end.IfName, extraIfName }.Where(n => !string.IsNullOrEmpty(n)))
+            keys.AddRange([n!, $"swchip:{n}", $"apagent:{n}"]);
+        if (end.PortIdx is int idx)
+        {
+            keys.AddRange([$"pt:{idx}", $"Port {idx}"]);
+            if (!string.IsNullOrEmpty(end.PortName)) keys.Add(end.PortName);
+            keys.AddRange(nameMap.Where(kv => kv.Value == idx && string.Equals(kv.Key.Mac, end.DeviceMac, StringComparison.OrdinalIgnoreCase))
+                .Select(kv => kv.Key.IfName));
+        }
+        return keys.Distinct().ToList();
+    }
+
+    /// <summary>The stored form of a link hour's incidents.</summary>
+    internal static string? StoredIncidents(IReadOnlyList<LinkIncident> incidents) => Trim(LanHealthIncidentJson.Serialize(incidents), 16000);
 
     /// <summary>The interface_counters fields <see cref="ReceiveErrorsRose"/> reads.</summary>
     public static readonly string[] ReceiveErrorFields =
@@ -774,14 +800,19 @@ public static class MloRateJson
 /// <summary>The compact JSON a link hour stores its incidents and coverage in.</summary>
 public static class LanHealthIncidentJson
 {
-    public sealed record IncidentDto(DateTime S, DateTime E, int K, double? D, double C, int[] By, int[] Miss, int? X, string? Xd, int? Sp, double Err);
+    /// <summary>Ea, Ld, Lu: an Error burst's <see cref="LinkIncident.ErrorsAt"/> and load; absent on hours rolled before them.</summary>
+    public sealed record IncidentDto(DateTime S, DateTime E, int K, double? D, double C, int[] By, int[] Miss, int? X, string? Xd, int? Sp, double Err,
+        DateTime? Ea = null, double? Ld = null, double? Lu = null);
 
     public sealed record CoverageDto(int Source, int Caught, int Total, bool Observing);
+
+    private static readonly JsonSerializerOptions WriteOptions = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
     public static string Serialize(IReadOnlyList<LinkIncident> incidents) =>
         JsonSerializer.Serialize(incidents.Take(200).Select(i => new IncidentDto(i.Start, i.End, (int)i.Kind, i.DownSeconds, i.Count,
             i.SeenBy.Select(s => (int)s).ToArray(), i.MissedBy.Select(s => (int)s).ToArray(),
-            i.Explained is { } x ? (int)x : null, i.ExplainedDetail, i.SpeedAfterMbps, i.AttachedErrors)));
+            i.Explained is { } x ? (int)x : null, i.ExplainedDetail, i.SpeedAfterMbps, i.AttachedErrors,
+            i.ErrorsAt, i.LoadDownBps is double ld ? Math.Round(ld) : null, i.LoadUpBps is double lu ? Math.Round(lu) : null)), WriteOptions);
 
     public static List<LinkIncident> Deserialize(string? json)
     {
@@ -801,6 +832,9 @@ public static class LanHealthIncidentJson
                     ExplainedDetail = d.Xd,
                     SpeedAfterMbps = d.Sp,
                     AttachedErrors = d.Err,
+                    ErrorsAt = d.Ea is DateTime ea ? DateTime.SpecifyKind(ea, DateTimeKind.Utc) : null,
+                    LoadDownBps = d.Ld,
+                    LoadUpBps = d.Lu,
                 };
                 foreach (var s in d.By) i.SeenBy.Add((LinkSource)s);
                 foreach (var s in d.Miss) i.MissedBy.Add((LinkSource)s);

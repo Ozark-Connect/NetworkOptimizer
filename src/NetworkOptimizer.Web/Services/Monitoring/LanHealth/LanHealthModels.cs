@@ -159,6 +159,14 @@ public sealed class LinkIncident
     /// <summary>How many occurrences this incident stands for (a counter delta of 3 with no precise source is one incident of 3).</summary>
     public double Count { get; set; } = 1;
     public int? SpeedAfterMbps { get; set; }
+    /// <summary>An Error burst's first counter reading that rose: the burst itself spans its hour.</summary>
+    public DateTime? ErrorsAt { get; set; }
+    /// <summary>
+    /// The link's peak load in each direction just before an Error burst's counters rose (down is upstream toward
+    /// downstream), in bps. Context only: a burst under load is still a fault, never explained by it.
+    /// </summary>
+    public double? LoadDownBps { get; set; }
+    public double? LoadUpBps { get; set; }
 
     public bool IsExplained => Explained != null;
 
