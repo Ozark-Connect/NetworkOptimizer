@@ -5,7 +5,7 @@ namespace NetworkOptimizer.UniFi.Models;
 
 /// <summary>
 /// A policy-based route from v2 trafficroutes: which devices' traffic, to which destinations,
-/// leaves by which network. Only the fields monitoring reads are modelled.
+/// leaves by which network. Only the fields monitoring and the Security Audit read are modeled.
 /// </summary>
 [VendorSpecific("UniFi", "v2/api/site/{site}/trafficroutes")]
 public class UniFiTrafficRouteResponse
@@ -42,6 +42,25 @@ public class UniFiTrafficRouteResponse
 
     [JsonPropertyName("target_devices")]
     public List<UniFiTrafficRouteTargetDevice> TargetDevices { get; set; } = new();
+
+    /// <summary>The addresses and subnets an "IP" route matches.</summary>
+    [JsonPropertyName("ip_addresses")]
+    [JsonConverter(typeof(FlexibleObjectListConverter<UniFiTrafficRouteIpEntry>))]
+    public List<UniFiTrafficRouteIpEntry>? IpAddresses { get; set; }
+}
+
+/// <summary>One address or subnet of an "IP" traffic route.</summary>
+[VendorSpecific("UniFi", "trafficroutes ip_addresses[]")]
+public class UniFiTrafficRouteIpEntry
+{
+    [JsonPropertyName("ip_or_subnet")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? IpOrSubnet { get; set; }
+
+    /// <summary>"v4" or "v6".</summary>
+    [JsonPropertyName("ip_version")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? IpVersion { get; set; }
 }
 
 /// <summary>One device a traffic route applies to, or the marker that it applies to all of them.</summary>
@@ -51,7 +70,14 @@ public class UniFiTrafficRouteTargetDevice
     [JsonPropertyName("client_mac")]
     public string? ClientMac { get; set; }
 
-    /// <summary>"CLIENT" names a MAC in <see cref="ClientMac"/>; "ALL_CLIENTS" names every device.</summary>
+    /// <summary>
+    /// "CLIENT" names a MAC in <see cref="ClientMac"/>; "NETWORK" names a network in <see cref="NetworkId"/>;
+    /// "ALL_CLIENTS" names every device.
+    /// </summary>
     [JsonPropertyName("type")]
     public string? Type { get; set; }
+
+    [JsonPropertyName("network_id")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? NetworkId { get; set; }
 }

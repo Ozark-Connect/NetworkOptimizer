@@ -53,6 +53,10 @@ public sealed class AuditConfigInputs
     [AuditInputCollection("firewall_zone")]
     public List<UniFiFirewallZone>? FirewallZones { get; init; }
 
+    /// <summary>v2 trafficroutes (Policy-Based Routes).</summary>
+    [AuditInputCollection("trafficroute")]
+    public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
+
     /// <summary>Configured port forwards; live UPnP mappings are added by the comparison.</summary>
     [AuditInputCollection("portforward")]
     public List<UniFiPortForwardRule>? PortForwardRules { get; init; }
@@ -157,6 +161,7 @@ public partial class AuditService
                 PortForwardRules = [.. config.PortForwardRules ?? [], .. upnpMappings],
                 NetworkConfigs = config.NetworkConfigs,
                 FirewallZones = config.FirewallZones,
+                TrafficRoutes = config.TrafficRoutes,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
             });
             return ConvertAuditResult(result, options);

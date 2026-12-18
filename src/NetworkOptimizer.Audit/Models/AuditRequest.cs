@@ -179,6 +179,11 @@ public class AuditRequest
     public List<UniFiPortAutomation>? PortAutomations { get; init; }
 
     /// <summary>
+    /// Optional: Policy-Based Routes from v2 trafficroutes, for the VPN Kill Switch check.
+    /// </summary>
+    public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
+
+    /// <summary>
     /// Optional: User overrides for network purpose classification.
     /// Keys are UniFi network IDs, values are NetworkPurpose enum names (e.g., "IoT", "Guest").
     /// Overrides are applied after VlanAnalyzer extraction in Phase 1.
