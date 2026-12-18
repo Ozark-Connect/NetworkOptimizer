@@ -21556,6 +21556,7 @@ tr.stats-row-filtered {
 .lan-health .lan-health-row:hover { background: var(--bg-hover); }
 .lan-health .lan-health-excluded { opacity: 0.55; }
 .lan-health .lan-health-explained { color: var(--text-muted); }
+.lan-health .lan-health-load { white-space: nowrap; }
 .lan-health .lan-health-sub { color: var(--text-muted); font-size: 0.75rem; }
 /* A card's lead line above its table (Speed Tests, What Each Source Saw): room before the table. */
 .lan-health .card-body > p.lan-health-sub { margin: 0 0 0.75rem; }

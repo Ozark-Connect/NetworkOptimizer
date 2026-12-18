@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 37;
+    public const int Version = 38;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -390,11 +390,64 @@ public sealed class LanHealthEngine
             Reboots = reboots,
             PortInsightsAvailable = PortInsightsAvailable,
         };
-        var rows = topology.Links
-            .Select(l => LanHealthEvidenceBuilder.BuildHour(l, inputs, topology.DownstreamToLink, topology.SubtreeAps, Version).Row)
+        var hours = topology.Links
+            .Select(l => LanHealthEvidenceBuilder.BuildHour(l, inputs, topology.DownstreamToLink, topology.SubtreeAps, Version))
             .ToList();
+        await AttachBurstLoadAsync(hour, to, topology, hours, ct);
+        var rows = hours.Select(h => h.Row).ToList();
         await MarkMeshSignalBasisAsync(hour, to, topology, rows, rebootsTask.Result, ct);
         return rows;
+    }
+
+    /// <summary>
+    /// Times each Error burst to the reading its counter rose at, with the link's load just before, from raw readings
+    /// of that link's ports only. Up to <see cref="LanHealthBurstLoad.MaxLinksPerHour"/> links an hour.
+    /// </summary>
+    private async Task AttachBurstLoadAsync(DateTime hour, DateTime to, Topology topology, List<LanHealthEvidenceBuilder.LinkHour> hours, CancellationToken ct)
+    {
+        var influx = _influx();
+        var links = 0;
+        foreach (var h in hours.Where(h => h.Incidents.Any(i => i.Kind == IncidentKind.ErrorBurst)))
+        {
+            if (++links > LanHealthBurstLoad.MaxLinksPerHour) break;
+            var link = h.Evidence.Link;
+            try
+            {
+                // From a little before the hour, so a rise at its first reading has the reading before it.
+                var errors = await ReadEndsAsync(influx, link, hour - LanHealthBurstLoad.LeadIn, to, LanHealthEvidenceBuilder.ReceiveErrorFields, topology.NameMap, ct);
+                var rises = new Dictionary<LinkSide, List<LanHealthBurstLoad.Rise>>();
+                foreach (var side in h.Incidents.Where(i => i.Kind == IncidentKind.ErrorBurst).Select(LanHealthBurstLoad.SideOf).OfType<LinkSide>().Distinct())
+                    rises[side] = LanHealthBurstLoad.Rises(link, side, errors, topology.NameMap).Where(r => r.At >= hour && r.At < to).ToList();
+                var all = rises.Values.SelectMany(r => r).ToList();
+                if (all.Count == 0) continue;
+                var (from, until) = LanHealthBurstLoad.RateSpan(all);
+                var rates = await ReadEndsAsync(influx, link, from, until, LanHealthBurstLoad.RateFields, topology.NameMap, ct);
+                if (LanHealthBurstLoad.Attach(link, h.Incidents, rises, rates, topology.NameMap))
+                    h.Row.IncidentsJson = LanHealthEvidenceBuilder.StoredIncidents(h.Incidents);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "LAN Health: Error burst load for {Link} failed", link.Id);
+            }
+        }
+    }
+
+    /// <summary>Raw readings of <paramref name="fields"/> on the link's own ports, as one-sample windows.</summary>
+    private static async Task<List<MonitoringInfluxClient.PortFieldStats>> ReadEndsAsync(MonitoringInfluxClient influx, LinkRecord link,
+        DateTime from, DateTime to, IReadOnlyList<string> fields, IReadOnlyDictionary<(string, string), int> nameMap, CancellationToken ct)
+    {
+        var samples = new List<MonitoringInfluxClient.PortFieldStats>();
+        var ends = new List<(LinkEnd End, string? Extra)> { (link.Upstream, null) };
+        if (link.Kind == LinkKind.FabricWired) ends.Add((link.Downstream, LanHealthEvidenceBuilder.DownstreamExtraIfName(link)));
+        foreach (var (end, extra) in ends)
+        {
+            if (!end.IsUniFi || end.DeviceMac.Length == 0) continue;
+            var keys = LanHealthEvidenceBuilder.PortKeys(end, nameMap, extra);
+            if (keys.Count == 0) continue;
+            var raw = await influx.QueryLanPortRawAsync(end.DeviceMac, from, to, fields, ct, keys);
+            samples.AddRange(raw.Select(r => LanHealthBurstLoad.Sample(r.Time, end.DeviceMac, r.IfName, r.PortId, r.Field, r.Value)));
+        }
+        return samples;
     }
 
     /// <summary>How far back a booted device's previous firmware is looked up.</summary>
