@@ -47,6 +47,13 @@ public class UniFiTrafficRouteResponse
     [JsonPropertyName("ip_addresses")]
     [JsonConverter(typeof(FlexibleObjectListConverter<UniFiTrafficRouteIpEntry>))]
     public List<UniFiTrafficRouteIpEntry>? IpAddresses { get; set; }
+
+    /// <summary>
+    /// The start-end ranges an "IP" route matches. Only the count is read: no capture with an entry exists yet,
+    /// so the element shape is unknown and stays raw.
+    /// </summary>
+    [JsonPropertyName("ip_ranges")]
+    public List<System.Text.Json.JsonElement>? IpRanges { get; set; }
 }
 
 /// <summary>One address or subnet of an "IP" traffic route.</summary>

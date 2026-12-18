@@ -109,6 +109,8 @@ public static class VpnKillSwitchAnalyzer
     {
         entries = null;
         if (!Is(route.MatchingTarget, "IP")) return true;
+        // Ranges are not read, so a route with any is judged like a domain route: only a WAN-wide Block covers it.
+        if (route.IpRanges is { Count: > 0 }) return true;
         entries = (route.IpAddresses ?? []).Where(e => !string.IsNullOrWhiteSpace(e.IpOrSubnet)).ToList();
         return entries.Any(e => !NetworkUtilities.IsPrivateIpAddress(BaseAddress(e.IpOrSubnet!)));
     }

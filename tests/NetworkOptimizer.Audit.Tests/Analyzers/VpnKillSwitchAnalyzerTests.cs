@@ -288,6 +288,19 @@ public class VpnKillSwitchAnalyzerTests
     }
 
     [Fact]
+    public void IpRouteWithRanges_NeedsAWanWideBlock()
+    {
+        // The range entry's shape is a placeholder: only the count is read.
+        var withRange = Route(matching: "IP").Replace("\"ip_addresses\":[]",
+            "\"ip_addresses\":[],\"ip_ranges\":[{\"start\":\"203.0.113.10\",\"stop\":\"203.0.113.50\"}]");
+        var blockHosts = BlockToWans([Fiber]).Replace("\"matching_target\":\"NETWORK\"", "\"matching_target\":\"IP\",\"ips\":[\"203.0.113.0/24\"]");
+
+        Run(withRange).Should().ContainSingle();
+        Run(withRange, blockHosts).Should().ContainSingle();
+        Run(withRange, BlockToWans([Fiber, Starlink])).Should().BeEmpty();
+    }
+
+    [Fact]
     public void ClientRoute_IsProtectedByABlockOnThatClient()
     {
         var client = $$"""{"type":"CLIENT","client_mac":"{{LaptopMac}}"}""";
