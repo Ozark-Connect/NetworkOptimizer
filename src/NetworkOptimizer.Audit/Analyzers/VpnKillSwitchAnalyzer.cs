@@ -39,7 +39,7 @@ public static class VpnKillSwitchAnalyzer
         /// WAN network groups ("WAN", "WAN2") the gateway has an interface for; null when unknown, which checks every
         /// enabled WAN. A WAN record outside it (UniFi Network's unused default WAN profile) carries no traffic.
         /// </summary>
-        public IReadOnlySet<string>? ActiveWanGroups { get; init; }
+        public IReadOnlySet<string>? LiveWanGroups { get; init; }
         /// <summary>The UniFi Network application version, or null when unknown.</summary>
         public string? NetworkApplicationVersion { get; init; }
         /// <summary>The gateway's name, which the finding is filed under.</summary>
@@ -61,7 +61,7 @@ public static class VpnKillSwitchAnalyzer
         var vpnClients = configs.Where(n => Is(n.Purpose, "vpn-client"))
             .ToDictionary(n => n.Id, StringComparer.OrdinalIgnoreCase);
         var wans = configs.Where(n => n.Enabled && Is(n.Purpose, "wan")
-            && (input.ActiveWanGroups == null || string.IsNullOrEmpty(n.WanNetworkgroup) || input.ActiveWanGroups.Contains(n.WanNetworkgroup)))
+            && (input.LiveWanGroups == null || string.IsNullOrEmpty(n.WanNetworkgroup) || input.LiveWanGroups.Contains(n.WanNetworkgroup)))
             .ToList();
         if (vpnClients.Count == 0 || wans.Count == 0) return issues;
         var zoneRules = rules.Where(r => string.Equals(r.DestinationZoneId, ext, StringComparison.OrdinalIgnoreCase)).ToList();

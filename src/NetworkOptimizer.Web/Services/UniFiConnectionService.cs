@@ -2076,6 +2076,16 @@ public class UniFiConnectionService : IUniFiClientProvider, IDisposable
     /// summing contract) - they resolve their one WAN via
     /// <see cref="GetWanInterfacesForGroupAsync"/>.
     /// </summary>
+    /// <summary>
+    /// The WAN network groups ("WAN", "WAN2") the gateway has an interface for, from <see cref="GetAllWanInterfacesAsync"/>;
+    /// null when none can be read, which callers treat as every WAN. A WAN record outside it (UniFi Network's unused
+    /// default WAN profile) carries no traffic.
+    /// </summary>
+    public async Task<IReadOnlySet<string>?> GetLiveWanGroupsAsync(CancellationToken ct = default) =>
+        await GetAllWanInterfacesAsync(ct) is { Count: > 0 } wans
+            ? wans.Select(w => w.NetworkGroup).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+
     public async Task<List<PrimaryWanInterfaces>> GetAllWanInterfacesAsync(CancellationToken ct = default)
     {
         var results = new List<PrimaryWanInterfaces>();

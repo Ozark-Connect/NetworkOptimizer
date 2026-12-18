@@ -66,7 +66,7 @@ public class VpnKillSwitchAnalyzerTests
 
     private static List<AuditIssue> Run(string route, string[] policies, string? version, string? externalZone = External,
         Dictionary<string, (string, string?)>? clients = null, bool withDefaults = true,
-        IReadOnlySet<string>? activeWanGroups = null)
+        IReadOnlySet<string>? liveWanGroups = null)
     {
         var parser = new FirewallRuleParser(NullLogger<FirewallRuleParser>.Instance);
         using var doc = JsonDocument.Parse($"[{string.Join(",", withDefaults ? policies.Append(DefaultAllow) : policies)}]");
@@ -83,7 +83,7 @@ public class VpnKillSwitchAnalyzerTests
             },
             ZoneNames = new Dictionary<string, string> { [Internal] = "Internal", [External] = "External" },
             NetworkApplicationVersion = version,
-            ActiveWanGroups = activeWanGroups,
+            LiveWanGroups = liveWanGroups,
         });
     }
 
@@ -234,10 +234,10 @@ public class VpnKillSwitchAnalyzerTests
         // UniFi Network keeps a default WAN2 profile on gateways with nothing assigned to it.
         var onlyWan1 = new HashSet<string>(["WAN"], StringComparer.OrdinalIgnoreCase);
 
-        var issue = Run(Route(), [], "11.2.50", activeWanGroups: onlyWan1).Should().ContainSingle().Subject;
+        var issue = Run(Route(), [], "11.2.50", liveWanGroups: onlyWan1).Should().ContainSingle().Subject;
 
         ((List<string>)issue.Metadata!["wans"]).Should().Equal("Fiber");
-        Run(Route(), [BlockToWans([Fiber])], "11.2.50", activeWanGroups: onlyWan1).Should().BeEmpty();
+        Run(Route(), [BlockToWans([Fiber])], "11.2.50", liveWanGroups: onlyWan1).Should().BeEmpty();
     }
 
     [Fact]

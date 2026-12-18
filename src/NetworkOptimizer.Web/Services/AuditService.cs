@@ -1817,7 +1817,7 @@ public partial class AuditService : IAuditScanService
             {
                 _logger.LogWarning(ex, "Failed to fetch Policy-Based Routes");
             }
-            var activeWanGroups = await ActiveWanGroupsAsync();
+            var liveWanGroups = await LiveWanGroupsAsync();
 
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
@@ -1922,7 +1922,7 @@ public partial class AuditService : IAuditScanService
                 FirewallZones = firewallZones,
                 PortAutomations = portAutomations,
                 TrafficRoutes = trafficRoutes,
-                ActiveWanGroups = activeWanGroups,
+                LiveWanGroups = liveWanGroups,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
                 ThreatContext = threatContext,
                 GatewayFirewall = gatewayFirewall,
@@ -2003,13 +2003,11 @@ public partial class AuditService : IAuditScanService
     /// WAN network groups the gateway has an interface for, as Change Control reads them; null when unknown, which
     /// checks every enabled WAN.
     /// </summary>
-    private async Task<IReadOnlySet<string>?> ActiveWanGroupsAsync()
+    private async Task<IReadOnlySet<string>?> LiveWanGroupsAsync()
     {
         try
         {
-            return await _connectionService.GetAllWanInterfacesAsync() is { Count: > 0 } wans
-                ? wans.Select(w => w.NetworkGroup).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase)
-                : null;
+            return await _connectionService.GetLiveWanGroupsAsync();
         }
         catch (Exception ex)
         {

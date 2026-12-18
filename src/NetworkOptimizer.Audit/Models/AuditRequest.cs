@@ -187,7 +187,7 @@ public class AuditRequest
     /// Optional: WAN network groups ("WAN", "WAN2") the gateway has an interface for. Null when unknown: every enabled
     /// WAN record counts, including UniFi Network's unused default WAN profile.
     /// </summary>
-    public IReadOnlySet<string>? ActiveWanGroups { get; init; }
+    public IReadOnlySet<string>? LiveWanGroups { get; init; }
 
     /// <summary>
     /// Optional: User overrides for network purpose classification.
