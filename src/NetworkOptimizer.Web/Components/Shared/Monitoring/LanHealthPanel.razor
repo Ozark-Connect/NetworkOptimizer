@@ -734,7 +734,7 @@ else
                             : s >= LanHealthDetectors.SlowSpeedTestShare ? ("Normal", "isp-score-excellent")
                             : ("Below normal", "isp-score-poor");
                         var href = t.ResultId > 0 ? SpeedTestHref(t) : null;
-                        <tr class="@(href != null ? "lan-health-row-link" : "")" data-tooltip="@(href != null ? "View this speed test" : null)"
+                        <tr class="@(href != null ? "lan-health-row-link" : "")"
                             @onclick="() => { if (href != null) NavigationManager.NavigateTo(href); }">
                             <td>@TimeFormatHelper.FormatLocalDateTime(t.At, DisplayTime.Zone, DisplayTime.Format)</td>
                             <td>@(t.Device ?? "-")</td>
@@ -744,8 +744,8 @@ else
                             <td>
                                 @if (href != null)
                                 {
-                                    @* The row carries the tooltip and the click; the icon still marks the row as a link. *@
-                                    <a href="@href" @onclick:stopPropagation aria-label="View this speed test"><LinkOutIcon Size="13" /></a>
+                                    @* The row takes the click; the icon keeps its own tooltip and marks the row as a link. *@
+                                    <a href="@href" @onclick:stopPropagation data-tooltip="View this speed test"><LinkOutIcon Size="13" /></a>
                                 }
                             </td>
                         </tr>
