@@ -46,11 +46,15 @@ public sealed record MloRate(string Radio, int? Channel, int? WidthMhz, long Pea
 /// A speed test that crossed the link; the result id, device, and direction serve the link page's Speed Tests card.
 /// <paramref name="ErrorsDuring"/>: the link counted receive errors while the test ran, so an Error burst in its hour marks it.
 /// <paramref name="MarkedBy"/>: the incident that took the test out of the norm comparison, for the verdict's wording.
+/// <paramref name="Href"/>: the page that opens the result, set for a WAN Speed Test (it carries the result's WAN).
 /// </summary>
 public sealed record LinkSpeedTest(DateTime At, double DownMbps, double UpMbps, int? Retransmits, string Shape, string Kind, double? NormDownMbps, double? NormUpMbps, bool DuringIncident,
     int ResultId = 0, string? Device = null, NetworkOptimizer.Storage.Models.SpeedTestDirection Direction = NetworkOptimizer.Storage.Models.SpeedTestDirection.ServerToDevice,
-    int DurationSeconds = 10, bool ErrorsDuring = false, LinkIncident? MarkedBy = null)
+    int DurationSeconds = 10, bool ErrorsDuring = false, LinkIncident? MarkedBy = null, string? Href = null)
 {
+    /// <summary>A WAN Speed Test: it crossed the link at the WAN's speed, so it is context for an incident and never judges the link.</summary>
+    public bool IsWan => LanHealthSpeedTests.IsWanDirection(Direction);
+
     /// <summary>
     /// The span the test can have run in, a minute before and two after: <see cref="At"/> ends the first direction, and a
     /// merged bidirectional result runs its second direction after it. The UniFi port table shows a test's errors up to

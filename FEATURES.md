@@ -264,7 +264,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - Link page: **Both Ends**, **Timeline**, and **Next Steps** for every link (a port swap test, an EEE test when Energy Efficient Ethernet is on, the last port change, and the [Firmware Rollout](#firmware-rollout) upgrade the trouble or a mesh rate drop started after, with a link to roll it back in **Deploy Known Firmware**); a drop UniFi Network's own count missed names Link Debounce when it is on
   - A link no speed test crossed in the window shows the newest test that did in 30 days, judged against its normal but not scored
   - A link no speed test crossed links the test that would: [LAN Speed Test](#lan-speed-test) to the device behind it, preselected, or a [Client Speed Test](#client-speed-test) from the right side
-  - **Timeline** Error bursts show the reading their errors first showed in, the link's peak **Load** each way just before (so errors only at line rate read as such), and the speed test that ran then, linked; context only, never an explanation
+  - **Timeline** Error bursts show the reading their errors first showed in, the link's peak **Load** each way just before (so errors only at line rate read as such), and the speed test or WAN Speed Test that ran then, linked; context only, never an explanation
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
 - Alerts: **Link Flapping**, **Link Speed Degraded**, **Link Errors**, **Broadcast Storm**, **Unusual Link Utilization**; **Link Problems After Upgrade** when a clean link starts dropping or erroring after Firmware Rollout upgrades a device on it
 - Feeds Site Health's LAN factor and the Firmware Rollout health gate

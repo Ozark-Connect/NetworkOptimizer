@@ -455,6 +455,11 @@ public static class LanHealthReportBuilder
         };
     }
 
+    /// <summary>The WAN tests an incident marks, each with the incident that marked it.</summary>
+    internal static List<LinkSpeedTest> WanTestsDuring(IReadOnlyList<LinkSpeedTest>? tests, IReadOnlyList<LinkIncident> incidents) =>
+        tests == null ? [] : tests.Select(t => t with { MarkedBy = incidents.FirstOrDefault(i => MarksSpeedTest(i, t)) })
+            .Where(t => t.MarkedBy != null).OrderBy(t => t.At).ToList();
+
     /// <summary>The report over [from, to).</summary>
     public static LanHealthReport Build(
         IReadOnlyList<LinkRecord> links,
@@ -470,7 +475,8 @@ public static class LanHealthReportBuilder
         IReadOnlyDictionary<string, NetworkOptimizer.Diagnostics.Models.WanLinkSpeedHistory>? speedHistory = null,
         IReadOnlyDictionary<string, (SfpEnd Up, SfpEnd Down)>? sfpEnds = null,
         IReadOnlyDictionary<string, List<LinkChange>>? changes = null,
-        IReadOnlyList<RadioRateFinding>? radioRate = null)
+        IReadOnlyList<RadioRateFinding>? radioRate = null,
+        IReadOnlyDictionary<string, List<LinkSpeedTest>>? wanTests = null)
     {
         var report = new LanHealthReport { From = from, To = to, Ready = rows.Count > 0 };
         var evidence = new Dictionary<string, LinkEvidence>();
@@ -528,6 +534,8 @@ public static class LanHealthReportBuilder
                 MeshWorstSignalRadio = ev.MeshWorstSignalRadio,
                 MeshWorstSignalAtParent = ev.MeshWorstSignalAtParent,
                 SpeedTests = ev.SpeedTests.OrderByDescending(t => t.At).ToList(),
+                // Never in the evidence: a WAN test is Timeline context, never a reading of the link.
+                WanTestsDuring = WanTestsDuring(wanTests?.GetValueOrDefault(link.Id), incidents),
                 Sfp = sfpEnds != null && sfpEnds.TryGetValue(link.Id, out var ends) ? ends : null,
             };
             health.Score = health.Exclusion == ExclusionLevel.ExcludeFromScore ? 100 : LanHealthScorer.LinkScore(findings);

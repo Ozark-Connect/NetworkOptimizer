@@ -513,6 +513,9 @@ public sealed class LinkHealth
 
     /// <summary>The speed tests that crossed the link in the window, latest first, for the Speed Tests card.</summary>
     public List<LinkSpeedTest> SpeedTests { get; set; } = [];
+
+    /// <summary>WAN Speed Tests that crossed the link during one of its incidents, each with <see cref="LinkSpeedTest.MarkedBy"/> set: Timeline context only.</summary>
+    public List<LinkSpeedTest> WanTestsDuring { get; set; } = [];
     /// <summary>When no test crossed the link in the window, the newest that did in 30 days: shown only, never scored.</summary>
     public LinkSpeedTest? NewestEarlierTest { get; set; }
     /// <summary>The test that would cross the link, for the Speed Tests card when none did.</summary>
