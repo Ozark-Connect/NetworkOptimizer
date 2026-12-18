@@ -48,12 +48,28 @@ public class UniFiTrafficRouteResponse
     [JsonConverter(typeof(FlexibleObjectListConverter<UniFiTrafficRouteIpEntry>))]
     public List<UniFiTrafficRouteIpEntry>? IpAddresses { get; set; }
 
-    /// <summary>
-    /// The start-end ranges an "IP" route matches. Only the count is read: no capture with an entry exists yet,
-    /// so the element shape is unknown and stays raw.
-    /// </summary>
+    /// <summary>The start-stop address ranges an "IP" route matches.</summary>
     [JsonPropertyName("ip_ranges")]
-    public List<System.Text.Json.JsonElement>? IpRanges { get; set; }
+    [JsonConverter(typeof(FlexibleObjectListConverter<UniFiTrafficRouteIpRange>))]
+    public List<UniFiTrafficRouteIpRange>? IpRanges { get; set; }
+}
+
+/// <summary>One address range of an "IP" traffic route, both ends included.</summary>
+[VendorSpecific("UniFi", "trafficroutes ip_ranges[]")]
+public class UniFiTrafficRouteIpRange
+{
+    [JsonPropertyName("ip_start")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? IpStart { get; set; }
+
+    [JsonPropertyName("ip_stop")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? IpStop { get; set; }
+
+    /// <summary>"v4" or "v6".</summary>
+    [JsonPropertyName("ip_version")]
+    [JsonConverter(typeof(FlexibleScalarStringConverter))]
+    public string? IpVersion { get; set; }
 }
 
 /// <summary>One address or subnet of an "IP" traffic route.</summary>

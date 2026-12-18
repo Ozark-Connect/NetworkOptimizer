@@ -109,10 +109,12 @@ public static class VpnKillSwitchAnalyzer
     {
         entries = null;
         if (!Is(route.MatchingTarget, "IP")) return true;
-        // Ranges are not read, so a route with any is judged like a domain route: only a WAN-wide Block covers it.
-        if (route.IpRanges is { Count: > 0 }) return true;
-        entries = (route.IpAddresses ?? []).Where(e => !string.IsNullOrWhiteSpace(e.IpOrSubnet)).ToList();
-        return entries.Any(e => !NetworkUtilities.IsPrivateIpAddress(BaseAddress(e.IpOrSubnet!)));
+        // A range joins the list as "start-stop", the form firewall address entries use.
+        var ranges = (route.IpRanges ?? [])
+            .Where(r => !string.IsNullOrWhiteSpace(r.IpStart) && !string.IsNullOrWhiteSpace(r.IpStop))
+            .Select(r => new UniFiTrafficRouteIpEntry { IpOrSubnet = $"{r.IpStart!.Trim()}-{r.IpStop!.Trim()}", IpVersion = r.IpVersion });
+        entries = (route.IpAddresses ?? []).Where(e => !string.IsNullOrWhiteSpace(e.IpOrSubnet)).Concat(ranges).ToList();
+        return entries.Any(e => Ends(e.IpOrSubnet!).Any(a => !NetworkUtilities.IsPrivateIpAddress(a)));
     }
 
     private static IEnumerable<IpFamily> Families(UniFiTrafficRouteResponse route, List<UniFiTrafficRouteIpEntry>? entries, UniFiNetworkConfig wan)
@@ -206,7 +208,10 @@ public static class VpnKillSwitchAnalyzer
             if (routeEntries == null) return Coverage.Some;
             var wanted = routeEntries.Where(e => IsV6(e) == (family == IpFamily.IPv6)).Select(e => AsCidr(e.IpOrSubnet!)).ToList();
             var ruleCidrs = ips.Select(AsCidr).ToList();
-            if (wanted.All(e => NetworkUtilities.AnyCidrCoversSubnet(ruleCidrs, e))) return Coverage.All;
+            if (wanted.All(e => e.Contains('-')
+                    ? ips.Any(i => Ends(e).All(a => NetworkUtilities.IsIpInEntry(a, i)))
+                    : NetworkUtilities.AnyCidrCoversSubnet(ruleCidrs, e)))
+                return Coverage.All;
             return wanted.Any(e => ips.Any(i => NetworkUtilities.IsIpInEntry(BaseAddress(e), i) || NetworkUtilities.IsIpInEntry(BaseAddress(i), e)))
                 ? Coverage.Some : Coverage.None;
         }
@@ -274,6 +279,10 @@ public static class VpnKillSwitchAnalyzer
         Is(e.IpVersion, "v6") || (e.IpOrSubnet?.Contains(':') ?? false);
 
     private static string BaseAddress(string entry) => entry.Split('/')[0].Split('-')[0].Trim();
+
+    /// <summary>A range's two ends; an address or subnet's base address alone. One entry covering both ends covers the range.</summary>
+    private static string[] Ends(string entry) =>
+        entry.Contains('-') && !entry.Contains('/') ? entry.Split('-').Select(p => p.Trim()).ToArray() : [BaseAddress(entry)];
 
     /// <summary>A bare address as a one-host CIDR, so it compares against subnets; anything else unchanged.</summary>
     private static string AsCidr(string entry)

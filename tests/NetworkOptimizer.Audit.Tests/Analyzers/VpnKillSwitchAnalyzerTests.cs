@@ -288,16 +288,18 @@ public class VpnKillSwitchAnalyzerTests
     }
 
     [Fact]
-    public void IpRouteWithRanges_NeedsAWanWideBlock()
+    public void IpRouteWithRanges_IsCoveredByABlockOnTheRange()
     {
-        // The range entry's shape is a placeholder: only the count is read.
-        var withRange = Route(matching: "IP").Replace("\"ip_addresses\":[]",
-            "\"ip_addresses\":[],\"ip_ranges\":[{\"start\":\"203.0.113.10\",\"stop\":\"203.0.113.50\"}]");
-        var blockHosts = BlockToWans([Fiber]).Replace("\"matching_target\":\"NETWORK\"", "\"matching_target\":\"IP\",\"ips\":[\"203.0.113.0/24\"]");
+        static string RouteTo(string ranges) => Route(matching: "IP").Replace("\"ip_addresses\":[]", "\"ip_addresses\":[],\"ip_ranges\":" + ranges);
+        static string BlockIps(string ips) => BlockToWans([Fiber]).Replace("\"matching_target\":\"NETWORK\"", "\"matching_target\":\"IP\",\"ips\":" + ips);
+        var publicRange = RouteTo("""[{"ip_start":"203.0.113.10","ip_stop":"203.0.113.50","ip_version":"v4"}]""");
 
-        Run(withRange).Should().ContainSingle();
-        Run(withRange, blockHosts).Should().ContainSingle();
-        Run(withRange, BlockToWans([Fiber, Starlink])).Should().BeEmpty();
+        Run(publicRange).Should().ContainSingle();
+        Run(publicRange, BlockToWans([Fiber, Starlink])).Should().BeEmpty();
+        Run(publicRange, BlockIps("""["203.0.113.0/24"]""")).Should().BeEmpty();
+        Run(publicRange, BlockIps("""["203.0.113.10-203.0.113.50"]""")).Should().BeEmpty();
+        Run(publicRange, BlockIps("""["203.0.113.0/27"]""")).Should().ContainSingle("the Block stops at .31 and the range runs to .50");
+        Run(RouteTo("""[{"ip_start":"10.1.0.1","ip_stop":"10.1.0.50","ip_version":"v4"}]""")).Should().BeEmpty("a private range never leaves by a WAN");
     }
 
     [Fact]
