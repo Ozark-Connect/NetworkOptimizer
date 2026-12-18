@@ -38,11 +38,11 @@ public class PerfTweaksDeploymentServiceTests
 
     // One ceiling per gateway line: the UCG line and the UXG line get UniFi OS releases on different schedules.
     [Theory]
-    [InlineData("ucg-fiber", "6.1.11")]
-    [InlineData("ucgf", "6.1.11")]
-    [InlineData("ucgfiber", "6.1.11")]
-    [InlineData("ucg-max", "6.1.11")]
-    [InlineData("ucgmax", "6.1.11")]
+    [InlineData("ucg-fiber", "6.1.12")]
+    [InlineData("ucgf", "6.1.12")]
+    [InlineData("ucgfiber", "6.1.12")]
+    [InlineData("ucg-max", "6.1.12")]
+    [InlineData("ucgmax", "6.1.12")]
     [InlineData("uxg-fiber", "6.1.11")]
     [InlineData("uxgfiber", "6.1.11")]
     [InlineData("uxg-max", "6.1.11")]

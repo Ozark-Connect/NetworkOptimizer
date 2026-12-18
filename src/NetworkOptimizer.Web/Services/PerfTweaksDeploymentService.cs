@@ -28,12 +28,11 @@ public class PerfTweaksDeploymentService : IPerfTweaksDeploymentService
     // Highest UniFi OS version the perf tweaks + SGMII+ module are verified against, one
     // ceiling per gateway line because the UXG and UCG lines receive UniFi OS 6 releases on
     // different schedules (6.0.5 shipped for the UXG-Fiber only; 6.0.7 for the UCG-Fiber).
-    // 6.1.11 verified on the UCG-Fiber (static + live) and UCG-Max (static) images: qca-ssdk.ko
-    // code and both device trees unchanged from 6.1.7, two kernel functions changed off the
-    // SGMII+ path. Live on two production UCG-Fibers: PostgreSQL SSD offload/backup, journald
-    // and fan tweaks in effect; UCG-Max tweak dependencies are byte-identical to the
-    // UCG-Fiber's (unifi-perf-tweaks docs/compat-6.1.11.md).
-    private static readonly Version MaxSupportedFirmware = new(6, 1, 11);
+    // 6.1.12 verified on the UCG-Fiber and UCG-Max images (static): every UCG-Fiber module and
+    // device tree byte-identical to 6.1.11, two IPv6 tunnel kernel functions changed off the
+    // SGMII+ path, tweak dependencies unchanged on both models; 6.1.11 was live-verified on two
+    // production UCG-Fibers (unifi-perf-tweaks docs/compat-6.1.12.md, compat-6.1.11.md).
+    private static readonly Version MaxSupportedFirmware = new(6, 1, 12);
     // 6.1.11 verified on the UXG-Fiber (static + live) and UXG-Max (static) images: UXG-Fiber kernel
     // code and qca-ssdk.ko identical to the UCG-Fiber 6.1.11 image, uniphy and SFP device tree
     // nodes unchanged; UXG-Max journald and fan dependencies byte-identical to the UXG-Fiber's.
