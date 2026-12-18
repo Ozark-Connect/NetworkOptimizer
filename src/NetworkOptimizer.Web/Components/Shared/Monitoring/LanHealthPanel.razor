@@ -758,15 +758,18 @@ else
             ? $"/speedtest?result={t.ResultId}"
             : $"/client-speedtest?result={t.ResultId}");
 
-    /// <summary>The speed tests that ran during an unexplained incident: LAN and Client tests, then WAN Speed Tests, each group labeled.</summary>
-    private static List<(string Label, List<LinkSpeedTest> Tests)> DuringTests(LinkIncident i, LinkHealth l)
+    /// <summary>
+    /// The speed tests that ran during an unexplained incident, LAN and Client tests then WAN Speed Tests: each group's
+    /// label, its test count, and the tests that have a result to open.
+    /// </summary>
+    private static List<(string Label, int Total, List<LinkSpeedTest> Linked)> DuringTests(LinkIncident i, LinkHealth l)
     {
-        var groups = new List<(string, List<LinkSpeedTest>)>();
+        var groups = new List<(string, int, List<LinkSpeedTest>)>();
         if (i.IsExplained) return groups;
         var lan = l.SpeedTests.Where(t => ReferenceEquals(t.MarkedBy, i)).OrderBy(t => t.At).ToList();
         var wan = l.WanTestsDuring.Where(t => ReferenceEquals(t.MarkedBy, i)).ToList();
-        if (lan.Count > 0) groups.Add((lan.Count == 1 ? "During a speed test" : $"During {Pluralize(lan.Count, "speed test")}", lan));
-        if (wan.Count > 0) groups.Add((wan.Count == 1 ? "During a WAN Speed Test" : $"During {Pluralize(wan.Count, "WAN Speed Test")}", wan));
+        if (lan.Count > 0) groups.Add((lan.Count == 1 ? "During a speed test" : $"During {Pluralize(lan.Count, "speed test")}", lan.Count, lan.Where(t => t.ResultId > 0).ToList()));
+        if (wan.Count > 0) groups.Add((wan.Count == 1 ? "During a WAN Speed Test" : $"During {Pluralize(wan.Count, "WAN Speed Test")}", wan.Count, wan.Where(t => t.ResultId > 0).ToList()));
         return groups;
     }
 
@@ -1100,10 +1103,24 @@ else
                                         }
                                         <td class="hide-mobile">@note@for (var g = 0; g < during.Count; g++)
                                             {
-                                                @(note.Length > 0 || g > 0 ? " · " : "")<span class="lan-health-out-link">@during[g].Label@foreach (var t in during[g].Tests.Where(t => t.ResultId > 0))
+                                                var (label, total, linked) = during[g];
+                                                @(note.Length > 0 || g > 0 ? " · " : "")
+                                                @if (total == 1 && linked.Count == 1)
                                                 {
-                                                    <a href="@SpeedTestHref(t)" data-tooltip="View this speed test"><LinkOutIcon Size="13" /></a>
-                                                }</span>
+                                                    <a class="lan-health-out-link" href="@SpeedTestHref(linked[0])" data-tooltip="View this speed test">@label<LinkOutIcon Size="13" /></a>
+                                                }
+                                                else if (linked.Count == 0)
+                                                {
+                                                    @label
+                                                }
+                                                else
+                                                {
+                                                    @(label + ": ")
+                                                    @for (var k = 0; k < linked.Count; k++)
+                                                    {
+                                                        @(k > 0 ? ", " : "")<a class="lan-health-out-link" href="@SpeedTestHref(linked[k])" data-tooltip="View this speed test">@linked[k].At.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.Time, DisplayFormat.Culture)<LinkOutIcon Size="13" /></a>
+                                                    }
+                                                }
                                             }</td>
                                     </tr>
                                 }
