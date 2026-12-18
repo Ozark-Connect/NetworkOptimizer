@@ -52,10 +52,11 @@ public sealed record LinkSpeedTest(DateTime At, double DownMbps, double UpMbps, 
     int DurationSeconds = 10, bool ErrorsDuring = false, LinkIncident? MarkedBy = null)
 {
     /// <summary>
-    /// The span the test can have run in, a minute either side: <see cref="At"/> ends the first direction, and a
-    /// merged bidirectional result runs its second direction after it.
+    /// The span the test can have run in, a minute before and two after: <see cref="At"/> ends the first direction, and a
+    /// merged bidirectional result runs its second direction after it. The UniFi port table shows a test's errors up to
+    /// ~90 s after it ends, so the trailing pad covers one inform past that.
     /// </summary>
-    public (DateTime Start, DateTime End) Span => (At.AddSeconds(-DurationSeconds).AddMinutes(-1), At.AddSeconds(DurationSeconds).AddMinutes(1));
+    public (DateTime Start, DateTime End) Span => (At.AddSeconds(-DurationSeconds).AddMinutes(-1), At.AddSeconds(DurationSeconds).AddMinutes(2));
 
     /// <summary>The worse of the two directions against its norm (as the Slow Speed Tests finding reads it), or null without a norm.</summary>
     public double? ShareOfNorm => Share(DownMbps, UpMbps, NormDownMbps, NormUpMbps);
