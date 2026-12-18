@@ -78,10 +78,13 @@ public static class VpnKillSwitchAnalyzer
                 foreach (var family in Families(route, routeEntries, wan))
                     foreach (var source in sources)
                     {
+                        // A network without IPv6 sends nothing over IPv6.
+                        if (family == IpFamily.IPv6 && !source.Network.HasIpv6) continue;
                         var decision = FirewallRuleEvaluator.DecideFlow(zoneRules,
                             rule => Matches(rule, source, wan, family, routeEntries, input.ClientsByMac), family);
-                        if (decision.Undecided != null || decision.Rule?.ActionType.IsBlockAction() == true) continue;
-                        leaks.Add((wan, family, decision.Rule));
+                        // No deciding policy means the zone pair's predefined policies are missing: cannot tell.
+                        if (decision.Undecided != null || decision.Rule is not { } decider || decider.ActionType.IsBlockAction()) continue;
+                        leaks.Add((wan, family, decider));
                         break;
                     }
             if (leaks.Count == 0) continue;
@@ -190,8 +193,9 @@ public static class VpnKillSwitchAnalyzer
             var ips = rule.DestinationIps ?? [];
             if (rule.DestinationMatchOppositeIps || ips.Count == 0) return Coverage.Some;
             if (routeEntries == null) return Coverage.Some;
-            var wanted = routeEntries.Where(e => IsV6(e) == (family == IpFamily.IPv6)).Select(e => e.IpOrSubnet!).ToList();
-            if (wanted.All(e => NetworkUtilities.AnyCidrCoversSubnet(ips, e))) return Coverage.All;
+            var wanted = routeEntries.Where(e => IsV6(e) == (family == IpFamily.IPv6)).Select(e => AsCidr(e.IpOrSubnet!)).ToList();
+            var ruleCidrs = ips.Select(AsCidr).ToList();
+            if (wanted.All(e => NetworkUtilities.AnyCidrCoversSubnet(ruleCidrs, e))) return Coverage.All;
             return wanted.Any(e => ips.Any(i => NetworkUtilities.IsIpInEntry(BaseAddress(e), i) || NetworkUtilities.IsIpInEntry(BaseAddress(i), e)))
                 ? Coverage.Some : Coverage.None;
         }
@@ -212,7 +216,9 @@ public static class VpnKillSwitchAnalyzer
         var wanNames = leaks.Select(l => l.Wan).DistinctBy(w => w.Id).Select(WanName).ToList();
         var wanList = string.Join(", ", wanNames);
         var ipv6Only = leaks.All(l => l.Family == IpFamily.IPv6);
-        var allowedBy = leaks.Select(l => l.AllowedBy).FirstOrDefault(r => r is { Predefined: false });
+        // Name an Allow only when that one custom policy lets out every leak listed; a predefined default says nothing.
+        var deciders = leaks.Select(l => l.AllowedBy).DistinctBy(r => r?.Id).ToList();
+        var allowedBy = deciders.Count == 1 && deciders[0] is { Predefined: false } only ? only : null;
 
         var message = allowedBy != null
             ? $"Policy-Based Route \"{routeName}\" sends its traffic through {vpn.Name} with Kill Switch on, but Allow policy \"{allowedBy.Name}\" lets it out by {wanList}{IpFamilyText.Suffix(ipv6Only)}. UniFi can still send this traffic out a WAN when the VPN fails."
@@ -257,6 +263,14 @@ public static class VpnKillSwitchAnalyzer
         Is(e.IpVersion, "v6") || (e.IpOrSubnet?.Contains(':') ?? false);
 
     private static string BaseAddress(string entry) => entry.Split('/')[0].Split('-')[0].Trim();
+
+    /// <summary>A bare address as a one-host CIDR, so it compares against subnets; anything else unchanged.</summary>
+    private static string AsCidr(string entry)
+    {
+        var e = entry.Trim();
+        if (e.Contains('/') || e.Contains('-')) return e;
+        return e + (e.Contains(':') ? "/128" : "/32");
+    }
 
     private static string NormalizeMac(string mac) => mac.Replace('-', ':').ToLowerInvariant();
 

@@ -33,7 +33,7 @@ public class VpnKillSwitchAnalyzerTests
 
     private static readonly List<NetworkInfo> InternalNetworks =
     [
-        new() { Id = Lan, Name = "Default", VlanId = 1, FirewallZoneId = Internal, Subnet = "192.0.2.0/24" },
+        new() { Id = Lan, Name = "Default", VlanId = 1, FirewallZoneId = Internal, Subnet = "192.0.2.0/24", HasIpv6 = true },
         new() { Id = Iot, Name = "IoT", VlanId = 20, FirewallZoneId = Internal, Subnet = "198.51.100.0/24" },
     ];
 
@@ -65,10 +65,10 @@ public class VpnKillSwitchAnalyzerTests
     private static List<AuditIssue> Run(string route, params string[] policies) => Run(route, policies, version: "11.2.50");
 
     private static List<AuditIssue> Run(string route, string[] policies, string? version, string? externalZone = External,
-        Dictionary<string, (string, string?)>? clients = null)
+        Dictionary<string, (string, string?)>? clients = null, bool withDefaults = true)
     {
         var parser = new FirewallRuleParser(NullLogger<FirewallRuleParser>.Instance);
-        using var doc = JsonDocument.Parse($"[{string.Join(",", policies.Append(DefaultAllow))}]");
+        using var doc = JsonDocument.Parse($"[{string.Join(",", withDefaults ? policies.Append(DefaultAllow) : policies)}]");
         return VpnKillSwitchAnalyzer.Analyze(new VpnKillSwitchAnalyzer.Inputs
         {
             Routes = JsonSerializer.Deserialize<List<UniFiTrafficRouteResponse>>($"[{route}]"),
@@ -174,6 +174,56 @@ public class VpnKillSwitchAnalyzerTests
         });
 
         issues.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void NetworkWithoutIpv6_IsNotFlaggedOverIpv6()
+    {
+        var iot = """{"type":"NETWORK","network_id":"n-iot"}""";
+
+        Run(Route(iot), BlockToWans([Fiber, Starlink], ipVersion: "IPV4")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NoDecidingPolicy_CannotBeJudged()
+    {
+        Run(Route(), [], "11.2.50", withDefaults: false).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void IpRouteToOneHost_IsProtectedByABlockOnItsSubnet()
+    {
+        const string oneHost = """[{"ip_or_subnet":"203.0.113.7","ip_version":"v4","ports":[],"port_ranges":[]}]""";
+        var blockSubnet = BlockToWans([Fiber]).Replace("\"matching_target\":\"NETWORK\"", "\"matching_target\":\"IP\",\"ips\":[\"203.0.113.0/24\"]");
+
+        Run(Route(matching: "IP", ipAddresses: oneHost), blockSubnet).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AllowOnOneWan_WithTheDefaultOnAnother_NamesNoAllow()
+    {
+        // The custom Allow lets traffic out by Fiber only; Starlink leaks by the predefined default.
+        const string ntpFiber = """
+            {"_id":"p-ntp","name":"Allow NTP","action":"ALLOW","enabled":true,"index":9000,"predefined":false,
+             "protocol":"udp","ip_version":"BOTH","connection_state_type":"ALL","schedule":{"mode":"ALWAYS"},
+             "source":{"matching_target":"ANY","zone_id":"z-int","port_matching_type":"ANY"},
+             "destination":{"matching_target":"NETWORK","network_ids":["n-wan1"],"zone_id":"z-ext","port_matching_type":"SPECIFIC","port":"123"}}
+            """;
+
+        var issue = Run(Route(), BlockToWans([Fiber]), ntpFiber).Should().ContainSingle().Subject;
+
+        ((List<string>)issue.Metadata!["wans"]).Should().Equal("Fiber", "Starlink");
+        issue.Message.Should().Contain("no Block policy");
+    }
+
+    [Fact]
+    public void ClientRoute_IsProtectedByABlockOnItsNetwork()
+    {
+        var client = $$"""{"type":"CLIENT","client_mac":"{{LaptopMac}}"}""";
+        var blockLan = BlockToWans([Fiber, Starlink],
+            source: """{"matching_target":"NETWORK","network_ids":["n-lan"],"zone_id":"z-int","port_matching_type":"ANY"}""");
+
+        Run(Route(client), blockLan).Should().BeEmpty();
     }
 
     [Fact]
