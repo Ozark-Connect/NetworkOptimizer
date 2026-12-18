@@ -21570,6 +21570,8 @@ tr.stats-row-filtered {
 .lan-health .lan-health-explained-toggle { background: none; border: none; padding: 0; color: var(--primary-hover); cursor: pointer; text-decoration: underline; font: inherit; }
 .lan-health .lan-health-explained { margin-bottom: 1rem; }
 .lan-health .lan-health-row-link { cursor: pointer; }
+/* An icon-only link in a table cell centers on the text beside it, not its baseline. */
+.lan-health .lan-health-speedtests a { display: inline-flex; vertical-align: middle; }
 .lan-health .lan-health-more { display: flex; justify-content: center; margin-top: 0.75rem; }
 .lan-health .lan-health-coverage td:last-child { text-align: right; }
 .wifi-view-tab .tab-label-short { display: none; }

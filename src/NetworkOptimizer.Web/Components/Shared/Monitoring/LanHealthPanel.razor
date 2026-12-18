@@ -733,16 +733,19 @@ else
                             : share is not double s ? ("No baseline yet", "isp-score-none")
                             : s >= LanHealthDetectors.SlowSpeedTestShare ? ("Normal", "isp-score-excellent")
                             : ("Below normal", "isp-score-poor");
-                        <tr>
+                        var href = t.ResultId > 0 ? SpeedTestHref(t) : null;
+                        <tr class="@(href != null ? "lan-health-row-link" : "")" data-tooltip="@(href != null ? "View this speed test" : null)"
+                            @onclick="() => { if (href != null) NavigationManager.NavigateTo(href); }">
                             <td>@TimeFormatHelper.FormatLocalDateTime(t.At, DisplayTime.Zone, DisplayTime.Format)</td>
                             <td>@(t.Device ?? "-")</td>
                             <td><span class="speed-down">↓ @DisplayFormatters.FormatRate(t.DownMbps * 1e6)</span> <span class="speed-up">↑ @DisplayFormatters.FormatRate(t.UpMbps * 1e6)</span></td>
                             <td>@(share is double p ? $"{p * 100:0}%" : "-")</td>
                             <td class="@css">@verdict</td>
                             <td>
-                                @if (t.ResultId > 0)
+                                @if (href != null)
                                 {
-                                    <a href="@SpeedTestHref(t)" data-tooltip="View this speed test"><LinkOutIcon Size="13" /></a>
+                                    @* The row carries the tooltip and the click; the icon still marks the row as a link. *@
+                                    <a href="@href" @onclick:stopPropagation aria-label="View this speed test"><LinkOutIcon Size="13" /></a>
                                 }
                             </td>
                         </tr>
