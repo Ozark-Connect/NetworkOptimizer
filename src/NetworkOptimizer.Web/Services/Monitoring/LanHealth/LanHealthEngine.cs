@@ -1007,7 +1007,11 @@ public sealed class LanHealthEngine
         var text = Text(zone, format, hours, labelZone);
         var tests = await SpeedTestsAsync(db, ct);
         var attributed = LanHealthSpeedTests.Attribute(tests, topology.Links, from, to);
+        // WAN tests go through the same error check, then come out of the list the norms, scoring, and Speed Tests card read.
+        foreach (var (linkId, wan) in LanHealthSpeedTests.Attribute(_wanTests, topology.Links, from, to))
+            if (attributed.TryGetValue(linkId, out var list)) list.AddRange(wan); else attributed[linkId] = wan;
         await MarkErrorsDuringTestsAsync(attributed, rows, topology, ct);
+        var wanAttributed = LanHealthSpeedTests.SplitWan(attributed);
         var forwarding = LanHealthSpeedTests.GatewayForwarding(tests, from, to);
         var radioRate = await RadioRateAsync(topology, ct);
         var informFailures = rows.Values.SelectMany(r => r).Where(r => r.InformFailures > 0)
@@ -1020,7 +1024,7 @@ public sealed class LanHealthEngine
             (links, evidence) => SiteEvidenceFor(topology, links, evidence, text, hours, forwarding, informFailures, stpBaseline, MacMoves.Since(from)), text, from, to, attributed,
             // Optics reads the modules now: the live report only, since a stored past hour has no reading of its own.
             await SfpAsync(topology, ct), await SpeedHistoryAsync(db, topology, ct), await SfpEndsAsync(db, topology, ct),
-            await LinkChangesAsync(db, topology, from, to, ct), radioRate);
+            await LinkChangesAsync(db, topology, from, to, ct), radioRate, wanAttributed);
         report.RadioFindings.AddRange(UnlinkedRadioFindings(radioRate, topology, text, now));
         AddTestSuggestions(report, topology, tests);
         var untestedInWindow = report.Links.Where(l => l.SpeedTests.Count == 0).Select(l => l.Link.Id).ToHashSet();
@@ -1309,13 +1313,20 @@ public sealed class LanHealthEngine
         var newestId = await db.Iperf3Results.AsNoTracking().MaxAsync(r => (int?)r.Id, ct);
         if (_tests != null && DateTime.UtcNow - _testsAt < RunEvery && newestId == _testsNewestId) return _tests;
         var since = DateTime.UtcNow.AddDays(-90);
-        var lan = new[] { SpeedTestDirection.ServerToDevice, SpeedTestDirection.ClientToServer, SpeedTestDirection.BrowserToServer };
+        var lan = LanHealthSpeedTests.LanDirections;
         // Without the raw iperf3 JSON: nothing here reads it, and it is most of each row.
         var rows = await NetworkOptimizer.Storage.Helpers.Iperf3ResultQueries.WithoutRawJson(db.Iperf3Results.AsNoTracking()
                 .Where(r => r.Success && r.TestTime >= since && r.PathAnalysisJson != null && lan.Contains(r.Direction))
                 .OrderByDescending(r => r.TestTime).Take(5000), db)
             .ToListAsync(ct);
         _tests = LanHealthSpeedTests.FromResults(rows);
+        // WAN tests only mark incidents in the report window, so the longest window is enough history.
+        var wanSince = DateTime.UtcNow.AddDays(-31);
+        var wanRows = await NetworkOptimizer.Storage.Helpers.Iperf3ResultQueries.WithoutRawJson(db.Iperf3Results.AsNoTracking()
+                .Where(r => r.Success && r.TestTime >= wanSince && r.PathAnalysisJson != null && !lan.Contains(r.Direction))
+                .OrderByDescending(r => r.TestTime).Take(2000), db)
+            .ToListAsync(ct);
+        _wanTests = LanHealthSpeedTests.FromWanResults(wanRows);
         // The server the LAN Speed Test runs from: its address on the newest test it ran to a device.
         _serverIp = rows.FirstOrDefault(r => r.Direction == SpeedTestDirection.ServerToDevice && !string.IsNullOrEmpty(r.LocalIp))?.LocalIp ?? _serverIp;
         _testsAt = DateTime.UtcNow;
@@ -1324,6 +1335,7 @@ public sealed class LanHealthEngine
     }
 
     private string? _serverIp;
+    private List<LanHealthSpeedTests.Test> _wanTests = [];
 
     /// <summary>For each link no test crossed in the window, the test that would (the link page's Speed Tests card).</summary>
     private async Task SuggestLinkTestsAsync(LanHealthReport report, Topology t, NetworkOptimizerDbContext db, CancellationToken ct)
@@ -1542,8 +1554,8 @@ public sealed class LanHealthEngine
             {
                 var (start, end) = tests[k].Span;
                 if (!errorHours.Contains(FloorHour(start)) && !errorHours.Contains(FloorHour(end))) continue;
-                // Past the cap the test keeps the hour's Error burst, as before this check.
-                if (++checks > ErrorTimingMaxTests) { tests[k] = tests[k] with { ErrorsDuring = true }; continue; }
+                // Past the cap a LAN test keeps the hour's Error burst, as before this check; a WAN test, only context, does not.
+                if (++checks > ErrorTimingMaxTests) { tests[k] = tests[k] with { ErrorsDuring = !tests[k].IsWan }; continue; }
                 try
                 {
                     var ports = new List<MonitoringInfluxClient.PortFieldStats>();
@@ -1558,7 +1570,7 @@ public sealed class LanHealthEngine
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _logger.LogDebug(ex, "LAN Health: error counters for a speed test on {Link} failed", linkId);
-                    tests[k] = tests[k] with { ErrorsDuring = true };
+                    tests[k] = tests[k] with { ErrorsDuring = !tests[k].IsWan };
                 }
             }
         }

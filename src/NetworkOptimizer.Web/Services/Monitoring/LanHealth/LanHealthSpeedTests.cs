@@ -16,7 +16,13 @@ public static class LanHealthSpeedTests
     /// <param name="ResultId">The stored result, for the link page's jump to it.</param>
     /// <param name="Device">The tested device as the result names it.</param>
     public sealed record Test(DateTime At, double DownMbps, double UpMbps, int Retransmits, string Shape, string Kind, bool Routed, IReadOnlyList<string> HopMacs,
-        int ResultId = 0, string? Device = null, SpeedTestDirection Direction = SpeedTestDirection.ServerToDevice, int DurationSeconds = 10);
+        int ResultId = 0, string? Device = null, SpeedTestDirection Direction = SpeedTestDirection.ServerToDevice, int DurationSeconds = 10, string? Href = null);
+
+    /// <summary>The directions LAN Health judges links by: LAN Speed Test and Client Speed Test.</summary>
+    public static readonly SpeedTestDirection[] LanDirections = [SpeedTestDirection.ServerToDevice, SpeedTestDirection.ClientToServer, SpeedTestDirection.BrowserToServer];
+
+    /// <summary>A WAN Speed Test, from the server, the Gateway, a client, or a browser.</summary>
+    public static bool IsWanDirection(SpeedTestDirection d) => !LanDirections.Contains(d);
 
     /// <summary>
     /// Tests from stored results; failed tests, tests without a path, and external tests are dropped. An external test (a
@@ -24,17 +30,26 @@ public static class LanHealthSpeedTests
     /// says nothing about the LAN links it crosses.
     /// </summary>
     public static List<Test> FromResults(IEnumerable<Iperf3Result> results) =>
-        results.Where(r => r.Success && r.PathAnalysis?.Path?.Hops is { Count: > 0 } && !IsExternal(r.PathAnalysis.Path))
-            .Select(r =>
-            {
-                var path = r.PathAnalysis!.Path!;
-                var macs = path.Hops.OrderBy(h => h.Order).Select(h => LanLinkBuilder.Mac(h.DeviceMac)).Where(m => m.Length > 0).ToList();
-                var shape = $"{path.TheoreticalMaxMbps}|{path.Hops.Count}|{r.Direction}|{r.ParallelStreams}|{path.IsRouted}";
-                return new Test(DateTime.SpecifyKind(r.TestTime, DateTimeKind.Utc), r.DownloadBitsPerSecond / 1e6, r.UploadBitsPerSecond / 1e6,
-                    r.DownloadRetransmits + r.UploadRetransmits, shape, r.Direction.ToString(), path.IsRouted, macs,
-                    r.Id, string.IsNullOrWhiteSpace(r.DeviceName) ? r.DeviceHost : r.DeviceName, r.Direction, r.DurationSeconds);
-            })
-            .ToList();
+        results.Where(r => r.Success && r.PathAnalysis?.Path?.Hops is { Count: > 0 } && !IsExternal(r.PathAnalysis.Path) && !IsWanDirection(r.Direction))
+            .Select(r => ToTest(r, null)).ToList();
+
+    /// <summary>
+    /// WAN Speed Tests with a path, for the Timeline only: one that crossed a link while it logged an incident is context
+    /// for that incident. Never scored, normed, or listed on the Speed Tests card.
+    /// </summary>
+    public static List<Test> FromWanResults(IEnumerable<Iperf3Result> results) =>
+        results.Where(r => r.Success && r.PathAnalysis?.Path?.Hops is { Count: > 0 } && IsWanDirection(r.Direction))
+            .Select(r => ToTest(r, NetworkOptimizer.Web.Services.SpeedTestLinks.WanResult(r))).ToList();
+
+    private static Test ToTest(Iperf3Result r, string? href)
+    {
+        var path = r.PathAnalysis!.Path!;
+        var macs = path.Hops.OrderBy(h => h.Order).Select(h => LanLinkBuilder.Mac(h.DeviceMac)).Where(m => m.Length > 0).ToList();
+        var shape = $"{path.TheoreticalMaxMbps}|{path.Hops.Count}|{r.Direction}|{r.ParallelStreams}|{path.IsRouted}";
+        return new Test(DateTime.SpecifyKind(r.TestTime, DateTimeKind.Utc), r.DownloadBitsPerSecond / 1e6, r.UploadBitsPerSecond / 1e6,
+            r.DownloadRetransmits + r.UploadRetransmits, shape, r.Direction.ToString(), path.IsRouted, macs,
+            r.Id, string.IsNullOrWhiteSpace(r.DeviceName) ? r.DeviceHost : r.DeviceName, r.Direction, r.DurationSeconds, href);
+    }
 
     /// <summary>A path that leaves the LAN: marked external, or carrying a WAN or VPN hop.</summary>
     internal static bool IsExternal(NetworkOptimizer.UniFi.Models.NetworkPath path) =>
@@ -67,7 +82,8 @@ public static class LanHealthSpeedTests
     /// <summary>Per link, the tests in the window that crossed it, each with its shape's norm.</summary>
     public static Dictionary<string, List<LinkSpeedTest>> Attribute(IReadOnlyList<Test> tests, IReadOnlyList<LinkRecord> links, DateTime from, DateTime to)
     {
-        var norms = Norms(tests);
+        // A WAN test runs at the WAN's speed: it has no norm on a LAN link.
+        var norms = Norms(tests.Where(t => !IsWanDirection(t.Direction)).ToList());
         var result = new Dictionary<string, List<LinkSpeedTest>>();
         foreach (var t in tests.Where(t => t.At >= from && t.At < to))
         {
@@ -76,10 +92,26 @@ public static class LanHealthSpeedTests
             {
                 if (!result.TryGetValue(link.Id, out var list)) result[link.Id] = list = [];
                 list.Add(new LinkSpeedTest(t.At, t.DownMbps, t.UpMbps, t.Retransmits, t.Shape, t.Kind, norm?.Item1, norm?.Item2, false,
-                    t.ResultId, t.Device, t.Direction, t.DurationSeconds));
+                    t.ResultId, t.Device, t.Direction, t.DurationSeconds, Href: t.Href));
             }
         }
         return result;
+    }
+
+    /// <summary>Moves the WAN tests out of <paramref name="attributed"/> (dropping a link left with none) and returns them by link.</summary>
+    public static Dictionary<string, List<LinkSpeedTest>> SplitWan(Dictionary<string, List<LinkSpeedTest>> attributed)
+    {
+        var wan = new Dictionary<string, List<LinkSpeedTest>>();
+        foreach (var linkId in attributed.Keys.ToList())
+        {
+            var list = attributed[linkId];
+            var w = list.Where(t => t.IsWan).ToList();
+            if (w.Count == 0) continue;
+            wan[linkId] = w;
+            list.RemoveAll(t => t.IsWan);
+            if (list.Count == 0) attributed.Remove(linkId);
+        }
+        return wan;
     }
 
     /// <summary>How far back a test still counts as testing a link: the Untested Link finding and the newest earlier test.</summary>
