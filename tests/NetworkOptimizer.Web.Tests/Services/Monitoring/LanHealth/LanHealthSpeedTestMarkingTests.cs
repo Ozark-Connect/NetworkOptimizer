@@ -77,11 +77,19 @@ public class LanHealthSpeedTestMarkingTests
     }
 
     [Fact]
-    public void Span_CoversBothDirectionsOfAMergedResult_AndAMinuteEitherSide()
+    public void Span_CoversBothDirectionsOfAMergedResult_AMinuteBefore_AndTwoAfter()
     {
         var (start, end) = Test(durationSeconds: 10).Span;
         start.Should().Be(TestAt.AddSeconds(-70));
-        end.Should().Be(TestAt.AddSeconds(70));
+        end.Should().Be(TestAt.AddSeconds(130));
+    }
+
+    [Fact]
+    public void Span_ReachesAPortTableReadingNinetySecondsAfterTheTest()
+    {
+        // The UniFi port table can show a test's errors at the second inform after it ends.
+        var (_, end) = Test(durationSeconds: 10).Span;
+        end.Should().BeOnOrAfter(TestAt.AddSeconds(10 + 89));
     }
 
     // ---- ReceiveErrorsRose reads the same counter per end as the hourly Error burst ----
