@@ -237,8 +237,8 @@ public static class VpnKillSwitchAnalyzer
         var allowedBy = deciders.Count == 1 && deciders[0] is { Predefined: false } only ? only : null;
 
         var message = allowedBy != null
-            ? $"Policy-Based Route \"{routeName}\" sends its traffic through {vpn.Name} with Kill Switch on, but Allow policy \"{allowedBy.Name}\" lets it out by {wanList}{IpFamilyText.Suffix(ipv6Only)}. UniFi can still send this traffic out a WAN when the VPN fails."
-            : $"Policy-Based Route \"{routeName}\" sends its traffic through {vpn.Name} with Kill Switch on, but no Block policy stops it leaving by {wanList}{IpFamilyText.Suffix(ipv6Only)}. UniFi can still send this traffic out a WAN when the VPN fails.";
+            ? $"Policy-Based Route \"{routeName}\" sends its traffic through {vpn.Name} with Kill Switch on, but Allow policy \"{allowedBy.Name}\" lets it out by {wanList}{IpFamilyText.Suffix(ipv6Only)}. Kill Switch alone doesn't always keep this traffic off a WAN."
+            : $"Policy-Based Route \"{routeName}\" sends its traffic through {vpn.Name} with Kill Switch on, but no Block policy stops it leaving by {wanList}{IpFamilyText.Suffix(ipv6Only)}. Kill Switch alone doesn't always keep this traffic off a WAN.";
 
         var zone = sources.Select(s => s.Network.FirewallZoneId).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var zoneName = zone.Count == 1 && input.ZoneNames?.TryGetValue(zone[0], out var name) == true ? name : "your devices' zone";
