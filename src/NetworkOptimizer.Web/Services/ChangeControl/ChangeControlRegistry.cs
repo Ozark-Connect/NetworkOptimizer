@@ -257,10 +257,7 @@ public sealed class ChangeControlRegistry : BackgroundService, ISiteScopedRegist
             : coordinator.ManagementAddresses();
         coordinator.GatewayConsole = ct => GatewayConsoleAsync(slug, connection, proxy, ct);
         // The same device-data WANs the Security Audit's Gateway Firewall check uses, so the two agree on which WAN is live.
-        coordinator.LiveWanGroups = async ct =>
-            (await connection.GetAllWanInterfacesAsync(ct)) is { Count: > 0 } wans
-                ? wans.Select(w => w.NetworkGroup).ToHashSet(StringComparer.OrdinalIgnoreCase)
-                : null;
+        coordinator.LiveWanGroups = connection.GetLiveWanGroupsAsync;
         coordinator.MoveSettings = (moves, remote, ct) => ReaddressSettingsAsync(slug, moves, remote, apply: true, ct);
         coordinator.DeviceSshConfigured = async _ => await _sp.GetRequiredService<UniFiSshRegistry>().GetFor(slug).GetSettingsAsync() is { Enabled: true, HasCredentials: true };
         coordinator.GatewaySshConfigured = async _ => await _sp.GetRequiredService<GatewaySshRegistry>().GetFor(slug).GetSettingsAsync() is { Enabled: true, HasCredentials: true };

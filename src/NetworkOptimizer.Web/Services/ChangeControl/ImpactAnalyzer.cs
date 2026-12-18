@@ -80,6 +80,7 @@ public static class ImpactAnalyzer
             PortProfiles = Typed<UniFiPortProfile>(state, "portconf"),
             NetworkConfigs = Typed<UniFiNetworkConfig>(state, "networkconf"),
             FirewallZones = Typed<UniFiFirewallZone>(state, "firewall_zone"),
+            TrafficRoutes = Typed<UniFiTrafficRouteResponse>(state, "trafficroute"),
             PortForwardRules = Typed<UniFiPortForwardRule>(state, "portforward"),
             UpnpEnabled = state.Get("setting").FirstOrDefault(s => s["key"]?.ToString() == "usg")?["upnp_enabled"] is JsonValue v
                           && v.TryGetValue<bool>(out var b) ? b : null,

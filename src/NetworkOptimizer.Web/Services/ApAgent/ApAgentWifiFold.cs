@@ -35,6 +35,7 @@ namespace NetworkOptimizer.Web.Services.ApAgent;
 /// <param name="BtmRequests">BSS transition requests this association answered.</param>
 /// <param name="BtmAccepted">Of those, answers that accepted the transition.</param>
 /// <param name="MaxSupportedWidth">Widest channel the client supports, in MHz.</param>
+/// <param name="SatisfactionSubscores">The AP's score per satisfaction reason, indexed by reason bit.</param>
 public sealed record ApAgentWifiSample(
     string ClientMac,
     string ApMac,
@@ -68,7 +69,8 @@ public sealed record ApAgentWifiSample(
     int? BtmRequests = null,
     int? BtmAccepted = null,
     int? MaxSupportedWidth = null,
-    bool AgentMeasuredIdle = false);
+    bool AgentMeasuredIdle = false,
+    IReadOnlyList<int?>? SatisfactionSubscores = null);
 
 /// <summary>One client's samples folded into the single point written for a write window.</summary>
 /// <param name="Sample">Field values, averaged or latest per the fold rules.</param>
@@ -159,7 +161,19 @@ public static class ApAgentWifiFieldMapper
             AssocSeconds: active is { AssocSeconds: > 0 } ? active.AssocSeconds : null,
             BtmRequests: active?.BtmRequests,
             BtmAccepted: active?.BtmAccepted,
-            MaxSupportedWidth: client.Capabilities is { BwMaxSupp: > 0 } supp ? supp.BwMaxSupp : null);
+            MaxSupportedWidth: client.Capabilities is { BwMaxSupp: > 0 } supp ? supp.BwMaxSupp : null,
+            SatisfactionSubscores: SubscoresFor(client));
+    }
+
+    /// <summary>
+    /// The subscores, only when their lowest is the client's score. The agent can take them from a
+    /// different MLO link than the score, and reasons from another link would explain the wrong number.
+    /// </summary>
+    private static IReadOnlyList<int?>? SubscoresFor(ApAgentClient client)
+    {
+        if (client.SatisfactionSubscores is not { Count: > 0 } subs || client.Satisfaction is not { } score) return null;
+        var scored = subs.Where(s => s is >= 0).Select(s => s!.Value).ToList();
+        return scored.Count > 0 && scored.Min() == score ? subs : null;
     }
 
     /// <summary>The link carrying traffic, as the agent marked it. Falls back to the only link.</summary>

@@ -179,6 +179,17 @@ public class AuditRequest
     public List<UniFiPortAutomation>? PortAutomations { get; init; }
 
     /// <summary>
+    /// Optional: Policy-Based Routes from v2 trafficroutes, for the VPN Kill Switch check.
+    /// </summary>
+    public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
+
+    /// <summary>
+    /// Optional: WAN network groups ("WAN", "WAN2") the gateway has an interface for. Null when unknown: every enabled
+    /// WAN record counts, including UniFi Network's unused default WAN profile.
+    /// </summary>
+    public IReadOnlySet<string>? LiveWanGroups { get; init; }
+
+    /// <summary>
     /// Optional: User overrides for network purpose classification.
     /// Keys are UniFi network IDs, values are NetworkPurpose enum names (e.g., "IoT", "Guest").
     /// Overrides are applied after VlanAnalyzer extraction in Phase 1.

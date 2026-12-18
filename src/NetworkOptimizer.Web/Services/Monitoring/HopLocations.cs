@@ -21,6 +21,9 @@ public sealed record HopLocationView(
     /// alone, so never learned (<see cref="HopLocations.Learnable"/>).
     /// </summary>
     public bool FromStartGuess { get; init; }
+
+    /// <summary>The hostname token that named the city ("sn6"), when this trace placed the hop by its hostname.</summary>
+    public string? HostnameToken { get; init; }
 }
 
 /// <summary>What placed a hop, strongest first.</summary>
@@ -154,7 +157,7 @@ public static class HopLocations
             else if (named[i] is { } own)
             {
                 result[h.Address!] = CityView(own.City.Name, own.City.CountryCode, $"From the router's hostname ({own.Token})",
-                    own.City.Latitude, own.City.Longitude, HopLocationSource.Hostname);
+                    own.City.Latitude, own.City.Longitude, HopLocationSource.Hostname) with { HostnameToken = own.Token };
             }
             else if (AnycastAddresses.Contains(h.Address))
             {

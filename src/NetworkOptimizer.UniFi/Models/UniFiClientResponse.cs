@@ -196,6 +196,14 @@ public class UniFiClientResponse
     [JsonPropertyName("anomalies")]
     public int Anomalies { get; set; }
 
+    /// <summary>
+    /// Why satisfaction is below 100, as a bitmask (see SatisfactionReasons). Not <see cref="Anomalies"/>,
+    /// which reads 0 even while this carries a reason.
+    /// </summary>
+    [JsonPropertyName("satisfaction_reason")]
+    [JsonConverter(typeof(FlexibleIntConverter))]
+    public int? SatisfactionReason { get; set; }
+
     // User info
     [JsonPropertyName("user_id")]
     public string? UserId { get; set; }

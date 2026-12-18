@@ -62,6 +62,9 @@ public class ConfigAuditEngine
         public List<UniFiPortForwardRule>? PortForwardRules { get; init; }
         public List<UniFiNetworkConfig>? NetworkConfigs { get; init; }
         public List<UniFiPortAutomation>? PortAutomations { get; init; }
+        public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
+        public IReadOnlySet<string>? LiveWanGroups { get; init; }
+        public string? NetworkApplicationVersion { get; init; }
         public List<UniFiOsUser>? ConsoleUsers { get; init; }
         public List<UniFiOsApiKey>? ConsoleApiKeys { get; init; }
         public string? ConnectedUsername { get; init; }
@@ -336,6 +339,7 @@ public class ConfigAuditEngine
         ExecutePhase5c_AnalyzeUpnpSecurity(ctx);
         ExecutePhase5c2_AnalyzeNetwork11Features(ctx);
         ExecutePhase5c3_AnalyzeIntrusionPrevention(ctx);
+        ExecutePhase5c4_AnalyzeVpnKillSwitch(ctx);
         ExecutePhase5d_AnalyzeThreatExposure(ctx);
         ExecutePhase5e_AnalyzeConsoleAccess(ctx);
         ExecutePhase5f_AnalyzeGatewayFirewall(ctx);
@@ -462,6 +466,9 @@ public class ConfigAuditEngine
             PortForwardRules = request.PortForwardRules,
             NetworkConfigs = request.NetworkConfigs,
             PortAutomations = request.PortAutomations,
+            TrafficRoutes = request.TrafficRoutes,
+            LiveWanGroups = request.LiveWanGroups,
+            NetworkApplicationVersion = request.NetworkApplicationVersion,
             ConsoleUsers = request.ConsoleUsers,
             ConsoleApiKeys = request.ConsoleApiKeys,
             ConnectedUsername = request.ConnectedUsername,
@@ -1117,6 +1124,38 @@ public class ConfigAuditEngine
             ctx.Networks, ctx.NetworkConfigs, ctx.GatewayFirewall?.Ips);
         ctx.AllIssues.AddRange(issues);
         if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} Intrusion Prevention issues", issues.Count);
+    }
+
+    /// <summary>
+    /// Phase 5c4: Policy-Based Routes to a VPN with Kill Switch on, checked for a Block policy that keeps them off every WAN.
+    /// </summary>
+    private void ExecutePhase5c4_AnalyzeVpnKillSwitch(AuditContext ctx)
+    {
+        // Live clients first; history places devices that are offline now.
+        var clients = new Dictionary<string, (string NetworkId, string? Ip)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in ctx.Clients ?? [])
+            if (c.Mac.Length > 0 && c.NetworkId.Length > 0)
+                clients.TryAdd(c.Mac.Replace('-', ':').ToLowerInvariant(), (c.NetworkId, string.IsNullOrEmpty(c.Ip) ? null : c.Ip));
+        foreach (var h in ctx.ClientHistory ?? [])
+            if (h.Mac.Length > 0 && (h.LastConnectionNetworkId ?? h.NetworkId) is { Length: > 0 } netId)
+                clients.TryAdd(h.Mac.Replace('-', ':').ToLowerInvariant(), (netId, h.BestIp));
+
+        var issues = VpnKillSwitchAnalyzer.Analyze(new VpnKillSwitchAnalyzer.Inputs
+        {
+            Routes = ctx.TrafficRoutes,
+            NetworkConfigs = ctx.NetworkConfigs,
+            Networks = ctx.Networks,
+            Rules = ctx.FirewallRules,
+            ExternalZoneId = ctx.ExternalZoneId,
+            ClientsByMac = clients,
+            ZoneNames = ctx.FirewallZones?.Where(z => z.Id.Length > 0).GroupBy(z => z.Id)
+                .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase),
+            NetworkApplicationVersion = ctx.NetworkApplicationVersion,
+            LiveWanGroups = ctx.LiveWanGroups,
+            GatewayName = ctx.Switches.FirstOrDefault(s => s.IsGateway)?.Name ?? "Gateway",
+        });
+        ctx.AllIssues.AddRange(issues);
+        if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} VPN Kill Switch issues", issues.Count);
     }
 
     /// <summary>

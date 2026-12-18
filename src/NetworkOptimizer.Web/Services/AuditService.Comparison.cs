@@ -53,6 +53,10 @@ public sealed class AuditConfigInputs
     [AuditInputCollection("firewall_zone")]
     public List<UniFiFirewallZone>? FirewallZones { get; init; }
 
+    /// <summary>v2 trafficroutes (Policy-Based Routes).</summary>
+    [AuditInputCollection("trafficroute")]
+    public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
+
     /// <summary>Configured port forwards; live UPnP mappings are added by the comparison.</summary>
     [AuditInputCollection("portforward")]
     public List<UniFiPortForwardRule>? PortForwardRules { get; init; }
@@ -110,6 +114,7 @@ public partial class AuditService
         try { upnpMappings = (await client.GetPortForwardRulesAsync()).Where(r => r.IsUpnp == 1).ToList(); }
         catch (Exception ex) { _logger.LogDebug(ex, "Comparison: UPnP mappings unavailable"); }
         var fingerprints = await _fingerprintService.GetDatabaseAsync(_connectionService);
+        var liveWanGroups = await LiveWanGroupsAsync();
 
         var allowance = new Audit.Models.DeviceAllowanceSettings
         {
@@ -157,6 +162,8 @@ public partial class AuditService
                 PortForwardRules = [.. config.PortForwardRules ?? [], .. upnpMappings],
                 NetworkConfigs = config.NetworkConfigs,
                 FirewallZones = config.FirewallZones,
+                TrafficRoutes = config.TrafficRoutes,
+                LiveWanGroups = liveWanGroups,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
             });
             return ConvertAuditResult(result, options);

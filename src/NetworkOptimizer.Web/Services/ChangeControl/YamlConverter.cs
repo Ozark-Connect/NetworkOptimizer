@@ -514,6 +514,12 @@ public static partial class YamlConverter
                     var keyNode = map.Children.FirstOrDefault(c => ((YamlScalarNode)c.Key).Value == path).Key;
                     result.Problems.Add(new YamlProblem("Error", fileName, Line(keyNode ?? map), message));
                 }
+            if (created)
+                foreach (var (path, message) in NewObjects.Warnings(def, resolved))
+                {
+                    var keyNode = map.Children.FirstOrDefault(c => ((YamlScalarNode)c.Key).Value == path).Key;
+                    result.Problems.Add(new YamlProblem("Warning", fileName, Line(keyNode ?? map), message));
+                }
             result.Collections[def.Key].Add(resolved);
         }
 

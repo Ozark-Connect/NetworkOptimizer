@@ -112,6 +112,12 @@ public sealed class MeasuredWirelessClient
     /// <summary>The access point's satisfaction score for the client.</summary>
     public int? Satisfaction { get; init; }
 
+    /// <summary>Why <see cref="Satisfaction"/> is below 100, as UniFi's bitmask (see SatisfactionReasons).</summary>
+    public int? SatisfactionReason { get; init; }
+
+    /// <summary>Each reason's own score, indexed by bit; null when every reason scored 100 or none was stored.</summary>
+    public IReadOnlyList<int?>? SatisfactionSubscores { get; init; }
+
     /// <summary>
     /// Bands this client has been measured on over the capability lookback. A client that has
     /// associated on a band demonstrably supports it, and that is the only capability evidence the

@@ -297,4 +297,41 @@ public class ApAgentWifiFoldTests
             NetworkOptimizer.Core.Helpers.ClientPresence.MaxIdleSeconds,
             "a client the access point has not heard from in nearly an hour must not count as present");
     }
+
+    [Fact]
+    public void Subscores_CarryOver_WhenTheirLowestIsTheScore()
+    {
+        var client = Client();
+        client.Satisfaction = 60;
+        client.SatisfactionSubscores = [-1, 100, -1, 100, 100, -1, -1, -1, 100, 100, 60, 100, 100, 100, 100, 100];
+
+        ApAgentWifiFieldMapper.ToSample(client, ApMac)!.SatisfactionSubscores.Should().Equal(client.SatisfactionSubscores);
+    }
+
+    [Theory]
+    [InlineData(98)]
+    [InlineData(null)]
+    public void Subscores_AreDropped_WhenTheyExplainAnotherScore(int? satisfaction)
+    {
+        // An MLO client's subscores can come from another link than its score.
+        var client = Client();
+        client.Satisfaction = satisfaction;
+        client.SatisfactionSubscores = [-1, 100, -1, 100, 100, -1, -1, -1, 100, 100, 60, 100];
+
+        ApAgentWifiFieldMapper.ToSample(client, ApMac)!.SatisfactionSubscores.Should().BeNull();
+    }
+
+    [Fact]
+    public void Subscores_SurviveTheFold()
+    {
+        var client = Client();
+        client.Satisfaction = 60;
+        client.SatisfactionSubscores = [-1, 100, -1, 100, 100, -1, -1, -1, 100, 100, 60, 100];
+        var accumulator = new ApAgentWifiAccumulator();
+        var at = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+        accumulator.Add(ApAgentWifiFieldMapper.ToSample(client, ApMac)!, at);
+
+        accumulator.Flush(at).Should().ContainSingle().Which.Sample.SatisfactionSubscores.Should().Equal(client.SatisfactionSubscores);
+    }
 }

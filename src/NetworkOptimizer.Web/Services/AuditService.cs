@@ -1807,6 +1807,18 @@ public partial class AuditService : IAuditScanService
                 _logger.LogWarning(ex, "Failed to fetch Port Automations");
             }
 
+            // Policy-Based Routes, for the VPN Kill Switch check. Empty when they cannot be read.
+            List<NetworkOptimizer.UniFi.Models.UniFiTrafficRouteResponse>? trafficRoutes = null;
+            try
+            {
+                trafficRoutes = await _connectionService.Client.GetTrafficRoutesAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to fetch Policy-Based Routes");
+            }
+            var liveWanGroups = await LiveWanGroupsAsync();
+
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
             List<Audit.Models.GatewayWanPath>? gatewayWans = null;
@@ -1909,6 +1921,8 @@ public partial class AuditService : IAuditScanService
                 ConnectedUsername = _connectionService.Client?.SignInUsername,
                 FirewallZones = firewallZones,
                 PortAutomations = portAutomations,
+                TrafficRoutes = trafficRoutes,
+                LiveWanGroups = liveWanGroups,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
                 ThreatContext = threatContext,
                 GatewayFirewall = gatewayFirewall,
@@ -1985,6 +1999,23 @@ public partial class AuditService : IAuditScanService
             : null;
 
     /// <summary>Each WAN network with the interface its traffic uses on the gateway, for the gateway firewall check.</summary>
+    /// <summary>
+    /// WAN network groups the gateway has an interface for, as Change Control reads them; null when unknown, which
+    /// checks every enabled WAN.
+    /// </summary>
+    private async Task<IReadOnlySet<string>?> LiveWanGroupsAsync()
+    {
+        try
+        {
+            return await _connectionService.GetLiveWanGroupsAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read the gateway's WAN interfaces; every enabled WAN is checked");
+            return null;
+        }
+    }
+
     private async Task<List<Audit.Models.GatewayWanPath>> GatewayWanPathsAsync(List<NetworkOptimizer.UniFi.Models.UniFiNetworkConfig>? networkConfigs)
     {
         var interfaces = await _connectionService.GetAllWanInterfacesAsync();
@@ -2309,7 +2340,7 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.PermissiveRule or Audit.IssueTypes.BroadRule or Audit.IssueTypes.OrphanedRule or
         Audit.IssueTypes.MissingIsolation or Audit.IssueTypes.IsolationBypassed or
         Audit.IssueTypes.GatewayManagementExposed or Audit.IssueTypes.GatewayWanManagementExposed or
-        Audit.IssueTypes.WanPassthroughVlan => "Firewall Rules",
+        Audit.IssueTypes.WanPassthroughVlan or Audit.IssueTypes.VpnKillSwitchLeak => "Firewall Rules",
         var t when t.StartsWith("FW-") => "Firewall Rules",
 
         // VLAN security issues (includes device placement - putting devices on correct VLAN)
@@ -2373,6 +2404,7 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.IsolationBypassed => "Firewall: VLAN Isolation Bypassed",
             Audit.IssueTypes.NetworkIsolationException => $"Firewall: VLAN Isolation Exception{(!string.IsNullOrEmpty(description) ? $" ({description})" : "")}",
             Audit.IssueTypes.InternetBlockBypassed => "Firewall: Internet Block Bypassed",
+            Audit.IssueTypes.VpnKillSwitchLeak => "Firewall: VPN Kill Switch Not Enforced",
             Audit.IssueTypes.GatewayManagementExposed => "Firewall: Gateway Management Exposed",
             Audit.IssueTypes.GatewayWanManagementExposed => "Firewall: Gateway Management Open to Internet",
             "VLAN_VIOLATION" => "VLAN Policy Violation",
@@ -2599,6 +2631,7 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.PermissiveRule => "Tighten the rule to only allow necessary traffic.",
         Audit.IssueTypes.BroadRule => "Restrict the source or destination to specific networks or devices.",
         Audit.IssueTypes.InternetBlockBypassed => "Remove the allow rule, or narrow internet access to specific IPs, MACs, or devices that need it to operate.",
+        Audit.IssueTypes.VpnKillSwitchLeak => "Add a Block policy from the route's devices to the WAN networks in the External zone.",
         Audit.IssueTypes.IsolationBypassed => "Delete this rule or restrict to specific ports/protocols if necessary.",
         Audit.IssueTypes.GatewayManagementExposed => "Block TCP 22, 80, and 443 from this network to the Gateway zone.",
         Audit.IssueTypes.GatewayWanManagementExposed => "Block TCP management ports from the External zone to the Gateway zone, and turn off Direct Remote Connection.",

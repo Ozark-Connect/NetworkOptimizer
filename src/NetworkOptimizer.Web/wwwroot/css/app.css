@@ -10358,6 +10358,10 @@ h3 > .tooltip-icon-sm {
     vertical-align: -1px;
 }
 
+/* A router hostname's part and what it is ("ae1013-0 Link bundle") on a trace hop's card. */
+.tippy-box[data-theme~='custom'] .tip-name-part { color: var(--text-secondary); }
+.tippy-box[data-theme~='custom'] .tip-name-part code { color: var(--text-primary); }
+
 /* Copy beside an address or domain on a Live Traffic hover card. */
 .tippy-box[data-theme~='custom'] .tip-copy {
     display: inline-flex;
@@ -13897,6 +13901,12 @@ h3 > .tooltip-icon-sm {
     font-weight: 500;
     color: var(--text-primary);
 }
+
+/* UniFi's reasons beside a satisfaction score; a score with reasons is dotted so its card is findable. */
+.info-value.satisfaction-reasons { color: var(--text-secondary); font-weight: 400; }
+.info-value.satisfaction-reasons > span { white-space: nowrap; }
+.info-item:has(> .satisfaction-reasons) { flex-wrap: wrap; row-gap: 0.25rem; }
+.satisfaction-has-reasons { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 
 /* A satisfaction score in a details row keeps its grade color over .info-value's. */
 .info-value.satisfaction-excellent { color: var(--success-color); }

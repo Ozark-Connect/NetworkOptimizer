@@ -390,6 +390,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - From the server, an [On-Site Agent](#on-site-agent), a WAN vantage, or any UniFi device (Device SSH)
   - ICMP, TCP, or UDP (traceroute only); choose the gateway's WAN interface
   - Traceroute hops show their location (flag, city, country): the city a transit router's hostname names, checked against its round trip, else GeoLite2 City
+  - Hover a hop's hostname for what it names: its interface type (link bundle, 10G, 100G, 1G, or Ethernet port) and the part that set its location (`sn6` San Antonio)
   - Route Map: the traced path drawn on a map, city to city, with each point marked by what placed it (hostname, nearby hop, learned, or GeoLite2), and a dotted leg where hops in between did not answer
   - Set location: an Admin can set the city of any public hop from a trace table (Network Tools or ISP Health), install-wide, and the hops around it place against it
   - Learned locations: a transit or peering router one trace placed by its hostname or a nearby hop keeps that city on later traces that only have GeoLite2 for it, install-wide (an address two sites place in different cities stays with each site); used only where it fits that trace's round trips, with the tooltip saying why when it does not; never anycast, the destination's own network, or a city borrowed from the nearest hop GeoLite2 places, which stands in for where the trace started
@@ -612,6 +613,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Each client's UniFi Network icon in the table and its details
   - Each client's SSID, as a sortable column (desktop) and in its details
   - Each client's UniFi satisfaction score, as a sortable column (desktop) and in its details
+    - Why a score is below 100: UniFi's reasons (DNS Timeout, High Wi-Fi Retries, and ten more) on hover in the table and beside the score in its details; with AP Telemetry, each reason with its own score
 - **Roaming** - roaming topology, AP pair success rates, 802.11r usage, roaming clients
 - **Power & Coverage** - signal distribution (click a bar to list its clients in Client Stats), EIRP per AP, coverage quality, overlap
 - **Load Balance** - clients per AP and imbalance
@@ -690,6 +692,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Networks that can reach the gateway's SSH and web UI; strict once a Management Access network is set
   - Gateway management open to the internet: Direct Remote Connection, or an allow from the External zone
   - WANs with Passthrough VLANs, which UniFi does not filter with the firewall
+  - Policy-Based Routes to a VPN client with Kill Switch on and no Block policy keeping their devices off every WAN (zone-based firewall; paused VPN clients included; a WAN added later is flagged until the policy names it)
 - **VLAN Security** - IoT, printers, cameras, NVRs, and security systems on the wrong VLAN
   - Uses UniFi fingerprints, MAC OUI, port names, and UniFi Protect; checks wired, wireless, and offline clients
   - Covers zone-based firewalls, L3 switch-routed VLANs, and IPv4 and IPv6 separately

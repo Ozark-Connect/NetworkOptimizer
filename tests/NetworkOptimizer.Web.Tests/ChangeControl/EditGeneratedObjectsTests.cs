@@ -114,7 +114,7 @@ public class EditGeneratedObjectsTests
         edited.Collections["firewall_policy"].Add(InternetBlock("new1", predefined: false));
         foreach (var mode in Modes.Where(m => !m.Ids))
             Errors(Validate(Site(), edited, mode, "firewall_zone", "firewall_policy").Problems)
-                .Should().Contain(e => e.Contains("creates return traffic (create_allow_respond) only with action ALLOW"), $"mode {mode}");
+                .Should().Contain(e => e.Contains("can turn on Auto Allow Return Traffic (create_allow_respond) only with action ALLOW"), $"mode {mode}");
     }
 
     [Fact]

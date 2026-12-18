@@ -1,0 +1,20 @@
+{
+  "id": "2.12.4",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.4",
+  "summary": "Why a client's Wi-Fi satisfaction dropped",
+  "steps": [
+    {
+      "id": "wifi-satisfaction-reasons",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/wifi-optimizer?tab=client&client={!lowest-satisfaction-client-mac}",
+      "selector": "[data-tour=\"wifi-client-satisfaction\"]",
+      "title": "Satisfaction Reasons",
+      "listLabel": "See why a client's Wi-Fi satisfaction dropped",
+      "body": "Wi-Fi Optimizer now shows why a client's **Satisfaction** is below 100, such as **DNS Timeout** or **High Wi-Fi Retries**: beside the score in a client's details, and on hover in the client table.\n\nWith AP Telemetry, each reason also shows its own score, which UniFi Network does not show.",
+      "placement": "bottom",
+      "optional": true
+    }
+  ]
+}
