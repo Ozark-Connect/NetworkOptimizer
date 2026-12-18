@@ -199,6 +199,8 @@ public static class VpnKillSwitchAnalyzer
         {
             var ips = rule.DestinationIps ?? [];
             if (rule.DestinationMatchOppositeIps || ips.Count == 0) return Coverage.Some;
+            // A route's leak goes to internet addresses; a policy on private addresses only (a VPN's remote subnet) never meets it.
+            if (ips.All(i => NetworkUtilities.IsPrivateIpAddress(BaseAddress(i)))) return Coverage.None;
             if (routeEntries == null) return Coverage.Some;
             var wanted = routeEntries.Where(e => IsV6(e) == (family == IpFamily.IPv6)).Select(e => AsCidr(e.IpOrSubnet!)).ToList();
             var ruleCidrs = ips.Select(AsCidr).ToList();

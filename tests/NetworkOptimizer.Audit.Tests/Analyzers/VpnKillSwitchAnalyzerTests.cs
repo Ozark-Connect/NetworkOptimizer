@@ -145,6 +145,23 @@ public class VpnKillSwitchAnalyzerTests
     }
 
     [Fact]
+    public void AllowToAPrivateSubnet_IsNotNamedAsTheLeak()
+    {
+        // An Allow to a remote VPN subnet sits above the default but never carries internet traffic out a WAN.
+        const string vpnSubnet = """
+            {"_id":"p-vpc","name":"Allow VPC Access","action":"ALLOW","enabled":true,"index":9000,"predefined":false,
+             "protocol":"all","ip_version":"IPV4","connection_state_type":"ALL","schedule":{"mode":"ALWAYS"},
+             "source":{"matching_target":"ANY","zone_id":"z-int","port_matching_type":"ANY"},
+             "destination":{"matching_target":"IP","ips":["10.110.0.0/16"],"zone_id":"z-ext","port_matching_type":"ANY"}}
+            """;
+
+        var issue = Run(Route(), vpnSubnet).Should().ContainSingle().Subject;
+
+        issue.Message.Should().Contain("no Block policy");
+        Run(Route(), BlockToWans([Fiber, Starlink]), vpnSubnet).Should().BeEmpty();
+    }
+
+    [Fact]
     public void BlockOnOneProtocol_DoesNotProtect()
     {
         Run(Route(), BlockToWans([Fiber, Starlink], protocol: "tcp")).Should().ContainSingle();
