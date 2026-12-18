@@ -63,6 +63,7 @@ public class ConfigAuditEngine
         public List<UniFiNetworkConfig>? NetworkConfigs { get; init; }
         public List<UniFiPortAutomation>? PortAutomations { get; init; }
         public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
+        public IReadOnlySet<string>? ActiveWanGroups { get; init; }
         public string? NetworkApplicationVersion { get; init; }
         public List<UniFiOsUser>? ConsoleUsers { get; init; }
         public List<UniFiOsApiKey>? ConsoleApiKeys { get; init; }
@@ -466,6 +467,7 @@ public class ConfigAuditEngine
             NetworkConfigs = request.NetworkConfigs,
             PortAutomations = request.PortAutomations,
             TrafficRoutes = request.TrafficRoutes,
+            ActiveWanGroups = request.ActiveWanGroups,
             NetworkApplicationVersion = request.NetworkApplicationVersion,
             ConsoleUsers = request.ConsoleUsers,
             ConsoleApiKeys = request.ConsoleApiKeys,
@@ -1149,6 +1151,7 @@ public class ConfigAuditEngine
             ZoneNames = ctx.FirewallZones?.Where(z => z.Id.Length > 0).GroupBy(z => z.Id)
                 .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase),
             NetworkApplicationVersion = ctx.NetworkApplicationVersion,
+            ActiveWanGroups = ctx.ActiveWanGroups,
             GatewayName = ctx.Switches.FirstOrDefault(s => s.IsGateway)?.Name ?? "Gateway",
         });
         ctx.AllIssues.AddRange(issues);

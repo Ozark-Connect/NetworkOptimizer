@@ -35,6 +35,11 @@ public static class VpnKillSwitchAnalyzer
             new Dictionary<string, (string, string?)>();
         /// <summary>Zone names by id, for the recommendation.</summary>
         public IReadOnlyDictionary<string, string>? ZoneNames { get; init; }
+        /// <summary>
+        /// WAN network groups ("WAN", "WAN2") the gateway has an interface for; null when unknown, which checks every
+        /// enabled WAN. A WAN record outside it (UniFi Network's unused default WAN profile) carries no traffic.
+        /// </summary>
+        public IReadOnlySet<string>? ActiveWanGroups { get; init; }
         /// <summary>The UniFi Network application version, or null when unknown.</summary>
         public string? NetworkApplicationVersion { get; init; }
         /// <summary>The gateway's name, which the finding is filed under.</summary>
@@ -55,7 +60,9 @@ public static class VpnKillSwitchAnalyzer
         // A paused (disabled) VPN client stays in: a paused VPN is one of the states Kill Switch lets traffic out by a WAN.
         var vpnClients = configs.Where(n => Is(n.Purpose, "vpn-client"))
             .ToDictionary(n => n.Id, StringComparer.OrdinalIgnoreCase);
-        var wans = configs.Where(n => n.Enabled && Is(n.Purpose, "wan")).ToList();
+        var wans = configs.Where(n => n.Enabled && Is(n.Purpose, "wan")
+            && (input.ActiveWanGroups == null || string.IsNullOrEmpty(n.WanNetworkgroup) || input.ActiveWanGroups.Contains(n.WanNetworkgroup)))
+            .ToList();
         if (vpnClients.Count == 0 || wans.Count == 0) return issues;
         var zoneRules = rules.Where(r => string.Equals(r.DestinationZoneId, ext, StringComparison.OrdinalIgnoreCase)).ToList();
         var internalNetworks = input.Networks

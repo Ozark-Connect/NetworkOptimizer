@@ -1817,6 +1817,7 @@ public partial class AuditService : IAuditScanService
             {
                 _logger.LogWarning(ex, "Failed to fetch Policy-Based Routes");
             }
+            var activeWanGroups = await ActiveWanGroupsAsync();
 
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
@@ -1921,6 +1922,7 @@ public partial class AuditService : IAuditScanService
                 FirewallZones = firewallZones,
                 PortAutomations = portAutomations,
                 TrafficRoutes = trafficRoutes,
+                ActiveWanGroups = activeWanGroups,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
                 ThreatContext = threatContext,
                 GatewayFirewall = gatewayFirewall,
@@ -1997,6 +1999,25 @@ public partial class AuditService : IAuditScanService
             : null;
 
     /// <summary>Each WAN network with the interface its traffic uses on the gateway, for the gateway firewall check.</summary>
+    /// <summary>
+    /// WAN network groups the gateway has an interface for, as Change Control reads them; null when unknown, which
+    /// checks every enabled WAN.
+    /// </summary>
+    private async Task<IReadOnlySet<string>?> ActiveWanGroupsAsync()
+    {
+        try
+        {
+            return await _connectionService.GetAllWanInterfacesAsync() is { Count: > 0 } wans
+                ? wans.Select(w => w.NetworkGroup).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read the gateway's WAN interfaces; every enabled WAN is checked");
+            return null;
+        }
+    }
+
     private async Task<List<Audit.Models.GatewayWanPath>> GatewayWanPathsAsync(List<NetworkOptimizer.UniFi.Models.UniFiNetworkConfig>? networkConfigs)
     {
         var interfaces = await _connectionService.GetAllWanInterfacesAsync();

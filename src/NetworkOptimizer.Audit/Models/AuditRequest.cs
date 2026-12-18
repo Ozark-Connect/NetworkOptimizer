@@ -184,6 +184,12 @@ public class AuditRequest
     public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
 
     /// <summary>
+    /// Optional: WAN network groups ("WAN", "WAN2") the gateway has an interface for. Null when unknown: every enabled
+    /// WAN record counts, including UniFi Network's unused default WAN profile.
+    /// </summary>
+    public IReadOnlySet<string>? ActiveWanGroups { get; init; }
+
+    /// <summary>
     /// Optional: User overrides for network purpose classification.
     /// Keys are UniFi network IDs, values are NetworkPurpose enum names (e.g., "IoT", "Guest").
     /// Overrides are applied after VlanAnalyzer extraction in Phase 1.

@@ -114,6 +114,7 @@ public partial class AuditService
         try { upnpMappings = (await client.GetPortForwardRulesAsync()).Where(r => r.IsUpnp == 1).ToList(); }
         catch (Exception ex) { _logger.LogDebug(ex, "Comparison: UPnP mappings unavailable"); }
         var fingerprints = await _fingerprintService.GetDatabaseAsync(_connectionService);
+        var activeWanGroups = await ActiveWanGroupsAsync();
 
         var allowance = new Audit.Models.DeviceAllowanceSettings
         {
@@ -162,6 +163,7 @@ public partial class AuditService
                 NetworkConfigs = config.NetworkConfigs,
                 FirewallZones = config.FirewallZones,
                 TrafficRoutes = config.TrafficRoutes,
+                ActiveWanGroups = activeWanGroups,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
             });
             return ConvertAuditResult(result, options);
