@@ -75,6 +75,7 @@
 @using NetworkOptimizer.Web.Components.Shared
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
 @inject IDisplayTimeZone DisplayTime
+@inject NetworkOptimizer.Web.Services.Gates.IAuditContext AuditContext
 
 <NavigationLock OnBeforeInternalNavigation="ConfirmLeaveAsync" />
 
@@ -9371,7 +9372,9 @@
 
         try
         {
-            await ConfigTransfer.ApplyImportAsync(_restoreKeyMatches ? _restoreKeyText : null, _restoreWithoutKey);
+            var suppliedKey = _restoreKeyMatches ? _restoreKeyText : null;
+            AuditContext.SetDetails(ConfigTransferService.RestoreAuditDetails(suppliedKey, _restoreWithoutKey));
+            await ConfigTransfer.ApplyImportAsync(suppliedKey, _restoreWithoutKey);
             importApplied = true;
             StateHasChanged();
         }

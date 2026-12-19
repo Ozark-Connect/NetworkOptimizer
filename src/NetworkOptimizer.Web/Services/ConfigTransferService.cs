@@ -742,6 +742,10 @@ public class ConfigTransferService : IConfigTransferService
         return bytes.Length == 0 ? null : CredentialKeyFile.KeyId(bytes.ToArray());
     }
 
+    /// <summary>What a restore's audit event records about the key: whether one was supplied, never the key.</summary>
+    internal static object RestoreAuditDetails(string? credentialKey, bool withoutCredentialKey) =>
+        new { CredentialKeySupplied = !string.IsNullOrWhiteSpace(credentialKey), WithoutCredentialKey = withoutCredentialKey };
+
     /// <summary>
     /// The key a restore writes when the archive lacks one: required when the archive names a key this
     /// install does not have, unless the user restores without it. A supplied key must be the one named.

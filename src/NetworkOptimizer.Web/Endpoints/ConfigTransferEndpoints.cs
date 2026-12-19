@@ -41,13 +41,15 @@ public static class ConfigTransferEndpoints
 
         // --- Config Backup/Restore API ---
 
-        group.MapGet("/api/config/backups", async (string type, bool? key, IConfigTransferService service) =>
+        group.MapGet("/api/config/backups", async (string type, bool? key, IConfigTransferService service, IAuditContext audit) =>
         {
             var exportType = type?.Equals("settings", StringComparison.OrdinalIgnoreCase) == true
                 ? ExportType.SettingsOnly
                 : ExportType.Full;
 
             // key=false leaves the credential key out; absent keeps the archive as it has always been.
+            // The service is a singleton with no audit context of its own: the gate drains these details from this request.
+            audit.SetDetails(new { ExportType = exportType.ToString(), IncludeCredentialKey = key ?? true });
             var bytes = await service.ExportAsync(exportType, key ?? true);
             var label = exportType == ExportType.Full ? "full" : "settings";
             var fileName = $"NetworkOptimizer-{label}-{DateTime.UtcNow:yyyyMMdd}.nopt";
@@ -75,11 +77,12 @@ public static class ConfigTransferEndpoints
 
         // A backup without its credential key takes the key in a header (never the URL, which access logs keep),
         // or withoutCredentialKey=true to restore without the saved credentials.
-        group.MapPut("/api/config", async (IConfigTransferService service, HttpRequest request, bool? withoutCredentialKey) =>
+        group.MapPut("/api/config", async (IConfigTransferService service, IAuditContext audit, HttpRequest request, bool? withoutCredentialKey) =>
         {
             try
             {
                 var credentialKey = request.Headers["X-Credential-Key"].FirstOrDefault();
+                audit.SetDetails(ConfigTransferService.RestoreAuditDetails(credentialKey, withoutCredentialKey == true));
                 await service.ApplyImportAsync(credentialKey, withoutCredentialKey == true);
                 return Results.Ok(new { message = "Config restored. Restarting..." });
             }
