@@ -36,7 +36,7 @@
     /// <summary>The button the sheet opens from, which a desktop popover sits beside.</summary>
     [Parameter] public ElementReference Anchor { get; set; }
 
-    /// <summary>Runs after the window opens, before the sheet closes: the action the user started.</summary>
+    /// <summary>Runs after the window opens and the sheet closes: the action the user started.</summary>
     [Parameter] public EventCallback OnVerified { get; set; }
 
     /// <summary>Called when the sheet closes, verified or not.</summary>
@@ -84,10 +84,11 @@
         }
     }
 
+    // Closes first: the action it started (a full export) can run for minutes, and shows its own progress.
     private async Task VerifiedAsync()
     {
-        await OnVerified.InvokeAsync();
         await CloseAsync();
+        await OnVerified.InvokeAsync();
     }
 
     private async Task CloseAsync()

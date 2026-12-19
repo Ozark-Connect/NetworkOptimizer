@@ -67,6 +67,8 @@ public static class IdentityRegistration
             })
             .AddRoles<ApplicationRole>()
             .AddEntityFrameworkStores<AuthDbContext>()
+            // After the EF stores: replaces their user store with one that encrypts two-factor secrets.
+            .AddUserStore<ProtectedUserStore>()
             .AddSignInManager()
             .AddClaimsPrincipalFactory<AppUserClaimsPrincipalFactory>()
             .AddDefaultTokenProviders();
@@ -78,6 +80,8 @@ public static class IdentityRegistration
         services.AddScoped<IPasswordHasher<ApplicationUser>, LegacyFallbackPasswordHasher>();
 
         services.AddScoped<IIdentityBootstrapService, IdentityBootstrapService>();
+        services.TryAddSingleton<NetworkOptimizer.Storage.Services.ICredentialProtectionService, NetworkOptimizer.Storage.Services.CredentialProtectionService>();
+        services.AddScoped<TwoFactorSecretEncryption>();
         services.AddScoped<IIdentitySignInService, IdentitySignInService>();
         // Reads ungated (the login page and every authorization check need them before, or without,
         // a caller); the two writes gated through IAuthPolicyAdminService over the same instance.
