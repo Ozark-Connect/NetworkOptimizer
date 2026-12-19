@@ -93,7 +93,8 @@ public sealed class FolderBackupDestination : IBackupDestination
 }
 
 /// <summary>
-/// A folder on an SFTP server. Signs in with a password or the main site's stored SSH key. The server's
+/// A folder on an SFTP server. Signs in with a password, the main site's Managed SSH Key, or a private
+/// key stored for this destination. The server's
 /// host key is checked against the pinned fingerprint; with none pinned, the key seen is reported in
 /// <see cref="SeenHostKey"/> for the caller to pin.
 /// </summary>
@@ -116,10 +117,12 @@ public sealed class SftpBackupDestination : IBackupDestination
 
         var username = settings.SftpUsername.Trim();
         AuthenticationMethod auth;
-        if (settings.SftpUseSshKey)
+        if (settings.SftpAuth != SftpAuthMethod.Password)
         {
             if (string.IsNullOrEmpty(secrets.SshKeyPem))
-                throw new InvalidOperationException("The main site has no stored SSH key. Generate or upload one first.");
+                throw new InvalidOperationException(settings.SftpAuth == SftpAuthMethod.ManagedKey
+                    ? "No Managed SSH Key is stored. Generate or upload one first."
+                    : "Enter the private key.");
             using var pem = new MemoryStream(Encoding.UTF8.GetBytes(secrets.SshKeyPem));
             var key = string.IsNullOrEmpty(secrets.SshKeyPassphrase) ? new PrivateKeyFile(pem) : new PrivateKeyFile(pem, secrets.SshKeyPassphrase);
             auth = new PrivateKeyAuthenticationMethod(username, key);

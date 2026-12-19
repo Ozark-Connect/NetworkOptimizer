@@ -3744,23 +3744,38 @@
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Sign in with</label>
-                                <select class="form-control" value="@(_sbForm.SftpUseSshKey ? "key" : "password")" @onchange='e => _sbForm.SftpUseSshKey = e.Value?.ToString() == "key"'>
-                                    <option value="password">Password</option>
-                                    <option value="key">SSH key</option>
+                                <select class="form-control" @bind="_sbForm.SftpAuth">
+                                    <option value="@SftpAuthMethod.Password">Password</option>
+                                    <option value="@SftpAuthMethod.ManagedKey">Managed SSH Key</option>
+                                    <option value="@SftpAuthMethod.PrivateKey">Private key</option>
                                 </select>
                             </div>
-                            @if (_sbForm.SftpUseSshKey)
+                            @if (_sbForm.SftpAuth == SftpAuthMethod.ManagedKey)
                             {
-                                <small class="form-help sb-key-help">
-                                    @if (_sbView?.HasSshKey == true)
+                                <div class="sb-key-help">
+                                    @if (_sshKey is not null)
                                     {
-                                        <text>Uses the main site's key from <a href="/settings#ssh-key">SSH Key</a>. Add its public key to the server's authorized_keys.</text>
+                                        <small class="form-help">Install its public key on the SFTP server first.</small>
                                     }
-                                    else
-                                    {
-                                        <text>The main site has no stored key yet. Generate or upload one in <a href="/settings#ssh-key">SSH Key</a>.</text>
-                                    }
-                                </small>
+                                    <SshKeyRow Key="_sshKey" OnManage="ShowSshKeyPanel" ShowLabel="false" />
+                                </div>
+                            }
+                            else if (_sbForm.SftpAuth == SftpAuthMethod.PrivateKey)
+                            {
+                                <div class="form-group">
+                                    <label class="form-label">Private key</label>
+                                    <InputFile class="form-control" OnChange="OnSbKeyFileSelected" />
+                                    <small class="form-help">Choose a key file, or paste it below.</small>
+                                </div>
+                                <div class="form-group">
+                                    <textarea class="form-control" rows="6" @bind="_sbSftpKey"
+                                              placeholder="@(_sbView?.HasSftpPrivateKey == true ? "Saved (leave blank to keep)" : "-----BEGIN OPENSSH PRIVATE KEY-----")"></textarea>
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label">Passphrase (if the key has one)</label>
+                                    <input type="password" class="form-control" @bind="_sbSftpKeyPassphrase"
+                                           autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore />
+                                </div>
                             }
                             else
                             {
@@ -4627,8 +4642,7 @@
     }
 
     .scheduled-backup .sb-key-help {
-        display: block;
-        margin: -0.5rem 0 1rem;
+        margin: -1rem 0 1.5rem;
     }
 
     .scheduled-backup .sb-host-key {
@@ -6859,25 +6873,31 @@
     /// </summary>
     private async Task OnSshKeyFileSelected(InputFileChangeEventArgs e)
     {
+        var (pem, error) = await ReadSshKeyFileAsync(e);
+        if (pem != null) _sshKeyUploadPem = pem;
+        _sshKeyMessage = error;
+        _sshKeyMessageClass = "danger";
+    }
+
+    /// <summary>The chosen private key file's text, or the message to show when it cannot be read.</summary>
+    private async Task<(string? Pem, string? Error)> ReadSshKeyFileAsync(InputFileChangeEventArgs e)
+    {
         try
         {
             // A private key is a couple of KB. The cap is what stops someone picking a disk image and
             // streaming it over the circuit.
             using var stream = e.File.OpenReadStream(maxAllowedSize: 64 * 1024);
             using var reader = new StreamReader(stream);
-            _sshKeyUploadPem = await reader.ReadToEndAsync();
-            _sshKeyMessage = null;
+            return (await reader.ReadToEndAsync(), null);
         }
         catch (IOException)
         {
-            _sshKeyMessage = "That file is too large to be a private key.";
-            _sshKeyMessageClass = "danger";
+            return (null, "That file is too large to be a private key.");
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Could not read the selected SSH key file");
-            _sshKeyMessage = "Could not read that file. Paste the key instead.";
-            _sshKeyMessageClass = "danger";
+            return (null, "Could not read that file. Paste the key instead.");
         }
     }
 
@@ -8992,6 +9012,8 @@
     private ScheduledBackupView? _sbView;
     private ScheduledBackupSettings? _sbForm;
     private string? _sbSftpPassword;
+    private string? _sbSftpKey;
+    private string? _sbSftpKeyPassphrase;
     private string? _sbS3Secret;
     private string? _sbAction;
     private string? _sbMessage;
@@ -9050,6 +9072,8 @@
         form.TimeZoneId = DisplayTime.Zone.Id;
         _sbForm = form;
         _sbSftpPassword = null;
+        _sbSftpKey = null;
+        _sbSftpKeyPassphrase = null;
         _sbS3Secret = null;
         _sbForgetHostKey = false;
     }
@@ -9072,7 +9096,20 @@
     private ScheduledBackupForm CurrentScheduledBackupForm()
     {
         _sbForm!.TimeZoneId = DisplayTime.Zone.Id;
-        return new ScheduledBackupForm(_sbForm, NullIfEmpty(_sbSftpPassword), NullIfEmpty(_sbS3Secret), _sbForgetHostKey);
+        var key = string.IsNullOrWhiteSpace(_sbSftpKey) ? null : _sbSftpKey;
+        return new ScheduledBackupForm(_sbForm, NullIfEmpty(_sbSftpPassword), NullIfEmpty(_sbS3Secret), _sbForgetHostKey)
+        {
+            SftpPrivateKey = key,
+            SftpPrivateKeyPassphrase = key == null ? null : NullIfEmpty(_sbSftpKeyPassphrase)
+        };
+    }
+
+    private async Task OnSbKeyFileSelected(InputFileChangeEventArgs e)
+    {
+        var (pem, error) = await ReadSshKeyFileAsync(e);
+        if (pem != null) _sbSftpKey = pem;
+        _sbMessage = error;
+        _sbMessageOk = false;
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
