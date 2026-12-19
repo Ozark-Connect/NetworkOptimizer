@@ -97,6 +97,8 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         {
             next.Enabled,
             Frequency = next.Frequency.ToString(),
+            Time = $"{next.Hour:00}:{next.Minute:00}",
+            next.TimeZoneId,
             Destination = next.Destination.ToString(),
             next.Keep,
             SftpAuth = next.SftpAuth.ToString(),
