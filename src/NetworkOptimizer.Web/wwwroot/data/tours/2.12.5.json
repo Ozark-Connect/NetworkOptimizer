@@ -11,7 +11,7 @@
       "selector": "[data-tour=\"scheduled-backup\"]",
       "title": "Scheduled Backup",
       "listLabel": "Back up automatically to a NAS, SFTP server, or S3 bucket",
-      "body": "Network Optimizer can now save a **Full Export** on its own, daily or weekly, to a folder (an NFS or SMB mount works), an SFTP server, or an S3-compatible bucket such as MinIO or Backblaze B2. It keeps the last few and deletes older ones.\n\nUse **Test Connection** to check the destination, and **Back Up Now** for one right away.",
+      "body": "Network Optimizer can now save a **Full Export** on its own, daily or weekly, to a folder (an NFS or SMB mount works), an SFTP server, or an S3-compatible bucket such as MinIO or Backblaze B2. It keeps the last few and deletes older ones.\n\nUse **Test Connection** to check the destination, and **Back Up Now** for one right away.\n\nChoose to leave the credential key out of your NO backups to keep it vaulted separately. Save the key once with **Download Credential Key**, in a password manager, and paste it back when you restore.",
       "placement": "top",
       "optional": true
     }
