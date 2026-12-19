@@ -17,9 +17,10 @@ public sealed record ScheduledBackupView(
 
 /// <summary>
 /// What the Settings page sends to save or test. A null secret keeps the stored one; an empty one clears it.
-/// The protected members of <see cref="Settings"/> are ignored.
+/// The protected members of <see cref="Settings"/> are ignored. <paramref name="ForgetSftpHostKey"/> drops the
+/// pinned host key for the same server, so the next test or run pins the key the server presents then.
 /// </summary>
-public sealed record ScheduledBackupForm(ScheduledBackupSettings Settings, string? SftpPassword, string? S3SecretKey);
+public sealed record ScheduledBackupForm(ScheduledBackupSettings Settings, string? SftpPassword, string? S3SecretKey, bool ForgetSftpHostKey = false);
 
 /// <summary>Result of a destination test. <paramref name="SftpHostKey"/> is the fingerprint to pin.</summary>
 public sealed record BackupTestResult(bool Success, string Message, string? SftpHostKey);
@@ -138,7 +139,8 @@ public sealed class ScheduledBackupService : IScheduledBackupService
 
     /// <summary>
     /// The form over the stored settings: a null secret keeps the stored one, and a changed SFTP host or
-    /// port drops the pinned host key unless the form brings the one its test saw.
+    /// port drops the pinned host key unless the form brings the one its test saw. A blank key on the same
+    /// server keeps the stored pin (a run may have pinned it since the page loaded) unless the form forgets it.
     /// </summary>
     internal ScheduledBackupSettings Merge(ScheduledBackupForm form, ScheduledBackupSettings stored)
     {
@@ -160,7 +162,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         var sameServer = string.Equals(next.SftpHost?.Trim(), stored.SftpHost?.Trim(), StringComparison.OrdinalIgnoreCase)
             && next.SftpPort == stored.SftpPort;
         if (string.IsNullOrWhiteSpace(next.SftpHostKey))
-            next.SftpHostKey = sameServer ? stored.SftpHostKey : null;
+            next.SftpHostKey = sameServer && !form.ForgetSftpHostKey ? stored.SftpHostKey : null;
         else if (!sameServer && next.SftpHostKey == stored.SftpHostKey)
             next.SftpHostKey = null;
         return next;
@@ -175,8 +177,10 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             BackupDestinationType.Folder when string.IsNullOrWhiteSpace(settings.FolderPath) => "a folder path",
             BackupDestinationType.Sftp when string.IsNullOrWhiteSpace(settings.SftpHost) => "the SFTP host",
             BackupDestinationType.Sftp when string.IsNullOrWhiteSpace(settings.SftpUsername) => "the SFTP username",
+            BackupDestinationType.Sftp when !settings.SftpUseSshKey && string.IsNullOrEmpty(settings.SftpPasswordProtected) => "the SFTP password",
             BackupDestinationType.S3 when string.IsNullOrWhiteSpace(settings.S3Bucket) => "the bucket name",
             BackupDestinationType.S3 when string.IsNullOrWhiteSpace(settings.S3AccessKeyId) => "the access key ID",
+            BackupDestinationType.S3 when string.IsNullOrEmpty(settings.S3SecretKeyProtected) => "the secret access key",
             _ => null
         };
         if (missing != null)

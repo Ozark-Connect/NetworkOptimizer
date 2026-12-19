@@ -153,6 +153,8 @@ public static partial class ScheduledBackupSchedule
     public static TimeZoneInfo ResolveZone(string? timeZoneId)
     {
         if (string.IsNullOrWhiteSpace(timeZoneId)) return TimeZoneInfo.Utc;
+        // A host whose zone has no database name reports an id that the lookup below does not know.
+        if (timeZoneId == TimeZoneInfo.Local.Id) return TimeZoneInfo.Local;
         try
         {
             return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);

@@ -63,6 +63,10 @@ public class ScheduledBackupScheduleTests
         ScheduledBackupSchedule.NextRun(Daily(3, zone: "Not/AZone"), Utc(2026, 1, 1, 1)).Should().Be(Utc(2026, 1, 1, 3));
 
     [Fact]
+    public void ResolveZone_KnowsTheHostZoneByItsOwnId() =>
+        ScheduledBackupSchedule.ResolveZone(TimeZoneInfo.Local.Id).Should().Be(TimeZoneInfo.Local);
+
+    [Fact]
     public void FileName_IsOursAndSortsByTime()
     {
         var name = ScheduledBackupSchedule.FileName(Utc(2026, 12, 18, 9, 5));
@@ -202,8 +206,48 @@ public class ScheduledBackupServiceTests
         await service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com"), null, null));
         (await store.LoadSettingsAsync()).SftpPasswordProtected.Should().Be("enc:hunter2");
 
-        await service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com"), "", null));
+        var off = Sftp("sftp.example.com");
+        off.Enabled = false;
+        await service.SaveAsync(new ScheduledBackupForm(off, "", null));
         (await store.LoadSettingsAsync()).SftpPasswordProtected.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Save_OnWithNoSftpPassword_IsRefused_UnlessTheSshKeySignsIn()
+    {
+        var (service, _) = Create();
+
+        var save = () => service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com"), null, null));
+        await save.Should().ThrowAsync<InvalidOperationException>().WithMessage("*SFTP password*");
+
+        var withKey = Sftp("sftp.example.com");
+        withKey.SftpUseSshKey = true;
+        (await service.SaveAsync(new ScheduledBackupForm(withKey, null, null))).Settings.Enabled.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Save_OnWithNoS3Secret_IsRefused()
+    {
+        var (service, _) = Create();
+        var s3 = new ScheduledBackupSettings { Enabled = true, Destination = BackupDestinationType.S3, S3Bucket = "b", S3AccessKeyId = "id" };
+
+        var save = () => service.SaveAsync(new ScheduledBackupForm(s3, null, null));
+        await save.Should().ThrowAsync<InvalidOperationException>().WithMessage("*secret access key*");
+
+        (await service.SaveAsync(new ScheduledBackupForm(s3, null, "secret"))).HasS3SecretKey.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Save_SameHost_ForgetDropsThePinnedKey_AndATestedKeyReplacesIt()
+    {
+        var (service, store) = Create();
+        await service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com", "KEY"), "pw", null));
+
+        await service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com"), null, null, ForgetSftpHostKey: true));
+        (await store.LoadSettingsAsync()).SftpHostKey.Should().BeNull();
+
+        await service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com", "NEWKEY"), null, null, ForgetSftpHostKey: true));
+        (await store.LoadSettingsAsync()).SftpHostKey.Should().Be("NEWKEY");
     }
 
     [Fact]
