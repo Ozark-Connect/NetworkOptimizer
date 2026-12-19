@@ -1650,6 +1650,16 @@ using (var startupScope = app.Services.CreateScope())
     var identityBootstrap = startupScope.ServiceProvider.GetRequiredService<IIdentityBootstrapService>();
     await identityBootstrap.RunAsync();
 
+    // Encrypts two-factor secrets saved before they were encrypted. Never blocks startup: plain ones still read.
+    try
+    {
+        await startupScope.ServiceProvider.GetRequiredService<TwoFactorSecretEncryption>().RunAsync();
+    }
+    catch (Exception ex)
+    {
+        Log.Error(ex, "Could not encrypt saved two-factor secrets; they stay readable as they are");
+    }
+
     // Upsert IaC-declared federation providers (mounted JSON + env), then register their schemes.
     await startupScope.ServiceProvider.GetRequiredService<IIdentityConfigLoader>().ApplyAsync();
 }

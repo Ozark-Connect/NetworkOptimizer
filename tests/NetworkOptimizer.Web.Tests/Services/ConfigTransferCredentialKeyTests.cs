@@ -319,6 +319,84 @@ public sealed class ConfigTransferCredentialKeyTests : IDisposable
         }
     }
 
+    /// <summary>A staged main database with the Identity account and token tables, as a backup carries them.</summary>
+    private static void StageAccounts(string path, params (string Id, string Name, bool TwoFactor, string? Authenticator)[] users)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using (var create = connection.CreateCommand())
+        {
+            create.CommandText = """
+                CREATE TABLE AspNetUsers (Id TEXT PRIMARY KEY, UserName TEXT, TwoFactorEnabled INTEGER NOT NULL);
+                CREATE TABLE AspNetUserTokens (UserId TEXT, LoginProvider TEXT, Name TEXT, Value TEXT, PRIMARY KEY (UserId, LoginProvider, Name));
+                """;
+            create.ExecuteNonQuery();
+        }
+        foreach (var (id, name, twoFactor, authenticator) in users)
+        {
+            using var insert = connection.CreateCommand();
+            insert.CommandText = """
+                INSERT INTO AspNetUsers (Id, UserName, TwoFactorEnabled) VALUES ($id, $name, $tf);
+                INSERT INTO AspNetUserTokens VALUES ($id, '[AspNetUserStore]', 'RememberMe', 'x');
+                """;
+            insert.Parameters.AddWithValue("$id", id);
+            insert.Parameters.AddWithValue("$name", name);
+            insert.Parameters.AddWithValue("$tf", twoFactor ? 1 : 0);
+            insert.ExecuteNonQuery();
+            if (authenticator == null) continue;
+            using var token = connection.CreateCommand();
+            token.CommandText = """
+                INSERT INTO AspNetUserTokens VALUES ($id, '[AspNetUserStore]', 'AuthenticatorKey', $v);
+                INSERT INTO AspNetUserTokens VALUES ($id, '[AspNetUserStore]', 'RecoveryCodes', $v);
+                """;
+            token.Parameters.AddWithValue("$id", id);
+            token.Parameters.AddWithValue("$v", authenticator);
+            token.ExecuteNonQuery();
+        }
+    }
+
+    private static long Count(string path, string sql)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (long)command.ExecuteScalar()!;
+    }
+
+    [Fact]
+    public void RestoreWithoutKey_ClearsTwoFactorOnEveryAccount_AndLeavesOtherTokens()
+    {
+        var db = Path.Combine(_root, $"accounts-{Guid.NewGuid():N}", "network_optimizer.db");
+        StageAccounts(db, ("u1", "Admin", true, "ENC:abc"), ("u2", "User1", false, null), ("u3", "User2", false, "ENC:def"));
+
+        var cleared = ConfigTransferService.ClearTwoFactor(db);
+
+        cleared.Select(a => a.Name).Should().Equal("Admin", "User2");
+        Count(db, "SELECT COUNT(*) FROM AspNetUsers WHERE TwoFactorEnabled = 1").Should().Be(0);
+        Count(db, "SELECT COUNT(*) FROM AspNetUserTokens WHERE Name IN ('AuthenticatorKey', 'RecoveryCodes')").Should().Be(0);
+        Count(db, "SELECT COUNT(*) FROM AspNetUserTokens WHERE Name = 'RememberMe'").Should().Be(3);
+    }
+
+    [Fact]
+    public void RestoreWithoutKey_ADatabaseWithNoAccounts_ClearsNothing()
+    {
+        var db = Path.Combine(_root, $"noaccounts-{Guid.NewGuid():N}", "network_optimizer.db");
+        StageDatabase(db, ("Settings", "x"));
+        ConfigTransferService.ClearTwoFactor(db).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TwoFactorIsCleared_OnlyWhenRestoringWithoutTheKeyTheBackupNames()
+    {
+        var needsKey = Preview(CredentialKeyFile.KeyId(KeyA), CredentialKeyFile.KeyId(KeyB));
+        ConfigTransferService.ClearsTwoFactor(needsKey, null, withoutCredentialKey: true).Should().BeTrue();
+        ConfigTransferService.ClearsTwoFactor(needsKey, KeyA, withoutCredentialKey: false).Should().BeFalse();
+
+        var sameKey = Preview(CredentialKeyFile.KeyId(KeyA), CredentialKeyFile.KeyId(KeyA));
+        ConfigTransferService.ClearsTwoFactor(sameKey, null, withoutCredentialKey: true).Should().BeFalse();
+    }
     /// <summary>A staged older backup: no Key ID in its manifest, carrying <paramref name="archiveKey"/>.</summary>
     private string StageOlderBackup(byte[] archiveKey)
     {

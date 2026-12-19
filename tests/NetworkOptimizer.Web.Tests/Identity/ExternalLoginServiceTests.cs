@@ -324,6 +324,80 @@ public sealed class ExternalLoginServiceTests : IDisposable
         (await scope.ServiceProvider.GetRequiredService<IExternalLoginService>().LinkedUserIdAsync(Provider(), External("okta|999", "nobody")))
             .Should().BeNull();
     }
+    private static async Task<string?> RawTokenAsync(IServiceProvider sp, string userId, string name)
+    {
+        await using var db = await sp.GetRequiredService<IDbContextFactory<AuthDbContext>>().CreateDbContextAsync();
+        return (await db.UserTokens.SingleOrDefaultAsync(t => t.UserId == userId && t.LoginProvider == "[AspNetUserStore]" && t.Name == name))?.Value;
+    }
+
+    [Fact]
+    public async Task TwoFactorSecrets_AreStoredEncrypted_AndStillWork()
+    {
+        await using var provider = await BuildAsync();
+        using var scope = provider.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await PasswordUserAsync(scope.ServiceProvider);
+
+        await users.ResetAuthenticatorKeyAsync(user);
+        var key = await users.GetAuthenticatorKeyAsync(user);
+        var codes = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10))!.ToList();
+
+        (await RawTokenAsync(scope.ServiceProvider, user.Id, "AuthenticatorKey")).Should().StartWith("ENC:").And.NotContain(key!);
+        (await RawTokenAsync(scope.ServiceProvider, user.Id, "RecoveryCodes")).Should().StartWith("ENC:").And.NotContain(codes[0]);
+        key.Should().MatchRegex("^[A-Z2-7]+$");
+        (await users.CountRecoveryCodesAsync(user)).Should().Be(10);
+
+        (await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded.Should().BeTrue();
+        (await users.RedeemTwoFactorRecoveryCodeAsync(user, codes[0])).Succeeded.Should().BeFalse();
+        (await users.CountRecoveryCodesAsync(user)).Should().Be(9);
+        (await RawTokenAsync(scope.ServiceProvider, user.Id, "RecoveryCodes")).Should().StartWith("ENC:");
+    }
+
+    [Fact]
+    public async Task TwoFactorSecrets_SavedPlain_ReadAsTheyAre_UntilStartupEncryptsThem()
+    {
+        await using var provider = await BuildAsync();
+        using var scope = provider.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await PasswordUserAsync(scope.ServiceProvider);
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<AuthDbContext>>().CreateDbContextAsync())
+        {
+            db.UserTokens.Add(new IdentityUserToken<string> { UserId = user.Id, LoginProvider = "[AspNetUserStore]", Name = "AuthenticatorKey", Value = "JBSWY3DPEHPK3PXP" });
+            db.UserTokens.Add(new IdentityUserToken<string> { UserId = user.Id, LoginProvider = "[AspNetUserStore]", Name = "RecoveryCodes", Value = "aaaa-bbbb;cccc-dddd" });
+            await db.SaveChangesAsync();
+        }
+
+        (await users.GetAuthenticatorKeyAsync(user)).Should().Be("JBSWY3DPEHPK3PXP");
+
+        var encryption = new TwoFactorSecretEncryption(scope.ServiceProvider.GetRequiredService<IDbContextFactory<AuthDbContext>>(),
+            scope.ServiceProvider.GetRequiredService<NetworkOptimizer.Storage.Services.ICredentialProtectionService>(), new NoOpAudit(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<TwoFactorSecretEncryption>.Instance);
+        (await encryption.RunAsync()).Should().Be(1);
+        (await encryption.RunAsync()).Should().Be(0);
+
+        (await RawTokenAsync(scope.ServiceProvider, user.Id, "AuthenticatorKey")).Should().StartWith("ENC:");
+        (await RawTokenAsync(scope.ServiceProvider, user.Id, "RecoveryCodes")).Should().StartWith("ENC:");
+        (await users.GetAuthenticatorKeyAsync(user)).Should().Be("JBSWY3DPEHPK3PXP");
+        (await users.CountRecoveryCodesAsync(user)).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task TwoFactorSecrets_AnotherKeysValue_ReadsAsAbsent()
+    {
+        await using var provider = await BuildAsync();
+        using var scope = provider.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await PasswordUserAsync(scope.ServiceProvider);
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<AuthDbContext>>().CreateDbContextAsync())
+        {
+            // Encrypted under a key this install does not have.
+            db.UserTokens.Add(new IdentityUserToken<string> { UserId = user.Id, LoginProvider = "[AspNetUserStore]", Name = "AuthenticatorKey",
+                Value = "ENC:" + Convert.ToBase64String(new byte[48]) });
+            await db.SaveChangesAsync();
+        }
+
+        (await users.GetAuthenticatorKeyAsync(user)).Should().BeNull();
+    }
     private sealed class StaticHttpContextAccessor : IHttpContextAccessor
     {
         public HttpContext? HttpContext { get; set; }
