@@ -221,6 +221,17 @@ public sealed class ConfigTransferCredentialKeyTests : IDisposable
     }
 
     [Fact]
+    public void RestoreAuditDetails_SayWhetherAKeyWasSupplied_NeverTheKey()
+    {
+        var text = CredentialKeyFile.ToText(KeyA);
+
+        var json = JsonSerializer.Serialize(ConfigTransferService.RestoreAuditDetails(text, false));
+
+        json.Should().Be("{\"CredentialKeySupplied\":true,\"WithoutCredentialKey\":false}");
+        json.Should().NotContain(text[5..15]);
+    }
+
+    [Fact]
     public async Task Restore_PrefersTheKeyInTheArchive()
     {
         var target = ServiceAt("target", KeyB);
