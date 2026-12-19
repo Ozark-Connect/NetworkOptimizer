@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
 using ITfoxtec.Identity.Saml2;
 using ITfoxtec.Identity.Saml2.MvcCore;
@@ -23,8 +23,9 @@ public interface ISamlServiceProvider
     /// The Keep me signed in choice, carried to the ACS in RelayState so a SAML sign-in honours it the
     /// same way a local one does.
     /// </param>
+    /// <param name="stepUp">Re-verification: asks the IdP to sign the user in again (ForceAuthn) and marks RelayState.</param>
     Task<IResult> ChallengeAsync(
-        FederationProvider provider, HttpContext context, string returnUrl, bool rememberMe);
+        FederationProvider provider, HttpContext context, string returnUrl, bool rememberMe, bool stepUp = false);
 
     /// <summary>Validates an ACS response (signature, conditions, replay) and returns the asserted claims principal.</summary>
     Task<ClaimsPrincipal?> HandleAssertionAsync(FederationProvider provider, HttpContext context);
@@ -156,17 +157,21 @@ public sealed class SamlServiceProvider : ISamlServiceProvider
     }
 
     public async Task<IResult> ChallengeAsync(
-        FederationProvider provider, HttpContext context, string returnUrl, bool rememberMe)
+        FederationProvider provider, HttpContext context, string returnUrl, bool rememberMe, bool stepUp = false)
     {
         var config = await BuildConfigAsync(provider, context);
         if (config is null || config.SingleSignOnDestination is null)
             return Results.Redirect("/login?error=saml_misconfigured");
 
         var request = new Saml2AuthnRequest(config);
+        if (stepUp)
+            request.ForceAuthn = true;
         var binding = new Saml2RedirectBinding();
         var relayState = new Dictionary<string, string> { { "returnUrl", returnUrl } };
         if (rememberMe)
             relayState["rm"] = "true";
+        if (stepUp)
+            relayState[SsoStepUp.Marker] = "1";
         binding.SetRelayStateQuery(relayState);
         binding.Bind(request);
 

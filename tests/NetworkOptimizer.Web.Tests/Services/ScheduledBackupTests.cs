@@ -5,6 +5,7 @@ using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.Web.Services.Backups;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.Web.Services.Identity;
 using Xunit;
 
 namespace NetworkOptimizer.Web.Tests.Services;
@@ -167,7 +168,18 @@ public class ScheduledBackupServiceTests
         public NetworkOptimizerDbContext CreateDbContext() => new(options);
     }
 
-    private static (ScheduledBackupService Service, ScheduledBackupStore Store) Create(bool managedKey = false)
+    /// <summary>A Global Admin's page; <paramref name="verified"/> opens its re-verification window.</summary>
+    private static StepUpSession Session(bool verified)
+    {
+        var caller = new CallerContext();
+        caller.SetUser(new CallerInfo { UserId = "user-1", ActorName = "Admin" });
+        var grants = new StepUpGrants();
+        var session = new StepUpSession(caller, grants);
+        if (verified) session.Redeem(grants.Issue("user-1", StepUpGrantPurpose.Window)).Should().BeTrue();
+        return session;
+    }
+
+    private static (ScheduledBackupService Service, ScheduledBackupStore Store) Create(bool managedKey = false, bool verified = true)
     {
         var options = new DbContextOptionsBuilder<NetworkOptimizerDbContext>()
             .UseInMemoryDatabase($"sb-{Guid.NewGuid():N}").Options;
@@ -182,13 +194,39 @@ public class ScheduledBackupServiceTests
         protection.Setup(p => p.Decrypt(It.IsAny<string>())).Returns<string>(s => s["enc:".Length..]);
         var store = new ScheduledBackupStore(new TestDbFactory(options), protection.Object);
         var runner = new ScheduledBackupRunner(null!, store, null!, null!, Microsoft.Extensions.Logging.Abstractions.NullLogger<ScheduledBackupRunner>.Instance);
-        return (new ScheduledBackupService(store, runner, new Mock<IAuditContext>().Object), store);
+        return (new ScheduledBackupService(store, runner, new Mock<IAuditContext>().Object, Session(verified)), store);
     }
 
     private static ScheduledBackupSettings Sftp(string host, string? hostKey = null) => new()
     {
         Enabled = true, Destination = BackupDestinationType.Sftp, SftpHost = host, SftpUsername = "backup", SftpHostKey = hostKey
     };
+
+    [Fact]
+    public async Task Save_SendingTheKeySomewhereNew_WithoutVerifying_IsRefused_AndNothingIsStored()
+    {
+        var (service, store) = Create(verified: false);
+
+        var save = () => service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com"), "hunter2", null));
+
+        await save.Should().ThrowAsync<StepUpRequiredException>();
+        var stored = await store.LoadSettingsAsync();
+        stored.Enabled.Should().BeFalse();
+        stored.SftpHost.Should().BeNullOrEmpty();
+        stored.SftpPasswordProtected.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Save_WithoutTheKey_NeedsNoVerification()
+    {
+        var (service, store) = Create(verified: false);
+        var keyless = Sftp("sftp.example.com");
+        keyless.IncludeCredentialKey = false;
+
+        await service.SaveAsync(new ScheduledBackupForm(keyless, "hunter2", null));
+
+        (await store.LoadSettingsAsync()).SftpHost.Should().Be("sftp.example.com");
+    }
 
     [Fact]
     public async Task Save_StoresSecretsEncrypted_AndTheViewHidesThem()
@@ -464,4 +502,82 @@ public class ScheduledBackupServiceTests
 
         create.Should().Throw<InvalidOperationException>().WithMessage("*No Managed SSH Key is stored*");
     }
+}
+
+public class ScheduledBackupStepUpTests
+{
+    private static ScheduledBackupSettings Stored() => new()
+    {
+        Enabled = true, IncludeCredentialKey = true, Destination = BackupDestinationType.Sftp,
+        SftpHost = "sftp.example.com", SftpUsername = "backup", SftpFolder = "/backups", Keep = 7, Hour = 3
+    };
+
+    private static ScheduledBackupSettings Copy(ScheduledBackupSettings s) => (ScheduledBackupSettings)s.GetType()
+        .GetMethod("MemberwiseClone", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(s, null)!;
+
+    private static bool Needs(ScheduledBackupSettings stored, Action<ScheduledBackupSettings> change, Func<ScheduledBackupSettings, ScheduledBackupForm>? form = null)
+    {
+        var next = Copy(stored);
+        change(next);
+        return ScheduledBackupService.NeedsStepUp(form?.Invoke(next) ?? new ScheduledBackupForm(next, null, null), stored, next);
+    }
+
+    [Fact]
+    public void TurningTheKeyOn_Needs() =>
+        Needs(new ScheduledBackupSettings { Enabled = true, IncludeCredentialKey = false }, s => s.IncludeCredentialKey = true).Should().BeTrue();
+
+    [Fact]
+    public void TurningTheScheduleOn_WithTheKey_Needs()
+    {
+        var stored = Stored();
+        stored.Enabled = false;
+        Needs(stored, s => s.Enabled = true).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("host")]
+    [InlineData("folder")]
+    [InlineData("user")]
+    [InlineData("type")]
+    [InlineData("bucket")]
+    public void MovingWhereBackupsGo_WithTheKey_Needs(string field) =>
+        Needs(Stored(), s =>
+        {
+            switch (field)
+            {
+                case "host": s.SftpHost = "other.example.com"; break;
+                case "folder": s.SftpFolder = "/elsewhere"; break;
+                case "user": s.SftpUsername = "someone"; break;
+                case "type": s.Destination = BackupDestinationType.Folder; break;
+                case "bucket": s.S3Bucket = "bucket"; break;
+            }
+        }).Should().BeTrue();
+
+    [Fact]
+    public void ANewPassword_WithTheKey_Needs() =>
+        Needs(Stored(), _ => { }, s => new ScheduledBackupForm(s, "hunter2", null)).Should().BeTrue();
+
+    [Fact]
+    public void ANewS3Secret_WithTheKey_Needs() =>
+        Needs(Stored(), _ => { }, s => new ScheduledBackupForm(s, null, "secret")).Should().BeTrue();
+
+    [Fact]
+    public void ANewPrivateKey_WithTheKey_Needs() =>
+        Needs(Stored(), _ => { }, s => new ScheduledBackupForm(s, null, null) { SftpPrivateKey = "pem" }).Should().BeTrue();
+
+    [Fact]
+    public void RetentionAndTiming_DoNotNeed() =>
+        Needs(Stored(), s => { s.Keep = 30; s.Hour = 5; s.Frequency = BackupFrequency.Weekly; }).Should().BeFalse();
+
+    [Fact]
+    public void TurningTheKeyOff_DoesNotNeed_EvenWithANewHost() =>
+        Needs(Stored(), s => { s.IncludeCredentialKey = false; s.SftpHost = "other.example.com"; }).Should().BeFalse();
+
+    [Fact]
+    public void TurningTheScheduleOff_DoesNotNeed() =>
+        Needs(Stored(), s => s.Enabled = false).Should().BeFalse();
+
+    [Fact]
+    public void WhitespaceOnlyEdits_DoNotNeed() =>
+        Needs(Stored(), s => s.SftpHost = " sftp.example.com ").Should().BeFalse();
 }

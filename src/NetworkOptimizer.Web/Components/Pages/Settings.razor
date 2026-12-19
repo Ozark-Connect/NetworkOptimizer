@@ -76,6 +76,7 @@
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
 @inject IDisplayTimeZone DisplayTime
 @inject NetworkOptimizer.Web.Services.Gates.IAuditContext AuditContext
+@inject NetworkOptimizer.Web.Services.Identity.StepUpSession StepUp
 
 <NavigationLock OnBeforeInternalNavigation="ConfirmLeaveAsync" />
 
@@ -3625,7 +3626,7 @@
                         <span>Include the credential key <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@CredentialKeyTooltip">?</span></span>
                     </label>
                     <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-                        <button class="btn btn-primary" @onclick="() => ExportConfig(ExportType.Full)" disabled="@isExporting">
+                        <button class="btn btn-primary" @ref="_exportFullButton" @onclick="() => ExportConfig(ExportType.Full)" disabled="@isExporting">
                             @if (isExportingFull)
                             {
                                 <span class="spinner spinner-sm"></span> <span>Exporting...</span>
@@ -3635,7 +3636,7 @@
                                 <span>Full Export</span>
                             }
                         </button>
-                        <button class="btn btn-secondary" @onclick="() => ExportConfig(ExportType.SettingsOnly)" disabled="@isExporting">
+                        <button class="btn btn-secondary" @ref="_exportSettingsButton" @onclick="() => ExportConfig(ExportType.SettingsOnly)" disabled="@isExporting">
                             @if (isExportingSettings)
                             {
                                 <span class="spinner spinner-sm"></span> <span>Exporting...</span>
@@ -3653,6 +3654,11 @@
                             <text> This backup covers <strong>every managed site</strong>, not just the current one - each site's database is bundled in.</text>
                         }
                     </p>
+                    @if (_exportStepUp is { } pendingExport)
+                    {
+                        <StepUpSheet Anchor="@(pendingExport == ExportType.Full ? _exportFullButton : _exportSettingsButton)"
+                                     OnVerified="() => ExportConfig(pendingExport)" OnClose="() => _exportStepUp = null" />
+                    }
                     @if (!_exportIncludeKey)
                     {
                         <CredentialKeyNotice />
@@ -3851,7 +3857,7 @@
                         }
 
                         <div class="action-buttons form-footer">
-                            <button class="btn btn-primary" @onclick="SaveScheduledBackup" disabled="@_sbBusy">
+                            <button class="btn btn-primary" @ref="_sbSaveButton" @onclick="SaveScheduledBackup" disabled="@_sbBusy">
                                 @if (_sbAction == "save") { <span class="spinner spinner-sm"></span> <span>Saving...</span> } else { <span>Save</span> }
                             </button>
                             <button class="btn btn-secondary" @onclick="TestScheduledBackup" disabled="@_sbBusy">
@@ -3861,6 +3867,10 @@
                                 @if (_sbAction == "run") { <span class="spinner spinner-sm"></span> <span>Backing Up...</span> } else { <span>Back Up Now</span> }
                             </button>
                         </div>
+                        @if (_sbStepUp)
+                        {
+                            <StepUpSheet Anchor="@_sbSaveButton" OnVerified="SaveScheduledBackup" OnClose="() => _sbStepUp = false" />
+                        }
                         @if (!string.IsNullOrEmpty(_sbMessage))
                         {
                             <div class="alert @(_sbMessageOk ? "alert-success" : "alert-danger") sb-message">@_sbMessage</div>
@@ -4760,6 +4770,10 @@
     /// </summary>
     [SupplyParameterFromQuery(Name = "configure")]
     public string? ConfigureSiteParam { get; set; }
+
+    /// <summary>The grant an identity provider re-verification returns with, or "failed".</summary>
+    [SupplyParameterFromQuery(Name = NetworkOptimizer.Web.Services.Identity.SsoStepUp.GrantParameter)]
+    public string? StepUpParam { get; set; }
 
     private bool _configureSiteHandled;
 
@@ -6317,6 +6331,7 @@
     {
         if (firstRender)
         {
+            RedeemStepUpReturn();
             _kioskMode = await JS.InvokeAsync<bool>("getKioskMode");
             StateHasChanged();
             try
@@ -9263,9 +9278,21 @@
         }
     }
 
+    private ElementReference _sbSaveButton;
+    private bool _sbStepUp;
+
+    // A save that sends key-carrying backups somewhere new asks to verify first, then saves again.
     private Task SaveScheduledBackup() => RunScheduledBackupAction("save", async () =>
     {
-        ApplyScheduledBackupView(await ScheduledBackups.SaveAsync(CurrentScheduledBackupForm()));
+        try
+        {
+            ApplyScheduledBackupView(await ScheduledBackups.SaveAsync(CurrentScheduledBackupForm()));
+        }
+        catch (StepUpRequiredException)
+        {
+            _sbStepUp = true;
+            return;
+        }
         _sbMessage = "Saved";
         _sbMessageOk = true;
     });
@@ -9296,8 +9323,35 @@
         }
     });
 
+    // Back from the identity provider: open this page's window (first interactive render only, since a prerender
+    // scope would spend the single-use grant), then drop the grant from the address bar.
+    private void RedeemStepUpReturn()
+    {
+        if (string.IsNullOrEmpty(StepUpParam)) return;
+        if (StepUpParam == "failed" || !StepUp.Redeem(StepUpParam))
+            exportError = "That did not verify. Try again.";
+        NavigationManager.NavigateTo(NavigationManager.GetUriWithQueryParameter(NetworkOptimizer.Web.Services.Identity.SsoStepUp.GrantParameter, (string?)null),
+            forceLoad: false, replace: true);
+    }
+
+    private ElementReference _exportFullButton;
+    private ElementReference _exportSettingsButton;
+    private ExportType? _exportStepUp;
+
     private async Task ExportConfig(ExportType type)
     {
+        // With the key, the download needs a single-use grant from this page's open window; closed, verify first.
+        string? grant = null;
+        if (_exportIncludeKey)
+        {
+            grant = StepUp.IssueDownloadGrant();
+            if (grant == null && !StepUp.IsOpen)
+            {
+                _exportStepUp = type;
+                return;
+            }
+        }
+
         isExporting = true;
         isExportingFull = type == ExportType.Full;
         isExportingSettings = type == ExportType.SettingsOnly;
@@ -9311,7 +9365,7 @@
             var label = type == ExportType.Full ? "full" : "settings";
             var fileName = $"NetworkOptimizer-{label}-{DateTime.UtcNow:yyyyMMdd}.nopt";
             // A large install's export outlasts the one-minute default JS call timeout.
-            var keyQuery = _exportIncludeKey ? "" : "&key=false";
+            var keyQuery = !_exportIncludeKey ? "&key=false" : grant != null ? $"&grant={grant}" : "";
             if (await JS.InvokeAsync<string?>("downloadUrl", TimeSpan.FromMinutes(30), $"api/config/backups?type={label}{keyQuery}", fileName) is { } error)
                 exportError = $"Export failed: {error}";
         }

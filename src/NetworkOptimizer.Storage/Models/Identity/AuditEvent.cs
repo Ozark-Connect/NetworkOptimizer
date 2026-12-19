@@ -98,6 +98,8 @@ public static class AuditActions
     public const string PasswordReset = "auth.password.reset";
     public const string BreakGlassUsed = "auth.break_glass.used";
     public const string FederatedLoginRejected = "auth.federated.rejected";
+    /// <summary>A signed-in user verified again before a sensitive action (Outcome Success, Failure, or Denied when locked out).</summary>
+    public const string StepUpVerified = "auth.step_up.verified";
     // Nothing writes this since the legacy session bridge was removed; kept so stored events keep their name.
     public const string BridgeExchange = "auth.bridge.exchanged";
 
