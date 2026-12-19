@@ -3966,6 +3966,10 @@
                                                 @if (_restoreKeyMessage != null)
                                                 {
                                                     <span class="@(_restoreKeyMatches ? "restore-key-ok" : "restore-key-bad")">@_restoreKeyMessage</span>
+                                                    @if (_restoreKeyMatches)
+                                                    {
+                                                        <span>Pasted key. This install's key is replaced with it on restore.</span>
+                                                    }
                                                 }
                                                 <span><a href="javascript:void(0)" @onclick="RestoreWithoutKey">Restore Without Key</a></span>
                                             }
