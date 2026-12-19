@@ -28308,6 +28308,11 @@ body:has(.top-bar-hidden) .btn-fit {
     color: var(--danger-color);
 }
 
+/* The way out, set apart from the key entry above it. */
+.restore-without-key {
+    margin-top: 0.5rem;
+}
+
 /* The sheet's last line, clear of the phone's bottom edge. */
 @media (max-width: 768px) {
     .device-restart-hc {
