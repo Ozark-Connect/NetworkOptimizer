@@ -71,23 +71,7 @@ public class CredentialProtectionService : ICredentialProtectionService
 
         try
         {
-            var data = Convert.FromBase64String(encrypted.Substring(4));
-
-            using var aes = Aes.Create();
-            aes.Key = _key;
-
-            // Extract IV from the beginning
-            var iv = new byte[aes.BlockSize / 8];
-            var ciphertext = new byte[data.Length - iv.Length];
-            Buffer.BlockCopy(data, 0, iv, 0, iv.Length);
-            Buffer.BlockCopy(data, iv.Length, ciphertext, 0, ciphertext.Length);
-
-            aes.IV = iv;
-
-            using var decryptor = aes.CreateDecryptor();
-            var plaintext = decryptor.TransformFinalBlock(ciphertext, 0, ciphertext.Length);
-
-            return Encoding.UTF8.GetString(plaintext);
+            return Encoding.UTF8.GetString(DecryptBytes(_key, encrypted));
         }
         catch (Exception ex)
         {
@@ -95,6 +79,50 @@ public class CredentialProtectionService : ICredentialProtectionService
             _logger?.LogError(ex, "Decryption failed");
             return "";
         }
+    }
+
+    /// <summary>The AES key <see cref="Encrypt"/> and <see cref="Decrypt"/> use for the given key material.</summary>
+    public static byte[] DeriveAesKey(byte[] keyMaterial) =>
+        Rfc2898DeriveBytes.Pbkdf2(keyMaterial, Encoding.UTF8.GetBytes(KeyPurpose), 100000, HashAlgorithmName.SHA256, 32);
+
+    /// <summary>
+    /// Whether <paramref name="aesKey"/> (from <see cref="DeriveAesKey"/>) decrypts an <c>ENC:</c> value. A wrong
+    /// key can pass CBC padding by chance, so the result must also be valid UTF-8.
+    /// </summary>
+    public static bool TryDecrypt(byte[] aesKey, string? encrypted)
+    {
+        if (encrypted == null || !encrypted.StartsWith("ENC:", StringComparison.Ordinal))
+            return false;
+        try
+        {
+            _ = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(DecryptBytes(aesKey, encrypted));
+            return true;
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static byte[] DecryptBytes(byte[] aesKey, string encrypted)
+    {
+        var data = Convert.FromBase64String(encrypted.Substring(4));
+
+        using var aes = Aes.Create();
+        aes.Key = aesKey;
+
+        // Extract IV from the beginning
+        var iv = new byte[aes.BlockSize / 8];
+        if (data.Length <= iv.Length)
+            throw new CryptographicException("The value is too short to hold an IV and ciphertext.");
+        var ciphertext = new byte[data.Length - iv.Length];
+        Buffer.BlockCopy(data, 0, iv, 0, iv.Length);
+        Buffer.BlockCopy(data, iv.Length, ciphertext, 0, ciphertext.Length);
+
+        aes.IV = iv;
+
+        using var decryptor = aes.CreateDecryptor();
+        return decryptor.TransformFinalBlock(ciphertext, 0, ciphertext.Length);
     }
 
     /// <summary>
@@ -107,14 +135,8 @@ public class CredentialProtectionService : ICredentialProtectionService
 
     private byte[] DeriveKey()
     {
-        // Use a combination of machine-specific data and a salt
-        var keyMaterial = GetKeyMaterial();
-
-        using var sha256 = SHA256.Create();
-        var salt = Encoding.UTF8.GetBytes(KeyPurpose);
-
-        // PBKDF2 to derive a 256-bit key
-        return Rfc2898DeriveBytes.Pbkdf2(keyMaterial, salt, 100000, HashAlgorithmName.SHA256, 32);
+        // PBKDF2 over the key file's material, salted with the purpose string, for a 256-bit key
+        return DeriveAesKey(GetKeyMaterial());
     }
 
     private byte[] GetKeyMaterial()

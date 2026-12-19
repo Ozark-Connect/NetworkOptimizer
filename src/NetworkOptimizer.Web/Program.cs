@@ -63,9 +63,7 @@ if (OperatingSystem.IsWindows())
 
 // Configure Data Protection to persist keys to the data volume
 var isDocker = string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase);
-var keysPath = isDocker
-    ? "/app/data/keys"
-    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetworkOptimizer", "keys");
+var keysPath = DataProtectionKeyRing.Path;
 Directory.CreateDirectory(keysPath);
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(keysPath))

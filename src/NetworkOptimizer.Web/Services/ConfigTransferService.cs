@@ -28,6 +28,9 @@ public class ConfigTransferService : IConfigTransferService
     // NO_CREDENTIAL_KEY_FILE is set: the operator supplies the key, so no archive carries it and no restore writes it.
     private readonly bool _keyManagedExternally;
 
+    // The Data Protection key ring Program.cs persists, which signs sign-in cookies. Not in the data folder on Windows.
+    private readonly string _keyRingDirectory;
+
     // AES-256-CBC semi-obfuscation key (not real security - credential encryption is the real layer)
     private static readonly byte[] EncryptionKey =
     [
@@ -62,13 +65,15 @@ public class ConfigTransferService : IConfigTransferService
         IDbContextFactory<NetworkOptimizerDbContext> dbFactory,
         IHostApplicationLifetime appLifetime,
         ILogger<ConfigTransferService> logger)
-        : this(dbFactory, appLifetime, logger, GetDataDirectory(), CredentialKeyFile.ActivePath, CredentialKeyFile.OverridePath != null)
+        : this(dbFactory, appLifetime, logger, GetDataDirectory(), CredentialKeyFile.ActivePath, CredentialKeyFile.OverridePath != null,
+            DataProtectionKeyRing.Path)
     {
     }
 
     /// <summary>
-    /// Test seam: the same service rooted at another data folder. The key path defaults to the data folder's
-    /// <c>.credential_key</c>; <paramref name="keyManagedExternally"/> stands for NO_CREDENTIAL_KEY_FILE being set.
+    /// Test seam: the same service rooted at another data folder. The key path and key ring default to the data
+    /// folder's <c>.credential_key</c> and <c>keys</c>; <paramref name="keyManagedExternally"/> stands for
+    /// NO_CREDENTIAL_KEY_FILE being set.
     /// </summary>
     internal ConfigTransferService(
         IDbContextFactory<NetworkOptimizerDbContext> dbFactory,
@@ -76,7 +81,8 @@ public class ConfigTransferService : IConfigTransferService
         ILogger<ConfigTransferService> logger,
         string dataDirectory,
         string? credentialKeyPath = null,
-        bool keyManagedExternally = false)
+        bool keyManagedExternally = false,
+        string? keyRingDirectory = null)
     {
         _dbFactory = dbFactory;
         _appLifetime = appLifetime;
@@ -84,6 +90,7 @@ public class ConfigTransferService : IConfigTransferService
         _dataDirectory = dataDirectory;
         _credentialKeyPath = credentialKeyPath ?? Path.Combine(dataDirectory, ".credential_key");
         _keyManagedExternally = keyManagedExternally;
+        _keyRingDirectory = keyRingDirectory ?? Path.Combine(dataDirectory, "keys");
         _sshKeysDirectory = Path.Combine(Path.GetDirectoryName(_dataDirectory)!, "ssh-keys");
         _tempDirectory = Path.Combine(_dataDirectory, "temp");
     }
@@ -93,6 +100,9 @@ public class ConfigTransferService : IConfigTransferService
 
     /// <summary>NO_CREDENTIAL_KEY_FILE is set, so export and restore leave the key file alone.</summary>
     internal bool KeyManagedExternally => _keyManagedExternally;
+
+    /// <summary>The key ring export reads and restore writes. Must be the one Program.cs persists Data Protection to.</summary>
+    internal string KeyRingDirectory => _keyRingDirectory;
 
     private static string GetDataDirectory()
     {
@@ -280,6 +290,7 @@ public class ConfigTransferService : IConfigTransferService
                 IsCompatible = isCompatible,
                 TableCounts = manifest.TableCounts ?? new Dictionary<string, int>(),
                 HasCredentialKey = archive.GetEntry(".credential_key") != null,
+                ManifestNamesCredentialKey = manifest.CredentialKeyId != null,
                 CredentialKeyId = manifest.CredentialKeyId ?? await ArchiveKeyIdAsync(archive),
                 InstallCredentialKeyId = ReadInstallKey() is { } installKey ? CredentialKeyFile.KeyId(installKey) : null,
                 CredentialKeyManagedExternally = _keyManagedExternally,
@@ -353,6 +364,9 @@ public class ConfigTransferService : IConfigTransferService
             var importedDbSize = new FileInfo(importedDbPath).Length;
             _logger.LogDebug("Imported DB size: {Size} bytes", importedDbSize);
 
+            // Read before any database is replaced: the staged copies are what the check opens.
+            var keepInstallKey = InstallKeyReadsOlderBackup(stagingDir, _pendingPreview);
+
             // If settings-only import: preserve existing history by copying it into the imported DB
             if (_pendingPreview.ExportType == "SettingsOnly")
             {
@@ -373,7 +387,7 @@ public class ConfigTransferService : IConfigTransferService
             await RestoreSiteDatabasesAsync(stagingDir);
             RestoreChangeControl(stagingDir);
 
-            await RestoreCredentialKeyAsync(stagingDir, suppliedKey);
+            await RestoreCredentialKeyAsync(stagingDir, suppliedKey, keepInstallKey);
 
             // Replace floor plans (full export only - they'd only exist in full exports)
             var importedFloorPlans = Path.Combine(stagingDir, "floor-plans");
@@ -391,21 +405,7 @@ public class ConfigTransferService : IConfigTransferService
                 _logger.LogDebug("No floor-plans in import archive");
             }
 
-            // Replace data protection keys
-            var importedKeys = Path.Combine(stagingDir, "keys");
-            if (Directory.Exists(importedKeys))
-            {
-                var keyFiles = Directory.GetFiles(importedKeys, "*", SearchOption.AllDirectories);
-                _logger.LogDebug("Replacing data protection keys: {Count} files", keyFiles.Length);
-                var targetKeys = Path.Combine(_dataDirectory, "keys");
-                if (Directory.Exists(targetKeys))
-                    Directory.Delete(targetKeys, recursive: true);
-                CopyDirectory(importedKeys, targetKeys);
-            }
-            else
-            {
-                _logger.LogDebug("No data protection keys in import archive");
-            }
+            RestoreKeyRing(stagingDir);
 
             // Copy SSH keys into existing directory (may be a Docker mount point)
             var importedSshKeys = Path.Combine(stagingDir, "ssh-keys");
@@ -683,8 +683,9 @@ public class ConfigTransferService : IConfigTransferService
     }
 
     /// <summary>
-    /// The key the app reads, unless the user leaves it out or the operator supplies it; the data protection keys;
-    /// and the mounted SSH key files only with the credential key, since they are raw private keys.
+    /// The key the app reads, unless the user leaves it out or the operator supplies it. The Data Protection key
+    /// ring and the mounted SSH key files go only with the credential key: the ring signs sign-in cookies and the
+    /// SSH files are raw private keys. Without them a restore on a new install signs everyone out once.
     /// </summary>
     internal async Task AddKeysToArchiveAsync(ZipArchive archive, bool includeCredentialKey, byte[]? installKey)
     {
@@ -701,26 +702,32 @@ public class ConfigTransferService : IConfigTransferService
                 includeCredentialKey, _keyManagedExternally, installKey != null);
         }
 
-        var keysDir = Path.Combine(_dataDirectory, "keys");
-        _logger.LogDebug("Including data protection keys from {Path} (exists={Exists})", keysDir, Directory.Exists(keysDir));
-        await AddDirectoryToArchiveAsync(archive, keysDir, "keys");
-
-        if (includeCredentialKey)
+        if (!includeCredentialKey)
         {
-            _logger.LogDebug("Including SSH keys from {Path} (exists={Exists})", _sshKeysDirectory, Directory.Exists(_sshKeysDirectory));
-            await AddDirectoryToArchiveAsync(archive, _sshKeysDirectory, "ssh-keys");
+            _logger.LogDebug("Data protection keys and SSH keys not included (credential key left out)");
+            return;
         }
+
+        _logger.LogDebug("Including data protection keys from {Path} (exists={Exists})", _keyRingDirectory, Directory.Exists(_keyRingDirectory));
+        await AddDirectoryToArchiveAsync(archive, _keyRingDirectory, "keys");
+        _logger.LogDebug("Including SSH keys from {Path} (exists={Exists})", _sshKeysDirectory, Directory.Exists(_sshKeysDirectory));
+        await AddDirectoryToArchiveAsync(archive, _sshKeysDirectory, "ssh-keys");
     }
 
     /// <summary>
     /// Writes the credential key the app reads, from the archive or else the key the user supplied. Never when
-    /// the operator supplies the key file: the app does not read the default path then.
+    /// the operator supplies the key file: the app does not read the default path then. Never when
+    /// <paramref name="keepInstallKey"/>: an older backup's data reads with this install's key.
     /// </summary>
-    internal async Task RestoreCredentialKeyAsync(string stagingDir, byte[]? suppliedKey)
+    internal async Task RestoreCredentialKeyAsync(string stagingDir, byte[]? suppliedKey, bool keepInstallKey = false)
     {
         var importedKeyPath = Path.Combine(stagingDir, ".credential_key");
         var restoredKey = File.Exists(importedKeyPath) ? await File.ReadAllBytesAsync(importedKeyPath) : suppliedKey;
-        if (restoredKey != null && !_keyManagedExternally)
+        if (keepInstallKey)
+        {
+            _logger.LogDebug("Credential key not replaced: this install's key reads the backup's data");
+        }
+        else if (restoredKey != null && !_keyManagedExternally)
         {
             _logger.LogDebug("Replacing the credential key at {Path}", _credentialKeyPath);
             CredentialKeyFile.Write(_credentialKeyPath, restoredKey);
@@ -729,6 +736,150 @@ public class ConfigTransferService : IConfigTransferService
         {
             _logger.LogDebug("Credential key not replaced (in archive or supplied={Has}, external={External})",
                 restoredKey != null, _keyManagedExternally);
+        }
+    }
+
+    /// <summary>
+    /// Replaces the Data Protection key ring with the archive's. A backup without one (the credential key left out)
+    /// leaves this install's ring, so its sessions survive a restore on the same install.
+    /// </summary>
+    internal void RestoreKeyRing(string stagingDir)
+    {
+        var importedKeys = Path.Combine(stagingDir, "keys");
+        if (!Directory.Exists(importedKeys))
+        {
+            _logger.LogDebug("No data protection keys in import archive; {Path} left as it is", _keyRingDirectory);
+            return;
+        }
+
+        var keyFiles = Directory.GetFiles(importedKeys, "*", SearchOption.AllDirectories);
+        _logger.LogDebug("Replacing data protection keys at {Path}: {Count} files", _keyRingDirectory, keyFiles.Length);
+        if (Directory.Exists(_keyRingDirectory))
+            Directory.Delete(_keyRingDirectory, recursive: true);
+        CopyDirectory(importedKeys, _keyRingDirectory);
+    }
+
+    /// <summary>
+    /// For an older backup (its manifest names no key) that carries a key: whether this install's key decrypts any
+    /// <c>ENC:</c> value in the backup's databases. If it does, the backup's data was written under this install's
+    /// key and the key it carries is stale: an older Windows restore left one in the data folder, and exports
+    /// copied it. Any one value is enough, since such a database also holds values under the stale key.
+    /// </summary>
+    internal bool InstallKeyReadsOlderBackup(string stagingDir, ImportPreview preview)
+    {
+        if (preview.ManifestNamesCredentialKey || _keyManagedExternally)
+        {
+            _logger.LogDebug("Stale key check skipped (manifest names the key={Named}, external={External})",
+                preview.ManifestNamesCredentialKey, _keyManagedExternally);
+            return false;
+        }
+
+        var archiveKeyPath = Path.Combine(stagingDir, ".credential_key");
+        if (!File.Exists(archiveKeyPath))
+        {
+            _logger.LogDebug("Stale key check skipped: the backup carries no credential key");
+            return false;
+        }
+
+        var archiveKey = File.ReadAllBytes(archiveKeyPath);
+        var installKey = ReadInstallKey();
+        var archiveId = archiveKey.Length == 0 ? "(empty)" : CredentialKeyFile.KeyId(archiveKey);
+        if (installKey == null || installKey.AsSpan().SequenceEqual(archiveKey))
+        {
+            _logger.LogDebug("Stale key check skipped: backup key {BackupKey}, install key {InstallKey}",
+                archiveId, installKey == null ? "(none)" : "the same");
+            return false;
+        }
+
+        var installId = CredentialKeyFile.KeyId(installKey);
+        _logger.LogDebug("Stale key check: backup key {BackupKey}, install key {InstallKey}", archiveId, installId);
+
+        var aesKey = CredentialProtectionService.DeriveAesKey(installKey);
+        var databases = StagedDatabases(stagingDir).ToList();
+        var tried = 0;
+        foreach (var dbPath in databases)
+        {
+            var relative = Path.GetRelativePath(stagingDir, dbPath);
+            foreach (var (table, column, value) in EncryptedValues(dbPath))
+            {
+                tried++;
+                if (!CredentialProtectionService.TryDecrypt(aesKey, value)) continue;
+
+                _logger.LogDebug("Stale key check: install key decrypted a value in {Database} {Table}.{Column} after {Tried} tried",
+                    relative, table, column, tried);
+                _logger.LogWarning(
+                    "Backup's credential key {BackupKey} does not decrypt its saved credentials. This install's key {InstallKey} stays in place.",
+                    archiveId, installId);
+                return true;
+            }
+        }
+
+        _logger.LogDebug("Stale key check: install key decrypted none of {Tried} ENC: values in {Count} databases; the backup's key is written",
+            tried, databases.Count);
+        return false;
+    }
+
+    /// <summary>The main database and each managed site's, as staged from the archive.</summary>
+    private static IEnumerable<string> StagedDatabases(string stagingDir)
+    {
+        var main = Path.Combine(stagingDir, "network_optimizer.db");
+        if (File.Exists(main)) yield return main;
+        var sites = Path.Combine(stagingDir, "sites");
+        if (!Directory.Exists(sites)) yield break;
+        foreach (var dir in Directory.GetDirectories(sites).Order(StringComparer.Ordinal))
+        {
+            var db = Path.Combine(dir, "network_optimizer.db");
+            if (File.Exists(db)) yield return db;
+        }
+    }
+
+    /// <summary>
+    /// Every <c>ENC:</c> value in a database's text columns, with where it sits. History and cache tables hold no
+    /// credentials and are skipped. Read-only and unpooled, so the file can be replaced afterward.
+    /// </summary>
+    private static IEnumerable<(string Table, string Column, string Value)> EncryptedValues(string dbPath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ToString());
+        connection.Open();
+
+        var tables = new List<string>();
+        using (var list = connection.CreateCommand())
+        {
+            list.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+            using var reader = list.ExecuteReader();
+            while (reader.Read()) tables.Add(reader.GetString(0));
+        }
+
+        foreach (var table in tables.Where(t => !HistoryTables.Contains(t) && !CacheTables.Contains(t)))
+        {
+            var columns = new List<string>();
+            using (var info = connection.CreateCommand())
+            {
+                info.CommandText = $"PRAGMA table_info(\"{table.Replace("\"", "\"\"")}\")";
+                using var reader = info.ExecuteReader();
+                while (reader.Read())
+                {
+                    var type = reader.GetString(2);
+                    if (type.Length == 0 || type.Contains("TEXT", StringComparison.OrdinalIgnoreCase) || type.Contains("CHAR", StringComparison.OrdinalIgnoreCase))
+                        columns.Add(reader.GetString(1));
+                }
+            }
+
+            foreach (var column in columns)
+            {
+                using var select = connection.CreateCommand();
+                select.CommandText = $"SELECT \"{column.Replace("\"", "\"\"")}\" FROM \"{table.Replace("\"", "\"\"")}\" WHERE \"{column.Replace("\"", "\"\"")}\" LIKE 'ENC:%'";
+                using var reader = select.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (!reader.IsDBNull(0)) yield return (table, column, reader.GetString(0));
+                }
+            }
         }
     }
 
@@ -999,6 +1150,12 @@ public class ImportPreview
 
     /// <summary>Key ID of the key the backup's secrets need. Null for an older backup that carries no key.</summary>
     public string? CredentialKeyId { get; set; }
+
+    /// <summary>
+    /// The manifest names the key, so the key the backup carries is the one its data was encrypted with. False for
+    /// an older backup, whose carried key a restore checks before writing.
+    /// </summary>
+    public bool ManifestNamesCredentialKey { get; set; }
 
     /// <summary>Key ID of the key this install reads now.</summary>
     public string? InstallCredentialKeyId { get; set; }
