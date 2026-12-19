@@ -48,10 +48,17 @@ export function renderHistory(elId, points, cutoverMs) {
  * Errors, when the window has any, are a dot per bucket that had them, on their own logarithmic
  * right-hand axis: a bucket can hold thousands, which on the drop axis would flatten every column
  * and on a linear axis would hide a bucket of four.
+ * A click picks the nearest bucket and hands its start to the component (SelectTimelineBucket), which highlights
+ * its rows in the table; the selected bucket comes back as selectedMs and draws as a band.
  */
-export function renderTimeline(elId, buckets, changesMs) {
+export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, dotnet) {
     const el = document.getElementById(elId);
     if (!el) return;
+    el._timeline = { buckets: buckets || [], dotnet };
+    if (!el._timelineClick) {
+        el._timelineClick = true;
+        el.addEventListener('click', e => onTimelineClick(el, e));
+    }
     const drops = (buckets || []).map(b => ({ x: noTime.toChart(b.t), y: b.drops }));
     const explained = (buckets || []).map(b => ({ x: noTime.toChart(b.t), y: b.explained }));
     // A scatter of log10(count) on a linear axis: ApexCharts' own logarithmic axis left every dot on the
@@ -89,8 +96,11 @@ export function renderTimeline(elId, buckets, changesMs) {
         dataLabels: { enabled: false },
         legend: { show: true, labels: { colors: '#a0a0a8' }, position: 'top', horizontalAlign: 'left', clusterGroupedSeries: false },
         // No label background: ApexCharts offsets it by the column padding on a datetime axis, leaving an empty box on the bar.
-        annotations: { xaxis: (changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4,
-            label: { text: 'Change', borderWidth: 0, style: { background: 'transparent', color: '#a0a0a8', fontSize: '11px' } } })) },
+        annotations: { xaxis: [
+            ...(selectedMs != null && bucketMs ? [{ x: noTime.toChart(selectedMs - bucketMs / 2), x2: noTime.toChart(selectedMs + bucketMs / 2),
+                fillColor: selectionColor(), opacity: 0.25, borderColor: 'transparent' }] : []),
+            ...(changesMs || []).map(x => ({ x: noTime.toChart(x), borderColor: '#f59e0b', strokeDashArray: 4,
+                label: { text: 'Change', borderWidth: 0, style: { background: 'transparent', color: '#a0a0a8', fontSize: '11px' } } }))] },
     };
     const existing = charts.get(elId);
     if (existing && existing.el === el) { existing.updateOptions(opts, true, false); return; }
@@ -98,6 +108,26 @@ export function renderTimeline(elId, buckets, changesMs) {
     const chart = new ApexCharts(el, opts);
     charts.set(elId, chart);
     chart.render();
+}
+
+/** The selected-item color, resolved: an SVG fill attribute takes no var(). */
+function selectionColor() {
+    return getComputedStyle(document.documentElement).getPropertyValue('--primary-hover').trim() || '#2E79C4';
+}
+
+/** A click or tap inside the plot area selects the bucket whose column is nearest; the legend and axes are left alone. */
+function onTimelineClick(el, e) {
+    const chart = charts.get(el.id);
+    const state = el._timeline;
+    const grid = el.querySelector('.apexcharts-grid');
+    if (!chart || !state?.dotnet || !grid || state.buckets.length === 0) return;
+    const r = grid.getBoundingClientRect();
+    if (r.width <= 0 || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    const g = chart.w.globals;
+    const x = g.minX + (e.clientX - r.left) / r.width * (g.maxX - g.minX);
+    let best = state.buckets[0];
+    for (const b of state.buckets) if (Math.abs(noTime.toChart(b.t) - x) < Math.abs(noTime.toChart(best.t) - x)) best = b;
+    state.dotnet.invokeMethodAsync('SelectTimelineBucket', best.t).catch(() => { /* the circuit is gone */ });
 }
 
 /** Destroys the chart in the element, when the panel leaves the page. */

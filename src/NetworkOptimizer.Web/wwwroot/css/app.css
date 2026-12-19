@@ -37,6 +37,8 @@
     /* What "look here" is drawn in: the nav-to-card ring and a card held called out. Its own name
        rather than borrowing a score color, so changing either cannot move the other. */
     --highlight-color: var(--primary-color);
+    /* A row picked to match another view (a chart column), light enough to keep its links and colored values readable. */
+    --highlight-bg: color-mix(in srgb, var(--highlight-color) 22%, transparent);
     /* The selected item in a set (page tab, time range, WAN pill): the brand blue held back into
        the slate, with a full-strength edge under it. Buttons keep the solid brand blue. */
     --selected-bg: color-mix(in srgb, var(--primary-color) 42%, var(--bg-tertiary));
@@ -21570,6 +21572,10 @@ tr.stats-row-filtered {
 .lan-health .lan-health-explained-toggle { background: none; border: none; padding: 0; color: var(--primary-hover); cursor: pointer; text-decoration: underline; font: inherit; }
 .lan-health .lan-health-explained { margin-bottom: 1rem; }
 .lan-health .lan-health-row-link { cursor: pointer; }
+/* A Timeline row picked on the chart or by a press: the selected-item fill, with the row bar. */
+.lan-health .lan-health-timeline-table tr.is-selected > td { background: var(--highlight-bg); }
+.lan-health .lan-health-timeline-table tr.is-selected > td:first-child { box-shadow: inset 3px 0 0 var(--primary-hover); }
+.lan-health .lan-health-timeline-chart { cursor: pointer; }
 /* An icon-only link in a table cell centers on the text beside it, not its baseline. */
 .lan-health .lan-health-speedtests a { display: inline-flex; vertical-align: middle; }
 .lan-health .lan-health-more { display: flex; justify-content: center; margin-top: 0.75rem; }

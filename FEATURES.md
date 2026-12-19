@@ -265,6 +265,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - A link no speed test crossed in the window shows the newest test that did in 30 days, judged against its normal but not scored
   - A link no speed test crossed links the test that would: [LAN Speed Test](#lan-speed-test) to the device behind it, preselected, or a [Client Speed Test](#client-speed-test) from the right side
   - **Timeline** Error bursts show the reading their errors first showed in, the link's peak **Load** each way just before (so errors only at line rate read as such), and the speed test or WAN Speed Test that ran then, linked; context only, never an explanation
+  - Picking a column on the **Timeline** chart highlights its rows in the table, and picking a row highlights its column
 - Exclusions (Site Admin): **Mute alerts** or **Exclude from score** for a port (a mesh link), its port profile, or either device at its ends
 - Alerts: **Link Flapping**, **Link Speed Degraded**, **Link Errors**, **Broadcast Storm**, **Unusual Link Utilization**; **Link Problems After Upgrade** when a clean link starts dropping or erroring after Firmware Rollout upgrades a device on it
 - Feeds Site Health's LAN factor and the Firmware Rollout health gate
