@@ -25,6 +25,19 @@ public enum BackupDestinationType
     S3
 }
 
+/// <summary>How the scheduled backup signs in to an SFTP server.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SftpAuthMethod
+{
+    Password,
+
+    /// <summary>The main site's Managed SSH Key, the one gateway and device SSH use.</summary>
+    ManagedKey,
+
+    /// <summary>A private key stored for this destination alone.</summary>
+    PrivateKey
+}
+
 /// <summary>
 /// The install-wide scheduled backup configuration, stored as JSON in the main database's
 /// SystemSettings. Secrets are held encrypted (the <c>*Protected</c> members) and never leave the server.
@@ -55,9 +68,12 @@ public sealed class ScheduledBackupSettings
     public int SftpPort { get; set; } = 22;
     public string? SftpUsername { get; set; }
 
-    /// <summary>True signs in with the main site's stored SSH key instead of a password.</summary>
-    public bool SftpUseSshKey { get; set; }
+    public SftpAuthMethod SftpAuth { get; set; } = SftpAuthMethod.Password;
     public string? SftpPasswordProtected { get; set; }
+
+    /// <summary>The destination's own private key (PEM), for <see cref="SftpAuthMethod.PrivateKey"/>.</summary>
+    public string? SftpPrivateKeyProtected { get; set; }
+    public string? SftpPrivateKeyPassphraseProtected { get; set; }
     public string? SftpFolder { get; set; }
 
     /// <summary>SHA256 fingerprint of the server's host key, pinned on the first good test or run.</summary>

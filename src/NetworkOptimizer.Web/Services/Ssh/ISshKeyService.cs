@@ -130,7 +130,7 @@ public sealed class SshKeyService : ISshKeyService
     /// here is something we can actually connect with later. The public half comes out of the parsed
     /// key rather than from the user, which is why no separate validation step is needed.
     /// </summary>
-    private static (string PublicKey, string KeyType) DerivePublicHalf(string privateKeyPem, string? passphrase)
+    internal static (string PublicKey, string KeyType) DerivePublicHalf(string privateKeyPem, string? passphrase)
     {
         PrivateKeyFile parsed;
         try
