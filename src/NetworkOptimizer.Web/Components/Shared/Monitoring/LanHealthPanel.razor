@@ -247,6 +247,40 @@ else
     private bool _historyDirty = true;
     private bool _timelineDirty = true;
 
+    // The Timeline bucket a click on the chart or a table row picked: its start, in Unix ms.
+    private long? _selectedBucket;
+    private (string? Link, int Hours) _selectedFor;
+    private bool _scrollToSelected;
+    private DotNetObjectReference<LanHealthPanel>? _self;
+
+    private TimeSpan TimelineBucket => TimeSpan.FromHours(_hours <= 24 ? 1 : _hours <= 48 ? 2 : _hours <= 168 ? 6 : 24);
+
+    /// <summary>The start of the chart bucket an incident's column is in, in Unix ms, as RenderTimelineAsync buckets it.</summary>
+    private long BucketOf(DateTime start)
+    {
+        var from = DateTime.SpecifyKind(_report?.From ?? start, DateTimeKind.Utc);
+        var size = TimelineBucket;
+        var t = from + TimeSpan.FromTicks((DateTime.SpecifyKind(start, DateTimeKind.Utc) - from).Ticks / size.Ticks * size.Ticks);
+        return new DateTimeOffset(t).ToUnixTimeMilliseconds();
+    }
+
+    /// <summary>
+    /// Selects a Timeline bucket from a chart click or a row press, and clears it when picked again or when the bucket
+    /// has no row. The chart redraws its band; a chart click brings the first row into view.
+    /// </summary>
+    [JSInvokable]
+    public void SelectTimelineBucket(long bucket) => SelectBucket(bucket, fromChart: true);
+
+    private void SelectBucket(long bucket, bool fromChart)
+    {
+        var hasRows = _link?.Incidents.Any(i => i.Kind != IncidentKind.DiscardBurst && BucketOf(i.Start) == bucket) == true;
+        _selectedBucket = _selectedBucket == bucket || !hasRows ? null : bucket;
+        _selectedFor = (LinkId, _hours);
+        _scrollToSelected = fromChart && _selectedBucket != null;
+        _timelineDirty = true;
+        StateHasChanged();
+    }
+
     /// <summary>The link's events per bucket (sized to the range) and its Change Control changes, for the Timeline chart.</summary>
     private async Task RenderTimelineAsync(LinkHealth l)
     {
@@ -254,7 +288,8 @@ else
         try
         {
             _charts ??= await JS.InvokeAsync<IJSObjectReference>("import", FileVersionProvider.AddFileVersionToPath("/", "/js/lan-health-charts.js"));
-            var bucket = TimeSpan.FromHours(_hours <= 24 ? 1 : _hours <= 48 ? 2 : _hours <= 168 ? 6 : 24);
+            _self ??= DotNetObjectReference.Create(this);
+            var bucket = TimelineBucket;
             var from = DateTime.SpecifyKind(_report.From, DateTimeKind.Utc);
             var to = DateTime.SpecifyKind(_report.To, DateTimeKind.Utc);
             var events = l.Incidents.Where(i => i.Kind is IncidentKind.Drop or IncidentKind.Relink or IncidentKind.Outage or IncidentKind.LossBurst).ToList();
@@ -275,7 +310,7 @@ else
                 });
             }
             var changes = l.AllChanges().Select(c => new DateTimeOffset(DateTime.SpecifyKind(c.At, DateTimeKind.Utc)).ToUnixTimeMilliseconds()).Distinct().ToList();
-            await _charts.InvokeVoidAsync("renderTimeline", "lan-health-timeline", buckets, changes);
+            await _charts.InvokeVoidAsync("renderTimeline", "lan-health-timeline", buckets, changes, _selectedBucket, (long)bucket.TotalMilliseconds, _self);
         }
         catch (JSDisconnectedException) { }
         catch (Exception ex) { Logger.LogDebug(ex, "LAN Health timeline chart failed"); }
@@ -338,6 +373,8 @@ else
             if (_link != null) await LoadRestartBadgesAsync();
             _historyDirty = true;
             _timelineDirty = true;
+            // Another link or range buckets differently: a selection belongs to the one it was made on.
+            if (_selectedFor != (LinkId, _hours)) _selectedBucket = null;
         }
         catch (Exception ex)
         {
@@ -366,6 +403,12 @@ else
         {
             _timelineDirty = false;
             await RenderTimelineAsync(_link);
+        }
+        if (_scrollToSelected)
+        {
+            _scrollToSelected = false;
+            try { await JS.InvokeVoidAsync("eval", "document.querySelector('.lan-health-timeline-table tr.is-selected')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })"); }
+            catch (JSDisconnectedException) { }
         }
         if (!_historyDirty || _report == null || !string.IsNullOrEmpty(LinkId)) return;
         _historyDirty = false;
@@ -508,6 +551,7 @@ else
     {
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _timer?.Dispose();
+        _self?.Dispose();
         if (_charts != null)
         {
             try
@@ -1074,7 +1118,7 @@ else
                 else
                 {
                     <div class="table-responsive">
-                        <table class="data-table">
+                        <table class="data-table lan-health-timeline-table">
                             <thead><tr><th>Time</th><th>Event</th><th>Seen By</th>@if (showLoad) {<th class="hide-mobile">Load</th>}<th class="hide-mobile">Note</th></tr></thead>
                             <tbody>
                                 @foreach (var i in timeline)
@@ -1082,10 +1126,12 @@ else
                                     var at = i.ErrorsAt ?? i.At;
                                     var note = Note(i);
                                     var during = DuringTests(i, l);
-                                    <tr class="@(i.IsExplained ? "lan-health-explained" : "")">
+                                    var rowBucket = BucketOf(i.Start);
+                                    <tr class="lan-health-row-link @(i.IsExplained ? "lan-health-explained" : "") @(_selectedBucket == rowBucket ? "is-selected" : "")"
+                                        @onclick="() => SelectBucket(rowBucket, fromChart: false)">
                                         <td>@if (i.SeenBy.Contains(LinkSource.FabricProbe) && _link is { } pl && ProbeHref(pl, at, TimeSpan.FromMinutes(15)) is { } th)
                                             {
-                                                <a href="@th" data-tooltip="View the Latency Target at this time">@TimeFormatHelper.FormatLocalDateTime(at, DisplayTime.Zone, DisplayTime.Format)</a>
+                                                <a href="@th" @onclick:stopPropagation data-tooltip="View the Latency Target at this time">@TimeFormatHelper.FormatLocalDateTime(at, DisplayTime.Zone, DisplayTime.Format)</a>
                                             }
                                             else
                                             {
@@ -1110,7 +1156,7 @@ else
                                                 @(note.Length > 0 || g > 0 ? " · " : "")
                                                 @if (total == 1 && linked.Count == 1)
                                                 {
-                                                    <a class="lan-health-out-link" href="@SpeedTestHref(linked[0])" data-tooltip="View this speed test">@label<LinkOutIcon Size="13" /></a>
+                                                    <a class="lan-health-out-link" href="@SpeedTestHref(linked[0])" @onclick:stopPropagation data-tooltip="View this speed test">@label<LinkOutIcon Size="13" /></a>
                                                 }
                                                 else if (linked.Count == 0)
                                                 {
@@ -1121,7 +1167,7 @@ else
                                                     @(label + ": ")
                                                     @for (var k = 0; k < linked.Count; k++)
                                                     {
-                                                        @(k > 0 ? ", " : "")<a class="lan-health-out-link" href="@SpeedTestHref(linked[k])" data-tooltip="View this speed test">@linked[k].At.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.Time, DisplayFormat.Culture)<LinkOutIcon Size="13" /></a>
+                                                        @(k > 0 ? ", " : "")<a class="lan-health-out-link" href="@SpeedTestHref(linked[k])" @onclick:stopPropagation data-tooltip="View this speed test">@linked[k].At.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.Time, DisplayFormat.Culture)<LinkOutIcon Size="13" /></a>
                                                     }
                                                 }
                                             }</td>
