@@ -558,7 +558,32 @@ sudo firewall-cmd --reload
 
 ### Backup Strategy
 
-#### Automated Backups
+#### Scheduled Backup (built in)
+
+**Settings - Application - Data Management - Scheduled Backup** saves a Full Export daily or weekly and keeps the last N. It writes to a folder, an SFTP server, or Amazon S3 and S3-compatible stores (MinIO, Backblaze B2, Wasabi, Cloudflare R2). SFTP and S3 need nothing on the host.
+
+For the **Folder** destination in Docker, the folder must be inside the container. Mount a host folder or an NFS share into the `network-optimizer` service, then enter the container path (`/backups`) as the folder path:
+
+```yaml
+services:
+  network-optimizer:
+    volumes:
+      - nas-backups:/backups
+
+volumes:
+  nas-backups:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: addr=192.0.2.10,rw,nfsvers=4
+      device: ":/export/network-optimizer"
+```
+
+A host folder works the same way (`- /mnt/backups:/backups`). The folder must already exist: Network Optimizer never creates it, so a share that failed to mount fails the backup instead of filling the container's disk. On Windows, a UNC path (`\\nas\backups`) works directly if the service account can write to it.
+
+A backup holds every credential the install has. Keep the destination private.
+
+#### Automated Backups (host script)
 
 Create backup script:
 ```bash
