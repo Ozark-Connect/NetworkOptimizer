@@ -1,5 +1,6 @@
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.Web.Services.Identity;
 using NetworkOptimizer.Web.Services.Ssh;
 
 namespace NetworkOptimizer.Web.Services.Backups;
@@ -26,9 +27,18 @@ public sealed record ScheduledBackupForm(ScheduledBackupSettings Settings, strin
     /// <summary>A new private key (PEM) for the SFTP destination. Null keeps the stored key and its passphrase; empty clears both.</summary>
     public string? SftpPrivateKey { get; init; }
 
-    /// <summary>The passphrase of <see cref="SftpPrivateKey"/>. Read only when a new key comes with it.</summary>
+    /// <summary>
+    /// The passphrase of <see cref="SftpPrivateKey"/>, or alone, a new passphrase for the saved key. Null keeps
+    /// the saved one.
+    /// </summary>
     public string? SftpPrivateKeyPassphrase { get; init; }
 }
+
+/// <summary>
+/// A save that would send backups carrying the credential key somewhere new, made without verifying again.
+/// The page verifies, then saves again.
+/// </summary>
+public sealed class StepUpRequiredException(string message) : InvalidOperationException(message);
 
 /// <summary>Result of a destination test. <paramref name="SftpHostKey"/> is the fingerprint to pin.</summary>
 public sealed record BackupTestResult(bool Success, string Message, string? SftpHostKey);
@@ -65,12 +75,14 @@ public sealed class ScheduledBackupService : IScheduledBackupService
     private readonly ScheduledBackupStore _store;
     private readonly ScheduledBackupRunner _runner;
     private readonly IAuditContext _auditContext;
+    private readonly StepUpSession _stepUp;
 
-    public ScheduledBackupService(ScheduledBackupStore store, ScheduledBackupRunner runner, IAuditContext auditContext)
+    public ScheduledBackupService(ScheduledBackupStore store, ScheduledBackupRunner runner, IAuditContext auditContext, StepUpSession stepUp)
     {
         _store = store;
         _runner = runner;
         _auditContext = auditContext;
+        _stepUp = stepUp;
     }
 
     /// <inheritdoc />
@@ -87,6 +99,12 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         var stored = await _store.LoadSettingsAsync(cancellationToken);
         var next = Merge(form, stored);
         Validate(next);
+        if (next.Enabled && next.Destination == BackupDestinationType.Sftp && next.SftpAuth == SftpAuthMethod.ManagedKey
+            && !await _store.HasManagedKeyAsync(cancellationToken))
+            throw new InvalidOperationException("Generate or upload a Managed SSH Key before turning on scheduled backups.");
+        var stepUp = NeedsStepUp(form, stored, next);
+        if (stepUp && !_stepUp.TryUse())
+            throw new StepUpRequiredException("Verify it's you to save these changes.");
 
         await _store.SaveSettingsAsync(next, cancellationToken);
         var status = await _store.LoadStatusAsync(cancellationToken);
@@ -104,9 +122,36 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             SftpAuth = next.SftpAuth.ToString(),
             SftpPasswordChanged = form.SftpPassword != null,
             SftpPrivateKeyChanged = form.SftpPrivateKey != null,
+            SftpPrivateKeyPassphraseChanged = form.SftpPrivateKeyPassphrase != null,
+            next.IncludeCredentialKey,
             S3SecretKeyChanged = form.S3SecretKey != null,
+            VerifiedAgain = stepUp,
         });
         return View(next, status);
+    }
+
+    /// <summary>
+    /// Whether a save could send backups that carry the credential key somewhere new: it turns the key or the
+    /// schedule on, or (with the key on) changes where backups go or how the destination signs in. Retention,
+    /// timing, and turning the key off cannot.
+    /// </summary>
+    internal static bool NeedsStepUp(ScheduledBackupForm form, ScheduledBackupSettings stored, ScheduledBackupSettings next)
+    {
+        if (!next.IncludeCredentialKey) return false;
+        if (!stored.IncludeCredentialKey || (next.Enabled && !stored.Enabled)) return true;
+
+        static bool Differs(string? a, string? b) => !string.Equals(a?.Trim() ?? "", b?.Trim() ?? "", StringComparison.Ordinal);
+        return next.Destination != stored.Destination
+            || Differs(next.FolderPath, stored.FolderPath)
+            || Differs(next.SftpHost, stored.SftpHost) || next.SftpPort != stored.SftpPort
+            || Differs(next.SftpFolder, stored.SftpFolder) || Differs(next.SftpUsername, stored.SftpUsername)
+            || next.SftpAuth != stored.SftpAuth || Differs(next.SftpHostKey, stored.SftpHostKey)
+            || Differs(next.S3Endpoint, stored.S3Endpoint) || Differs(next.S3Region, stored.S3Region)
+            || Differs(next.S3Bucket, stored.S3Bucket) || Differs(next.S3Prefix, stored.S3Prefix)
+            || next.S3PathStyle != stored.S3PathStyle || Differs(next.S3AccessKeyId, stored.S3AccessKeyId)
+            || form.SftpPassword != null || form.SftpPrivateKey != null
+            || !string.IsNullOrEmpty(form.SftpPrivateKeyPassphrase) || form.S3SecretKey != null
+            || form.ForgetSftpHostKey;
     }
 
     /// <inheritdoc />
@@ -136,9 +181,11 @@ public sealed class ScheduledBackupService : IScheduledBackupService
     public async Task<ScheduledBackupStatus> RunNowAsync(CancellationToken cancellationToken = default)
     {
         var status = await _runner.RunAsync(scheduled: false, cancellationToken);
+        var settings = await _store.LoadSettingsAsync(cancellationToken);
         _auditContext.SetDetails(new
         {
             Scheduled = false,
+            settings.IncludeCredentialKey,
             Succeeded = status.LastSucceeded == true,
             File = status.LastFileName,
             status.LastSizeBytes,
@@ -169,6 +216,19 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         {
             next.SftpPrivateKeyProtected = stored.SftpPrivateKeyProtected;
             next.SftpPrivateKeyPassphraseProtected = stored.SftpPrivateKeyPassphraseProtected;
+            // A new passphrase alone corrects the saved key's: checked against that key, so a wrong one is refused.
+            if (!string.IsNullOrEmpty(form.SftpPrivateKeyPassphrase) && _store.Decrypt(stored.SftpPrivateKeyProtected) is { } storedKey)
+            {
+                try
+                {
+                    SshKeyService.DerivePublicHalf(storedKey, form.SftpPrivateKeyPassphrase);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new InvalidOperationException("That passphrase does not open the saved key.", ex);
+                }
+                next.SftpPrivateKeyPassphraseProtected = _store.Protect(form.SftpPrivateKeyPassphrase);
+            }
         }
         else if (string.IsNullOrWhiteSpace(form.SftpPrivateKey))
         {

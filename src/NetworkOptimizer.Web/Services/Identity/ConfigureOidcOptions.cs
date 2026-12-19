@@ -112,7 +112,11 @@ public sealed class ConfigureOidcOptions : IConfigureNamedOptions<OpenIdConnectO
         {
             logger.LogWarning("OIDC sign-in via {Scheme} did not complete: {Reason}",
                 context.Scheme.Name, context.Failure?.Message ?? "(no reason given)");
-            context.Response.Redirect("/login?error=external_failed");
+            // A re-verification that did not complete goes back to its page, where the user is still signed in.
+            var stepUpReturn = context.Properties?.Items.ContainsKey(SsoStepUp.Marker) == true ? context.Properties.RedirectUri : null;
+            context.Response.Redirect(stepUpReturn != null && stepUpReturn.StartsWith('/') && !stepUpReturn.StartsWith("//", StringComparison.Ordinal)
+                ? Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(stepUpReturn, "failed", "provider did not complete")
+                : "/login?error=external_failed");
             context.HandleResponse();
             return Task.CompletedTask;
         };

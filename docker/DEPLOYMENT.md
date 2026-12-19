@@ -581,7 +581,9 @@ volumes:
 
 A host folder works the same way (`- /mnt/backups:/backups`). The folder must already exist: Network Optimizer never creates it, so a share that failed to mount fails the backup instead of filling the container's disk. On Windows, a UNC path (`\\nas\backups`) works directly if the service account can write to it.
 
-A backup holds every credential the install has. Keep the destination private.
+**Include the credential key** is on by default. Anyone who can open these backups can read every saved credential. Turn it off and each backup leaves out the credential key, the mounted SSH key files, and the key ring that signs sign-in cookies: a stolen backup then holds no secret readable without the key. Saved credentials, SSH keys, and authenticator app secrets stay encrypted under the key. Account password hashes (PBKDF2, 600,000 iterations) stay in the backup, as does the rest of the configuration. Keep the key in a password manager or vault, apart from the backups: **Download Credential Key** shows it as one line of text (`nok1:...`). Restoring that backup on another install asks for the key; **Restore Without Key** restores everything except saved credentials and Change Control snapshots, and turns off two-factor authentication on every account (passkeys keep working). Back Up has the same checkbox.
+
+Anything that sends the key out asks you to verify again first: **Download Credential Key**, **Back Up** with the key included, and a **Scheduled Backup** save that turns the key or the schedule on, or (with the key on) changes where backups go or how the destination signs in. Verify with your passkey or authenticator (your password if the account has neither; your identity provider, signing in again, if you only sign in through it). One verification covers that browser tab for 15 minutes, and each of these actions restarts the clock. Failed attempts count toward the same lockout as sign-in.
 
 #### Automated Backups (host script)
 
@@ -1119,7 +1121,7 @@ With `NO_CREDENTIAL_KEY_FILE` set, the key is read and never generated: if the f
 
 Now a leak of the data volume no longer includes the key. **Migration note:** to switch an *existing* install to `NO_CREDENTIAL_KEY_FILE`, copy the current `data/.credential_key` bytes into the new location first - a fresh key cannot decrypt already-stored secrets.
 
-**Config exports are secret too.** A `.nopt` config export bundles the credential key so the imported backup can decrypt its own secrets, and its file-level encryption is light obfuscation rather than a real barrier. So treat `.nopt` files exactly like the data volume - they effectively contain your stored credentials. Store and transfer them accordingly.
+**Config exports are secret too.** By default a `.nopt` config export bundles the credential key so the imported backup can decrypt its own secrets, and its file-level encryption is light obfuscation rather than a real barrier. So treat `.nopt` files exactly like the data volume - they effectively contain your stored credentials. Clear **Include the credential key** (Back Up and Scheduled Backup) to leave the key out, and keep it apart as described in [Scheduled Backup](#scheduled-backup-built-in). With `NO_CREDENTIAL_KEY_FILE` set, no export carries the key and no restore replaces it.
 
 ### Network Access
 

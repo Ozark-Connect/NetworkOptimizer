@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Identity;
@@ -39,7 +39,8 @@ public static class SamlEndpoints
         // Assertion Consumer Service: validate the IdP response and resolve to a local user.
         app.MapPost("/saml/{scheme}/acs", async (
             string scheme, HttpContext ctx,
-            IFederationProviderService providers, ISamlServiceProvider saml, IExternalLoginService externalLogin) =>
+            IFederationProviderService providers, ISamlServiceProvider saml, IExternalLoginService externalLogin,
+            SsoStepUp stepUp) =>
         {
             var provider = await SamlProviderAsync(providers, scheme);
             if (provider is null || !provider.Enabled) return Results.Redirect("/login?error=provider_disabled");
@@ -52,6 +53,17 @@ public static class SamlEndpoints
             var relayState = ctx.Request.Form["RelayState"].ToString();
 
             var principal = await saml.HandleAssertionAsync(provider, ctx);
+            var relay = string.IsNullOrEmpty(relayState) ? null : QueryHelpers.ParseNullableQuery(relayState);
+
+            // Re-verification, not a sign-in. The sign-in cookie does not ride a cross-site POST, so the
+            // answer goes on to a GET that has it, which matches it to the signed-in account.
+            if (relay?.ContainsKey(SsoStepUp.Marker) == true)
+            {
+                var returnUrl = relay.TryGetValue("returnUrl", out var r) ? r.ToString() : "/";
+                var (assertion, reason) = principal is null ? (null, "invalid response") : await stepUp.AssertAsync(provider, principal);
+                return Results.Redirect(StepUpEndpoints.CallbackPath(provider.Scheme, assertion, reason, returnUrl));
+            }
+
             if (principal is null) return Results.Redirect("/login?error=saml_invalid");
 
             var rememberMe = RememberMeFromRelayState(relayState);

@@ -1,4 +1,4 @@
-﻿namespace NetworkOptimizer.Storage.Models.Identity;
+namespace NetworkOptimizer.Storage.Models.Identity;
 
 /// <summary>
 /// A single append-only audit record. Stored in the main DB (not per-site DBs) with
@@ -89,6 +89,8 @@ public static class AuditActions
     public const string SignedOutEverywhere = "auth.session.signed_out_everywhere";
     public const string MfaEnrolled = "auth.mfa.enrolled";
     public const string MfaRemoved = "auth.mfa.removed";
+    /// <summary>A saved authenticator secret or recovery codes were encrypted under the credential key (system, at startup).</summary>
+    public const string MfaSecretsEncrypted = "auth.mfa.secrets_encrypted";
     public const string PasskeyRegistered = "auth.passkey.registered";
     public const string PasskeyRemoved = "auth.passkey.removed";
     public const string PasskeyRenamed = "auth.passkey.renamed";
@@ -98,6 +100,8 @@ public static class AuditActions
     public const string PasswordReset = "auth.password.reset";
     public const string BreakGlassUsed = "auth.break_glass.used";
     public const string FederatedLoginRejected = "auth.federated.rejected";
+    /// <summary>A signed-in user verified again before a sensitive action (Outcome Success, Failure, or Denied when locked out).</summary>
+    public const string StepUpVerified = "auth.step_up.verified";
     // Nothing writes this since the legacy session bridge was removed; kept so stored events keep their name.
     public const string BridgeExchange = "auth.bridge.exchanged";
 
@@ -175,6 +179,8 @@ public static class AuditActions
     public const string CellularRadioReset = "cellular_radio.reset";
     public const string DbRestored = "db.restored";
     public const string DbExported = "db.exported";
+    /// <summary>The credential key was shown to a user to keep apart from the backups.</summary>
+    public const string CredentialKeyDisclosed = "credential_key.disclosed";
     public const string PerfTweakRemoved = "perftweak.removed";
     public const string SpeedTestRun = "speedtest.run";
     public const string SpeedTestDeleted = "speedtest.deleted";

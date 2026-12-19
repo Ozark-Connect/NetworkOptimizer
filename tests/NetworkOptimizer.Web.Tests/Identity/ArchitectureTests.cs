@@ -287,6 +287,7 @@ public class ArchitectureTests
             "PasskeyService",
             "CurrentUserAccessor",
             "ExternalLoginService",
+            "StepUpVerifier",
         };
 
         var managerTypes = new[]

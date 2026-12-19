@@ -63,9 +63,7 @@ if (OperatingSystem.IsWindows())
 
 // Configure Data Protection to persist keys to the data volume
 var isDocker = string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase);
-var keysPath = isDocker
-    ? "/app/data/keys"
-    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetworkOptimizer", "keys");
+var keysPath = DataProtectionKeyRing.Path;
 Directory.CreateDirectory(keysPath);
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(keysPath))
@@ -1071,6 +1069,11 @@ builder.Services.AddSingleton<ScheduledBackupStore>();
 builder.Services.AddSingleton<ScheduledBackupRunner>();
 builder.Services.AddHostedService<ScheduledBackupScheduler>();
 builder.Services.AddMutatingService<IScheduledBackupService, ScheduledBackupService>();
+builder.Services.AddScoped<StepUpVerifier>();
+builder.Services.AddSingleton<StepUpGrants>();
+builder.Services.AddScoped<StepUpSession>();
+builder.Services.AddScoped<SsoStepUp>();
+builder.Services.AddMutatingService<ICredentialKeyService, CredentialKeyService>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Data.AntennaPatternLoader>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Services.PropagationService>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Services.ChannelRecommendationService>();
@@ -1646,6 +1649,16 @@ using (var startupScope = app.Services.CreateScope())
     // the JWT session artifact is unchanged until the cutover wires cookie auth in.
     var identityBootstrap = startupScope.ServiceProvider.GetRequiredService<IIdentityBootstrapService>();
     await identityBootstrap.RunAsync();
+
+    // Encrypts two-factor secrets saved before they were encrypted. Never blocks startup: plain ones still read.
+    try
+    {
+        await startupScope.ServiceProvider.GetRequiredService<TwoFactorSecretEncryption>().RunAsync();
+    }
+    catch (Exception ex)
+    {
+        Log.Error(ex, "Could not encrypt saved two-factor secrets; they stay readable as they are");
+    }
 
     // Upsert IaC-declared federation providers (mounted JSON + env), then register their schemes.
     await startupScope.ServiceProvider.GetRequiredService<IIdentityConfigLoader>().ApplyAsync();

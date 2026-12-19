@@ -56,6 +56,9 @@ public interface IExternalLoginService
     /// </param>
     Task<ExternalLoginOutcome> ProcessAsync(
         FederationProvider provider, ClaimsPrincipal external, bool rememberMe);
+
+    /// <summary>The local account the external principal is linked to, or null. Reads only: no sign-in, no provisioning.</summary>
+    Task<string?> LinkedUserIdAsync(FederationProvider provider, ClaimsPrincipal external);
 }
 
 /// <inheritdoc />
@@ -85,6 +88,15 @@ public sealed class ExternalLoginService : IExternalLoginService
         _signInManager = signInManager;
         _authDbFactory = authDbFactory;
         _audit = audit;
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> LinkedUserIdAsync(FederationProvider provider, ClaimsPrincipal external)
+    {
+        var subject = ClaimValue(external, provider.SubjectClaim, ClaimTypes.NameIdentifier, "sub");
+        if (string.IsNullOrEmpty(subject)) return null;
+        var user = await _userManager.FindByLoginAsync(SchemeKey(provider), subject);
+        return user is { IsEnabled: true } ? user.Id : null;
     }
 
     /// <inheritdoc />
