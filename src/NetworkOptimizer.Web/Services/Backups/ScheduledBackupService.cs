@@ -144,9 +144,11 @@ public sealed class ScheduledBackupService : IScheduledBackupService
     public async Task<ScheduledBackupStatus> RunNowAsync(CancellationToken cancellationToken = default)
     {
         var status = await _runner.RunAsync(scheduled: false, cancellationToken);
+        var settings = await _store.LoadSettingsAsync(cancellationToken);
         _auditContext.SetDetails(new
         {
             Scheduled = false,
+            settings.IncludeCredentialKey,
             Succeeded = status.LastSucceeded == true,
             File = status.LastFileName,
             status.LastSizeBytes,

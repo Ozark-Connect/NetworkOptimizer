@@ -240,7 +240,7 @@ public sealed class ScheduledBackupRunner
             AuditCategories.Settings, AuditActions.DbExported,
             outcome: success ? AuditOutcomes.Success : AuditOutcomes.Failure,
             targetType: "config_archive", targetName: success ? name : null,
-            details: new { Scheduled = true, Destination = settings.Destination.ToString(), SizeBytes = success ? size : 0, Error = status.LastError }));
+            details: new { Scheduled = true, Destination = settings.Destination.ToString(), settings.IncludeCredentialKey, SizeBytes = success ? size : 0, Error = status.LastError }));
 
         try
         {
