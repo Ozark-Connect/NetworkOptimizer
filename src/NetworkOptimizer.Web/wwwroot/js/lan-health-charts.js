@@ -81,6 +81,8 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
         stroke: { width: 0 },
         markers: { size: [0, 0, 5], strokeWidth: [0, 0, 1.5], strokeColors: ['#0f0f11', '#0f0f11', '#0f0f11'], hover: { sizeOffset: 2 } },
         plotOptions: { bar: { columnWidth: '80%' } },
+        // A click selects through the table and the band; ApexCharts' own click state would dim the bar or dot.
+        states: { active: { filter: { type: 'none' } } },
         grid: { borderColor: '#374151', strokeDashArray: 3 },
         xaxis: { type: 'datetime', labels: axisLabels(), axisBorder: { show: false }, axisTicks: { show: false } },
         // One entry per series: Explained rides the Drops scale, Errors has its own.
