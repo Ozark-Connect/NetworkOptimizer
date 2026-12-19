@@ -418,6 +418,7 @@ builder.Services.AddSingleton<ICableModemProvider, XfinityGatewayProvider>();
 builder.Services.AddSingleton<ICableModemProvider, TechnicolorCgaProvider>();
 builder.Services.AddSingleton<ICableModemProvider, VodafoneStationProvider>();
 builder.Services.AddSingleton<ICableModemProvider, SagemcomF3896Provider>();
+builder.Services.AddSingleton<ICableModemProvider, SagemcomFastProvider>();
 builder.Services.AddSingleton<ICableModemProvider, FritzBoxCableProvider>();
 builder.Services.AddSingleton<ICableModemProvider, HitronCodaProvider>();
 // The UCI has no status page: on-gateway agents relay its inform frames, which the inform service

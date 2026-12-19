@@ -456,9 +456,9 @@ public class HitronCodaProviderTests
         using var response = new HttpResponseMessage((HttpStatusCode)status);
         response.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute);
 
-        HitronCodaProvider.HttpsRedirectOrigin(response, new Uri(origin))?.ToString().Should().Be(expected);
+        CmHttp.HttpsRedirectOrigin(response, new Uri(origin))?.ToString().Should().Be(expected);
         if (expected == null)
-            HitronCodaProvider.HttpsRedirectOrigin(response, new Uri(origin)).Should().BeNull();
+            CmHttp.HttpsRedirectOrigin(response, new Uri(origin)).Should().BeNull();
     }
 
     [Fact]
