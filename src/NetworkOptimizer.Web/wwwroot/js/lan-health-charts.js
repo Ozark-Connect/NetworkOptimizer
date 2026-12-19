@@ -94,7 +94,9 @@ export function renderTimeline(elId, buckets, changesMs, selectedMs, bucketMs, d
             x: { formatter: noTime.chartTooltipFormatter(false) },
             y: { formatter: (v, o) => o && o.seriesIndex === 2 ? `${o.w.config.series[2].data[o.dataPointIndex]?.c ?? 0}` : `${Math.round(v ?? 0)}` } },
         dataLabels: { enabled: false },
-        legend: { show: true, labels: { colors: '#a0a0a8' }, position: 'top', horizontalAlign: 'left', clusterGroupedSeries: false },
+        // A key only: hiding a series leaves the table's rows without their columns.
+        legend: { show: true, labels: { colors: '#a0a0a8' }, position: 'top', horizontalAlign: 'left', clusterGroupedSeries: false,
+            onItemClick: { toggleDataSeries: false }, onItemHover: { highlightDataSeries: false } },
         // No label background: ApexCharts offsets it by the column padding on a datetime axis, leaving an empty box on the bar.
         annotations: { xaxis: [
             ...(selectedMs != null && bucketMs ? [{ x: noTime.toChart(selectedMs - bucketMs / 2), x2: noTime.toChart(selectedMs + bucketMs / 2),
