@@ -32,6 +32,7 @@ using NetworkOptimizer.Web.Services.WiredPortPresence;
 using NetworkOptimizer.Web.Services.Monitoring.PathMap;
 using Serilog;
 using Serilog.Events;
+using NetworkOptimizer.Web.Services.Backups;
 
 // TODO(i18n): Add internationalization/localization support. Community volunteers available for translations.
 // See: https://learn.microsoft.com/en-us/aspnet/core/blazor/globalization-localization
@@ -1066,6 +1067,10 @@ builder.Services.AddScoped<PlannedApService>();
 builder.Services.AddMutatingService<IPlannedApAdminService>(sp => sp.GetRequiredService<PlannedApService>());
 builder.Services.AddSingleton<ConfigTransferService>();
 builder.Services.AddMutatingService<IConfigTransferService>(sp => sp.GetRequiredService<ConfigTransferService>());
+builder.Services.AddSingleton<ScheduledBackupStore>();
+builder.Services.AddSingleton<ScheduledBackupRunner>();
+builder.Services.AddHostedService<ScheduledBackupScheduler>();
+builder.Services.AddMutatingService<IScheduledBackupService, ScheduledBackupService>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Data.AntennaPatternLoader>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Services.PropagationService>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Services.ChannelRecommendationService>();
