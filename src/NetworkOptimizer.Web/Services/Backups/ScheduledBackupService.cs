@@ -1,5 +1,6 @@
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.Web.Services.Identity;
 using NetworkOptimizer.Web.Services.Ssh;
 
 namespace NetworkOptimizer.Web.Services.Backups;
@@ -32,6 +33,12 @@ public sealed record ScheduledBackupForm(ScheduledBackupSettings Settings, strin
     /// </summary>
     public string? SftpPrivateKeyPassphrase { get; init; }
 }
+
+/// <summary>
+/// A save that would send backups carrying the credential key somewhere new, made without verifying again.
+/// The page verifies, then saves again.
+/// </summary>
+public sealed class StepUpRequiredException(string message) : InvalidOperationException(message);
 
 /// <summary>Result of a destination test. <paramref name="SftpHostKey"/> is the fingerprint to pin.</summary>
 public sealed record BackupTestResult(bool Success, string Message, string? SftpHostKey);
@@ -68,12 +75,14 @@ public sealed class ScheduledBackupService : IScheduledBackupService
     private readonly ScheduledBackupStore _store;
     private readonly ScheduledBackupRunner _runner;
     private readonly IAuditContext _auditContext;
+    private readonly StepUpSession _stepUp;
 
-    public ScheduledBackupService(ScheduledBackupStore store, ScheduledBackupRunner runner, IAuditContext auditContext)
+    public ScheduledBackupService(ScheduledBackupStore store, ScheduledBackupRunner runner, IAuditContext auditContext, StepUpSession stepUp)
     {
         _store = store;
         _runner = runner;
         _auditContext = auditContext;
+        _stepUp = stepUp;
     }
 
     /// <inheritdoc />
@@ -93,6 +102,9 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         if (next.Enabled && next.Destination == BackupDestinationType.Sftp && next.SftpAuth == SftpAuthMethod.ManagedKey
             && !await _store.HasManagedKeyAsync(cancellationToken))
             throw new InvalidOperationException("Generate or upload a Managed SSH Key before turning on scheduled backups.");
+        var stepUp = NeedsStepUp(form, stored, next);
+        if (stepUp && !_stepUp.TryUse())
+            throw new StepUpRequiredException("Verify it's you to save these changes.");
 
         await _store.SaveSettingsAsync(next, cancellationToken);
         var status = await _store.LoadStatusAsync(cancellationToken);
@@ -113,8 +125,33 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             SftpPrivateKeyPassphraseChanged = form.SftpPrivateKeyPassphrase != null,
             next.IncludeCredentialKey,
             S3SecretKeyChanged = form.S3SecretKey != null,
+            VerifiedAgain = stepUp,
         });
         return View(next, status);
+    }
+
+    /// <summary>
+    /// Whether a save could send backups that carry the credential key somewhere new: it turns the key or the
+    /// schedule on, or (with the key on) changes where backups go or how the destination signs in. Retention,
+    /// timing, and turning the key off cannot.
+    /// </summary>
+    internal static bool NeedsStepUp(ScheduledBackupForm form, ScheduledBackupSettings stored, ScheduledBackupSettings next)
+    {
+        if (!next.IncludeCredentialKey) return false;
+        if (!stored.IncludeCredentialKey || (next.Enabled && !stored.Enabled)) return true;
+
+        static bool Differs(string? a, string? b) => !string.Equals(a?.Trim() ?? "", b?.Trim() ?? "", StringComparison.Ordinal);
+        return next.Destination != stored.Destination
+            || Differs(next.FolderPath, stored.FolderPath)
+            || Differs(next.SftpHost, stored.SftpHost) || next.SftpPort != stored.SftpPort
+            || Differs(next.SftpFolder, stored.SftpFolder) || Differs(next.SftpUsername, stored.SftpUsername)
+            || next.SftpAuth != stored.SftpAuth || Differs(next.SftpHostKey, stored.SftpHostKey)
+            || Differs(next.S3Endpoint, stored.S3Endpoint) || Differs(next.S3Region, stored.S3Region)
+            || Differs(next.S3Bucket, stored.S3Bucket) || Differs(next.S3Prefix, stored.S3Prefix)
+            || next.S3PathStyle != stored.S3PathStyle || Differs(next.S3AccessKeyId, stored.S3AccessKeyId)
+            || form.SftpPassword != null || form.SftpPrivateKey != null
+            || !string.IsNullOrEmpty(form.SftpPrivateKeyPassphrase) || form.S3SecretKey != null
+            || form.ForgetSftpHostKey;
     }
 
     /// <inheritdoc />

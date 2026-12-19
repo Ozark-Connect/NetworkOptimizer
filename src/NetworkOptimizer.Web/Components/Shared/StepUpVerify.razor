@@ -1,0 +1,137 @@
+@using NetworkOptimizer.Web.Services.Backups
+@using NetworkOptimizer.Web.Services.Identity
+@inject IJSRuntime JS
+@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
+@inject StepUpSession StepUp
+@inject NavigationManager Navigation
+@inject ILogger<StepUpVerify> Logger
+@implements IAsyncDisposable
+
+@* Verifying again, by whichever methods the account has. A success opens this page's window (StepUpSession),
+   then OnVerified runs. Shared by Download Credential Key, Back Up, and Scheduled Backup. *@
+@if (Info.Methods.Count == 0)
+{
+    <div class="alert alert-warning">Add a passkey or an authenticator app to your account first.</div>
+}
+else
+{
+    <div class="credential-key-verify">
+        @if (ShowLabel)
+        {
+            <span class="form-label">Confirm it's you</span>
+        }
+        @if (Info.Methods.Contains(StepUpMethod.Passkey))
+        {
+            <button type="button" class="btn btn-primary" disabled="@(!Enabled || _busy)" @onclick="VerifyPasskeyAsync">Verify with Passkey</button>
+        }
+        @if (Info.Methods.Contains(StepUpMethod.Code))
+        {
+            <form class="input-with-button" @onsubmit="() => VerifyAsync(StepUpMethod.Code, _code)" @onsubmit:preventDefault>
+                <input type="text" class="form-control" inputmode="numeric" autocomplete="one-time-code" placeholder="Authenticator code"
+                       aria-label="Authenticator code" @bind="_code" @bind:event="oninput" disabled="@(!Enabled || _busy)" />
+                <button type="submit" class="btn btn-contrast" disabled="@(!Enabled || _busy || string.IsNullOrWhiteSpace(_code))">Verify</button>
+            </form>
+        }
+        @if (Info.Methods.Contains(StepUpMethod.Password))
+        {
+            <form class="input-with-button" @onsubmit="() => VerifyAsync(StepUpMethod.Password, _password)" @onsubmit:preventDefault>
+                <input type="password" class="form-control" autocomplete="current-password" placeholder="Password"
+                       aria-label="Password" @bind="_password" @bind:event="oninput" disabled="@(!Enabled || _busy)" />
+                <button type="submit" class="btn btn-contrast" disabled="@(!Enabled || _busy || string.IsNullOrEmpty(_password))">Verify</button>
+            </form>
+        }
+        @if (Info.Methods.Contains(StepUpMethod.Sso))
+        {
+            @foreach (var provider in Info.Providers ?? [])
+            {
+                <button type="button" class="btn btn-primary" disabled="@(!Enabled || _busy)" @onclick="() => VerifyWithProvider(provider)">Verify with @provider.DisplayName</button>
+            }
+        }
+    </div>
+}
+@if (_error != null)
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+@code {
+    /// <summary>The methods the account has, from <see cref="ICredentialKeyService.GetInfoAsync"/>.</summary>
+    [Parameter, EditorRequired] public CredentialKeyInfo Info { get; set; } = default!;
+
+    /// <summary>Off until the page lets the user verify (the Download Credential Key acknowledgement).</summary>
+    [Parameter] public bool Enabled { get; set; } = true;
+
+    /// <summary>Shows the "Confirm it's you" label; off where the sheet's title already says it.</summary>
+    [Parameter] public bool ShowLabel { get; set; } = true;
+
+    /// <summary>Runs once the window is open.</summary>
+    [Parameter] public EventCallback OnVerified { get; set; }
+
+    private IJSObjectReference? _module;
+    private bool _busy;
+    private string? _code;
+    private string? _password;
+    private string? _error;
+
+    private sealed record VerifyResult(string? Grant, string? Error, bool Cancelled);
+
+    private async Task<IJSObjectReference> ModuleAsync() =>
+        _module ??= await JS.InvokeAsync<IJSObjectReference>("import", FileVersionProvider.AddFileVersionToPath("", "/js/step-up.js"));
+
+    // A passkey prompt waits on the person, past the one-minute default interop timeout.
+    private Task VerifyPasskeyAsync() => RunAsync(async module => await module.InvokeAsync<VerifyResult>("verifyWithPasskey", TimeSpan.FromMinutes(5)));
+
+    private Task VerifyAsync(StepUpMethod method, string? value) =>
+        RunAsync(async module => await module.InvokeAsync<VerifyResult>("verifyWith", method.ToString(), value));
+
+    private async Task RunAsync(Func<IJSObjectReference, Task<VerifyResult>> verify)
+    {
+        if (!Enabled || _busy) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await verify(await ModuleAsync());
+            if (result.Grant is { } grant)
+            {
+                _code = _password = null;
+                if (StepUp.Redeem(grant))
+                    await OnVerified.InvokeAsync();
+                else
+                    _error = "That did not verify. Try again.";
+            }
+            else if (!result.Cancelled)
+            {
+                _error = result.Error ?? "That did not verify. Try again.";
+            }
+        }
+        catch (Exception ex) when (ex is not JSDisconnectedException)
+        {
+            Logger.LogWarning(ex, "Verification failed");
+            _error = "That did not verify. Try again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // The identity provider needs a full page round trip; the page comes back with its window open.
+    private void VerifyWithProvider(StepUpProvider provider)
+    {
+        var back = Navigation.ToBaseRelativePath(Navigation.Uri);
+        Navigation.NavigateTo($"/api/step-up/sso/{Uri.EscapeDataString(provider.SchemeKey)}?returnUrl={Uri.EscapeDataString("/" + back)}", forceLoad: true);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_module != null) await _module.DisposeAsync();
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or InvalidOperationException)
+        {
+            // The circuit is gone.
+        }
+    }
+}

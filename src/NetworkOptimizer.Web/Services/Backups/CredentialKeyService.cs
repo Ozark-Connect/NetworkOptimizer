@@ -5,30 +5,34 @@ using NetworkOptimizer.Web.Services.Identity;
 
 namespace NetworkOptimizer.Web.Services.Backups;
 
-/// <summary>The key's ID, and the ways the current user can verify to see it. No methods: the account has none it can use.</summary>
-public sealed record CredentialKeyInfo(string? KeyId, bool ManagedExternally, IReadOnlyList<StepUpMethod> Methods);
+/// <summary>An identity provider the account can verify with: its scheme key and the name it shows.</summary>
+public sealed record StepUpProvider(string SchemeKey, string DisplayName);
 
-/// <summary>The proof: a passkey assertion (JSON), an authenticator code, or a password.</summary>
-public sealed record CredentialKeyProof(StepUpMethod Method, string? Value);
+/// <summary>
+/// The key's ID, how the current user can verify, and whether this page already has. No methods: the account
+/// has none it can use.
+/// </summary>
+public sealed record CredentialKeyInfo(string? KeyId, bool ManagedExternally, IReadOnlyList<StepUpMethod> Methods,
+    bool Verified = false, IReadOnlyList<StepUpProvider>? Providers = null);
 
 /// <summary>The key in its text form, with its ID.</summary>
 public sealed record CredentialKeyDisclosure(string KeyId, string KeyText);
 
 /// <summary>
-/// Shows the credential key to a Global Admin who verifies again first, so it can be kept apart from backups
-/// that leave it out. Disclosure runs from an HTTP endpoint: a passkey assertion needs the request.
+/// Shows the credential key to a Global Admin whose page has verified again (<see cref="StepUpSession"/>), so it
+/// can be kept apart from backups that leave it out.
 /// </summary>
 [MutatingService]
 public interface ICredentialKeyService
 {
-    /// <summary>The key's ID and the verification methods the current user has.</summary>
+    /// <summary>The key's ID, the verification methods the current user has, and whether this page has verified.</summary>
     [RequireRole(Roles.Admin)]
     Task<CredentialKeyInfo> GetInfoAsync();
 
-    /// <summary>Verifies the proof, then returns the key. A proof that does not verify throws and is audited as a failure.</summary>
+    /// <summary>Returns the key when this page's re-verification window is open; otherwise throws, audited as a failure.</summary>
     [RequireRole(Roles.Admin)]
     [AuditAction(AuditActions.CredentialKeyDisclosed, Category = AuditCategories.Settings, TargetType = "credential_key", InstanceScoped = true)]
-    Task<CredentialKeyDisclosure> DiscloseAsync(CredentialKeyProof proof);
+    Task<CredentialKeyDisclosure> DiscloseAsync();
 }
 
 /// <inheritdoc />
@@ -36,34 +40,40 @@ public sealed class CredentialKeyService : ICredentialKeyService
 {
     private readonly ICallerContext _caller;
     private readonly StepUpVerifier _verifier;
+    private readonly StepUpSession _session;
     private readonly IAuditContext _auditContext;
 
-    public CredentialKeyService(ICallerContext caller, StepUpVerifier verifier, IAuditContext auditContext)
+    public CredentialKeyService(ICallerContext caller, StepUpVerifier verifier, StepUpSession session, IAuditContext auditContext)
     {
         _caller = caller;
         _verifier = verifier;
+        _session = session;
         _auditContext = auditContext;
     }
 
     /// <inheritdoc />
     public async Task<CredentialKeyInfo> GetInfoAsync()
     {
-        var methods = await _verifier.MethodsAsync(_caller.Require());
+        var caller = _caller.Require();
+        var methods = await _verifier.MethodsAsync(caller);
+        var providers = methods.Contains(StepUpMethod.Sso)
+            ? (await _verifier.ExternalLoginsAsync(caller)).Select(l => new StepUpProvider(l.LoginProvider, l.ProviderDisplayName ?? l.LoginProvider)).ToList()
+            : [];
         var key = ReadKey();
-        return new CredentialKeyInfo(key == null ? null : CredentialKeyFile.KeyId(key), CredentialKeyFile.OverridePath != null, methods);
+        return new CredentialKeyInfo(key == null ? null : CredentialKeyFile.KeyId(key), CredentialKeyFile.OverridePath != null,
+            methods, _session.IsOpen, providers);
     }
 
     /// <inheritdoc />
-    public async Task<CredentialKeyDisclosure> DiscloseAsync(CredentialKeyProof proof)
+    public Task<CredentialKeyDisclosure> DiscloseAsync()
     {
-        _auditContext.SetDetails(new { Method = proof.Method.ToString() });
-        if (!await _verifier.VerifyAsync(_caller.Require(), proof.Method, proof.Value))
-            throw new InvalidOperationException("That did not verify. Try again.");
+        if (!_session.TryUse())
+            throw new InvalidOperationException("Verify it's you first.");
 
         var key = ReadKey() ?? throw new InvalidOperationException("This install has no credential key yet.");
         var id = CredentialKeyFile.KeyId(key);
-        _auditContext.SetDetails(new { Method = proof.Method.ToString(), KeyId = id });
-        return new CredentialKeyDisclosure(id, CredentialKeyFile.ToText(key));
+        _auditContext.SetDetails(new { KeyId = id });
+        return Task.FromResult(new CredentialKeyDisclosure(id, CredentialKeyFile.ToText(key)));
     }
 
     private static byte[]? ReadKey()
