@@ -3619,6 +3619,10 @@
                 <div class="action-item">
                     <h4>Back Up</h4>
                     <p>Download an encrypted backup of your configuration</p>
+                    <label class="checkbox-label credential-key-include" data-autosave>
+                        <input type="checkbox" @bind="_exportIncludeKey" />
+                        <span>Include the credential key <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@CredentialKeyTooltip">?</span></span>
+                    </label>
                     <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
                         <button class="btn btn-primary" @onclick="() => ExportConfig(ExportType.Full)" disabled="@isExporting">
                             @if (isExportingFull)
@@ -3648,6 +3652,10 @@
                             <text> This backup covers <strong>every managed site</strong>, not just the current one - each site's database is bundled in.</text>
                         }
                     </p>
+                    @if (!_exportIncludeKey)
+                    {
+                        <CredentialKeyNotice />
+                    }
                     @if (!string.IsNullOrEmpty(exportError))
                     {
                         <div class="alert alert-danger" style="margin-top: 0.5rem;">@exportError</div>
@@ -3828,7 +3836,18 @@
                             </label>
                         }
 
-                        <small class="form-help sb-warning">A backup holds every credential this install has. Keep the destination private.</small>
+                        <label class="checkbox-label sb-include-key">
+                            <input type="checkbox" @bind="_sbForm.IncludeCredentialKey" />
+                            <span>Include the credential key <span class="tooltip-icon tooltip-icon-sm" data-tooltip="@CredentialKeyTooltip">?</span></span>
+                        </label>
+                        @if (_sbForm.IncludeCredentialKey)
+                        {
+                            <small class="form-help sb-warning">Anyone who can open these backups can read every saved credential.</small>
+                        }
+                        else
+                        {
+                            <div class="sb-warning"><CredentialKeyNotice /></div>
+                        }
 
                         <div class="action-buttons form-footer">
                             <button class="btn btn-primary" @onclick="SaveScheduledBackup" disabled="@_sbBusy">
@@ -3913,6 +3932,8 @@
                                         <span class="text-muted">Sites:</span>
                                         <span>Main site + @importPreview.SiteDatabaseCount managed site@(importPreview.SiteDatabaseCount == 1 ? "" : "s")</span>
                                     }
+                                    <span class="text-muted">Credential key:</span>
+                                    <span>@(importPreview.HasCredentialKey ? "Included" : "Not included")@if (importPreview.CredentialKeyId != null) {<text> (key ID <span class="credential-key-id">@importPreview.CredentialKeyId</span>)</text>}</span>
                                 </div>
 
                                 @if (!importPreview.IsCompatible)
@@ -3927,10 +3948,42 @@
                                     <p class="form-hint" style="margin-top: 0.5rem;">Your existing speed test and audit history will be preserved.</p>
                                 }
 
+                                @if (importPreview.NeedsCredentialKey)
+                                {
+                                    <div class="credential-key-notice restore-key" data-autosave>
+                                        <div class="credential-key-notice-text">
+                                            <strong>This backup needs credential key <span class="credential-key-id">@importPreview.CredentialKeyId</span></strong>
+                                            @if (_restoreWithoutKey)
+                                            {
+                                                <span>Saved passwords, API keys, SSH keys, and Change Control snapshots will not restore. Enter the credentials again after the restore. <a href="javascript:void(0)" @onclick="() => _restoreWithoutKey = false">Use the key instead</a></span>
+                                            }
+                                            else
+                                            {
+                                                <span>This install has a different key. Paste the key you saved, or saved credentials and Change Control snapshots will not restore.</span>
+                                                <textarea class="form-control credential-key-paste" rows="2" placeholder="nok1:..." aria-label="Credential key"
+                                                          @bind="_restoreKeyText" @bind:event="oninput" @bind:after="CheckRestoreKey"></textarea>
+                                                <span>or <label class="restore-key-file">choose the key file<InputFile OnChange="OnRestoreKeyFileSelected" /></label></span>
+                                                @if (_restoreKeyMessage != null)
+                                                {
+                                                    <span class="@(_restoreKeyMatches ? "restore-key-ok" : "restore-key-bad")">@_restoreKeyMessage</span>
+                                                }
+                                                <span><a href="javascript:void(0)" @onclick="RestoreWithoutKey">Restore Without Key</a></span>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                                else if (importPreview.CredentialKeyManagedExternally && importPreview.CredentialKeyId != null
+                                         && importPreview.CredentialKeyId != importPreview.InstallCredentialKeyId)
+                                {
+                                    <div class="alert alert-info" style="margin-top: 0.75rem;">
+                                        This install reads its credential key from NO_CREDENTIAL_KEY_FILE. Saved credentials restore only if that file holds key <span class="credential-key-id">@importPreview.CredentialKeyId</span>.
+                                    </div>
+                                }
+
                                 @if (!showImportConfirm)
                                 {
                                     <div style="display: flex; gap: 0.5rem; margin-top: 0.75rem;">
-                                        <button class="btn btn-primary" @onclick="() => showImportConfirm = true" disabled="@(!importPreview.IsCompatible)">Apply Import</button>
+                                        <button class="btn btn-primary" @onclick="() => showImportConfirm = true" disabled="@(!importPreview.IsCompatible || !RestoreKeyReady)">Apply Import</button>
                                         <button class="btn btn-secondary" @onclick="CancelImport">Cancel</button>
                                     </div>
                                 }
@@ -4653,6 +4706,15 @@
     .scheduled-backup .sb-warning {
         display: block;
         margin: 1rem 0;
+    }
+
+    /* Under its checkbox: the checkbox's own bottom margin would set it apart from what it explains. */
+    .scheduled-backup .sb-include-key + .sb-warning {
+        margin-top: -0.5rem;
+    }
+
+    .scheduled-backup .sb-warning > .credential-key-notice {
+        margin-top: 0;
     }
 
     .scheduled-backup .sb-message {
@@ -8996,6 +9058,68 @@
 
     // Config import state
     private ImportPreview? importPreview;
+
+    // Credential key: Back Up's own choice, and the key a restore of a backup without one is given.
+    private bool _exportIncludeKey = true;
+    private string? _restoreKeyText;
+    private string? _restoreKeyMessage;
+    private bool _restoreKeyMatches;
+    private bool _restoreWithoutKey;
+
+    private const string CredentialKeyTooltip = "Saved credentials and Change Control snapshots are encrypted with this install's credential key. A backup without it can only be restored with the key, so keep a copy in a password manager or vault, apart from the backups.";
+
+    private bool RestoreKeyReady => importPreview?.NeedsCredentialKey != true || _restoreKeyMatches || _restoreWithoutKey;
+
+    private void ResetRestoreKey()
+    {
+        _restoreKeyText = null;
+        _restoreKeyMessage = null;
+        _restoreKeyMatches = false;
+        _restoreWithoutKey = false;
+    }
+
+    private void CheckRestoreKey()
+    {
+        _restoreKeyMatches = false;
+        _restoreKeyMessage = null;
+        if (string.IsNullOrWhiteSpace(_restoreKeyText) || importPreview == null) return;
+        if (NetworkOptimizer.Storage.Services.CredentialKeyFile.ParseText(_restoreKeyText) is not { } key)
+        {
+            _restoreKeyMessage = "That is not a credential key. It starts with nok1:.";
+            return;
+        }
+        var id = NetworkOptimizer.Storage.Services.CredentialKeyFile.KeyId(key);
+        _restoreKeyMatches = id == importPreview.CredentialKeyId;
+        _restoreKeyMessage = _restoreKeyMatches ? $"Key {id} matches" : $"That is key {id}. This backup needs key {importPreview.CredentialKeyId}.";
+    }
+
+    private async Task OnRestoreKeyFileSelected(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            // A key file is small: the text form or a raw key off a host, never more than a few kilobytes.
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 64 * 1024);
+            using var bytes = new MemoryStream();
+            await stream.CopyToAsync(bytes);
+            var key = NetworkOptimizer.Storage.Services.CredentialKeyFile.Parse(bytes.ToArray());
+            _restoreKeyText = key == null ? null : NetworkOptimizer.Storage.Services.CredentialKeyFile.ToText(key);
+            CheckRestoreKey();
+            if (key == null) _restoreKeyMessage = "That file holds no credential key.";
+        }
+        catch (Exception ex)
+        {
+            _restoreKeyMatches = false;
+            _restoreKeyMessage = $"That file could not be read: {ex.Message}";
+        }
+    }
+
+    private void RestoreWithoutKey()
+    {
+        _restoreWithoutKey = true;
+        _restoreKeyText = null;
+        _restoreKeyMessage = null;
+        _restoreKeyMatches = false;
+    }
     private string? importError;
     private bool isValidatingImport;
     private bool isImporting;
@@ -9101,7 +9225,8 @@
         return new ScheduledBackupForm(_sbForm, NullIfEmpty(_sbSftpPassword), NullIfEmpty(_sbS3Secret), _sbForgetHostKey)
         {
             SftpPrivateKey = key,
-            SftpPrivateKeyPassphrase = key == null ? null : NullIfEmpty(_sbSftpKeyPassphrase)
+            // Alone, a passphrase corrects the saved key's; the server checks it against that key.
+            SftpPrivateKeyPassphrase = NullIfEmpty(_sbSftpKeyPassphrase)
         };
     }
 
@@ -9185,7 +9310,8 @@
             var label = type == ExportType.Full ? "full" : "settings";
             var fileName = $"NetworkOptimizer-{label}-{DateTime.UtcNow:yyyyMMdd}.nopt";
             // A large install's export outlasts the one-minute default JS call timeout.
-            if (await JS.InvokeAsync<string?>("downloadUrl", TimeSpan.FromMinutes(30), $"api/config/backups?type={label}", fileName) is { } error)
+            var keyQuery = _exportIncludeKey ? "" : "&key=false";
+            if (await JS.InvokeAsync<string?>("downloadUrl", TimeSpan.FromMinutes(30), $"api/config/backups?type={label}{keyQuery}", fileName) is { } error)
                 exportError = $"Export failed: {error}";
         }
         catch (Exception ex)
@@ -9206,6 +9332,7 @@
         importError = null;
         importPreview = null;
         showImportConfirm = false;
+        ResetRestoreKey();
         isValidatingImport = true;
         StateHasChanged();
 
@@ -9244,7 +9371,7 @@
 
         try
         {
-            await ConfigTransfer.ApplyImportAsync();
+            await ConfigTransfer.ApplyImportAsync(_restoreKeyMatches ? _restoreKeyText : null, _restoreWithoutKey);
             importApplied = true;
             StateHasChanged();
         }
@@ -9262,6 +9389,7 @@
         importPreview = null;
         importError = null;
         showImportConfirm = false;
+        ResetRestoreKey();
         StateHasChanged();
     }
 

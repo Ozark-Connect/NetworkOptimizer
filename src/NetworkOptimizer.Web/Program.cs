@@ -1071,6 +1071,8 @@ builder.Services.AddSingleton<ScheduledBackupStore>();
 builder.Services.AddSingleton<ScheduledBackupRunner>();
 builder.Services.AddHostedService<ScheduledBackupScheduler>();
 builder.Services.AddMutatingService<IScheduledBackupService, ScheduledBackupService>();
+builder.Services.AddScoped<StepUpVerifier>();
+builder.Services.AddMutatingService<ICredentialKeyService, CredentialKeyService>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Data.AntennaPatternLoader>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Services.PropagationService>();
 builder.Services.AddSingleton<NetworkOptimizer.WiFi.Services.ChannelRecommendationService>();

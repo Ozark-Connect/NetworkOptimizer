@@ -127,19 +127,11 @@ public class CredentialProtectionService : ICredentialProtectionService
         // WARNING: pointing an EXISTING install at a new/empty path makes
         // previously-stored secrets undecryptable; move the existing .credential_key
         // contents to the new path first.
-        var overridePath = Environment.GetEnvironmentVariable("NO_CREDENTIAL_KEY_FILE");
-        if (!string.IsNullOrWhiteSpace(overridePath))
-            return ReadSuppliedKey(overridePath.Trim());
+        if (CredentialKeyFile.OverridePath is { } overridePath)
+            return ReadSuppliedKey(overridePath);
 
         // In Docker, default to /app/data; otherwise use LocalApplicationData.
-        var isDocker = string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase);
-        var keyFilePath = isDocker
-            ? "/app/data/.credential_key"
-            : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "NetworkOptimizer",
-                ".credential_key"
-            );
+        var keyFilePath = CredentialKeyFile.DefaultPath;
 
         try
         {

@@ -92,6 +92,12 @@ public sealed class ScheduledBackupSettings
     /// <summary>Path-style addressing (bucket in the path). Most self-hosted stores need it.</summary>
     public bool S3PathStyle { get; set; } = true;
 
+    /// <summary>
+    /// Whether each backup carries the credential key. Off, a restore on another install needs the key the
+    /// user saved, and the mounted SSH key files are left out too. Settings saved before this existed read true.
+    /// </summary>
+    public bool IncludeCredentialKey { get; set; } = true;
+
     public ScheduledBackupSettings Clone() => (ScheduledBackupSettings)MemberwiseClone();
 }
 

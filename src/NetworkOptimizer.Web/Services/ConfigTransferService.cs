@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using NetworkOptimizer.Storage.Models;
+using NetworkOptimizer.Storage.Services;
 
 namespace NetworkOptimizer.Web.Services;
 
@@ -19,6 +20,13 @@ public class ConfigTransferService : IConfigTransferService
     private readonly string _dataDirectory;
     private readonly string _sshKeysDirectory;
     private readonly string _tempDirectory;
+
+    // The key the app reads (CredentialProtectionService), which is not always in the data folder:
+    // Windows keeps it in LocalApplicationData, and NO_CREDENTIAL_KEY_FILE moves it anywhere.
+    private readonly string _credentialKeyPath;
+
+    // NO_CREDENTIAL_KEY_FILE is set: the operator supplies the key, so no archive carries it and no restore writes it.
+    private readonly bool _keyManagedExternally;
 
     // AES-256-CBC semi-obfuscation key (not real security - credential encryption is the real layer)
     private static readonly byte[] EncryptionKey =
@@ -54,24 +62,37 @@ public class ConfigTransferService : IConfigTransferService
         IDbContextFactory<NetworkOptimizerDbContext> dbFactory,
         IHostApplicationLifetime appLifetime,
         ILogger<ConfigTransferService> logger)
-        : this(dbFactory, appLifetime, logger, GetDataDirectory())
+        : this(dbFactory, appLifetime, logger, GetDataDirectory(), CredentialKeyFile.ActivePath, CredentialKeyFile.OverridePath != null)
     {
     }
 
-    /// <summary>Test seam: the same service rooted at another data folder.</summary>
+    /// <summary>
+    /// Test seam: the same service rooted at another data folder. The key path defaults to the data folder's
+    /// <c>.credential_key</c>; <paramref name="keyManagedExternally"/> stands for NO_CREDENTIAL_KEY_FILE being set.
+    /// </summary>
     internal ConfigTransferService(
         IDbContextFactory<NetworkOptimizerDbContext> dbFactory,
         IHostApplicationLifetime appLifetime,
         ILogger<ConfigTransferService> logger,
-        string dataDirectory)
+        string dataDirectory,
+        string? credentialKeyPath = null,
+        bool keyManagedExternally = false)
     {
         _dbFactory = dbFactory;
         _appLifetime = appLifetime;
         _logger = logger;
         _dataDirectory = dataDirectory;
+        _credentialKeyPath = credentialKeyPath ?? Path.Combine(dataDirectory, ".credential_key");
+        _keyManagedExternally = keyManagedExternally;
         _sshKeysDirectory = Path.Combine(Path.GetDirectoryName(_dataDirectory)!, "ssh-keys");
         _tempDirectory = Path.Combine(_dataDirectory, "temp");
     }
+
+    /// <summary>The key file export reads and restore writes. Must be the one <c>CredentialProtectionService</c> reads.</summary>
+    internal string CredentialKeyPath => _credentialKeyPath;
+
+    /// <summary>NO_CREDENTIAL_KEY_FILE is set, so export and restore leave the key file alone.</summary>
+    internal bool KeyManagedExternally => _keyManagedExternally;
 
     private static string GetDataDirectory()
     {
@@ -111,9 +132,9 @@ public class ConfigTransferService : IConfigTransferService
     /// <summary>
     /// Export configuration to an encrypted .nopt file.
     /// </summary>
-    public async Task<byte[]> ExportAsync(ExportType type)
+    public async Task<byte[]> ExportAsync(ExportType type, bool includeCredentialKey = true)
     {
-        _logger.LogInformation("Starting {Type} config export", type);
+        _logger.LogInformation("Starting {Type} config export (credential key {Key})", type, includeCredentialKey ? "included" : "left out");
         _logger.LogDebug("Data directory: {DataDir}, Temp directory: {TempDir}", _dataDirectory, _tempDirectory);
 
         Directory.CreateDirectory(_tempDirectory);
@@ -150,7 +171,9 @@ public class ConfigTransferService : IConfigTransferService
             using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
             {
                 // Add manifest
+                var installKey = ReadInstallKey();
                 var manifest = BuildManifest(type, tempDbPath);
+                manifest.CredentialKeyId = installKey == null ? null : CredentialKeyFile.KeyId(installKey);
                 _logger.LogDebug("Manifest built: {TableCount} tables, type={ExportType}", manifest.TableCounts?.Count, manifest.ExportType);
                 var manifestEntry = archive.CreateEntry("manifest.json");
                 await using (var writer = new StreamWriter(manifestEntry.Open()))
@@ -171,27 +194,7 @@ public class ConfigTransferService : IConfigTransferService
                 // byte-identical to the pre-multi-site format.
                 await AddSiteDatabasesToArchiveAsync(archive, type);
 
-                // Add credential key if it exists
-                var credKeyPath = Path.Combine(_dataDirectory, ".credential_key");
-                if (File.Exists(credKeyPath))
-                {
-                    _logger.LogDebug("Including .credential_key");
-                    var keyEntry = archive.CreateEntry(".credential_key");
-                    await using var keyStream = keyEntry.Open();
-                    await using var sourceKeyStream = File.OpenRead(credKeyPath);
-                    await sourceKeyStream.CopyToAsync(keyStream);
-                }
-                else
-                {
-                    _logger.LogDebug("No .credential_key found at {Path}", credKeyPath);
-                }
-
-                // Both export types: include data protection keys and SSH keys
-                var keysDir = Path.Combine(_dataDirectory, "keys");
-                _logger.LogDebug("Including data protection keys from {Path} (exists={Exists})", keysDir, Directory.Exists(keysDir));
-                await AddDirectoryToArchiveAsync(archive, keysDir, "keys");
-                _logger.LogDebug("Including SSH keys from {Path} (exists={Exists})", _sshKeysDirectory, Directory.Exists(_sshKeysDirectory));
-                await AddDirectoryToArchiveAsync(archive, _sshKeysDirectory, "ssh-keys");
+                await AddKeysToArchiveAsync(archive, includeCredentialKey, installKey);
 
                 // Full export only: include floor plans and every site's Change Control store
                 if (type == ExportType.Full)
@@ -277,6 +280,9 @@ public class ConfigTransferService : IConfigTransferService
                 IsCompatible = isCompatible,
                 TableCounts = manifest.TableCounts ?? new Dictionary<string, int>(),
                 HasCredentialKey = archive.GetEntry(".credential_key") != null,
+                CredentialKeyId = manifest.CredentialKeyId ?? await ArchiveKeyIdAsync(archive),
+                InstallCredentialKeyId = ReadInstallKey() is { } installKey ? CredentialKeyFile.KeyId(installKey) : null,
+                CredentialKeyManagedExternally = _keyManagedExternally,
                 HasFloorPlans = archive.Entries.Any(e => e.FullName.StartsWith("floor-plans/")),
                 HasDataProtectionKeys = archive.Entries.Any(e => e.FullName.StartsWith("keys/")),
                 HasSshKeys = archive.Entries.Any(e => e.FullName.StartsWith("ssh-keys/")),
@@ -307,13 +313,16 @@ public class ConfigTransferService : IConfigTransferService
     /// <summary>
     /// Apply the previously validated import.
     /// </summary>
-    public async Task ApplyImportAsync()
+    public async Task ApplyImportAsync(string? credentialKey = null, bool withoutCredentialKey = false)
     {
         if (_pendingImportPath == null || _pendingPreview == null)
             throw new InvalidOperationException("No pending import to apply");
 
         if (!File.Exists(_pendingImportPath))
             throw new InvalidOperationException("Pending import file not found");
+
+        // Checked before anything is replaced: a wrong or missing key must not leave a half-restored install.
+        var suppliedKey = SuppliedKeyFor(_pendingPreview, credentialKey, withoutCredentialKey);
 
         _logger.LogInformation("Applying {Type} config import from {Version}",
             _pendingPreview.ExportType, _pendingPreview.AppVersion);
@@ -364,18 +373,7 @@ public class ConfigTransferService : IConfigTransferService
             await RestoreSiteDatabasesAsync(stagingDir);
             RestoreChangeControl(stagingDir);
 
-            // Replace credential key
-            var importedKeyPath = Path.Combine(stagingDir, ".credential_key");
-            var targetKeyPath = Path.Combine(_dataDirectory, ".credential_key");
-            if (File.Exists(importedKeyPath))
-            {
-                _logger.LogDebug("Replacing .credential_key");
-                File.Copy(importedKeyPath, targetKeyPath, overwrite: true);
-            }
-            else
-            {
-                _logger.LogDebug("No .credential_key in import archive");
-            }
+            await RestoreCredentialKeyAsync(stagingDir, suppliedKey);
 
             // Replace floor plans (full export only - they'd only exist in full exports)
             var importedFloorPlans = Path.Combine(stagingDir, "floor-plans");
@@ -670,6 +668,102 @@ public class ConfigTransferService : IConfigTransferService
         _logger.LogDebug("History preservation complete, current DB detached");
     }
 
+    /// <summary>The key this install reads, or null when there is none yet.</summary>
+    private byte[]? ReadInstallKey()
+    {
+        try
+        {
+            return File.Exists(_credentialKeyPath) ? File.ReadAllBytes(_credentialKeyPath) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not read the credential key at {Path}", _credentialKeyPath);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The key the app reads, unless the user leaves it out or the operator supplies it; the data protection keys;
+    /// and the mounted SSH key files only with the credential key, since they are raw private keys.
+    /// </summary>
+    internal async Task AddKeysToArchiveAsync(ZipArchive archive, bool includeCredentialKey, byte[]? installKey)
+    {
+        if (includeCredentialKey && !_keyManagedExternally && installKey != null)
+        {
+            _logger.LogDebug("Including the credential key from {Path}", _credentialKeyPath);
+            var keyEntry = archive.CreateEntry(".credential_key");
+            await using var keyStream = keyEntry.Open();
+            await keyStream.WriteAsync(installKey);
+        }
+        else
+        {
+            _logger.LogDebug("Credential key not included (requested={Requested}, external={External}, found={Found})",
+                includeCredentialKey, _keyManagedExternally, installKey != null);
+        }
+
+        var keysDir = Path.Combine(_dataDirectory, "keys");
+        _logger.LogDebug("Including data protection keys from {Path} (exists={Exists})", keysDir, Directory.Exists(keysDir));
+        await AddDirectoryToArchiveAsync(archive, keysDir, "keys");
+
+        if (includeCredentialKey)
+        {
+            _logger.LogDebug("Including SSH keys from {Path} (exists={Exists})", _sshKeysDirectory, Directory.Exists(_sshKeysDirectory));
+            await AddDirectoryToArchiveAsync(archive, _sshKeysDirectory, "ssh-keys");
+        }
+    }
+
+    /// <summary>
+    /// Writes the credential key the app reads, from the archive or else the key the user supplied. Never when
+    /// the operator supplies the key file: the app does not read the default path then.
+    /// </summary>
+    internal async Task RestoreCredentialKeyAsync(string stagingDir, byte[]? suppliedKey)
+    {
+        var importedKeyPath = Path.Combine(stagingDir, ".credential_key");
+        var restoredKey = File.Exists(importedKeyPath) ? await File.ReadAllBytesAsync(importedKeyPath) : suppliedKey;
+        if (restoredKey != null && !_keyManagedExternally)
+        {
+            _logger.LogDebug("Replacing the credential key at {Path}", _credentialKeyPath);
+            CredentialKeyFile.Write(_credentialKeyPath, restoredKey);
+        }
+        else
+        {
+            _logger.LogDebug("Credential key not replaced (in archive or supplied={Has}, external={External})",
+                restoredKey != null, _keyManagedExternally);
+        }
+    }
+
+    /// <summary>The Key ID of the key an older archive carries without naming it in its manifest.</summary>
+    private static async Task<string?> ArchiveKeyIdAsync(ZipArchive archive)
+    {
+        if (archive.GetEntry(".credential_key") is not { } entry) return null;
+        await using var stream = entry.Open();
+        using var bytes = new MemoryStream();
+        await stream.CopyToAsync(bytes);
+        return bytes.Length == 0 ? null : CredentialKeyFile.KeyId(bytes.ToArray());
+    }
+
+    /// <summary>
+    /// The key a restore writes when the archive lacks one: required when the archive names a key this
+    /// install does not have, unless the user restores without it. A supplied key must be the one named.
+    /// </summary>
+    internal static byte[]? SuppliedKeyFor(ImportPreview preview, string? credentialKey, bool withoutCredentialKey)
+    {
+        if (!preview.NeedsCredentialKey) return null;
+        if (string.IsNullOrWhiteSpace(credentialKey))
+        {
+            if (withoutCredentialKey) return null;
+            throw new InvalidOperationException(
+                $"This backup needs credential key {preview.CredentialKeyId}. Paste the key you saved, or restore without it.");
+        }
+
+        var key = CredentialKeyFile.ParseText(credentialKey)
+            ?? throw new InvalidOperationException("That is not a credential key. It starts with nok1:.");
+        var id = CredentialKeyFile.KeyId(key);
+        if (id != preview.CredentialKeyId)
+            throw new InvalidOperationException($"That is key {id}. This backup needs key {preview.CredentialKeyId}.");
+        return key;
+    }
+
     private ExportManifest BuildManifest(ExportType type, string dbPath)
     {
         var tableCounts = new Dictionary<string, int>();
@@ -884,6 +978,9 @@ public class ExportManifest
     public DateTime ExportDate { get; set; }
     public string ExportType { get; set; } = "";
     public Dictionary<string, int>? TableCounts { get; set; }
+
+    /// <summary>Key ID of the credential key the backup's secrets are encrypted with, whether or not it carries the key.</summary>
+    public string? CredentialKeyId { get; set; }
 }
 
 public class ImportPreview
@@ -895,6 +992,20 @@ public class ImportPreview
     public bool IsCompatible { get; set; }
     public Dictionary<string, int> TableCounts { get; set; } = new();
     public bool HasCredentialKey { get; set; }
+
+    /// <summary>Key ID of the key the backup's secrets need. Null for an older backup that carries no key.</summary>
+    public string? CredentialKeyId { get; set; }
+
+    /// <summary>Key ID of the key this install reads now.</summary>
+    public string? InstallCredentialKeyId { get; set; }
+
+    /// <summary>NO_CREDENTIAL_KEY_FILE is set: a restore never writes the key, the operator supplies it.</summary>
+    public bool CredentialKeyManagedExternally { get; set; }
+
+    /// <summary>The backup leaves its key out and this install has a different one, so the restore asks for it.</summary>
+    public bool NeedsCredentialKey => !HasCredentialKey && !CredentialKeyManagedExternally
+        && CredentialKeyId != null && CredentialKeyId != InstallCredentialKeyId;
+
     public bool HasFloorPlans { get; set; }
     public bool HasDataProtectionKeys { get; set; }
     public bool HasSshKeys { get; set; }

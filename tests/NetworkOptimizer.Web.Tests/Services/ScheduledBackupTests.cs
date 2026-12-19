@@ -167,10 +167,16 @@ public class ScheduledBackupServiceTests
         public NetworkOptimizerDbContext CreateDbContext() => new(options);
     }
 
-    private static (ScheduledBackupService Service, ScheduledBackupStore Store) Create()
+    private static (ScheduledBackupService Service, ScheduledBackupStore Store) Create(bool managedKey = false)
     {
         var options = new DbContextOptionsBuilder<NetworkOptimizerDbContext>()
             .UseInMemoryDatabase($"sb-{Guid.NewGuid():N}").Options;
+        if (managedKey)
+        {
+            using var db = new NetworkOptimizerDbContext(options);
+            db.SshKeys.Add(new SshKey { PublicKey = "ssh-ed25519 AAAA", PrivateKeyProtected = "enc:pem", Fingerprint = "SHA256:x" });
+            db.SaveChanges();
+        }
         var protection = new Mock<ICredentialProtectionService>();
         protection.Setup(p => p.Encrypt(It.IsAny<string>())).Returns<string>(s => "enc:" + s);
         protection.Setup(p => p.Decrypt(It.IsAny<string>())).Returns<string>(s => s["enc:".Length..]);
@@ -215,7 +221,7 @@ public class ScheduledBackupServiceTests
     [Fact]
     public async Task Save_OnWithNoSftpPassword_IsRefused_UnlessTheSshKeySignsIn()
     {
-        var (service, _) = Create();
+        var (service, _) = Create(managedKey: true);
 
         var save = () => service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com"), null, null));
         await save.Should().ThrowAsync<InvalidOperationException>().WithMessage("*SFTP password*");
@@ -245,6 +251,80 @@ public class ScheduledBackupServiceTests
         var kept = await store.LoadSettingsAsync();
         kept.SftpPrivateKeyProtected.Should().Be("enc:" + pem);
         (await store.SecretsForAsync(kept)).SshKeyPem.Should().Be(pem);
+    }
+
+    [Fact]
+    public async Task Save_OnWithTheManagedSshKey_IsRefused_WhenNoneIsStored()
+    {
+        var (service, store) = Create();
+        var settings = Sftp("sftp.example.com");
+        settings.SftpAuth = SftpAuthMethod.ManagedKey;
+
+        var save = () => service.SaveAsync(new ScheduledBackupForm(settings, null, null));
+
+        await save.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Managed SSH Key*");
+        (await store.LoadSettingsAsync()).Enabled.Should().BeFalse();
+
+        settings.Enabled = false;
+        (await service.SaveAsync(new ScheduledBackupForm(settings, null, null))).Settings.SftpAuth.Should().Be(SftpAuthMethod.ManagedKey);
+    }
+
+    [Fact]
+    public async Task Save_PassphraseAlone_ReplacesTheSavedKeysPassphrase()
+    {
+        var (service, store) = Create();
+        var pem = NetworkOptimizer.Web.Services.Ssh.SshKeyGenerator.Generate(NetworkOptimizer.Web.Services.Ssh.SshKeyType.Ed25519).PrivateKeyPem;
+        var settings = Sftp("sftp.example.com");
+        settings.SftpAuth = SftpAuthMethod.PrivateKey;
+        await service.SaveAsync(new ScheduledBackupForm(settings, null, null) { SftpPrivateKey = pem });
+
+        await service.SaveAsync(new ScheduledBackupForm(settings, null, null) { SftpPrivateKeyPassphrase = "phrase" });
+
+        var saved = await store.LoadSettingsAsync();
+        saved.SftpPrivateKeyProtected.Should().Be("enc:" + pem);
+        saved.SftpPrivateKeyPassphraseProtected.Should().Be("enc:phrase");
+    }
+
+    [Fact]
+    public async Task Save_PassphraseAlone_ThatDoesNotOpenTheSavedKey_IsRefused()
+    {
+        var (service, store) = Create();
+        using var rsa = System.Security.Cryptography.RSA.Create(2048);
+        var pem = rsa.ExportEncryptedPkcs8PrivateKeyPem("right",
+            new System.Security.Cryptography.PbeParameters(System.Security.Cryptography.PbeEncryptionAlgorithm.Aes256Cbc,
+                System.Security.Cryptography.HashAlgorithmName.SHA256, 10_000));
+        var settings = Sftp("sftp.example.com");
+        settings.SftpAuth = SftpAuthMethod.PrivateKey;
+        await service.SaveAsync(new ScheduledBackupForm(settings, null, null) { SftpPrivateKey = pem, SftpPrivateKeyPassphrase = "right" });
+
+        var wrong = () => service.SaveAsync(new ScheduledBackupForm(settings, null, null) { SftpPrivateKeyPassphrase = "wrong" });
+
+        await wrong.Should().ThrowAsync<InvalidOperationException>();
+        (await store.LoadSettingsAsync()).SftpPrivateKeyPassphraseProtected.Should().Be("enc:right");
+    }
+
+    [Fact]
+    public async Task Save_PassphraseAlone_WithNoSavedKey_IsIgnored()
+    {
+        var (service, store) = Create();
+        var off = Sftp("sftp.example.com");
+        off.Enabled = false;
+
+        await service.SaveAsync(new ScheduledBackupForm(off, null, null) { SftpPrivateKeyPassphrase = "phrase" });
+
+        (await store.LoadSettingsAsync()).SftpPrivateKeyPassphraseProtected.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task IncludeCredentialKey_IsOnByDefault_AndForSettingsSavedBeforeIt()
+    {
+        new ScheduledBackupSettings().IncludeCredentialKey.Should().BeTrue();
+        System.Text.Json.JsonSerializer.Deserialize<ScheduledBackupSettings>("{\"Enabled\":true}")!.IncludeCredentialKey.Should().BeTrue();
+
+        var (service, store) = Create();
+        var off = new ScheduledBackupSettings { Enabled = false, IncludeCredentialKey = false };
+        await service.SaveAsync(new ScheduledBackupForm(off, null, null));
+        (await store.LoadSettingsAsync()).IncludeCredentialKey.Should().BeFalse();
     }
 
     [Fact]
