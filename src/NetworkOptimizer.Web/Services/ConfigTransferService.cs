@@ -54,11 +54,21 @@ public class ConfigTransferService : IConfigTransferService
         IDbContextFactory<NetworkOptimizerDbContext> dbFactory,
         IHostApplicationLifetime appLifetime,
         ILogger<ConfigTransferService> logger)
+        : this(dbFactory, appLifetime, logger, GetDataDirectory())
+    {
+    }
+
+    /// <summary>Test seam: the same service rooted at another data folder.</summary>
+    internal ConfigTransferService(
+        IDbContextFactory<NetworkOptimizerDbContext> dbFactory,
+        IHostApplicationLifetime appLifetime,
+        ILogger<ConfigTransferService> logger,
+        string dataDirectory)
     {
         _dbFactory = dbFactory;
         _appLifetime = appLifetime;
         _logger = logger;
-        _dataDirectory = GetDataDirectory();
+        _dataDirectory = dataDirectory;
         _sshKeysDirectory = Path.Combine(Path.GetDirectoryName(_dataDirectory)!, "ssh-keys");
         _tempDirectory = Path.Combine(_dataDirectory, "temp");
     }
@@ -183,12 +193,13 @@ public class ConfigTransferService : IConfigTransferService
                 _logger.LogDebug("Including SSH keys from {Path} (exists={Exists})", _sshKeysDirectory, Directory.Exists(_sshKeysDirectory));
                 await AddDirectoryToArchiveAsync(archive, _sshKeysDirectory, "ssh-keys");
 
-                // Full export only: include floor plans
+                // Full export only: include floor plans and every site's Change Control store
                 if (type == ExportType.Full)
                 {
                     var fpDir = Path.Combine(_dataDirectory, "floor-plans");
                     _logger.LogDebug("Including floor-plans from {Path} (exists={Exists})", fpDir, Directory.Exists(fpDir));
                     await AddDirectoryToArchiveAsync(archive, fpDir, "floor-plans");
+                    await AddChangeControlToArchiveAsync(archive);
                 }
             }
 
@@ -269,6 +280,7 @@ public class ConfigTransferService : IConfigTransferService
                 HasFloorPlans = archive.Entries.Any(e => e.FullName.StartsWith("floor-plans/")),
                 HasDataProtectionKeys = archive.Entries.Any(e => e.FullName.StartsWith("keys/")),
                 HasSshKeys = archive.Entries.Any(e => e.FullName.StartsWith("ssh-keys/")),
+                HasChangeControl = archive.Entries.Any(e => IsChangeControlEntry(e.FullName)),
                 SiteDatabaseCount = archive.Entries.Count(e =>
                     e.FullName.StartsWith("sites/") && e.FullName.EndsWith("/network_optimizer.db"))
             };
@@ -350,6 +362,7 @@ public class ConfigTransferService : IConfigTransferService
             // present on this machine but absent from the archive are left untouched;
             // the archive is additive, never destructive.
             await RestoreSiteDatabasesAsync(stagingDir);
+            RestoreChangeControl(stagingDir);
 
             // Replace credential key
             var importedKeyPath = Path.Combine(stagingDir, ".credential_key");
@@ -709,6 +722,90 @@ public class ConfigTransferService : IConfigTransferService
         return export.Major <= current.Major;
     }
 
+    private const string ChangeControlFolder = "change-control";
+
+    /// <summary>
+    /// Adds the main site's and each managed site's Change Control store (snapshot blobs, console
+    /// backups) under the same relative paths they have in the data folder. The blobs stay sealed with
+    /// the credential key the archive also carries.
+    /// </summary>
+    internal async Task AddChangeControlToArchiveAsync(ZipArchive archive)
+    {
+        await AddChangeControlDirectoryAsync(archive, Path.Combine(_dataDirectory, ChangeControlFolder), ChangeControlFolder);
+        if (!Directory.Exists(SitesRoot)) return;
+        foreach (var siteDir in Directory.GetDirectories(SitesRoot))
+        {
+            var slug = Path.GetFileName(siteDir);
+            await AddChangeControlDirectoryAsync(archive, Path.Combine(siteDir, ChangeControlFolder), $"sites/{slug}/{ChangeControlFolder}");
+        }
+    }
+
+    /// <summary>
+    /// Copies a live Change Control folder. Never fails the export on a file that changes underneath it:
+    /// a half-written <c>.tmp</c> is skipped, and retention may delete a blob between listing and reading.
+    /// </summary>
+    private async Task AddChangeControlDirectoryAsync(ZipArchive archive, string sourceDir, string archivePrefix)
+    {
+        if (!Directory.Exists(sourceDir)) return;
+
+        var added = 0;
+        foreach (var filePath in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
+        {
+            if (filePath.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+            FileStream source;
+            try
+            {
+                source = File.OpenRead(filePath);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
+            }
+
+            await using (source)
+            {
+                var relativePath = Path.GetRelativePath(sourceDir, filePath).Replace('\\', '/');
+                var entry = archive.CreateEntry($"{archivePrefix}/{relativePath}");
+                await using var entryStream = entry.Open();
+                await source.CopyToAsync(entryStream);
+            }
+            added++;
+        }
+        _logger.LogDebug("Added Change Control store {Prefix}: {Count} files", archivePrefix, added);
+    }
+
+    /// <summary>Whether an archive entry belongs to a site's Change Control store.</summary>
+    internal static bool IsChangeControlEntry(string entryName) =>
+        entryName.StartsWith(ChangeControlFolder + "/", StringComparison.Ordinal)
+        || (entryName.StartsWith("sites/", StringComparison.Ordinal)
+            && entryName.Split('/') is { Length: > 3 } parts && parts[2] == ChangeControlFolder);
+
+    /// <summary>
+    /// Replaces each site's Change Control store that the archive carries, so the restored snapshot rows
+    /// find their content. A store the archive lacks (an older or Settings Only export) is left alone.
+    /// </summary>
+    internal void RestoreChangeControl(string stagingDir)
+    {
+        ReplaceDirectory(Path.Combine(stagingDir, ChangeControlFolder), Path.Combine(_dataDirectory, ChangeControlFolder));
+
+        var stagedSitesRoot = Path.Combine(stagingDir, "sites");
+        if (!Directory.Exists(stagedSitesRoot)) return;
+        foreach (var siteDir in Directory.GetDirectories(stagedSitesRoot))
+        {
+            var slug = Path.GetFileName(siteDir);
+            ReplaceDirectory(Path.Combine(siteDir, ChangeControlFolder), Path.Combine(SitesRoot, slug, ChangeControlFolder));
+        }
+    }
+
+    private void ReplaceDirectory(string staged, string target)
+    {
+        if (!Directory.Exists(staged)) return;
+        if (Directory.Exists(target))
+            Directory.Delete(target, recursive: true);
+        CopyDirectory(staged, target);
+        _logger.LogDebug("Restored {Target}", target);
+    }
+
     private static async Task AddDirectoryToArchiveAsync(ZipArchive archive, string sourceDir, string archivePrefix)
     {
         if (!Directory.Exists(sourceDir))
@@ -801,6 +898,8 @@ public class ImportPreview
     public bool HasFloorPlans { get; set; }
     public bool HasDataProtectionKeys { get; set; }
     public bool HasSshKeys { get; set; }
+    // Change Control snapshot content and console backups (Full exports from this version on).
+    public bool HasChangeControl { get; set; }
     // Number of external (non-default) site databases bundled in the export.
     public int SiteDatabaseCount { get; set; }
 }

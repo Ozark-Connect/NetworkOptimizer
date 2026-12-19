@@ -4,6 +4,7 @@
 @implements IDisposable
 @using NetworkOptimizer.Web.Services
 @using NetworkOptimizer.Web.Services.Ssh
+@using NetworkOptimizer.Web.Services.Backups
 @using NetworkOptimizer.Web.Services.CellularModemProviders
 @using NetworkOptimizer.Web.Components.Shared.Monitoring.LiveTraffic
 @using NetworkOptimizer.Storage.Models
@@ -3641,7 +3642,7 @@
                         </button>
                     </div>
                     <p class="form-hint" style="margin-top: 0.5rem;">
-                        Both include controller credentials, SSH keys, and data protection keys. Full adds floor plans, speed test history, audit results, signal logs, etc. Settings Only exports just configuration without history data. InfluxDB is not included: the connection settings come back, the monitoring history does not.
+                        Both include controller credentials, SSH keys, and data protection keys. Full adds floor plans, Change Control snapshots and UniFi console backups, speed test history, audit results, signal logs, etc. Settings Only exports just configuration without history data. InfluxDB is not included: the connection settings come back, the monitoring history does not.
                         @if (_multiSiteEnabled)
                         {
                             <text> This backup covers <strong>every managed site</strong>, not just the current one - each site's database is bundled in.</text>
@@ -3650,6 +3651,221 @@
                     @if (!string.IsNullOrEmpty(exportError))
                     {
                         <div class="alert alert-danger" style="margin-top: 0.5rem;">@exportError</div>
+                    }
+                </div>
+
+                <div class="action-item scheduled-backup" data-tour="scheduled-backup">
+                    <h4>Scheduled Backup</h4>
+                    <p>Save a Full backup on a schedule to a folder, an SFTP server, or an S3 bucket</p>
+                    @if (_sbForm == null)
+                    {
+                        <div class="loading-container"><span class="spinner spinner-sm"></span></div>
+                    }
+                    else
+                    {
+                        <label class="checkbox-label">
+                            <input type="checkbox" @bind="_sbForm.Enabled" />
+                            <span>Back up on a schedule</span>
+                        </label>
+
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label class="form-label">Frequency</label>
+                                <select class="form-control" @bind="_sbForm.Frequency">
+                                    <option value="@BackupFrequency.Daily">Daily</option>
+                                    <option value="@BackupFrequency.Weekly">Weekly</option>
+                                </select>
+                            </div>
+                            @if (_sbForm.Frequency == BackupFrequency.Weekly)
+                            {
+                                <div class="form-group">
+                                    <label class="form-label">Day</label>
+                                    <select class="form-control" @bind="_sbForm.Day">
+                                        @foreach (var day in WeekDays)
+                                        {
+                                            <option value="@day">@DisplayFormat.Culture.DateTimeFormat.GetDayName(day)</option>
+                                        }
+                                    </select>
+                                </div>
+                            }
+                            <div class="form-group">
+                                <label class="form-label">Time</label>
+                                <input type="time" class="form-control" @bind="SbTime" @bind:format="HH:mm" />
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Keep <span class="tooltip-icon tooltip-icon-sm" data-tooltip="After each backup, older scheduled backups at the destination are deleted so this many remain. Other files are never touched.">?</span></label>
+                                <select class="form-control" @bind="_sbForm.Keep">
+                                    @foreach (var n in KeepChoices)
+                                    {
+                                        <option value="@n">Last @n</option>
+                                    }
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">Destination</label>
+                            <select class="form-control" value="@_sbForm.Destination" @onchange="e => SetSbDestination(Enum.Parse<BackupDestinationType>(e.Value?.ToString() ?? nameof(BackupDestinationType.Folder)))">
+                                <option value="@BackupDestinationType.Folder">Folder</option>
+                                <option value="@BackupDestinationType.Sftp">SFTP</option>
+                                <option value="@BackupDestinationType.S3">S3-compatible</option>
+                            </select>
+                        </div>
+
+                        @if (_sbForm.Destination == BackupDestinationType.Folder)
+                        {
+                            <div class="form-group">
+                                <label class="form-label">Folder path</label>
+                                <input type="text" class="form-control" @bind="_sbForm.FolderPath" placeholder="/backups" />
+                                <small class="form-help">A folder this server can write to. For an NFS or SMB share, mount it on the host and map it into the container (Docker), or use a UNC path such as \\nas\backups (Windows). The folder must already exist.</small>
+                            </div>
+                        }
+                        else if (_sbForm.Destination == BackupDestinationType.Sftp)
+                        {
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label class="form-label">Host</label>
+                                    <input type="text" class="form-control" @bind="_sbForm.SftpHost" placeholder="nas.example.com" />
+                                </div>
+                                <div class="form-group sb-port">
+                                    <label class="form-label">Port</label>
+                                    <input type="number" class="form-control" @bind="_sbForm.SftpPort" min="1" max="65535" />
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label class="form-label">Username</label>
+                                    <input type="text" class="form-control" @bind="_sbForm.SftpUsername" autocomplete="off" />
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label">Remote folder</label>
+                                    <input type="text" class="form-control" @bind="_sbForm.SftpFolder" placeholder="/backups/network-optimizer" />
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Sign in with</label>
+                                <select class="form-control" value="@(_sbForm.SftpUseSshKey ? "key" : "password")" @onchange='e => _sbForm.SftpUseSshKey = e.Value?.ToString() == "key"'>
+                                    <option value="password">Password</option>
+                                    <option value="key">SSH key</option>
+                                </select>
+                            </div>
+                            @if (_sbForm.SftpUseSshKey)
+                            {
+                                <small class="form-help sb-key-help">
+                                    @if (_sbView?.HasSshKey == true)
+                                    {
+                                        <text>Uses the main site's key from <a href="/settings#ssh-key">SSH Key</a>. Add its public key to the server's authorized_keys.</text>
+                                    }
+                                    else
+                                    {
+                                        <text>The main site has no stored key yet. Generate or upload one in <a href="/settings#ssh-key">SSH Key</a>.</text>
+                                    }
+                                </small>
+                            }
+                            else
+                            {
+                                <div class="form-group">
+                                    <label class="form-label">Password</label>
+                                    <input type="password" class="form-control" @bind="_sbSftpPassword" autocomplete="new-password"
+                                           placeholder="@(_sbView?.HasSftpPassword == true ? "Saved (leave blank to keep)" : "")" />
+                                </div>
+                            }
+                            @if (!string.IsNullOrEmpty(_sbForm.SftpHostKey))
+                            {
+                                <small class="form-help sb-host-key">Host key: SHA256:@_sbForm.SftpHostKey</small>
+                            }
+                        }
+                        else
+                        {
+                            <div class="form-group">
+                                <label class="form-label">Endpoint URL</label>
+                                <input type="text" class="form-control" @bind="_sbForm.S3Endpoint" placeholder="https://minio.example.com:9000" />
+                                <small class="form-help">Leave blank for Amazon S3. For MinIO, Backblaze B2, Wasabi, Cloudflare R2, and other S3-compatible stores, enter the provider's S3 endpoint.</small>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label class="form-label">Bucket</label>
+                                    <input type="text" class="form-control" @bind="_sbForm.S3Bucket" />
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label">Region</label>
+                                    <input type="text" class="form-control" @bind="_sbForm.S3Region" placeholder="us-east-1" />
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Folder in bucket</label>
+                                <input type="text" class="form-control" @bind="_sbForm.S3Prefix" placeholder="network-optimizer" />
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label class="form-label">Access key ID</label>
+                                    <input type="text" class="form-control" @bind="_sbForm.S3AccessKeyId" autocomplete="off" />
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label">Secret access key</label>
+                                    <input type="password" class="form-control" @bind="_sbS3Secret" autocomplete="new-password"
+                                           placeholder="@(_sbView?.HasS3SecretKey == true ? "Saved (leave blank to keep)" : "")" />
+                                </div>
+                            </div>
+                            <label class="checkbox-label">
+                                <input type="checkbox" @bind="_sbForm.S3PathStyle" />
+                                <span>Path-style addressing (most self-hosted stores need this)</span>
+                            </label>
+                        }
+
+                        <small class="form-help sb-warning">A backup holds every credential this install has. Keep the destination private.</small>
+
+                        <div class="action-buttons form-footer">
+                            <button class="btn btn-primary" @onclick="SaveScheduledBackup" disabled="@_sbBusy">
+                                @if (_sbAction == "save") { <span class="spinner spinner-sm"></span> <span>Saving...</span> } else { <span>Save</span> }
+                            </button>
+                            <button class="btn btn-secondary" @onclick="TestScheduledBackup" disabled="@_sbBusy">
+                                @if (_sbAction == "test") { <span class="spinner spinner-sm"></span> <span>Testing...</span> } else { <span>Test Connection</span> }
+                            </button>
+                            <button class="btn btn-secondary" @onclick="RunScheduledBackupNow" disabled="@(_sbBusy || _sbView?.IsRunning == true)">
+                                @if (_sbAction == "run") { <span class="spinner spinner-sm"></span> <span>Backing Up...</span> } else { <span>Back Up Now</span> }
+                            </button>
+                        </div>
+                        @if (!string.IsNullOrEmpty(_sbMessage))
+                        {
+                            <div class="alert @(_sbMessageOk ? "alert-success" : "alert-danger") sb-message">@_sbMessage</div>
+                        }
+
+                        @if (_sbView?.Status is { } sbStatus && (sbStatus.LastRunAt != null || (sbStatus.NextRunAt != null && _sbView.Settings.Enabled)))
+                        {
+                            <div class="sb-status">
+                                @if (sbStatus.LastRunAt is { } lastRun)
+                                {
+                                    <div>
+                                        <span class="detail-label">Last backup:</span>
+                                        <span class="detail-value">@TimeFormatHelper.FormatLocalDateTime(lastRun, DisplayTime.Zone, DisplayTime.Format)</span>
+                                        @if (sbStatus.LastSucceeded == true)
+                                        {
+                                            <span class="detail-value"> · @sbStatus.LastFileName · @ScheduledBackupRunner.FormatSize(sbStatus.LastSizeBytes ?? 0)</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="sb-failed"> · Failed</span>
+                                        }
+                                    </div>
+                                }
+                                @if (sbStatus.NextRunAt is { } nextRun && _sbView.Settings.Enabled)
+                                {
+                                    <div>
+                                        <span class="detail-label">Next backup:</span>
+                                        <span class="detail-value">@TimeFormatHelper.FormatLocalDateTime(nextRun, DisplayTime.Zone, DisplayTime.Format)</span>
+                                    </div>
+                                }
+                                @if (sbStatus.LastSucceeded == false && !string.IsNullOrEmpty(sbStatus.LastError))
+                                {
+                                    <div class="alert alert-danger sb-message">@sbStatus.LastError</div>
+                                }
+                                else if (!string.IsNullOrEmpty(sbStatus.LastWarning))
+                                {
+                                    <div class="alert alert-warning sb-message">@sbStatus.LastWarning</div>
+                                }
+                            </div>
+                        }
                     }
                 </div>
 
@@ -4389,6 +4605,69 @@
 
     .mi-funnel a:hover {
         color: var(--primary-hover);
+    }
+
+    .scheduled-backup .checkbox-label {
+        margin-bottom: 1rem;
+    }
+
+    .scheduled-backup .form-row {
+        display: flex;
+        gap: 1rem;
+        flex-wrap: wrap;
+    }
+
+    .scheduled-backup .form-row > .form-group {
+        flex: 1 1 180px;
+        min-width: 0;
+    }
+
+    .scheduled-backup .form-row > .form-group.sb-port {
+        flex: 0 0 110px;
+    }
+
+    .scheduled-backup .sb-key-help {
+        display: block;
+        margin: -0.5rem 0 1rem;
+    }
+
+    .scheduled-backup .sb-host-key {
+        display: block;
+        overflow-wrap: anywhere;
+    }
+
+    .scheduled-backup .sb-warning {
+        display: block;
+        margin: 1rem 0;
+    }
+
+    .scheduled-backup .sb-message {
+        margin-top: 0.75rem;
+        margin-bottom: 0;
+    }
+
+    .scheduled-backup .sb-status {
+        margin-top: 0.75rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        font-size: 0.875rem;
+    }
+
+    .scheduled-backup .sb-failed {
+        color: var(--danger-color);
+    }
+
+    @@media (max-width: 768px) {
+        .scheduled-backup .form-row {
+            flex-direction: column;
+            gap: 0;
+        }
+
+        .scheduled-backup .form-row > .form-group,
+        .scheduled-backup .form-row > .form-group.sb-port {
+            flex: 0 0 auto;
+        }
     }
 </style>
 
@@ -6090,6 +6369,7 @@
         await LoadLiveTrafficSettings();
         await LoadMonitoringSettings();
         await LoadMapboxToken();
+        await LoadScheduledBackup();
         SiteChangeNotifier.SitesChanged += OnSiteRegistryChanged;
 
         if (_multiSiteEnabled)
@@ -8702,6 +8982,144 @@
     private bool importApplied;
 
     [Inject] private IConfigTransferService ConfigTransfer { get; set; } = default!;
+    [Inject] private IScheduledBackupService ScheduledBackups { get; set; } = default!;
+
+    private static readonly DayOfWeek[] WeekDays =
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+    private static readonly int[] KeepChoices = [3, 7, 14, 30, 90];
+
+    private ScheduledBackupView? _sbView;
+    private ScheduledBackupSettings? _sbForm;
+    private string? _sbSftpPassword;
+    private string? _sbS3Secret;
+    private string? _sbAction;
+    private string? _sbMessage;
+    private bool _sbMessageOk;
+    private bool _sbBusy => _sbAction != null;
+
+    /// <summary>The time field, read and written in the viewer's display zone.</summary>
+    private DateTime SbTime
+    {
+        get => DateTime.Today.AddHours(_sbForm?.Hour ?? 3).AddMinutes(_sbForm?.Minute ?? 0);
+        set
+        {
+            if (_sbForm == null) return;
+            _sbForm.Hour = value.Hour;
+            _sbForm.Minute = value.Minute;
+        }
+    }
+
+    private async Task LoadScheduledBackup()
+    {
+        if (!SiteContext.IsDefault || !_canEditInstanceSettings) return;
+        try
+        {
+            ApplyScheduledBackupView(await ScheduledBackups.GetAsync());
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Scheduled backup settings did not load");
+        }
+    }
+
+    /// <summary>
+    /// Shows a stored schedule in the viewer's zone. The stored time is wall-clock in the zone it was
+    /// saved in, so another admin sees the same moment on their own clock.
+    /// </summary>
+    private void ApplyScheduledBackupView(ScheduledBackupView view)
+    {
+        _sbView = view;
+        var form = view.Settings.Clone();
+        var savedZone = ScheduledBackupSchedule.ResolveZone(form.TimeZoneId);
+        if (form.TimeZoneId != null && savedZone.Id != DisplayTime.Zone.Id)
+        {
+            var slot = ScheduledBackupSchedule.NextRun(new ScheduledBackupSettings
+            {
+                Enabled = true, Frequency = form.Frequency, Day = form.Day, Hour = form.Hour, Minute = form.Minute, TimeZoneId = form.TimeZoneId
+            }, DateTime.UtcNow);
+            if (slot is { } utc)
+            {
+                var local = TimeZoneInfo.ConvertTimeFromUtc(utc, DisplayTime.Zone);
+                form.Hour = local.Hour;
+                form.Minute = local.Minute;
+                form.Day = local.DayOfWeek;
+            }
+        }
+        form.TimeZoneId = DisplayTime.Zone.Id;
+        _sbForm = form;
+        _sbSftpPassword = null;
+        _sbS3Secret = null;
+    }
+
+    private void SetSbDestination(BackupDestinationType destination)
+    {
+        if (_sbForm == null) return;
+        _sbForm.Destination = destination;
+        _sbMessage = null;
+    }
+
+    private ScheduledBackupForm CurrentScheduledBackupForm()
+    {
+        _sbForm!.TimeZoneId = DisplayTime.Zone.Id;
+        return new ScheduledBackupForm(_sbForm, NullIfEmpty(_sbSftpPassword), NullIfEmpty(_sbS3Secret));
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    private async Task RunScheduledBackupAction(string action, Func<Task> work)
+    {
+        _sbAction = action;
+        _sbMessage = null;
+        StateHasChanged();
+        await Task.Yield();
+        try
+        {
+            await work();
+        }
+        catch (Exception ex)
+        {
+            _sbMessage = ex.Message;
+            _sbMessageOk = false;
+        }
+        finally
+        {
+            _sbAction = null;
+            StateHasChanged();
+        }
+    }
+
+    private Task SaveScheduledBackup() => RunScheduledBackupAction("save", async () =>
+    {
+        ApplyScheduledBackupView(await ScheduledBackups.SaveAsync(CurrentScheduledBackupForm()));
+        _sbMessage = "Saved";
+        _sbMessageOk = true;
+    });
+
+    private Task TestScheduledBackup() => RunScheduledBackupAction("test", async () =>
+    {
+        var result = await ScheduledBackups.TestAsync(CurrentScheduledBackupForm());
+        if (result.Success && result.SftpHostKey != null && _sbForm != null)
+            _sbForm.SftpHostKey = result.SftpHostKey;
+        _sbMessage = result.Success && result.SftpHostKey != null
+            ? $"{result.Message}. Save to keep this host key."
+            : result.Message;
+        _sbMessageOk = result.Success;
+    });
+
+    private Task RunScheduledBackupNow() => RunScheduledBackupAction("run", async () =>
+    {
+        try
+        {
+            var status = await ScheduledBackups.RunNowAsync();
+            _sbMessage = $"Saved {status.LastFileName} to {status.LastDestination}";
+            _sbMessageOk = true;
+        }
+        finally
+        {
+            var view = await ScheduledBackups.GetAsync();
+            _sbView = view;
+        }
+    });
 
     private async Task ExportConfig(ExportType type)
     {
