@@ -41,13 +41,14 @@ public static class ConfigTransferEndpoints
 
         // --- Config Backup/Restore API ---
 
-        group.MapGet("/api/config/backups", async (string type, IConfigTransferService service) =>
+        group.MapGet("/api/config/backups", async (string type, bool? key, IConfigTransferService service) =>
         {
             var exportType = type?.Equals("settings", StringComparison.OrdinalIgnoreCase) == true
                 ? ExportType.SettingsOnly
                 : ExportType.Full;
 
-            var bytes = await service.ExportAsync(exportType);
+            // key=false leaves the credential key out; absent keeps the archive as it has always been.
+            var bytes = await service.ExportAsync(exportType, key ?? true);
             var label = exportType == ExportType.Full ? "full" : "settings";
             var fileName = $"NetworkOptimizer-{label}-{DateTime.UtcNow:yyyyMMdd}.nopt";
             return Results.File(bytes, "application/octet-stream", fileName);
@@ -72,11 +73,14 @@ public static class ConfigTransferEndpoints
             }
         });
 
-        group.MapPut("/api/config", async (IConfigTransferService service) =>
+        // A backup without its credential key takes the key in a header (never the URL, which access logs keep),
+        // or withoutCredentialKey=true to restore without the saved credentials.
+        group.MapPut("/api/config", async (IConfigTransferService service, HttpRequest request, bool? withoutCredentialKey) =>
         {
             try
             {
-                await service.ApplyImportAsync();
+                var credentialKey = request.Headers["X-Credential-Key"].FirstOrDefault();
+                await service.ApplyImportAsync(credentialKey, withoutCredentialKey == true);
                 return Results.Ok(new { message = "Config restored. Restarting..." });
             }
             catch (Exception ex)

@@ -4,6 +4,7 @@ using Xunit;
 
 namespace NetworkOptimizer.Storage.Tests;
 
+[Collection(CredentialKeyEnvironmentCollection.Name)]
 public class CredentialProtectionServiceTests : IDisposable
 {
     private readonly CredentialProtectionService _service;

@@ -960,6 +960,7 @@ Requires Gateway SSH.
   - **Date & Time** - times show in each site's own time zone with no setup, charts included; a Global Admin can set a default for everyone, and each user can choose their own. Dates and times follow each user's own choice (12- or 24-hour; month first, day first, or ISO 8601 year first), else the default time and date format a Global Admin set, else their browser. Alerts carry the site's time, labeled, in the default format
   - Back up and restore all settings or a full export (`.nopt`); a full export carries Change Control snapshots and UniFi console backups; clear cached data
   - **Scheduled Backup** - a full export daily or weekly to a folder (local disk, NFS or SMB mount, Windows UNC path), an SFTP server (password, the Managed SSH Key, or a private key stored for the backup; host key pinned), or Amazon S3 and S3-compatible stores (MinIO, Backblaze B2, Wasabi, Cloudflare R2); keeps the last N, Test Connection and Back Up Now, failure alerts (Global Admin)
+- **Include the credential key** - on by default for Back Up and Scheduled Backup; off, a backup leaves out the credential key and mounted SSH key files, records the key's ID, and a restore on another install asks for that key (or **Restore Without Key**); **Download Credential Key** shows the key as copyable text after a passkey, authenticator, or password check (Global Admin)
 - **Identity** and **Audit Log** - see [Accounts and Access](#accounts-and-access)
 - **Multi-Site** - see [Multi-Site](#multi-site)
 - **Search settings** box across every card

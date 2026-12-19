@@ -26,7 +26,10 @@ public sealed record ScheduledBackupForm(ScheduledBackupSettings Settings, strin
     /// <summary>A new private key (PEM) for the SFTP destination. Null keeps the stored key and its passphrase; empty clears both.</summary>
     public string? SftpPrivateKey { get; init; }
 
-    /// <summary>The passphrase of <see cref="SftpPrivateKey"/>. Read only when a new key comes with it.</summary>
+    /// <summary>
+    /// The passphrase of <see cref="SftpPrivateKey"/>, or alone, a new passphrase for the saved key. Null keeps
+    /// the saved one.
+    /// </summary>
     public string? SftpPrivateKeyPassphrase { get; init; }
 }
 
@@ -87,6 +90,9 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         var stored = await _store.LoadSettingsAsync(cancellationToken);
         var next = Merge(form, stored);
         Validate(next);
+        if (next.Enabled && next.Destination == BackupDestinationType.Sftp && next.SftpAuth == SftpAuthMethod.ManagedKey
+            && !await _store.HasManagedKeyAsync(cancellationToken))
+            throw new InvalidOperationException("Generate or upload a Managed SSH Key before turning on scheduled backups.");
 
         await _store.SaveSettingsAsync(next, cancellationToken);
         var status = await _store.LoadStatusAsync(cancellationToken);
@@ -104,6 +110,8 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             SftpAuth = next.SftpAuth.ToString(),
             SftpPasswordChanged = form.SftpPassword != null,
             SftpPrivateKeyChanged = form.SftpPrivateKey != null,
+            SftpPrivateKeyPassphraseChanged = form.SftpPrivateKeyPassphrase != null,
+            next.IncludeCredentialKey,
             S3SecretKeyChanged = form.S3SecretKey != null,
         });
         return View(next, status);
@@ -169,6 +177,12 @@ public sealed class ScheduledBackupService : IScheduledBackupService
         {
             next.SftpPrivateKeyProtected = stored.SftpPrivateKeyProtected;
             next.SftpPrivateKeyPassphraseProtected = stored.SftpPrivateKeyPassphraseProtected;
+            // A new passphrase alone corrects the saved key's: checked against that key, so a wrong one is refused.
+            if (!string.IsNullOrEmpty(form.SftpPrivateKeyPassphrase) && _store.Decrypt(stored.SftpPrivateKeyProtected) is { } storedKey)
+            {
+                SshKeyService.DerivePublicHalf(storedKey, form.SftpPrivateKeyPassphrase);
+                next.SftpPrivateKeyPassphraseProtected = _store.Protect(form.SftpPrivateKeyPassphrase);
+            }
         }
         else if (string.IsNullOrWhiteSpace(form.SftpPrivateKey))
         {

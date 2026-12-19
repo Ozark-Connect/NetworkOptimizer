@@ -68,7 +68,15 @@ public sealed class ScheduledBackupStore
             Decrypt(settings.S3SecretKeyProtected));
     }
 
-    private string? Decrypt(string? protectedValue) =>
+    /// <summary>Whether the main site has a Managed SSH Key for SFTP to sign in with.</summary>
+    public async Task<bool> HasManagedKeyAsync(CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await db.SshKeys.AsNoTracking().AnyAsync(ct);
+    }
+
+    /// <summary>Decrypts a stored secret. Null for none.</summary>
+    public string? Decrypt(string? protectedValue) =>
         string.IsNullOrEmpty(protectedValue) ? null : _protection.Decrypt(protectedValue);
 
     private async Task<T?> ReadAsync<T>(string key, CancellationToken ct) where T : class
@@ -158,7 +166,7 @@ public sealed class ScheduledBackupRunner
                 using var destination = BackupDestinationFactory.Create(settings, secrets);
                 destinationLabel = destination.Describe;
 
-                var content = await _transfer.ExportAsync(ExportType.Full);
+                var content = await _transfer.ExportAsync(ExportType.Full, settings.IncludeCredentialKey);
                 size = content.LongLength;
                 await destination.WriteAsync(name, content, ct);
                 await PinHostKeyAsync(settings, destination, ct);
