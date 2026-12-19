@@ -44,6 +44,43 @@ public class ConsoleWatchTests
         thin.Select(r => r.Id).Should().BeEquivalentTo([1, 3, 4, 5, 6, 7]);
     }
 
+    [Theory]
+    [InlineData(25, 7, 7)]
+    [InlineData(10, 7, 7)]
+    [InlineData(5, 7, 5)]
+    [InlineData(25, 0, 0)]
+    public void ToFetch_ConsoleHoldsMoreThanKeep_DownloadsEachBackupOnce(int onConsole, int keep, int expectedFirstPass)
+    {
+        var t = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var entries = Enumerable.Range(1, onConsole).Select(i => new ConsoleWatch.BackupEntry($"b{i}.unf", t.AddDays(i), "10.0.0")).ToList();
+        var records = new List<ConsoleBackupRecord>();
+        var nextId = 1;
+        var fetchesPerPass = new List<int>();
+
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var fetch = ConsoleWatch.ToFetch(entries, records.Select(r => r.FileName).ToHashSet(), keep, _ => false);
+            fetchesPerPass.Add(fetch.Count);
+            records.AddRange(fetch.Select(e => new ConsoleBackupRecord { Id = nextId++, FileName = e.FileName, TakenAt = e.TakenAt }));
+            var thin = ConsoleWatch.Thin(records, keep).Select(r => r.Id).ToHashSet();
+            records.RemoveAll(r => thin.Contains(r.Id));
+        }
+
+        fetchesPerPass.Should().Equal(expectedFirstPass, 0, 0);
+        records.Select(r => r.FileName).Should().BeEquivalentTo(entries.OrderByDescending(e => e.TakenAt).Take(keep).Select(e => e.FileName));
+    }
+
+    [Fact]
+    public void ToFetch_RolloutBackupsComeOnTopOfKeep()
+    {
+        var t = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var entries = Enumerable.Range(1, 10).Select(i => new ConsoleWatch.BackupEntry($"b{i}.unf", t.AddDays(i), null)).ToList();
+
+        var fetch = ConsoleWatch.ToFetch(entries, new HashSet<string> { "b10.unf" }, 3, e => e.FileName is "b9.unf" or "b2.unf");
+
+        fetch.Select(e => e.FileName).Should().BeEquivalentTo(["b9.unf", "b8.unf", "b7.unf", "b2.unf"]);
+    }
+
     [Fact]
     public void Describe_NamesAdminAndAutoUpdateChanges()
     {

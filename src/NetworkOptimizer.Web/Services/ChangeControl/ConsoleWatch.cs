@@ -90,10 +90,12 @@ public sealed class ConsoleWatch
         var (records, rolloutPins) = await _engine.Repositories.UseAsync(async (r, c) =>
             (await r.GetConsoleBackupsAsync(c),
              (await r.GetSnapshotsAsync(limit: 500, cancellationToken: c)).Where(s => s.Trigger == ConfigSnapshotTrigger.BeforeFirmwareRollout).Select(s => s.TakenAt).ToList()), ct);
-        var known = records.Select(r => r.FileName).ToHashSet(StringComparer.Ordinal);
+        var known = records.GroupBy(r => r.FileName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().FirmwareRollout, StringComparer.Ordinal);
+        bool IsRollout(BackupEntry e) => known.TryGetValue(e.FileName, out var rollout)
+            ? rollout
+            : rolloutPins.Any(p => e.TakenAt >= p.AddMinutes(-5) && e.TakenAt - p < TimeSpan.FromMinutes(30));
 
-        // Only what the keep count would retain is worth downloading.
-        foreach (var e in entries.Where(e => !known.Contains(e.FileName)).OrderByDescending(e => e.TakenAt).Take(Math.Max(settings.ConsoleBackupsToKeep, 1) + 2))
+        foreach (var e in ToFetch(entries, known.Keys.ToHashSet(StringComparer.Ordinal), settings.ConsoleBackupsToKeep, IsRollout))
         {
             var (status, bytes) = await _engine.Api.GetBytesAsync(UniFiApiScope.NetworkApp, $"dl/autobackup/{Uri.EscapeDataString(e.FileName)}", ct);
             if (status is < 200 or >= 300 || bytes.Length == 0) continue;
@@ -102,7 +104,7 @@ public sealed class ConsoleWatch
             {
                 FileName = e.FileName, TakenAt = e.TakenAt, FetchedAt = DateTime.UtcNow, SizeBytes = bytes.Length, Sha256 = sha,
                 NetworkAppVersion = e.Version,
-                FirmwareRollout = rolloutPins.Any(p => e.TakenAt >= p.AddMinutes(-5) && e.TakenAt - p < TimeSpan.FromMinutes(30)),
+                FirmwareRollout = IsRollout(e),
             };
             await _engine.Repositories.UseAsync((r, c) => r.AddConsoleBackupAsync(record, c), ct);
             records.Add(record);
@@ -112,6 +114,23 @@ public sealed class ConsoleWatch
         if (thin.Count == 0) return;
         foreach (var r in thin) _blobs.DeleteFile(Slug, BackupPrefix + r.FileName);
         await _engine.Repositories.UseAsync((r, c) => r.DeleteConsoleBackupsAsync(thin.Select(x => x.Id).ToList(), c), ct);
+    }
+
+    /// <summary>
+    /// Console backups to download: unrecorded ones among the newest <paramref name="keep"/> that <see cref="Thin"/>
+    /// keeps, plus every Firmware Rollout backup. Never fetch past that window: <see cref="Thin"/> deletes those
+    /// copies and their records, so the next pass would download them again.
+    /// </summary>
+    internal static List<BackupEntry> ToFetch(IEnumerable<BackupEntry> entries, IReadOnlySet<string> known, int keep, Func<BackupEntry, bool> isRollout)
+    {
+        var result = new List<BackupEntry>();
+        var kept = 0;
+        foreach (var e in entries.OrderByDescending(e => e.TakenAt))
+        {
+            if (!isRollout(e) && kept++ >= keep) continue;
+            if (!known.Contains(e.FileName)) result.Add(e);
+        }
+        return result;
     }
 
     /// <summary>Backups past the keep count; ones Firmware Rollout triggered are never counted or thinned.</summary>
