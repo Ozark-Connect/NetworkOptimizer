@@ -102,6 +102,37 @@ public sealed class ConfigTransferCredentialKeyTests : IDisposable
     }
 
     [Fact]
+    public void PublicService_UsesTheKeyRingDataProtectionPersistsTo() =>
+        new ConfigTransferService(null!, null!, NullLogger<ConfigTransferService>.Instance)
+            .KeyRingDirectory.Should().Be(DataProtectionKeyRing.Path);
+
+    [Fact]
+    public void RestoreKeyRing_WithoutOneInTheBackup_LeavesTheInstallsRing()
+    {
+        var target = ServiceAt("target", KeyB);
+        Write(Path.Combine(target.KeyRingDirectory, "key-1.xml"), "install ring");
+        var staging = Path.Combine(_root, "staging");
+        Directory.CreateDirectory(staging);
+
+        target.RestoreKeyRing(staging);
+
+        File.ReadAllText(Path.Combine(target.KeyRingDirectory, "key-1.xml")).Should().Be("install ring");
+    }
+
+    [Fact]
+    public void RestoreKeyRing_ReplacesTheRingWithTheBackups()
+    {
+        var target = ServiceAt("target", KeyB);
+        Write(Path.Combine(target.KeyRingDirectory, "key-1.xml"), "install ring");
+        var staging = Path.Combine(_root, "staging");
+        Write(Path.Combine(staging, "keys", "key-2.xml"), "backup ring");
+
+        target.RestoreKeyRing(staging);
+
+        Directory.GetFiles(target.KeyRingDirectory).Select(Path.GetFileName).Should().Equal("key-2.xml");
+    }
+
+    [Fact]
     public async Task Export_WithTheKey_CarriesTheKeyAndSshKeyFiles()
     {
         var service = ServiceAt("source", KeyA);
@@ -112,13 +143,13 @@ public sealed class ConfigTransferCredentialKeyTests : IDisposable
     }
 
     [Fact]
-    public async Task Export_WithoutTheKey_LeavesOutTheKeyAndSshKeyFiles()
+    public async Task Export_WithoutTheKey_LeavesOutTheKeyTheKeyRingAndSshKeyFiles()
     {
         var service = ServiceAt("source", KeyA);
         Write(Path.Combine(_root, "source", "data", "keys", "dp.xml"), "dp");
         Write(Path.Combine(_root, "source", "ssh-keys", "id_ed25519"), "raw key");
 
-        (await KeyEntriesAsync(service, include: false, KeyA)).Should().BeEquivalentTo(["keys"]);
+        (await KeyEntriesAsync(service, include: false, KeyA)).Should().BeEmpty();
     }
 
     [Fact]
@@ -255,6 +286,129 @@ public sealed class ConfigTransferCredentialKeyTests : IDisposable
         await target.RestoreCredentialKeyAsync(staging, KeyA);
 
         File.Exists(target.CredentialKeyPath).Should().BeFalse();
+    }
+
+    /// <summary>An <c>ENC:</c> value as CredentialProtectionService writes it under <paramref name="key"/>.</summary>
+    private static string EncryptUnder(byte[] key, string plaintext)
+    {
+        using var aes = System.Security.Cryptography.Aes.Create();
+        aes.Key = CredentialProtectionService.DeriveAesKey(key);
+        aes.GenerateIV();
+        var cipher = aes.CreateEncryptor().TransformFinalBlock(System.Text.Encoding.UTF8.GetBytes(plaintext), 0, plaintext.Length);
+        return "ENC:" + Convert.ToBase64String([.. aes.IV, .. cipher]);
+    }
+
+    /// <summary>A staged database holding <paramref name="rows"/> as (table, value) in a Secret column.</summary>
+    private static void StageDatabase(string path, params (string Table, string Value)[] rows)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        foreach (var table in rows.Select(r => r.Table).Distinct())
+        {
+            using var create = connection.CreateCommand();
+            create.CommandText = $"CREATE TABLE \"{table}\" (Id INTEGER PRIMARY KEY, Name TEXT, Secret TEXT)";
+            create.ExecuteNonQuery();
+        }
+        foreach (var (table, value) in rows)
+        {
+            using var insert = connection.CreateCommand();
+            insert.CommandText = $"INSERT INTO \"{table}\" (Name, Secret) VALUES ('row', $v)";
+            insert.Parameters.AddWithValue("$v", value);
+            insert.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>A staged older backup: no Key ID in its manifest, carrying <paramref name="archiveKey"/>.</summary>
+    private string StageOlderBackup(byte[] archiveKey)
+    {
+        var staging = Path.Combine(_root, $"staging-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(staging);
+        File.WriteAllBytes(Path.Combine(staging, ".credential_key"), archiveKey);
+        return staging;
+    }
+
+    private static ImportPreview OlderPreview() => new() { HasCredentialKey = true, ManifestNamesCredentialKey = false };
+
+    [Fact]
+    public async Task OlderBackup_FromAnotherInstall_WritesItsKey()
+    {
+        var target = ServiceAt("target", KeyB);
+        var staging = StageOlderBackup(KeyA);
+        StageDatabase(Path.Combine(staging, "network_optimizer.db"), ("Connections", EncryptUnder(KeyA, "secret")));
+
+        var keep = target.InstallKeyReadsOlderBackup(staging, OlderPreview());
+        await target.RestoreCredentialKeyAsync(staging, null, keep);
+
+        keep.Should().BeFalse();
+        File.ReadAllBytes(target.CredentialKeyPath).Should().Equal(KeyA);
+    }
+
+    [Fact]
+    public async Task OlderBackup_CarryingAStaleKey_LeavesTheInstallKey()
+    {
+        var target = ServiceAt("target", KeyB);
+        var staging = StageOlderBackup(KeyA);
+        StageDatabase(Path.Combine(staging, "network_optimizer.db"), ("Connections", EncryptUnder(KeyB, "secret")));
+
+        var keep = target.InstallKeyReadsOlderBackup(staging, OlderPreview());
+        await target.RestoreCredentialKeyAsync(staging, null, keep);
+
+        keep.Should().BeTrue();
+        File.ReadAllBytes(target.CredentialKeyPath).Should().Equal(KeyB);
+    }
+
+    [Fact]
+    public void OlderBackup_MixedDatabase_FirstValueUnderTheStaleKey_LeavesTheInstallKey()
+    {
+        var target = ServiceAt("target", KeyB);
+        var staging = StageOlderBackup(KeyA);
+        StageDatabase(Path.Combine(staging, "network_optimizer.db"),
+            ("A_Leftovers", EncryptUnder(KeyA, "old")), ("Z_Reentered", EncryptUnder(KeyB, "new")));
+
+        target.InstallKeyReadsOlderBackup(staging, OlderPreview()).Should().BeTrue();
+    }
+
+    [Fact]
+    public void OlderBackup_StaleKeyOnlyInASiteDatabase_IsStillFound()
+    {
+        var target = ServiceAt("target", KeyB);
+        var staging = StageOlderBackup(KeyA);
+        StageDatabase(Path.Combine(staging, "network_optimizer.db"), ("Connections", "plain"));
+        StageDatabase(Path.Combine(staging, "sites", "branch", "network_optimizer.db"), ("Connections", EncryptUnder(KeyB, "secret")));
+
+        target.InstallKeyReadsOlderBackup(staging, OlderPreview()).Should().BeTrue();
+    }
+
+    [Fact]
+    public void OlderBackup_WithNoEncryptedValue_WritesItsKey()
+    {
+        var target = ServiceAt("target", KeyB);
+        var staging = StageOlderBackup(KeyA);
+        StageDatabase(Path.Combine(staging, "network_optimizer.db"), ("Connections", "plain"));
+
+        target.InstallKeyReadsOlderBackup(staging, OlderPreview()).Should().BeFalse();
+    }
+
+    [Fact]
+    public void NewerBackup_ThatNamesItsKey_IsNotChecked()
+    {
+        var target = ServiceAt("target", KeyB);
+        var staging = StageOlderBackup(KeyA);
+        StageDatabase(Path.Combine(staging, "network_optimizer.db"), ("Connections", EncryptUnder(KeyB, "secret")));
+
+        target.InstallKeyReadsOlderBackup(staging, new ImportPreview { HasCredentialKey = true, ManifestNamesCredentialKey = true })
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public void OlderBackup_HistoryTablesAreNotRead()
+    {
+        var target = ServiceAt("target", KeyB);
+        var staging = StageOlderBackup(KeyA);
+        StageDatabase(Path.Combine(staging, "network_optimizer.db"), ("Iperf3Results", EncryptUnder(KeyB, "not a credential")));
+
+        target.InstallKeyReadsOlderBackup(staging, OlderPreview()).Should().BeFalse();
     }
 
     [Fact]
