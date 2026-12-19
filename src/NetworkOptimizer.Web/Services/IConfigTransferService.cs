@@ -13,7 +13,7 @@ public interface IConfigTransferService
 {
     /// <summary>
     /// Builds the export archive for the selected scope. Without the credential key it also leaves out the
-    /// mounted SSH key files, and records the key's ID so a restore can ask for it.
+    /// Data Protection key ring and the mounted SSH key files, and records the key's ID so a restore can ask for it.
     /// </summary>
     [RequireRole(Roles.Admin)]
     [AuditAction(AuditActions.DbExported, Category = AuditCategories.Settings, TargetType = "config_archive")]

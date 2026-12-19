@@ -143,4 +143,26 @@ public sealed class CredentialKeyFileTests : IDisposable
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             File.GetUnixFileMode(path).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
+
+    [Fact]
+    public void TryDecrypt_OnlyWithTheKeyTheValueWasWrittenUnder()
+    {
+        byte[] right = [.. Enumerable.Range(1, 64).Select(i => (byte)i)];
+        byte[] wrong = [.. Enumerable.Range(101, 64).Select(i => (byte)i)];
+        var path = Path.Combine(_root, ".credential_key");
+        CredentialKeyFile.Write(path, right);
+        Environment.SetEnvironmentVariable(CredentialKeyFile.OverrideVariable, path);
+        var encrypted = new CredentialProtectionService().Encrypt("secret");
+
+        CredentialProtectionService.TryDecrypt(CredentialProtectionService.DeriveAesKey(right), encrypted).Should().BeTrue();
+        CredentialProtectionService.TryDecrypt(CredentialProtectionService.DeriveAesKey(wrong), encrypted).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("plain")]
+    [InlineData("ENC:not base64!")]
+    [InlineData("ENC:AAAA")]
+    public void TryDecrypt_RefusesAMalformedValue(string? value) =>
+        CredentialProtectionService.TryDecrypt(CredentialProtectionService.DeriveAesKey([1, 2, 3]), value).Should().BeFalse();
 }
