@@ -3772,7 +3772,7 @@
                             }
                             @if (!string.IsNullOrEmpty(_sbForm.SftpHostKey))
                             {
-                                <small class="form-help sb-host-key">Host key: SHA256:@_sbForm.SftpHostKey</small>
+                                <small class="form-help sb-host-key">Host key: SHA256:@_sbForm.SftpHostKey <a href="javascript:void(0)" @onclick="ForgetSbHostKey">Forget host key</a></small>
                             }
                         }
                         else
@@ -4644,6 +4644,7 @@
     .scheduled-backup .sb-message {
         margin-top: 0.75rem;
         margin-bottom: 0;
+        overflow-wrap: anywhere;
     }
 
     .scheduled-backup .sb-status {
@@ -8995,6 +8996,7 @@
     private string? _sbAction;
     private string? _sbMessage;
     private bool _sbMessageOk;
+    private bool _sbForgetHostKey;
     private bool _sbBusy => _sbAction != null;
 
     /// <summary>The time field, read and written in the viewer's display zone.</summary>
@@ -9049,6 +9051,15 @@
         _sbForm = form;
         _sbSftpPassword = null;
         _sbS3Secret = null;
+        _sbForgetHostKey = false;
+    }
+
+    private void ForgetSbHostKey()
+    {
+        if (_sbForm == null) return;
+        _sbForm.SftpHostKey = null;
+        _sbForgetHostKey = true;
+        _sbMessage = null;
     }
 
     private void SetSbDestination(BackupDestinationType destination)
@@ -9061,7 +9072,7 @@
     private ScheduledBackupForm CurrentScheduledBackupForm()
     {
         _sbForm!.TimeZoneId = DisplayTime.Zone.Id;
-        return new ScheduledBackupForm(_sbForm, NullIfEmpty(_sbSftpPassword), NullIfEmpty(_sbS3Secret));
+        return new ScheduledBackupForm(_sbForm, NullIfEmpty(_sbSftpPassword), NullIfEmpty(_sbS3Secret), _sbForgetHostKey);
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
@@ -9100,7 +9111,7 @@
         var result = await ScheduledBackups.TestAsync(CurrentScheduledBackupForm());
         if (result.Success && result.SftpHostKey != null && _sbForm != null)
             _sbForm.SftpHostKey = result.SftpHostKey;
-        _sbMessage = result.Success && result.SftpHostKey != null
+        _sbMessage = result.Success && result.SftpHostKey != null && result.SftpHostKey != _sbView?.Settings.SftpHostKey
             ? $"{result.Message}. Save to keep this host key."
             : result.Message;
         _sbMessageOk = result.Success;

@@ -134,6 +134,8 @@ public sealed class SftpBackupDestination : IBackupDestination
         {
             Timeout = TimeSpan.FromSeconds(30)
         });
+        // Bounds each SFTP request: the default waits forever, and a stalled server would hold the one-run gate.
+        _client.OperationTimeout = TimeSpan.FromMinutes(2);
         _client.HostKeyReceived += OnHostKey;
     }
 
@@ -158,7 +160,7 @@ public sealed class SftpBackupDestination : IBackupDestination
         catch (SshConnectionException) when (_pinnedHostKey != null && SeenHostKey != null && SeenHostKey != _pinnedHostKey)
         {
             throw new InvalidOperationException(
-                $"The SFTP server's host key changed (now SHA256:{SeenHostKey}, expected SHA256:{_pinnedHostKey}). Test the connection again to accept the new key.");
+                $"The SFTP server's host key changed (now SHA256:{SeenHostKey}, expected SHA256:{_pinnedHostKey}). If you changed the server, select Forget host key, then test the connection.");
         }
         if (!_client.Exists(_folder))
             throw new InvalidOperationException($"Folder {_folder} does not exist on the SFTP server.");

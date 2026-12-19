@@ -180,7 +180,9 @@ public sealed class ScheduledBackupRunner
             }
 
             status.LastDestination = destinationLabel;
-            status.NextRunAt = ScheduledBackupSchedule.NextRun(settings, DateTime.UtcNow);
+            // Read again: a schedule saved during the run must set the next slot, not the one this run started with.
+            var current = await _store.LoadSettingsAsync(CancellationToken.None);
+            status.NextRunAt = ScheduledBackupSchedule.NextRun(current, DateTime.UtcNow);
             await _store.SaveStatusAsync(status, CancellationToken.None);
 
             if (scheduled)
