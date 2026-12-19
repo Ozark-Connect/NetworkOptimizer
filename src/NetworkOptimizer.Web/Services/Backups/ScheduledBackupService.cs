@@ -1,5 +1,6 @@
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Gates;
+using NetworkOptimizer.Web.Services.Ssh;
 
 namespace NetworkOptimizer.Web.Services.Backups;
 
@@ -10,8 +11,8 @@ namespace NetworkOptimizer.Web.Services.Backups;
 public sealed record ScheduledBackupView(
     ScheduledBackupSettings Settings,
     bool HasSftpPassword,
+    bool HasSftpPrivateKey,
     bool HasS3SecretKey,
-    bool HasSshKey,
     bool IsRunning,
     ScheduledBackupStatus Status);
 
@@ -20,7 +21,14 @@ public sealed record ScheduledBackupView(
 /// The protected members of <see cref="Settings"/> are ignored. <paramref name="ForgetSftpHostKey"/> drops the
 /// pinned host key for the same server, so the next test or run pins the key the server presents then.
 /// </summary>
-public sealed record ScheduledBackupForm(ScheduledBackupSettings Settings, string? SftpPassword, string? S3SecretKey, bool ForgetSftpHostKey = false);
+public sealed record ScheduledBackupForm(ScheduledBackupSettings Settings, string? SftpPassword, string? S3SecretKey, bool ForgetSftpHostKey = false)
+{
+    /// <summary>A new private key (PEM) for the SFTP destination. Null keeps the stored key and its passphrase; empty clears both.</summary>
+    public string? SftpPrivateKey { get; init; }
+
+    /// <summary>The passphrase of <see cref="SftpPrivateKey"/>. Read only when a new key comes with it.</summary>
+    public string? SftpPrivateKeyPassphrase { get; init; }
+}
 
 /// <summary>Result of a destination test. <paramref name="SftpHostKey"/> is the fingerprint to pin.</summary>
 public sealed record BackupTestResult(bool Success, string Message, string? SftpHostKey);
@@ -70,7 +78,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
     {
         var settings = await _store.LoadSettingsAsync(cancellationToken);
         var status = await _store.LoadStatusAsync(cancellationToken);
-        return await ViewAsync(settings, status, cancellationToken);
+        return View(settings, status);
     }
 
     /// <inheritdoc />
@@ -91,18 +99,20 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             Frequency = next.Frequency.ToString(),
             Destination = next.Destination.ToString(),
             next.Keep,
+            SftpAuth = next.SftpAuth.ToString(),
             SftpPasswordChanged = form.SftpPassword != null,
+            SftpPrivateKeyChanged = form.SftpPrivateKey != null,
             S3SecretKeyChanged = form.S3SecretKey != null,
         });
-        return await ViewAsync(next, status, cancellationToken);
+        return View(next, status);
     }
 
     /// <inheritdoc />
     public async Task<BackupTestResult> TestAsync(ScheduledBackupForm form, CancellationToken cancellationToken = default)
     {
-        var settings = Merge(form, await _store.LoadSettingsAsync(cancellationToken));
         try
         {
+            var settings = Merge(form, await _store.LoadSettingsAsync(cancellationToken));
             var secrets = await _store.SecretsForAsync(settings, cancellationToken);
             using var destination = BackupDestinationFactory.Create(settings, secrets);
             await destination.WriteAsync(BackupDestinationFactory.TestFileName, "Network Optimizer backup test"u8.ToArray(), cancellationToken);
@@ -142,6 +152,7 @@ public sealed class ScheduledBackupService : IScheduledBackupService
     /// port drops the pinned host key unless the form brings the one its test saw. A blank key on the same
     /// server keeps the stored pin (a run may have pinned it since the page loaded) unless the form forgets it.
     /// </summary>
+    /// <exception cref="InvalidOperationException">A new private key does not parse, or its passphrase is wrong.</exception>
     internal ScheduledBackupSettings Merge(ScheduledBackupForm form, ScheduledBackupSettings stored)
     {
         var next = form.Settings.Clone();
@@ -152,6 +163,25 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             "" => null,
             var password => _store.Protect(password)
         };
+        if (form.SftpPrivateKey == null)
+        {
+            next.SftpPrivateKeyProtected = stored.SftpPrivateKeyProtected;
+            next.SftpPrivateKeyPassphraseProtected = stored.SftpPrivateKeyPassphraseProtected;
+        }
+        else if (string.IsNullOrWhiteSpace(form.SftpPrivateKey))
+        {
+            next.SftpPrivateKeyProtected = null;
+            next.SftpPrivateKeyPassphraseProtected = null;
+        }
+        else
+        {
+            // Parsed as the Managed SSH Key upload parses it, so a key saved here is one SFTP can sign in with.
+            SshKeyService.DerivePublicHalf(form.SftpPrivateKey, form.SftpPrivateKeyPassphrase);
+            next.SftpPrivateKeyProtected = _store.Protect(form.SftpPrivateKey);
+            next.SftpPrivateKeyPassphraseProtected = string.IsNullOrEmpty(form.SftpPrivateKeyPassphrase)
+                ? null
+                : _store.Protect(form.SftpPrivateKeyPassphrase);
+        }
         next.S3SecretKeyProtected = form.S3SecretKey switch
         {
             null => stored.S3SecretKeyProtected,
@@ -177,7 +207,8 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             BackupDestinationType.Folder when string.IsNullOrWhiteSpace(settings.FolderPath) => "a folder path",
             BackupDestinationType.Sftp when string.IsNullOrWhiteSpace(settings.SftpHost) => "the SFTP host",
             BackupDestinationType.Sftp when string.IsNullOrWhiteSpace(settings.SftpUsername) => "the SFTP username",
-            BackupDestinationType.Sftp when !settings.SftpUseSshKey && string.IsNullOrEmpty(settings.SftpPasswordProtected) => "the SFTP password",
+            BackupDestinationType.Sftp when settings.SftpAuth == SftpAuthMethod.Password && string.IsNullOrEmpty(settings.SftpPasswordProtected) => "the SFTP password",
+            BackupDestinationType.Sftp when settings.SftpAuth == SftpAuthMethod.PrivateKey && string.IsNullOrEmpty(settings.SftpPrivateKeyProtected) => "the private key",
             BackupDestinationType.S3 when string.IsNullOrWhiteSpace(settings.S3Bucket) => "the bucket name",
             BackupDestinationType.S3 when string.IsNullOrWhiteSpace(settings.S3AccessKeyId) => "the access key ID",
             BackupDestinationType.S3 when string.IsNullOrEmpty(settings.S3SecretKeyProtected) => "the secret access key",
@@ -187,16 +218,18 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             throw new InvalidOperationException($"Enter {missing} before turning on scheduled backups.");
     }
 
-    private async Task<ScheduledBackupView> ViewAsync(ScheduledBackupSettings settings, ScheduledBackupStatus status, CancellationToken ct)
+    private ScheduledBackupView View(ScheduledBackupSettings settings, ScheduledBackupStatus status)
     {
         var safe = settings.Clone();
         safe.SftpPasswordProtected = null;
+        safe.SftpPrivateKeyProtected = null;
+        safe.SftpPrivateKeyPassphraseProtected = null;
         safe.S3SecretKeyProtected = null;
         return new ScheduledBackupView(
             safe,
             !string.IsNullOrEmpty(settings.SftpPasswordProtected),
+            !string.IsNullOrEmpty(settings.SftpPrivateKeyProtected),
             !string.IsNullOrEmpty(settings.S3SecretKeyProtected),
-            await _store.HasSshKeyAsync(ct),
             _runner.IsRunning,
             status);
     }

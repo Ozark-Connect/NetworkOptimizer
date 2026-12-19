@@ -41,11 +41,16 @@ public sealed class ScheduledBackupStore
 
     public string Protect(string plaintext) => _protection.Encrypt(plaintext);
 
-    /// <summary>The decrypted secrets for the settings' destination. The main site's SSH key only when SFTP uses it.</summary>
+    /// <summary>The decrypted secrets for the settings' destination. The Managed SSH Key only when SFTP uses it.</summary>
     public async Task<BackupSecrets> SecretsForAsync(ScheduledBackupSettings settings, CancellationToken ct = default)
     {
         string? keyPem = null, keyPassphrase = null;
-        if (settings.Destination == BackupDestinationType.Sftp && settings.SftpUseSshKey)
+        if (settings.Destination == BackupDestinationType.Sftp && settings.SftpAuth == SftpAuthMethod.PrivateKey)
+        {
+            keyPem = Decrypt(settings.SftpPrivateKeyProtected);
+            keyPassphrase = Decrypt(settings.SftpPrivateKeyPassphraseProtected);
+        }
+        else if (settings.Destination == BackupDestinationType.Sftp && settings.SftpAuth == SftpAuthMethod.ManagedKey)
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             var key = await db.SshKeys.AsNoTracking().FirstOrDefaultAsync(ct);
@@ -61,13 +66,6 @@ public sealed class ScheduledBackupStore
             keyPem,
             keyPassphrase,
             Decrypt(settings.S3SecretKeyProtected));
-    }
-
-    /// <summary>Whether the main site has a stored SSH key for SFTP to sign in with.</summary>
-    public async Task<bool> HasSshKeyAsync(CancellationToken ct = default)
-    {
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        return await db.SshKeys.AsNoTracking().AnyAsync(ct);
     }
 
     private string? Decrypt(string? protectedValue) =>
