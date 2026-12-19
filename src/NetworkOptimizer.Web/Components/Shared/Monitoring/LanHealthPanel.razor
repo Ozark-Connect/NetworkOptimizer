@@ -407,7 +407,7 @@ else
         if (_scrollToSelected)
         {
             _scrollToSelected = false;
-            try { await JS.InvokeVoidAsync("eval", "document.querySelector('.lan-health-timeline-table tr.is-selected')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })"); }
+            try { if (_charts != null) await _charts.InvokeVoidAsync("revealSelectedRows", ".lan-health-timeline-table"); }
             catch (JSDisconnectedException) { }
         }
         if (!_historyDirty || _report == null || !string.IsNullOrEmpty(LinkId)) return;
