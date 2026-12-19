@@ -179,7 +179,9 @@ public class ScheduledBackupServiceTests
         return session;
     }
 
-    private static (ScheduledBackupService Service, ScheduledBackupStore Store) Create(bool managedKey = false, bool verified = true)
+    private object? LastDetails;
+
+    private (ScheduledBackupService Service, ScheduledBackupStore Store) Create(bool managedKey = false, bool verified = true)
     {
         var options = new DbContextOptionsBuilder<NetworkOptimizerDbContext>()
             .UseInMemoryDatabase($"sb-{Guid.NewGuid():N}").Options;
@@ -194,7 +196,9 @@ public class ScheduledBackupServiceTests
         protection.Setup(p => p.Decrypt(It.IsAny<string>())).Returns<string>(s => s["enc:".Length..]);
         var store = new ScheduledBackupStore(new TestDbFactory(options), protection.Object);
         var runner = new ScheduledBackupRunner(null!, store, null!, null!, Microsoft.Extensions.Logging.Abstractions.NullLogger<ScheduledBackupRunner>.Instance);
-        return (new ScheduledBackupService(store, runner, new Mock<IAuditContext>().Object, Session(verified)), store);
+        var audit = new Mock<IAuditContext>();
+        audit.Setup(a => a.SetDetails(It.IsAny<object>())).Callback<object>(d => LastDetails = d);
+        return (new ScheduledBackupService(store, runner, audit.Object, Session(verified)), store);
     }
 
     private static ScheduledBackupSettings Sftp(string host, string? hostKey = null) => new()
@@ -210,6 +214,7 @@ public class ScheduledBackupServiceTests
         var save = () => service.SaveAsync(new ScheduledBackupForm(Sftp("sftp.example.com"), "hunter2", null));
 
         await save.Should().ThrowAsync<StepUpRequiredException>();
+        System.Text.Json.JsonSerializer.Serialize(LastDetails).Should().Contain("\"VerifyRequired\":true");
         var stored = await store.LoadSettingsAsync();
         stored.Enabled.Should().BeFalse();
         stored.SftpHost.Should().BeNullOrEmpty();

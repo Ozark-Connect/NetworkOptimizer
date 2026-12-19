@@ -104,7 +104,11 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             throw new InvalidOperationException("Generate or upload a Managed SSH Key before turning on scheduled backups.");
         var stepUp = NeedsStepUp(form, stored, next);
         if (stepUp && !_stepUp.TryUse())
+        {
+            // The refused save is audited as a failure; the reason tells it apart from a save that broke.
+            _auditContext.SetDetails(new { VerifyRequired = true, next.Enabled, Destination = next.Destination.ToString(), next.IncludeCredentialKey });
             throw new StepUpRequiredException("Verify it's you to save these changes.");
+        }
 
         await _store.SaveSettingsAsync(next, cancellationToken);
         var status = await _store.LoadStatusAsync(cancellationToken);
