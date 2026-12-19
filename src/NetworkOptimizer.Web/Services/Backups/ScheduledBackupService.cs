@@ -182,7 +182,14 @@ public sealed class ScheduledBackupService : IScheduledBackupService
             // A new passphrase alone corrects the saved key's: checked against that key, so a wrong one is refused.
             if (!string.IsNullOrEmpty(form.SftpPrivateKeyPassphrase) && _store.Decrypt(stored.SftpPrivateKeyProtected) is { } storedKey)
             {
-                SshKeyService.DerivePublicHalf(storedKey, form.SftpPrivateKeyPassphrase);
+                try
+                {
+                    SshKeyService.DerivePublicHalf(storedKey, form.SftpPrivateKeyPassphrase);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new InvalidOperationException("That passphrase does not open the saved key.", ex);
+                }
                 next.SftpPrivateKeyPassphraseProtected = _store.Protect(form.SftpPrivateKeyPassphrase);
             }
         }
