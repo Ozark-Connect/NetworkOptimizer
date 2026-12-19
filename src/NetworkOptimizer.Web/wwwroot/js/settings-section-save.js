@@ -2,7 +2,8 @@
 // its save row. On desktop, while a card is on screen and that row is not, a floating copy of the
 // row's Save sits where the real one would, at the bottom of the card's visible area, and clicks it.
 // An edit inside a card marks it unsaved until that button's save succeeds; leaving Settings then asks.
-// A card's add form (details.add-form) counts the same way, settled by its own Add or Update button.
+// A card's add form (details.add-form) or a block with its own Save ([data-save-unit="Name"]) counts
+// the same way, settled by its own Save, Add, or Update button.
 
 const DESKTOP = '(min-width: 769px)';
 const MIN_VISIBLE = 160;   // px of a card on screen before a floating Save is worth showing
@@ -15,9 +16,9 @@ let frame = 0;
 let observer = null;
 const listeners = [];
 
-// A card's add form (Add a Modem) is tracked on its own: the card has no Save of its own, and the
-// form commits with its own Add or Update button.
-const FORM = 'details.add-form';
+// A card's add form (Add a Modem), or a block that saves on its own inside a card (Scheduled Backup
+// in Data Management), is tracked on its own, settled by the save row inside it.
+const FORM = 'details.add-form, [data-save-unit]';
 const isForm = unit => unit.matches(FORM);
 
 function saveRow(unit) {
@@ -294,7 +295,7 @@ function onClick(e) {
 /** Names of the cards with unsaved edits, for the leave prompt. */
 function unsavedTitles() {
     return [...unsaved].filter(c => c.isConnected)
-        .map(c => c.closest('.card').querySelector('.card-title')?.textContent.trim() || 'a section');
+        .map(c => c.dataset.saveUnit || c.closest('.card').querySelector('.card-title')?.textContent.trim() || 'a section');
 }
 
 export function mount(el) {
