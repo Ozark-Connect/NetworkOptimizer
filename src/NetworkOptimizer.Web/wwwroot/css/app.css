@@ -21576,6 +21576,7 @@ tr.stats-row-filtered {
 .lan-health .lan-health-timeline-table tr.is-selected > td { background: var(--highlight-bg); }
 .lan-health .lan-health-timeline-table tr.is-selected > td:first-child { box-shadow: inset 3px 0 0 var(--primary-hover); }
 .lan-health .lan-health-timeline-chart { cursor: pointer; }
+.lan-health .lan-health-timeline-chart .apexcharts-legend-series { cursor: default; }
 /* An icon-only link in a table cell centers on the text beside it, not its baseline. */
 .lan-health .lan-health-speedtests a { display: inline-flex; vertical-align: middle; }
 .lan-health .lan-health-more { display: flex; justify-content: center; margin-top: 0.75rem; }
