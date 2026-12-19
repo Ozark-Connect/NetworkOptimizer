@@ -394,8 +394,12 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
 
         Entry("application", "Application", "data-management",
             "Data Management",
-            ["backup", "restore", "export", "import"],
+            ["backup", "restore", "export", "import", "Scheduled Backup"],
             ["back up", "recovery", "disaster recovery", "full export", "settings only", "encrypted backup", ".nopt", "restore settings",
+             "automatic backup", "backup schedule", "daily backup", "weekly backup", "offsite backup", "remote backup",
+             "back up now", "backup destination", "backup retention", "keep last", "folder path", "network share", "nfs", "smb",
+             "unc path", "sftp", "sftp host key", "s3", "s3-compatible", "amazon s3", "bucket", "minio", "backblaze b2", "wasabi",
+             "cloudflare r2", "access key id", "secret access key",
              "apply import", "clear cache", "audit history", "acknowledged issues", "dismissed issues", "speed test results",
              "reset all settings", "reset to defaults"], Reach.InstanceWide),
 
