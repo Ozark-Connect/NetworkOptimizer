@@ -28207,6 +28207,107 @@ body:has(.top-bar-hidden) .btn-fit {
     }
 }
 
+/* Where a backup leaves the credential key out: the cost, the key's ID, and the Download Credential Key button. */
+.credential-key-notice {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    background: rgba(245, 158, 11, 0.1);
+    border: 1px solid var(--warning-color);
+    border-radius: var(--border-radius-lg);
+}
+
+.credential-key-notice-text {
+    flex: 1 1 320px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.credential-key-notice-text strong {
+    color: var(--text-primary);
+}
+
+.credential-key-notice a,
+.credential-key-notice a:visited {
+    color: var(--primary-light);
+}
+
+.credential-key-id {
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+}
+
+.credential-key-text {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    padding: 8px 10px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--border-radius-lg);
+    user-select: all;
+}
+
+.credential-key-verify {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+}
+
+.credential-key-verify .form-label {
+    margin-bottom: 0;
+}
+
+@media (min-width: 769px) {
+    .credential-key-pop {
+        width: 360px;
+    }
+}
+
+/* Settings - Data Management: the checkbox above Back Up's buttons, and Restore asking for a backup's key. */
+.credential-key-include {
+    margin-bottom: 0.75rem;
+}
+
+.credential-key-paste {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    resize: vertical;
+}
+
+/* A link that opens the file picker: the input stays in the label, out of sight. */
+.restore-key-file {
+    color: var(--primary-light);
+    cursor: pointer;
+}
+
+.restore-key-file input[type="file"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+}
+
+.restore-key-ok {
+    color: var(--success-color);
+}
+
+.restore-key-bad {
+    color: var(--danger-color);
+}
+
 /* The sheet's last line, clear of the phone's bottom edge. */
 @media (max-width: 768px) {
     .device-restart-hc {

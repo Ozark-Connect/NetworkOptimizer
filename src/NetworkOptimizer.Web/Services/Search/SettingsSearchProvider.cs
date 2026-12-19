@@ -400,6 +400,7 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
              "back up now", "backup destination", "backup retention", "keep last", "folder path", "network share", "nfs", "smb",
              "unc path", "sftp", "sftp host key", "s3", "s3-compatible", "amazon s3", "bucket", "minio", "backblaze b2", "wasabi",
              "cloudflare r2", "access key id", "secret access key",
+             "credential key", "include the credential key", "download credential key", "restore without key", "key id",
              "apply import", "clear cache", "audit history", "acknowledged issues", "dismissed issues", "speed test results",
              "reset all settings", "reset to defaults"], Reach.InstanceWide),
 

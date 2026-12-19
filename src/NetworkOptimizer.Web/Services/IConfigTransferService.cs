@@ -11,19 +11,26 @@ namespace NetworkOptimizer.Web.Services;
 [MutatingService]
 public interface IConfigTransferService
 {
-    /// <summary>Builds the export archive for the selected scope.</summary>
+    /// <summary>
+    /// Builds the export archive for the selected scope. Without the credential key it also leaves out the
+    /// mounted SSH key files, and records the key's ID so a restore can ask for it.
+    /// </summary>
     [RequireRole(Roles.Admin)]
     [AuditAction(AuditActions.DbExported, Category = AuditCategories.Settings, TargetType = "config_archive")]
-    Task<byte[]> ExportAsync(ExportType type);
+    Task<byte[]> ExportAsync(ExportType type, bool includeCredentialKey = true);
 
     /// <summary>Validates an uploaded archive and stages it, returning what the import would change.</summary>
     [RequireRole(Roles.Admin)]
     Task<ImportPreview> ValidateImportAsync(Stream uploadStream);
 
-    /// <summary>Applies the staged import and restarts the app.</summary>
+    /// <summary>
+    /// Applies the staged import and restarts the app. A backup that left out a key this install lacks needs
+    /// <paramref name="credentialKey"/> (its text form), or <paramref name="withoutCredentialKey"/> to restore
+    /// without it.
+    /// </summary>
     [RequireRole(Roles.Admin)]
     [AuditAction(AuditActions.DbRestored, Category = AuditCategories.Settings, TargetType = "config_archive")]
-    Task ApplyImportAsync();
+    Task ApplyImportAsync(string? credentialKey = null, bool withoutCredentialKey = false);
 
     /// <summary>
     /// Discards a staged import without applying it.

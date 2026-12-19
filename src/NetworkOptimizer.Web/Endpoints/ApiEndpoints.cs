@@ -31,6 +31,7 @@ public static class ApiEndpoints
         ClientDashboardEndpoints.Map(app);
         DemoMappingEndpoints.Map(app);
         ConfigTransferEndpoints.Map(app);
+        CredentialKeyEndpoints.Map(app);
         LanFlowMapEndpoints.Map(app);
         ClientIconEndpoints.Map(app);
         SiteAgentEndpoints.Map(app);

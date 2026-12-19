@@ -175,6 +175,8 @@ public static class AuditActions
     public const string CellularRadioReset = "cellular_radio.reset";
     public const string DbRestored = "db.restored";
     public const string DbExported = "db.exported";
+    /// <summary>The credential key was shown to a user to keep apart from the backups.</summary>
+    public const string CredentialKeyDisclosed = "credential_key.disclosed";
     public const string PerfTweakRemoved = "perftweak.removed";
     public const string SpeedTestRun = "speedtest.run";
     public const string SpeedTestDeleted = "speedtest.deleted";
