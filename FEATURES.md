@@ -960,7 +960,8 @@ Requires Gateway SSH.
   - **Date & Time** - times show in each site's own time zone with no setup, charts included; a Global Admin can set a default for everyone, and each user can choose their own. Dates and times follow each user's own choice (12- or 24-hour; month first, day first, or ISO 8601 year first), else the default time and date format a Global Admin set, else their browser. Alerts carry the site's time, labeled, in the default format
   - Back up and restore all settings or a full export (`.nopt`); a full export carries Change Control snapshots and UniFi console backups; clear cached data
   - **Scheduled Backup** - a full export daily or weekly to a folder (local disk, NFS or SMB mount, Windows UNC path), an SFTP server (password, the Managed SSH Key, or a private key stored for the backup; host key pinned), or Amazon S3 and S3-compatible stores (MinIO, Backblaze B2, Wasabi, Cloudflare R2); keeps the last N, Test Connection and Back Up Now, failure alerts (Global Admin)
-- **Include the credential key** - on by default for Back Up and Scheduled Backup; off, a backup leaves out the credential key and mounted SSH key files, records the key's ID, and a restore on another install asks for that key (or **Restore Without Key**); **Download Credential Key** shows the key as copyable text after a passkey, authenticator, or password check (Global Admin)
+- **Include the credential key** - on by default for Back Up and Scheduled Backup; off, a backup leaves out the credential key, mounted SSH key files, and sign-in key ring, records the key's ID, and a restore on another install asks for that key (or **Restore Without Key**, which also turns off two-factor authentication on every account); **Download Credential Key** shows the key as copyable text (Global Admin)
+  - Re-verification before the key leaves: **Download Credential Key**, **Back Up** with the key, and **Scheduled Backup** saves that turn the key or schedule on or move a key-carrying destination; passkey, authenticator, password, or a fresh identity provider sign-in for SSO-only accounts; 15 minutes per browser tab, failures count toward lockout
 - **Identity** and **Audit Log** - see [Accounts and Access](#accounts-and-access)
 - **Multi-Site** - see [Multi-Site](#multi-site)
 - **Search settings** box across every card
@@ -1021,6 +1022,7 @@ Requires Gateway SSH.
 - Single sign-on: OpenID Connect, SAML, and UniFi Identity, with claim mapping and just-in-time users
 - Require MFA or a passkey per role; SSO-only sign-in
 - Authenticator app (TOTP), recovery codes, and passkeys per user; sign out everywhere
+  - Authenticator secrets and recovery codes stored encrypted under the credential key
 - Signing out ends that login on the server, so a copy of its cookie stops working too; a login stays signed in while used, and ends after 30 days unused
 - Each user's own time zone, time format, and date format, on the account **Security** page
 - Account lockout after 5 failed sign-ins; sign-in attempts rate-limited per address

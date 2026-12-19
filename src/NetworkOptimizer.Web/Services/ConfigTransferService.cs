@@ -30,6 +30,7 @@ public class ConfigTransferService : IConfigTransferService
 
     // The Data Protection key ring Program.cs persists, which signs sign-in cookies. Not in the data folder on Windows.
     private readonly string _keyRingDirectory;
+    private readonly NetworkOptimizer.Web.Services.Auditing.IAuditLogger? _audit;
 
     // AES-256-CBC semi-obfuscation key (not real security - credential encryption is the real layer)
     private static readonly byte[] EncryptionKey =
@@ -64,9 +65,10 @@ public class ConfigTransferService : IConfigTransferService
     public ConfigTransferService(
         IDbContextFactory<NetworkOptimizerDbContext> dbFactory,
         IHostApplicationLifetime appLifetime,
-        ILogger<ConfigTransferService> logger)
+        ILogger<ConfigTransferService> logger,
+        NetworkOptimizer.Web.Services.Auditing.IAuditLogger? audit = null)
         : this(dbFactory, appLifetime, logger, GetDataDirectory(), CredentialKeyFile.ActivePath, CredentialKeyFile.OverridePath != null,
-            DataProtectionKeyRing.Path)
+            DataProtectionKeyRing.Path, audit)
     {
     }
 
@@ -82,8 +84,10 @@ public class ConfigTransferService : IConfigTransferService
         string dataDirectory,
         string? credentialKeyPath = null,
         bool keyManagedExternally = false,
-        string? keyRingDirectory = null)
+        string? keyRingDirectory = null,
+        NetworkOptimizer.Web.Services.Auditing.IAuditLogger? audit = null)
     {
+        _audit = audit;
         _dbFactory = dbFactory;
         _appLifetime = appLifetime;
         _logger = logger;
@@ -367,6 +371,12 @@ public class ConfigTransferService : IConfigTransferService
             // Read before any database is replaced: the staged copies are what the check opens.
             var keepInstallKey = InstallKeyReadsOlderBackup(stagingDir, _pendingPreview);
 
+            // Without the key, the restored two-factor secrets cannot be read: clear them so each account can sign
+            // in with its password and set two-factor up again, rather than be held at a code it cannot check.
+            var twoFactorCleared = ClearsTwoFactor(_pendingPreview, suppliedKey, withoutCredentialKey)
+                ? ClearTwoFactor(importedDbPath)
+                : [];
+
             // If settings-only import: preserve existing history by copying it into the imported DB
             if (_pendingPreview.ExportType == "SettingsOnly")
             {
@@ -380,6 +390,7 @@ public class ConfigTransferService : IConfigTransferService
             _logger.LogDebug("Replacing DB: {Target}", targetDbPath);
             ReplaceDatabaseFile(importedDbPath, targetDbPath);
             _logger.LogDebug("DB replaced successfully");
+            AuditTwoFactorCleared(twoFactorCleared);
 
             // Restore per-site databases from the archive (multi-site installs). Sites
             // present on this machine but absent from the archive are left untouched;
@@ -891,6 +902,69 @@ public class ConfigTransferService : IConfigTransferService
         using var bytes = new MemoryStream();
         await stream.CopyToAsync(bytes);
         return bytes.Length == 0 ? null : CredentialKeyFile.KeyId(bytes.ToArray());
+    }
+
+    /// <summary>A restore clears two-factor only when it goes ahead without the key the backup names.</summary>
+    internal static bool ClearsTwoFactor(ImportPreview preview, byte[]? suppliedKey, bool withoutCredentialKey) =>
+        preview.NeedsCredentialKey && suppliedKey == null && withoutCredentialKey;
+
+    /// <summary>
+    /// Turns two-factor off and removes the authenticator secret and recovery codes of every account in a staged
+    /// database. Returns the accounts it changed. A database with no account tables has none.
+    /// </summary>
+    internal static IReadOnlyList<(string Id, string? Name)> ClearTwoFactor(string dbPath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString());
+        connection.Open();
+        using (var probe = connection.CreateCommand())
+        {
+            probe.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('AspNetUsers', 'AspNetUserTokens')";
+            if (Convert.ToInt32(probe.ExecuteScalar()) < 2) return [];
+        }
+
+        using var transaction = connection.BeginTransaction();
+        var accounts = new List<(string Id, string? Name)>();
+        using (var select = connection.CreateCommand())
+        {
+            select.Transaction = transaction;
+            select.CommandText = """
+                SELECT Id, UserName FROM AspNetUsers
+                WHERE TwoFactorEnabled = 1
+                   OR Id IN (SELECT UserId FROM AspNetUserTokens WHERE LoginProvider = $provider AND Name IN ('AuthenticatorKey', 'RecoveryCodes'))
+                ORDER BY UserName
+                """;
+            select.Parameters.AddWithValue("$provider", Identity.ProtectedUserStore.InternalLoginProvider);
+            using var reader = select.ExecuteReader();
+            while (reader.Read())
+                accounts.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+        }
+
+        using (var clear = connection.CreateCommand())
+        {
+            clear.Transaction = transaction;
+            clear.CommandText = """
+                UPDATE AspNetUsers SET TwoFactorEnabled = 0;
+                DELETE FROM AspNetUserTokens WHERE LoginProvider = $provider AND Name IN ('AuthenticatorKey', 'RecoveryCodes');
+                """;
+            clear.Parameters.AddWithValue("$provider", Identity.ProtectedUserStore.InternalLoginProvider);
+            clear.ExecuteNonQuery();
+        }
+        transaction.Commit();
+        return accounts;
+    }
+
+    // After the database swap, so the entries land in the restored audit log. One per account, as the restore's doing.
+    private void AuditTwoFactorCleared(IReadOnlyList<(string Id, string? Name)> accounts)
+    {
+        if (accounts.Count == 0) return;
+        _logger.LogWarning("Restored without the credential key: two-factor turned off for {Count} account(s)", accounts.Count);
+        foreach (var (id, name) in accounts)
+        {
+            _audit?.Log(NetworkOptimizer.Web.Services.Auditing.AuditEventBuilder.FromSystem(
+                NetworkOptimizer.Storage.Models.Identity.AuditCategories.Auth, NetworkOptimizer.Storage.Models.Identity.AuditActions.MfaRemoved,
+                targetType: "user", targetId: id, targetName: name,
+                details: new { Reason = "restored without the credential key" }));
+        }
     }
 
     /// <summary>What a restore's audit event records about the key: whether one was supplied, never the key.</summary>

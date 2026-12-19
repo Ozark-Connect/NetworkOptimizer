@@ -3966,7 +3966,7 @@
                                             <strong>This backup needs credential key <span class="credential-key-id">@importPreview.CredentialKeyId</span></strong>
                                             @if (_restoreWithoutKey)
                                             {
-                                                <span>Saved passwords, API keys, SSH keys, and Change Control snapshots will not restore. Enter the credentials again after the restore. <a href="javascript:void(0)" @onclick="() => _restoreWithoutKey = false">Use the key instead</a></span>
+                                                <span>Saved passwords, API keys, SSH keys, and Change Control snapshots will not restore. Enter the credentials again after the restore. Every account's authenticator app is removed and two-factor authentication turns off: set it up again on the Security page. Passkeys keep working. <a href="javascript:void(0)" @onclick="() => _restoreWithoutKey = false">Use the key instead</a></span>
                                             }
                                             else
                                             {
