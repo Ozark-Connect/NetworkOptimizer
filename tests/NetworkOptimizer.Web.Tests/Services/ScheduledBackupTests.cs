@@ -299,7 +299,7 @@ public class ScheduledBackupServiceTests
 
         var wrong = () => service.SaveAsync(new ScheduledBackupForm(settings, null, null) { SftpPrivateKeyPassphrase = "wrong" });
 
-        await wrong.Should().ThrowAsync<InvalidOperationException>();
+        await wrong.Should().ThrowAsync<InvalidOperationException>().WithMessage("That passphrase does not open the saved key.");
         (await store.LoadSettingsAsync()).SftpPrivateKeyPassphraseProtected.Should().Be("enc:right");
     }
 
