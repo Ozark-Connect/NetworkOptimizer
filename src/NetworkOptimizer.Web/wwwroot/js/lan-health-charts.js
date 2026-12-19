@@ -132,6 +132,26 @@ function onTimelineClick(el, e) {
     state.dotnet.invokeMethodAsync('SelectTimelineBucket', best.t).catch(() => { /* the circuit is gone */ });
 }
 
+/**
+ * Scrolls the Timeline table's selected rows into view, all of them when they fit: the least scroll that shows the
+ * first through the last, or the first at the top when they are taller than the view.
+ */
+export function revealSelectedRows(tableSelector) {
+    const rows = document.querySelectorAll(`${tableSelector} tr.is-selected`);
+    if (rows.length === 0) return;
+    let box = rows[0].parentElement;
+    while (box && box !== document.body && !(/(auto|scroll)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)) box = box.parentElement;
+    const scroller = box && box !== document.body ? box : document.scrollingElement;
+    const view = scroller === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+    const pad = 16;
+    const top = rows[0].getBoundingClientRect().top;
+    const bottom = rows[rows.length - 1].getBoundingClientRect().bottom;
+    let dy = 0;
+    if (bottom - top > view.bottom - view.top - 2 * pad || top < view.top + pad) dy = top - (view.top + pad);
+    else if (bottom > view.bottom - pad) dy = bottom - (view.bottom - pad);
+    if (dy !== 0) scroller.scrollBy({ top: dy, behavior: 'smooth' });
+}
+
 /** Destroys the chart in the element, when the panel leaves the page. */
 export function dispose(elId) {
     const chart = charts.get(elId);
