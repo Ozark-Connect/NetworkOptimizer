@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -226,9 +225,9 @@ public sealed class SagemcomFastProvider : ICableModemProvider
 
             using var reply = await SendAsync([new { id = 0, method = "logIn", parameters }], cancellationToken);
 
-            if (Callback(reply.RootElement, 0) is { } session
-                && session.TryGetProperty("id", out var id)
-                && session.TryGetProperty("nonce", out var nonce))
+            var session = Callback(reply.RootElement, 0);
+            if (Property(session, "id") is { ValueKind: not JsonValueKind.Undefined } id
+                && Property(session, "nonce") is { ValueKind: not JsonValueKind.Undefined } nonce)
             {
                 _id = id.Clone();
                 _nonce = nonce.ToString();
@@ -272,9 +271,7 @@ public sealed class SagemcomFastProvider : ICableModemProvider
     private static string SignInError(JsonElement root)
     {
         var reply = Property(root, "reply");
-        var action = Property(reply, "actions") is { ValueKind: JsonValueKind.Array } actions && actions.GetArrayLength() > 0
-            ? CmHttp.JsonString(Property(actions[0], "error"), "description")
-            : null;
+        var action = CmHttp.JsonString(Property(First(Property(reply, "actions")), "error"), "description");
 
         return action is null or "XMO_NO_ERR"
             ? CmHttp.JsonString(Property(reply, "error"), "description") ?? ""
@@ -370,26 +367,17 @@ public sealed class SagemcomFastProvider : ICableModemProvider
 
     /// <summary>The value read for a path; undefined when the modem did not return it.</summary>
     private static JsonElement Value(JsonElement root, string path) =>
-        Callback(root, Array.IndexOf(PolledPaths, path)) is { } parameters ? Property(parameters, "value") : default;
+        Property(Callback(root, Array.IndexOf(PolledPaths, path)), "value");
 
-    /// <summary>The parameters an action returned; null when the action is missing or failed.</summary>
-    private static JsonElement? Callback(JsonElement root, int actionId)
+    /// <summary>The parameters an action returned; undefined when the action is missing or failed.</summary>
+    private static JsonElement Callback(JsonElement root, int actionId)
     {
-        if (Property(Property(root, "reply"), "actions") is not { ValueKind: JsonValueKind.Array } actions)
-            return null;
+        var actions = Property(Property(root, "reply"), "actions");
+        if (actions.ValueKind != JsonValueKind.Array)
+            return default;
 
-        foreach (var action in actions.EnumerateArray())
-        {
-            if (Number(action, "id") == actionId
-                && Property(action, "callbacks") is { ValueKind: JsonValueKind.Array } callbacks
-                && callbacks.GetArrayLength() > 0
-                && Property(callbacks[0], "parameters") is { ValueKind: JsonValueKind.Object } parameters)
-            {
-                return parameters;
-            }
-        }
-
-        return null;
+        var action = actions.EnumerateArray().FirstOrDefault(a => Number(a, "id") == actionId);
+        return Property(First(Property(action, "callbacks")), "parameters");
     }
 
     private static string LockStatus(JsonElement channel) =>
@@ -406,6 +394,9 @@ public sealed class SagemcomFastProvider : ICableModemProvider
 
     private static JsonElement Property(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
+
+    private static JsonElement First(JsonElement array) =>
+        array.ValueKind == JsonValueKind.Array && array.GetArrayLength() > 0 ? array[0] : default;
 
     private static HttpClient CreateClient(IDeviceDialer dialer)
     {

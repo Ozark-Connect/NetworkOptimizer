@@ -97,19 +97,15 @@ public class SagemcomFastProviderTests
         SagemcomFastProvider.BandCenterHz(band).Should().Be(0);
 
     /// <summary>Answers like the modem: checks every auth-key and refuses a wrong one.</summary>
-    private static HttpTestDevice Modem(bool tls, List<string> methods, string password = Password)
+    private static HttpTestDevice Modem(string password = Password)
     {
         const string nonce = "987654";
-        return new HttpTestDevice(tls)
+        return new HttpTestDevice(tls: true)
         {
             Respond = http =>
             {
-                if (http.Method != "POST")
-                    return new("", 400);
-
-                var request = JsonDocument.Parse(http.Form["req"]).RootElement.GetProperty("request");
-                var method = request.GetProperty("actions")[0].GetProperty("method").GetString()!;
-                methods.Add(method);
+                var request = ApiRequest(http);
+                var method = Method(request);
 
                 var expected = SagemcomFastProvider.AuthKey(
                     "admin", SagemcomFastProvider.Sha512Hex(password), method == "logIn" ? "" : nonce,
@@ -132,6 +128,15 @@ public class SagemcomFastProviderTests
         };
     }
 
+    private static JsonElement ApiRequest(HttpTestDevice.Request http) =>
+        JsonDocument.Parse(http.Form["req"]).RootElement.GetProperty("request");
+
+    private static string Method(JsonElement request) =>
+        request.GetProperty("actions")[0].GetProperty("method").GetString()!;
+
+    private static IEnumerable<string> Methods(HttpTestDevice device) =>
+        device.Requests.Select(r => Method(ApiRequest(r)));
+
     // A fixed vector, computed apart from this code, so a change to the signing cannot pass by
     // agreeing with itself.
     [Fact]
@@ -142,21 +147,19 @@ public class SagemcomFastProviderTests
     [Fact]
     public async Task Poll_SignsInReadsAndSignsOut()
     {
-        var methods = new List<string>();
-        await using var device = Modem(tls: true, methods);
+        await using var device = Modem();
 
         var result = await Provider().PollAsync(Context() with { Dialer = device });
 
         result.Success.Should().BeTrue(result.FailureReason);
         result.Stats!.DownstreamChannels.Should().HaveCount(26);
-        methods.Should().Equal("logIn", "getValue", "logOut");
+        Methods(device).Should().Equal("logIn", "getValue", "logOut");
     }
 
     [Fact]
     public async Task Poll_RefusedSignIn_IsHeldUntilTheCredentialsChange()
     {
-        var methods = new List<string>();
-        await using var device = Modem(tls: true, methods, password: "another-password");
+        await using var device = Modem(password: "another-password");
         var provider = Provider();
         var context = Context() with { Dialer = device };
 
@@ -165,7 +168,7 @@ public class SagemcomFastProviderTests
 
         first.FailureReason.Should().Contain("rejected the sign-in");
         held.FailureReason.Should().Be(first.FailureReason);
-        methods.Should().Equal("logIn");
+        Methods(device).Should().Equal("logIn");
 
         var corrected = await provider.PollAsync(context with { Password = "another-password" });
         corrected.Success.Should().BeTrue(corrected.FailureReason);
@@ -175,25 +178,16 @@ public class SagemcomFastProviderTests
     [Fact]
     public async Task Poll_OnPort80_FollowsTheHttpsRedirectBeforeSigningIn()
     {
-        var methods = new List<string>();
-        await using var https = Modem(tls: true, methods);
+        await using var https = Modem();
         await using var http = new HttpTestDevice
         {
             Respond = _ => new("", 301, Location: "https://192.0.2.10" + SagemcomFastProvider.ApiPath),
         };
 
-        var result = await Provider().PollAsync(Context(port: 80) with { Dialer = new PortDialer(http, https) });
+        var result = await Provider().PollAsync(Context(port: 80) with { Dialer = new PortDialer(new() { [80] = http, [443] = https }) });
 
         result.Success.Should().BeTrue(result.FailureReason);
         http.Requests.Should().ContainSingle().Which.Method.Should().Be("GET");
-        methods.Should().Equal("logIn", "getValue", "logOut");
-    }
-
-    private sealed class PortDialer(IDeviceDialer http, IDeviceDialer https) : IDeviceDialer
-    {
-        public ValueTask<Stream> DialAsync(string host, int port, CancellationToken ct) =>
-            (port == 443 ? https : http).DialAsync(host, port, ct);
-
-        public Task<(string Host, int Port)> ResolveAsync(string host, int port) => throw new NotSupportedException();
+        Methods(https).Should().Equal("logIn", "getValue", "logOut");
     }
 }
