@@ -1439,7 +1439,7 @@ window.fpEditor = {
         else this._dotNetRef.invokeMethodAsync('OnApRemoveFromJs', entry.ap.mac);
     },
 
-    updateApMarkers: function (markersJson, draggable, band) {
+    updateApMarkers: function (markersJson, draggable, band, floorOptions) {
         var m = this._map;
         if (!m) return;
         var self = this;
@@ -1499,12 +1499,12 @@ window.fpEditor = {
             marker._apMac = ap.mac;
 
             // Popup with floor selector and orientation input
+            // Floor numbers and labels come from the server, so -1 is B1 here as on the floor plan.
             var floorOpts = '';
-            for (var fi = -2; fi <= 5; fi++) {
-                floorOpts += '<option value="' + fi + '"' + (fi === ap.floor ? ' selected' : '') + '>' +
-                    (fi <= 0 ? 'B' + Math.abs(fi - 1) : fi === 1 ? '1st' : fi === 2 ? '2nd' : fi === 3 ? '3rd' : fi + 'th') +
-                    ' Floor</option>';
-            }
+            (floorOptions || []).forEach(function (o) {
+                floorOpts += '<option value="' + o.value + '"' + (o.value === ap.floor ? ' selected' : '') + '>' +
+                    esc(o.label) + '</option>';
+            });
 
             // Mount type dropdown options - constrain by model
             var allMounts = ['ceiling', 'wall', 'desktop'];
