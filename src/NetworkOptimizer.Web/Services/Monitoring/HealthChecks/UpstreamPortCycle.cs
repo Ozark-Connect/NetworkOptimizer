@@ -4,6 +4,7 @@ using NetworkOptimizer.Core;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
+using NetworkOptimizer.Web.Services.Firmware;
 
 namespace NetworkOptimizer.Web.Services.Monitoring.HealthChecks;
 
@@ -12,6 +13,19 @@ public sealed record UpstreamPort(string SwitchMac, string SwitchName, int PortI
 {
     /// <summary>"Garage Switch port 7", as the editor and alerts show it.</summary>
     public string Display => $"{SwitchName} port {PortIdx}";
+
+    /// <summary>
+    /// True when the port comes from the console's last recorded uplink, because the device has no live
+    /// one. Something else may have taken the port since.
+    /// </summary>
+    public bool FromLastUplink { get; init; }
+}
+
+/// <summary>What a switch reported about one port before a disable was sent, to tell a change from what was already so.</summary>
+public sealed record PortBaseline(long? ProvisionedAt, bool? Up, bool StpDisabled)
+{
+    /// <summary>Whether the switch can show the disable at all. A port already down on a console with no <c>provisioned_at</c> cannot.</summary>
+    public bool Observable => ProvisionedAt != null || Up == true || (Up != null && !StpDisabled);
 }
 
 /// <summary>
@@ -55,7 +69,56 @@ public static class UpstreamPortCycle
         if (upstream.LocalUplinkPort == port)
             return (null, $"Port {port} is {upstream.Name}'s own uplink, which Network Optimizer never disables.");
 
-        return (new UpstreamPort(upstream.Mac, string.IsNullOrWhiteSpace(upstream.Name) ? upstream.Mac : upstream.Name, port.Value), null);
+        var name = string.IsNullOrWhiteSpace(upstream.Name) ? upstream.Mac : upstream.Name;
+        // A recorded uplink says where the device was. Another device live on that port means the port moved on.
+        if (!live && devices.FirstOrDefault(d => !SameMac(d.Mac, device.Mac) && d.State != (int)UniFiDeviceState.Disconnected
+                && SameMac(d.UplinkMac, mac) && d.UplinkPort == port) is { } other)
+            return (null, Occupied(port.Value, name, string.IsNullOrWhiteSpace(other.Name) ? other.Mac : other.Name));
+
+        return (new UpstreamPort(upstream.Mac, name, port.Value) { FromLastUplink = !live }, null);
+    }
+
+    /// <summary>
+    /// Why a port resolved from a recorded uplink is left alone: a wired client UniFi Network lists on it
+    /// that is not the device. Null when the port is free or the uplink is live.
+    /// </summary>
+    public static string? OccupiedByClient(UpstreamPort port, string deviceMac, IEnumerable<UniFiClientResponse> clients)
+    {
+        if (!port.FromLastUplink) return null;
+        var client = clients.FirstOrDefault(c => c.IsWired && c.SwPort == port.PortIdx
+            && SameMac(c.SwMac, port.SwitchMac) && !SameMac(c.Mac, deviceMac));
+        if (client == null) return null;
+        var name = !string.IsNullOrWhiteSpace(client.Name) ? client.Name
+            : !string.IsNullOrWhiteSpace(client.Hostname) ? client.Hostname : client.Mac;
+        return Occupied(port.PortIdx, port.SwitchName, name);
+    }
+
+    private static string Occupied(int portIdx, string switchName, string occupant) =>
+        $"Port {portIdx} on {switchName} now carries {occupant}, so it is left alone.";
+
+    /// <summary>
+    /// Why bouncing the device's upstream link could never be undone, or null when it can: the UniFi
+    /// Console, or the observer Network Optimizer reaches it from, sits behind the device, so the disable
+    /// would cut the path the restore needs. An observer nobody could place does not block.
+    /// </summary>
+    /// <param name="deviceMac">The device whose upstream link is bounced.</param>
+    /// <param name="port">Its resolved upstream port.</param>
+    /// <param name="devices">The site's devices.</param>
+    /// <param name="positions">Where the console and the observers sit.</param>
+    /// <param name="defaultSite">The default site is reached from this server; any other site through its On-Site Agents.</param>
+    public static string? CutOffReason(
+        string deviceMac, UpstreamPort port, IReadOnlyCollection<RolloutDeviceObservation> devices,
+        RolloutObserverPositions positions, bool defaultSite)
+    {
+        var parents = RolloutDarkSet.ParentMap(devices);
+        bool Behind(string? attachMac) => !string.IsNullOrEmpty(attachMac)
+            && RolloutDarkSet.ChainToRoot(MacNormalizer.Normalize(attachMac), parents).Any(m => SameMac(m, deviceMac));
+
+        var observers = positions.VantageAttachMacs
+            .Where(v => string.Equals(v.Key, RolloutObserverLocator.ServerVantage, StringComparison.OrdinalIgnoreCase) == defaultSite);
+        return Behind(positions.ConsoleAttachMac) || observers.Any(v => Behind(v.Value))
+            ? $"Bouncing this link would cut the UniFi Console or Network Optimizer off from {port.SwitchName}, so the port could not be restored."
+            : null;
     }
 
     /// <summary>The switch's <c>port_overrides</c> array as stored, or an empty one when it has none.</summary>
@@ -136,8 +199,8 @@ public static class UpstreamPortCycle
         {
             if (!JsonNode.DeepEquals(value, entry[key])) return false;
         }
-        // A field the old entry lacked must not still disable the port.
-        return snapshot.ContainsKey("forward") || !IsDisabled(entry);
+        // Fields the disable added and the old entry lacked must not still disable the port.
+        return IsDisabled(snapshot) || !IsDisabled(entry);
     }
 
     /// <summary>
@@ -168,6 +231,30 @@ public static class UpstreamPortCycle
             _ => null,
         };
     }
+
+    /// <summary>The port's state before a disable is sent.</summary>
+    public static PortBaseline Baseline(UniFiDeviceResponse device, int portIdx)
+    {
+        var row = device.PortTable?.FirstOrDefault(p => p.PortIdx == portIdx);
+        return new PortBaseline(ProvisionedAt(device), row?.Up, IsStpDisabled(row));
+    }
+
+    /// <summary>
+    /// Whether the switch has applied a disable sent after <paramref name="before"/> was read: a new
+    /// <c>provisioned_at</c>, or the port newly down or newly STP-disabled. A port that was already down
+    /// proves nothing by still being down.
+    /// </summary>
+    public static bool DisableApplied(PortBaseline before, UniFiDeviceResponse now, int portIdx)
+    {
+        if (before.ProvisionedAt != null && ProvisionedAt(now) is { } at && at != before.ProvisionedAt) return true;
+        var row = now.PortTable?.FirstOrDefault(p => p.PortIdx == portIdx);
+        if (row == null) return false;
+        if (before.Up == true && !row.Up) return true;
+        return before.Up != null && !before.StpDisabled && IsStpDisabled(row);
+    }
+
+    private static bool IsStpDisabled(SwitchPort? row) =>
+        string.Equals(row?.StpState, "disabled", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether the switch reports the port's link up, or null when its port table lacks the port.</summary>
     public static bool? PortUp(UniFiDeviceResponse device, int portIdx) =>

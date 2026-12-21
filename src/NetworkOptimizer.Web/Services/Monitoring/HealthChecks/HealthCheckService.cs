@@ -120,7 +120,10 @@ public class HealthCheckService : IHealthCheckService
         var device = devices?.FirstOrDefault(d => UpstreamPortCycle.SameMac(d.Mac, deviceMac));
         if (devices == null || device == null) return new(null, "UniFi Network does not list this device.");
         var (port, reason) = UpstreamPortCycle.Resolve(device, devices);
-        return new(port, reason);
+        if (port == null) return new(null, reason);
+        // A bounce that would cut the console or this server off from the switch is refused here, as the runner refuses it.
+        var cutOff = await _registry.GetFor(_siteContext.Slug).CutOffReasonAsync(device, port, devices, CancellationToken.None);
+        return cutOff == null ? new(port, null) : new(null, cutOff);
     }
 
     /// <inheritdoc />
@@ -210,7 +213,8 @@ public class HealthCheckService : IHealthCheckService
             var listed = await FindDeviceAsync(draft.DeviceMac);
             if (listed == null)
                 return new HealthCheckRunResult { Ran = false, Error = "UniFi Network does not currently list this device." };
-            return HealthCheckEvaluation.EvaluateDisconnected(draft, listed.State, listed.LastSeen, DateTime.UtcNow, heldReason: null);
+            return HealthCheckEvaluation.EvaluateDisconnected(draft, listed.State, listed.LastSeen, DateTime.UtcNow, heldReason: null,
+                _registry.GetFor(_siteContext.Slug).ConsoleSkew);
         }
 
         if (string.IsNullOrWhiteSpace(draft.Command))

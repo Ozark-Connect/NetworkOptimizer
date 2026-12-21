@@ -122,8 +122,14 @@ public static class HealthCheckEvaluation
     /// heard from the device while it lists the device as disconnected (state 0), 0 in any other state. A
     /// sample a firmware rollout or planned restart covers is not applicable, so it neither trips nor counts.
     /// </summary>
+    /// <param name="check">The check.</param>
+    /// <param name="state">The device's UniFi state.</param>
+    /// <param name="lastSeenUtc">When the console last heard from the device, on the console's clock.</param>
+    /// <param name="nowUtc">Now, on this server's clock.</param>
+    /// <param name="heldReason">Why the sample is held, or null.</param>
+    /// <param name="consoleSkew">How far the console's clock runs behind this server's (<see cref="ConsoleClockSkew"/>).</param>
     public static HealthCheckRunResult EvaluateDisconnected(
-        HealthCheckDefinition check, int state, DateTime lastSeenUtc, DateTime nowUtc, string? heldReason)
+        HealthCheckDefinition check, int state, DateTime lastSeenUtc, DateTime nowUtc, string? heldReason, TimeSpan consoleSkew = default)
     {
         if (heldReason != null)
             return new HealthCheckRunResult { Ran = true, NotApplicable = true, Output = heldReason, At = nowUtc };
@@ -132,7 +138,7 @@ public static class HealthCheckEvaluation
         if (lastSeenUtc.Year < 2000)
             return new HealthCheckRunResult { Ran = true, NotApplicable = true, Output = "UniFi Network has no last-seen time for the device", At = nowUtc };
 
-        var minutes = Math.Round(Math.Max(0, (nowUtc - lastSeenUtc).TotalMinutes), 1);
+        var minutes = Math.Round(Math.Max(0, (nowUtc - lastSeenUtc - consoleSkew).TotalMinutes), 1);
         return new HealthCheckRunResult
         {
             Ran = true,
@@ -140,6 +146,28 @@ public static class HealthCheckEvaluation
             Failing = ConditionHolds(minutes, HealthCheckOperator.GreaterOrEqual, check.Threshold),
             At = nowUtc,
         };
+    }
+
+    /// <summary>A clock difference below this is inform lag and list age, not skew.</summary>
+    internal static readonly TimeSpan SkewFloor = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How far the console's clock runs behind this server's (negative when ahead), read from the device
+    /// list: a connected device was heard from seconds ago, so the freshest one's last-seen is the
+    /// console's "now". Zero when under <see cref="SkewFloor"/> or when no device is connected.
+    /// </summary>
+    /// <param name="devices">Each listed device's UniFi state and last-seen time.</param>
+    /// <param name="fetchedAtUtc">When the list was read, on this server's clock.</param>
+    public static TimeSpan ConsoleClockSkew(IEnumerable<(int State, DateTime LastSeenUtc)> devices, DateTime fetchedAtUtc)
+    {
+        TimeSpan? skew = null;
+        foreach (var (state, lastSeen) in devices)
+        {
+            if (state != 1 || lastSeen.Year < 2000) continue;
+            var behind = fetchedAtUtc - lastSeen;
+            if (skew == null || behind < skew) skew = behind;
+        }
+        return skew is { } s && s.Duration() >= SkewFloor ? s : TimeSpan.Zero;
     }
 
     /// <summary>The check's condition in words: "at or above 25", or "disconnected for 10 minutes or longer".</summary>

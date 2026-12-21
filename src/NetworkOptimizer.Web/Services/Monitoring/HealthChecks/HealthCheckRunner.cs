@@ -57,6 +57,8 @@ public sealed partial class HealthCheckRunner
         public bool DiscardNext { get; set; }
         /// <summary>The last run fell back to the last-known fields; logs the switch once each way.</summary>
         public bool UsingLastKnown { get; set; }
+        /// <summary>When a link bounce was last held before any write; it is planned again after <see cref="PortCycleHoldRetry"/>.</summary>
+        public DateTime? PortCycleHeldAt { get; set; }
         public int InFlight;
     }
 
@@ -72,6 +74,9 @@ public sealed partial class HealthCheckRunner
     private readonly IAuditLogger _audit;
     private readonly ILogger<HealthCheckRunner> _logger;
     private readonly string _siteSuffix;
+
+    /// <summary>Places the console and the observers on the uplink tree; null leaves a bounce's cut-off check out.</summary>
+    private readonly IRolloutObserverLocator? _observers;
 
     private readonly ConcurrentDictionary<int, CheckState> _states = new();
     private readonly SemaphoreSlim _sshGate = new(2);
@@ -96,8 +101,10 @@ public sealed partial class HealthCheckRunner
         RolloutSuppressionRegistry suppression,
         IAuditLogger audit,
         ILogger<HealthCheckRunner> logger,
-        IServiceScopeFactory? scopeFactory = null)
+        IServiceScopeFactory? scopeFactory = null,
+        IRolloutObserverLocator? observers = null)
     {
+        _observers = observers;
         _openAtStart = new OpenAlertSeed(scopeFactory, siteSlug, [HealthCheckAlertTypes.Failed], SeedSubject, logger);
         _siteSlug = siteSlug;
         _isDefault = siteSlug == SiteManagementService.DefaultSiteSlug;
@@ -371,17 +378,9 @@ public sealed partial class HealthCheckRunner
             return;
         }
 
-        if (_suppression.IsSiteActiveRollout(_siteSlug, now) || _suppression.IsOsCycling(_siteSlug, now))
+        if (SuppressionHold(check, now) is { } planned)
         {
-            _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, a firmware rollout is in progress", check.Name, device.Name);
-            return;
-        }
-
-        // A device inside a restart or rollout window (its own, or an upstream one that took it dark)
-        // fails its check because of that; a remedy then would restart it a second time.
-        if (_suppression.IsInRolloutWindow(_siteSlug, check.DeviceMac, now))
-        {
-            _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, the device is in a planned restart", check.Name, device.Name);
+            _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, {Reason}", check.Name, device.Name, planned);
             return;
         }
 
@@ -405,6 +404,22 @@ public sealed partial class HealthCheckRunner
             return;
         }
 
+        // A bounce that cannot or must not run is held like the holds above: no cooldown, cap, or alert spent.
+        PortCyclePlan? plan = null;
+        if (check.Remedy == HealthCheckRemedy.CycleUpstreamPort)
+        {
+            // Planning reads the console, so a held bounce is looked at again only after a pause.
+            if (state.PortCycleHeldAt is { } heldAt && now - heldAt < PortCycleHoldRetry) return;
+            (plan, var held) = await PlanPortCycleAsync(check, ct);
+            if (plan == null)
+            {
+                state.PortCycleHeldAt = now;
+                _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, {Reason}", check.Name, device.Name, held);
+                return;
+            }
+            state.PortCycleHeldAt = null;
+        }
+
         status.LastRemedyAt = now;
         status.RemediesToday++;
         state.DiscardNext = true;
@@ -419,12 +434,13 @@ public sealed partial class HealthCheckRunner
         if (check.Remedy == HealthCheckRemedy.CycleUpstreamPort)
         {
             _logger.LogInformation("Health check {Check} on {Device}: value {Value}, cycling the upstream port", check.Name, device.Name, value);
-            var cycle = await CycleUpstreamPortAsync(check, ct);
+            var cycle = await CycleUpstreamPortAsync(check, plan!, ct);
             var bounces = 1;
-            if (NeedsSecondBounce(check, cycle) && !await CameBackAsync(check, ct))
+            if (NeedsSecondBounce(check, cycle) && !await CameBackAsync(check, ct)
+                && await SecondBouncePlanAsync(check, device.Name, ct) is { } again)
             {
                 _logger.LogInformation("Health check {Check} on {Device}: still disconnected after the bounce, bouncing the link again", check.Name, device.Name);
-                cycle = await CycleUpstreamPortAsync(check, ct);
+                cycle = await CycleUpstreamPortAsync(check, again, ct);
                 bounces = 2;
                 note = $" {device.Name} was still disconnected {SecondBounceWait.TotalMinutes:0} minutes later, so the link was bounced a second time.";
             }
@@ -682,6 +698,7 @@ public sealed partial class HealthCheckRunner
             _devices = devices;
             _devicesLoadedAt = DateTime.UtcNow;
             NoteUpgrades(devices, _devicesLoadedAt);
+            ConsoleSkew = HealthCheckEvaluation.ConsoleClockSkew(devices.Select(d => (d.State, d.LastSeen)), _devicesLoadedAt);
             return _devices;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
