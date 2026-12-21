@@ -7,6 +7,29 @@ namespace NetworkOptimizer.Core.Tests.Helpers;
 
 public class NetworkUtilitiesTests
 {
+    #region IsIpv4ServiceContinuityAddress Tests
+
+    [Theory]
+    [InlineData("192.0.0.1", true)]
+    [InlineData("192.0.0.0", true)]
+    [InlineData("192.0.0.7", true)]
+    [InlineData(" 192.0.0.2 ", true)]
+    [InlineData("192.0.0.8", false)]
+    [InlineData("192.0.0.100", false)]
+    [InlineData("192.0.1.1", false)]
+    [InlineData("192.0.2.1", false)]
+    [InlineData("192.0.1", false)]
+    [InlineData("::ffff:192.0.0.1", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    [InlineData("not-an-ip", false)]
+    public void IsIpv4ServiceContinuityAddress_MatchesOnly192_0_0_0Slash29(string? ip, bool expected)
+    {
+        NetworkUtilities.IsIpv4ServiceContinuityAddress(ip).Should().Be(expected);
+    }
+
+    #endregion
+
     #region IsIpInSubnet(string, string?) Tests
 
     [Theory]

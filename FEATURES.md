@@ -385,6 +385,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Templates, including "UniFi Network JVM GC Thrash"
 - **Monitoring Interfaces** - reboot-safe gateway route to a modem or ONT behind the WAN (Gateway SSH)
   - Management VLAN, alias IP for duplicate-IP WANs, watchdog, SNAT
+  - UniFi 5G and LTE modems on a gateway WAN port (192.0.0.1) link here from Cellular setup, with their WAN and a gateway-local IP on the modem's link filled in
 
 ## Network Tools
 
