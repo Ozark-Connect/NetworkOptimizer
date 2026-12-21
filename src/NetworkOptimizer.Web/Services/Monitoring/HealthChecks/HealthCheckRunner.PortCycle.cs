@@ -20,18 +20,6 @@ public sealed partial class HealthCheckRunner
     /// <summary>A device UniFi Network showed upgrading holds every Disconnected check on the site this long.</summary>
     internal static readonly TimeSpan UpgradeHold = TimeSpan.FromMinutes(20);
 
-    /// <summary>How long a disabled port is given to report its link down.</summary>
-    private static readonly TimeSpan PortDownWait = TimeSpan.FromSeconds(60);
-
-    /// <summary>How long the link stays down once the switch reports it down.</summary>
-    private static readonly TimeSpan PortDownHold = TimeSpan.FromSeconds(5);
-
-    private static readonly TimeSpan PortPollInterval = TimeSpan.FromSeconds(3);
-
-    /// <summary>Waits between reads that confirm a restore; a read straight after a write can serve the old array.</summary>
-    private static readonly TimeSpan[] RestoreReadBackDelays =
-        [TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15)];
-
     /// <summary>A pending restore that failed is tried again this often.</summary>
     private static readonly TimeSpan PendingRestoreRetry = TimeSpan.FromSeconds(60);
 
@@ -39,9 +27,6 @@ public sealed partial class HealthCheckRunner
     private readonly ConcurrentDictionary<int, DateTime> _restoreTriedAt = new();
     private readonly ConcurrentDictionary<int, byte> _restoreAlerted = new();
     private DateTime? _upgradingSeenAt;
-
-    /// <summary>Outcome of one port cycle.</summary>
-    internal sealed record PortCycleResult(bool Ok, UpstreamPort? Port, bool WentDown, bool Restored, string? Error);
 
     private async Task RunDisconnectedAsync(HealthCheckDefinition check, CheckState state, CancellationToken ct)
     {
@@ -91,9 +76,9 @@ public sealed partial class HealthCheckRunner
     }
 
     /// <summary>
-    /// Disables the device's upstream switch port through UniFi Network, waits for the link to drop,
-    /// and restores the port's entry exactly as it was. The entry is saved to the check's row before
-    /// the disable is sent, so a failed restore, or a restart in between, is retried until it lands.
+    /// Bounces the link on the device's upstream port (<see cref="UpstreamPortBouncer"/>). The port's
+    /// entry is saved to the check's row before the disable, so a failed restore, or a restart in
+    /// between, is retried until it lands.
     /// </summary>
     private async Task<PortCycleResult> CycleUpstreamPortAsync(HealthCheckDefinition check, CancellationToken ct)
     {
@@ -104,71 +89,10 @@ public sealed partial class HealthCheckRunner
         var devices = await ListDevicesAsync(ct);
         if (devices == null) return new(false, null, false, false, "UniFi Network did not list the site's devices");
 
-        var wanted = Normalize(check.DeviceMac);
-        var device = devices.FirstOrDefault(d => !string.IsNullOrEmpty(d.Mac) && Normalize(d.Mac) == wanted);
-        if (device == null) return new(false, null, false, false, "UniFi Network does not list the device");
-
-        var (port, reason) = UpstreamPortCycle.Resolve(device, devices);
-        if (port == null) return new(false, null, false, false, reason);
-
-        var upstream = devices.First(d => Normalize(d.Mac) == Normalize(port.SwitchMac));
-        if (upstream.State != (int)UniFiDeviceState.Connected)
-            return new(false, port, false, false, $"{port.SwitchName} is not connected to UniFi Network, so it cannot take the change");
-
-        var sw = await client.GetDeviceAsync(port.SwitchMac, ct);
-        if (sw == null || string.IsNullOrEmpty(sw.Id)) return new(false, port, false, false, $"could not read {port.SwitchName} from UniFi Network");
-
-        var overrides = UpstreamPortCycle.ReadOverrides(sw);
-        var snapshot = UpstreamPortCycle.EntryFor(overrides, port.PortIdx)?.DeepClone() as JsonObject;
-        if (snapshot != null && UpstreamPortCycle.IsDisabled(snapshot))
-            return new(false, port, false, false, $"port {port.PortIdx} is disabled in UniFi Network, so it is left alone");
-
-        if (!_cyclesInFlight.TryAdd(check.Id, 0)) return new(false, port, false, false, "a port cycle is already running");
+        if (!_cyclesInFlight.TryAdd(check.Id, 0)) return new(false, null, false, false, "a port cycle is already running");
         try
         {
-            if (!await SavePendingAsync(check, port, snapshot, ct))
-                return new(false, port, false, false, "could not save the port's settings before disabling it, so it was not disabled");
-
-            var sent = false;
-            try
-            {
-                sent = await client.UpdateDevicePortOverridesAsync(sw.Id, UpstreamPortCycle.WithDisabled(overrides, port.PortIdx), ct);
-            }
-            catch (UniFiPermissionException ex)
-            {
-                // Refused outright, so nothing changed: no restore to chase.
-                await ClearPendingAsync(check, CancellationToken.None);
-                return new(false, port, false, false, ex.Message);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // The write may have landed even though the call failed; the restore below covers both.
-                _logger.LogWarning(ex, "Health check {Check}: disabling {Port} failed", check.Name, port.Display);
-            }
-            catch (OperationCanceledException) { }
-
-            _logger.LogInformation("Health check {Check}: disabled {Port} (accepted: {Sent})", check.Name, port.Display, sent);
-            _audit.Log(AuditEventBuilder.FromSystem(
-                AuditCategories.Action, AuditActions.HealthCheckRemedyRun,
-                outcome: sent ? AuditOutcomes.Success : AuditOutcomes.Failure,
-                targetType: "device", targetId: port.SwitchMac, targetName: port.SwitchName,
-                siteSlug: _isDefault ? null : _siteSlug,
-                details: new { check = check.Name, step = "disable port", port = port.PortIdx, before = snapshot?.ToJsonString() }));
-
-            var wentDown = sent && await WaitForPortDownAsync(client, port, ct);
-            if (wentDown)
-            {
-                try { await Task.Delay(PortDownHold, ct); }
-                catch (OperationCanceledException) { }
-            }
-
-            // Never on the caller's token: a shutdown mid-cycle must not leave the port disabled.
-            var restored = await RestorePortAsync(check, client, CancellationToken.None);
-            var error = !sent ? "UniFi Network refused to disable the port"
-                : !wentDown ? $"the switch never reported port {port.PortIdx} down within {PortDownWait.TotalSeconds:0} seconds"
-                : !restored ? $"port {port.PortIdx} was disabled but its settings did not read back restored yet; Network Optimizer keeps retrying"
-                : null;
-            return new(error == null, port, wentDown, restored, error);
+            return await new UpstreamPortBouncer(_logger, check.Name).BounceAsync(client, devices, check.DeviceMac, new CheckJournal(this, check), ct);
         }
         finally
         {
@@ -206,73 +130,38 @@ public sealed partial class HealthCheckRunner
         return false;
     }
 
-    private async Task<bool> WaitForPortDownAsync(UniFiApiClient client, UpstreamPort port, CancellationToken ct)
+    /// <summary>Writes back the port entry saved on the check's row, if one is pending.</summary>
+    private Task<bool> RestorePortAsync(HealthCheckDefinition check, UniFiApiClient client, CancellationToken ct)
     {
-        var deadline = DateTime.UtcNow + PortDownWait;
-        while (DateTime.UtcNow < deadline)
-        {
-            try { await Task.Delay(PortPollInterval, ct); }
-            catch (OperationCanceledException) { return false; }
-
-            var sw = await client.GetDeviceAsync(port.SwitchMac, ct);
-            if (sw != null && UpstreamPortCycle.PortUp(sw, port.PortIdx) == false) return true;
-        }
-        return false;
+        if (check.PortCyclePortIdx is not { } portIdx || string.IsNullOrEmpty(check.PortCycleSwitchMac)) return Task.FromResult(true);
+        var snapshot = string.IsNullOrEmpty(check.PortCycleOverrideJson) ? null : JsonNode.Parse(check.PortCycleOverrideJson) as JsonObject;
+        return new UpstreamPortBouncer(_logger, check.Name)
+            .RestoreAsync(client, new PendingPortRestore(check.PortCycleSwitchMac, portIdx, snapshot), new CheckJournal(this, check), ct);
     }
 
-    /// <summary>
-    /// Puts the pending port's entry back and confirms it reads back. Always writes once before
-    /// trusting a read: straight after the disable, a stale read can show the old array.
-    /// </summary>
-    private async Task<bool> RestorePortAsync(HealthCheckDefinition check, UniFiApiClient client, CancellationToken ct)
+    /// <summary>Keeps a bounce's saved port entry on the check's row and audits its writes as Network Optimizer.</summary>
+    private sealed class CheckJournal(HealthCheckRunner runner, HealthCheckDefinition check) : IPortBounceJournal
     {
-        if (check.PortCyclePortIdx is not { } portIdx || string.IsNullOrEmpty(check.PortCycleSwitchMac)) return true;
-        var switchMac = check.PortCycleSwitchMac;
-        var snapshot = string.IsNullOrEmpty(check.PortCycleOverrideJson) ? null : JsonNode.Parse(check.PortCycleOverrideJson) as JsonObject;
+        public Task<bool> SaveAsync(UpstreamPort port, JsonObject? snapshot, CancellationToken ct) =>
+            runner.SavePendingAsync(check, port, snapshot, ct);
 
-        for (var write = 0; write < 2; write++)
-        {
-            var sw = await client.GetDeviceAsync(switchMac, ct);
-            if (sw == null || string.IsNullOrEmpty(sw.Id))
-            {
-                _logger.LogWarning("Health check {Check}: could not read {Switch} to restore port {Port}", check.Name, switchMac, portIdx);
-                return false;
-            }
+        public Task ClearAsync(CancellationToken ct) => runner.ClearPendingAsync(check, ct);
 
-            bool sent;
-            try
-            {
-                sent = await client.UpdateDevicePortOverridesAsync(
-                    sw.Id, UpstreamPortCycle.WithRestored(UpstreamPortCycle.ReadOverrides(sw), portIdx, snapshot), ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Health check {Check}: restoring port {Port} on {Switch} failed", check.Name, portIdx, switchMac);
-                sent = false;
-            }
-            if (!sent) continue;
+        public void Disabled(UpstreamPort port, bool accepted, JsonObject? snapshot) =>
+            runner._audit.Log(AuditEventBuilder.FromSystem(
+                AuditCategories.Action, AuditActions.HealthCheckRemedyRun,
+                outcome: accepted ? AuditOutcomes.Success : AuditOutcomes.Failure,
+                targetType: "device", targetId: port.SwitchMac, targetName: port.SwitchName,
+                siteSlug: runner._isDefault ? null : runner._siteSlug,
+                details: new { check = check.Name, step = "disable port", port = port.PortIdx, before = snapshot?.ToJsonString() }));
 
-            foreach (var delay in RestoreReadBackDelays)
-            {
-                await Task.Delay(delay, ct);
-                var after = await client.GetDeviceAsync(switchMac, ct);
-                if (after != null && UpstreamPortCycle.IsRestored(UpstreamPortCycle.ReadOverrides(after), portIdx, snapshot))
-                {
-                    _logger.LogInformation("Health check {Check}: restored port {Port} on {Switch}", check.Name, portIdx, switchMac);
-                    _audit.Log(AuditEventBuilder.FromSystem(
-                        AuditCategories.Action, AuditActions.HealthCheckRemedyRun,
-                        outcome: AuditOutcomes.Success,
-                        targetType: "device", targetId: switchMac, targetName: after.Name,
-                        siteSlug: _isDefault ? null : _siteSlug,
-                        details: new { check = check.Name, step = "restore port", port = portIdx, restored = snapshot?.ToJsonString() }));
-                    await ClearPendingAsync(check, ct);
-                    return true;
-                }
-            }
-        }
-
-        _logger.LogWarning("Health check {Check}: port {Port} on {Switch} did not read back restored", check.Name, portIdx, switchMac);
-        return false;
+        public void Restored(string switchMac, string? switchName, int portIdx, JsonObject? snapshot) =>
+            runner._audit.Log(AuditEventBuilder.FromSystem(
+                AuditCategories.Action, AuditActions.HealthCheckRemedyRun,
+                outcome: AuditOutcomes.Success,
+                targetType: "device", targetId: switchMac, targetName: switchName,
+                siteSlug: runner._isDefault ? null : runner._siteSlug,
+                details: new { check = check.Name, step = "restore port", port = portIdx, restored = snapshot?.ToJsonString() }));
     }
 
     /// <summary>Retries a pending restore in the background, at most once a minute per check.</summary>

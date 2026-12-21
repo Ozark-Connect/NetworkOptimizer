@@ -201,7 +201,7 @@ public class UpstreamPortCycleTests
     public void Second_bounce_only_for_a_completed_disconnected_bounce(HealthCheckKind kind, bool firstOk, bool expected)
     {
         var check = new HealthCheckDefinition { Kind = kind, Remedy = HealthCheckRemedy.CycleUpstreamPort };
-        var first = new HealthCheckRunner.PortCycleResult(firstOk, null, firstOk, firstOk, firstOk ? null : "failed");
+        var first = new PortCycleResult(firstOk, null, firstOk, firstOk, firstOk ? null : "failed");
         HealthCheckRunner.NeedsSecondBounce(check, first).Should().Be(expected);
     }
 
