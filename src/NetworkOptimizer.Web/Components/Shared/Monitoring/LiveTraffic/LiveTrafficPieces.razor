@@ -3,9 +3,6 @@
     [Inject] protected SiteContextService SiteContext { get; set; } = default!;
     [Inject] protected IDisplayTimeZone DisplayTime { get; set; } = default!;
 
-    /// <summary>What a click on a value does. Defaults to nothing.</summary>
-    [Parameter] public LiveTrafficRowContext? Context { get; set; }
-
     /// <summary>The context in effect; a host page that draws pieces itself supplies its own.</summary>
     protected virtual LiveTrafficRowContext Ctx => Context ?? LiveTrafficRowContext.Inert;
 
