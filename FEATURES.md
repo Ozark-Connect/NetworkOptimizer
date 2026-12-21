@@ -359,6 +359,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Cellular Signal History** - RSRP, RSRQ, SNR, and signal quality per band and per modem
 - Carrier, band, bandwidth, cell ID, roaming, module, and firmware
 - LTE and NR5G tracked separately in NSA dual-connectivity mode
+- A UniFi cellular modem on a gateway WAN port (192.0.0.1): polled through an [On-Site Agent](#on-site-agent) on the gateway, or from the server through a Monitoring Interface
 
 ### Starlink Stats
 
@@ -385,7 +386,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Templates, including "UniFi Network JVM GC Thrash"
 - **Monitoring Interfaces** - reboot-safe gateway route to a modem or ONT behind the WAN (Gateway SSH)
   - Management VLAN, alias IP for duplicate-IP WANs, watchdog, SNAT
-  - UniFi 5G and LTE modems on a gateway WAN port (192.0.0.1) link here from Cellular setup, with their WAN and a gateway-local IP on the modem's link filled in
+  - A UniFi cellular modem on a gateway WAN port (192.0.0.1) links here from Cellular setup, with its WAN and a gateway-local IP on the modem's link filled in
 
 ## Network Tools
 

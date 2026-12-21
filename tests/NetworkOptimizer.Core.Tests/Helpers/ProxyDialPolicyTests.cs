@@ -17,6 +17,12 @@ public class ProxyDialPolicyTests
     // IPv6 unique-local and link-local
     [InlineData("fd00::1", true)]
     [InlineData("fe80::1", true)]
+    // A cellular modem on a gateway WAN port (RFC 7335 link), and nothing past the /29
+    [InlineData("192.0.0.1", true)]
+    [InlineData("192.0.0.7", true)]
+    [InlineData("192.0.0.9", false)]
+    [InlineData("192.0.0.170", false)]
+    [InlineData("192.0.2.1", false)]
     // Public
     [InlineData("203.0.113.5", false)]
     [InlineData("8.8.8.8", false)]
@@ -41,6 +47,7 @@ public class ProxyDialPolicyTests
         // A public IPv4 must not slip through as ::ffff:a.b.c.d
         ProxyDialPolicy.SiteLocal.IsAllowed(IPAddress.Parse("::ffff:203.0.113.5")).Should().BeFalse();
         ProxyDialPolicy.SiteLocal.IsAllowed(IPAddress.Parse("::ffff:192.168.1.10")).Should().BeTrue();
+        ProxyDialPolicy.SiteLocal.IsAllowed(IPAddress.Parse("::ffff:192.0.0.1")).Should().BeTrue();
     }
 
     [Fact]
