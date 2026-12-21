@@ -7,6 +7,14 @@ namespace NetworkOptimizer.Core.Tests.Helpers;
 public class DisplayFormattersTests
 {
     [Theory]
+    [InlineData(new int[0], "")]
+    [InlineData(new[] { 6 }, "6")]
+    [InlineData(new[] { 5, 2, 4, 3, 3 }, "2-5")]
+    [InlineData(new[] { 1, 2, 5, 8, 9, 10 }, "1-2, 5, 8-10")]
+    public void FormatNumberRanges_CollapsesConsecutiveNumbers(int[] numbers, string expected) =>
+        DisplayFormatters.FormatNumberRanges(numbers).Should().Be(expected);
+
+    [Theory]
     [InlineData(0.0, "0")]
     [InlineData(0.03, "<0.1")]
     [InlineData(0.05, "0.1")]

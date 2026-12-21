@@ -6,6 +6,15 @@ namespace NetworkOptimizer.Core.Helpers;
 /// </summary>
 public static class DisplayFormatters
 {
+    /// <summary>
+    /// Collapses consecutive numbers into ranges: "2-5, 8". Order and duplicates do not matter; empty gives "".
+    /// </summary>
+    public static string FormatNumberRanges(IEnumerable<int> numbers) =>
+        string.Join(", ", numbers.Distinct().Order()
+            .Select((n, i) => (Number: n, Run: n - i))
+            .GroupBy(x => x.Run, x => x.Number)
+            .Select(g => g.First() == g.Last() ? $"{g.First()}" : $"{g.First()}-{g.Last()}"));
+
     /// <summary>A negotiated link rate as the app shows it: "1000 Mbps" below 1 Gbps steps, "2.5 Gbps" above.</summary>
     public static string FormatLinkSpeed(int mbps) =>
         mbps >= 1000

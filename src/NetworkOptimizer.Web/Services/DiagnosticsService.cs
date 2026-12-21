@@ -25,6 +25,7 @@ public class DiagnosticsService
     private readonly SiteContextService _siteContext;
     private readonly Licensing.LicenseStateService _licenseState;
     private readonly Ssh.GatewayShaperProbeService _shaperProbe;
+    private readonly Ssh.GatewayFastRoamingProbeService _fastRoamingProbe;
     private readonly Storage.Services.MonitoringInfluxClient _influx;
 
     public DiagnosticsService(
@@ -37,6 +38,7 @@ public class DiagnosticsService
         SiteContextService siteContext,
         Licensing.LicenseStateService licenseState,
         Ssh.GatewayShaperProbeService shaperProbe,
+        Ssh.GatewayFastRoamingProbeService fastRoamingProbe,
         Storage.Services.MonitoringInfluxClient influx)
     {
         _influx = influx;
@@ -49,6 +51,7 @@ public class DiagnosticsService
         _cache = cache;
         _loggerFactory = loggerFactory;
         _shaperProbe = shaperProbe;
+        _fastRoamingProbe = fastRoamingProbe;
     }
 
     /// <summary>
@@ -118,9 +121,10 @@ public class DiagnosticsService
             // the rest of the fetches and returns nothing at all when the gateway can't be read
             // over SSH.
             var shaperTask = ProbeWanShapersAsync(networksTask, options);
+            var fastRoamingTask = ReadFastRoamingAsync(_connectionService.Client, devicesTask, options);
 
             await Task.WhenAll(devicesTask, clientsTask, networksTask, portProfilesTask, clientHistoryTask,
-                settingsTask, qosRulesTask, wanEnrichedTask, shaperTask);
+                settingsTask, qosRulesTask, wanEnrichedTask, shaperTask, fastRoamingTask);
 
             var devices = await devicesTask;
             var clients = await clientsTask;
@@ -131,6 +135,7 @@ public class DiagnosticsService
             using var qosRulesDoc = await qosRulesTask;
             using var wanEnrichedDoc = await wanEnrichedTask;
             var wanShaperStates = await shaperTask;
+            var (wlans, fastRoamingState) = await fastRoamingTask;
 
             _logger.LogInformation(
                 "Fetched data for diagnostics: {DeviceCount} devices, {ClientCount} clients, " +
@@ -159,7 +164,8 @@ public class DiagnosticsService
             var wanLinkSpeedHistory = await ReadWanLinkSpeedHistoryAsync(devices, options);
 
             var result = engine.RunDiagnostics(clients, devices, portProfiles, networks, options, clientHistory,
-                settingsDoc, qosRulesDoc, wanEnrichedDoc, wanShaperStates, wanLinkSpeedHistory);
+                settingsDoc, qosRulesDoc, wanEnrichedDoc, wanShaperStates, wanLinkSpeedHistory,
+                wlans, fastRoamingState);
 
             // Cache the result
             _cache.Set(CacheKeyLastResult, result);
@@ -210,6 +216,28 @@ public class DiagnosticsService
         }
 
         return await _shaperProbe.RunAsync();
+    }
+
+    /// <summary>
+    /// The WLANs and, only when the wiring can be affected, the gateway's switch rules for the Fast Roaming check.
+    /// A failure skips the check, never the run.
+    /// </summary>
+    private async Task<(List<UniFi.Models.UniFiWlanConfig>? Wlans, FastRoamingGatewayState? State)> ReadFastRoamingAsync(
+        UniFi.UniFiApiClient client, Task<List<UniFi.Models.UniFiDeviceResponse>> devicesTask, DiagnosticsOptions? options)
+    {
+        if (!(options?.RunPerformanceAnalyzer ?? true)) return (null, null);
+        var devices = await devicesTask;
+        try
+        {
+            var wlans = await client.GetWlanConfigurationsAsync();
+            var interfaces = Diagnostics.Analyzers.FastRoamingPathAnalyzer.InterfacesToRead(devices, wlans);
+            return (wlans, await _fastRoamingProbe.RunAsync(interfaces));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "WLAN configurations unavailable for the Fast Roaming check");
+            return (null, null);
+        }
     }
 
     /// <summary>

@@ -92,6 +92,10 @@ public class DiagnosticsEngine
     /// Per gateway WAN port, how often it dropped below its usual speed. Null or empty when no
     /// history is recorded, which skips that check.
     /// </param>
+    /// <param name="wlans">WLAN configurations for the Fast Roaming check. Null skips it.</param>
+    /// <param name="fastRoamingGatewayState">
+    /// The gateway's switch rules for 802.11r key frames, read over SSH. Null when they could not be read.
+    /// </param>
     /// <returns>Complete diagnostics result</returns>
     public DiagnosticsResult RunDiagnostics(
         IEnumerable<UniFiClientResponse> clients,
@@ -104,7 +108,9 @@ public class DiagnosticsEngine
         JsonDocument? qosRulesData = null,
         JsonDocument? wanEnrichedData = null,
         List<WanShaperState>? wanShaperStates = null,
-        IReadOnlyList<WanLinkSpeedHistory>? wanLinkSpeedHistory = null)
+        IReadOnlyList<WanLinkSpeedHistory>? wanLinkSpeedHistory = null,
+        IReadOnlyList<UniFiWlanConfig>? wlans = null,
+        FastRoamingGatewayState? fastRoamingGatewayState = null)
     {
         options ??= new DiagnosticsOptions();
         var stopwatch = Stopwatch.StartNew();
@@ -203,6 +209,9 @@ public class DiagnosticsEngine
                     portProfiles: profileList,
                     wanShaperStates: wanShaperStates,
                     wanLinkSpeedHistory: wanLinkSpeedHistory);
+                if (options.RunPerformanceAnalyzer)
+                    result.PerformanceIssues.AddRange(
+                        FastRoamingPathAnalyzer.Analyze(deviceList, wlans, fastRoamingGatewayState));
                 result.CellularWanDetected = _performanceAnalyzer.CellularWanDetected;
                 _logger?.LogDebug("Performance Analyzer found {Count} issues", result.PerformanceIssues.Count);
             }
