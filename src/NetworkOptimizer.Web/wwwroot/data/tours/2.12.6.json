@@ -2,7 +2,7 @@
   "id": "2.12.6",
   "kind": "whats-new",
   "title": "What's new in v2.12.6",
-  "summary": "Health checks that bring back a device stuck offline by bouncing its switch or gateway port link",
+  "summary": "Health checks for devices stuck offline",
   "steps": [
     {
       "id": "health-check-bounce-link",
