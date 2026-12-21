@@ -144,9 +144,11 @@ public static class UpstreamPortCycle
     {
         var node = o["port_idx"];
         if (node == null) return null;
+        // Whatever shape the console sends, an unreadable port_idx matches no port rather than throwing.
         return node.GetValueKind() switch
         {
-            JsonValueKind.Number => node.GetValue<int>(),
+            JsonValueKind.Number when node.AsValue().TryGetValue<int>(out var i) => i,
+            JsonValueKind.Number when node.AsValue().TryGetValue<double>(out var d) && d == Math.Floor(d) && d is >= 0 and <= int.MaxValue => (int)d,
             JsonValueKind.String when int.TryParse(node.GetValue<string>(), out var n) => n,
             _ => null,
         };

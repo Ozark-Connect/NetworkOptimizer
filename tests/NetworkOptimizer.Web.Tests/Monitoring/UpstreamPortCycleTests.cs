@@ -175,6 +175,14 @@ public class UpstreamPortCycleTests
     }
 
     [Fact]
+    public void Port_idx_in_any_shape_matches_or_is_skipped_never_throws()
+    {
+        var overrides = Array("""[{"port_idx":7.0},{"port_idx":7.5},{"port_idx":"x"},{"port_idx":null},{"port_idx":true},{}]""");
+        UpstreamPortCycle.EntryFor(overrides, 7).Should().BeSameAs((JsonObject)overrides[0]!);
+        UpstreamPortCycle.EntryFor(overrides, 8).Should().BeNull();
+    }
+
+    [Fact]
     public void Remedy_fits_switches_and_aps_but_never_a_gateway_or_an_ssh_remedy_on_a_disconnected_check()
     {
         HealthCheckRemedies.SupportedOn(HealthCheckRemedy.CycleUpstreamPort, DeviceType.Switch).Should().BeTrue();
