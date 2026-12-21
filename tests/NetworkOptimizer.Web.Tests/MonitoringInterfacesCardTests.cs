@@ -39,6 +39,25 @@ public class MonitoringInterfacesCardTests
         (wan?.PhysicalIfName).Should().Be(expectedIf);
     }
 
+    [Theory]
+    [InlineData("192.0.0.1", "192.0.0.1")]
+    [InlineData(" 192.0.0.7 ", "192.0.0.7")]
+    [InlineData("192.0", "192.0.0.1")]
+    [InlineData("192.0.", "192.0.0.1")]
+    [InlineData("192.0.0", "192.0.0.1")]
+    [InlineData("192.0.0.", "192.0.0.1")]
+    [InlineData("192.", null)]
+    [InlineData("192.0.2.5", null)]
+    [InlineData("192.0.0.12", null)]
+    [InlineData("192.0.0.9", null)]
+    [InlineData("192.168.1.1", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void WanPortModemHost_MatchesTheLinkAndItsTypedPrefix(string? typed, string? expected)
+    {
+        MonitoringInterfacesCard.WanPortModemHost(typed).Should().Be(expected);
+    }
+
     [Fact]
     public void SuggestWanPortModemLocalIp_StartsAtTheTopOfTheLink()
     {
