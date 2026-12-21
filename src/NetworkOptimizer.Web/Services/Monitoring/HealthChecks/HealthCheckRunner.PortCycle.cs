@@ -176,6 +176,36 @@ public sealed partial class HealthCheckRunner
         }
     }
 
+    /// <summary>How long a device gets to reconnect after a bounce before the link is bounced again.</summary>
+    internal static readonly TimeSpan SecondBounceWait = TimeSpan.FromMinutes(2);
+
+    private static readonly TimeSpan ReconnectPollInterval = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// A wedged uplink PHY sometimes needs two bounces to retrain, so a Disconnected check whose
+    /// first bounce completed gets one more if the device stays down.
+    /// </summary>
+    internal static bool NeedsSecondBounce(HealthCheckDefinition check, PortCycleResult first) =>
+        check.Kind == HealthCheckKind.Disconnected && first.Ok;
+
+    /// <summary>Waits up to <see cref="SecondBounceWait"/> for UniFi Network to list the device as connected.</summary>
+    private async Task<bool> CameBackAsync(HealthCheckDefinition check, CancellationToken ct)
+    {
+        var wanted = Normalize(check.DeviceMac);
+        var deadline = DateTime.UtcNow + SecondBounceWait;
+        while (DateTime.UtcNow < deadline)
+        {
+            try { await Task.Delay(ReconnectPollInterval, ct); }
+            catch (OperationCanceledException) { return true; }
+
+            _devicesLoadedAt = DateTime.MinValue;
+            var devices = await ListDevicesAsync(ct);
+            var device = devices?.FirstOrDefault(d => !string.IsNullOrEmpty(d.Mac) && Normalize(d.Mac) == wanted);
+            if (device?.State == (int)UniFiDeviceState.Connected) return true;
+        }
+        return false;
+    }
+
     private async Task<bool> WaitForPortDownAsync(UniFiApiClient client, UpstreamPort port, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + PortDownWait;
