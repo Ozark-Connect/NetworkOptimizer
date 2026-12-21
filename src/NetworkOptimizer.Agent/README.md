@@ -919,7 +919,8 @@ change them:
 
 - **Site-local proxy fence (built in, always on).** The tunnel's TCP proxy
   refuses to dial anything that is not a site-local address (RFC1918, IPv6
-  unique-local, IPv6 link-local). Everything the proxy legitimately reaches -
+  unique-local, IPv6 link-local, and 192.0.0.0/29, where a UniFi cellular modem
+  on a gateway WAN port answers). Everything the proxy legitimately reaches -
   the UniFi Console, gateway/device SSH, modem/ONT/hotspot status pages - is
   site-local, so normal setups never notice. What it closes is the quiet abuse
   a compromised central server would otherwise get for free: using your site
