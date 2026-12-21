@@ -35,6 +35,9 @@ public class HealthCheckDefinition
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>What the check reads: a command's output over SSH, or the device's connection state in UniFi Network.</summary>
+    public HealthCheckKind Kind { get; set; } = HealthCheckKind.Command;
+
     /// <summary>Seconds between runs. Floor 30.</summary>
     public int IntervalSeconds { get; set; } = 60;
 
@@ -110,6 +113,34 @@ public class HealthCheckDefinition
 
     /// <summary>When a UniFi Network listing last changed the last-known fields.</summary>
     public DateTime? LastKnownAt { get; set; }
+
+    /// <summary>
+    /// The switch whose port a <see cref="HealthCheckRemedy.CycleUpstreamPort"/> remedy disabled and has
+    /// not yet restored. Set before the disable is sent, cleared once the restore reads back, so a
+    /// restart in between still restores the port.
+    /// </summary>
+    [MaxLength(50)]
+    public string? PortCycleSwitchMac { get; set; }
+
+    /// <summary>The disabled port's <c>port_idx</c>; non-null while a restore is pending.</summary>
+    public int? PortCyclePortIdx { get; set; }
+
+    /// <summary>The port's <c>port_overrides</c> entry before the disable, as JSON; null when it had none.</summary>
+    [MaxLength(8000)]
+    public string? PortCycleOverrideJson { get; set; }
+
+    /// <summary>When the pending port cycle disabled the port.</summary>
+    public DateTime? PortCycleStartedAt { get; set; }
+}
+
+/// <summary>What a health check reads.</summary>
+public enum HealthCheckKind
+{
+    /// <summary>A command run on the device over SSH.</summary>
+    Command = 0,
+
+    /// <summary>Minutes UniFi Network has listed the device as disconnected; 0 while it is connected.</summary>
+    Disconnected = 1,
 }
 
 /// <summary>How a health check reads its value out of the command output.</summary>
@@ -150,4 +181,10 @@ public enum HealthCheckRemedy
 
     /// <summary><c>reboot</c>.</summary>
     RebootDevice = 3,
+
+    /// <summary>
+    /// Disables the device's upstream switch port through UniFi Network, then restores that port's
+    /// configuration as it was. A link down/up, never a PoE power-cycle.
+    /// </summary>
+    CycleUpstreamPort = 4,
 }

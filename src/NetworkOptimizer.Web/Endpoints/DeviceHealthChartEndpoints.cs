@@ -247,6 +247,7 @@ public static class DeviceHealthChartEndpoints
             "RestartService" => "restarted service",
             "KillProcess" => "killed process",
             "RebootDevice" => "rebooted",
+            "CycleUpstreamPort" => "bounced the link",
             _ => "action",
         };
         return string.IsNullOrWhiteSpace(checkName) ? $"Health check {did}" : $"{checkName}: {did}";

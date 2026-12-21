@@ -255,7 +255,7 @@
                                                                                         <span class="status-badge status-neutral snmp-device-type">Off</span>
                                                                                     }
                                                                                 </td>
-                                                                                <td class="hide-mobile">@HealthCheckEvaluation.DescribeCondition(check.Operator, check.Threshold)@(check.ConsecutiveSamples > 1 ? $", {check.ConsecutiveSamples} in a row" : "")</td>
+                                                                                <td class="hide-mobile">@HealthCheckEvaluation.DescribeCondition(check)@(check.Kind == HealthCheckKind.Command && check.ConsecutiveSamples > 1 ? $", {check.ConsecutiveSamples} in a row" : "")</td>
                                                                                 <td class="hide-mobile">@ThenLabel(check)</td>
                                                                                 <td>
                                                                                     <span class="status-badge @StatusClass(status)" data-tooltip-wrap data-tooltip="@StatusTooltip(status)">@StatusText(status)</span>
@@ -279,11 +279,23 @@
                                                             <p class="text-muted" style="margin: 0.5rem 0;">No health checks on this device. Add one to watch something UniFi doesn't, and act on it.</p>
                                                         }
 
+                                                        @if (!_showCheckForm && !string.IsNullOrEmpty(_checkError))
+                                                        {
+                                                            <p class="snmp-save-error" style="margin: 0.5rem 0;">@_checkError</p>
+                                                        }
+
                                                         @if (_showCheckForm && _editCheck != null)
                                                         {
                                                             <div class="snmp-add-oid-form" @onclick:stopPropagation="true">
                                                                 <div class="form-row">
-                                                                    @if (_editCheck.Id == 0)
+                                                                    <div class="form-group">
+                                                                        <label class="form-label">What to check</label>
+                                                                        <select class="form-control" value="@_editCheck.Kind" @onchange="e => SetKind(d, e.Value?.ToString())">
+                                                                            <option value="@HealthCheckKind.Command">A command over SSH</option>
+                                                                            <option value="@HealthCheckKind.Disconnected">Disconnected in UniFi Network</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    @if (_editCheck.Id == 0 && _editCheck.Kind == HealthCheckKind.Command)
                                                                     {
                                                                         <div class="form-group">
                                                                             <label class="form-label">Start from</label>
@@ -318,6 +330,18 @@
                                                                     </div>
                                                                 }
 
+                                                                @if (_editCheck.Kind == HealthCheckKind.Disconnected)
+                                                                {
+                                                                    <div class="form-row">
+                                                                        <div class="form-group">
+                                                                            <label class="form-label">Minutes disconnected</label>
+                                                                            <input type="number" class="form-control" min="1" step="any" @bind="_editCheck.Threshold" />
+                                                                            <small class="form-help">Fires once UniFi Network has listed the device as disconnected this long. A firmware rollout, a planned restart, or an upgrade UniFi Network is running holds it.</small>
+                                                                        </div>
+                                                                    </div>
+                                                                }
+                                                                else
+                                                                {
                                                                 <div class="form-group">
                                                                     <label class="form-label">What to run</label>
                                                                     <textarea class="form-control" rows="3" @bind="_editCheck.Command" placeholder="e.g. df /data | awk 'NR==2 {print $5}'"></textarea>
@@ -360,6 +384,8 @@
                                                                     </div>
                                                                 </div>
 
+                                                                }
+
                                                                 <div class="form-row">
                                                                     <div class="form-group">
                                                                         <label class="form-label">Then</label>
@@ -389,6 +415,28 @@
                                                                             }
                                                                         </div>
                                                                     </div>
+                                                                    @if (_editCheck.Remedy == HealthCheckRemedy.CycleUpstreamPort)
+                                                                    {
+                                                                        <div class="form-group">
+                                                                            <label class="form-label">Upstream port</label>
+                                                                            @if (_upstream?.Port is { } upstreamPort)
+                                                                            {
+                                                                                <input type="text" class="form-control" value="@upstreamPort.Display" readonly />
+                                                                                @if (_editCheck.Kind != HealthCheckKind.Disconnected && _upstream.CutOff is { } cutOff)
+                                                                                {
+                                                                                    <small class="form-help">@cutOff</small>
+                                                                                }
+                                                                                else
+                                                                                {
+                                                                                    <small class="form-help">Disabled through UniFi Network until the link drops, then restored with its settings exactly as they were.</small>
+                                                                                }
+                                                                            }
+                                                                            else
+                                                                            {
+                                                                                <small class="form-help">@(_upstream?.Reason ?? "Looking up the upstream port...")</small>
+                                                                            }
+                                                                        </div>
+                                                                    }
                                                                     @if (HealthCheckRemedies.NeedsArgument(_editCheck.Remedy))
                                                                     {
                                                                         <div class="form-group">
@@ -403,10 +451,13 @@
                                                                         <label class="form-label">Run every (seconds)</label>
                                                                         <input type="number" class="form-control" min="30" @bind="_editCheck.IntervalSeconds" />
                                                                     </div>
-                                                                    <div class="form-group">
-                                                                        <label class="form-label">Command timeout (seconds)</label>
-                                                                        <input type="number" class="form-control" min="5" max="120" @bind="_editCheck.TimeoutSeconds" />
-                                                                    </div>
+                                                                    @if (_editCheck.Kind == HealthCheckKind.Command)
+                                                                    {
+                                                                        <div class="form-group">
+                                                                            <label class="form-label">Command timeout (seconds)</label>
+                                                                            <input type="number" class="form-control" min="5" max="120" @bind="_editCheck.TimeoutSeconds" />
+                                                                        </div>
+                                                                    }
                                                                     <div class="form-group">
                                                                         <label class="form-label">Wait between actions (seconds)</label>
                                                                         <input type="number" class="form-control" min="60" @bind="_editCheck.RemedyCooldownSeconds" />
@@ -419,10 +470,13 @@
                                                                 </div>
 
                                                                 <div class="form-row">
+                                                                    @if (_editCheck.Kind == HealthCheckKind.Command)
+                                                                    {
                                                                     <div class="form-group">
                                                                         <label class="form-label">Not applicable when output matches <span class="tooltip-icon tooltip-icon-sm" data-tooltip="For a check that only makes sense on some devices. Have the command print a marker when there is nothing to check, and put a pattern for that marker here: a run whose output matches records nothing and fires nothing, instead of failing. The JVM template prints NA on a gateway with no local Network application and uses ^NA$. Leave this empty to treat an empty output the same way.">?</span></label>
                                                                         <input type="text" class="form-control" @bind="_editCheck.NotApplicablePattern" placeholder="Regular expression, e.g. ^NA$" />
                                                                     </div>
+                                                                    }
                                                                     <div class="form-group">
                                                                         <label class="form-label">Stored as field</label>
                                                                         <input type="text" class="form-control" @bind="_editCheck.FieldName" placeholder="Derived from the name" />
@@ -433,13 +487,13 @@
                                                                 {
                                                                     <div class="form-group">
                                                                         <div class="snmp-test-result @(TestResultClass(_checkTest))">
-                                                                            <strong>@TestVerdict(_checkTest)</strong>
+                                                                            <strong>@TestVerdict(_editCheck, _checkTest)</strong>
                                                                             @if (_checkTest.ExitCode.HasValue)
                                                                             {
                                                                                 <span> (exit code @_checkTest.ExitCode)</span>
                                                                             }
                                                                         </div>
-                                                                        @if (_checkTest.Ran)
+                                                                        @if (_checkTest.Ran && _editCheck.Kind == HealthCheckKind.Command)
                                                                         {
                                                                             <pre class="gateway-diag-raw">@(string.IsNullOrWhiteSpace(_checkTest.Output) ? "(no output)" : _checkTest.Output)</pre>
                                                                         }
@@ -510,6 +564,7 @@
     private bool _testingCheck;
     private string? _checkError;
     private HealthCheckRunResult? _checkTest;
+    private UpstreamPortLookup? _upstream;
 
     /// <summary>
     /// Whether either form is holding work the user would lose. The page checks this before
@@ -629,6 +684,30 @@
         _checkError = null;
         _checkTest = null;
         _showCheckForm = true;
+        await LoadUpstreamAsync(device.Mac);
+    }
+
+    private async Task LoadUpstreamAsync(string mac)
+    {
+        _upstream = null;
+        try { _upstream = await HealthChecks.GetUpstreamPortAsync(mac); }
+        catch (Exception ex) { _upstream = new UpstreamPortLookup(null, ex.InnerException?.Message ?? ex.Message); }
+    }
+
+    /// <summary>Switches what the check reads. A disconnected device cannot take an SSH remedy, and templates are command checks.</summary>
+    private void SetKind(SnmpDeviceStatus device, string? value)
+    {
+        if (_editCheck == null || !Enum.TryParse<HealthCheckKind>(value, out var kind) || kind == _editCheck.Kind) return;
+        _editCheck.Kind = kind;
+        _checkTest = null;
+        if (kind == HealthCheckKind.Disconnected)
+        {
+            _selectedTemplateId = string.Empty;
+            _selectedTemplate = null;
+            _editCheck.TemplateId = null;
+            if (_editCheck.Threshold < 1) _editCheck.Threshold = 10;
+            if (!HealthCheckRemedies.FitsKind(_editCheck.Remedy, kind)) _editCheck.Remedy = HealthCheckRemedy.None;
+        }
     }
 
     private async Task EditCheck(SnmpDeviceStatus device, HealthCheckDefinition check)
@@ -644,13 +723,14 @@
             ConsecutiveSamples = check.ConsecutiveSamples, NotApplicablePattern = check.NotApplicablePattern,
             AlertEnabled = check.AlertEnabled, AlertSeverity = check.AlertSeverity, Remedy = check.Remedy,
             RemedyArg = check.RemedyArg, RemedyCooldownSeconds = check.RemedyCooldownSeconds,
-            RemedyMaxPerDay = check.RemedyMaxPerDay, Description = check.Description,
+            RemedyMaxPerDay = check.RemedyMaxPerDay, Description = check.Description, Kind = check.Kind,
         };
         _selectedTemplateId = check.TemplateId ?? string.Empty;
         _selectedTemplate = _templates.FirstOrDefault(t => string.Equals(t.Id, check.TemplateId, StringComparison.OrdinalIgnoreCase));
         _checkError = null;
         _checkTest = null;
         _showCheckForm = true;
+        await LoadUpstreamAsync(device.Mac);
     }
 
     private void ApplyTemplate(SnmpDeviceStatus device, string? templateId)
@@ -674,9 +754,10 @@
 
     private IEnumerable<HealthCheckRemedy> AvailableRemedies(SnmpDeviceStatus device)
     {
-        foreach (var remedy in new[] { HealthCheckRemedy.None, HealthCheckRemedy.RestartService, HealthCheckRemedy.KillProcess, HealthCheckRemedy.RebootDevice })
+        foreach (var remedy in new[] { HealthCheckRemedy.None, HealthCheckRemedy.RestartService, HealthCheckRemedy.KillProcess, HealthCheckRemedy.RebootDevice, HealthCheckRemedy.CycleUpstreamPort })
         {
             if (!HealthCheckRemedies.SupportedOn(remedy, device.DeviceType)) continue;
+            if (_editCheck != null && !HealthCheckRemedies.FitsKind(remedy, _editCheck.Kind)) continue;
             if (_selectedTemplate != null && !_selectedTemplate.Allows(remedy)) continue;
             yield return remedy;
         }
@@ -780,9 +861,17 @@
     private static string TestResultClass(HealthCheckRunResult r) =>
         !r.Ran ? "snmp-test-error" : r.Failing ? "snmp-test-error" : "snmp-test-success";
 
-    private static string TestVerdict(HealthCheckRunResult r)
+    private static string TestVerdict(HealthCheckDefinition check, HealthCheckRunResult r)
     {
         if (!r.Ran) return r.Error ?? "Did not run.";
+        if (check.Kind == HealthCheckKind.Disconnected)
+        {
+            if (r.NotApplicable) return $"Not counted: {r.Output}.";
+            if (r.Value is not > 0) return "UniFi Network lists the device as connected: OK.";
+            return r.Failing
+                ? $"Disconnected for {r.Value.Value:0.#} minutes: this would count as failing."
+                : $"Disconnected for {r.Value.Value:0.#} minutes: not long enough to fire yet.";
+        }
         if (r.NotApplicable) return "Not applicable on this device (the output matched the not-applicable rule). Nothing would be recorded.";
         if (r.Value is null) return "Ran, but no value could be read from the output. Check \"What to look for\".";
         return r.Failing

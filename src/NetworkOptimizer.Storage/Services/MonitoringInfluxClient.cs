@@ -2595,7 +2595,7 @@ from(bucket: {FluxLiteral.Quote(_longtermBucket)})
     /// <param name="deviceType">Device type, matching the <c>device_health</c> tag values.</param>
     /// <param name="checkName">Display name of the check.</param>
     /// <param name="fieldName">The check's field name, so the mark lands on its own chart.</param>
-    /// <param name="remedy">Remedy that ran (RestartService, KillProcess, RebootDevice).</param>
+    /// <param name="remedy">Remedy that ran (RestartService, KillProcess, RebootDevice, CycleUpstreamPort).</param>
     /// <param name="severity">warning when it ran, critical when it failed to run.</param>
     /// <param name="detail">One sentence for the tooltip.</param>
     /// <param name="value">The reading that tripped the check.</param>

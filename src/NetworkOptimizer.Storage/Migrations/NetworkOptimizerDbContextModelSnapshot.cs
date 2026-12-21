@@ -2632,6 +2632,9 @@ namespace NetworkOptimizer.Storage.Migrations
                     b.Property<int>("IntervalSeconds")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("LastKnownAt")
                         .HasColumnType("TEXT");
 
@@ -2666,6 +2669,20 @@ namespace NetworkOptimizer.Storage.Migrations
 
                     b.Property<string>("ParserArg")
                         .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PortCycleOverrideJson")
+                        .HasMaxLength(8000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PortCyclePortIdx")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("PortCycleStartedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PortCycleSwitchMac")
+                        .HasMaxLength(50)
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Remedy")
