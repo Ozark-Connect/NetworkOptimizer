@@ -382,7 +382,9 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Custom OID Polling** - poll any OID per device or interface, as integer, float, or string
 - **Custom Health Checks** - run a command on a device over SSH and act on the result (Device SSH)
   - Parse a number, a regex group, a line count, or the exit code against a threshold
-  - Alert, restart a service, kill a process, or reboot the device, with cooldown and daily cap
+  - Or watch a device disconnected in UniFi Network for a set number of minutes, held during firmware rollouts, planned restarts, and upgrades UniFi Network runs
+  - Alert, restart a service, kill a process, reboot the device, or cycle its upstream switch port, with cooldown and daily cap
+  - Cycle the upstream port: detects the switch and port the device uplinks to, disables it through UniFi Network until the link drops, then restores the port's settings exactly as they were
   - Templates, including "UniFi Network JVM GC Thrash"
 - **Monitoring Interfaces** - reboot-safe gateway route to a modem or ONT behind the WAN (Gateway SSH)
   - Management VLAN, alias IP for duplicate-IP WANs, watchdog, SNAT
