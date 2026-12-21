@@ -34,11 +34,11 @@ internal interface IPortBounceJournal
 /// </summary>
 internal sealed class UpstreamPortBouncer
 {
-    /// <summary>How long a disabled port is given to report its link down.</summary>
+    /// <summary>How long the switch is given to apply the disable.</summary>
     internal static readonly TimeSpan PortDownWait = TimeSpan.FromSeconds(60);
 
-    /// <summary>How long the link stays down once the switch reports it down.</summary>
-    private static readonly TimeSpan PortDownHold = TimeSpan.FromSeconds(5);
+    /// <summary>How long the port stays disabled once the switch has applied it.</summary>
+    private static readonly TimeSpan PortDownHold = TimeSpan.FromSeconds(15);
 
     private static readonly TimeSpan PortPollInterval = TimeSpan.FromSeconds(3);
 
@@ -70,8 +70,15 @@ internal sealed class UpstreamPortBouncer
 
         var (port, reason) = UpstreamPortCycle.Resolve(device, devices);
         if (port == null) return new(false, null, false, false, reason);
+        return await BounceAsync(client, devices, port, journal, ct);
+    }
 
-        var upstream = devices.First(d => UpstreamPortCycle.SameMac(d.Mac, port.SwitchMac));
+    /// <summary>Bounces the link on one resolved switch or gateway port.</summary>
+    public async Task<PortCycleResult> BounceAsync(
+        UniFiApiClient client, IReadOnlyList<DiscoveredDevice> devices, UpstreamPort port, IPortBounceJournal journal, CancellationToken ct)
+    {
+        var upstream = devices.FirstOrDefault(d => UpstreamPortCycle.SameMac(d.Mac, port.SwitchMac));
+        if (upstream == null) return new(false, port, false, false, $"UniFi Network does not list {port.SwitchName}");
         if (upstream.State != (int)UniFiDeviceState.Connected)
             return new(false, port, false, false, $"{port.SwitchName} is not connected to UniFi Network, so it cannot take the change");
 
@@ -79,6 +86,7 @@ internal sealed class UpstreamPortBouncer
         if (sw == null || string.IsNullOrEmpty(sw.Id)) return new(false, port, false, false, $"could not read {port.SwitchName} from UniFi Network");
 
         var overrides = UpstreamPortCycle.ReadOverrides(sw);
+        var provisionedBefore = UpstreamPortCycle.ProvisionedAt(sw);
         var snapshot = UpstreamPortCycle.EntryFor(overrides, port.PortIdx)?.DeepClone() as JsonObject;
         if (snapshot != null && UpstreamPortCycle.IsDisabled(snapshot))
             return new(false, port, false, false, $"port {port.PortIdx} is disabled in UniFi Network, so it is left alone");
@@ -107,7 +115,7 @@ internal sealed class UpstreamPortBouncer
         _logger.LogInformation("Health check {Check}: disabled {Port} (accepted: {Sent})", _label, port.Display, sent);
         journal.Disabled(port, sent, snapshot);
 
-        var wentDown = sent && await WaitForPortDownAsync(client, port, ct);
+        var wentDown = sent && await WaitForPortDownAsync(client, port, provisionedBefore, ct);
         if (wentDown)
         {
             try { await Task.Delay(PortDownHold, ct); }
@@ -116,7 +124,7 @@ internal sealed class UpstreamPortBouncer
 
         var restored = await RestoreAsync(client, new PendingPortRestore(port.SwitchMac, port.PortIdx, snapshot), journal, CancellationToken.None);
         var error = !sent ? "UniFi Network refused to disable the port"
-            : !wentDown ? $"the switch never reported port {port.PortIdx} down within {PortDownWait.TotalSeconds:0} seconds"
+            : !wentDown ? $"{port.SwitchName} did not apply the disable within {PortDownWait.TotalSeconds:0} seconds"
             : !restored ? $"port {port.PortIdx} was disabled but its settings did not read back restored yet; Network Optimizer keeps retrying"
             : null;
         return new(error == null, port, wentDown, restored, error);
@@ -169,7 +177,11 @@ internal sealed class UpstreamPortBouncer
         return false;
     }
 
-    private static async Task<bool> WaitForPortDownAsync(UniFiApiClient client, UpstreamPort port, CancellationToken ct)
+    /// <summary>
+    /// Waits for the switch to apply the disable: a new <c>provisioned_at</c>, or the port reported down
+    /// or STP-disabled. Never the link state alone: the port table can show it up long after it went down.
+    /// </summary>
+    private static async Task<bool> WaitForPortDownAsync(UniFiApiClient client, UpstreamPort port, long? provisionedBefore, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + PortDownWait;
         while (DateTime.UtcNow < deadline)
@@ -178,7 +190,10 @@ internal sealed class UpstreamPortBouncer
             catch (OperationCanceledException) { return false; }
 
             var sw = await client.GetDeviceAsync(port.SwitchMac, ct);
-            if (sw != null && UpstreamPortCycle.PortUp(sw, port.PortIdx) == false) return true;
+            if (sw == null) continue;
+            if (provisionedBefore != null && UpstreamPortCycle.ProvisionedAt(sw) is { } at && at != provisionedBefore) return true;
+            var row = sw.PortTable?.FirstOrDefault(p => p.PortIdx == port.PortIdx);
+            if (row?.Up == false || string.Equals(row?.StpState, "disabled", StringComparison.OrdinalIgnoreCase)) return true;
         }
         return false;
     }

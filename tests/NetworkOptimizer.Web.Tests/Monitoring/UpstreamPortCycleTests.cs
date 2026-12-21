@@ -104,11 +104,25 @@ public class UpstreamPortCycleTests
         var before = Array("""[{"port_idx":7,"name":"Uplink2","portconf_id":"p1","native_networkconf_id":"n1","forward":"customize"}]""");
         var entry = UpstreamPortCycle.EntryFor(UpstreamPortCycle.WithDisabled(before, 7), 7)!;
 
-        entry["forward"]!.GetValue<string>().Should().Be("disabled");
         entry.ContainsKey("portconf_id").Should().BeFalse();
         entry["name"]!.GetValue<string>().Should().Be("Uplink2");
-        entry["native_networkconf_id"]!.GetValue<string>().Should().Be("n1");
+        // UniFi Network 11's Disable toggle: port security with no allowed MAC and no networks.
+        entry["port_security_enabled"]!.GetValue<bool>().Should().BeTrue();
+        entry["port_security_mac_address"]!.AsArray().Should().BeEmpty();
+        entry["tagged_vlan_mgmt"]!.GetValue<string>().Should().Be("block_all");
+        entry["native_networkconf_id"]!.GetValue<string>().Should().BeEmpty();
+        entry["setting_preference"]!.GetValue<string>().Should().Be("manual");
+        UpstreamPortCycle.IsDisabled(entry).Should().BeTrue();
     }
+
+    [Theory]
+    [InlineData("""{"port_idx":5,"port_security_enabled":true,"port_security_mac_address":[]}""", true)]
+    [InlineData("""{"port_idx":5,"port_security_enabled":true}""", true)]
+    [InlineData("""{"port_idx":5,"port_security_enabled":true,"port_security_mac_address":["00:11:22:33:44:55"]}""", false)]
+    [InlineData("""{"port_idx":5,"forward":"disabled"}""", true)]
+    [InlineData("""{"port_idx":5,"forward":"all","portconf_id":"p1"}""", false)]
+    public void IsDisabled_reads_both_disable_shapes(string json, bool expected) =>
+        UpstreamPortCycle.IsDisabled((JsonObject)JsonNode.Parse(json)!).Should().Be(expected);
 
     [Fact]
     public void WithRestored_puts_the_snapshot_back_and_keeps_other_ports_current()
