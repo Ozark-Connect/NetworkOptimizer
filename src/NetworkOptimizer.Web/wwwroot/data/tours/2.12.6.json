@@ -12,7 +12,7 @@
       "selector": "[data-tour=\"health-checks\"]",
       "title": "Bounce a Stuck Link",
       "listLabel": "Bring back a device stuck offline by bouncing its switch or gateway port link",
-      "body": "A health check can now watch for a device UniFi Network lists as **Disconnected**, and fire after the minutes you set. Firmware rollouts, planned restarts, and upgrades UniFi Network runs don't count.\n\nPair it with **Bounce the upstream port's link**: Network Optimizer takes the switch or gateway port the device uplinks to down and back up through UniFi Network, then restores the port's settings exactly as they were. It finds the port on its own, so a moved cable needs nothing from you.",
+      "body": "Health checks can now act on a device UniFi Network lists as **Disconnected**, ignoring downtime from firmware rollouts and planned restarts.\n\nThe new **Bounce the upstream port's link** remedy joins restart, kill, and reboot. Unlike UniFi's PoE power-cycle, it bounces the link on the switch or gateway port, so it works on any wired device.",
       "placement": "top",
       "optional": true
     }
