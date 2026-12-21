@@ -33,7 +33,7 @@ public sealed class HealthCheckLiveStatus
 /// the sample to Influx, trips and clears alerts, and runs the remedy under its guards. Own loop
 /// rather than a collection tier, so an SSH stall never holds SNMP polling.
 /// </summary>
-public sealed class HealthCheckRunner
+public sealed partial class HealthCheckRunner
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan DefinitionsCacheTtl = TimeSpan.FromSeconds(30);
@@ -57,6 +57,8 @@ public sealed class HealthCheckRunner
         public bool DiscardNext { get; set; }
         /// <summary>The last run fell back to the last-known fields; logs the switch once each way.</summary>
         public bool UsingLastKnown { get; set; }
+        /// <summary>When a link bounce was last held before any write; it is planned again after <see cref="PortCycleHoldRetry"/>.</summary>
+        public DateTime? PortCycleHeldAt { get; set; }
         public int InFlight;
     }
 
@@ -72,6 +74,9 @@ public sealed class HealthCheckRunner
     private readonly IAuditLogger _audit;
     private readonly ILogger<HealthCheckRunner> _logger;
     private readonly string _siteSuffix;
+
+    /// <summary>Places the console and the observers on the uplink tree; null leaves a bounce's cut-off check out.</summary>
+    private readonly IRolloutObserverLocator? _observers;
 
     private readonly ConcurrentDictionary<int, CheckState> _states = new();
     private readonly SemaphoreSlim _sshGate = new(2);
@@ -96,8 +101,10 @@ public sealed class HealthCheckRunner
         RolloutSuppressionRegistry suppression,
         IAuditLogger audit,
         ILogger<HealthCheckRunner> logger,
-        IServiceScopeFactory? scopeFactory = null)
+        IServiceScopeFactory? scopeFactory = null,
+        IRolloutObserverLocator? observers = null)
     {
+        _observers = observers;
         _openAtStart = new OpenAlertSeed(scopeFactory, siteSlug, [HealthCheckAlertTypes.Failed], SeedSubject, logger);
         _siteSlug = siteSlug;
         _isDefault = siteSlug == SiteManagementService.DefaultSiteSlug;
@@ -171,6 +178,11 @@ public sealed class HealthCheckRunner
         var definitions = await LoadDefinitionsAsync(ct);
         if (definitions.Count == 0) return;
 
+        // A port a cycle disabled and never restored (a failed restore, or a restart mid-cycle) is
+        // put back before anything else, whether or not its check is still enabled.
+        foreach (var check in definitions.Where(d => d.PortCyclePortIdx != null))
+            StartPendingRestore(check, ct);
+
         var now = DateTime.UtcNow;
         var open = await _openAtStart.OpenAsync();
         foreach (var check in definitions)
@@ -209,6 +221,12 @@ public sealed class HealthCheckRunner
     {
         try
         {
+            if (check.Kind == HealthCheckKind.Disconnected)
+            {
+                await RunDisconnectedAsync(check, state, ct);
+                return;
+            }
+
             var (device, error) = await ResolveTargetAsync(check, state, ct);
             if (device == null)
             {
@@ -257,7 +275,9 @@ public sealed class HealthCheckRunner
 
         if (result.NotApplicable)
         {
-            status.Outcome = "not applicable on this device";
+            status.Outcome = check.Kind == HealthCheckKind.Disconnected && !string.IsNullOrEmpty(result.Output)
+                ? result.Output
+                : "not applicable on this device";
             status.LastValue = null;
             status.LastFailing = null;
             return;
@@ -333,17 +353,21 @@ public sealed class HealthCheckRunner
         var now = DateTime.UtcNow;
 
         var type = device.EffectiveType;
-        if (!HealthCheckRemedies.SupportedOn(check.Remedy, type))
+        if (!HealthCheckRemedies.SupportedOn(check.Remedy, type) || !HealthCheckRemedies.FitsKind(check.Remedy, check.Kind))
         {
             _logger.LogDebug("Health check {Check}: {Remedy} is not supported on a {Type}", check.Name, check.Remedy, type);
             return;
         }
 
-        var command = HealthCheckRemedies.BuildCommand(check.Remedy, check.RemedyArg);
-        if (command == null)
+        string? command = null;
+        if (HealthCheckRemedies.RunsOverSsh(check.Remedy))
         {
-            _logger.LogWarning("Health check {Check}: remedy argument '{Arg}' is not valid; not running it", check.Name, check.RemedyArg);
-            return;
+            command = HealthCheckRemedies.BuildCommand(check.Remedy, check.RemedyArg);
+            if (command == null)
+            {
+                _logger.LogWarning("Health check {Check}: remedy argument '{Arg}' is not valid; not running it", check.Name, check.RemedyArg);
+                return;
+            }
         }
 
         // A gateway is reached through its SSH settings; any other device through its last-known
@@ -354,17 +378,15 @@ public sealed class HealthCheckRunner
             return;
         }
 
-        if (_suppression.IsSiteActiveRollout(_siteSlug, now) || _suppression.IsOsCycling(_siteSlug, now))
+        if (SuppressionHold(check, now) is { } planned)
         {
-            _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, a firmware rollout is in progress", check.Name, device.Name);
+            _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, {Reason}", check.Name, device.Name, planned);
             return;
         }
 
-        // A device inside a restart or rollout window (its own, or an upstream one that took it dark)
-        // fails its check because of that; a remedy then would restart it a second time.
-        if (_suppression.IsInRolloutWindow(_siteSlug, check.DeviceMac, now))
+        if (check.PortCyclePortIdx != null || _cyclesInFlight.ContainsKey(check.Id))
         {
-            _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, the device is in a planned restart", check.Name, device.Name);
+            _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, the last port cycle has not been restored yet", check.Name, device.Name);
             return;
         }
 
@@ -382,41 +404,91 @@ public sealed class HealthCheckRunner
             return;
         }
 
+        // A bounce that cannot or must not run is held like the holds above: no cooldown, cap, or alert spent.
+        PortCyclePlan? plan = null;
+        if (check.Remedy == HealthCheckRemedy.CycleUpstreamPort)
+        {
+            // Planning reads the console, so a held bounce is looked at again only after a pause.
+            if (state.PortCycleHeldAt is { } heldAt && now - heldAt < PortCycleHoldRetry) return;
+            (plan, var held) = await PlanPortCycleAsync(check, ct);
+            if (plan == null)
+            {
+                state.PortCycleHeldAt = now;
+                _logger.LogInformation("Health check {Check} on {Device}: holding the remedy, {Reason}", check.Name, device.Name, held);
+                return;
+            }
+            state.PortCycleHeldAt = null;
+        }
+
         status.LastRemedyAt = now;
         status.RemediesToday++;
         state.DiscardNext = true;
 
         RegisterExpectedOutage(check, device, now);
 
-        _logger.LogInformation("Health check {Check} on {Device}: value {Value}, running remedy: {Command}",
-            check.Name, device.Name, value, command);
-
-        var target = device.ToSshTarget(check.DeviceMac);
-        var (ok, output) = await HealthCheckExecutor.RunRemedyAsync(command, target, _ssh, ct);
-
-        // A reboot drops the session, which the SSH layer reports as a failure that is not one.
-        if (check.Remedy == HealthCheckRemedy.RebootDevice) ok = true;
-
-        // systemctl reports only its own start job. A unit with Restart= retries a failed start on
-        // its own (unifi.service: Restart=always, RestartSec=10), so the unit's state decides.
-        var retried = false;
-        string? unitState = null;
-        if (!ok && check.Remedy == HealthCheckRemedy.RestartService
-            && HealthCheckRemedies.BuildActiveCheckCommand(check.RemedyArg) is { } activeCheck)
+        bool ok;
+        string did;
+        var note = "";
+        string failure;
+        object auditDetails;
+        if (check.Remedy == HealthCheckRemedy.CycleUpstreamPort)
         {
-            var (active, reported) = await HealthCheckExecutor.RunRemedyAsync(activeCheck, target, _ssh, ct);
-            unitState = Trim(reported);
-            ok = retried = active;
-            _logger.LogInformation("Health check {Check} on {Device}: systemctl reported the restart failed; the unit is now {State}",
-                check.Name, device.Name, unitState);
+            _logger.LogInformation("Health check {Check} on {Device}: value {Value}, cycling the upstream port", check.Name, device.Name, value);
+            var cycle = await CycleUpstreamPortAsync(check, plan!, ct);
+            var bounces = 1;
+            if (NeedsSecondBounce(check, cycle) && !await CameBackAsync(check, ct)
+                && await SecondBouncePlanAsync(check, device.Name, ct) is { } again)
+            {
+                _logger.LogInformation("Health check {Check} on {Device}: still disconnected after the bounce, bouncing the link again", check.Name, device.Name);
+                cycle = await CycleUpstreamPortAsync(check, again, ct);
+                bounces = 2;
+                note = $" {device.Name} was still disconnected {SecondBounceWait.TotalMinutes:0} minutes later, so the link was bounced a second time.";
+            }
+            ok = cycle.Ok;
+            did = HealthCheckRemedies.Describe(check.Remedy, cycle.Port?.Display);
+            failure = $"Network Optimizer tried to bounce the link on {cycle.Port?.Display ?? "the upstream port"} and it failed: {cycle.Error}";
+            auditDetails = new
+            {
+                check = check.Name, remedy = check.Remedy.ToString(), value,
+                switchMac = cycle.Port?.SwitchMac, switchName = cycle.Port?.SwitchName, port = cycle.Port?.PortIdx,
+                wentDown = cycle.WentDown, restored = cycle.Restored, error = cycle.Error, bounces,
+            };
+        }
+        else
+        {
+            _logger.LogInformation("Health check {Check} on {Device}: value {Value}, running remedy: {Command}",
+                check.Name, device.Name, value, command);
+
+            var target = device.ToSshTarget(check.DeviceMac);
+            string output;
+            (ok, output) = await HealthCheckExecutor.RunRemedyAsync(command!, target, _ssh, ct);
+
+            // A reboot drops the session, which the SSH layer reports as a failure that is not one.
+            if (check.Remedy == HealthCheckRemedy.RebootDevice) ok = true;
+
+            // systemctl reports only its own start job. A unit with Restart= retries a failed start on
+            // its own (unifi.service: Restart=always, RestartSec=10), so the unit's state decides.
+            var retried = false;
+            string? unitState = null;
+            if (!ok && check.Remedy == HealthCheckRemedy.RestartService
+                && HealthCheckRemedies.BuildActiveCheckCommand(check.RemedyArg) is { } activeCheck)
+            {
+                var (active, reported) = await HealthCheckExecutor.RunRemedyAsync(activeCheck, target, _ssh, ct);
+                unitState = Trim(reported);
+                ok = retried = active;
+                _logger.LogInformation("Health check {Check} on {Device}: systemctl reported the restart failed; the unit is now {State}",
+                    check.Name, device.Name, unitState);
+            }
+
+            did = HealthCheckRemedies.Describe(check.Remedy, check.RemedyArg);
+            if (retried) note = " The first start attempt failed, and systemd's automatic retry brought it up.";
+            failure = $"Network Optimizer tried to run \"{command}\" and it failed: {Trim(output)}"
+                + (unitState != null ? $" systemd reports the service as {unitState}." : "");
+            auditDetails = new { check = check.Name, remedy = check.Remedy.ToString(), argument = check.RemedyArg, value, command };
         }
 
-        var did = HealthCheckRemedies.Describe(check.Remedy, check.RemedyArg);
-        var detail = ok
-            ? $"{check.Name} was {HealthCheckEvaluation.DescribeCondition(check.Operator, check.Threshold)} (read {value:0.##}), so Network Optimizer {did}."
-              + (retried ? " The first start attempt failed, and systemd's automatic retry brought it up." : "")
-            : $"{check.Name} was {HealthCheckEvaluation.DescribeCondition(check.Operator, check.Threshold)} (read {value:0.##}). Network Optimizer tried to run \"{command}\" and it failed: {Trim(output)}"
-              + (unitState != null ? $" systemd reports the service as {unitState}." : "");
+        var condition = $"{check.Name} was {HealthCheckEvaluation.DescribeCondition(check)} (read {value:0.##})";
+        var detail = ok ? $"{condition}, so Network Optimizer {did}.{note}" : $"{condition}. {failure}";
 
         _ = _influx.WriteHealthCheckEventAsync(
             check.DeviceMac, MonitoringCollectionAgent.DescribeDeviceType(device.Type), check.Name, check.FieldName,
@@ -427,7 +499,7 @@ public sealed class HealthCheckRunner
             outcome: ok ? AuditOutcomes.Success : AuditOutcomes.Failure,
             targetType: "device", targetId: check.DeviceMac, targetName: device.Name,
             siteSlug: _isDefault ? null : _siteSlug,
-            details: new { check = check.Name, remedy = check.Remedy.ToString(), argument = check.RemedyArg, value, command }));
+            details: auditDetails));
 
         await _eventBus.PublishAsync(new AlertEvent
         {
@@ -502,8 +574,10 @@ public sealed class HealthCheckRunner
             Source = "monitoring",
             Severity = severity,
             Title = $"{check.Name} on {device.Name}{_siteSuffix}",
-            Message = $"{check.Name} read {value:0.##} on {device.Name}, {HealthCheckEvaluation.DescribeCondition(check.Operator, check.Threshold)} "
-                + $"for {Math.Max(1, check.ConsecutiveSamples)} consecutive sample(s).{remedyNote}",
+            Message = (check.Kind == HealthCheckKind.Disconnected
+                ? $"UniFi Network has listed {device.Name} as disconnected for {value:0.#} minutes."
+                : $"{check.Name} read {value:0.##} on {device.Name}, {HealthCheckEvaluation.DescribeCondition(check)} "
+                  + $"for {Math.Max(1, check.ConsecutiveSamples)} consecutive sample(s).") + remedyNote,
             DeviceId = check.DeviceMac,
             DeviceName = device.Name,
             DeviceIp = device.Host,
@@ -524,7 +598,9 @@ public sealed class HealthCheckRunner
             Source = "monitoring",
             Severity = AlertSeverity.Info,
             Title = $"{check.Name} recovered on {device.Name}{_siteSuffix}",
-            Message = $"{check.Name} read {value:0.##} on {device.Name}, no longer {HealthCheckEvaluation.DescribeCondition(check.Operator, check.Threshold)}.",
+            Message = check.Kind == HealthCheckKind.Disconnected
+                ? $"UniFi Network lists {device.Name} as connected again."
+                : $"{check.Name} read {value:0.##} on {device.Name}, no longer {HealthCheckEvaluation.DescribeCondition(check)}.",
             DeviceId = check.DeviceMac,
             DeviceName = device.Name,
             DeviceIp = device.Host,
@@ -621,6 +697,8 @@ public sealed class HealthCheckRunner
             if (devices == null || devices.Count == 0) return null;
             _devices = devices;
             _devicesLoadedAt = DateTime.UtcNow;
+            NoteUpgrades(devices, _devicesLoadedAt);
+            ConsoleSkew = HealthCheckEvaluation.ConsoleClockSkew(devices.Select(d => (d.State, d.LastSeen)), _devicesLoadedAt);
             return _devices;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

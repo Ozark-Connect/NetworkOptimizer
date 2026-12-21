@@ -554,6 +554,20 @@ public static class NetworkUtilities
     }
 
     /// <summary>
+    /// Whether an address is in 192.0.0.0/29, the IPv4 service continuity link (RFC 7335). A UniFi
+    /// cellular modem on a gateway WAN port reports itself here (192.0.0.1), reachable only from that gateway.
+    /// Requires dotted-quad form, so shorthand such as "192.0.1" is not read as 192.0.0.1.
+    /// </summary>
+    public static bool IsIpv4ServiceContinuityAddress(string? ipAddress)
+    {
+        if (ipAddress is null || ipAddress.Trim().Split('.').Length != 4
+            || !IPAddress.TryParse(ipAddress.Trim(), out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+            return false;
+        var b = ip.GetAddressBytes();
+        return b[0] == 192 && b[1] == 0 && b[2] == 0 && b[3] < 8;
+    }
+
+    /// <summary>
     /// Check if an IP address is a public/routable address.
     /// </summary>
     /// <param name="ipAddress">IP address string to check</param>

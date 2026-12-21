@@ -41,6 +41,17 @@ public class HealthCheckRegistry : BackgroundService, ISiteScopedRegistry
         {
             var sp = _serviceProvider;
             var bus = new SiteAlertEventBus(sp.GetRequiredService<IAlertEventBus>(), s);
+            IRolloutObserverLocator? observers = null;
+            try
+            {
+                // Built as Firmware Rollout's registry builds it for the site.
+                var commands = ActivatorUtilities.CreateInstance<FirmwareCommandClient>(sp, s);
+                observers = ActivatorUtilities.CreateInstance<RolloutObserverLocator>(sp, s, commands);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Health checks for site {Site} run without the console cut-off check", s);
+            }
             return new HealthCheckRunner(
                 s,
                 sp.GetRequiredService<SiteDbContextFactory>(),
@@ -52,7 +63,8 @@ public class HealthCheckRegistry : BackgroundService, ISiteScopedRegistry
                 sp.GetRequiredService<RolloutSuppressionRegistry>(),
                 sp.GetRequiredService<IAuditLogger>(),
                 sp.GetRequiredService<ILogger<HealthCheckRunner>>(),
-                sp.GetRequiredService<IServiceScopeFactory>());
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                observers);
         });
 
     /// <inheritdoc />

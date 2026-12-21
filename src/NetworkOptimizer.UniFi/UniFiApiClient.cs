@@ -1398,6 +1398,45 @@ public partial class UniFiApiClient : IDisposable
     }
 
     /// <summary>
+    /// PUT rest/device/{id} with only <c>port_overrides</c>. UniFi Network replaces the whole array, so
+    /// <paramref name="portOverrides"/> must carry every entry the device should keep. The console then
+    /// provisions the device; a read straight after can still serve the old array.
+    /// </summary>
+    /// <param name="deviceId">The device document id (<c>_id</c>), not the MAC.</param>
+    /// <param name="portOverrides">The complete <c>port_overrides</c> array to store.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>True when the console accepted the write.</returns>
+    /// <exception cref="UniFiPermissionException">The UniFi account cannot change device settings.</exception>
+    [VendorSpecific("UniFi", "rest/device PUT port_overrides (whole-array replace)")]
+    public async Task<bool> UpdateDevicePortOverridesAsync(
+        string deviceId,
+        System.Text.Json.Nodes.JsonArray portOverrides,
+        CancellationToken cancellationToken = default)
+    {
+        var json = new System.Text.Json.Nodes.JsonObject { ["port_overrides"] = portOverrides.DeepClone() }.ToJsonString();
+        _logger.LogDebug("Updating port overrides on device {DeviceId}: {Body}", deviceId, json);
+
+        var response = await ExecuteApiCallAsync<UniFiApiResponse<UniFiDeviceResponse>>(
+            () => _httpClient!.PutAsync(
+                BuildApiPath($"rest/device/{deviceId}"),
+                new StringContent(json, Encoding.UTF8, "application/json"),
+                cancellationToken),
+            cancellationToken,
+            throwOnPermissionError: true,
+            permissionErrorMessage: "The UniFi account lacks permission to change device settings. In UniFi Network, " +
+                "give this account Network: Full (Site Admin in older versions), then try again.");
+
+        if (response?.Meta.Rc == "ok")
+        {
+            _logger.LogInformation("Updated port overrides on device {DeviceId}", deviceId);
+            return true;
+        }
+
+        _logger.LogWarning("Failed to update port overrides on device {DeviceId}", deviceId);
+        return false;
+    }
+
+    /// <summary>
     /// GET v2/api/site/{site}/device - Get all device types including Protect devices
     /// This v2 API returns network_devices, protect_devices, access_devices, etc.
     /// Only available on UniFi OS controllers (UDM, UCG, etc.)

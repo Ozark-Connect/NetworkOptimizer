@@ -359,6 +359,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Cellular Signal History** - RSRP, RSRQ, SNR, and signal quality per band and per modem
 - Carrier, band, bandwidth, cell ID, roaming, module, and firmware
 - LTE and NR5G tracked separately in NSA dual-connectivity mode
+- A UniFi cellular modem on a gateway WAN port (192.0.0.1): polled through an [On-Site Agent](#on-site-agent) on the gateway, or from the server through a Monitoring Interface
 
 ### Starlink Stats
 
@@ -381,10 +382,13 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
 - **Custom OID Polling** - poll any OID per device or interface, as integer, float, or string
 - **Custom Health Checks** - run a command on a device over SSH and act on the result (Device SSH)
   - Parse a number, a regex group, a line count, or the exit code against a threshold
-  - Alert, restart a service, kill a process, or reboot the device, with cooldown and daily cap
+  - Or watch a device disconnected in UniFi Network for a set number of minutes, held during firmware rollouts, planned restarts, and upgrades UniFi Network runs
+  - Alert, restart a service, kill a process, reboot the device, or bounce the link on its upstream switch or gateway port, with cooldown and daily cap
+  - **Bounce the upstream port's link** (a link down/up, not a PoE power-cycle): detects the switch or gateway and port the device uplinks to, disables it through UniFi Network until the link drops, then restores the port's settings exactly as they were; on a Disconnected check, bounces once more if the device is still disconnected 2 minutes later; held when something else now uses the port, and, on a check that runs a command, when the bounce would cut the UniFi Console or Network Optimizer off from the switch
   - Templates, including "UniFi Network JVM GC Thrash"
 - **Monitoring Interfaces** - reboot-safe gateway route to a modem or ONT behind the WAN (Gateway SSH)
   - Management VLAN, alias IP for duplicate-IP WANs, watchdog, SNAT
+  - A UniFi cellular modem on a gateway WAN port (192.0.0.1) links here from Cellular setup, with its WAN and a gateway-local IP on the modem's link filled in
 
 ## Network Tools
 

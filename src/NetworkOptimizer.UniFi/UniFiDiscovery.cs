@@ -139,6 +139,8 @@ public class UniFiDiscovery
             SuricataUpgradePendingTarget = d.SuricataUpgradePendingTarget,
             UplinkMac = d.Uplink?.UplinkMac,
             LastUplinkMac = d.LastUplink?.UplinkMac,
+            LastUplinkPort = d.LastUplink is { UplinkRemotePort: > 0 } lastUplink ? lastUplink.UplinkRemotePort : null,
+            LastUplinkType = d.LastUplink?.Type,
             UplinkPort = d.Uplink?.UplinkRemotePort,
             LocalUplinkPort = d.Uplink?.PortIdx,
             IsUplinkConnected = d.Uplink?.Up ?? false,
@@ -1149,6 +1151,10 @@ public class DiscoveredDevice
     /// is the LAN-side attachment the live uplink never carries.
     /// </summary>
     public string? LastUplinkMac { get; set; }
+    /// <summary>The upstream device's port the console last recorded, kept while the device is offline.</summary>
+    public int? LastUplinkPort { get; set; }
+    /// <summary>The last recorded uplink's type ("wire" or "wireless"), kept while the device is offline.</summary>
+    public string? LastUplinkType { get; set; }
     /// <summary>Remote port on the upstream device that this device connects to.</summary>
     public int? UplinkPort { get; set; }
     /// <summary>Local port on this device that connects to the upstream device (wired only).</summary>

@@ -1,4 +1,5 @@
 using NetworkOptimizer.Core.Enums;
+using NetworkOptimizer.UniFi;
 
 namespace NetworkOptimizer.Web.Services.Firmware;
 
@@ -87,30 +88,33 @@ public class RolloutDeviceObserver : IRolloutDeviceObserver
         _logger = logger;
     }
 
+    /// <summary>The console's device list as observations, for the uplink tree and its dark sets.</summary>
+    public static List<RolloutDeviceObservation> Observe(IEnumerable<DiscoveredDevice> devices) => devices
+        .Where(d => !string.IsNullOrEmpty(d.Mac))
+        .Select(d => new RolloutDeviceObservation
+        {
+            Mac = MacNormalizer.Normalize(d.Mac),
+            Name = string.IsNullOrEmpty(d.Name) ? d.FriendlyModelName : d.Name,
+            Model = d.Model,
+            IpAddress = string.IsNullOrEmpty(d.DisplayIpAddress) ? null : d.DisplayIpAddress,
+            Firmware = string.IsNullOrEmpty(d.Firmware) ? null : d.Firmware,
+            State = d.State,
+            Upgradable = d.Upgradable,
+            UpgradeToFirmware = d.UpgradeToFirmware,
+            UplinkMac = string.IsNullOrEmpty(d.UplinkMac) ? null : MacNormalizer.Normalize(d.UplinkMac),
+            LastUplinkMac = string.IsNullOrEmpty(d.LastUplinkMac) ? null : MacNormalizer.Normalize(d.LastUplinkMac),
+            WirelessUplink = string.Equals(d.UplinkType, "wireless", StringComparison.OrdinalIgnoreCase),
+            IsGateway = d.Type.IsGateway(),
+        })
+        .ToList();
+
     /// <inheritdoc />
     public async Task<IReadOnlyList<RolloutDeviceObservation>> ObserveAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             var devices = await _connection.GetDiscoveredDevicesAsync(cancellationToken);
-            return devices
-                .Where(d => !string.IsNullOrEmpty(d.Mac))
-                .Select(d => new RolloutDeviceObservation
-                {
-                    Mac = MacNormalizer.Normalize(d.Mac),
-                    Name = string.IsNullOrEmpty(d.Name) ? d.FriendlyModelName : d.Name,
-                    Model = d.Model,
-                    IpAddress = string.IsNullOrEmpty(d.DisplayIpAddress) ? null : d.DisplayIpAddress,
-                    Firmware = string.IsNullOrEmpty(d.Firmware) ? null : d.Firmware,
-                    State = d.State,
-                    Upgradable = d.Upgradable,
-                    UpgradeToFirmware = d.UpgradeToFirmware,
-                    UplinkMac = string.IsNullOrEmpty(d.UplinkMac) ? null : MacNormalizer.Normalize(d.UplinkMac),
-                    LastUplinkMac = string.IsNullOrEmpty(d.LastUplinkMac) ? null : MacNormalizer.Normalize(d.LastUplinkMac),
-                    WirelessUplink = string.Equals(d.UplinkType, "wireless", StringComparison.OrdinalIgnoreCase),
-                    IsGateway = d.Type.IsGateway(),
-                })
-                .ToList();
+            return Observe(devices);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

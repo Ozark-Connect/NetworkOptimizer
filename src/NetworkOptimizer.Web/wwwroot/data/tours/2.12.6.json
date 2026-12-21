@@ -1,0 +1,20 @@
+{
+  "id": "2.12.6",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.6",
+  "summary": "Automatic recovery for a dropped uplink",
+  "steps": [
+    {
+      "id": "health-check-bounce-link",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/monitoring?tab=setup&expand=devices",
+      "selector": "[data-tour=\"health-checks\"]",
+      "title": "Bounce a Stuck Link",
+      "listLabel": "Bring back a device stuck offline by bouncing its switch or gateway port link",
+      "body": "Health checks can now act on a device UniFi Network lists as **Disconnected**, ignoring downtime from firmware rollouts and planned restarts.\n\nThe new **Bounce the upstream port's link** remedy joins restart, kill, and reboot. Unlike UniFi's PoE power-cycle, it bounces the link on the switch or gateway port, so it works on any wired device.",
+      "placement": "top",
+      "optional": true
+    }
+  ]
+}

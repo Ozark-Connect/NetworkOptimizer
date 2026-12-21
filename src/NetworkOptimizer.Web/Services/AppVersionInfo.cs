@@ -35,7 +35,7 @@ public static class AppVersionInfo
     /// Internet capture) reaches the sites that want it without nagging the rest.
     /// Never lower than <see cref="RequiredAgentVersion"/>.
     /// </summary>
-    public const string LatestAgentVersion = "2.12.3-preview1";
+    public const string LatestAgentVersion = "2.12.6";
 
     /// <summary>
     /// The agent the UI tells people to update to. <see cref="LatestAgentVersion"/>, except once the

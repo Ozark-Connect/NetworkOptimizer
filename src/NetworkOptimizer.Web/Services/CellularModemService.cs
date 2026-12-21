@@ -147,7 +147,8 @@ public class CellularModemService : ICellularModemService, IDisposable
                         Model = displayModel,
                         Host = device.Ip ?? "",
                         MacAddress = device.Mac,
-                        IsOnline = UniFiDeviceStateMap.IsOnline(device.State) && device.Adopted
+                        IsOnline = UniFiDeviceStateMap.IsOnline(device.State) && device.Adopted,
+                        WanNetworkgroup = string.IsNullOrWhiteSpace(device.WanNetworkgroup) ? null : device.WanNetworkgroup,
                     });
                     _logger.LogInformation("Discovered cellular modem: {Name} ({Model}) at {Host}",
                         device.Name, displayModel, device.Ip);
@@ -644,4 +645,16 @@ public class DiscoveredModem
 
     /// <summary>True for a gateway's built-in modem, which is polled with the Gateway SSH credentials.</summary>
     public bool IsGateway => CellularModemProviders.ModemProviderKeys.UsesGatewaySsh(Provider);
+
+    /// <summary>
+    /// The WAN ("WAN2") whose gateway port the modem is plugged into, from the modem's device record.
+    /// Null for a modem tunneled over the LAN and for a built-in modem.
+    /// </summary>
+    public string? WanNetworkgroup { get; set; }
+
+    /// <summary>
+    /// True for a modem on a gateway WAN port: only that gateway reaches its 192.0.0.x link address,
+    /// so polling it from the LAN needs a Monitoring Interface.
+    /// </summary>
+    public bool OnWanPort => !IsGateway && NetworkOptimizer.Core.Helpers.NetworkUtilities.IsIpv4ServiceContinuityAddress(Host);
 }

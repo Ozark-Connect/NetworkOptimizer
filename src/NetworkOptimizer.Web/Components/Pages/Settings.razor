@@ -1308,7 +1308,13 @@
                             <tr>
                                 <td>@discovered.Name</td>
                                 <td><code>@discovered.Model</code></td>
-                                <td><code>@discovered.Host</code></td>
+                                <td>
+                                    <code>@discovered.Host</code>
+                                    @if (discovered.OnWanPort)
+                                    {
+                                        <div class="form-help"><a data-skip-unsaved href="@MonitoringInterfaceLink(discovered.Host, "wmodem", discovered.WanNetworkgroup)">Set up a monitoring interface →</a></div>
+                                    }
+                                </td>
                                 <td>
                                     @if (discovered.IsOnline)
                                     {
@@ -1470,7 +1476,14 @@
                                 {
                                     <small class="form-help">
                                         Can you only reach the management page of this device when directly connected?
-                                        <a href="@MonitoringInterfaceLink(editingModem.Host, "wmodem")">Set up a monitoring interface →</a>
+                                        <a data-skip-unsaved href="@MonitoringInterfaceLink(editingModem.Host, "wmodem")">Set up a monitoring interface →</a>
+                                    </small>
+                                }
+                                else if (MonitoringInterfacesCard.WanPortModemHost(editingModem.Host) is { } wanPortHost)
+                                {
+                                    <small class="form-help">
+                                        This modem sits on a gateway WAN port. If Network Optimizer can't reach @wanPortHost,
+                                        <a data-skip-unsaved href="@MonitoringInterfaceLink(wanPortHost, "wmodem", DiscoveredWanFor(wanPortHost))">set up a monitoring interface →</a>
                                     </small>
                                 }
                             </div>
@@ -1588,10 +1601,10 @@
                                 <div class="alert alert-@probeResultClass" style="margin-top: 0.5rem;">
                                     @probeResult
                                     @if (LooksUnreachable(probeResult) && !string.IsNullOrWhiteSpace(editingModem.Host)
-                                        && !IsUniFiSshModem(editingModem.Provider))
+                                        && OffersMonitoringInterface(editingModem.Provider, editingModem.Host))
                                     {
                                         <div class="mi-funnel">
-                                            Still can't reach it? <a href="@MonitoringInterfaceLink(editingModem.Host, "wmodem")">Set up a monitoring interface →</a>
+                                            Still can't reach it? <a data-skip-unsaved href="@MonitoringInterfaceLink(editingModem.Host, "wmodem", DiscoveredWanFor(editingModem.Host))">Set up a monitoring interface →</a>
                                         </div>
                                     }
                                 </div>
@@ -1631,10 +1644,10 @@
                 <div class="alert alert-@modemMessageClass" style="margin-top: 1rem;">
                     @modemMessage
                     @if (LooksUnreachable(modemMessage) && !string.IsNullOrWhiteSpace(_modemTestedHost)
-                        && !IsUniFiSshModem(_modemTestedProvider))
+                        && OffersMonitoringInterface(_modemTestedProvider, _modemTestedHost))
                     {
                         <div class="mi-funnel">
-                            Still can't reach it? <a href="@MonitoringInterfaceLink(_modemTestedHost, "wmodem")">Set up a monitoring interface →</a>
+                            Still can't reach it? <a data-skip-unsaved href="@MonitoringInterfaceLink(_modemTestedHost, "wmodem", DiscoveredWanFor(_modemTestedHost))">Set up a monitoring interface →</a>
                         </div>
                     }
                 </div>
@@ -1830,7 +1843,7 @@
                             <input type="text" class="form-control" @bind="_editingCm.Host" @bind:event="oninput" placeholder="192.168.100.1" required />
                             <small class="form-help">
                                 Can you only reach the management page of this device when directly connected?
-                                <a href="@MonitoringInterfaceLink(_editingCm.Host, "cm")">Set up a monitoring interface →</a>
+                                <a data-skip-unsaved href="@MonitoringInterfaceLink(_editingCm.Host, "cm")">Set up a monitoring interface →</a>
                             </small>
                         </div>
                         <div class="form-group" style="flex: 1;">
@@ -1917,7 +1930,7 @@
                     @if (LooksUnreachable(_cmTestResult) && !string.IsNullOrWhiteSpace(_cmTestedHost))
                     {
                         <div class="mi-funnel">
-                            Still can't reach it? <a href="@MonitoringInterfaceLink(_cmTestedHost, "cm")">Set up a monitoring interface →</a>
+                            Still can't reach it? <a data-skip-unsaved href="@MonitoringInterfaceLink(_cmTestedHost, "cm")">Set up a monitoring interface →</a>
                         </div>
                     }
                 </div>
@@ -2100,7 +2113,7 @@
                             <input type="text" class="form-control" @bind="_editingOnt.Host" @bind:event="oninput" placeholder="@GetOntHostPlaceholder(_editingOnt.Provider)" required />
                             <small class="form-help">
                                 Can you only reach the management page of this device when directly connected?
-                                <a href="@MonitoringInterfaceLink(_editingOnt.Host, "ont")">Set up a monitoring interface →</a>
+                                <a data-skip-unsaved href="@MonitoringInterfaceLink(_editingOnt.Host, "ont")">Set up a monitoring interface →</a>
                             </small>
                         </div>
                         <div class="form-group" style="flex: 1;">
@@ -2180,7 +2193,7 @@
                     @if (LooksUnreachable(_ontTestResult) && !string.IsNullOrWhiteSpace(_ontTestedHost))
                     {
                         <div class="mi-funnel">
-                            Still can't reach it? <a href="@MonitoringInterfaceLink(_ontTestedHost, "ont")">Set up a monitoring interface →</a>
+                            Still can't reach it? <a data-skip-unsaved href="@MonitoringInterfaceLink(_ontTestedHost, "ont")">Set up a monitoring interface →</a>
                         </div>
                     }
                 </div>
@@ -2323,7 +2336,7 @@
                             <input type="text" class="form-control" @bind="_editingStarlink.Host" @bind:event="oninput" placeholder="192.168.100.1" required />
                             <small class="form-help">
                                 Can you only reach the management page of this device when directly connected?
-                                <a href="@MonitoringInterfaceLink(_editingStarlink.Host, "starlink")">Set up a monitoring interface →</a>
+                                <a data-skip-unsaved href="@MonitoringInterfaceLink(_editingStarlink.Host, "starlink")">Set up a monitoring interface →</a>
                             </small>
                         </div>
                         <div class="form-group" style="flex: 1;">
@@ -2373,7 +2386,7 @@
                     @if (LooksUnreachable(_starlinkTestResult) && !string.IsNullOrWhiteSpace(_starlinkTestedHost))
                     {
                         <div class="mi-funnel">
-                            Still can't reach it? <a href="@MonitoringInterfaceLink(_starlinkTestedHost, "starlink")">Set up a monitoring interface →</a>
+                            Still can't reach it? <a data-skip-unsaved href="@MonitoringInterfaceLink(_starlinkTestedHost, "starlink")">Set up a monitoring interface →</a>
                         </div>
                     }
                 </div>
@@ -6043,18 +6056,13 @@
     /// in-progress modem/ONT IP (and source type, so the new interface gets a sensible
     /// default name like cmodem0/wmodem0/ont0) so the add form opens pre-filled.
     /// </summary>
-    private static string MonitoringInterfaceLink(string? host, string type)
+    private static string MonitoringInterfaceLink(string? host, string type, string? wanGroup = null)
     {
         var ip = string.IsNullOrWhiteSpace(host) ? "" : Uri.EscapeDataString(host.Trim());
-        return $"/monitoring?tab=setup&mifip={ip}&mitype={type}";
+        var wan = string.IsNullOrWhiteSpace(wanGroup) ? "" : $"&miwan={Uri.EscapeDataString(wanGroup.Trim())}";
+        return $"/monitoring?tab=setup&mifip={ip}&mitype={type}{wan}";
     }
 
-    /// <summary>
-    /// Whether a failed Test/Probe message looks like the device couldn't be reached
-    /// (timeout, canceled, refused, no route) - the signature of a modem/ONT sitting
-    /// behind the WAN. Auth (401) or parse failures mean the device IS reachable, so we
-    /// don't funnel those toward a monitoring interface.
-    /// </summary>
     /// <summary>
     /// A UniFi modem is polled over SSH using the shared device credentials, on the console's own
     /// device network - there is no separate management page to route to, so the monitoring
@@ -6063,6 +6071,34 @@
     /// </summary>
     private static bool IsUniFiSshModem(string? provider) => ModemProviderKeys.UsesSharedSsh(provider);
 
+    /// <summary>
+    /// Whether the modem form should point at a monitoring interface: always for a non-UniFi modem,
+    /// and for a UniFi modem only on a gateway WAN port, where only that gateway reaches its 192.0.0.x address.
+    /// </summary>
+    private static bool OffersMonitoringInterface(string? provider, string? host)
+        => !IsUniFiSshModem(provider) || NetworkUtilities.IsIpv4ServiceContinuityAddress(host);
+
+    /// <summary>
+    /// The WAN ("WAN2") a scanned modem at this host is plugged into, so the monitoring interface
+    /// opens on that WAN. Null when no scan this session found exactly one WAN-port modem there.
+    /// </summary>
+    private string? DiscoveredWanFor(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return null;
+        var matches = discoveredModems
+            .Where(d => d.OnWanPort && d.WanNetworkgroup != null && string.Equals(d.Host, host.Trim(), StringComparison.OrdinalIgnoreCase))
+            .Select(d => d.WanNetworkgroup)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    /// <summary>
+    /// Whether a failed Test/Probe message looks like the device couldn't be reached
+    /// (timeout, canceled, refused, no route) - the signature of a modem/ONT sitting
+    /// behind the WAN. Auth (401) or parse failures mean the device IS reachable, so we
+    /// don't funnel those toward a monitoring interface.
+    /// </summary>
     private static bool LooksUnreachable(string? message)
     {
         if (string.IsNullOrEmpty(message)) return false;
