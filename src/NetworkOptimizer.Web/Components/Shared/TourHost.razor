@@ -38,7 +38,7 @@
                 }
             </ul>
             <p class="tour-modal-meta">
-                @_offer.Steps.Count steps, about @Math.Max(1, (int)Math.Ceiling(_offer.Steps.Count * 0.5)) minute@(_offer.Steps.Count > 2 ? "s" : "").
+                @TimeFormatHelper.Pluralize(_offer.Steps.Count, "step"), about @TimeFormatHelper.Pluralize(Math.Max(1, (int)Math.Ceiling(_offer.Steps.Count * 0.5)), "minute").
                 @if (_offer.DroppedCount > 0)
                 {
                     <text> Covers the biggest changes - the full list is in Settings - Application.</text>
