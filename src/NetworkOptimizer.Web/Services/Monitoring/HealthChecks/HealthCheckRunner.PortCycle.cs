@@ -8,6 +8,7 @@ using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Storage.Models.Identity;
 using NetworkOptimizer.Web.Services.Auditing;
+using NetworkOptimizer.Web.Services.Firmware;
 
 namespace NetworkOptimizer.Web.Services.Monitoring.HealthChecks;
 
@@ -23,10 +24,25 @@ public sealed partial class HealthCheckRunner
     /// <summary>A pending restore that failed is tried again this often.</summary>
     private static readonly TimeSpan PendingRestoreRetry = TimeSpan.FromSeconds(60);
 
+    /// <summary>A bounce held before any write is planned again this often.</summary>
+    private static readonly TimeSpan PortCycleHoldRetry = TimeSpan.FromMinutes(2);
+
     private readonly ConcurrentDictionary<int, byte> _cyclesInFlight = new();
     private readonly ConcurrentDictionary<int, DateTime> _restoreTriedAt = new();
     private readonly ConcurrentDictionary<int, byte> _restoreAlerted = new();
     private DateTime? _upgradingSeenAt;
+
+    /// <summary>
+    /// One bounce or restore at a time per switch. Each write replaces the switch's whole
+    /// <c>port_overrides</c> array, so two in flight can write back each other's disabled port.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _switchGates = new();
+
+    /// <summary>How far the console's clock runs behind this server's, from the last device list.</summary>
+    internal TimeSpan ConsoleSkew { get; private set; }
+
+    /// <summary>A resolved bounce: the device list it was planned against, and the port.</summary>
+    internal sealed record PortCyclePlan(IReadOnlyList<DiscoveredDevice> Devices, DiscoveredDevice Device, UpstreamPort Port);
 
     private async Task RunDisconnectedAsync(HealthCheckDefinition check, CheckState state, CancellationToken ct)
     {
@@ -47,7 +63,7 @@ public sealed partial class HealthCheckRunner
 
         await RememberAsync(check, device, ct);
         var now = DateTime.UtcNow;
-        var result = HealthCheckEvaluation.EvaluateDisconnected(check, device.State, device.LastSeen, now, HeldReason(device, now));
+        var result = HealthCheckEvaluation.EvaluateDisconnected(check, device.State, device.LastSeen, now, HeldReason(device, now), ConsoleSkew);
         await ApplyResultAsync(check, state, HealthCheckTarget.FromDevice(device, check), result, ct);
     }
 
@@ -80,24 +96,114 @@ public sealed partial class HealthCheckRunner
     /// entry is saved to the check's row before the disable, so a failed restore, or a restart in
     /// between, is retried until it lands.
     /// </summary>
-    private async Task<PortCycleResult> CycleUpstreamPortAsync(HealthCheckDefinition check, CancellationToken ct)
+    private async Task<PortCycleResult> CycleUpstreamPortAsync(HealthCheckDefinition check, PortCyclePlan plan, CancellationToken ct)
     {
         var client = _connection.Client;
-        if (client == null) return new(false, null, false, false, "UniFi Network is not connected");
+        if (client == null) return new(false, plan.Port, false, false, "UniFi Network is not connected");
 
-        _devicesLoadedAt = DateTime.MinValue;
-        var devices = await ListDevicesAsync(ct);
-        if (devices == null) return new(false, null, false, false, "UniFi Network did not list the site's devices");
-
-        if (!_cyclesInFlight.TryAdd(check.Id, 0)) return new(false, null, false, false, "a port cycle is already running");
+        if (!_cyclesInFlight.TryAdd(check.Id, 0)) return new(false, plan.Port, false, false, "a port cycle is already running");
         try
         {
-            return await new UpstreamPortBouncer(_logger, check.Name).BounceAsync(client, devices, check.DeviceMac, new CheckJournal(this, check), ct);
+            var gate = SwitchGate(plan.Port.SwitchMac);
+            await gate.WaitAsync(ct);
+            try
+            {
+                RegisterBounceOutage(check, plan, DateTime.UtcNow);
+                return await new UpstreamPortBouncer(_logger, check.Name).BounceAsync(client, plan.Devices, plan.Port, new CheckJournal(this, check), ct);
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
         finally
         {
             _cyclesInFlight.TryRemove(check.Id, out _);
         }
+    }
+
+    private SemaphoreSlim SwitchGate(string switchMac) => _switchGates.GetOrAdd(Normalize(switchMac), _ => new SemaphoreSlim(1, 1));
+
+    /// <summary>
+    /// What a bounce would act on, or why it is held. Everything that makes a bounce pointless or unsafe
+    /// before any write is a hold here, so it costs no cooldown, daily cap, or failure alert.
+    /// </summary>
+    private async Task<(PortCyclePlan? Plan, string? Hold)> PlanPortCycleAsync(HealthCheckDefinition check, CancellationToken ct)
+    {
+        var client = _connection.Client;
+        if (client == null) return (null, "UniFi Network is not connected");
+
+        var devices = await FreshDevicesAsync(ct);
+        if (devices == null) return (null, "UniFi Network did not list the site's devices");
+
+        var device = devices.FirstOrDefault(d => UpstreamPortCycle.SameMac(d.Mac, check.DeviceMac));
+        if (device == null) return (null, "UniFi Network does not list the device");
+
+        var (port, reason) = UpstreamPortCycle.Resolve(device, devices);
+        if (port == null) return (null, reason);
+
+        var upstream = devices.FirstOrDefault(d => UpstreamPortCycle.SameMac(d.Mac, port.SwitchMac));
+        if (upstream == null || upstream.State != (int)UniFiDeviceState.Connected)
+            return (null, $"{port.SwitchName} is not connected to UniFi Network, so it cannot take the change");
+
+        if (await CutOffReasonAsync(device, port, devices, ct) is { } cutOff) return (null, cutOff);
+
+        if (port.FromLastUplink)
+        {
+            try
+            {
+                if (UpstreamPortCycle.OccupiedByClient(port, device.Mac, await client.GetClientsAsync(ct)) is { } occupied)
+                    return (null, occupied);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "Health check {Check}: could not list clients to check {Port}", check.Name, port.Display);
+            }
+        }
+
+        return (new PortCyclePlan(devices, device, port), null);
+    }
+
+    /// <summary>
+    /// Why the bounce could never be undone (<see cref="UpstreamPortCycle.CutOffReason"/>), or null. Null
+    /// too when the observers cannot be placed right now.
+    /// </summary>
+    internal async Task<string?> CutOffReasonAsync(
+        DiscoveredDevice device, UpstreamPort port, IReadOnlyList<DiscoveredDevice> devices, CancellationToken ct)
+    {
+        if (_observers == null) return null;
+        var observed = RolloutDeviceObserver.Observe(devices);
+        try
+        {
+            var positions = await _observers.LocateAsync(observed, ct);
+            return UpstreamPortCycle.CutOffReason(device.Mac, port, observed, positions, _isDefault);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Health check: could not place the console for {Device}", device.Name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Tells the offline alerting the bounce was asked for. The devices behind the port go dark with it;
+    /// the device itself is registered only when it was reachable, so a Disconnected check keeps counting.
+    /// </summary>
+    private void RegisterBounceOutage(HealthCheckDefinition check, PortCyclePlan plan, DateTime now)
+    {
+        if (check.Kind != HealthCheckKind.Disconnected)
+            _suppression.Refresh(_siteSlug, check.DeviceMac, now);
+        var observed = RolloutDeviceObserver.Observe(plan.Devices);
+        foreach (var mac in RolloutDarkSet.DevicesCutOffFromGateway(MacNormalizer.Normalize(plan.Device.Mac), observed))
+            _suppression.RefreshDark(_siteSlug, mac, now);
+    }
+
+    /// <summary>The device list read from the console now, never a cached one.</summary>
+    private Task<List<DiscoveredDevice>?> FreshDevicesAsync(CancellationToken ct)
+    {
+        _connection.InvalidateDeviceCache();
+        _devicesLoadedAt = DateTime.MinValue;
+        return ListDevicesAsync(ct);
     }
 
     /// <summary>How long a device gets to reconnect after a bounce before the link is bounced again.</summary>
@@ -112,7 +218,10 @@ public sealed partial class HealthCheckRunner
     internal static bool NeedsSecondBounce(HealthCheckDefinition check, PortCycleResult first) =>
         check.Kind == HealthCheckKind.Disconnected && first.Ok;
 
-    /// <summary>Waits up to <see cref="SecondBounceWait"/> for UniFi Network to list the device as connected.</summary>
+    /// <summary>
+    /// Waits up to <see cref="SecondBounceWait"/> for UniFi Network to stop listing the device as
+    /// disconnected. Any other state counts as back, as it does for the check itself.
+    /// </summary>
     private async Task<bool> CameBackAsync(HealthCheckDefinition check, CancellationToken ct)
     {
         var wanted = Normalize(check.DeviceMac);
@@ -122,12 +231,54 @@ public sealed partial class HealthCheckRunner
             try { await Task.Delay(ReconnectPollInterval, ct); }
             catch (OperationCanceledException) { return true; }
 
-            _devicesLoadedAt = DateTime.MinValue;
-            var devices = await ListDevicesAsync(ct);
+            var devices = await FreshDevicesAsync(ct);
             var device = devices?.FirstOrDefault(d => !string.IsNullOrEmpty(d.Mac) && Normalize(d.Mac) == wanted);
-            if (device?.State == (int)UniFiDeviceState.Connected) return true;
+            if (device != null && device.State != (int)UniFiDeviceState.Disconnected) return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// The plan for a second bounce, or null when it must not run: the check was deleted, disabled, or
+    /// changed during the wait, or a hold that stops a first bounce now applies.
+    /// </summary>
+    private async Task<PortCyclePlan?> SecondBouncePlanAsync(HealthCheckDefinition check, string deviceName, CancellationToken ct)
+    {
+        // Never throws: the first bounce is already done and must still be reported.
+        string? hold;
+        PortCyclePlan? plan = null;
+        try
+        {
+            HealthCheckDefinition? stored;
+            await using (var db = await CreateDbAsync(ct))
+                stored = await db.HealthCheckDefinitions.AsNoTracking().FirstOrDefaultAsync(d => d.Id == check.Id, ct);
+
+            hold = stored is not { Enabled: true, Remedy: HealthCheckRemedy.CycleUpstreamPort, Kind: HealthCheckKind.Disconnected }
+                    || !UpstreamPortCycle.SameMac(stored.DeviceMac, check.DeviceMac)
+                ? "the check changed"
+                : SuppressionHold(check, DateTime.UtcNow);
+            if (hold == null) (plan, hold) = await PlanPortCycleAsync(check, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Health check {Check}: could not plan a second bounce", check.Name);
+            (plan, hold) = (null, "the check could not be read again");
+        }
+        if (hold != null)
+            _logger.LogInformation("Health check {Check} on {Device}: no second bounce, {Reason}", check.Name, deviceName, hold);
+        return plan;
+    }
+
+    /// <summary>Why a planned event holds the remedy right now, or null.</summary>
+    private string? SuppressionHold(HealthCheckDefinition check, DateTime now)
+    {
+        if (_suppression.IsSiteActiveRollout(_siteSlug, now) || _suppression.IsOsCycling(_siteSlug, now))
+            return "a firmware rollout is in progress";
+        // A device inside a restart or rollout window (its own, or an upstream one that took it dark)
+        // fails its check because of that; a remedy then would restart it a second time.
+        if (_suppression.IsInRolloutWindow(_siteSlug, check.DeviceMac, now))
+            return "the device is in a planned restart";
+        return null;
     }
 
     /// <summary>Writes back the port entry saved on the check's row, if one is pending.</summary>
@@ -188,9 +339,26 @@ public sealed partial class HealthCheckRunner
                     check.PortCycleOverrideJson = stored?.PortCycleOverrideJson;
                     check.PortCycleStartedAt = stored?.PortCycleStartedAt;
                 }
-                if (check.PortCyclePortIdx == null) return;
+                if (check.PortCyclePortIdx == null || string.IsNullOrEmpty(check.PortCycleSwitchMac)) return;
 
-                if (await RestorePortAsync(check, client, ct))
+                // A switch the console no longer lists can take no restore: holding the row would retry forever.
+                var devices = await ListDevicesAsync(ct);
+                if (devices != null && !devices.Any(d => UpstreamPortCycle.SameMac(d.Mac, check.PortCycleSwitchMac)))
+                {
+                    _logger.LogWarning("Health check {Check}: UniFi Network no longer lists {Switch}; dropping the pending restore of port {Port}",
+                        check.Name, check.PortCycleSwitchMac, check.PortCyclePortIdx);
+                    await ClearPendingAsync(check, ct);
+                    _restoreAlerted.TryRemove(check.Id, out _);
+                    return;
+                }
+
+                bool restored;
+                var gate = SwitchGate(check.PortCycleSwitchMac);
+                await gate.WaitAsync(ct);
+                try { restored = await RestorePortAsync(check, client, ct); }
+                finally { gate.Release(); }
+
+                if (restored)
                 {
                     _restoreAlerted.TryRemove(check.Id, out _);
                     return;

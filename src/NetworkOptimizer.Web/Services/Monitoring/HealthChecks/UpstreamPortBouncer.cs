@@ -42,6 +42,9 @@ internal sealed class UpstreamPortBouncer
 
     private static readonly TimeSpan PortPollInterval = TimeSpan.FromSeconds(3);
 
+    /// <summary>How long a disable is given when the switch can show no sign of it (a port already down, no <c>provisioned_at</c>).</summary>
+    private static readonly TimeSpan UnobservedApplyWait = TimeSpan.FromSeconds(30);
+
     /// <summary>Waits between reads that confirm a restore; a read straight after a write can serve the old array.</summary>
     private static readonly TimeSpan[] RestoreReadBackDelays =
         [TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15)];
@@ -82,11 +85,17 @@ internal sealed class UpstreamPortBouncer
         if (upstream.State != (int)UniFiDeviceState.Connected)
             return new(false, port, false, false, $"{port.SwitchName} is not connected to UniFi Network, so it cannot take the change");
 
-        var sw = await client.GetDeviceAsync(port.SwitchMac, ct);
+        UniFiDeviceResponse? sw;
+        try { sw = await client.GetDeviceAsync(port.SwitchMac, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Health check {Check}: could not read {Switch}", _label, port.SwitchName);
+            sw = null;
+        }
         if (sw == null || string.IsNullOrEmpty(sw.Id)) return new(false, port, false, false, $"could not read {port.SwitchName} from UniFi Network");
 
         var overrides = UpstreamPortCycle.ReadOverrides(sw);
-        var provisionedBefore = UpstreamPortCycle.ProvisionedAt(sw);
+        var baseline = UpstreamPortCycle.Baseline(sw, port.PortIdx);
         var snapshot = UpstreamPortCycle.EntryFor(overrides, port.PortIdx)?.DeepClone() as JsonObject;
         if (snapshot != null && UpstreamPortCycle.IsDisabled(snapshot))
             return new(false, port, false, false, $"port {port.PortIdx} is disabled in UniFi Network, so it is left alone");
@@ -115,7 +124,7 @@ internal sealed class UpstreamPortBouncer
         _logger.LogInformation("Health check {Check}: disabled {Port} (accepted: {Sent})", _label, port.Display, sent);
         journal.Disabled(port, sent, snapshot);
 
-        var wentDown = sent && await WaitForPortDownAsync(client, port, provisionedBefore, ct);
+        var wentDown = sent && await WaitForDisableAsync(client, port, baseline, ct);
         if (wentDown)
         {
             try { await Task.Delay(PortDownHold, ct); }
@@ -139,7 +148,13 @@ internal sealed class UpstreamPortBouncer
         var (switchMac, portIdx, snapshot) = pending;
         for (var write = 0; write < 2; write++)
         {
-            var sw = await client.GetDeviceAsync(switchMac, ct);
+            // A failed read ends this attempt, never the caller: the pending restore tries again.
+            UniFiDeviceResponse? sw = null;
+            try { sw = await client.GetDeviceAsync(switchMac, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Health check {Check}: reading {Switch} failed", _label, switchMac);
+            }
             if (sw == null || string.IsNullOrEmpty(sw.Id))
             {
                 _logger.LogWarning("Health check {Check}: could not read {Switch} to restore port {Port}", _label, switchMac, portIdx);
@@ -162,7 +177,9 @@ internal sealed class UpstreamPortBouncer
             foreach (var delay in RestoreReadBackDelays)
             {
                 await Task.Delay(delay, ct);
-                var after = await client.GetDeviceAsync(switchMac, ct);
+                UniFiDeviceResponse? after = null;
+                try { after = await client.GetDeviceAsync(switchMac, ct); }
+                catch (Exception) when (!ct.IsCancellationRequested) { }
                 if (after != null && UpstreamPortCycle.IsRestored(UpstreamPortCycle.ReadOverrides(after), portIdx, snapshot))
                 {
                     _logger.LogInformation("Health check {Check}: restored port {Port} on {Switch}", _label, portIdx, switchMac);
@@ -178,22 +195,33 @@ internal sealed class UpstreamPortBouncer
     }
 
     /// <summary>
-    /// Waits for the switch to apply the disable: a new <c>provisioned_at</c>, or the port reported down
-    /// or STP-disabled. Never the link state alone: the port table can show it up long after it went down.
+    /// Waits for the switch to apply the disable (<see cref="UpstreamPortCycle.DisableApplied"/>). A port
+    /// that can show no change is given <see cref="UnobservedApplyWait"/> instead. A failed read is
+    /// another poll, never an exit: the caller must reach its restore.
     /// </summary>
-    private static async Task<bool> WaitForPortDownAsync(UniFiApiClient client, UpstreamPort port, long? provisionedBefore, CancellationToken ct)
+    private static async Task<bool> WaitForDisableAsync(UniFiApiClient client, UpstreamPort port, PortBaseline baseline, CancellationToken ct)
     {
+        if (!baseline.Observable)
+        {
+            try { await Task.Delay(UnobservedApplyWait, ct); }
+            catch (OperationCanceledException) { return false; }
+            return true;
+        }
+
         var deadline = DateTime.UtcNow + PortDownWait;
         while (DateTime.UtcNow < deadline)
         {
             try { await Task.Delay(PortPollInterval, ct); }
             catch (OperationCanceledException) { return false; }
 
-            var sw = await client.GetDeviceAsync(port.SwitchMac, ct);
-            if (sw == null) continue;
-            if (provisionedBefore != null && UpstreamPortCycle.ProvisionedAt(sw) is { } at && at != provisionedBefore) return true;
-            var row = sw.PortTable?.FirstOrDefault(p => p.PortIdx == port.PortIdx);
-            if (row?.Up == false || string.Equals(row?.StpState, "disabled", StringComparison.OrdinalIgnoreCase)) return true;
+            UniFiDeviceResponse? sw;
+            try { sw = await client.GetDeviceAsync(port.SwitchMac, ct); }
+            catch (Exception)
+            {
+                if (ct.IsCancellationRequested) return false;
+                continue;
+            }
+            if (sw != null && UpstreamPortCycle.DisableApplied(baseline, sw, port.PortIdx)) return true;
         }
         return false;
     }

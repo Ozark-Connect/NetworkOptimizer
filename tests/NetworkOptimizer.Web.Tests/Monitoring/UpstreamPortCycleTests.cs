@@ -5,6 +5,7 @@ using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
+using NetworkOptimizer.Web.Services.Firmware;
 using NetworkOptimizer.Web.Services.Monitoring.HealthChecks;
 using Xunit;
 
@@ -171,6 +172,141 @@ public class UpstreamPortCycleTests
         UpstreamPortCycle.IsRestored(Array("""[{"port_idx":7,"portconf_id":"p1","forward":"disabled"}]"""), 7, snapshot).Should().BeFalse();
         UpstreamPortCycle.IsRestored(Array("""[{"port_idx":7,"forward":"disabled"}]"""), 7, null).Should().BeFalse();
         UpstreamPortCycle.IsRestored(Array("[]"), 7, null).Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsRestored_rejects_port_security_left_on_when_the_old_entry_set_forward()
+    {
+        var snapshot = (JsonObject)JsonNode.Parse("""{"port_idx":7,"forward":"all"}""")!;
+        var stored = Array("""[{"port_idx":7,"forward":"all","port_security_enabled":true,"port_security_mac_address":[]}]""");
+        UpstreamPortCycle.IsRestored(stored, 7, snapshot).Should().BeFalse();
+        UpstreamPortCycle.IsRestored(Array("""[{"port_idx":7,"forward":"all"}]"""), 7, snapshot).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Resolve_marks_a_port_taken_from_the_last_uplink()
+    {
+        UpstreamPortCycle.Resolve(Offline(), [Switch(), Offline()]).Port!.FromLastUplink.Should().BeTrue();
+        UpstreamPortCycle.Resolve(Connected(), [Switch(), Connected()]).Port!.FromLastUplink.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Resolve_refuses_a_recorded_port_another_device_is_live_on()
+    {
+        var other = new DiscoveredDevice
+        {
+            Mac = "00:11:22:33:44:66", Name = "AP1", Type = DeviceType.AccessPoint, HardwareType = DeviceType.AccessPoint,
+            State = 1, UplinkMac = SwitchMac, UplinkPort = 7, UplinkType = "wire",
+        };
+        var (port, reason) = UpstreamPortCycle.Resolve(Offline(), [Switch(), Offline(), other]);
+        port.Should().BeNull();
+        reason.Should().Contain("AP1");
+
+        // A device that is itself disconnected holds no port, and a live uplink is never second-guessed.
+        other.State = 0;
+        UpstreamPortCycle.Resolve(Offline(), [Switch(), Offline(), other]).Port.Should().NotBeNull();
+        other.State = 1;
+        UpstreamPortCycle.Resolve(Connected(), [Switch(), Connected(), other]).Port.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void A_wired_client_on_a_recorded_port_blocks_the_bounce()
+    {
+        var recorded = new UpstreamPort(SwitchMac, "Switch1", 7) { FromLastUplink = true };
+        var onPort = new UniFiClientResponse { Mac = "00:11:22:33:44:77", Hostname = "Client1", IsWired = true, SwMac = SwitchMac.ToUpperInvariant(), SwPort = 7 };
+        var elsewhere = new UniFiClientResponse { Mac = "00:11:22:33:44:78", IsWired = true, SwMac = SwitchMac, SwPort = 8 };
+        var wireless = new UniFiClientResponse { Mac = "00:11:22:33:44:79", IsWired = false, SwMac = SwitchMac, SwPort = 7 };
+        var self = new UniFiClientResponse { Mac = DeviceMac, IsWired = true, SwMac = SwitchMac, SwPort = 7 };
+
+        UpstreamPortCycle.OccupiedByClient(recorded, DeviceMac, [elsewhere, wireless, self]).Should().BeNull();
+        UpstreamPortCycle.OccupiedByClient(recorded, DeviceMac, [elsewhere, onPort]).Should().Contain("Client1");
+        UpstreamPortCycle.OccupiedByClient(new UpstreamPort(SwitchMac, "Switch1", 7), DeviceMac, [onPort])
+            .Should().BeNull("a live uplink means the device itself is on the port");
+    }
+
+    private const string GatewayMac = "00:11:22:33:44:01";
+    private const string LeafMac = "00:11:22:33:44:02";
+
+    /// <summary>Gateway - Switch1 - Switch2 (the checked device) - Leaf.</summary>
+    private static List<RolloutDeviceObservation> Tree() =>
+    [
+        new() { Mac = GatewayMac, IsGateway = true },
+        new() { Mac = SwitchMac, UplinkMac = GatewayMac },
+        new() { Mac = DeviceMac, LastUplinkMac = SwitchMac },
+        new() { Mac = LeafMac, UplinkMac = DeviceMac },
+    ];
+
+    private static RolloutObserverPositions Positions(string? console, params (string Key, string? Attach)[] vantages) =>
+        new(console, false, vantages.ToDictionary(v => v.Key, v => v.Attach, StringComparer.OrdinalIgnoreCase));
+
+    [Theory]
+    // The console hangs off the device, or off something below it.
+    [InlineData(DeviceMac, null, null, true, true)]
+    [InlineData(LeafMac, null, null, true, true)]
+    // The console is the gateway or sits above the device: the restore still reaches the switch.
+    [InlineData(null, null, null, true, false)]
+    [InlineData(SwitchMac, null, null, true, false)]
+    // This server reaches the default site's console; an agent there does not carry it.
+    [InlineData(null, LeafMac, null, true, true)]
+    [InlineData(null, SwitchMac, LeafMac, true, false)]
+    // Any other site is reached through its agents.
+    [InlineData(null, LeafMac, null, false, false)]
+    [InlineData(null, null, DeviceMac, false, true)]
+    [InlineData(null, null, GatewayMac, false, false)]
+    public void Cut_off_only_when_the_console_or_the_observer_sits_behind_the_device(
+        string? console, string? server, string? agent, bool defaultSite, bool blocked)
+    {
+        var vantages = new List<(string, string?)>();
+        if (server != null) vantages.Add((RolloutObserverLocator.ServerVantage, server));
+        if (agent != null) vantages.Add(("agent-1", agent));
+        var reason = UpstreamPortCycle.CutOffReason(
+            DeviceMac.ToUpperInvariant(), new UpstreamPort(SwitchMac, "Switch1", 7), Tree(), Positions(console, [.. vantages]), defaultSite);
+        (reason != null).Should().Be(blocked);
+    }
+
+    [Fact]
+    public void An_observer_nobody_could_place_does_not_block()
+    {
+        var positions = new RolloutObserverPositions(null, true, new Dictionary<string, string?> { [RolloutObserverLocator.ServerVantage] = null });
+        UpstreamPortCycle.CutOffReason(DeviceMac, new UpstreamPort(SwitchMac, "Switch1", 7), Tree(), positions, defaultSite: true).Should().BeNull();
+    }
+
+    private static UniFiDeviceResponse SwitchState(long? provisionedAt, bool? up, string? stp = null)
+    {
+        var device = new UniFiDeviceResponse();
+        if (provisionedAt != null)
+            device.AdditionalData = new Dictionary<string, JsonElement> { ["provisioned_at"] = JsonDocument.Parse(provisionedAt.ToString()!).RootElement.Clone() };
+        if (up != null)
+            device.PortTable = [new SwitchPort { PortIdx = 7, Up = up.Value, StpState = stp }];
+        return device;
+    }
+
+    [Fact]
+    public void A_port_already_down_shows_the_disable_only_through_a_new_provision()
+    {
+        var before = UpstreamPortCycle.Baseline(SwitchState(100, up: false, stp: "disabled"), 7);
+        before.Observable.Should().BeTrue();
+        UpstreamPortCycle.DisableApplied(before, SwitchState(100, up: false, stp: "disabled"), 7).Should().BeFalse();
+        UpstreamPortCycle.DisableApplied(before, SwitchState(160, up: false, stp: "disabled"), 7).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_port_that_was_up_shows_the_disable_by_going_down_or_stp_disabled()
+    {
+        var before = UpstreamPortCycle.Baseline(SwitchState(null, up: true, stp: "forwarding"), 7);
+        before.Observable.Should().BeTrue();
+        UpstreamPortCycle.DisableApplied(before, SwitchState(null, up: true, stp: "forwarding"), 7).Should().BeFalse();
+        UpstreamPortCycle.DisableApplied(before, SwitchState(null, up: false, stp: "forwarding"), 7).Should().BeTrue();
+        UpstreamPortCycle.DisableApplied(before, SwitchState(null, up: true, stp: "Disabled"), 7).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_down_port_with_no_provision_time_can_show_nothing()
+    {
+        UpstreamPortCycle.Baseline(SwitchState(null, up: false, stp: "disabled"), 7).Observable.Should().BeFalse();
+        UpstreamPortCycle.Baseline(SwitchState(null, up: null), 7).Observable.Should().BeFalse();
+        var before = UpstreamPortCycle.Baseline(SwitchState(null, up: false, stp: "disabled"), 7);
+        UpstreamPortCycle.DisableApplied(before, SwitchState(null, up: false, stp: "disabled"), 7).Should().BeFalse();
     }
 
     [Fact]
