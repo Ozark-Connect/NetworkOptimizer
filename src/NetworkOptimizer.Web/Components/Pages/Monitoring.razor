@@ -2151,7 +2151,7 @@
                     </details>
 
                     <div style="margin-top: 1.25rem;">
-                        <MonitoringInterfacesCard @ref="_miCard" PrefillTargetIp="@MiTargetParam" PrefillSourceType="@MiTypeParam" />
+                        <MonitoringInterfacesCard @ref="_miCard" PrefillTargetIp="@MiTargetParam" PrefillSourceType="@MiTypeParam" PrefillWanGroup="@MiWanParam" />
                     </div>
                 </div>
             </div>
@@ -2271,6 +2271,9 @@
 
     [SupplyParameterFromQuery(Name = "mitype")]
     public string? MiTypeParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "miwan")]
+    public string? MiWanParam { get; set; }
 
     private string? _lastTabParam;
     private string? _soloCellularModemId;

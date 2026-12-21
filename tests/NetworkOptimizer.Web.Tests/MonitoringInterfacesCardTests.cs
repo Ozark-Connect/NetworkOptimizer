@@ -18,6 +18,55 @@ namespace NetworkOptimizer.Web.Tests;
 /// </summary>
 public class MonitoringInterfacesCardTests
 {
+    private static readonly List<WanInterfaceInfo> Wans =
+    [
+        new() { NetworkGroup = "WAN", WanIndex = 1, PhysicalIfName = "eth9" },
+        new() { NetworkGroup = "WAN2", WanIndex = 2, PhysicalIfName = "eth8" },
+        new() { NetworkGroup = "WAN3", WanIndex = 3, PhysicalIfName = null },
+    ];
+
+    [Theory]
+    [InlineData("WAN2", "eth8")]
+    [InlineData("wan2", "eth8")]
+    [InlineData(" WAN ", "eth9")]
+    [InlineData("WAN3", null)]
+    [InlineData("WAN4", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void WanForGroup_PicksTheWanCarryingTheGroup_WithAPort(string? group, string? expectedIf)
+    {
+        var wan = MonitoringInterfacesCard.WanForGroup(Wans, group);
+        (wan?.PhysicalIfName).Should().Be(expectedIf);
+    }
+
+    [Fact]
+    public void SuggestWanPortModemLocalIp_StartsAtTheTopOfTheLink()
+    {
+        MonitoringInterfacesCard.SuggestWanPortModemLocalIp(new HashSet<string>()).Should().Be("192.0.0.30");
+    }
+
+    [Fact]
+    public void SuggestWanPortModemLocalIp_SkipsUsedAddresses()
+    {
+        var used = new HashSet<string> { "192.0.0.30", "192.0.0.29" };
+        MonitoringInterfacesCard.SuggestWanPortModemLocalIp(used).Should().Be("192.0.0.28");
+    }
+
+    [Fact]
+    public void SuggestWanPortModemLocalIp_NeverOffersTheGatewayLeaseOrAnycastAddresses()
+    {
+        var used = Enumerable.Range(11, 20).Select(n => $"192.0.0.{n}").ToHashSet();
+        MonitoringInterfacesCard.SuggestWanPortModemLocalIp(used).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SuggestWanPortModemLocalIp_StaysInsideTheModemLink()
+    {
+        var ip = MonitoringInterfacesCard.SuggestWanPortModemLocalIp(new HashSet<string>());
+        NetworkOptimizer.Core.Helpers.NetworkUtilities
+            .IsIpInSubnet(ip, $"192.0.0.0/{MonitoringInterfacesCard.WanPortModemPrefix}").Should().BeTrue();
+    }
+
     [Fact]
     public void DecideRemoveOutcome_CleanupSucceeded_DeletesRowAndDoesNotArm()
     {
