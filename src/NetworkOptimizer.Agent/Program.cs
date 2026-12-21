@@ -79,7 +79,7 @@ if (config.ProxyAllowedCidrs != null)
 }
 else
 {
-    Console.WriteLine("Proxy dials restricted to site-local addresses (RFC1918 / IPv6 local)");
+    Console.WriteLine("Proxy dials restricted to site-local addresses (RFC1918 / IPv6 local / 192.0.0.0/29)");
 }
 
 var version = Assembly.GetExecutingAssembly()
