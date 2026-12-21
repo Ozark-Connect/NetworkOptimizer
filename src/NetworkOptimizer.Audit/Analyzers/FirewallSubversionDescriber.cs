@@ -1,3 +1,4 @@
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Audit.Models;
 
 namespace NetworkOptimizer.Audit.Analyzers;
@@ -217,18 +218,8 @@ public static class FirewallSubversionDescriber
     /// <summary>"port 53", "ports 53, 853", "ports 8000-8080".</summary>
     internal static string FormatPorts(IEnumerable<int> ports)
     {
-        var sorted = ports.Distinct().OrderBy(p => p).ToList();
-        var ranges = new List<string>();
-        for (var i = 0; i < sorted.Count;)
-        {
-            var start = sorted[i];
-            var end = start;
-            while (i + 1 < sorted.Count && sorted[i + 1] == end + 1)
-                end = sorted[++i];
-            ranges.Add(start == end ? $"{start}" : $"{start}-{end}");
-            i++;
-        }
-        return (sorted.Count == 1 ? "port " : "ports ") + string.Join(", ", ranges);
+        var distinct = ports.Distinct().ToList();
+        return (distinct.Count == 1 ? "port " : "ports ") + DisplayFormatters.FormatNumberRanges(distinct);
     }
 
     private static bool DescribeSource(FirewallRule allow, FirewallRule deny, List<NetworkInfo>? networks, Slice slice)
