@@ -170,7 +170,7 @@ public class ExpressApModeTests
         UniFiDiscovery.FillWiredParentFromLldp([express]);
 
         express.Uplink!.UplinkMac.Should().BeEmpty();
-        express.Uplink.Type.Should().BeEmpty();
+        express.Uplink.Type.Should().BeNull();
     }
 
     [Fact]
