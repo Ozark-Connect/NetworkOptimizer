@@ -420,6 +420,14 @@ public sealed partial class HealthCheckRunner
         {
             _logger.LogInformation("Health check {Check} on {Device}: value {Value}, cycling the upstream port", check.Name, device.Name, value);
             var cycle = await CycleUpstreamPortAsync(check, ct);
+            var bounces = 1;
+            if (NeedsSecondBounce(check, cycle) && !await CameBackAsync(check, ct))
+            {
+                _logger.LogInformation("Health check {Check} on {Device}: still disconnected after the bounce, bouncing the link again", check.Name, device.Name);
+                cycle = await CycleUpstreamPortAsync(check, ct);
+                bounces = 2;
+                note = $" {device.Name} was still disconnected {SecondBounceWait.TotalMinutes:0} minutes later, so the link was bounced a second time.";
+            }
             ok = cycle.Ok;
             did = HealthCheckRemedies.Describe(check.Remedy, cycle.Port?.Display);
             failure = $"Network Optimizer tried to bounce the link on {cycle.Port?.Display ?? "the upstream port"} and it failed: {cycle.Error}";
@@ -427,7 +435,7 @@ public sealed partial class HealthCheckRunner
             {
                 check = check.Name, remedy = check.Remedy.ToString(), value,
                 switchMac = cycle.Port?.SwitchMac, switchName = cycle.Port?.SwitchName, port = cycle.Port?.PortIdx,
-                wentDown = cycle.WentDown, restored = cycle.Restored, error = cycle.Error,
+                wentDown = cycle.WentDown, restored = cycle.Restored, error = cycle.Error, bounces,
             };
         }
         else

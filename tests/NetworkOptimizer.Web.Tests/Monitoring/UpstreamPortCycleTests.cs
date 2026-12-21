@@ -194,6 +194,17 @@ public class UpstreamPortCycleTests
         HealthCheckRemedies.BuildCommand(HealthCheckRemedy.CycleUpstreamPort, null).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(HealthCheckKind.Disconnected, true, true)]
+    [InlineData(HealthCheckKind.Disconnected, false, false)]
+    [InlineData(HealthCheckKind.Command, true, false)]
+    public void Second_bounce_only_for_a_completed_disconnected_bounce(HealthCheckKind kind, bool firstOk, bool expected)
+    {
+        var check = new HealthCheckDefinition { Kind = kind, Remedy = HealthCheckRemedy.CycleUpstreamPort };
+        var first = new HealthCheckRunner.PortCycleResult(firstOk, null, firstOk, firstOk, firstOk ? null : "failed");
+        HealthCheckRunner.NeedsSecondBounce(check, first).Should().Be(expected);
+    }
+
     [Fact]
     public void Wording_says_link_never_power()
     {
