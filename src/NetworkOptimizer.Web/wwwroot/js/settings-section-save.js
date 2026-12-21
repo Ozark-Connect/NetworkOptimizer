@@ -14,6 +14,7 @@ let floats = new Map();    // card -> floating button
 let unsaved = new Set();   // cards with edits since their last save click
 let frame = 0;
 let observer = null;
+let skipLeave = false;    // the last click was a link that carries the form's values with it
 const listeners = [];
 
 // A card's add form (Add a Modem), or a block that saves on its own inside a card (Scheduled Backup
@@ -273,7 +274,10 @@ function markUnsaved(card) {
 }
 
 // data-marks-unsaved: a button that changes the card's form without an input event (a preset).
+// data-skip-unsaved: a link that carries the form's values to another page (a pre-filled Monitoring
+// Interface), so following it asks nothing.
 function onClick(e) {
+    skipLeave = !!e.target.closest('a[data-skip-unsaved]');
     const card = unitOf(e.target);
     if (!card) return;
     const button = e.target.closest('button');
@@ -324,6 +328,7 @@ export function mount(el) {
 
 /** Asked by the page before Blazor navigates; true when leaving is fine. Settings to Settings always is. */
 export function confirmLeave(url) {
+    if (skipLeave) { skipLeave = false; return true; }
     try {
         if (new URL(url, location.href).pathname.toLowerCase().startsWith('/settings')) return true;
     } catch { /* an unparseable target is treated as leaving */ }
@@ -346,5 +351,6 @@ export function unmount() {
     unsaved = new Set();
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
+    skipLeave = false;
     container = null;
 }
