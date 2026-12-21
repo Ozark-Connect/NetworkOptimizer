@@ -25,7 +25,7 @@ public static class HealthCheckRemedies
     /// <summary>
     /// Whether a device type can run the remedy. Only a UniFi OS gateway has systemd; access
     /// points and switches run busybox, where <c>pkill</c> and <c>reboot</c> still exist. A gateway
-    /// has no upstream switch port to cycle.
+    /// has no upstream switch port to bounce.
     /// </summary>
     public static bool SupportedOn(HealthCheckRemedy remedy, DeviceType deviceType) => remedy switch
     {
@@ -81,7 +81,7 @@ public static class HealthCheckRemedies
         HealthCheckRemedy.RestartService => $"restarted the {arg} service",
         HealthCheckRemedy.KillProcess => $"killed {arg}",
         HealthCheckRemedy.RebootDevice => "rebooted the device",
-        HealthCheckRemedy.CycleUpstreamPort => string.IsNullOrEmpty(arg) ? "cycled the upstream port" : $"cycled {arg}",
+        HealthCheckRemedy.CycleUpstreamPort => string.IsNullOrEmpty(arg) ? "bounced the upstream port's link" : $"bounced the link on {arg}",
         _ => "took no action",
     };
 
@@ -91,7 +91,7 @@ public static class HealthCheckRemedies
         HealthCheckRemedy.RestartService => "Restart a service",
         HealthCheckRemedy.KillProcess => "Kill a process",
         HealthCheckRemedy.RebootDevice => "Reboot the device",
-        HealthCheckRemedy.CycleUpstreamPort => "Cycle the upstream port",
+        HealthCheckRemedy.CycleUpstreamPort => "Bounce the upstream port's link",
         _ => "Nothing",
     };
 }

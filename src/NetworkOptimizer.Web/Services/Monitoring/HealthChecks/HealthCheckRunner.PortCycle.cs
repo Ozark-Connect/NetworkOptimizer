@@ -12,7 +12,7 @@ using NetworkOptimizer.Web.Services.Auditing;
 namespace NetworkOptimizer.Web.Services.Monitoring.HealthChecks;
 
 /// <summary>
-/// Disconnected checks and the Cycle the upstream port remedy: both read UniFi Network rather than
+/// Disconnected checks and the Bounce the upstream port's link remedy: both read UniFi Network rather than
 /// the device, and the remedy writes through it.
 /// </summary>
 public sealed partial class HealthCheckRunner
@@ -133,6 +133,12 @@ public sealed partial class HealthCheckRunner
             try
             {
                 sent = await client.UpdateDevicePortOverridesAsync(sw.Id, UpstreamPortCycle.WithDisabled(overrides, port.PortIdx), ct);
+            }
+            catch (UniFiPermissionException ex)
+            {
+                // Refused outright, so nothing changed: no restore to chase.
+                await ClearPendingAsync(check, CancellationToken.None);
+                return new(false, port, false, false, ex.Message);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -297,7 +303,7 @@ public sealed partial class HealthCheckRunner
             Source = "monitoring",
             Severity = AlertSeverity.Critical,
             Title = $"{check.Name}: port {check.PortCyclePortIdx} on {switchName} is still disabled{_siteSuffix}",
-            Message = $"{check.Name} disabled port {check.PortCyclePortIdx} on {switchName} to cycle it, and restoring its settings has not read back yet. "
+            Message = $"{check.Name} disabled port {check.PortCyclePortIdx} on {switchName} to bounce its link, and restoring its settings has not read back yet. "
                 + "Network Optimizer keeps retrying every minute. To restore it by hand, re-enable the port in UniFi Network.",
             DeviceId = check.DeviceMac,
             DeviceName = check.LastKnownDeviceName ?? check.DeviceMac,

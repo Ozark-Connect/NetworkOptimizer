@@ -279,6 +279,11 @@
                                                             <p class="text-muted" style="margin: 0.5rem 0;">No health checks on this device. Add one to watch something UniFi doesn't, and act on it.</p>
                                                         }
 
+                                                        @if (!_showCheckForm && !string.IsNullOrEmpty(_checkError))
+                                                        {
+                                                            <p class="snmp-save-error" style="margin: 0.5rem 0;">@_checkError</p>
+                                                        }
+
                                                         @if (_showCheckForm && _editCheck != null)
                                                         {
                                                             <div class="snmp-add-oid-form" @onclick:stopPropagation="true">
