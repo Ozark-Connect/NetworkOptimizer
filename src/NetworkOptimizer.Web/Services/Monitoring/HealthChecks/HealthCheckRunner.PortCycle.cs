@@ -146,7 +146,9 @@ public sealed partial class HealthCheckRunner
         if (upstream == null || upstream.State != (int)UniFiDeviceState.Connected)
             return (null, $"{port.SwitchName} is not connected to UniFi Network, so it cannot take the change");
 
-        if (await CutOffReasonAsync(device, port, devices, ct) is { } cutOff) return (null, cutOff);
+        // Anything behind a disconnected device is already cut off, so only a reachable device's bounce can strand the restore.
+        if (check.Kind != HealthCheckKind.Disconnected && await CutOffReasonAsync(device, port, devices, ct) is { } cutOff)
+            return (null, cutOff);
 
         if (port.FromLastUplink)
         {
