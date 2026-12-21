@@ -32,6 +32,13 @@ public interface IHealthCheckService
     [RequireRole(Roles.Viewer)]
     Task<IReadOnlyList<HealthCheckTemplate>> GetTemplatesAsync(string deviceMac, DeviceType fallbackType);
 
+    /// <summary>
+    /// The switch port the device's wired uplink lands on, as UniFi Network lists it, or why there is
+    /// none. The editor shows it beside the Cycle the upstream port remedy.
+    /// </summary>
+    [RequireRole(Roles.Viewer)]
+    Task<UpstreamPortLookup> GetUpstreamPortAsync(string deviceMac);
+
     /// <summary>Live status of a check, or null before its first run.</summary>
     [RequireRole(Roles.Viewer)]
     Task<HealthCheckLiveStatus?> GetStatusAsync(int checkId);
@@ -106,6 +113,17 @@ public class HealthCheckService : IHealthCheckService
     }
 
     /// <inheritdoc />
+    public async Task<UpstreamPortLookup> GetUpstreamPortAsync(string deviceMac)
+    {
+        if (!_connection.IsConnected) return new(null, "UniFi Network is not connected.");
+        var devices = await _connection.GetDiscoveredDevicesAsync();
+        var device = devices?.FirstOrDefault(d => UpstreamPortCycle.SameMac(d.Mac, deviceMac));
+        if (devices == null || device == null) return new(null, "UniFi Network does not list this device.");
+        var (port, reason) = UpstreamPortCycle.Resolve(device, devices);
+        return new(port, reason);
+    }
+
+    /// <inheritdoc />
     public Task<HealthCheckLiveStatus?> GetStatusAsync(int checkId) =>
         Task.FromResult(_registry.GetFor(_siteContext.Slug).GetStatus(checkId));
 
@@ -114,6 +132,9 @@ public class HealthCheckService : IHealthCheckService
     {
         var device = await FindDeviceAsync(draft.DeviceMac);
         Validate(draft, device == null ? DeviceType.Unknown : HealthCheckRunner.EffectiveType(device));
+        if (draft.Remedy == HealthCheckRemedy.CycleUpstreamPort && device != null
+            && (await GetUpstreamPortAsync(draft.DeviceMac)).Reason is { } noPort)
+            throw new InvalidOperationException(noPort);
 
         await using var db = _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
         var now = DateTime.UtcNow;
@@ -140,14 +161,16 @@ public class HealthCheckService : IHealthCheckService
         row.FieldName = draft.FieldName;
         row.TemplateId = string.IsNullOrWhiteSpace(draft.TemplateId) ? null : draft.TemplateId;
         row.Enabled = draft.Enabled;
+        row.Kind = draft.Kind;
         row.IntervalSeconds = Math.Max(30, draft.IntervalSeconds);
-        row.Command = draft.Command.Trim();
+        row.Command = draft.Kind == HealthCheckKind.Disconnected ? "" : draft.Command.Trim();
         row.TimeoutSeconds = Math.Clamp(draft.TimeoutSeconds, 5, 120);
         row.Parser = draft.Parser;
         row.ParserArg = string.IsNullOrWhiteSpace(draft.ParserArg) ? null : draft.ParserArg.Trim();
-        row.Operator = draft.Operator;
+        // A Disconnected check reads minutes disconnected, so its condition is fixed to "at least N minutes".
+        row.Operator = draft.Kind == HealthCheckKind.Disconnected ? HealthCheckOperator.GreaterOrEqual : draft.Operator;
         row.Threshold = draft.Threshold;
-        row.ConsecutiveSamples = Math.Max(1, draft.ConsecutiveSamples);
+        row.ConsecutiveSamples = draft.Kind == HealthCheckKind.Disconnected ? 1 : Math.Max(1, draft.ConsecutiveSamples);
         row.NotApplicablePattern = string.IsNullOrWhiteSpace(draft.NotApplicablePattern) ? null : draft.NotApplicablePattern.Trim();
         row.AlertEnabled = draft.AlertEnabled;
         row.AlertSeverity = draft.AlertSeverity;
@@ -179,6 +202,14 @@ public class HealthCheckService : IHealthCheckService
     /// <inheritdoc />
     public async Task<HealthCheckRunResult> TestRunAsync(HealthCheckDefinition draft)
     {
+        if (draft.Kind == HealthCheckKind.Disconnected)
+        {
+            var listed = await FindDeviceAsync(draft.DeviceMac);
+            if (listed == null)
+                return new HealthCheckRunResult { Ran = false, Error = "UniFi Network does not currently list this device." };
+            return HealthCheckEvaluation.EvaluateDisconnected(draft, listed.State, listed.LastSeen, DateTime.UtcNow, heldReason: null);
+        }
+
         if (string.IsNullOrWhiteSpace(draft.Command))
             return new HealthCheckRunResult { Ran = false, Error = "Enter a command to run first." };
 
@@ -211,13 +242,18 @@ public class HealthCheckService : IHealthCheckService
             throw new InvalidOperationException("The check needs a device.");
         if (string.IsNullOrWhiteSpace(draft.Name))
             throw new InvalidOperationException("Give the check a name.");
-        if (string.IsNullOrWhiteSpace(draft.Command))
+        if (draft.Kind == HealthCheckKind.Command && string.IsNullOrWhiteSpace(draft.Command))
             throw new InvalidOperationException("Enter the command to run.");
+        if (draft.Kind == HealthCheckKind.Disconnected && draft.Threshold < 1)
+            throw new InvalidOperationException("Set how many minutes disconnected before the check fires, 1 or more.");
+        if (!HealthCheckRemedies.FitsKind(draft.Remedy, draft.Kind))
+            throw new InvalidOperationException($"{HealthCheckRemedies.Label(draft.Remedy)} runs over SSH, which a disconnected device cannot take.");
         if (string.IsNullOrWhiteSpace(draft.FieldName))
             draft.FieldName = HealthCheckEvaluation.SlugifyFieldName(draft.Name);
         if (!HealthCheckEvaluation.FieldNamePattern.IsMatch(draft.FieldName))
             throw new InvalidOperationException("The field name can only use lowercase letters, digits, and underscores.");
-        if (draft.Parser is HealthCheckParser.RegexGroup or HealthCheckParser.MatchingLineCount
+        if (draft.Kind == HealthCheckKind.Command
+            && draft.Parser is HealthCheckParser.RegexGroup or HealthCheckParser.MatchingLineCount
             && string.IsNullOrWhiteSpace(draft.ParserArg))
             throw new InvalidOperationException("That way of reading the value needs a regular expression.");
         if (HealthCheckRemedies.NeedsArgument(draft.Remedy) && !HealthCheckRemedies.IsValidArgument(draft.RemedyArg))
@@ -248,3 +284,6 @@ public class HealthCheckService : IHealthCheckService
         }
     }
 }
+
+/// <summary>The device's upstream switch port, or why there is none.</summary>
+public sealed record UpstreamPortLookup(UpstreamPort? Port, string? Reason);

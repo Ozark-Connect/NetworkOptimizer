@@ -24,7 +24,8 @@ public static class HealthCheckRemedies
 
     /// <summary>
     /// Whether a device type can run the remedy. Only a UniFi OS gateway has systemd; access
-    /// points and switches run busybox, where <c>pkill</c> and <c>reboot</c> still exist.
+    /// points and switches run busybox, where <c>pkill</c> and <c>reboot</c> still exist. A gateway
+    /// has no upstream switch port to cycle.
     /// </summary>
     public static bool SupportedOn(HealthCheckRemedy remedy, DeviceType deviceType) => remedy switch
     {
@@ -32,8 +33,17 @@ public static class HealthCheckRemedies
         HealthCheckRemedy.RestartService => deviceType == DeviceType.Gateway,
         HealthCheckRemedy.KillProcess => true,
         HealthCheckRemedy.RebootDevice => true,
+        HealthCheckRemedy.CycleUpstreamPort => deviceType != DeviceType.Gateway,
         _ => false,
     };
+
+    /// <summary>Whether the remedy runs on the device over SSH; the others act through UniFi Network.</summary>
+    public static bool RunsOverSsh(HealthCheckRemedy remedy) =>
+        remedy is HealthCheckRemedy.RestartService or HealthCheckRemedy.KillProcess or HealthCheckRemedy.RebootDevice;
+
+    /// <summary>Whether a check of this kind can use the remedy: one watching a disconnected device cannot reach it over SSH.</summary>
+    public static bool FitsKind(HealthCheckRemedy remedy, HealthCheckKind kind) =>
+        kind != HealthCheckKind.Disconnected || !RunsOverSsh(remedy);
 
     /// <summary>The command to run, or null when the remedy is none or its argument is invalid.</summary>
     public static string? BuildCommand(HealthCheckRemedy remedy, string? arg)
@@ -71,6 +81,7 @@ public static class HealthCheckRemedies
         HealthCheckRemedy.RestartService => $"restarted the {arg} service",
         HealthCheckRemedy.KillProcess => $"killed {arg}",
         HealthCheckRemedy.RebootDevice => "rebooted the device",
+        HealthCheckRemedy.CycleUpstreamPort => string.IsNullOrEmpty(arg) ? "cycled the upstream port" : $"cycled {arg}",
         _ => "took no action",
     };
 
@@ -80,6 +91,7 @@ public static class HealthCheckRemedies
         HealthCheckRemedy.RestartService => "Restart a service",
         HealthCheckRemedy.KillProcess => "Kill a process",
         HealthCheckRemedy.RebootDevice => "Reboot the device",
+        HealthCheckRemedy.CycleUpstreamPort => "Cycle the upstream port",
         _ => "Nothing",
     };
 }

@@ -117,7 +117,38 @@ public static class HealthCheckEvaluation
         _ => false,
     };
 
-    /// <summary>The operator as it reads in a sentence ("at or above 25").</summary>
+    /// <summary>
+    /// One sample of a <see cref="HealthCheckKind.Disconnected"/> check: the minutes since UniFi Network last
+    /// heard from the device while it lists the device as disconnected (state 0), 0 in any other state. A
+    /// sample a firmware rollout or planned restart covers is not applicable, so it neither trips nor counts.
+    /// </summary>
+    public static HealthCheckRunResult EvaluateDisconnected(
+        HealthCheckDefinition check, int state, DateTime lastSeenUtc, DateTime nowUtc, string? heldReason)
+    {
+        if (heldReason != null)
+            return new HealthCheckRunResult { Ran = true, NotApplicable = true, Output = heldReason, At = nowUtc };
+        if (state != 0)
+            return new HealthCheckRunResult { Ran = true, Value = 0, Failing = ConditionHolds(0, HealthCheckOperator.GreaterOrEqual, check.Threshold), At = nowUtc };
+        if (lastSeenUtc.Year < 2000)
+            return new HealthCheckRunResult { Ran = true, NotApplicable = true, Output = "UniFi Network has no last-seen time for the device", At = nowUtc };
+
+        var minutes = Math.Round(Math.Max(0, (nowUtc - lastSeenUtc).TotalMinutes), 1);
+        return new HealthCheckRunResult
+        {
+            Ran = true,
+            Value = minutes,
+            Failing = ConditionHolds(minutes, HealthCheckOperator.GreaterOrEqual, check.Threshold),
+            At = nowUtc,
+        };
+    }
+
+    /// <summary>The check's condition in words: "at or above 25", or "disconnected for 10 minutes or longer".</summary>
+    public static string DescribeCondition(HealthCheckDefinition check) =>
+        check.Kind == HealthCheckKind.Disconnected
+            ? $"disconnected for {check.Threshold.ToString("0.##", CultureInfo.InvariantCulture)} minutes or longer"
+            : DescribeCondition(check.Operator, check.Threshold);
+
+    /// <summary>The condition in words, for a command check: "at or above 25".</summary>
     public static string DescribeCondition(HealthCheckOperator op, double threshold)
     {
         var t = threshold.ToString("0.##", CultureInfo.InvariantCulture);
