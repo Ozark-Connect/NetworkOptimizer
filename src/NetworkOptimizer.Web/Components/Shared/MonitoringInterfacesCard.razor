@@ -1236,6 +1236,18 @@
     internal const int WanPortModemPrefix = 27;
 
     /// <summary>
+    /// The address a modem Host field points at when it is (or is being typed toward) a cellular modem on a
+    /// gateway WAN port: the typed 192.0.0.0/29 address, or 192.0.0.1 while the text is a prefix of "192.0.0."
+    /// from "192.0" on. Null otherwise.
+    /// </summary>
+    internal static string? WanPortModemHost(string? typed)
+    {
+        var host = typed?.Trim() ?? "";
+        if (NetworkUtilities.IsIpv4ServiceContinuityAddress(host)) return host;
+        return host.Length >= 5 && "192.0.0.".StartsWith(host, StringComparison.Ordinal) ? "192.0.0.1" : null;
+    }
+
+    /// <summary>
     /// Gateway-local IP for a WAN-port modem: the top of the /27, counting down, skipping any address
     /// another interface uses. Never .2 (the gateway's own lease) or .9/.10 (IANA anycast addresses).
     /// </summary>

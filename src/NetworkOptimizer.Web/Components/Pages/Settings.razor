@@ -1479,11 +1479,11 @@
                                         <a data-skip-unsaved href="@MonitoringInterfaceLink(editingModem.Host, "wmodem")">Set up a monitoring interface →</a>
                                     </small>
                                 }
-                                else if (NetworkUtilities.IsIpv4ServiceContinuityAddress(editingModem.Host))
+                                else if (MonitoringInterfacesCard.WanPortModemHost(editingModem.Host) is { } wanPortHost)
                                 {
                                     <small class="form-help">
-                                        This modem sits on a gateway WAN port. If Network Optimizer can't reach @(editingModem.Host.Trim()),
-                                        <a data-skip-unsaved href="@MonitoringInterfaceLink(editingModem.Host, "wmodem", DiscoveredWanFor(editingModem.Host))">set up a monitoring interface →</a>
+                                        This modem sits on a gateway WAN port. If Network Optimizer can't reach @wanPortHost,
+                                        <a data-skip-unsaved href="@MonitoringInterfaceLink(wanPortHost, "wmodem", DiscoveredWanFor(wanPortHost))">set up a monitoring interface →</a>
                                     </small>
                                 }
                             </div>
