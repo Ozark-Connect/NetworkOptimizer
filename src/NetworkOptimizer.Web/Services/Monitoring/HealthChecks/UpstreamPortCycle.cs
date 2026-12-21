@@ -19,7 +19,7 @@ public sealed record UpstreamPort(string SwitchMac, string SwitchName, int PortI
 /// <c>port_overrides</c> so one port is disabled and later put back exactly as it was. UniFi Network
 /// replaces the whole array on a write, so every edit keeps the other ports' entries untouched.
 /// </summary>
-[VendorSpecific("UniFi", "uplink / last_uplink, port_overrides forward:disabled")]
+[VendorSpecific("UniFi", "uplink / last_uplink, port_overrides disable shape, provisioned_at")]
 public static class UpstreamPortCycle
 {
     /// <summary>The <c>forward</c> value UniFi Network writes for a disabled port.</summary>
@@ -73,8 +73,10 @@ public static class UpstreamPortCycle
         overrides.OfType<JsonObject>().FirstOrDefault(o => PortIdxOf(o) == portIdx);
 
     /// <summary>
-    /// A copy of <paramref name="overrides"/> with the port disabled. Its entry keeps every other
-    /// setting; a port profile is dropped from it so the profile's own forwarding cannot win.
+    /// A copy of <paramref name="overrides"/> with the port disabled, written the way UniFi Network 11's
+    /// own Disable toggle writes it: port security on with no allowed MAC, every network removed, and no
+    /// port profile. Never <c>forward</c> alone: the console discards it and puts the port on the
+    /// default network instead.
     /// </summary>
     public static JsonArray WithDisabled(JsonArray overrides, int portIdx)
     {
@@ -82,11 +84,18 @@ public static class UpstreamPortCycle
         var entry = EntryFor(result, portIdx);
         if (entry == null)
         {
-            result.Add(new JsonObject { ["port_idx"] = portIdx, ["forward"] = ForwardDisabled });
-            return result;
+            entry = new JsonObject { ["port_idx"] = portIdx };
+            result.Add(entry);
         }
         entry.Remove("portconf_id");
+        entry["setting_preference"] = "manual";
         entry["forward"] = ForwardDisabled;
+        entry["port_security_enabled"] = true;
+        entry["port_security_mac_address"] = new JsonArray();
+        entry["tagged_vlan_mgmt"] = "block_all";
+        entry["tagged_networkconf_ids"] = new JsonArray();
+        entry["native_networkconf_id"] = "";
+        entry["voice_networkconf_id"] = "";
         return result;
     }
 
@@ -131,10 +140,34 @@ public static class UpstreamPortCycle
         return snapshot.ContainsKey("forward") || !IsDisabled(entry);
     }
 
-    /// <summary>Whether a <c>port_overrides</c> entry disables its port.</summary>
-    public static bool IsDisabled(JsonObject entry) =>
-        string.Equals(entry["forward"]?.GetValueKind() == JsonValueKind.String ? entry["forward"]!.GetValue<string>() : null,
-            ForwardDisabled, StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Whether a <c>port_overrides</c> entry disables its port: <c>forward</c> disabled, or port security
+    /// on with no allowed MAC, which is how UniFi Network 11 stores its Disable toggle.
+    /// </summary>
+    public static bool IsDisabled(JsonObject entry)
+    {
+        if (string.Equals(entry["forward"]?.GetValueKind() == JsonValueKind.String ? entry["forward"]!.GetValue<string>() : null,
+                ForwardDisabled, StringComparison.OrdinalIgnoreCase))
+            return true;
+        return entry["port_security_enabled"]?.GetValueKind() == JsonValueKind.True
+            && entry["port_security_mac_address"] is not JsonArray { Count: > 0 };
+    }
+
+    /// <summary>
+    /// When the console last pushed a config to the device (Unix seconds), or null when it does not say.
+    /// A change after a write means the device has applied it; its port table's <c>up</c> can lag far behind.
+    /// </summary>
+    public static long? ProvisionedAt(UniFiDeviceResponse device)
+    {
+        if (device.AdditionalData == null || !device.AdditionalData.TryGetValue("provisioned_at", out var el)) return null;
+        return el.ValueKind switch
+        {
+            JsonValueKind.Number when el.TryGetInt64(out var n) => n,
+            JsonValueKind.Number when el.TryGetDouble(out var d) => (long)d,
+            JsonValueKind.String when long.TryParse(el.GetString(), out var s) => s,
+            _ => null,
+        };
+    }
 
     /// <summary>Whether the switch reports the port's link up, or null when its port table lacks the port.</summary>
     public static bool? PortUp(UniFiDeviceResponse device, int portIdx) =>
