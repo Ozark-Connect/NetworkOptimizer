@@ -422,7 +422,14 @@
                                                                             @if (_upstream?.Port is { } upstreamPort)
                                                                             {
                                                                                 <input type="text" class="form-control" value="@upstreamPort.Display" readonly />
-                                                                                <small class="form-help">Disabled through UniFi Network until the link drops, then restored with its settings exactly as they were.</small>
+                                                                                @if (_editCheck.Kind != HealthCheckKind.Disconnected && _upstream.CutOff is { } cutOff)
+                                                                                {
+                                                                                    <small class="form-help">@cutOff</small>
+                                                                                }
+                                                                                else
+                                                                                {
+                                                                                    <small class="form-help">Disabled through UniFi Network until the link drops, then restored with its settings exactly as they were.</small>
+                                                                                }
                                                                             }
                                                                             else
                                                                             {

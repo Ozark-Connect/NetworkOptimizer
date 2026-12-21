@@ -121,9 +121,9 @@ public class HealthCheckService : IHealthCheckService
         if (devices == null || device == null) return new(null, "UniFi Network does not list this device.");
         var (port, reason) = UpstreamPortCycle.Resolve(device, devices);
         if (port == null) return new(null, reason);
-        // A bounce that would cut the console or this server off from the switch is refused here, as the runner refuses it.
+        // Matters only to a check that runs while the device is reachable; the runner refuses it the same way.
         var cutOff = await _registry.GetFor(_siteContext.Slug).CutOffReasonAsync(device, port, devices, CancellationToken.None);
-        return cutOff == null ? new(port, null) : new(null, cutOff);
+        return new(port, null, cutOff);
     }
 
     /// <inheritdoc />
@@ -135,9 +135,12 @@ public class HealthCheckService : IHealthCheckService
     {
         var device = await FindDeviceAsync(draft.DeviceMac);
         Validate(draft, device == null ? DeviceType.Unknown : HealthCheckRunner.EffectiveType(device));
-        if (draft.Remedy == HealthCheckRemedy.CycleUpstreamPort && device != null
-            && (await GetUpstreamPortAsync(draft.DeviceMac)).Reason is { } noPort)
-            throw new InvalidOperationException(noPort);
+        if (draft.Remedy == HealthCheckRemedy.CycleUpstreamPort && device != null)
+        {
+            var upstream = await GetUpstreamPortAsync(draft.DeviceMac);
+            if (upstream.Reason is { } noPort) throw new InvalidOperationException(noPort);
+            if (draft.Kind != HealthCheckKind.Disconnected && upstream.CutOff is { } cutOff) throw new InvalidOperationException(cutOff);
+        }
 
         await using var db = _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
         var now = DateTime.UtcNow;
@@ -292,5 +295,9 @@ public class HealthCheckService : IHealthCheckService
     }
 }
 
-/// <summary>The device's upstream switch port, or why there is none.</summary>
-public sealed record UpstreamPortLookup(UpstreamPort? Port, string? Reason);
+/// <summary>
+/// The device's upstream switch port, or why there is none. <paramref name="CutOff"/> says why bouncing it
+/// while the device is reachable would cut off the console or Network Optimizer; a Disconnected check
+/// ignores it, since anything behind a disconnected device is already cut off.
+/// </summary>
+public sealed record UpstreamPortLookup(UpstreamPort? Port, string? Reason, string? CutOff = null);
