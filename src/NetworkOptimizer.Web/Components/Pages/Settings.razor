@@ -1482,8 +1482,8 @@
                                 else if (NetworkUtilities.IsIpv4ServiceContinuityAddress(editingModem.Host))
                                 {
                                     <small class="form-help">
-                                        This modem sits on a gateway WAN port, so only the gateway can reach @(editingModem.Host.Trim()).
-                                        <a href="@MonitoringInterfaceLink(editingModem.Host, "wmodem", DiscoveredWanFor(editingModem.Host))">Set up a monitoring interface →</a>
+                                        This modem sits on a gateway WAN port. If Network Optimizer can't reach @(editingModem.Host.Trim()),
+                                        <a href="@MonitoringInterfaceLink(editingModem.Host, "wmodem", DiscoveredWanFor(editingModem.Host))">set up a monitoring interface →</a>
                                     </small>
                                 }
                             </div>
@@ -1604,7 +1604,7 @@
                                         && OffersMonitoringInterface(editingModem.Provider, editingModem.Host))
                                     {
                                         <div class="mi-funnel">
-                                            Still can't reach it? <a href="@MonitoringInterfaceLink(editingModem.Host, "wmodem", DiscoveredWanFor(editingModem.Host))">Set up a monitoring interface →</a>
+                                            Still can't reach it? <a href="@MonitoringInterfaceLink(editingModem.Host, "wmodem", DiscoveredWanFor(editingModem.Host))">set up a monitoring interface →</a>
                                         </div>
                                     }
                                 </div>
