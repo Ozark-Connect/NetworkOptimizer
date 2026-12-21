@@ -34,7 +34,7 @@ public interface IHealthCheckService
 
     /// <summary>
     /// The switch port the device's wired uplink lands on, as UniFi Network lists it, or why there is
-    /// none. The editor shows it beside the Cycle the upstream port remedy.
+    /// none. The editor shows it beside the Bounce the upstream port's link remedy.
     /// </summary>
     [RequireRole(Roles.Viewer)]
     Task<UpstreamPortLookup> GetUpstreamPortAsync(string deviceMac);
@@ -193,6 +193,9 @@ public class HealthCheckService : IHealthCheckService
         await using var db = _siteDbFactory.CreateForSite(_siteContext.Slug, _siteContext.IsDefault);
         var row = await db.HealthCheckDefinitions.FindAsync(id);
         if (row == null) return false;
+        // The row holds the only copy of a bounced port's settings until they are restored.
+        if (row.PortCyclePortIdx != null)
+            throw new InvalidOperationException($"This check is still restoring port {row.PortCyclePortIdx} on its upstream switch. Try again in a minute.");
         db.HealthCheckDefinitions.Remove(row);
         await db.SaveChangesAsync();
         _registry.GetFor(_siteContext.Slug).InvalidateDefinitions();

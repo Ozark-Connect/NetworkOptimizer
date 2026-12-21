@@ -193,4 +193,12 @@ public class UpstreamPortCycleTests
         HealthCheckRemedies.FitsKind(HealthCheckRemedy.RebootDevice, HealthCheckKind.Command).Should().BeTrue();
         HealthCheckRemedies.BuildCommand(HealthCheckRemedy.CycleUpstreamPort, null).Should().BeNull();
     }
+
+    [Fact]
+    public void Wording_says_link_never_power()
+    {
+        HealthCheckRemedies.Label(HealthCheckRemedy.CycleUpstreamPort).Should().Be("Bounce the upstream port's link");
+        HealthCheckRemedies.Describe(HealthCheckRemedy.CycleUpstreamPort, "Switch1 port 7").Should().Be("bounced the link on Switch1 port 7");
+        NetworkOptimizer.Web.Endpoints.DeviceHealthChartEndpoints.ActionLabel("Check1", "CycleUpstreamPort").Should().Be("Check1: bounced the link");
+    }
 }

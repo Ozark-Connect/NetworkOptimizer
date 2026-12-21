@@ -422,7 +422,7 @@ public sealed partial class HealthCheckRunner
             var cycle = await CycleUpstreamPortAsync(check, ct);
             ok = cycle.Ok;
             did = HealthCheckRemedies.Describe(check.Remedy, cycle.Port?.Display);
-            failure = $"Network Optimizer tried to cycle {cycle.Port?.Display ?? "the upstream port"} and it failed: {cycle.Error}";
+            failure = $"Network Optimizer tried to bounce the link on {cycle.Port?.Display ?? "the upstream port"} and it failed: {cycle.Error}";
             auditDetails = new
             {
                 check = check.Name, remedy = check.Remedy.ToString(), value,

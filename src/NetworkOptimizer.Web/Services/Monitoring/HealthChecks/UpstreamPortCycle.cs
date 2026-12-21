@@ -15,7 +15,7 @@ public sealed record UpstreamPort(string SwitchMac, string SwitchName, int PortI
 }
 
 /// <summary>
-/// The pure half of the Cycle the upstream port remedy: finding the port, and editing a switch's
+/// The pure half of the Bounce the upstream port's link remedy: finding the port, and editing a switch's
 /// <c>port_overrides</c> so one port is disabled and later put back exactly as it was. UniFi Network
 /// replaces the whole array on a write, so every edit keeps the other ports' entries untouched.
 /// </summary>
@@ -42,7 +42,7 @@ public static class UpstreamPortCycle
         if (string.IsNullOrEmpty(mac))
             return (null, "UniFi Network has no uplink recorded for this device.");
         if (string.Equals(type, "wireless", StringComparison.OrdinalIgnoreCase))
-            return (null, "This device's uplink is wireless, so there is no switch port to cycle.");
+            return (null, "This device's uplink is wireless, so there is no switch port to bounce.");
         if (port is not > 0)
             return (null, "UniFi Network has no upstream port recorded for this device.");
 
