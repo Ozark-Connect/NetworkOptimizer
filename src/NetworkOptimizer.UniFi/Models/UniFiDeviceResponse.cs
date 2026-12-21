@@ -1218,8 +1218,9 @@ public class UplinkInfo
     [JsonConverter(typeof(FlexibleIntConverter))]
     public int? PortIdx { get; set; }
 
+    /// <summary>"wire" or "wireless"; null when the console omits it.</summary>
     [JsonPropertyName("type")]
-    public string Type { get; set; } = string.Empty;
+    public string? Type { get; set; }
 
     [JsonPropertyName("up")]
     public bool Up { get; set; }
