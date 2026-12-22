@@ -228,6 +228,7 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
                 DeviceName = ap.Name,
                 Model = ap.FriendlyModelName,
                 Host = ap.DisplayIpAddress,
+                IsGateway = ap.Type == DeviceType.Gateway,
                 DeviceOnline = IsOnline(ap),
                 Enabled = record?.Enabled ?? true,
                 DeployInProgress = _retry.IsWorkInFlight(mac) && !removing,
