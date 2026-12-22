@@ -205,22 +205,6 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         }
     }
 
-    /// <summary>
-    /// The HTTPS origin an HTTP request was redirected to, or null when the reply is not such a
-    /// redirect. A relative <c>Location</c> resolves against the request's origin.
-    /// </summary>
-    internal static Uri? HttpsRedirectOrigin(HttpResponseMessage response, Uri requestOrigin)
-    {
-        if ((int)response.StatusCode is < 300 or >= 400 || response.Headers.Location is not { } location
-            || requestOrigin.Scheme != Uri.UriSchemeHttp)
-        {
-            return null;
-        }
-
-        var target = location.IsAbsoluteUri ? location : new Uri(requestOrigin, location);
-        return target.Scheme == Uri.UriSchemeHttps ? new Uri(target.GetLeftPart(UriPartial.Authority)) : null;
-    }
-
     /// <summary>The REST sign-in found no API: a 404 or 405, or a reply that is not JSON.</summary>
     private static bool IsNotRestFirmware(Exception ex) =>
         ex is InvalidDataException
@@ -308,7 +292,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
         });
         using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["model"] = model });
         using var response = await client.PostAsync(LoginPath, content, ct);
-        if (HttpsRedirectOrigin(response, baseUri) is { } https)
+        if (CmHttp.HttpsRedirectOrigin(response, baseUri) is { } https)
             throw new HttpsRedirectException(https);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadAsStringAsync(ct);
@@ -465,7 +449,7 @@ public sealed partial class HitronCodaProvider : ICableModemProvider
                 using (var response = await client.PostAsync("/goform/home", signIn, ct))
                 {
                     // The firmware serves HTTPS only; plain HTTP redirects there.
-                    if (HttpsRedirectOrigin(response, baseUri) is { } https)
+                    if (CmHttp.HttpsRedirectOrigin(response, baseUri) is { } https)
                     {
                         client.Dispose();
                         baseUri = https;

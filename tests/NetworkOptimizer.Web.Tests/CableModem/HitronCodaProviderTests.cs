@@ -456,9 +456,9 @@ public class HitronCodaProviderTests
         using var response = new HttpResponseMessage((HttpStatusCode)status);
         response.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute);
 
-        HitronCodaProvider.HttpsRedirectOrigin(response, new Uri(origin))?.ToString().Should().Be(expected);
+        CmHttp.HttpsRedirectOrigin(response, new Uri(origin))?.ToString().Should().Be(expected);
         if (expected == null)
-            HitronCodaProvider.HttpsRedirectOrigin(response, new Uri(origin)).Should().BeNull();
+            CmHttp.HttpsRedirectOrigin(response, new Uri(origin)).Should().BeNull();
     }
 
     [Fact]
@@ -470,14 +470,6 @@ public class HitronCodaProviderTests
     {
         public ValueTask<Stream> DialAsync(string host, int port, CancellationToken ct) =>
             throw new SocketException((int)SocketError.ConnectionRefused);
-
-        public Task<(string Host, int Port)> ResolveAsync(string host, int port) => throw new NotSupportedException();
-    }
-
-    /// <summary>Routes each connection to the device serving its port.</summary>
-    private sealed class PortDialer(Dictionary<int, IDeviceDialer> byPort) : IDeviceDialer
-    {
-        public ValueTask<Stream> DialAsync(string host, int port, CancellationToken ct) => byPort[port].DialAsync(host, port, ct);
 
         public Task<(string Host, int Port)> ResolveAsync(string host, int port) => throw new NotSupportedException();
     }

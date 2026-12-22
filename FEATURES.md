@@ -992,6 +992,7 @@ Requires Gateway SSH.
   - Motorola - MB8611, MB8600 (HNAP), MB7621 (web UI, with the DOCSIS event log)
   - Netgear - CM600, CM700, CM1000, CM1100, CM1200, CM2000, CM2050V, CM2500, CM3000 (with OFDM/OFDMA on the DOCSIS 3.1 models; HTTP or HTTPS)
   - Sagemcom - F3896LG (Virgin Media Hub 5, Ziggo SmartWifi), with the DOCSIS event log
+  - Sagemcom - F@ST 3896 (Cogeco), with OFDM/OFDMA
   - Technicolor - CGA437A, CGA4233VOO, CGA4322DE, CGA6444VF
   - Technicolor - CGA437AORB (Orange Belgium), read without a password, with the DOCSIS event log
   - Vodafone Station - ARRIS TG3442DE
