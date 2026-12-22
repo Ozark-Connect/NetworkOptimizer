@@ -502,6 +502,47 @@ sudo systemctl reload caddy
 
 Both are GUI-driven, so they have their own step-by-step guides covering the app, the speed test and On-Site Agents: [Nginx Proxy Manager](../docs/NGINX-PROXY-MANAGER.md) and [Zoraxy](../docs/ZORAXY.md).
 
+### Single Sign-On
+
+Network Optimizer signs users in through any OpenID Connect or SAML 2.0 identity provider (Authentik, Authelia, Keycloak, Pocket ID, Entra ID, Okta, UniFi Identity, and so on). Add one in **Settings > Identity**, on the **Sign-In** card under **Identity providers**.
+
+This section covers what our fields mean. How to create the application at your provider is in your provider's docs: their screens change more often than ours do.
+
+**Behind a reverse proxy, set up [HTTPS with Reverse Proxy](#https-with-reverse-proxy) first.** The redirect URI the app sends to your provider is built from `REVERSE_PROXIED_HOST_NAME`. Without it the app sends `http://<server>:8042/...`, and the provider rejects the sign-in, even when the URLs shown on the card look right.
+
+#### OpenID Connect Fields
+
+| Field | What to enter |
+|-------|---------------|
+| **Authority** | The provider's issuer URL, for example `https://id.example.com`. Some include a path, such as Keycloak's `https://sso.example.com/realms/<realm>`. Not the authorization or discovery endpoint: the app reads the discovery document from `<Authority>/.well-known/openid-configuration`, so open that in a browser to check it. It must be `https://`. |
+| **Client ID**, **Client secret** | From the application you create at the provider. Leave **Client secret** blank for a public client. |
+| **Scopes** | Blank means `openid profile email`. |
+| **Claim mapping** | The defaults (`sub`, `preferred_username`, `name`, `email`, `groups`) are the standard claim names and fit most providers. Change one only if your provider names that claim differently. |
+
+The app always uses the authorization code flow with PKCE (S256), so it works whether or not your provider requires PKCE.
+
+Under **URLs for the provider**, the card lists the **Redirect URI** and **Sign-out redirect URI**. Paste them into the provider's application exactly: most providers match them character for character, trailing slash included. Both contain the provider's **Scheme**, which cannot change once saved.
+
+For SAML 2.0, enter your provider's **IdP metadata URL**, and give the provider the **Assertion consumer service (ACS)** or **Service provider metadata** URL from the card.
+
+#### Accounts
+
+The **Subject claim** links a user at the provider to a Network Optimizer account. Accounts are never linked by email.
+
+- **New users: Must already exist here** - Link each account before its first sign-in: on the **Users** card, select **Identities** on the user, choose the **Provider**, enter the user's `sub` value in **Subject at the provider**, and select **Link identity**.
+- **New users: Create on first sign-in** - The first sign-in creates the account. Assign its roles on the **Users** card afterward.
+
+If single sign-on is the only way in and it stops working, see **Break-glass recovery** under [Configure Environment](#2-configure-environment).
+
+#### Troubleshooting Sign-In
+
+| What you see | Likely cause |
+|--------------|--------------|
+| The provider reports a redirect URI mismatch, or shows an `http://` redirect URI | `REVERSE_PROXIED_HOST_NAME` is not set (see [HTTPS with Reverse Proxy](#https-with-reverse-proxy)), or the URI at the provider differs from the card. |
+| A 502 or 504 when the provider sends you back to `/signin-oidc/<scheme>` | The reverse proxy. Check its log for that request, and that it forwards to the app over plain `http` on port 8042. |
+| "Your identity provider did not complete the sign-in. Try again." | The app's log has the reason on a line starting `OIDC sign-in via`: a canceled sign-in, an expired sign-in attempt, or a token endpoint the app cannot reach. Some providers list an internal address for that endpoint in their discovery document. |
+| "You signed in successfully, but there is no Network Optimizer account for you yet." | No account is linked to that user. Link one (see [Accounts](#accounts)), or set **New users** to **Create on first sign-in**. |
+
 ### Speed Test Server Tuning
 
 Enable BBR congestion control on any host serving the speed test over the internet. The default (CUBIC) backs off hard on the small amount of loss normal to a long path, so it under-reports throughput the link can actually deliver. BBR paces on measured bandwidth and RTT instead. On a LAN-only speed test it makes little difference.
