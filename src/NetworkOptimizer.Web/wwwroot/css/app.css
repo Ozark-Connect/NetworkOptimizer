@@ -10295,6 +10295,16 @@ a.path-hop.hop-clickable:hover {
     background: var(--primary-color);
 }
 
+/* The full-size icon after 14px text: baseline alignment leaves it below the capitals' center. */
+.section-description > .tooltip-wrapper {
+    vertical-align: 1px;
+}
+
+.result-speeds > .tooltip-icon {
+    position: relative;
+    top: -2px;
+}
+
 /* Smaller tooltip icon for table cells and inline use */
 .tooltip-icon-sm {
     width: 14px;
