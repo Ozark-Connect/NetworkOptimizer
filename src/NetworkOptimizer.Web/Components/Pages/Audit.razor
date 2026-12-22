@@ -171,7 +171,7 @@
         </div>
 
         <!-- Detailed Issues -->
-        <div class="card">
+        <div class="card" id="issues-found">
             <div class="card-header">
                 <h2 class="card-title">Issues Found</h2>
                 <div class="filter-tabs">
@@ -258,7 +258,7 @@
                         {
                             var groupCount = issueTypeGroup.Count();
                             var isSingleItem = groupCount == 1;
-                            var groupKey = $"{issueTypeGroup.Key.Title}|{issueTypeGroup.Key.Severity}|{issueTypeGroup.Key.Description}|{issueTypeGroup.Key.Recommendation}";
+                            var groupKey = IssueGroupKey(issueTypeGroup);
                             var isExpanded = isSingleItem || expandedIssueTypes.Contains(groupKey);
                             var highestSeverity = issueTypeGroup.Key.Severity;
                             var highestSeverityCss = GetSeverityCssClass(highestSeverity);
@@ -268,7 +268,7 @@
                             {
                                 // Single item: render as a regular issue card (not collapsible)
                                 var issue = firstIssue;
-                                <div class="issue-item issue-@GetSeverityCssClass(issue.Severity)">
+                                <div class="issue-item issue-@GetSeverityCssClass(issue.Severity)" id="@FindingElementId(issue)">
                                     <div class="issue-icon">
                                         @((MarkupString)GetSeverityIcon(issue.Severity))
                                     </div>
@@ -426,7 +426,7 @@
                                                     var hasDeviceInfo = !string.IsNullOrEmpty(parsed.ClientName) ||
                                                                        !string.IsNullOrEmpty(parsed.NetworkDeviceName) ||
                                                                        !string.IsNullOrEmpty(issue.Port);
-                                                    <div class="issue-type-item">
+                                                    <div class="issue-type-item" id="@FindingElementId(issue)">
                                                         @if (isDeviceGroup && hasDeviceInfo)
                                                         {
                                                             <div class="issue-context">
@@ -1018,6 +1018,13 @@
     private List<Services.AuditIssue> dismissedIssues = new();
     private Services.AuditResult? lastResult;
 
+    /// <summary>The finding to open and ring, by <see cref="Services.AuditService.GetFindingId"/>.</summary>
+    [SupplyParameterFromQuery(Name = "finding")]
+    public string? FindingParam { get; set; }
+
+    /// <summary>The element a link asked for, ringed once the results are on the page.</summary>
+    private string? _highlightTarget;
+
     // Collapsible issue type state - starts collapsed by default
     private HashSet<string> expandedIssueTypes = new();
 
@@ -1102,6 +1109,7 @@
 
             lastAuditTime = previousResult.CompletedAt.ToLocalTime(DisplayTime).ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture);
             hasResults = true;
+            ResolveLinkTarget();
         }
 
         // Load network purpose overrides
@@ -1109,8 +1117,35 @@
         _dnsExclusions = await AuditService.GetDnsCheckExclusionsAsync();
     }
 
+    /// <summary>Opens the linked finding's group. One no longer listed (fixed or acknowledged) lands on Issues Found.</summary>
+    private void ResolveLinkTarget()
+    {
+        if (!string.IsNullOrEmpty(FindingParam))
+        {
+            var group = GetGroupedFilteredIssues().FirstOrDefault(g => g.Any(i => Services.AuditService.GetFindingId(i) == FindingParam));
+            if (group != null) expandedIssueTypes.Add(IssueGroupKey(group));
+            _highlightTarget = group != null ? $"finding-{FindingParam}" : "issues-found";
+        }
+        else if (NavigationManager.Uri.EndsWith("#issues-found", StringComparison.Ordinal))
+            _highlightTarget = "issues-found";
+    }
+
+    private static string FindingElementId(Services.AuditIssue issue) => $"finding-{Services.AuditService.GetFindingId(issue)}";
+
+    private static string IssueGroupKey(IGrouping<(string Title, AuditSeverity Severity, string? Description, string Recommendation), Services.AuditIssue> group) =>
+        $"{group.Key.Title}|{group.Key.Severity}|{group.Key.Description}|{group.Key.Recommendation}";
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_highlightTarget is { } target && hasResults)
+        {
+            _highlightTarget = null;
+            if (target == "issues-found")
+                await JSRuntime.InvokeVoidAsync("noHighlightTarget", target);
+            else
+                await JSRuntime.InvokeVoidAsync("noHighlightTarget", target, "center", "var(--border-radius)");
+        }
+
         if (firstRender)
         {
             try
