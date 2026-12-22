@@ -71,3 +71,37 @@ func TestSyslogConsume_StampsLinkEventsWithTheLineTime(t *testing.T) {
 		t.Fatalf("live event not stamped with its line time: %+v", evs)
 	}
 }
+
+// UniFi OS consoles log ISO 8601 with the offset, so no zone lookup runs.
+func TestReplayLinkLines_ConsoleTimestamps(t *testing.T) {
+	orig := localToUTC
+	localToUTC = func(_ context.Context, stamps []string) map[string]time.Time {
+		if len(stamps) > 0 {
+			t.Errorf("converted %v", stamps)
+		}
+		return nil
+	}
+	t.Cleanup(func() { localToUTC = orig })
+	log := "2026-12-01T18:02:44-06:00 gw kernel: nss-dp 3a510000.dp5 eth6: PHY Link is down\n" +
+		"2026-12-21T18:02:44-06:00 gw kernel: nss-dp 3a510000.dp5 eth6: PHY Link is down\n" +
+		"2026-12-21T18:02:46-06:00 gw kernel: nss-dp 3a510000.dp5 eth6: PHY Link up speed: 10000\n" +
+		"2026-12-21T18:03:00-06:00 gw kernel: RTL8372: switch0 port 3 Link is Down\n"
+	path := filepath.Join(t.TempDir(), "messages")
+	if err := os.WriteFile(path, []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	evs := replayLinkLines(context.Background(), path, time.Date(2026, 12, 22, 18, 0, 0, 0, time.UTC))
+	if len(evs) != 2 {
+		t.Fatalf("want the 2 recent link lines, got %+v", evs)
+	}
+	if evs[0].Type != EventLinkDown || evs[0].Iface != "eth6" || !evs[0].EventTime.Equal(time.Date(2026, 12, 22, 0, 2, 44, 0, time.UTC)) {
+		t.Fatalf("first: %+v at %v", evs[0], evs[0].EventTime)
+	}
+
+	ring := NewEventRing(8)
+	NewSyslogSource("", ring).consume("2026-12-21T18:02:46-06:00 gw kernel: nss-dp 3a510000.dp5 eth6: PHY Link up speed: 10000")
+	live, _ := ring.Since(0)
+	if len(live) != 1 || live[0].EventTime == nil || !live[0].EventTime.Equal(*evs[1].EventTime) {
+		t.Fatalf("live and replayed times differ: %+v", live)
+	}
+}
