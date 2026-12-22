@@ -153,6 +153,43 @@ public class GatewayAgentBlockingTests
         public Task Cycle(DateTime at) => Service.RunCycleAsync(at, CancellationToken.None);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OutboundBlock_OfAnAddressAlreadyBlockedInbound_ReachesTheConsoleAtOnce(bool feedsOutbound)
+    {
+        var h = new Harness(new Dictionary<string, string>
+        {
+            ["https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt"] = "198.51.100.20",
+        });
+        h.Settings.Values[BlockingSettingKeys.Feeds] = PublicBlockLists.Feodo;
+        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = feedsOutbound ? "true" : "false";
+        h.Agents.Connected = false;
+        h.Block("203.0.113.7");
+        await h.Cycle(T0);
+        var written = h.Console.FeedSyncs.Count;
+        var sources = h.Console.Syncs.Count;
+
+        h.Block("203.0.113.7");
+        h.Blocks.Last().Direction = BlockDirection.Outbound;
+        await h.Cycle(T0.AddMinutes(1));
+
+        h.Console.Syncs.Count.Should().Be(sources, "the address was already blocked as a source");
+        if (!feedsOutbound)
+        {
+            h.Console.FeedSyncs.Count.Should().Be(written, "nothing is blocked outbound on this site's console");
+            return;
+        }
+        h.Console.FeedSyncs.Count.Should().Be(written + 1);
+        h.Console.FeedSyncs.Last().Outbound.Should().Contain("203.0.113.7");
+        await h.Cycle(T0.AddMinutes(2));
+        h.Console.FeedSyncs.Count.Should().Be(written + 1, "an unchanged set is not written again");
+
+        h.Blocks.Remove(h.Blocks.Last());
+        await h.Cycle(T0.AddMinutes(3));
+        h.Console.FeedSyncs.Last().Outbound.Should().NotContain("203.0.113.7", "an ended block leaves at once too");
+    }
+
     [Fact]
     public async Task ZonePolicies_AreCheckedEveryFewMinutes_AndAtOnceOnRequest()
     {

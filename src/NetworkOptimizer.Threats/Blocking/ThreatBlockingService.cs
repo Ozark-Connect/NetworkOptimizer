@@ -428,6 +428,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
                 // UniFi Network's outbound Network List holds the site's own outbound blocks first.
                 var ownOut = OwnOutbound(desired);
                 consoleFeedsOut = ownOut.Concat(set.ConsoleOutbound.Except(ownOut, StringComparer.OrdinalIgnoreCase)).ToList();
+                // Written at once, not at the lists' cadence. An address already blocked as a source changes no other list.
+                if (settings.FeedsOutbound && ownOut.Count > 0)
+                    feedsOwn += "|out:" + string.Join(",", ownOut.Order(StringComparer.OrdinalIgnoreCase));
             }
         }
         else
@@ -992,8 +995,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         && now - last.At < every;
 
     // The site's own inputs to its public-list Network Lists: a change here is written at once. `own` is what the
-    // allowlist and the latency targets do to the lists, and which lists have entries, so a trusted site's new
-    // address or a list's first download counts, and a latency target that resolves to a new unlisted address does not.
+    // allowlist and the latency targets do to the lists, which lists have entries, and the site's own outbound blocks.
+    // A trusted site's new address or a list's first download counts; a latency target's new unlisted address does not.
     internal static string FeedLocalInputs(IEnumerable<string> lists, bool outbound, string own) =>
         string.Join(",", lists.Order()) + (outbound ? "|out|" : "|in|")
         + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(own)))[..16];
