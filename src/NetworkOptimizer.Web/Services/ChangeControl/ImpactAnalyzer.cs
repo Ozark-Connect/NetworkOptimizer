@@ -186,7 +186,7 @@ public static class ImpactAnalyzer
     /// generated), so those take their members from live: without them, every rule using one reads as any-to-any.
     /// A dynamic Network List stores no members either; it takes live's resolved members while its URL is unchanged.
     /// </summary>
-    private static List<UniFiFirewallGroup>? FirewallGroups(ConfigState state, IReadOnlyList<UniFiFirewallGroup>? liveGroups,
+    internal static List<UniFiFirewallGroup>? FirewallGroups(ConfigState state, IReadOnlyList<UniFiFirewallGroup>? liveGroups,
         IReadOnlyList<(Readdressing.Subnet Old, Readdressing.Subnet New)>? moves = null)
     {
         var groups = Typed<UniFiFirewallGroup>(state, "firewallgroup");

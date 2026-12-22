@@ -5,6 +5,7 @@ using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Core;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Core.Helpers;
+using NetworkOptimizer.UniFi.Models;
 
 namespace NetworkOptimizer.Web.Services.ChangeControl;
 
@@ -25,7 +26,8 @@ public static class ModemAccessFix
 
     /// <summary>What the site monitors and from where, as the audit reads it.</summary>
     public sealed record Equipment(IReadOnlyList<ModemManagementAddress> Modems, IReadOnlyList<ModemManagementAddress> UniFiModems,
-        IReadOnlyList<ManagementHost> Hosts, Dictionary<string, string>? PurposeOverrides = null);
+        IReadOnlyList<ManagementHost> Hosts, Dictionary<string, string>? PurposeOverrides = null,
+        IReadOnlyList<UniFiFirewallGroup>? LiveGroups = null);
 
     /// <summary>The desired config and what Review Plan should say about it.</summary>
     public sealed record Result(ConfigState Desired, List<string> Notes);
@@ -35,7 +37,7 @@ public static class ModemAccessFix
     {
         var external = live.Get("firewall_zone").FirstOrDefault(z => z["zone_key"]?.ToString() == "external") is { } e ? ConfigState.IdOf(e) : null;
         if (address == null || external == null) return null;
-        var parsed = ZonePaths.Parse(live, live.Get("firewall_policy"));
+        var parsed = ZonePaths.Parse(live, live.Get("firewall_policy"), equipment.LiveGroups);
         var exposure = Exposures(live, parsed.Keys.ToList(), external, equipment).FirstOrDefault(x => x.Address == address);
         if (exposure == null) return null;
 

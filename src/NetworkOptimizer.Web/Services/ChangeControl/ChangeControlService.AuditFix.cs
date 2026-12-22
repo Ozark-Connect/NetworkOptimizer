@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using NetworkOptimizer.Audit.Analyzers;
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.UniFi;
+using NetworkOptimizer.UniFi.Models;
 
 namespace NetworkOptimizer.Web.Services.ChangeControl;
 
@@ -52,10 +54,12 @@ public sealed partial class ChangeControlService
         if (DnsFixes.Unreadable(live) is { } unreadable)
             throw new InvalidOperationException(unreadable);
         var devices = await Engine.Api.SendAsync(UniFiApiScope.SiteV1, HttpMethod.Get, "stat/device", null, cancellationToken);
-        if (devices.Status != 200)
+        var groups = await Engine.Api.SendAsync(UniFiApiScope.SiteV1, HttpMethod.Get, "rest/firewallgroup", null, cancellationToken);
+        if (devices.Status != 200 || groups.Status != 200)
             throw new InvalidOperationException("The plan could not be built. Check the UniFi Console connection and try again.");
         ModemAccessFix.Equipment equipment;
         using (var doc = JsonDocument.Parse(devices.Body))
+        using (var groupsDoc = JsonDocument.Parse(groups.Body))
         using (var scope = _scopes.CreateScope())
         {
             scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_site.Slug);
@@ -64,10 +68,11 @@ public sealed partial class ChangeControlService
                 .GetAsync(_site.Slug, AuditOptions.NetworkPurposeOverridesKey);
             equipment = new ModemAccessFix.Equipment(await reader.GetModemAddressesAsync(), ModemAccessAnalyzer.UniFiModemsOf(doc.RootElement),
                 await reader.GetManagementHostsAsync(),
-                string.IsNullOrEmpty(overrides) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(overrides));
+                string.IsNullOrEmpty(overrides) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(overrides),
+                groupsDoc.RootElement.UnwrapDataArray().Select(g => g.Deserialize<UniFiFirewallGroup>()).OfType<UniFiFirewallGroup>().ToList());
         }
         var fix = ModemAccessFix.Build(live, address, equipment)
-            ?? throw new InvalidOperationException("Nothing to fix: no untrusted network reaches this address now. Run the audit again.");
+            ?? throw new InvalidOperationException("Nothing to fix: no untrusted network can reach this address now. Run the audit again.");
         var plan = await Plans.CreateAsync(ConfigPlanKind.AuditFix, $"{ModemAccessFix.Title} on {await SiteNameAsync(cancellationToken)}", ModemAccessFix.Title,
             null, null, fix.Desired, new PlanOptions { Collections = new HashSet<string> { "firewall_policy" }, DeleteMissing = false },
             Actor, cancellationToken, doc => doc.Notes.AddRange(fix.Notes));

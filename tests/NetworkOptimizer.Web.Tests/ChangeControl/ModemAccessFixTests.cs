@@ -169,6 +169,28 @@ public class ModemAccessFixTests
         ModemAccessFix.Build(Site(), "192.0.2.77", Equipment()).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("198.51.100.0/24", true)]
+    [InlineData("192.168.100.0/24", false)]
+    public void AnOwnBlockListAhead_IsJudgedByItsLiveMembers(string member, bool exposed)
+    {
+        // The config read keeps Network Optimizer's own groups without their members.
+        var list = Policy("Net. Opt. Public Lists (Outbound)", "BLOCK", Side("z-int"), new JsonObject
+        {
+            ["zone_id"] = "z-ext", ["matching_target"] = "IP", ["matching_target_type"] = "OBJECT", ["ip_group_id"] = "g-own", ["port_matching_type"] = "ANY",
+        }, 10000);
+        var live = Site((JsonObject)GuestBlocked.DeepClone(), list);
+        live.Collections["firewallgroup"] = [new JsonObject { ["_id"] = "g-own", ["name"] = "Net. Opt. Public Lists Outbound (IPv4)", ["group_type"] = "address-group" }];
+        var equipment = Equipment() with
+        {
+            LiveGroups = [new() { Id = "g-own", Name = "Net. Opt. Public Lists Outbound (IPv4)", GroupType = "address-group", GroupMembers = [member] }],
+        };
+
+        ModemAccessFix.Build(live, Modem, Equipment()).Should().BeNull("a block whose addresses are unknown may already cover the device");
+        (ModemAccessFix.Build(live, Modem, equipment) != null).Should().Be(exposed);
+        if (exposed) Order(Fix(live, equipment).Planned, "z-int").Should().Equal("Net. Opt. Public Lists (Outbound)", "Block Access to Dish", "int-ext");
+    }
+
     [Fact]
     public void PurposeOverrides_AreTheAudits()
     {

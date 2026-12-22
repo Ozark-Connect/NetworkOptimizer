@@ -119,12 +119,14 @@ public static class ZonePaths
     /// <summary>
     /// Policies parsed by the Audit's <see cref="FirewallRuleParser"/>, with the state's groups for flattening, each
     /// mapped back to its policy. A policy without an index is one a plan creates; UniFi puts it ahead of the
-    /// predefined ones, so it is parsed at the first custom index.
+    /// predefined ones, so it is parsed at the first custom index. <paramref name="liveGroups"/> fills Network Optimizer's
+    /// own groups, which a state holds without members: a policy using one cannot be judged without them.
     /// </summary>
-    public static Dictionary<FirewallRule, JsonObject> Parse(ConfigState state, IEnumerable<JsonObject> policies)
+    public static Dictionary<FirewallRule, JsonObject> Parse(ConfigState state, IEnumerable<JsonObject> policies,
+        IReadOnlyList<UniFiFirewallGroup>? liveGroups = null)
     {
         var parser = new FirewallRuleParser(NullLogger<FirewallRuleParser>.Instance);
-        parser.SetFirewallGroups(FirewallGroups(state).Values);
+        parser.SetFirewallGroups(liveGroups == null ? FirewallGroups(state).Values : ImpactAnalyzer.FirewallGroups(state, liveGroups) ?? []);
         var rules = new Dictionary<FirewallRule, JsonObject>(ReferenceEqualityComparer.Instance);
         foreach (var policy in policies)
         {
