@@ -192,7 +192,7 @@ public class AlertProcessingService : BackgroundService
     //
     // Per-target monitoring alerts (monitoring.target_offline and friends) have no such pairing and
     // stay open until a user resolves them, so this closing step applies only to the families that
-    // do: monitoring.wan_* here, and starlink.*, the WAN link speed pair, and the rollout pair below.
+    // do: monitoring.wan_* here, and starlink.*, the WAN link speed, AP Agent, and rollout pairs below.
 
     internal const string WanOutageEventType = "monitoring.wan_outage";
     internal const string WanOutagePartialEventType = "monitoring.wan_outage_partial";
@@ -306,6 +306,24 @@ public class AlertProcessingService : BackgroundService
         return targets;
     }
 
+    // --- AP Agent deployment: an open/close pair per access point ---
+
+    internal const string ApAgentDeployFailedEventType = "monitoring.ap_agent_deploy_failed";
+    internal const string ApAgentRecoveredEventType = "monitoring.ap_agent_recovered";
+
+    /// <summary>
+    /// Which open AP Agent alerts an incoming event closes: the failure on the same access point
+    /// (DeviceId), for the recovery. Empty for every other event.
+    /// </summary>
+    internal static List<(string[] EventTypes, string? DeviceId)> GetApAgentAlertsToResolve(string eventType, string? deviceId)
+    {
+        var targets = new List<(string[] EventTypes, string? DeviceId)>();
+        var mac = deviceId?.Trim();
+        if (eventType == ApAgentRecoveredEventType && !string.IsNullOrEmpty(mac))
+            targets.Add(([ApAgentDeployFailedEventType], mac));
+        return targets;
+    }
+
     // --- Firmware Rollout: an open/close pair ---
     //
     // A site runs one rollout at a time, and its Started alert carries no device, so the Completed
@@ -346,6 +364,7 @@ public class AlertProcessingService : BackgroundService
         targets.AddRange(GetStarlinkAlertsToResolve(
             alertEvent.EventType, alertEvent.DeviceId, alertEvent.Context));
         targets.AddRange(GetWanLinkSpeedAlertsToResolve(alertEvent.EventType, alertEvent.DeviceId));
+        targets.AddRange(GetApAgentAlertsToResolve(alertEvent.EventType, alertEvent.DeviceId));
         targets.AddRange(GetRolloutAlertsToResolve(alertEvent.EventType));
         if (targets.Count == 0)
             return;

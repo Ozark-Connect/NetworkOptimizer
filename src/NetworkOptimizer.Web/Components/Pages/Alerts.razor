@@ -891,6 +891,7 @@
                                     <div class="alert-header">
                                         <h3 class="alert-title">@alert.Title</h3>
                                         <span class="alert-time">@FormatTime(alert.TriggeredAt)</span>
+                                        <AlertRuleLink RuleId="@alert.RuleId" />
                                     </div>
                                     <p class="alert-message"><LinkifiedText Text="@alert.Message" /></p>
                                     @if (!string.IsNullOrEmpty(alert.DeviceName) || !string.IsNullOrEmpty(alert.DeviceIp))
@@ -958,6 +959,7 @@
                                     <div class="alert-header">
                                         <h3 class="alert-title">@alert.Title</h3>
                                         <span class="alert-time">@FormatTime(alert.TriggeredAt)</span>
+                                        <AlertRuleLink RuleId="@alert.RuleId" />
                                     </div>
                                     <p class="alert-message"><LinkifiedText Text="@alert.Message" /></p>
                                     @if (!string.IsNullOrEmpty(alert.DeviceName) || !string.IsNullOrEmpty(alert.DeviceIp))
@@ -1084,10 +1086,13 @@
                                         </td>
                                         <td>@FormatTime(alert.TriggeredAt)</td>
                                         <td>
-                                            @if (!string.IsNullOrEmpty(alert.SourceUrl))
-                                            {
-                                                <a href="@alert.SourceUrl" class="btn btn-sm btn-outline-primary">View</a>
-                                            }
+                                            <div class="alert-row-links">
+                                                @if (!string.IsNullOrEmpty(alert.SourceUrl))
+                                                {
+                                                    <a href="@alert.SourceUrl" class="btn btn-sm btn-outline-primary">View</a>
+                                                }
+                                                <AlertRuleLink RuleId="@alert.RuleId" />
+                                            </div>
                                         </td>
                                     </tr>
                                 }
@@ -1439,6 +1444,7 @@
                                                 <span class="incident-alert-meta">
                                                     <span class="status-badge @GetStatusBadgeClass(member.Status)">@member.Status</span>
                                                     <span class="alert-time">@FormatTime(member.TriggeredAt)</span>
+                                                    <AlertRuleLink RuleId="@member.RuleId" />
                                                 </span>
                                             </div>
                                             @if (open && member.Status == AlertStatus.Resolved)
@@ -2122,6 +2128,8 @@
                         <div @onclick='() => SelectEventType("monitoring.radio_wedged")'><code>monitoring.radio_wedged</code> <span>An access point radio reports the channel permanently busy while transmitting nothing</span></div>
                         <div @onclick='() => SelectEventType("monitoring.radio_resets")'><code>monitoring.radio_resets</code> <span>A 6 GHz radio's TX PDEV reset counter is elevated above its baseline</span></div>
                         <div @onclick='() => SelectEventType("monitoring.radio_thermal_throttle")'><code>monitoring.radio_thermal_throttle</code> <span>An access point radio started cutting its transmit time to shed heat</span></div>
+                        <div @onclick='() => SelectEventType("monitoring.ap_agent_deploy_failed")'><code>monitoring.ap_agent_deploy_failed</code> <span>AP Agent deployment keeps failing on an access point</span></div>
+                        <div @onclick='() => SelectEventType("monitoring.ap_agent_recovered")'><code>monitoring.ap_agent_recovered</code> <span>AP Agent is running again on an access point</span></div>
                         <div @onclick='() => SelectEventType("monitoring.*")'><code>monitoring.*</code> <span>All monitoring events</span></div>
                     </div>
                 </div>
@@ -2243,7 +2251,13 @@
     [SupplyParameterFromQuery(Name = "alert")]
     public int? AlertParam { get; set; }
 
+    /// <summary>A rule to ring on Rules once it renders (the gear on an alert entry links here).</summary>
+    [SupplyParameterFromQuery(Name = "rule")]
+    public int? RuleParam { get; set; }
+
     private int? _highlightAlertId;
+    private int? _highlightRuleId;
+    private int? _lastRuleParam;
     private string? _lastTabParam;
     private bool _isNavigating;
 
@@ -2626,6 +2640,7 @@
         _activeTab = ResolveTab(TabParam);
         _lastTabParam = TabParam;
         _highlightAlertId = AlertParam;
+        _highlightRuleId = _lastRuleParam = RuleParam;
 
         // Whether this site shows the ONT Stats and CM Stats tabs - gates those rules' threshold
         // deep-link icons so we never link to a tab the site has hidden. (SFP Stats and
@@ -2719,17 +2734,35 @@
 
     protected override void OnParametersSet()
     {
-        if (!_isNavigating && TabParam != _lastTabParam && _lastTabParam != null)
+        if (!_isNavigating && RuleParam is { } rule && ResolveTab(TabParam) == "rules"
+            && (RuleParam != _lastRuleParam || TabParam != _lastTabParam))
+        {
+            // The row has to be on screen to be ringed, whatever the table was filtered to.
+            _ruleSearch = _ruleCategory = "";
+            _rulesDisabledOnly = false;
+            _highlightRuleId = rule;
+            if (_activeTab != "rules")
+                _ = InvokeAsync(() => SetActiveTab("rules", pushHistory: false));
+        }
+        else if (!_isNavigating && TabParam != _lastTabParam && _lastTabParam != null)
         {
             var newTab = ResolveTab(TabParam);
             if (newTab != _activeTab)
                 _ = InvokeAsync(() => SetActiveTab(newTab, pushHistory: false));
         }
         _lastTabParam = TabParam;
+        _lastRuleParam = RuleParam;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_highlightRuleId is int ruleId && !_loading && _activeTab == "rules")
+        {
+            _highlightRuleId = null;
+            if (_rules.Any(r => r.Id == ruleId))
+                await JS.InvokeVoidAsync("noHighlightTarget", $"rule-row-{ruleId}", "center", "var(--border-radius)");
+        }
+
         if (_highlightAlertId is not int id || _loading || _activeTab != "active") return;
         _highlightAlertId = null;
         if (_unresolvedAlerts.Any(a => a.Id == id))
@@ -2743,7 +2776,7 @@
         if (pushHistory)
         {
             _isNavigating = true;
-            var uri = NavigationManager.GetUriWithQueryParameter("tab", tab);
+            var uri = NavigationManager.GetUriWithQueryParameters(new Dictionary<string, object?> { ["tab"] = tab, ["rule"] = null });
             NavigationManager.NavigateTo(uri, forceLoad: false, replace: false);
             _lastTabParam = tab;
             _isNavigating = false;
