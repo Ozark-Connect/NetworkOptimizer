@@ -288,6 +288,13 @@ public partial class AuditService : IAuditScanService
     }
 
     /// <summary>
+    /// Short ID for linking to a finding (/audit?finding=) and for its element on the page. A hash of
+    /// <see cref="GetIssueKey"/>, so device names stay out of the URL.
+    /// </summary>
+    public static string GetFindingId(AuditIssue issue) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(GetIssueKey(issue))), 0, 8).ToLowerInvariant();
+
+    /// <summary>
     /// The stable part of a portless finding's identity, when its message carries live counts.
     /// Null means the message itself identifies the finding.
     /// </summary>

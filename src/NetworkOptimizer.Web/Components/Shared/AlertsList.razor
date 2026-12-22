@@ -3,6 +3,7 @@
 @inject UniFiConnectionService ConnectionService
 @inject AuditService AuditService
 @inject IAuditScanService AuditScan
+@inject NavigationManager NavigationManager
 
 <div class="alerts-list">
     @if (isLoading)
@@ -41,13 +42,13 @@
         {
             @foreach (var alert in GetDisplayAlerts())
             {
-                <div class="alert-item alert-item-@alert.Severity.ToLower()">
+                <div class="alert-item alert-item-@alert.Severity.ToLower() finding-entry" @onclick="() => OpenFinding(alert)" @onclick:stopPropagation>
                     <div class="alert-icon">
                         @((MarkupString)GetAlertIcon(alert.Severity))
                     </div>
                     <div class="alert-content">
                         <div class="alert-header">
-                            <h4 class="alert-title">@alert.Title</h4>
+                            <h4 class="alert-title"><a href="@alert.ActionUrl" class="finding-entry-link" @onclick:stopPropagation>@alert.Title</a></h4>
                             <span class="alert-time">@alert.Time</span>
                         </div>
                         <p class="alert-message">@alert.Message</p>
@@ -87,9 +88,9 @@
                             <div class="issue-type-items-list">
                                 @foreach (var alert in group)
                                 {
-                                    <div class="issue-type-item alert-group-item">
+                                    <div class="issue-type-item alert-group-item finding-entry" @onclick="() => OpenFinding(alert)" @onclick:stopPropagation>
                                         <div class="alert-content">
-                                            <p class="alert-message">@alert.Message</p>
+                                            <p class="alert-message"><a href="@alert.ActionUrl" class="finding-entry-link" @onclick:stopPropagation>@alert.Message</a></p>
                                         </div>
                                         <div class="alert-actions" @onclick:stopPropagation>
                                             <button class="btn btn-sm btn-ghost" @onclick="() => DismissAlert(alert.Id)" data-tooltip="Hide this issue - still scored">
@@ -185,7 +186,7 @@
                         Message = issue.Description,
                         Source = issue.Category,
                         Time = timeAgo,
-                        ActionUrl = "/audit",
+                        ActionUrl = $"/audit?finding={AuditService.GetFindingId(issue)}",
                         IssueKey = AuditService.GetIssueKey(issue)
                     });
                 }
@@ -218,6 +219,8 @@
         }
         return displayAlerts.GroupBy(a => a.Title);
     }
+
+    private void OpenFinding(AlertInfo alert) => NavigationManager.NavigateTo(alert.ActionUrl);
 
     private void ToggleGroup(string key)
     {
@@ -267,7 +270,7 @@
         public string Message { get; set; } = "";
         public string Source { get; set; } = "";
         public string Time { get; set; } = "";
-        public string? ActionUrl { get; set; }
+        public string ActionUrl { get; set; } = "/audit";
         public string IssueKey { get; set; } = "";
     }
 }
@@ -290,6 +293,19 @@
     .alert-badge-recommended {
         color: var(--warning-color);
         background: rgba(251, 191, 36, 0.15);
+    }
+
+    .finding-entry {
+        cursor: pointer;
+    }
+
+    .finding-entry-link {
+        color: inherit;
+        text-decoration: none;
+    }
+
+    .finding-entry:hover .finding-entry-link {
+        color: var(--primary-hover);
     }
 
     .alert-group-item {
