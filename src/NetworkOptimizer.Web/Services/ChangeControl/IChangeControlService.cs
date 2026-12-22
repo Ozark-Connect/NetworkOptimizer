@@ -193,8 +193,8 @@ public interface IChangeControlService
     Task<int> BuildZonePlanAsync(ZoneChoices choices, int? replaces = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Fix it for me: builds the plan that fixes a Security Audit finding (DnsFixes.Types, IpsFixes.Types). <paramref name="target"/>
-    /// is the finding's network id for a per-network finding. Throws when there is nothing to fix or the fix is refused.
+    /// Fix it for me: builds the plan that fixes a Security Audit finding (DnsFixes.Types, IpsFixes.Types,
+    /// ModemAccessFix.Type). <paramref name="target"/> is the finding's network id, or the modem address it is about. Throws when there is nothing to fix or the fix is refused.
     /// </summary>
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.ChangeControlPlanSaved, TargetType = "config_plan")]

@@ -300,7 +300,7 @@
                                             {
                                                 <SiteOperatorOnly><a class="btn btn-sm btn-primary issue-action" title="Review a Set Up Zones plan for this network isolation finding" href="@SiteContextService.WithSiteParam("/change-control/migrate?task=zones", SiteContext.Slug)" @onclick:stopPropagation="true">Fix with zones</a></SiteOperatorOnly>
                                             }
-                                            @if (NetworkOptimizer.Web.Services.ChangeControl.DnsFixes.Types.Contains(issue.Type) || NetworkOptimizer.Web.Services.ChangeControl.IpsFixes.Types.Contains(issue.Type))
+                                            @if (NetworkOptimizer.Web.Services.ChangeControl.DnsFixes.Types.Contains(issue.Type) || NetworkOptimizer.Web.Services.ChangeControl.IpsFixes.Types.Contains(issue.Type) || issue.FixTarget != null)
                                             {
                                                 <SiteOperatorOnly><button class="btn btn-sm btn-primary issue-action" disabled="@(_fixing != null)" @onclick="() => FixForMeAsync(issue)" @onclick:stopPropagation="true">
                                                     @if (_fixing == FixKey(issue))
@@ -958,8 +958,8 @@
     private string? _fixing;
     private (string Key, string Message)? _fixError;
 
-    // One finding per network shares a type, so the spinner and the refusal follow the type and the network.
-    private static string FixKey(NetworkOptimizer.Web.Services.AuditIssue issue) => issue.NetworkId is { } id ? issue.Type + "/" + id : issue.Type;
+    // Findings of one type differ by network or fix target, so the spinner and the refusal follow both.
+    private static string FixKey(NetworkOptimizer.Web.Services.AuditIssue issue) => (issue.FixTarget ?? issue.NetworkId) is { } id ? issue.Type + "/" + id : issue.Type;
 
     // Fix it for me: builds the plan from live config and opens Review Plan; nothing is written until apply.
     private async Task FixForMeAsync(NetworkOptimizer.Web.Services.AuditIssue issue)
@@ -969,7 +969,7 @@
         _fixError = null;
         try
         {
-            var planId = await ChangeControl.BuildAuditFixPlanAsync(issue.Type, issue.NetworkId);
+            var planId = await ChangeControl.BuildAuditFixPlanAsync(issue.Type, issue.FixTarget ?? issue.NetworkId);
             NavigationManager.NavigateTo(SiteContextService.WithSiteParam($"/change-control/plans/{planId}", SiteContext.Slug));
         }
         catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)

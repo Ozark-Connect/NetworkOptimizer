@@ -13,6 +13,8 @@ public sealed partial class ChangeControlService
         // Intrusion Prevention is a setting, not a firewall rule: it needs neither the zone-based firewall nor NAT.
         if (IpsFixes.Types.Contains(issueType))
             return await BuildIpsFixPlanAsync(issueType, target, cancellationToken);
+        if (issueType == ModemAccessFix.Type)
+            return await BuildModemAccessFixPlanAsync(target, cancellationToken);
         if (!DnsFixes.Types.Contains(issueType))
             throw new InvalidOperationException("Network Optimizer cannot fix this finding for you yet.");
         // Read again now: the finding on screen can be older than the config.
@@ -34,6 +36,40 @@ public sealed partial class ChangeControlService
             ?? throw new InvalidOperationException("Nothing to fix: every network this can cover is covered, or the fix needs a choice only you can make.");
         var plan = await Plans.CreateAsync(ConfigPlanKind.AuditFix, $"{fix.Title} on {await SiteNameAsync(cancellationToken)}", fix.Title, null, null,
             fix.Desired, new PlanOptions { Collections = new HashSet<string> { "firewall_policy", "nat", "firewallgroup" }, DeleteMissing = false },
+            Actor, cancellationToken, doc => doc.Notes.AddRange(fix.Notes));
+        return plan.Id;
+    }
+
+    /// <summary>
+    /// Fix it for me for a modem's exposed management: Block policies for its address, with an Allow for each host
+    /// that monitors it. A failed read refuses the plan, since a block built without those hosts stops monitoring.
+    /// </summary>
+    private async Task<int> BuildModemAccessFixPlanAsync(string? address, CancellationToken cancellationToken)
+    {
+        var live = await Engine.ReadLiveCheckedAsync(cancellationToken);
+        if (ZoneSetup.IsLegacy(live))
+            throw new InvalidOperationException("This site still runs the legacy firewall. Fix it for me needs the zone-based firewall.");
+        if (DnsFixes.Unreadable(live) is { } unreadable)
+            throw new InvalidOperationException(unreadable);
+        var devices = await Engine.Api.SendAsync(UniFiApiScope.SiteV1, HttpMethod.Get, "stat/device", null, cancellationToken);
+        if (devices.Status != 200)
+            throw new InvalidOperationException("The plan could not be built. Check the UniFi Console connection and try again.");
+        ModemAccessFix.Equipment equipment;
+        using (var doc = JsonDocument.Parse(devices.Body))
+        using (var scope = _scopes.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<SiteContextService>().OverrideSite(_site.Slug);
+            var reader = scope.ServiceProvider.GetRequiredService<AuditEquipmentReader>();
+            var overrides = await scope.ServiceProvider.GetRequiredService<ISystemSettingsService>()
+                .GetAsync(_site.Slug, AuditOptions.NetworkPurposeOverridesKey);
+            equipment = new ModemAccessFix.Equipment(await reader.GetModemAddressesAsync(), ModemAccessAnalyzer.UniFiModemsOf(doc.RootElement),
+                await reader.GetManagementHostsAsync(),
+                string.IsNullOrEmpty(overrides) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(overrides));
+        }
+        var fix = ModemAccessFix.Build(live, address, equipment)
+            ?? throw new InvalidOperationException("Nothing to fix: no untrusted network reaches this address now. Run the audit again.");
+        var plan = await Plans.CreateAsync(ConfigPlanKind.AuditFix, $"{ModemAccessFix.Title} on {await SiteNameAsync(cancellationToken)}", ModemAccessFix.Title,
+            null, null, fix.Desired, new PlanOptions { Collections = new HashSet<string> { "firewall_policy" }, DeleteMissing = false },
             Actor, cancellationToken, doc => doc.Notes.AddRange(fix.Notes));
         return plan.Id;
     }

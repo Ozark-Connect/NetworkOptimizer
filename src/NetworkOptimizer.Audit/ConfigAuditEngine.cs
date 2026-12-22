@@ -1089,10 +1089,7 @@ public class ConfigAuditEngine
             Networks = ctx.Networks,
             ExternalZoneId = ctx.ExternalZoneId,
             Modems = ctx.ModemAddresses ?? [],
-            UniFiModems = devices.Where(IsCellularModem)
-                .Where(d => !string.IsNullOrEmpty(d.GetStringOrNull("ip")))
-                .Select(d => new ModemManagementAddress(d.GetStringOrNull("ip")!, d.GetStringOrNull("name") ?? d.GetStringOrNull("model")))
-                .ToList(),
+            UniFiModems = ModemAccessAnalyzer.UniFiModemsOf(ctx.DeviceData),
             ManagementHosts = hosts,
             ZoneNames = zoneNames,
         }));

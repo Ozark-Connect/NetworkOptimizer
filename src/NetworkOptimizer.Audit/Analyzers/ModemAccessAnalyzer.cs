@@ -1,3 +1,4 @@
+using System.Text.Json;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Core.Helpers;
 
@@ -9,6 +10,9 @@ namespace NetworkOptimizer.Audit.Analyzers;
 /// </summary>
 public static class ModemAccessAnalyzer
 {
+    /// <summary>Metadata key for the device address, which Fix it for me takes as its target.</summary>
+    public const string AddressKey = "address";
+
     /// <summary>SSH and the web UI, checked on every device beside the port it is polled on.</summary>
     private static readonly int[] ManagementPorts = [22, 80, 443];
 
@@ -31,8 +35,24 @@ public static class ModemAccessAnalyzer
         public IReadOnlyDictionary<string, string>? ZoneNames { get; init; }
     }
 
+    /// <summary>One port one network reaches, and the policy that lets it.</summary>
+    public sealed record OpenPort(NetworkInfo Network, int Port, FirewallRule AllowedBy);
+
+    /// <summary>One device address untrusted networks reach, with the names it is set up under.</summary>
+    public sealed record Exposure(string Address, IReadOnlyList<string> Names, IReadOnlyList<OpenPort> Open);
+
     /// <summary>One finding per address, however many devices share it or networks reach it.</summary>
-    public static List<AuditIssue> Analyze(Inputs input)
+    public static List<AuditIssue> Analyze(Inputs input) => Exposures(input).Select(e => BuildIssue(input, e)).ToList();
+
+    /// <summary>The site's adopted UniFi cellular modems, from stat/device.</summary>
+    public static List<ModemManagementAddress> UniFiModemsOf(JsonElement deviceData) => deviceData.UnwrapDataArray()
+        .Where(d => UniFi.UniFiProductDatabase.IsCellularModem(d.GetStringOrNull("model"), d.GetStringOrNull("shortname"), d.GetStringOrNull("type"))
+            && !string.IsNullOrEmpty(d.GetStringOrNull("ip")))
+        .Select(d => new ModemManagementAddress(d.GetStringOrNull("ip")!, d.GetStringOrNull("name") ?? d.GetStringOrNull("model")))
+        .ToList();
+
+    /// <summary>What the finding reports, before it is worded: Fix it for me builds its policies from the same answer.</summary>
+    public static List<Exposure> Exposures(Inputs input)
     {
         var ext = input.ExternalZoneId;
         if (input.Rules is not { } all || string.IsNullOrEmpty(ext) || ext == FirewallRuleParser.LegacyExternalZoneId) return [];
@@ -40,10 +60,10 @@ public static class ModemAccessAnalyzer
         var rules = all.Where(r => Is(r.DestinationZoneId, ext)).ToList();
         var networks = input.Networks
             .Where(n => n.Enabled && FirewallPolicyText.IsUntrusted(n.Purpose) && !string.IsNullOrEmpty(n.FirewallZoneId) && !Is(n.FirewallZoneId, ext)).ToList();
-        var issues = new List<AuditIssue>();
+        var exposures = new List<Exposure>();
         foreach (var modem in Targets(input).GroupBy(m => m.Address))
         {
-            var open = new List<(NetworkInfo Network, int Port)>();
+            var open = new List<OpenPort>();
             var behindCellular = input.UniFiModems.Any(m => m.Address == modem.Key);
             foreach (var network in networks)
                 foreach (var port in ManagementPorts.Concat(modem.Select(m => m.Port).OfType<int>()).Distinct())
@@ -52,11 +72,11 @@ public static class ModemAccessAnalyzer
                         rules.Where(r => Is(r.SourceZoneId, network.FirewallZoneId)), r => Matches(r, network, modem.Key, port, behindCellular), IpFamily.IPv4);
                     // With Internet Access off, UniFi's own block stops this traffic even when the policy list lacks it.
                     if (decision.Rule is { } rule && rule.ActionType.IsAllowAction() && !(rule.Predefined && !network.InternetAccessEnabled))
-                        open.Add((network, port));
+                        open.Add(new OpenPort(network, port, rule));
                 }
-            if (open.Count > 0) issues.Add(BuildIssue(input, modem.Key, modem.Select(m => m.Name).OfType<string>().Distinct().ToList(), open));
+            if (open.Count > 0) exposures.Add(new Exposure(modem.Key, modem.Select(m => m.Name).OfType<string>().Distinct().ToList(), open));
         }
-        return issues;
+        return exposures;
     }
 
     /// <summary>
@@ -98,8 +118,9 @@ public static class ModemAccessAnalyzer
         return FirewallGroupHelper.RuleMatchesPortAndProtocol(rule, port.ToString(), "tcp");
     }
 
-    private static AuditIssue BuildIssue(Inputs input, string address, List<string> names, List<(NetworkInfo Network, int Port)> open)
+    private static AuditIssue BuildIssue(Inputs input, Exposure exposure)
     {
+        var (address, names, open) = exposure;
         var networks = open.Select(o => o.Network).Distinct().ToList();
         var ports = string.Join(", ", open.Select(o => o.Port).Distinct().Order());
         var device = names.Count == 0 ? $"the modem or ONT at {address}" : $"{FirewallPolicyText.Names(names)} ({address})";
@@ -115,7 +136,7 @@ public static class ModemAccessAnalyzer
                                 $"above any Allow policy for the same traffic.{FirewallPolicyText.KeepMonitoring(networks, input.ManagementHosts)}",
             Metadata = new Dictionary<string, object>
             {
-                ["address"] = address,
+                [AddressKey] = address,
                 ["devices"] = names,
                 ["networks"] = networks.Select(n => n.Name).ToList(),
                 ["ports"] = ports,

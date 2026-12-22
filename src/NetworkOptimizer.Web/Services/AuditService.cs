@@ -247,7 +247,7 @@ public partial class AuditService : IAuditScanService
             options.NamedPortInactivityDays = int.TryParse(namedPortDays, out var namedDays) && namedDays > 0 ? namedDays : 45;
 
             // Network purpose overrides
-            var purposeOverridesJson = await _settingsRepository.GetSystemSettingAsync("audit:networkPurposeOverrides");
+            var purposeOverridesJson = await _settingsRepository.GetSystemSettingAsync(AuditOptions.NetworkPurposeOverridesKey);
             if (!string.IsNullOrEmpty(purposeOverridesJson))
             {
                 try
@@ -503,7 +503,7 @@ public partial class AuditService : IAuditScanService
     {
         try
         {
-            var json = await _settingsRepository.GetSystemSettingAsync("audit:networkPurposeOverrides");
+            var json = await _settingsRepository.GetSystemSettingAsync(AuditOptions.NetworkPurposeOverridesKey);
             if (!string.IsNullOrEmpty(json))
             {
                 return JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new();
@@ -2124,6 +2124,7 @@ public partial class AuditService : IAuditScanService
                 Description = issue.Message,
                 DismissalScope = GetDismissalScope(issue),
                 NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
+                FixTarget = issue.Type == Audit.IssueTypes.ModemManagementExposed ? GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.AddressKey) : null,
                 Recommendation = issue.RecommendedAction ?? GetDefaultRecommendation(issue.Type),
                 ActionHref = ActionHrefFor(issue, _siteContext.Slug),
                 ActionLabel = ActionHrefFor(issue, _siteContext.Slug) == null ? null : "Upgrade Agent",
@@ -2739,6 +2740,8 @@ public class AuditOptions
     public List<string>? TrustedDnsRedirectTargets { get; set; }
 
     /// <summary>System setting: leave Guest and Hotspot networks out of DNS coverage checks and Fix it for me. Off by default.</summary>
+    public const string NetworkPurposeOverridesKey = "audit:networkPurposeOverrides";
+
     public const string AllowGuestPublicDnsKey = "audit:allowGuestPublicDns";
     public bool AllowGuestPublicDns { get; set; }
 
@@ -2866,6 +2869,8 @@ public class AuditIssue
     public string? DismissalScope { get; set; }
     /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
     public string? NetworkId { get; set; }
+    /// <summary>What Fix it for me fixes when it is not a network: a modem's address. Null for every other finding.</summary>
+    public string? FixTarget { get; set; }
     public string Recommendation { get; set; } = "";
     public string? DeviceName { get; set; }
     public string? DeviceMac { get; set; }
