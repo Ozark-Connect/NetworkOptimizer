@@ -431,6 +431,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<ModemMonitorRegist
 // The monitor itself is per site through ModemMonitorRegistry, like the cable
 // modem monitor above.
 builder.Services.AddSingleton<IOntProvider, AttGatewayOntProvider>();
+builder.Services.AddSingleton<IOntProvider, AttBgw720OntProvider>();
 builder.Services.AddSingleton<IOntProvider, RealtekOntProvider>();
 builder.Services.AddSingleton<IOntProvider, Lantiq8311OntProvider>();
 builder.Services.AddSingleton<IOntProvider, QuantumQ1000kOntProvider>();
