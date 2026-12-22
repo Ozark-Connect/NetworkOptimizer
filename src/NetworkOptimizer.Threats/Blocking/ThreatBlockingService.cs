@@ -141,7 +141,11 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
 
     /// <summary>The last sync to each of a site's targets since this process started (null = default site).</summary>
     public IReadOnlyList<BlockTargetStatus> TargetStatus(string? site) =>
-        _status.Where(kv => kv.Key.Site == Key(site)).Select(kv => kv.Value).OrderBy(s => s.Kind).ToList();
+        _status.Where(kv => kv.Key.Site == Key(site)).Select(kv => kv.Value)
+            // The gateway target covers both directions, so an outbound write that failed shows on it.
+            .Select(s => s is { Kind: BlockTargetKind.Gateway, Ok: true } && _outboundError.TryGetValue(Key(site), out var error)
+                ? s with { Ok = false, Error = error } : s)
+            .OrderBy(s => s.Kind).ToList();
 
     /// <summary>The last Trusted Sources sync to a site's console (Gateway) or WAF, or null (null site = default site).</summary>
     public BlockTargetStatus? TrustedSourcesStatus(string? site, BlockTargetKind kind) =>
@@ -425,12 +429,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
                 feeds = set.Entries;
                 feedsOut = set.Outbound;
                 consoleFeeds = set.ConsoleEntries;
-                // UniFi Network's outbound Network List holds the site's own outbound blocks first.
-                var ownOut = OwnOutbound(desired);
-                consoleFeedsOut = ownOut.Concat(set.ConsoleOutbound.Except(ownOut, StringComparer.OrdinalIgnoreCase)).ToList();
-                // Written at once, not at the lists' cadence. An address already blocked as a source changes no other list.
-                if (settings.FeedsOutbound && ownOut.Count > 0)
-                    feedsOwn += "|out:" + string.Join(",", ownOut.Order(StringComparer.OrdinalIgnoreCase));
+                consoleFeedsOut = set.ConsoleOutbound;
             }
         }
         else
@@ -452,6 +451,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         if (_gatewayResyncRequested.TryRemove(Key(site), out _))
             ForgetGatewayWrites(site);
         await ReconcileTargetsAsync(site, services, accessor, settings, desired, feeds, now, ct);
+        await ReconcileGatewayOutboundAsync(site, services, settings, OwnOutbound(desired), now, ct);
         await EnsureZonePoliciesAsync(site, services, settings, now, ct);
         await ReconcileGatewayFeedsAsync(site, services, settings, consoleFeeds, consoleFeedsOut, desired.Count, feedsOwn, now, ct);
         await ReconcileGatewayExceptionsAsync(site, services, settings, exceptions, now, ct);
@@ -995,8 +995,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         && now - last.At < every;
 
     // The site's own inputs to its public-list Network Lists: a change here is written at once. `own` is what the
-    // allowlist and the latency targets do to the lists, which lists have entries, and the site's own outbound blocks.
-    // A trusted site's new address or a list's first download counts; a latency target's new unlisted address does not.
+    // allowlist and the latency targets do to the lists, and which lists have entries, so a trusted site's new
+    // address or a list's first download counts, and a latency target that resolves to a new unlisted address does not.
     internal static string FeedLocalInputs(IEnumerable<string> lists, bool outbound, string own) =>
         string.Join(",", lists.Order()) + (outbound ? "|out|" : "|in|")
         + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(own)))[..16];
@@ -1031,6 +1031,36 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             _logger.LogWarning("Automatic Blocking: public lists not written to the gateway on {Site}: {Error}", site ?? SiteSlugs.Default, result.Error);
         else if (wanted.Count > 0)
             _logger.LogInformation("Automatic Blocking: {Count} public list entries on the gateway of {Site}", result.Count, site ?? SiteSlugs.Default);
+    }
+
+    private readonly Dictionary<string, (string Fingerprint, DateTime At, bool Ok)> _outboundSent = new();
+    private readonly ConcurrentDictionary<string, string> _outboundError = new();
+    private static readonly TimeSpan OutboundRetry = TimeSpan.FromMinutes(5);
+
+    // The site's own outbound blocks go to their own Network Lists and policies, at once like its detected attackers.
+    private async Task ReconcileGatewayOutboundAsync(string? site, IServiceProvider services, BlockingSettings settings,
+        IReadOnlyList<string> ownOutbound, DateTime now, CancellationToken ct)
+    {
+        var key = Key(site);
+        var enabled = settings.Mode == BlockingMode.Enforce && settings.TargetGateway;
+        var wanted = enabled ? ownOutbound : [];
+        // A site with the setting off can still hold a sharing site's block; the policies go once the last one ends.
+        var keep = enabled && settings.IpsOutbound;
+        var fingerprint = string.Join(",", wanted.Order(StringComparer.OrdinalIgnoreCase)) + (keep ? "|keep" : "|");
+        var known = _outboundSent.TryGetValue(key, out var last);
+        if (known && last.Fingerprint == fingerprint && now - last.At < (last.Ok ? Resync : OutboundRetry)) return;
+        if (enabled && ConsoleHeld(site, settings, known ? last.At : null, !known || last.Ok, now)) return;
+        if (services.GetService<IGatewayBlocklistWriter>() is not { } writer) return;
+
+        var result = await writer.SyncOutboundAsync(site, wanted, keep, ct);
+        _outboundSent[key] = (fingerprint, now, result.Ok);
+        if (result.Ok)
+        {
+            _outboundError.TryRemove(key, out _);
+            return;
+        }
+        _outboundError[key] = result.Error ?? "";
+        _logger.LogWarning("Automatic Blocking: outbound blocks not written to the gateway on {Site}: {Error}", site ?? SiteSlugs.Default, result.Error);
     }
 
     private readonly ConcurrentDictionary<string, DateTime> _zonesCheckedAt = new();
@@ -1096,6 +1126,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         var key = Key(site);
         _sent.Remove((key, BlockTargetKind.Gateway));
         _feedsSent.Remove(key);
+        _outboundSent.Remove(key);
         _exceptionsWritten.TryRemove(key, out _);
     }
 

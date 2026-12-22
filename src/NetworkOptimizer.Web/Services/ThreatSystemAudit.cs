@@ -85,6 +85,16 @@ public sealed class ThreatSystemAudit : IThreatSystemAudit
             details: new { change = "broken_policies_replaced", policies, groups }));
 
     /// <inheritdoc />
+    public void GatewayOutboundPoliciesChanged(string? siteSlug, bool created, int policies) =>
+        _services.GetService<IAuditLogger>()?.Log(AuditEventBuilder.FromSystem(
+            AuditCategories.Settings,
+            AuditActions.ThreatBlockingTargetSetUp,
+            targetType: "gateway",
+            targetName: siteSlug ?? "default",
+            siteSlug: siteSlug,
+            details: new { change = created ? "outbound_policies_created" : "outbound_policies_removed", policies }));
+
+    /// <inheritdoc />
     public void ExceptionExpired(string? siteSlug, string exceptionId, string description) =>
         _services.GetService<IAuditLogger>()?.Log(AuditEventBuilder.FromSystem(
             AuditCategories.Settings,

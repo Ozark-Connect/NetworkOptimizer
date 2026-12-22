@@ -147,6 +147,110 @@ public class GatewayBlocklistConsoleTests : IDisposable
         (await State()).Should().BeNull();
     }
 
+    // ---------- The site's own outbound blocks ----------
+
+    private List<JsonObject> OwnOutbound() =>
+        _console.Policies.Where(p => (string)p["name"]! == GatewayBlocklist.OwnOutboundPolicyName).ToList();
+
+    [Fact]
+    public async Task FirstOutboundBlock_CreatesItsOwnPolicies_WithoutThePublicListsOutbound()
+    {
+        await _gateway.SetUpAsync(null, Ct);
+        (await _gateway.SyncOutboundAsync(null, [], keep: true, Ct)).Ok.Should().BeTrue();
+        OwnOutbound().Should().BeEmpty("nothing is created before there is something to block");
+        _console.Writes.Clear();
+
+        (await _gateway.SyncOutboundAsync(null, ["203.0.113.7", "2001:db8::7"], keep: true, Ct)).Should().Be(BlockTargetResult.Success(2));
+
+        _console.Members(GatewayBlocklist.OwnOutNameV4).Should().Equal("203.0.113.7");
+        _console.Members(GatewayBlocklist.OwnOutNameV6).Should().Equal("2001:db8::7");
+        OwnOutbound().Should().HaveCount(4).And.OnlyContain(p => (string)p["action"]! == "BLOCK"
+            && (string)p["destination"]!["zone_id"]! == FakeConsole.External && (string)p["connection_state_type"]! == "ALL");
+        OwnOutbound().Select(p => (string)p["source"]!["zone_id"]!).Distinct().Should().BeEquivalentTo(FakeConsole.Internal, FakeConsole.Vpn);
+        _console.Policies.Should().NotContain(p => (string)p["name"]! == GatewayBlocklist.FeedsOutboundPolicyName);
+        // The lists are filled before a policy uses them.
+        _console.Writes.FindLastIndex(w => w.Contains("firewallgroup")).Should().BeLessThan(_console.Writes.FindIndex(w => w.StartsWith("POST /v2")));
+        _audit.Verify(a => a.GatewayOutboundPoliciesChanged(null, true, 4), Times.Once);
+        (await _gateway.VerifyAsync(null, Ct)).Should().BeNull();
+        (await _gateway.EnsureZonePoliciesAsync(null, Ct)).Should().BeFalse();
+        (await _gateway.RepairAsync(null, Ct)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task OwnOutbound_LaterBlocks_OnlyWriteTheList_AndItsEndRemovesThePolicies_WhenNotKept()
+    {
+        await _gateway.SetUpAsync(null, Ct);
+        await _gateway.SetFeedsOutboundAsync(null, true, Ct);
+        await _gateway.SyncOutboundAsync(null, ["203.0.113.7"], keep: true, Ct);
+        _console.Writes.Clear();
+
+        await _gateway.SyncOutboundAsync(null, ["203.0.113.7", "203.0.113.8"], keep: true, Ct);
+        _console.Writes.Should().ContainSingle().Which.Should().StartWith("PUT /api/s/default/rest/firewallgroup/");
+
+        await _gateway.SyncOutboundAsync(null, [], keep: true, Ct);
+        _console.Members(GatewayBlocklist.OwnOutNameV4).Should().BeEmpty();
+        OwnOutbound().Should().HaveCount(4);
+
+        (await _gateway.SyncOutboundAsync(null, [], keep: false, Ct)).Ok.Should().BeTrue();
+        OwnOutbound().Should().BeEmpty();
+        _console.Groups.Should().NotContain(g => (string)g["name"]! == GatewayBlocklist.OwnOutNameV4 || (string)g["name"]! == GatewayBlocklist.OwnOutNameV6);
+        _console.Policies.Where(p => (string)p["name"]! == GatewayBlocklist.FeedsOutboundPolicyName).Should().HaveCount(4, "the public lists' own stay");
+        _audit.Verify(a => a.GatewayOutboundPoliciesChanged(null, false, 4), Times.Once);
+        (await State())!.OwnOutboundPolicies.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PublicListsOutbound_OnAndOff_LeavesTheOwnOutboundBlocks_AheadOfThem()
+    {
+        await _gateway.SetUpAsync(null, Ct);
+        await _gateway.SetFeedsOutboundAsync(null, true, Ct);
+        await _gateway.SyncOutboundAsync(null, ["203.0.113.7"], keep: true, Ct);
+
+        // Created last, moved to the front of each zone pair.
+        _console.Policies.Where(p => (string)p["source"]!["zone_id"]! == FakeConsole.Internal && !(bool)p["predefined"]!)
+            .OrderBy(p => (int)p["index"]!).Select(p => (string)p["name"]!).Should().Equal(
+                GatewayBlocklist.OwnOutboundPolicyName, GatewayBlocklist.OwnOutboundPolicyName,
+                GatewayBlocklist.FeedsOutboundPolicyName, GatewayBlocklist.FeedsOutboundPolicyName);
+
+        await _gateway.SetFeedsOutboundAsync(null, false, Ct);
+
+        OwnOutbound().Should().HaveCount(4);
+        _console.Members(GatewayBlocklist.OwnOutNameV4).Should().Equal("203.0.113.7");
+        (await State())!.OwnOutboundPolicies.Should().HaveCount(4);
+    }
+
+    [Fact]
+    public async Task OwnOutbound_BrokenOrDeletedPolicies_ComeBack_FromRepairAndSetUp()
+    {
+        await _gateway.SetUpAsync(null, Ct);
+        await _gateway.SetFeedsOutboundAsync(null, true, Ct);
+        await _gateway.SyncOutboundAsync(null, ["203.0.113.7"], keep: true, Ct);
+        OwnOutbound()[0]["destination"]!["ip_group_id"] = "00000000-0000-4000-8000-000000000000";
+
+        (await _gateway.RepairAsync(null, Ct)).Should().BeTrue();
+        OwnOutbound().Should().HaveCount(4);
+        (await _gateway.VerifyAsync(null, Ct)).Should().BeNull();
+
+        _console.Policies.Remove(OwnOutbound()[0]);
+        (await _gateway.VerifyAsync(null, Ct)).Should().Contain("Run Set Up again");
+        (await _gateway.SetUpAsync(null, Ct)).PoliciesCreated.Should().Be(1);
+        OwnOutbound().Should().HaveCount(4);
+        (await _gateway.VerifyAsync(null, Ct)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task OwnOutbound_BeforeSetUp_SaysSo_AndRemoveTakesEverything()
+    {
+        (await _gateway.SyncOutboundAsync(null, ["203.0.113.7"], keep: true, Ct)).Ok.Should().BeFalse();
+        _console.Writes.Should().BeEmpty();
+
+        await _gateway.SetUpAsync(null, Ct);
+        await _gateway.SyncOutboundAsync(null, ["203.0.113.7"], keep: true, Ct);
+        await _gateway.RemoveAsync(null, Ct);
+        _console.Policies.Should().OnlyContain(p => (bool)p["predefined"]!);
+        _console.Groups.Should().BeEmpty();
+    }
+
     // ---------- Repair ----------
 
     [Fact]
@@ -350,7 +454,14 @@ public class GatewayBlocklistConsoleTests : IDisposable
                 }
             }
             if (path == v2 && method == "GET") return Json(new JsonArray(Policies.Select(p => (JsonNode)p.DeepClone()).ToArray()));
-            if (path == v2 + "/batch-reorder" && method == "PUT") return Json(new JsonObject());
+            if (path == v2 + "/batch-reorder" && method == "PUT")
+            {
+                // Applied as UniFi does: the listed policies take the pair's slots in the order given.
+                var ids = body!["before_predefined_ids"]!.AsArray().Select(n => (string)n!).ToList();
+                var slots = Policies.Where(p => ids.Contains((string)p["_id"]!)).Select(p => (int)p["index"]!).Order().ToList();
+                for (var k = 0; k < slots.Count; k++) Policies.Single(p => (string)p["_id"]! == ids[k])["index"] = slots[k];
+                return Json(new JsonObject());
+            }
             if (path == v2 && method == "POST")
             {
                 var p = body!.AsObject();

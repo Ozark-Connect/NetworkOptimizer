@@ -38,6 +38,13 @@ public class GatewayAgentBlockingTests
             SyncedSites.Add(site);
             return Task.FromResult(Fail ? BlockTargetResult.Failure("unreachable") : BlockTargetResult.Success(ips.Count));
         }
+        public List<(IReadOnlyList<string> Ips, bool Keep)> OutboundSyncs { get; } = [];
+        public bool FailOutbound { get; set; }
+        public Task<BlockTargetResult> SyncOutboundAsync(string? site, IReadOnlyList<string> ips, bool keep, CancellationToken ct)
+        {
+            OutboundSyncs.Add((ips, keep));
+            return Task.FromResult(FailOutbound ? BlockTargetResult.Failure("refused") : BlockTargetResult.Success(ips.Count));
+        }
         public List<(IReadOnlyList<string> Entries, IReadOnlyList<string> Outbound)> FeedSyncs { get; } = [];
         public Task<BlockTargetResult> SyncFeedsAsync(string? site, IReadOnlyList<string> entries, IReadOnlyList<string> outbound, CancellationToken ct)
         {
@@ -153,41 +160,78 @@ public class GatewayAgentBlockingTests
         public Task Cycle(DateTime at) => Service.RunCycleAsync(at, CancellationToken.None);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OutboundBlock_OfAnAddressAlreadyBlockedInbound_ReachesTheConsoleAtOnce(bool feedsOutbound)
+    [Fact]
+    public async Task OwnOutboundBlock_ReachesTheConsoleAtOnce_WithNoPublicLists_EvenWhenAlreadyBlockedInbound()
     {
-        var h = new Harness(new Dictionary<string, string>
-        {
-            ["https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt"] = "198.51.100.20",
-        });
-        h.Settings.Values[BlockingSettingKeys.Feeds] = PublicBlockLists.Feodo;
-        h.Settings.Values[BlockingSettingKeys.FeedsOutbound] = feedsOutbound ? "true" : "false";
+        var h = new Harness();
         h.Agents.Connected = false;
         h.Block("203.0.113.7");
         await h.Cycle(T0);
-        var written = h.Console.FeedSyncs.Count;
-        var sources = h.Console.Syncs.Count;
 
         h.Block("203.0.113.7");
         h.Blocks.Last().Direction = BlockDirection.Outbound;
         await h.Cycle(T0.AddMinutes(1));
+        h.Console.OutboundSyncs.Last().Ips.Should().Equal("203.0.113.7");
+        h.Console.OutboundSyncs.Last().Keep.Should().BeTrue();
 
-        h.Console.Syncs.Count.Should().Be(sources, "the address was already blocked as a source");
-        if (!feedsOutbound)
-        {
-            h.Console.FeedSyncs.Count.Should().Be(written, "nothing is blocked outbound on this site's console");
-            return;
-        }
-        h.Console.FeedSyncs.Count.Should().Be(written + 1);
-        h.Console.FeedSyncs.Last().Outbound.Should().Contain("203.0.113.7");
+        var sent = h.Console.OutboundSyncs.Count;
         await h.Cycle(T0.AddMinutes(2));
-        h.Console.FeedSyncs.Count.Should().Be(written + 1, "an unchanged set is not written again");
+        h.Console.OutboundSyncs.Count.Should().Be(sent, "an unchanged set is not sent again");
 
         h.Blocks.Remove(h.Blocks.Last());
         await h.Cycle(T0.AddMinutes(3));
-        h.Console.FeedSyncs.Last().Outbound.Should().NotContain("203.0.113.7", "an ended block leaves at once too");
+        h.Console.OutboundSyncs.Last().Ips.Should().BeEmpty("an ended block leaves at once");
+    }
+
+    [Theory]
+    [InlineData(BlockingSettingKeys.IpsOutbound, "false", 1)]
+    [InlineData(BlockingSettingKeys.TargetGateway, "false", 0)]
+    [InlineData(BlockingSettingKeys.Mode, "DryRun", 0)]
+    [InlineData(BlockingSettingKeys.Mode, "Off", 0)]
+    public async Task OwnOutbound_SettingTurnedOff_LetsThePoliciesGo_AfterTheLastBlock(string key, string value, int stillBlocked)
+    {
+        var h = new Harness();
+        h.Agents.Connected = false;
+        h.Block("203.0.113.7");
+        h.Blocks.Last().Direction = BlockDirection.Outbound;
+        h.Blocks.Last().Trigger = BlockTrigger.IpsOutbound;
+        await h.Cycle(T0);
+
+        h.Settings.Values[key] = value;
+        await h.Cycle(T0.AddMinutes(1));
+
+        h.Console.OutboundSyncs.Last().Ips.Should().HaveCount(stillBlocked);
+        h.Console.OutboundSyncs.Last().Keep.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task OwnOutbound_AFailedWrite_ShowsOnTheGateway_AndIsRetried()
+    {
+        var h = new Harness();
+        h.Agents.Connected = false;
+        h.Console.FailOutbound = true;
+        h.Block("203.0.113.7");
+        h.Blocks.Last().Direction = BlockDirection.Outbound;
+        await h.Cycle(T0);
+        h.Service.TargetStatus(null).Single(s => s.Kind == BlockTargetKind.Gateway).Should().Match<BlockTargetStatus>(s => !s.Ok && s.Error == "refused");
+
+        h.Console.FailOutbound = false;
+        await h.Cycle(T0.AddMinutes(1));
+        h.Console.OutboundSyncs.Should().HaveCount(1);
+        await h.Cycle(T0.AddMinutes(5));
+        h.Console.OutboundSyncs.Should().HaveCount(2);
+        h.Service.TargetStatus(null).Single(s => s.Kind == BlockTargetKind.Gateway).Ok.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task OwnOutbound_WaitsLikeTheRest_WhileTheAgentEnforces()
+    {
+        var h = new Harness();
+        h.Block("203.0.113.7");
+        h.Blocks.Last().Direction = BlockDirection.Outbound;
+        await h.Cycle(T0);
+        h.Agents.LastOutbound.Should().ContainSingle();
+        h.Console.OutboundSyncs.Should().BeEmpty("the agent already blocks it, with no reprovision");
     }
 
     [Fact]

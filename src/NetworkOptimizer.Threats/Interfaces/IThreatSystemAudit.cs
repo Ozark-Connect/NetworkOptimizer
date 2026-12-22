@@ -39,6 +39,9 @@ public interface IThreatSystemAudit
     /// </summary>
     void GatewayPoliciesRepaired(string? siteSlug, int policies, int groups);
 
+    /// <summary>A site's own outbound Block policies were created with its first outbound block, or removed.</summary>
+    void GatewayOutboundPoliciesChanged(string? siteSlug, bool created, int policies);
+
     /// <summary>A blocking exception reached its expiry and stopped applying.</summary>
     void ExceptionExpired(string? siteSlug, string exceptionId, string description);
 }
