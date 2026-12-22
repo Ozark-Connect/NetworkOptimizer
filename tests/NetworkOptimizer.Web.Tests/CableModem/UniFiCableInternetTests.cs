@@ -456,6 +456,7 @@ public class UniFiCableInternetTests
     [InlineData(typeof(MotorolaHttpProvider), CmCredentialRequirement.Required, true)]
     [InlineData(typeof(ArrisSurfboardHttpProvider), CmCredentialRequirement.Optional, false)]
     [InlineData(typeof(SagemcomF3896Provider), CmCredentialRequirement.None, false)]
+    [InlineData(typeof(SagemcomFastProvider), CmCredentialRequirement.Required, true)]
     [InlineData(typeof(FritzBoxCableProvider), CmCredentialRequirement.Required, false)]
     [InlineData(typeof(HitronCodaProvider), CmCredentialRequirement.Optional, false)]
     [InlineData(typeof(TechnicolorCgaProvider), CmCredentialRequirement.Optional, true)]

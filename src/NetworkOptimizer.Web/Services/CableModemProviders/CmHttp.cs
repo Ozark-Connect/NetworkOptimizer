@@ -18,6 +18,22 @@ internal static class CmHttp
         return $"{scheme}://{context.Host}{suffix}";
     }
 
+    /// <summary>
+    /// The HTTPS origin an HTTP request was redirected to, or null when the reply is not such a
+    /// redirect. A relative <c>Location</c> resolves against the request's origin.
+    /// </summary>
+    internal static Uri? HttpsRedirectOrigin(HttpResponseMessage response, Uri requestOrigin)
+    {
+        if ((int)response.StatusCode is < 300 or >= 400 || response.Headers.Location is not { } location
+            || requestOrigin.Scheme != Uri.UriSchemeHttp)
+        {
+            return null;
+        }
+
+        var target = location.IsAbsoluteUri ? location : new Uri(requestOrigin, location);
+        return target.Scheme == Uri.UriSchemeHttps ? new Uri(target.GetLeftPart(UriPartial.Authority)) : null;
+    }
+
     /// <summary>The body as JSON; null when it is not JSON (a login page, an HTML error).</summary>
     internal static JsonDocument? TryParseJson(string? body)
     {
