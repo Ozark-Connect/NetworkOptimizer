@@ -2536,6 +2536,10 @@ public class FirewallRuleAnalyzer
         string? destinationPort = null,
         string? protocol = null)
     {
+        // A block on one cellular WAN leaves the others open.
+        if (rule.IsSingleWanBlock)
+            return false;
+
         // Source must match this network (by network ID, IP/CIDR, or ANY)
         if (!rule.AppliesToSourceNetwork(network, family))
             return false;
