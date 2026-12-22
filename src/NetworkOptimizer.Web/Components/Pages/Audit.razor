@@ -205,7 +205,7 @@
                                     </button></SiteAdminOnly>
                                 </div>
                                 <div class="issue-title">@issue.Title</div>
-                                <div class="issue-description">@FormatIssueText(issue.Description)</div>
+                                <div class="issue-description">@FormatIssueText(issue.Description, issue)</div>
 
                                 @if (!string.IsNullOrEmpty(issue.DeviceName) || !string.IsNullOrEmpty(issue.PortName))
                                 {
@@ -315,7 +315,7 @@
                                             </button></SiteAdminOnly>
                                         </div>
                                         <div class="issue-title">@issue.Title</div>
-                                        <div class="issue-description">@FormatIssueText(issue.Description)</div>
+                                        <div class="issue-description">@FormatIssueText(issue.Description, issue)</div>
                                         @if (_fixError is { } fixError && fixError.Key == FixKey(issue))
                                         {
                                             <div class="alert alert-danger issue-fix-error">@fixError.Message</div>
@@ -359,7 +359,7 @@
                                         @if (!string.IsNullOrEmpty(issue.Recommendation))
                                         {
                                             <div class="issue-recommendation">
-                                                <strong>Recommendation:</strong> @FormatIssueText(issue.Recommendation)
+                                                <strong>Recommendation:</strong> @FormatIssueText(issue.Recommendation, issue)
                                                 @if (!string.IsNullOrEmpty(issue.ActionHref))
                                                 {
                                                     <a class="btn btn-sm btn-primary issue-action-link" href="@issue.ActionHref">@issue.ActionLabel</a>
@@ -417,7 +417,7 @@
                                         <div class="expand-content">
                                             @if (isDeviceGroup)
                                             {
-                                                <div class="issue-type-description">@FormatIssueText(firstIssue.Description)</div>
+                                                <div class="issue-type-description">@FormatIssueText(firstIssue.Description, firstIssue)</div>
                                             }
                                             <div class="issue-type-items-list">
                                                 @foreach (var issue in issueTypeGroup)
@@ -467,7 +467,7 @@
                                                         {
                                                             @* Non-device group: show description per item *@
                                                             <div class="issue-context">
-                                                                <span class="context-item issue-item-description">@FormatIssueText(issue.Description)</span>
+                                                                <span class="context-item issue-item-description">@FormatIssueText(issue.Description, issue)</span>
                                                                 <SiteAdminOnly><button class="btn btn-sm btn-ghost issue-action" @onclick="() => DismissIssue(issue)" @onclick:stopPropagation="true" title="Hide this issue - still scored">
                                                                     Acknowledge
                                                                 </button></SiteAdminOnly>
@@ -487,7 +487,7 @@
                                             @if (!string.IsNullOrEmpty(firstIssue.Recommendation))
                                             {
                                                 <div class="issue-type-recommendation">
-                                                    <strong>Recommendation:</strong> @FormatIssueText(firstIssue.Recommendation)
+                                                    <strong>Recommendation:</strong> @FormatIssueText(firstIssue.Recommendation, firstIssue)
                                                 @if (!string.IsNullOrEmpty(firstIssue.ActionHref))
                                                 {
                                                     <a class="btn btn-sm btn-primary issue-action-link" href="@firstIssue.ActionHref" @onclick:stopPropagation="true">@firstIssue.ActionLabel</a>
@@ -1569,7 +1569,7 @@
         @"\{Threat Intelligence\|port=(\d+)\}",
         System.Text.RegularExpressions.RegexOptions.Compiled);
 
-    private MarkupString FormatIssueText(string? text)
+    private MarkupString FormatIssueText(string? text, Services.AuditIssue issue)
     {
         if (string.IsNullOrEmpty(text))
             return new MarkupString("");
@@ -1577,6 +1577,10 @@
         // Encode first so controller-derived names (SSIDs, network/VLAN and firewall-rule
         // names) can't inject HTML; the trusted link substitutions below are added after.
         var formatted = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(text);
+
+        // Client Performance is where a fixed IP is set
+        if (issue.Type == NetworkOptimizer.Audit.IssueTypes.RuleAddressNotFixed)
+            formatted = ClientPerformanceLink.LinkName(formatted, issue.ClientName, issue.ClientMac);
 
         // Convert "UPnP Inspector" to a link
         formatted = formatted.Replace(

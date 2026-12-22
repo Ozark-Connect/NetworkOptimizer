@@ -282,7 +282,7 @@ public partial class AuditService : IAuditScanService
     public static string GetIssueKey(AuditIssue issue)
     {
         var key = $"{issue.Title}|{issue.DeviceName}|{issue.Port}";
-        if (!string.IsNullOrEmpty(issue.Port) || !string.IsNullOrEmpty(issue.ClientMac))
+        if (!string.IsNullOrEmpty(issue.Port) || (!string.IsNullOrEmpty(issue.ClientMac) && issue.DismissalScope == null))
             return key;
 
         var scope = issue.DismissalScope ?? issue.Description ?? "";
@@ -333,6 +333,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.AllowSubvertsDeny when issue.Metadata?.TryGetValue("dismissal_scope", out var scope) == true => scope?.ToString(),
         // One per forwarded port; the threat count changes every audit. A change of source restriction re-raises it.
         Audit.IssueTypes.ThreatExposedPortForward => $"{GetMetadata(issue, "port")}|{GetMetadata(issue, "source_restriction")}",
+        // One per device and address; the policies and port forwards naming it change between audits
+        Audit.IssueTypes.RuleAddressNotFixed => $"{GetMetadata(issue, "address")}|{issue.ClientName}",
         // One per site, or one per network: the network's id, so a rename keeps the acknowledgement
         Audit.IssueTypes.IpsOff or Audit.IssueTypes.IpsNotifyOnly or Audit.IssueTypes.IpsNotRunning or Audit.IssueTypes.IpsNotBlocking => "",
         Audit.IssueTypes.IpsNetworkExcluded or Audit.IssueTypes.IpsNetworkNotInspected => GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey),
