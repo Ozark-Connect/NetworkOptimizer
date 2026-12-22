@@ -301,14 +301,22 @@
     }
 
     // Who reached it and what CyberSecure saw; a block shared from another site carries no device.
-    private static string OutboundTip(ThreatBlock b)
+    private string OutboundTip(ThreatBlock b)
     {
         var e = IpsBlockEvidence.Parse(b.Evidence);
         var who = string.IsNullOrEmpty(e?.ClientIp) ? "A device" : e.ClientIp;
         var host = string.IsNullOrEmpty(e?.Hostname) ? "" : $" ({e.Hostname})";
         var signature = e == null ? "" : $": {e.Signature} (SID {e.SignatureId})";
-        return $"{who} reached this address{host} and CyberSecure flagged it{signature}. Devices on every site enforcing this block can no longer reach it.";
+        var state = !IsSent(b) ? ""
+            : BlocksOutbound ? " Devices on this site can no longer reach it."
+            : " Devices on this site can still reach it: that needs the On-Site Agent on your gateway, or the public lists blocked outbound.";
+        return $"{who} reached this address{host} and CyberSecure flagged it{signature}.{state}";
     }
+
+    // The gateway is the only target that stops outbound traffic, and without its agent UniFi Network does so only
+    // through the public lists' outbound policies.
+    private bool BlocksOutbound => _overview!.Settings.TargetGateway
+        && (_overview.Settings.FeedsOutbound || _overview.Targets.Any(t => t.Kind == BlockTargetKind.GatewayAgent && t.Ok));
 
     private static string DrilldownUrl(string ip) => "/threats?tab=drilldown&ip=" + Uri.EscapeDataString(ip);
 

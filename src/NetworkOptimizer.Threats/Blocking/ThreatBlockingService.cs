@@ -391,6 +391,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
     // Bumped by every IPS outbound block; a cycle that read its blocks before one does not push over it.
     private int _ipsVersion;
 
+    // The cycle and the fast push after an IPS block both send to the gateway agents, whose changes build on the last set sent.
+    private readonly object _pushGate = new();
+
     // Pass 2: send this site's targets the active Enforce blocks of its sharing group.
     private async Task ReconcileAsync(string? site, BlockingSettings settings, DateTime now, CancellationToken ct)
     {
@@ -438,8 +441,11 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             : [];
         _agentInputs[Key(site)] = (feeds, feedsOut, exceptions);
         // An IPS block since this cycle read its blocks already went out with a newer set; the cycle it triggered follows.
-        if (version == Volatile.Read(ref _ipsVersion))
-            PushToGatewayAgent(site, settings, desired, feeds, feedsOut, exceptions, now);
+        lock (_pushGate)
+        {
+            if (version == Volatile.Read(ref _ipsVersion))
+                PushToGatewayAgent(site, settings, desired, feeds, feedsOut, exceptions, now);
+        }
         if (_gatewayResyncRequested.TryRemove(Key(site), out _))
             ForgetGatewayWrites(site);
         await ReconcileTargetsAsync(site, services, accessor, settings, desired, feeds, now, ct);
@@ -454,6 +460,7 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
     private void PushToGatewayAgent(string? site, BlockingSettings settings, List<ThreatBlock> desired,
         IReadOnlyList<string> feeds, IReadOnlyList<string> feedsOut, IReadOnlyList<BlockingException> exceptions, DateTime now)
     {
+        _ownOutbound[Key(site)] = OwnOutbound(desired).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (_agents == null) return;
         var enabled = settings.Mode != BlockingMode.Off && settings.TargetGateway;
         var entries = new List<GatewayAgentEntry>();
@@ -467,7 +474,9 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             var own = desired.Select(b => b.SourceIp).ToHashSet(StringComparer.OrdinalIgnoreCase);
             feedEntries.AddRange(feeds.Where(f => !own.Contains(f)).Select(f => new GatewayAgentEntry(f, now + AgentFeedTtl)));
             // The site's own outbound blocks always; the outbound public lists only where the site blocks them outbound.
-            outbound.AddRange(desired.Where(b => b.Direction == BlockDirection.Outbound).Select(b => new GatewayAgentEntry(b.SourceIp, b.ExpiresAt)));
+            // They carry the lists' time to live, never their own expiry: the agent gives every outbound entry one timeout
+            // and counts them exactly. An ended block leaves with the next cycle's change.
+            outbound.AddRange(OwnOutbound(desired).Select(ip => new GatewayAgentEntry(ip, now + AgentFeedTtl)));
             if (settings.FeedsOutbound)
             {
                 var ownOut = outbound.Select(o => o.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -506,12 +515,20 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         desired.Where(b => b.Direction == BlockDirection.Outbound).Select(b => b.SourceIp)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
+    // The addresses each site's last push blocked outbound for an IPS alert.
+    private readonly ConcurrentDictionary<string, HashSet<string>> _ownOutbound = new();
+
+    /// <inheritdoc />
+    public bool IsBlockedOutbound(string? site, string address) =>
+        _ownOutbound.TryGetValue(Key(site), out var own) && BlockAllowlist.Normalize(address) is { } ip && own.Contains(ip);
+
     // Each IPS alert seen per site, so the same alert from the gateway agent and the console acts once.
     private readonly ConcurrentDictionary<string, IpsSeen> _ipsSeen = new();
-    private sealed record IpsSeen(DateTime At, string? Site, IpsOutboundAlert Alert, bool Corroborated, bool Warned, bool Threat = false);
+    private sealed record IpsSeen(DateTime At, string? Site, IpsOutboundAlert Alert, bool Corroborated, bool Warned, bool Threat = false,
+        DateTime? BlockedUntil = null);
     private static readonly TimeSpan IpsSeenFor = TimeSpan.FromHours(1);
-    // The console's threat log runs about a minute behind; an agent alert it never shows is logged.
-    private static readonly TimeSpan IpsCorroborateWithin = TimeSpan.FromMinutes(10);
+    // The console's threat log is read once per Background Collection Interval; an agent alert it never shows is logged.
+    private static readonly TimeSpan IpsCorroborateWithin = IpsOutboundDecision.MaxAlertAge;
     // One alert decides at a time, so two alerts on one address cannot both record a block.
     private readonly SemaphoreSlim _ipsGate = new(1, 1);
     // A site's gateway agent may raise at most this many blocks an hour: they reach every sharing site, so a
@@ -532,7 +549,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         foreach (var old in _ipsSeen.Where(kv => now - kv.Value.At > IpsSeenFor).Select(kv => kv.Key).ToList())
             _ipsSeen.TryRemove(old, out _);
         var key = Key(site) + "|" + alert.DedupKey;
-        if (_ipsSeen.TryGetValue(key, out var seen))
+        // A block that already ran its course does not cover a later alert on the same address.
+        if (_ipsSeen.TryGetValue(key, out var seen) && !(alert.Timestamp >= seen.BlockedUntil))
         {
             if (!alert.FromAgent && !seen.Corroborated) _ipsSeen[key] = seen with { Corroborated = true };
             return null;
@@ -542,7 +560,44 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         if (cls is IpsAlertClass.Noise or IpsAlertClass.DeviceAttacking) return new IpsOutboundOutcome(cls, null, null);
         _ipsSeen[key] = _ipsSeen[key] with { Threat = true };
 
-        IpsOutboundOutcome outcome;
+        var outcome = await DecideIpsAlertAsync(site, alert, key, now, null, ct);
+        // Measured outside the gate: it takes seconds, and another site's alert must not wait on it.
+        if (outcome.NeedsDistance && await MeasureDistanceAsync(site, alert, ct) is { } extraRttMs)
+            outcome = await DecideIpsAlertAsync(site, alert, key, DateTime.UtcNow, extraRttMs, ct);
+
+        if (outcome.Block != null)
+            _logger.LogInformation("Automatic Blocking on {Site}: {Ip} {Result} after {Client} hit \"{Signature}\" ({Source})",
+                site ?? SiteSlugs.Default, outcome.Block.SourceIp, outcome.Block.Enforced ? "blocked outbound" : "would be blocked outbound",
+                alert.ClientIp, alert.Signature, alert.FromAgent ? "gateway agent" : "console");
+        else if (outcome.Skipped != null)
+            _logger.LogInformation("Automatic Blocking on {Site}: {Ip} not blocked after {Client} hit \"{Signature}\": {Why}",
+                site ?? SiteSlugs.Default, alert.RemoteIp, alert.ClientIp, alert.Signature, outcome.Skipped);
+
+        // The full cycle then reaches the consoles of sites without a gateway agent.
+        if (outcome.Block is { Enforced: true }) Trigger();
+        return outcome;
+    }
+
+    private async Task<double?> MeasureDistanceAsync(string? site, IpsOutboundAlert alert, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = ScopeFor(site);
+            return scope.ServiceProvider.GetService<IRemoteDistanceProbe>() is { } probe
+                ? await probe.ExtraRttMsAsync(site, alert.RemoteIp, alert.RemotePort, alert.Protocol, ct)
+                : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Automatic Blocking: could not measure the distance to {Ip}", alert.RemoteIp);
+            return null;
+        }
+    }
+
+    // Decides on one alert, records its block, and sends the block to the gateway agents.
+    private async Task<IpsOutboundOutcome> DecideIpsAlertAsync(string? site, IpsOutboundAlert alert, string key, DateTime now,
+        double? extraRttMs, CancellationToken ct)
+    {
         await _ipsGate.WaitAsync(ct);
         try
         {
@@ -552,56 +607,67 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             var accessor = services.GetRequiredService<IThreatSettingsAccessor>();
             var settings = await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), site);
             var allowlist = await BuildAllowlistAsync(services, site, settings, now, ct);
-            var current = await repository.GetBlocksAsync(now, now, ct);
-            var activeOutbound = current.Where(b => b.IsActive(now) && b.Direction == BlockDirection.Outbound
+            var recent = await repository.GetBlocksAsync(now, now - IpsOutboundDecision.MaxAlertAge, ct);
+            // A block made after the alert answered it, even one released since: a restart re-reads recent alerts.
+            var activeOutbound = recent.Where(b => b.Direction == BlockDirection.Outbound
+                    && (b.IsActive(now) || b.CreatedAt >= alert.Timestamp)
                     && (b.Enforced || settings.Mode != BlockingMode.Enforce))
                 .Select(b => b.SourceIp).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var strikes = await repository.GetBlockCountsBySourceAsync(now - BlockDecisionEngine.StrikeWindow, ct);
-            var asn = services.GetService<Enrichment.GeoEnrichmentService>()?.Enrich(alert.RemoteIp).Asn;
+            var geo = services.GetService<Enrichment.GeoEnrichmentService>();
 
-            outcome = IpsOutboundDecision.Decide(alert, site, settings, now, activeOutbound, strikes, allowlist, asn);
+            var outcome = IpsOutboundDecision.Decide(alert, site, settings, now, activeOutbound, strikes, allowlist,
+                geo?.Enrich(alert.RemoteIp).Asn, extraRttMs, geo?.IsAsnAvailable == true);
+            if ((outcome.Block != null || outcome.NeedsDistance) && await NotWorthBlockingAsync(site, settings, alert, services, accessor, ct) is { } why)
+                return new IpsOutboundOutcome(outcome.Class, null, why);
             if (outcome.Block != null && alert.FromAgent && !AdmitAgentBlock(site, now))
             {
                 _logger.LogWarning("Automatic Blocking on {Site}: over {Max} gateway agent IPS blocks this hour; {Ip} is left to UniFi Network's threat log",
                     site ?? SiteSlugs.Default, MaxAgentIpsBlocksPerHour, alert.RemoteIp);
                 // Forgotten, so the console's copy of the alert decides instead of being taken as a duplicate.
                 _ipsSeen.TryRemove(key, out _);
-                outcome = outcome with { Block = null, Skipped = "Gateway agent over its hourly limit" };
+                return outcome with { Block = null, Skipped = "Gateway agent over its hourly limit" };
             }
-            if (outcome.Block is { } block)
-            {
-                await repository.AddBlocksAsync([block], ct);
-                if (block.Enforced) Interlocked.Increment(ref _ipsVersion);
-                _logger.LogInformation("Automatic Blocking ({Mode}) on {Site}: {Ip} blocked outbound after {Client} hit \"{Signature}\" ({Source})",
-                    settings.Mode, site ?? SiteSlugs.Default, block.SourceIp, alert.ClientIp, alert.Signature, alert.FromAgent ? "gateway agent" : "console");
-                if (block.Enforced)
-                    _audit?.DestinationBlocked(site, block.SourceIp, block.Reason, block.ExpiresAt, alert.ClientIp, alert.SignatureId);
-            }
-            else if (outcome.Skipped != null)
-            {
-                _logger.LogInformation("Automatic Blocking on {Site}: {Ip} not blocked after {Client} hit \"{Signature}\": {Why}",
-                    site ?? SiteSlugs.Default, alert.RemoteIp, alert.ClientIp, alert.Signature, outcome.Skipped);
-            }
-        }
-        finally
-        {
-            _ipsGate.Release();
-        }
+            if (outcome.Block is not { } block) return outcome;
 
-        if (outcome.Block is { Enforced: true })
-        {
+            await repository.AddBlocksAsync([block], ct);
+            if (_ipsSeen.TryGetValue(key, out var seen)) _ipsSeen[key] = seen with { BlockedUntil = block.ExpiresAt };
+            if (!block.Enforced) return outcome;
+            Interlocked.Increment(ref _ipsVersion);
+            _audit?.DestinationBlocked(site, block.SourceIp, block.Reason, block.ExpiresAt, alert.ClientIp, alert.SignatureId);
             try
             {
+                // Under the gate, so a push never carries blocks read before another alert's.
                 await PushOutboundNowAsync(site, now, ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Automatic Blocking: the fast push after an IPS block on {Site} failed; the next cycle sends it", site ?? SiteSlugs.Default);
             }
-            // The full cycle then reaches the consoles of sites without a gateway agent.
-            Trigger();
+            return outcome;
         }
-        return outcome;
+        finally
+        {
+            _ipsGate.Release();
+        }
+    }
+
+    // Why a block of the alert's address would be wrong or do nothing, or null: it is one of the site's latency targets,
+    // or no site enforcing this one's blocks sends them to its gateway, the only target an outbound block has.
+    private async Task<string?> NotWorthBlockingAsync(string? site, BlockingSettings settings, IpsOutboundAlert alert,
+        IServiceProvider services, IThreatSettingsAccessor accessor, CancellationToken ct)
+    {
+        if (services.GetService<IProbedAddressProvider>() is { } targets
+            && (await targets.GetAsync(ct)).Any(a => a.ToString() == BlockAllowlist.Normalize(alert.RemoteIp)))
+            return "It is one of the site's latency targets";
+        if (settings.Mode != BlockingMode.Enforce || settings.TargetGateway) return null;
+        var peers = services.GetService<IBlockSharingScope>() is { } sharing ? await sharing.GetPeerSitesAsync(site, ct) : [];
+        foreach (var peer in peers.Where(p => p != site))
+        {
+            var theirs = await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), peer);
+            if (theirs.Mode == BlockingMode.Enforce && theirs.TargetGateway) return null;
+        }
+        return "No site enforcing it blocks at the gateway";
     }
 
     // Called under _ipsGate.
@@ -630,7 +696,8 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
             var settings = await BlockingSettings.LoadAsync(k => accessor.GetSettingAsync(k, ct), site);
             if (settings.Mode != BlockingMode.Enforce || !settings.TargetGateway) continue;
             var (desired, _) = await DesiredBlocksAsync(site, settings, siteScope.ServiceProvider, accessor, now, ct);
-            PushToGatewayAgent(site, settings, desired, inputs.Feeds, inputs.FeedsOut, inputs.Exceptions, now);
+            lock (_pushGate)
+                PushToGatewayAgent(site, settings, desired, inputs.Feeds, inputs.FeedsOut, inputs.Exceptions, now);
         }
     }
 

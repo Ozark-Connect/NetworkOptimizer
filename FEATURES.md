@@ -790,6 +790,7 @@ Set up in **Settings - Security & Alerts**, per site.
   - UniFi Network's CyberSecure blocks that one device, port, and host for 5 minutes; Automatic Blocking blocks the host for every device and every site sharing blocks
   - At every site sharing blocks within seconds ([On-Site Agent](#on-site-agent) on the gateway); without one, outbound only with the public lists' outbound block
   - Command servers held a day to start; never an attack's victim or shared hosting such as Cloudflare
+  - Cloud servers (AWS, Azure, Google Cloud, Oracle, Alibaba) blocked only when their latency puts them far from the site
   - Marked **Outbound** in **Blocking**, with the device and the CyberSecure signature
 - **Where Blocks Are Enforced** - the gateway, the [Web Application Firewall](#web-application-firewall), and **Cloudflare Edge Blocking**
   - With an [On-Site Agent](#on-site-agent) on the gateway, blocks apply in seconds with no gateway reprovisioning, and a change sends and writes only the entries that changed

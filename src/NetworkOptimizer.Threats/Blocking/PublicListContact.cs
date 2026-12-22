@@ -13,6 +13,9 @@ public static class PublicListContact
     /// <summary>The event category that marks a public block list contact.</summary>
     public const string Category = "public-list";
 
+    /// <summary>The list name of an address Automatic Blocking itself blocks outbound: the card that shows it.</summary>
+    public const string OwnBlocks = "Blocked Sources";
+
     /// <summary>How close in time a CyberSecure (Suricata) event on the same pair counts as the same contact.</summary>
     public static readonly TimeSpan DuplicateWindow = TimeSpan.FromMinutes(10);
 
@@ -39,11 +42,12 @@ public static class PublicListContact
 
     /// <summary>
     /// Marks <paramref name="e"/> as a contact with <paramref name="list"/> (null when the list is not known,
-    /// as for a drop a gateway agent reported after the list changed).
+    /// as for a drop a gateway agent reported after the list changed). <paramref name="ownBlock"/>: the address is
+    /// on no list, but Automatic Blocking blocks it outbound for a CyberSecure alert.
     /// </summary>
-    public static void Tag(ThreatEvent e, PublicBlockList? list)
+    public static void Tag(ThreatEvent e, PublicBlockList? list, bool ownBlock = false)
     {
-        var name = list?.Name ?? "a public block list";
+        var name = list?.Name ?? (ownBlock ? OwnBlocks : "a public block list");
         e.Category = Category;
         e.SignatureName = e.Action == ThreatAction.Blocked
             ? $"Tried to reach an address on {name}"

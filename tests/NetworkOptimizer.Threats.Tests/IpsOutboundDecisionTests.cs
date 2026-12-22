@@ -41,9 +41,9 @@ public class IpsOutboundDecisionTests
 
     private static IpsOutboundOutcome Decide(IpsOutboundAlert alert, BlockingSettings? settings = null,
         IReadOnlySet<string>? active = null, IReadOnlyDictionary<string, int>? strikes = null,
-        BlockAllowlist? allowlist = null, int? asn = null) =>
+        BlockAllowlist? allowlist = null, int? asn = null, double? extraRttMs = null, bool asnAvailable = true) =>
         IpsOutboundDecision.Decide(alert, "site-a", settings ?? Enforce, Now, active ?? NoActive, strikes ?? NoStrikes,
-            allowlist ?? NoAllowlist, asn);
+            allowlist ?? NoAllowlist, asn, extraRttMs, asnAvailable);
 
     [Theory]
     [InlineData("ET CNC Feodo Tracker Reported CnC Server group 1", "A Network Trojan was detected", "BOTCC")]
@@ -57,7 +57,6 @@ public class IpsOutboundDecisionTests
     [InlineData("COMPROMISED")]
     [InlineData("CIARMY")]
     [InlineData("WEB_CLIENT")]
-    [InlineData("USER_AGENTS")]
     public void RemoteThreatGroups_AreThreats(string ubnt) =>
         IpsOutboundDecision.Classify(Alert(ubnt: ubnt)).Should().Be(IpsAlertClass.RemoteThreat);
 
@@ -83,6 +82,8 @@ public class IpsOutboundDecisionTests
     [InlineData("ET INFO Observed DNS Query to .cloud TLD", "Misc activity", "INFO", 2, "High")]
     [InlineData("ET MALWARE Low Confidence Thing", "A Network Trojan was detected", "MALWARE", 1, "Low")]
     [InlineData("ET MALWARE Low Severity Thing", "A Network Trojan was detected", "MALWARE", 3, "High")]
+    [InlineData("ET USER_AGENTS Suspicious User-Agent", "A Network Trojan was detected", "USER_AGENTS", 1, "High")]
+    [InlineData("ET USER_AGENTS Suspicious User-Agent", "A Network Trojan was detected", "", 1, "")]
     [InlineData("ET P2P BitTorrent peer sync", "Potential Corporate Privacy Violation", "P2P", 2, "")]
     public void Noise_NeverBlocks(string signature, string category, string ubnt, int severity, string confidence) =>
         IpsOutboundDecision.Classify(Alert(signature, category, ubnt, severity, confidence)).Should().Be(IpsAlertClass.Noise);
@@ -93,6 +94,59 @@ public class IpsOutboundDecisionTests
         IpsOutboundDecision.Classify(Alert(ubnt: "", severity: 1)).Should().Be(IpsAlertClass.RemoteThreat);
         IpsOutboundDecision.Classify(Alert(ubnt: "", severity: 2)).Should().Be(IpsAlertClass.Noise);
     }
+
+    [Theory]
+    [InlineData("ET EXPLOIT Example RCE Attempt", "Attempted Administrator Privilege Gain")]
+    [InlineData("ET SCAN Example Scanner Outbound", "Attempted Information Leak")]
+    [InlineData("ETPRO WEB_SERVER Example Injection", "Web Application Attack")]
+    public void ConsoleAlert_TakesItsGroupFromTheSignature_SoTheVictimIsNotBlocked(string signature, string category) =>
+        IpsOutboundDecision.Classify(Alert(signature, category, ubnt: "", confidence: "")).Should().Be(IpsAlertClass.DeviceAttacking);
+
+    [Theory]
+    [InlineData(53)]
+    [InlineData(853)]
+    public void MaliciousNameLookup_NeverBlocksTheResolver(int port)
+    {
+        var lookup = Alert("ET MALWARE Example CnC Domain in DNS Lookup", "Malware Command and Control Activity Detected") with { RemotePort = port };
+        IpsOutboundDecision.Classify(lookup).Should().Be(IpsAlertClass.Noise);
+        // A rule that lists the address itself still counts on that port.
+        IpsOutboundDecision.Classify(lookup with { UbntCategory = "BOTCC" }).Should().Be(IpsAlertClass.CommandAndControl);
+        IpsOutboundDecision.Classify(lookup with { UbntCategory = "", Signature = "ET CNC Example Reported CnC Server" })
+            .Should().Be(IpsAlertClass.CommandAndControl);
+    }
+
+    [Fact]
+    public void CloudCompute_IsBlockedOnlyWhenDistant()
+    {
+        var unmeasured = Decide(Alert(), asn: 16509);
+        unmeasured.Block.Should().BeNull();
+        unmeasured.NeedsDistance.Should().BeTrue();
+
+        var near = Decide(Alert(), asn: 16509, extraRttMs: IpsOutboundDecision.DistantRttMs - 1);
+        near.Block.Should().BeNull();
+        near.NeedsDistance.Should().BeFalse();
+
+        var far = Decide(Alert(), asn: 16509, extraRttMs: IpsOutboundDecision.DistantRttMs);
+        IpsBlockEvidence.Parse(far.Block!.Evidence)!.ExtraRttMs.Should().Be(IpsOutboundDecision.DistantRttMs);
+    }
+
+    [Fact]
+    public void SharedFrontEnds_AreNeverBlocked_HoweverDistant() =>
+        Decide(Alert(), asn: 13335, extraRttMs: 300).Block.Should().BeNull();
+
+    [Fact]
+    public void WithoutTheAsnDatabase_DistanceDecides()
+    {
+        Decide(Alert(), asnAvailable: false).NeedsDistance.Should().BeTrue();
+        Decide(Alert(), asnAvailable: false, extraRttMs: 10).Block.Should().BeNull();
+        Decide(Alert(), asnAvailable: false, extraRttMs: 150).Block.Should().NotBeNull();
+        // With the database, an address on ordinary hosting is blocked at any distance.
+        Decide(Alert(), asn: 64500).Block.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void HostingLists_DoNotOverlap() =>
+        IpsOutboundDecision.SharedHostingAsns.Should().NotIntersectWith(IpsOutboundDecision.CloudComputeAsns);
 
     [Fact]
     public void Threat_BlocksTheRemoteOutboundWithEvidence()
@@ -172,6 +226,25 @@ public class IpsOutboundDecisionTests
             .Should().BeNull("an inbound alert is not outbound");
         IpsOutboundDecision.FromConsoleEvent(new ThreatEvent { EventSource = EventSource.Waf, SignatureId = 1, SourceIp = "192.168.1.50", DestIp = "203.0.113.10" })
             .Should().BeNull();
+    }
+
+    [Fact]
+    public void ConsoleFlow_WithAnIpsSignature_IsAnAlert()
+    {
+        // How UniFi Network lists an IPS alert: a traffic flow whose category is the rule file.
+        ThreatEvent Flow(string source = "192.168.1.50", string direction = "outgoing", long signature = 2000001) => new()
+        {
+            EventSource = EventSource.TrafficFlow, SignatureId = signature, SignatureName = "ET MALWARE Example Checkin",
+            Category = "emerging-malware", Severity = 5, SourceIp = source, DestIp = "203.0.113.10", DestPort = 80,
+            Protocol = "TCP", Direction = direction, Timestamp = Now,
+        };
+        var alert = IpsOutboundDecision.FromConsoleEvent(Flow())!;
+        Decide(alert).Block.Should().NotBeNull();
+        IpsOutboundDecision.Classify(alert with { Signature = "ET MALWARE Example CnC Activity" }).Should().Be(IpsAlertClass.CommandAndControl);
+
+        IpsOutboundDecision.FromConsoleEvent(Flow(signature: 0)).Should().BeNull("a flow without a signature is not an alert");
+        IpsOutboundDecision.FromConsoleEvent(Flow(source: "2001:db8::50")).Should().NotBeNull("a device on IPv6 has a public address");
+        IpsOutboundDecision.FromConsoleEvent(Flow(source: "2001:db8::50", direction: "incoming")).Should().BeNull();
     }
 
     [Fact]

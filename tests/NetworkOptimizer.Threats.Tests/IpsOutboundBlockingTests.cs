@@ -47,8 +47,22 @@ public class IpsOutboundBlockingTests
         public bool EnforcesExceptions(string? site) => true;
     }
 
+    private sealed class Distance : IRemoteDistanceProbe
+    {
+        // The harness has no ASN database, so every address is judged by distance.
+        public double? ExtraRttMs { get; set; } = 200;
+        public int Measured { get; private set; }
+        public Task<double?> ExtraRttMsAsync(string? site, string address, int port, string protocol, CancellationToken ct)
+        {
+            Measured++;
+            return Task.FromResult(ExtraRttMs);
+        }
+    }
+
     private sealed class Harness
     {
+        public Distance Distance { get; } = new();
+        public List<System.Net.IPAddress> Probed { get; } = [];
         public FakeSettings Settings { get; } = new();
         public SiteAgents Agents { get; } = new();
         public List<ThreatBlock> Blocks { get; } = [];
@@ -62,6 +76,10 @@ public class IpsOutboundBlockingTests
             services.AddScoped<IThreatRepository>(_ => Repo());
             services.AddSingleton<IThreatSettingsAccessor>(Settings);
             services.AddSingleton<IBlockSharingScope>(new InstanceBlockSharingScope(Settings, sites));
+            services.AddSingleton<IRemoteDistanceProbe>(Distance);
+            var probed = new Mock<IProbedAddressProvider>();
+            probed.Setup(p => p.GetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Probed);
+            services.AddSingleton(probed.Object);
             var gateway = new Mock<IGatewayBlocklistWriter>();
             gateway.Setup(g => g.SyncMembersAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string? _, IReadOnlyList<string> ips, CancellationToken _) => BlockTargetResult.Success(ips.Count));
@@ -97,7 +115,7 @@ public class IpsOutboundBlockingTests
                 .ReturnsAsync(new Dictionary<string, int>());
             repo.Setup(r => r.GetPatternsSeenAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
             repo.Setup(r => r.GetBlocksAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((DateTime now, DateTime _, CancellationToken _) => Blocks.Where(b => b.IsActive(now)).ToList());
+                .ReturnsAsync((DateTime now, DateTime since, CancellationToken _) => Blocks.Where(b => b.IsActive(now) || b.CreatedAt >= since).ToList());
             repo.Setup(r => r.GetBlockCountsBySourceAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new Dictionary<string, int>());
             repo.Setup(r => r.AddBlocksAsync(It.IsAny<List<ThreatBlock>>(), It.IsAny<CancellationToken>()))
@@ -137,6 +155,91 @@ public class IpsOutboundBlockingTests
         h.Agents.Outbound["branch"].Select(e => e.Address).Should().Contain(Remote);
         // Blocked as a source too, once.
         h.Agents.Entries[""].Count(e => e.Address == Remote).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task OutboundEntry_CarriesTheListsTimeToLive_NotItsOwnExpiry()
+    {
+        // The agent gives every outbound entry one timeout and counts them exactly.
+        var h = new Harness();
+        await h.Service.RunCycleAsync(DateTime.UtcNow, CancellationToken.None);
+        var alert = C2() with { Category = "A Network Trojan was detected" };
+        await h.Service.OnIpsOutboundAlertAsync(null, alert, CancellationToken.None);
+
+        h.Agents.Outbound[""].Single().ExpiresAt.Should().BeCloseTo(DateTime.UtcNow.AddHours(24), TimeSpan.FromMinutes(1));
+        h.Agents.Entries[""].Single().ExpiresAt.Should().Be(h.Blocks.Single().ExpiresAt);
+
+        // Ended: the next cycle takes it out.
+        h.Blocks.Single().ExpiresAt = DateTime.UtcNow.AddSeconds(-1);
+        await h.Service.RunCycleAsync(DateTime.UtcNow, CancellationToken.None);
+        h.Agents.Outbound[""].Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(20.0)]
+    public async Task NearOrUnmeasuredHosting_IsNotBlocked(double? extraRttMs)
+    {
+        var h = new Harness();
+        h.Distance.ExtraRttMs = extraRttMs;
+        await h.Service.RunCycleAsync(DateTime.UtcNow, CancellationToken.None);
+
+        var outcome = await h.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None);
+
+        outcome!.Block.Should().BeNull();
+        h.Distance.Measured.Should().Be(1);
+        h.Blocks.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task LatencyTarget_IsNotBlockedOrMeasured()
+    {
+        var h = new Harness();
+        h.Probed.Add(System.Net.IPAddress.Parse(Remote));
+        (await h.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None))!.Block.Should().BeNull();
+        h.Distance.Measured.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task WithoutAGatewayTarget_NothingIsRecorded_UnlessASharingSiteHasOne()
+    {
+        var alone = new Harness();
+        alone.Settings.Values[BlockingSettingKeys.TargetGateway] = "false";
+        (await alone.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None))!.Block.Should().BeNull();
+
+        var shared = new Harness("branch");
+        shared.Settings.Values[BlockingSettingKeys.TargetGateway] = "false";
+        (await shared.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None))!.Block.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task LaterAlert_AfterTheBlockEnded_BlocksAgain_ButOneItAnsweredDoesNot()
+    {
+        var h = new Harness();
+        await h.Service.RunCycleAsync(DateTime.UtcNow, CancellationToken.None);
+        var first = C2() with { Timestamp = DateTime.UtcNow.AddMinutes(-2), Category = "A Network Trojan was detected" };
+        h.Settings.Values[BlockingSettingKeys.BanMinutes] = "1";
+        await h.Service.OnIpsOutboundAlertAsync(null, first, CancellationToken.None);
+        var block = h.Blocks.Single();
+        block.ReleasedAt = DateTime.UtcNow;
+
+        // Another device's copy from before the block, as a restart re-reads it: a released block is not undone.
+        (await h.Service.OnIpsOutboundAlertAsync(null, first with { ClientIp = "192.168.1.51" }, CancellationToken.None))!
+            .Skipped.Should().Be("Already blocked");
+        // The same device, after the block ended.
+        (await h.Service.OnIpsOutboundAlertAsync(null, first with { Timestamp = block.ExpiresAt.AddSeconds(1) }, CancellationToken.None))!
+            .Block.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task IsBlockedOutbound_NamesOnlyIpsBlocks()
+    {
+        var h = new Harness();
+        await h.Service.RunCycleAsync(DateTime.UtcNow, CancellationToken.None);
+        h.Service.IsBlockedOutbound(null, Remote).Should().BeFalse();
+        await h.Service.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None);
+        h.Service.IsBlockedOutbound(null, Remote).Should().BeTrue();
+        h.Service.IsBlockedOutbound(null, "203.0.113.99").Should().BeFalse();
     }
 
     [Fact]
