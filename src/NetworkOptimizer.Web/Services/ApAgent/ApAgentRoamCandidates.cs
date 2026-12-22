@@ -24,7 +24,7 @@ public static class ApAgentRoamCandidates
 
     /// <summary>
     /// Band token of a neighbor report element, from its operating class. Per 802.11: 81-84 are
-    /// 2.4 GHz, 115-130 are 5 GHz, 131-136 are 6 GHz.
+    /// 2.4 GHz, 115-130 are 5 GHz, 131-137 are 6 GHz (137 is 320 MHz).
     ///
     /// Hex layout: BSSID(6), BSSID info(4), operating class(1), channel(1) - so the band is already
     /// in what we forward and does not have to be tracked alongside it.
@@ -39,7 +39,7 @@ public static class ApAgentRoamCandidates
         {
             >= 81 and <= 84 => "2.4",
             >= 115 and <= 130 => "5",
-            >= 131 and <= 136 => "6",
+            >= 131 and <= 137 => "6",
             _ => null,
         };
     }
