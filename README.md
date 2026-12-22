@@ -131,7 +131,7 @@ Track signal quality on your cable modem, fiber ONT, and cellular modems over ti
 
 **Fiber ONT** - RX/TX optical power, temperature, voltage, and bias current for external and SFP ONTs.
 
-- **AT&T residential gateways** - BGW320 (500 / 505), BGW210
+- **AT&T residential gateways** - BGW720, BGW320 (500 / 505), BGW210
 - **Quantum Fiber** - Q1000K SmartNID (CenturyLink)
 - **Nokia** - XS-010X-Q (Alcatel-Lucent, ALCL). GPON siblings (G-010S-P, G-010G-Q) may share the same GponForm API - untested, reports welcome
 - **Deutsche Telekom** - Glasfaser-Modem 2 (FTTH bridge mode)

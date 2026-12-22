@@ -998,7 +998,7 @@ Requires Gateway SSH.
   - Xfinity / Cox / Comcast Business - XB7, XB8, XB10, CGM4981, CGA4332 (HTTP or HTTPS)
   - UniFi Cable Internet ([On-Site Agent](#on-site-agent) on the gateway)
 - **Fiber ONTs**
-  - AT&T - BGW320, BGW210
+  - AT&T - BGW720, BGW320, BGW210
   - Quantum Fiber - Q1000K
   - Nokia - XS-010X-Q
   - Deutsche Telekom - Glasfaser-Modem 2

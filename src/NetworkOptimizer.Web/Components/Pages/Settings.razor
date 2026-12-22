@@ -2071,6 +2071,7 @@
                             <label class="form-label">Provider</label>
                             <select class="form-control" value="@_editingOnt.Provider" @onchange="OnOntProviderChanged">
                                 <option value="att-gateway">AT&T Gateway (HTTP)</option>
+                                <option value="att-bgw720">AT&T BGW720 (HTTP)</option>
                                 <option value="realtek-ont">Realtek ONT Stick (HTTP)</option>
                                 <option value="odi-oss">odi-oss GPON Stick (Prometheus)</option>
                                 <option value="8311">8311 Community Firmware (HTTP)</option>
@@ -8891,6 +8892,7 @@
     private static string GetOntProviderDefaultHost(string provider) => provider switch
     {
         "att-gateway" => "192.168.1.254",
+        "att-bgw720" => "192.168.1.254",
         "8311" => "192.168.11.1",
         "quantum-q1000k" => "192.168.0.1",
         "telekom-modem2" => "192.168.100.1",
@@ -8915,6 +8917,7 @@
     private static string GetOntProviderDisplayName(string provider) => provider switch
     {
         "att-gateway" => "AT&T Gateway (HTTP)",
+        "att-bgw720" => "AT&T BGW720 (HTTP)",
         "realtek-ont" => "Realtek ONT Stick (HTTP)",
         "8311" => "8311 Community Firmware (HTTP)",
         "quantum-q1000k" => "Quantum Fiber Q1000K (HTTP)",
