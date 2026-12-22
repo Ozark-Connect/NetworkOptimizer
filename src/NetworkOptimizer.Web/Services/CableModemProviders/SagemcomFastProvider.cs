@@ -52,15 +52,35 @@ public sealed class SagemcomFastProvider : ICableModemProvider
     private static readonly TimeSpan SignOutTimeout = TimeSpan.FromSeconds(5);
 
     private readonly ILogger<SagemcomFastProvider> _logger;
-    private readonly ConcurrentDictionary<string, Refusal> _refusals = new();
+    private readonly TimeProvider _time;
 
-    private sealed record Refusal(string Username, string PasswordHash, DateTime Until, string Message);
+    /// <summary>A stated refusal being held, keyed by <see cref="CmPollContext.CacheKey"/>.</summary>
+    private readonly ConcurrentDictionary<string, SignInHold> _signInHolds = new();
 
-    private sealed class SignInRefusedException(string message) : InvalidOperationException(message);
+    // Credentials each modem has accepted, and refusals of them since: one refusal of credentials
+    // that worked is retried on the next poll, as a refusal can be passing (another session).
+    private readonly ConcurrentDictionary<string, SignInCredentials> _acceptedCredentials = new();
+    private readonly ConcurrentDictionary<string, int> _acceptedRefusals = new();
+
+    private sealed record SignInCredentials(string Username, string PasswordHash);
+
+    private sealed record SignInHold(SignInCredentials Credentials, DateTimeOffset Until, string Message);
+
+    /// <summary>The modem stated that it refused the credentials, or that it locked sign-in.</summary>
+    private sealed class SignInRefusedException(string message, bool lockedOut = false) : InvalidOperationException(message)
+    {
+        public bool LockedOut { get; } = lockedOut;
+    }
 
     public SagemcomFastProvider(ILogger<SagemcomFastProvider> logger)
+        : this(logger, TimeProvider.System)
+    {
+    }
+
+    internal SagemcomFastProvider(ILogger<SagemcomFastProvider> logger, TimeProvider time)
     {
         _logger = logger;
+        _time = time;
     }
 
     /// <inheritdoc/>
@@ -89,9 +109,22 @@ public sealed class SagemcomFastProvider : ICableModemProvider
         if (string.IsNullOrEmpty(context.Password))
             return PollResult<CableModemStats>.Failed(CmConfigIssues.MissingPassword);
 
+        var credentials = new SignInCredentials(
+            string.IsNullOrWhiteSpace(context.Username) ? "admin" : context.Username.Trim(),
+            Sha512Hex(context.Password));
+
+        // A stated refusal is held: the same credentials are not sent again until the hold ends.
+        if (honorHold
+            && _signInHolds.TryGetValue(context.CacheKey, out var hold)
+            && hold.Credentials == credentials
+            && _time.GetUtcNow() < hold.Until)
+        {
+            return PollResult<CableModemStats>.Failed(hold.Message);
+        }
+
         try
         {
-            var stats = await FetchStatsAsync(context, honorHold, cancellationToken);
+            var stats = await FetchStatsAsync(context, credentials, cancellationToken);
             _logger.LogDebug(
                 "Sagemcom F@ST {Name} polled: {Model}, {DsCount} DS channels, {UsCount} US channels",
                 context.Name, stats.DeviceModel,
@@ -101,6 +134,11 @@ public sealed class SagemcomFastProvider : ICableModemProvider
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (SignInRefusedException ex)
+        {
+            HoldRefusal(context, credentials, ex);
+            return PollResult<CableModemStats>.Failed(ex.Message);
         }
         catch (Exception ex)
         {
@@ -115,38 +153,42 @@ public sealed class SagemcomFastProvider : ICableModemProvider
     }
 
     /// <summary>
+    /// Holds a stated refusal for this modem and these credentials. A lockout always holds; a first
+    /// refusal of credentials the modem has accepted does not.
+    /// </summary>
+    private void HoldRefusal(CmPollContext context, SignInCredentials credentials, SignInRefusedException refusal)
+    {
+        if (!refusal.LockedOut
+            && _acceptedCredentials.TryGetValue(context.CacheKey, out var accepted)
+            && accepted == credentials
+            && _acceptedRefusals.AddOrUpdate(context.CacheKey, 1, (_, n) => n + 1) == 1)
+        {
+            _logger.LogWarning("Sagemcom F@ST {Name} at {Host}: {Message} These credentials worked before, so the next poll signs in again.",
+                context.Name, context.Host, refusal.Message);
+            return;
+        }
+
+        _signInHolds[context.CacheKey] = new SignInHold(credentials, _time.GetUtcNow() + RefusedSignInHold, refusal.Message);
+        _logger.LogWarning("Sagemcom F@ST {Name} at {Host}: {Message} Not signing in again for {Minutes} minutes.",
+            context.Name, context.Host, refusal.Message, RefusedSignInHold.TotalMinutes);
+    }
+
+    /// <summary>
     /// Signs in, reads every path in one request and signs out. The modem limits how many sessions
     /// may be open, so none is kept between polls.
     /// </summary>
     private async Task<CableModemStats> FetchStatsAsync(
-        CmPollContext context, bool honorHold, CancellationToken cancellationToken)
+        CmPollContext context, SignInCredentials credentials, CancellationToken cancellationToken)
     {
-        var username = string.IsNullOrWhiteSpace(context.Username) ? "admin" : context.Username.Trim();
-        var passwordHash = Sha512Hex(context.Password!);
-
-        if (honorHold
-            && _refusals.TryGetValue(context.CacheKey, out var refusal)
-            && refusal.Username == username && refusal.PasswordHash == passwordHash
-            && DateTime.UtcNow < refusal.Until)
-        {
-            throw new SignInRefusedException(refusal.Message);
-        }
-
         using var client = CreateClient(context.Dialer);
         var endpoint = await ResolveEndpointAsync(client, new Uri(CmHttp.BaseUrl(context)), cancellationToken);
-        var session = new Session(client, endpoint, username, passwordHash);
+        var session = new Session(client, endpoint, credentials.Username, credentials.PasswordHash);
 
-        try
-        {
-            await session.SignInAsync(cancellationToken);
-        }
-        catch (SignInRefusedException ex)
-        {
-            _refusals[context.CacheKey] = new Refusal(username, passwordHash, DateTime.UtcNow + RefusedSignInHold, ex.Message);
-            throw;
-        }
+        await session.SignInAsync(cancellationToken);
 
-        _refusals.TryRemove(context.CacheKey, out _);
+        _signInHolds.TryRemove(context.CacheKey, out _);
+        _acceptedRefusals.TryRemove(context.CacheKey, out _);
+        _acceptedCredentials[context.CacheKey] = credentials;
 
         try
         {
@@ -284,11 +326,11 @@ public sealed class SagemcomFastProvider : ICableModemProvider
         "XMO_MAX_SESSION_COUNT_ERR" or "XMO_EXCLUSIVE_SESSION_ERR" => new InvalidOperationException(
             "The Sagemcom modem has no free session. Sign out of its web page, or wait for the old session to expire."),
         "XMO_LOGIN_RETRY_ERR" => new SignInRefusedException(
-            "The Sagemcom modem has locked sign-in after too many attempts. Wait a few minutes, then check the username and password."),
+            "The Sagemcom modem has locked sign-in after too many attempts. Wait a few minutes, then check the username and password.", lockedOut: true),
         "XMO_AUTHENTICATION_ERR" => new SignInRefusedException(
             "The Sagemcom modem rejected the sign-in. Check the username and password."),
-        _ => new SignInRefusedException(
-            $"The Sagemcom modem rejected the sign-in ({error}). Check the username and password."),
+        // Not a statement about the credentials, so it is never held.
+        _ => new InvalidOperationException($"The Sagemcom modem did not complete the sign-in ({error})."),
     };
 
     internal static CableModemStats Parse(JsonElement root, CmPollContext context)

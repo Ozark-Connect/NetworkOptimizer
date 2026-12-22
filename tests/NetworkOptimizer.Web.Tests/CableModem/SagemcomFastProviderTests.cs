@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NetworkOptimizer.Monitoring.Models;
 using NetworkOptimizer.Monitoring.Providers;
 using NetworkOptimizer.Web.Services.CableModemProviders;
+using NetworkOptimizer.Web.Tests.Firmware;
 using Xunit;
 
 namespace NetworkOptimizer.Web.Tests.CableModem;
@@ -30,7 +31,10 @@ public class SagemcomFastProviderTests
     private static CableModemStats ParseCaptured() =>
         SagemcomFastProvider.Parse(JsonDocument.Parse(Captured).RootElement, Context());
 
-    private static SagemcomFastProvider Provider() => new(NullLogger<SagemcomFastProvider>.Instance);
+    private static readonly DateTime Start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private static SagemcomFastProvider Provider(TimeProvider? time = null) =>
+        new(NullLogger<SagemcomFastProvider>.Instance, time ?? TimeProvider.System);
 
     [Fact]
     public void Parse_ReadsEveryChannelAndTheDeviceDetails()
@@ -172,6 +176,102 @@ public class SagemcomFastProviderTests
 
         var corrected = await provider.PollAsync(context with { Password = "another-password" });
         corrected.Success.Should().BeTrue(corrected.FailureReason);
+    }
+
+    /// <summary>From now on, answers every sign-in with <paramref name="error"/>.</summary>
+    private static void RefuseWith(HttpTestDevice device, string error) =>
+        device.Respond = _ => new($$$"""{"reply":{"error":{"description":"{{{error}}}"},"actions":[]}}""");
+
+    [Fact]
+    public async Task Poll_RefusedSignIn_IsSentAgainAfterTheHold()
+    {
+        await using var device = Modem(password: "another-password");
+        var time = new FakeTimeProvider(Start);
+        var provider = Provider(time);
+        var context = Context() with { Dialer = device };
+
+        await provider.PollAsync(context);
+        time.Advance(SagemcomFastProvider.RefusedSignInHold - TimeSpan.FromSeconds(1));
+        await provider.PollAsync(context);
+        Methods(device).Should().Equal("logIn");
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        await provider.PollAsync(context);
+        Methods(device).Should().Equal("logIn", "logIn");
+    }
+
+    [Fact]
+    public async Task TestConnection_BypassesTheHold()
+    {
+        await using var device = Modem(password: "another-password");
+        var provider = Provider();
+        var context = Context() with { Dialer = device };
+
+        await provider.PollAsync(context);
+        (await provider.TestConnectionAsync(context)).Success.Should().BeFalse();
+
+        Methods(device).Should().Equal("logIn", "logIn");
+    }
+
+    // A refusal can be passing, so credentials that worked get one more try before the hold.
+    [Fact]
+    public async Task Poll_RefusalOfCredentialsThatWorked_HoldsOnTheSecondInARow()
+    {
+        await using var device = Modem();
+        var accepts = device.Respond;
+        var provider = Provider();
+        var context = Context() with { Dialer = device };
+
+        // One refusal, then a good sign-in: the count starts over.
+        (await provider.PollAsync(context)).Success.Should().BeTrue();
+        RefuseWith(device, "XMO_AUTHENTICATION_ERR");
+        (await provider.PollAsync(context)).FailureReason.Should().Contain("rejected the sign-in");
+        device.Respond = accepts;
+        (await provider.PollAsync(context)).Success.Should().BeTrue();
+
+        RefuseWith(device, "XMO_AUTHENTICATION_ERR");
+        device.Requests.Clear();
+        await provider.PollAsync(context);
+        await provider.PollAsync(context);
+        await provider.PollAsync(context);
+
+        Methods(device).Should().Equal("logIn", "logIn");
+    }
+
+    [Fact]
+    public async Task Poll_Lockout_IsHeldAtOnceForCredentialsThatWorked()
+    {
+        await using var device = Modem();
+        var provider = Provider();
+        var context = Context() with { Dialer = device };
+
+        (await provider.PollAsync(context)).Success.Should().BeTrue();
+        RefuseWith(device, "XMO_LOGIN_RETRY_ERR");
+        device.Requests.Clear();
+        await provider.PollAsync(context);
+        var held = await provider.PollAsync(context);
+
+        held.FailureReason.Should().Contain("locked sign-in");
+        Methods(device).Should().Equal("logIn");
+    }
+
+    // Only a refusal the modem states is held; anything else says nothing about the password.
+    [Theory]
+    [InlineData("XMO_REQUEST_NO_ERR")]
+    [InlineData("XMO_INTERNAL_ERR")]
+    [InlineData("XMO_MAX_SESSION_COUNT_ERR")]
+    public async Task Poll_ErrorThatIsNotARefusal_IsRetriedOnTheNextPoll(string error)
+    {
+        await using var device = Modem();
+        RefuseWith(device, error);
+        var provider = Provider();
+        var context = Context() with { Dialer = device };
+
+        await provider.PollAsync(context);
+        var second = await provider.PollAsync(context);
+
+        second.FailureReason.Should().NotContain("password");
+        Methods(device).Should().Equal("logIn", "logIn");
     }
 
     // Port 80 is the Settings default, and this modem only redirects there.
