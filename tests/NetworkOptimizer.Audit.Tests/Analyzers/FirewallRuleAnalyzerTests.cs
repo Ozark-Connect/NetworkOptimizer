@@ -2159,7 +2159,8 @@ public class FirewallRuleAnalyzerTests
         {
             ParseIpVersionPolicy(ManagedFirewallPolicies.Blocklist, "BLOCK", 1, "IPV4", AnyLanSource, AnyExternalDest),
             ParseIpVersionPolicy(ManagedFirewallPolicies.Exception, "ALLOW", 2, "IPV4", AnyLanSource, AnyExternalDest),
-            ParseIpVersionPolicy(ManagedFirewallPolicies.PublicListsOutbound, "BLOCK", 3, "IPV4", AnyLanSource, AnyExternalDest)
+            ParseIpVersionPolicy(ManagedFirewallPolicies.PublicListsOutbound, "BLOCK", 3, "IPV4", AnyLanSource, AnyExternalDest),
+            ParseIpVersionPolicy(ManagedFirewallPolicies.BlocklistOutbound, "BLOCK", 4, "IPV4", AnyLanSource, AnyExternalDest)
         };
 
         var issues = _analyzer.DetectShadowedRules(rules, networkConfigs: null, externalZoneId: "external-zone");

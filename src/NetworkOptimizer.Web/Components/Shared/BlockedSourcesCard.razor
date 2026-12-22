@@ -309,14 +309,13 @@
         var signature = e == null ? "" : $": {e.Signature} (SID {e.SignatureId})";
         var state = !IsSent(b) ? ""
             : BlocksOutbound ? " Devices on this site can no longer reach it."
-            : " Devices on this site can still reach it: that needs the On-Site Agent on your gateway, or the public lists blocked outbound.";
+            : " Devices on this site can still reach it: the gateway isn't blocking it.";
         return $"{who} reached this address{host} and CyberSecure flagged it{signature}.{state}";
     }
 
-    // The gateway is the only target that stops outbound traffic, and without its agent UniFi Network does so only
-    // through the public lists' outbound policies.
+    // The gateway is the only target that stops outbound traffic, through its agent or UniFi Network.
     private bool BlocksOutbound => _overview!.Settings.TargetGateway
-        && (_overview.Settings.FeedsOutbound || _overview.Targets.Any(t => t.Kind == BlockTargetKind.GatewayAgent && t.Ok));
+        && _overview.Targets.Any(t => t.Kind is BlockTargetKind.GatewayAgent or BlockTargetKind.Gateway && t.Ok);
 
     private static string DrilldownUrl(string ip) => "/threats?tab=drilldown&ip=" + Uri.EscapeDataString(ip);
 
