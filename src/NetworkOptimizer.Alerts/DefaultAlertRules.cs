@@ -596,6 +596,25 @@ public static class DefaultAlertRules
             CooldownSeconds = 3600 // 1 hour - the tracker fires once per episode; this covers a radio flapping at its threshold
         },
 
+        new AlertRule
+        {
+            Name = "AP Agent: Deployment Failing",
+            IsEnabled = true,
+            EventTypePattern = "monitoring.ap_agent_deploy_failed",
+            Source = "monitoring",
+            MinSeverity = AlertSeverity.Warning,
+            CooldownSeconds = 0 // Fires once per access point until it recovers; a cooldown would hide a second failure
+        },
+        new AlertRule
+        {
+            Name = "AP Agent: Running Again",
+            IsEnabled = true,
+            EventTypePattern = "monitoring.ap_agent_recovered",
+            Source = "monitoring",
+            MinSeverity = AlertSeverity.Info,
+            CooldownSeconds = 60 // 1 minute - recoveries are paired with failures
+        },
+
         // --- Device health checks (enabled - only fires where a check is configured) ---
         new AlertRule
         {

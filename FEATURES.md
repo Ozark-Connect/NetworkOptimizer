@@ -687,6 +687,8 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - Creates a site's missing InfluxDB buckets when the shared token can, and otherwise warns with a link to Monitoring
 - Radio health, neighbor scans every 30 seconds, and channel move detection
 - CPU and per-radio temperatures for [Device Stats](#device-stats); an alert when a radio starts thermal throttling
+- Alert when an automatic deploy keeps failing on an access point, and when the agent runs again
+- SSH troubleshooting help beside a deploy that failed over SSH
 - Used by: [Client Performance](#client-performance), [Live View](#live-view), [Health Issues](#overview),
   [RF Environment](#metrics-rf-environment-and-environment), [Channel Recommendation](#channels-channel-recommendation),
   and [radio alerts](#alerts--schedule)
@@ -919,6 +921,7 @@ Requires Gateway SSH.
 - **Rules** - event pattern, threshold, severity, cooldown, escalation, digest-only, target devices
   - Filter rules by name or event pattern, by category, or to disabled rules only
   - The editor links a rule whose thresholds live on a Monitoring card to that card
+  - The gear on any alert, here or on the Dashboard, opens the rule that raised it (Site Admin)
 - **Incidents** - related alerts grouped automatically, each listed in its incident with a link to it
   - A Change Control change and the Security Audit it triggers share one incident, delivered once unless a later alert is more severe or new
   - Config changes in the 2 hours before each incident, with **Roll Back** ([Change Control](#change-control))
@@ -931,6 +934,7 @@ Requires Gateway SSH.
   - UniFi Console and On-Site Agent connection loss; an On-Site Agent tunnel that keeps reconnecting
   - Monitoring target offline, sustained loss, full and partial WAN outages
   - SFP levels; Wi-Fi radio stopped transmitting, resetting, or thermal throttling ([AP Telemetry](#ap-telemetry))
+  - AP Agent deployment failing on an access point, and its recovery ([AP Telemetry](#ap-telemetry))
   - Device offline, rebooted, high temperature, gateway CPU and memory; Custom Health Check results
   - Cable modem, ONT, cellular, and Starlink signal and error conditions
     - Cable modem uncorrectable errors per poll: SC-QAM and OFDM channels each have their own threshold
