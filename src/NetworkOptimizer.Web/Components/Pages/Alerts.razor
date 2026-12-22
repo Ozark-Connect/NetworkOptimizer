@@ -2760,13 +2760,17 @@
         {
             _highlightRuleId = null;
             if (_rules.Any(r => r.Id == ruleId))
-                await JS.InvokeVoidAsync("noHighlightTarget", $"rule-row-{ruleId}", "center", "var(--border-radius)");
+                await JS.InvokeVoidAsync("noLandOnRow", $"rule-row-{ruleId}");
         }
 
         if (_highlightAlertId is not int id || _loading || _activeTab != "active") return;
         _highlightAlertId = null;
         if (_unresolvedAlerts.Any(a => a.Id == id))
+        {
+            // Past ScrollRestoration's scroll to the top, 50 ms after arriving from another page.
+            await Task.Delay(300);
             await JS.InvokeVoidAsync("noHighlightTarget", $"alert-{id}", "center", "var(--border-radius)");
+        }
     }
 
     private async Task SetActiveTab(string tab, bool pushHistory = true)
