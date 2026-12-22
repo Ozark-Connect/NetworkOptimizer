@@ -2082,6 +2082,9 @@
             _lastRadioFingerprint = ComputeRadioFingerprint();
             StateHasChanged();
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
+
             // Poll for AP radio config changes from UniFi (antenna mode, TX power, etc.)
             _apRadioPollTimer = new System.Threading.Timer(async _ =>
             {
@@ -5159,8 +5162,12 @@
         }
         await UpdateFloorOverlays();
     }
+
+    private bool _disposed;
+
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         _sliderSaveTimer?.Dispose();
         _apRadioPollTimer?.Dispose();
         try { await JS.InvokeVoidAsync("fpEditor.destroy"); }

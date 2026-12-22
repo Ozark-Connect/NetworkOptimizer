@@ -587,6 +587,8 @@
                 _ = EnsureInfluxAsync();
             _loaded = true;
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
             _refreshTimer ??= new System.Threading.Timer(async _ =>
             {
                 try
@@ -643,7 +645,7 @@
     /// </summary>
     private void QueueFastRefresh(bool force = false)
     {
-        if (_fastRefreshQueued || (!force && !_fleet.Any(e => e.DeployInProgress || e.RemoveInProgress))) return;
+        if (_disposed || _fastRefreshQueued || (!force && !_fleet.Any(e => e.DeployInProgress || e.RemoveInProgress))) return;
         _fastRefreshQueued = true;
         _ = Task.Run(async () =>
         {
@@ -653,7 +655,7 @@
                 await InvokeAsync(async () =>
                 {
                     _fastRefreshQueued = false;
-                    if (!Active || !_deviceSshConfigured) return;
+                    if (_disposed || !Active || !_deviceSshConfigured) return;
                     await RefreshFleetAsync();
                     StateHasChanged();
                 });
@@ -1090,8 +1092,11 @@
         await RefreshFleetAsync();
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _refreshTimer?.Dispose();
     }

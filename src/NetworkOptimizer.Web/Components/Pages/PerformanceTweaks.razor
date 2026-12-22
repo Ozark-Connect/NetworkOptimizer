@@ -1288,6 +1288,8 @@ ls -la /var/config/run-syslog.sh</code></pre>
     {
         _backendRecheck?.Dispose();
         _backendRecheck = null;
+        // Each recheck reloads and schedules the next, so a load that outlives the page would never stop.
+        if (_disposed) return;
         if (!BackendIndeterminate) return;
         _backendRecheck = new System.Threading.Timer(async _ =>
         {
@@ -1504,8 +1506,11 @@ ls -la /var/config/run-syslog.sh</code></pre>
         _ => "status-inactive"
     };
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         // PullToRefreshState is scoped - no cleanup needed
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _backendRecheck?.Dispose();

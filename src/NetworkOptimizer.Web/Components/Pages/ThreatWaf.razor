@@ -543,6 +543,8 @@ else if (_tab == "setup")
     // Connected but not reported yet: re-check every 5 seconds until the first report lands.
     private void WatchForFirstReport()
     {
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
         if (_status != null || !_configured)
         {
             _firstReportTimer?.Dispose();
@@ -564,7 +566,13 @@ else if (_tab == "setup")
         }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
     }
 
-    public void Dispose() => _firstReportTimer?.Dispose();
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _firstReportTimer?.Dispose();
+    }
 
     private async Task LoadEvents()
     {

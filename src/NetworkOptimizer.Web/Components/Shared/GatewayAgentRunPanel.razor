@@ -258,7 +258,8 @@ else if (_available && ShowRunButton)
 
     private void Subscribe(GatewayAgentInstallRun run)
     {
-        if (_subscribed == run)
+        // The run outlives the panel, and Dispose cannot drop a handler added after it.
+        if (_disposed || _subscribed == run)
             return;
         if (_subscribed != null)
             _subscribed.Updated -= OnRunUpdated;

@@ -3670,6 +3670,8 @@
         _canOperate = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteCtx.Slug, Policies.SiteOperator)).Succeeded;
 
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
 
         // Restore tab visibility persisted from prerender so the interactive render
@@ -4203,6 +4205,7 @@
             _influxReachable = health.Reachable;
             _influxError = health.Error;
             _lastInfluxTestAt = DateTime.UtcNow;
+            if (_disposed) return;
             _testFeedbackTimer?.Dispose();
             _testFeedbackTimer = new System.Threading.Timer(_ =>
             {

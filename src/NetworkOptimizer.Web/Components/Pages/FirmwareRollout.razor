@@ -1060,6 +1060,8 @@ else
     {
         if (AuthState != null)
             _isSiteAdmin = (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteAdmin)).Succeeded;
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
         _connection = ConnectionRegistry.GetFor(SiteContext.Slug);
         _connection.OnConnectionChanged += OnConnectionChanged;
         // History needs none of the rollout state, so it shows while the slower reads (Autopilot preview) run.
@@ -2587,6 +2589,8 @@ else
 
     private void StartPolling()
     {
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
         _pollTimer ??= new System.Threading.Timer(async _ =>
         {
             try
@@ -2752,8 +2756,11 @@ else
         _ => "chip-muted",
     };
 
+    private bool _disposed;
+
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         if (_connection != null)
             _connection.OnConnectionChanged -= OnConnectionChanged;
         _pollTimer?.Dispose();

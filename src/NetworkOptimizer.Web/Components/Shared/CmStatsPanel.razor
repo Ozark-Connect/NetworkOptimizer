@@ -253,6 +253,9 @@
         await LoadAsync();
         _isLoading = false;
         await OnDataLoaded.InvokeAsync();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+
         // Reload configs (not just cached stats) each tick so a Disable/Enable toggle in
         // Settings is picked up by the card without a page refresh.
         _refreshTimer = new System.Threading.Timer(async _ =>
@@ -393,8 +396,11 @@
         ? _configs[_currentIndex].Id.ToString()
         : null;
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         _refreshTimer?.Dispose();
     }
 }

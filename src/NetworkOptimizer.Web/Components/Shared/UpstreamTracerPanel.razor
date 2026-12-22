@@ -1024,6 +1024,9 @@
         _collapsed = !ForceExpand && _state.Step == TracerStep.Done;
         await RefreshReviewFlagAsync();
         await LoadTracerWanChoicesAsync();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+
         // Poll the tracer state every 1.5s while a run is active; the state machine
         // runs in the background and the UI just observes. Re-check the rediscovery
         // review flag less often (every minute) since it only changes from the
@@ -1288,7 +1291,13 @@
         return string.Join('.', parts.Take(parts.Length - 1));
     }
 
-    public void Dispose() => _pollTimer?.Dispose();
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _pollTimer?.Dispose();
+    }
 }
 
 <style>
