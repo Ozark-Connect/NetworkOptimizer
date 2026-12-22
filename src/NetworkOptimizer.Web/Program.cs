@@ -950,6 +950,7 @@ builder.Services.AddSingleton<IeeeOuiDatabase>(); // IEEE OUI database for MAC v
 // Same instance by its interface, for components that may not inject the concrete type.
 builder.Services.AddSingleton<IIeeeOuiDatabase>(sp => sp.GetRequiredService<IeeeOuiDatabase>());
 builder.Services.AddScoped<PdfStorageService>(); // Scoped - namespaces PDF storage by the current site's slug
+builder.Services.AddScoped<AuditEquipmentReader>(); // Scoped - reads the current site's monitoring setups
 builder.Services.AddScoped<AuditService>(); // Scoped - uses IMemoryCache for cross-request state
 // Running a scan and curating findings are gated separately from the audit read surface.
 builder.Services.AddMutatingService<IAuditScanService>(sp => sp.GetRequiredService<AuditService>());

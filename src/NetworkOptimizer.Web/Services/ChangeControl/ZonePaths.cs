@@ -102,7 +102,8 @@ public static class ZonePaths
         var decided = FirewallRuleEvaluator.Evaluate(rules.Keys,
             // A rule scoped to some hosts or source ports of the network does not decide for the network as a whole.
             // An unresolved port group leaves no ports, which the helper reads as all ports: it matches nothing instead.
-            r => r.AppliesToSourceNetwork(source, IpFamily.IPv4) && string.IsNullOrEmpty(r.SourcePort)
+            // A block on one cellular WAN leaves the path open on the others.
+            r => !r.IsSingleWanBlock && r.AppliesToSourceNetwork(source, IpFamily.IPv4) && string.IsNullOrEmpty(r.SourcePort)
                  && r.AppliesToDestination(dstNetwork, address) && !r.HasUnresolvedDestinationPortGroup
                  && FirewallGroupHelper.RuleMatchesPortAndProtocol(r, port.ToString(System.Globalization.CultureInfo.InvariantCulture), protocol),
             forNewConnections: true, family: IpFamily.IPv4).EffectiveRule;
@@ -118,12 +119,14 @@ public static class ZonePaths
     /// <summary>
     /// Policies parsed by the Audit's <see cref="FirewallRuleParser"/>, with the state's groups for flattening, each
     /// mapped back to its policy. A policy without an index is one a plan creates; UniFi puts it ahead of the
-    /// predefined ones, so it is parsed at the first custom index.
+    /// predefined ones, so it is parsed at the first custom index. <paramref name="liveGroups"/> fills Network Optimizer's
+    /// own groups, which a state holds without members: a policy using one cannot be judged without them.
     /// </summary>
-    public static Dictionary<FirewallRule, JsonObject> Parse(ConfigState state, IEnumerable<JsonObject> policies)
+    public static Dictionary<FirewallRule, JsonObject> Parse(ConfigState state, IEnumerable<JsonObject> policies,
+        IReadOnlyList<UniFiFirewallGroup>? liveGroups = null)
     {
         var parser = new FirewallRuleParser(NullLogger<FirewallRuleParser>.Instance);
-        parser.SetFirewallGroups(FirewallGroups(state).Values);
+        parser.SetFirewallGroups(liveGroups == null ? FirewallGroups(state).Values : ImpactAnalyzer.FirewallGroups(state, liveGroups) ?? []);
         var rules = new Dictionary<FirewallRule, JsonObject>(ReferenceEqualityComparer.Instance);
         foreach (var policy in policies)
         {

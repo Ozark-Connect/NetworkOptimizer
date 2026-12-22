@@ -184,6 +184,16 @@ public class AuditRequest
     public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
 
     /// <summary>
+    /// Optional: Management addresses of the modems, ONTs, and dishes the site's monitoring is set up with.
+    /// </summary>
+    public IReadOnlyList<ModemManagementAddress>? ModemAddresses { get; init; }
+
+    /// <summary>
+    /// Optional: This server, when it is on the audited site's network, and the site's On-Site Agents.
+    /// </summary>
+    public IReadOnlyList<ManagementHost>? ManagementHosts { get; init; }
+
+    /// <summary>
     /// Optional: WAN network groups ("WAN", "WAN2") the gateway has an interface for. Null when unknown: every enabled
     /// WAN record counts, including UniFi Network's unused default WAN profile.
     /// </summary>

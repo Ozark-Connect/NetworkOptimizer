@@ -115,6 +115,7 @@ public partial class AuditService
         catch (Exception ex) { _logger.LogDebug(ex, "Comparison: UPnP mappings unavailable"); }
         var fingerprints = await _fingerprintService.GetDatabaseAsync(_connectionService);
         var liveWanGroups = await LiveWanGroupsAsync();
+        var (modemAddresses, managementHosts) = await MonitoredEquipmentAsync();
 
         var allowance = new Audit.Models.DeviceAllowanceSettings
         {
@@ -164,6 +165,8 @@ public partial class AuditService
                 FirewallZones = config.FirewallZones,
                 TrafficRoutes = config.TrafficRoutes,
                 LiveWanGroups = liveWanGroups,
+                ModemAddresses = modemAddresses,
+                ManagementHosts = managementHosts,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
             });
             return ConvertAuditResult(result, options);

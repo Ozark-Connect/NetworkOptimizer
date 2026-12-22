@@ -27,6 +27,10 @@ public static class IssueTypes
     public const string MgmtMissing5gAccess = "MGMT_MISSING_5G_ACCESS";
     public const string ExternalZoneNotDetected = "EXTERNAL_ZONE_NOT_DETECTED";
     public const string VpnKillSwitchLeak = "VPN_KILL_SWITCH_LEAK";
+    public const string RedundantRule = "REDUNDANT_RULE";
+    public const string IncompleteBlock = "INCOMPLETE_BLOCK";
+    public const string ModemManagementExposed = "MODEM_MGMT_EXPOSED";
+    public const string RuleAddressNotFixed = "RULE_ADDRESS_NOT_FIXED";
 
     // VLAN Security
     public const string IotVlan = "IOT-VLAN-001";

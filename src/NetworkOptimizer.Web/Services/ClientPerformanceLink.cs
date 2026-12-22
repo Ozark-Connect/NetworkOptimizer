@@ -22,4 +22,18 @@ public static class ClientPerformanceLink
         if (!string.IsNullOrEmpty(query)) parts.Add(query);
         return "/client-dashboard?" + string.Join("&", parts);
     }
+
+    /// <summary>
+    /// HTML text with the first mention of a Client's name linked to its page; unchanged without the name or a MAC.
+    /// Only the first: later ones can be inside another name, such as a firewall policy's.
+    /// </summary>
+    public static string LinkName(string encodedText, string? name, string? mac)
+    {
+        if (string.IsNullOrEmpty(name) || Href(mac, null) is not { } href) return encodedText;
+        var encoder = System.Text.Encodings.Web.HtmlEncoder.Default;
+        var encodedName = encoder.Encode(name);
+        var at = encodedText.IndexOf(encodedName, StringComparison.Ordinal);
+        return at < 0 ? encodedText
+            : $"{encodedText[..at]}<a href=\"{encoder.Encode(href)}\" data-tooltip=\"View in Client Performance\">{encodedName}</a>{encodedText[(at + encodedName.Length)..]}";
+    }
 }
