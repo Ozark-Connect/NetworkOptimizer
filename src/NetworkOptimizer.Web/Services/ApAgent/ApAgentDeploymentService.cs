@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using NetworkOptimizer.Alerts.Events;
 using NetworkOptimizer.Core.Enums;
 using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.Storage.Models;
@@ -60,6 +61,7 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
     private readonly string _siteSlug;
 
     private readonly ApAgentRetryPolicy _retry = new();
+    private readonly ApAgentDeployAlerts _alerts;
     private readonly Dictionary<string, ApAgentAssessment> _lastAssessment = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>How the binary last crossed the wire per AP, when not over SFTP. In-memory like the assessments.</summary>
@@ -94,6 +96,10 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
         _siteWorkGate = siteWorkGate;
         _rolloutSuppression = rolloutSuppression;
         _siteSlug = string.IsNullOrEmpty(siteSlug) ? SiteManagementService.DefaultSiteSlug : siteSlug;
+
+        var bus = serviceProvider.GetService<IAlertEventBus>();
+        _alerts = new ApAgentDeployAlerts(bus == null ? null : new SiteAlertEventBus(bus, _siteSlug),
+            serviceProvider.GetService<IServiceScopeFactory>(), _siteSlug, logger);
 
         SubscribeToRebootSignal();
     }
@@ -149,7 +155,7 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
         // the toggle returns immediately.
         _ = Task.Run(async () =>
         {
-            try { await SuperviseAsync(CancellationToken.None); }
+            try { await SuperviseAsync(CancellationToken.None, userStarted: true); }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "First supervision pass failed for site {Site}", _siteSlug);
@@ -228,6 +234,7 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
                 DeviceName = ap.Name,
                 Model = ap.FriendlyModelName,
                 Host = ap.DisplayIpAddress,
+                IsGateway = ap.Type == DeviceType.Gateway,
                 DeviceOnline = IsOnline(ap),
                 Enabled = record?.Enabled ?? true,
                 DeployInProgress = _retry.IsWorkInFlight(mac) && !removing,
@@ -420,6 +427,7 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
         }, ct);
 
         _retry.Forget(mac);
+        _alerts.ResetFailures(mac);
         lock (_lastAssessment) _lastAssessment.Remove(mac);
         lock (_transferNotes) _transferNotes.Remove(mac);
         _directory.Invalidate(_siteSlug);
@@ -433,7 +441,11 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
     {
         var mac = NormalizeMac(deviceMac);
         await UpdateRecordAsync(mac, r => ApplyEnabled(r, enabled, deviceName), ct);
-        if (!enabled) _retry.Forget(mac);
+        if (!enabled)
+        {
+            _retry.Forget(mac);
+            _alerts.ResetFailures(mac);
+        }
         _directory.Invalidate(_siteSlug);
     }
 
@@ -453,7 +465,11 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
     /// action its state warrants. Called by the registry, so it is deliberately absent from the
     /// gated interface.
     /// </summary>
-    public async Task SuperviseAsync(CancellationToken ct)
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="userStarted">
+    /// The pass a user started by turning the site on. Its failures do not count toward the deployment alert.
+    /// </param>
+    public async Task SuperviseAsync(CancellationToken ct, bool userStarted = false)
     {
         if (!Active || !_siteWorkGate.IsSiteOperational(_siteSlug)) return;
         if (!await IsSiteEnabledAsync()) return;
@@ -475,7 +491,11 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
 
                 // A firmware rollout holds the agent off an AP that is mid-upgrade. The hold lapses on
                 // its own if the rollout stops refreshing it, and the next pass redeploys as normal.
-                if (_rolloutSuppression.IsAgentHeld(_siteSlug, mac, now)) return;
+                if (_rolloutSuppression.IsAgentHeld(_siteSlug, mac, now))
+                {
+                    _alerts.ResetFailures(mac);
+                    return;
+                }
 
                 if (_retry.IsWorkInFlight(mac) || !_retry.IsReady(mac, now)) return;
 
@@ -483,7 +503,7 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
                 {
                     record ??= await GetOrCreateRecordAsync(mac, ap.Name, token);
                     var assessment = await AssessAsync(ap, record, token);
-                    await ActOnAsync(ap, assessment, token);
+                    await ActOnAsync(ap, assessment, userStarted, token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -580,6 +600,10 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
             }, ct);
         }
 
+        // Healthy only: an out-of-date agent still answers while its upgrade keeps failing.
+        if (assessment.State == ApAgentState.Healthy)
+            await _alerts.HealthyAsync(record.DeviceMac, ap.Name, ap.DisplayIpAddress, ct);
+
         return assessment;
     }
 
@@ -627,29 +651,37 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
     }
 
     /// <summary>Carries out the one action an assessment warrants, and nothing else.</summary>
-    private async Task ActOnAsync(DiscoveredDevice ap, ApAgentAssessment assessment, CancellationToken ct)
+    private async Task ActOnAsync(DiscoveredDevice ap, ApAgentAssessment assessment, bool userStarted, CancellationToken ct)
     {
         var mac = NormalizeMac(ap.Mac);
+        ApAgentOperationResult result;
 
         switch (assessment.Action)
         {
             case ApAgentAction.Redeploy:
             case ApAgentAction.Upgrade:
-                AuditSupervisorAction(ap, AuditActions.ApAgentDeployed, assessment, await DeployAsync(mac, null, ct));
+                result = await DeployAsync(mac, null, ct);
+                AuditSupervisorAction(ap, AuditActions.ApAgentDeployed, assessment, result);
+                await CountFailureAsync(ap, result, userStarted, ct);
                 break;
 
             case ApAgentAction.RepushConfig:
-                AuditSupervisorAction(ap, AuditActions.ApAgentRestarted, assessment, await RestartCoreAsync(mac, repushToken: true, ct));
+                result = await RestartCoreAsync(mac, repushToken: true, ct);
+                AuditSupervisorAction(ap, AuditActions.ApAgentRestarted, assessment, result);
+                await CountFailureAsync(ap, result, userStarted, ct);
                 break;
 
             case ApAgentAction.RestartInPlace:
-                AuditSupervisorAction(ap, AuditActions.ApAgentRestarted, assessment, await RestartAsync(mac, ct));
+                result = await RestartAsync(mac, ct);
+                AuditSupervisorAction(ap, AuditActions.ApAgentRestarted, assessment, result);
+                await CountFailureAsync(ap, result, userStarted, ct);
                 break;
 
             case ApAgentAction.SurfacePathProblem:
                 // Nothing to deploy into a blocked path: SSH is filtered the same way, so the only
-                // useful output is the named cause on the AP's row.
+                // useful output is the named cause on the AP's row, and the alert once it persists.
                 await RecordFailureAsync(mac, assessment.Detail, ct);
+                await CountFailureAsync(ap, ApAgentOperationResult.Fail(assessment.Detail, assessment.State), userStarted, ct);
                 break;
 
             case ApAgentAction.SurfaceClockProblem:
@@ -657,9 +689,49 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
                 break;
 
             case ApAgentAction.Wait:
+                _alerts.ResetFailures(mac);
+                break;
+
             case ApAgentAction.None:
                 break;
         }
+    }
+
+    /// <summary>
+    /// Counts a failed supervision action toward the deployment alert, or starts the count over when it succeeded or
+    /// the path to the access point is down for a known reason.
+    /// </summary>
+    private async Task CountFailureAsync(DiscoveredDevice ap, ApAgentOperationResult result, bool userStarted, CancellationToken ct)
+    {
+        var mac = NormalizeMac(ap.Mac);
+        var now = DateTime.UtcNow;
+        if (result.Success || await IsPathDownForKnownReasonAsync(mac, now))
+        {
+            _alerts.ResetFailures(mac);
+            return;
+        }
+
+        if (userStarted || !ApAgentDeployAlerts.IsFailure(result, ct.IsCancellationRequested)) return;
+        await _alerts.FailedAsync(mac, ap.Name, ap.DisplayIpAddress, result.Error, now, ct);
+    }
+
+    /// <summary>
+    /// Whether something that has its own alert, or that Network Optimizer is doing itself, explains an access point
+    /// it cannot reach: the Console or On-Site Agent is down, or a rollout or restart is running on the site.
+    /// </summary>
+    private async Task<bool> IsPathDownForKnownReasonAsync(string mac, DateTime now)
+    {
+        if (!_serviceProvider.GetRequiredService<SiteConnectionRegistry>().GetFor(_siteSlug).IsConnected) return true;
+
+        if (_rolloutSuppression.IsSiteActiveRollout(_siteSlug, now)
+            || _rolloutSuppression.IsRestartActive(_siteSlug, now)
+            || _rolloutSuppression.IsInRestartWindow(_siteSlug, now)
+            || _rolloutSuppression.IsInRolloutWindow(_siteSlug, mac, now)
+            || _rolloutSuppression.IsServerWanPathDown(now))
+            return true;
+
+        var routing = _serviceProvider.GetRequiredService<SiteTunnelRouting>();
+        return await routing.IsViaAgentAsync(_siteSlug) && !routing.IsAgentOnline(_siteSlug);
     }
 
     /// <summary>
@@ -974,6 +1046,7 @@ public sealed class ApAgentDeploymentService : IApAgentDeploymentService, IDispo
 
         var mac = NormalizeMac(boot.DeviceMac);
         _retry.RecordSuccess(mac);
+        _alerts.ResetFailures(mac);
         _logger.LogInformation("Access point {Mac} rebooted; the AP Agent will be redeployed on the next pass", mac);
     }
 

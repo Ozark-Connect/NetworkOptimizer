@@ -676,6 +676,9 @@ else
         var now = DisplayTime.Now;
         _date = now.TimeOfDay < _time.ToTimeSpan() ? now.Date : now.Date.AddDays(1);
         await LoadAsync();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+
         // A plan that is applying or watching changes on its own; keep the page current.
         _refresh = new Timer(_ => InvokeAsync(async () =>
         {
@@ -938,8 +941,11 @@ else
         StateHasChanged();
     });
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _refresh?.Dispose();
     }

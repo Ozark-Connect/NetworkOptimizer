@@ -1,0 +1,16 @@
+@* The gear on an alert entry: opens Alerts & Schedule - Rules with the rule that raised it ringed. Site Admin only,
+   like the rule editor it leads to. Nothing for an alert that names no rule. *@
+@if (RuleId is { } id)
+{
+    <SiteAdminOnly>
+        <a href="@($"/alerts?tab=rules&rule={id}")" class="tooltip-icon settings-link alert-rule-link" aria-label="Alert rule settings"
+           data-tooltip="Alert rule settings" data-tooltip-hover-only @onclick:stopPropagation>
+            <img src="/images/gear.svg" alt="" style="width:16px;height:16px;" />
+        </a>
+    </SiteAdminOnly>
+}
+
+@code {
+    /// <summary>The rule that raised the alert.</summary>
+    [Parameter] public int? RuleId { get; set; }
+}

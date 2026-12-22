@@ -338,6 +338,8 @@
     {
         _canCreateSites = AuthState is null || (await AuthState).User.IsInRole(Roles.Admin);
 
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
         LicenseState.OnStateChanged += HandleLicenseStateChanged;
         await RefreshLimitAsync();
     }
@@ -367,8 +369,11 @@
         StateHasChanged();
     });
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         LicenseState.OnStateChanged -= HandleLicenseStateChanged;
         StopTunnelWatch();
     }

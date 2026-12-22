@@ -218,14 +218,15 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
             ["docsis", "snr", "error rates", "signal quality", "provider", "host", "status page path",
              "polling interval", "show the cm stats tab", "arris surfboard", "hnap", "motorola",
              "netgear nighthawk cm", "technicolor cga", "vodafone station", "xfinity gateway", "cox",
-             "comcast business", "cga4332", "xb7", "xb8", "xb10", "cgm4331", "cgm4981", "rogers", "unifi cable internet", "uci"]),
+             "comcast business", "cga4332", "xb7", "xb8", "xb10", "cgm4331", "cgm4981", "rogers", "unifi cable internet", "uci",
+             "sagemcom", "f3896", "cogeco"]),
 
         Entry("monitoring", "Monitoring", "ont-monitoring",
             "ONT Device Monitoring",
             ["ONT Monitoring", "ONT Stats"],
             ["fiber optic terminal", "signal levels", "optical", "temperature", "link state",
              "attach to sfp module", "private key path", "polling interval", "pon", "gpon",
-             "show the ont stats tab", "at&t gateway", "realtek ont stick", "8311 community firmware",
+             "show the ont stats tab", "at&t gateway", "at&t bgw720", "realtek ont stick", "8311 community firmware",
              "quantum fiber q1000k", "telekom glasfaser-modem", "nokia xs-010x-q", "zyxel gpon-sfp",
              "network optimizer custom", "generic http ont"]),
 

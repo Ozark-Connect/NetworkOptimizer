@@ -34,6 +34,8 @@
         if (!_active)
             return;
 
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
         Navigation.LocationChanged += OnLocationChanged;
         await EnsureSiteParamAsync();
     }
@@ -67,8 +69,11 @@
         }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         if (_active)
             Navigation.LocationChanged -= OnLocationChanged;
     }

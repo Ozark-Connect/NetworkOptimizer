@@ -122,7 +122,7 @@ Track signal quality on your cable modem, fiber ONT, and cellular modems over ti
 - **Xfinity / Cox / Comcast Business** - XB8, XB10 (Sercomm), XB7 (CGM4331), CGM4981, CGA4332 (Technicolor)
 - **Technicolor CGA series** - CGA437A, CGA4233VOO, CGA4322DE, CGA6444VF (shipped by VOO and Vodafone)
 - **Vodafone Station** - ARRIS TG3442DE
-- **Sagemcom** - F3896LG (Virgin Media Hub 5, Ziggo SmartWifi)
+- **Sagemcom** - F3896LG (Virgin Media Hub 5, Ziggo SmartWifi), F@ST 3896 (Cogeco)
 - **FRITZ!Box Cable** - 6690 Cable (FRITZ!OS 8.40)
 - **Hitron CODA** - CODA-5719 (shipped by Mediacom)
 - **UniFi Cable Internet** - through an On-Site Agent on the gateway (thanks to robry84, whose [uci-inform-exporter](https://gitlab.com/robry84/uci-inform-exporter) we checked our inform decoding against)
@@ -131,7 +131,7 @@ Track signal quality on your cable modem, fiber ONT, and cellular modems over ti
 
 **Fiber ONT** - RX/TX optical power, temperature, voltage, and bias current for external and SFP ONTs.
 
-- **AT&T residential gateways** - BGW320 (500 / 505), BGW210
+- **AT&T residential gateways** - BGW720, BGW320 (500 / 505), BGW210
 - **Quantum Fiber** - Q1000K SmartNID (CenturyLink)
 - **Nokia** - XS-010X-Q (Alcatel-Lucent, ALCL). GPON siblings (G-010S-P, G-010G-Q) may share the same GponForm API - untested, reports welcome
 - **Deutsche Telekom** - Glasfaser-Modem 2 (FTTH bridge mode)

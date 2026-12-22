@@ -134,4 +134,21 @@ public class ApAgentRetryPolicyTests
         policy.IsWorkInFlight(Mac).Should().BeFalse();
         policy.IsReady(Mac, Now).Should().BeTrue();
     }
+
+    /// <summary>The reboot signal names the access point without separators; it must clear the same backoff.</summary>
+    [Theory]
+    [InlineData("aabbccddeeff")]
+    [InlineData("AA-BB-CC-DD-EE-FF")]
+    public void ASuccessInAnyMacFormatClearsTheBackoff(string sameMac)
+    {
+        var policy = new ApAgentRetryPolicy();
+        var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        policy.RecordFailure("aa:bb:cc:dd:ee:ff", now);
+        Assert.False(policy.IsReady("aa:bb:cc:dd:ee:ff", now));
+
+        policy.RecordSuccess(sameMac);
+
+        Assert.True(policy.IsReady("aa:bb:cc:dd:ee:ff", now));
+        Assert.Equal(0, policy.ConsecutiveFailures("aa:bb:cc:dd:ee:ff"));
+    }
 }

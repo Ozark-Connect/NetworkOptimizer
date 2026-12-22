@@ -239,6 +239,9 @@
         await LoadDisplayNameAsync();
         await LoadChartsAsync();
 
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+
         // Snapshot card refreshes from the in-memory cache every 5s.
         _refreshTimer = new System.Threading.Timer(_ =>
         {
@@ -488,8 +491,11 @@
         public double? TemperatureC { get; set; }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         _refreshTimer?.Dispose();
         _chartRefreshTimer?.Dispose();
     }

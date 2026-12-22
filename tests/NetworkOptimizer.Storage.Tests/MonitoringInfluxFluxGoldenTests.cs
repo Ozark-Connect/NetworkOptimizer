@@ -320,6 +320,7 @@ public sealed class MonitoringInfluxFluxGoldenTests : IDisposable
     {
         var type = Nullable.GetUnderlyingType(p.ParameterType) ?? p.ParameterType;
         if (type == typeof(CancellationToken)) return CancellationToken.None;
+        if (type == typeof(RollupUnit)) return new RollupUnit(From);
         // Two interfaces in the filled variant are only valid as an explicit sum.
         if (fillOptional && p.Name == "sumAcrossInterfaces") return true;
         if (p.HasDefaultValue && (!fillOptional || type == typeof(bool)))

@@ -631,6 +631,9 @@
         _canConfigure = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteCtx.Slug, Policies.SiteAdmin)).Succeeded;
 
+        // Disposed while the load awaited: registering now would replace the callback of the page that is open.
+        if (_disposed) return;
+
         PtrState.RefreshCallback = () => RefreshStatusAsync();
         PtrState.NotifyStateChanged = StateHasChanged;
 
@@ -638,6 +641,9 @@
         await RefreshStatusAsync();
         await DiscoverWansAsync();
         await RefreshAgentAvailabilityAsync();
+
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
 
         // Poll status every 10 seconds
         _pollTimer = new System.Threading.Timer(async _ =>
@@ -1329,8 +1335,11 @@
         }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         _pollTimer?.Dispose();
     }
 

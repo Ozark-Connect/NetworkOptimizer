@@ -1796,6 +1796,7 @@
             await OnNotesChanged.InvokeAsync((Result.Id, string.IsNullOrEmpty(newNotes) ? null : newNotes));
             _notesSaved = true;
 
+            if (_disposed) return;
             // Hide "Saved" after 2 seconds
             _notesSavedTimer?.Stop();
             _notesSavedTimer?.Dispose();
@@ -1890,6 +1891,7 @@
             Result.WanName = displayName;
             _wanSaved = true;
 
+            if (_disposed) return;
             // Hide "Saved" after 2 seconds
             _wanSavedTimer?.Dispose();
             _wanSavedTimer = new System.Timers.Timer(2000);

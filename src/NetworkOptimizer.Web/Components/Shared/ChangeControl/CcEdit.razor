@@ -751,6 +751,7 @@
             _hits[group] = CcFind.Count(text, _searched);
             if (_hit >= TotalHits) _hit = -1;
         }
+        if (_disposed) return;
         _debounce?.Dispose();
         _debounce = new Timer(_ => InvokeAsync(ValidateAsync), null, 400, Timeout.Infinite);
         StateHasChanged();

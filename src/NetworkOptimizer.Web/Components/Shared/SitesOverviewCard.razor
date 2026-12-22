@@ -122,6 +122,9 @@
             _agents = await AgentEnrollment.GetAllAgentsAsync();
             await LoadHealthAsync();
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
+
             // Same 10s refresh as the Sites and Settings pages, so the Agents
             // Online tile can't drift from the other status surfaces.
             _pollTimer = new System.Threading.Timer(async _ =>
@@ -156,8 +159,11 @@
         });
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         ChangeNotifier.SitesChanged -= OnSitesChanged;
         _pollTimer?.Dispose();
     }

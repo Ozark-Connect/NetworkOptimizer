@@ -144,3 +144,11 @@ internal sealed class HttpTestDevice : IDeviceDialer, IAsyncDisposable
         _stop.Dispose();
     }
 }
+
+/// <summary>Routes each connection to the device serving its port.</summary>
+internal sealed class PortDialer(Dictionary<int, IDeviceDialer> byPort) : IDeviceDialer
+{
+    public ValueTask<Stream> DialAsync(string host, int port, CancellationToken ct) => byPort[port].DialAsync(host, port, ct);
+
+    public Task<(string Host, int Port)> ResolveAsync(string host, int port) => throw new NotSupportedException();
+}

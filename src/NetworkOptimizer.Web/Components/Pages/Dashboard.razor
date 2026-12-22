@@ -311,6 +311,9 @@
 
         _layout = await LayoutService.GetLayoutAsync();
 
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+
         // Fire and forget - page renders immediately with spinners, data loads in background
         _ = LoadAllDataAsync();
 
@@ -810,10 +813,10 @@
 
     private RenderFragment RenderRecentAlerts => __builder =>
     {
-        <div class="card clickable-card" id="recent-alerts" data-card-index-fold="Security Posture & Findings" @onclick="@(() => NavigationManager.NavigateTo("/audit"))">
+        <div class="card clickable-card" id="recent-alerts" data-card-index-fold="Security Posture & Findings" @onclick="@(() => NavigationManager.NavigateTo("/audit#issues-found"))">
             <div class="card-header">
-                <a href="/audit" class="card-title-link" @onclick:stopPropagation><h2 class="card-title">Recent Security Findings</h2></a>
-                <a href="/audit" class="card-action" @onclick:stopPropagation>View All →</a>
+                <a href="/audit#issues-found" class="card-title-link" @onclick:stopPropagation><h2 class="card-title">Recent Security Findings</h2></a>
+                <a href="/audit#issues-found" class="card-action" @onclick:stopPropagation>View All →</a>
             </div>
             <div class="card-body">
                 <AlertsList @key="_alertsListKey" @ref="_alertsList" MaxItems="5" OnAlertDismissed="OnAlertDismissed" />
@@ -1302,8 +1305,11 @@
         catch { /* component may be disposed */ }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         NavigationManager.LocationChanged -= OnLocationChanged;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         SpeedTestResults.ResultSaved -= OnSpeedTestResultSaved;

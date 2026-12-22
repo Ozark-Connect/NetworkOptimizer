@@ -1790,6 +1790,7 @@
                                 <option value="motorola-http">Motorola MB7621 (HTTP)</option>
                                 <option value="netgear">Netgear / Nighthawk CM (HTTP)</option>
                                 <option value="sagemcom-f3896lg">Sagemcom F3896LG: Virgin Media Hub 5, Ziggo SmartWifi (HTTP)</option>
+                                <option value="sagemcom-fast">Sagemcom F@@ST 3896: Cogeco (HTTP)</option>
                                 <option value="technicolor-cga">Technicolor CGA Series (HTTP)</option>
                                 <option value="unifi-uci">UniFi Cable Internet (UCI)</option>
                                 <option value="vodafone-station">Vodafone Station (ARRIS TG3442DE)</option>
@@ -2071,6 +2072,7 @@
                             <label class="form-label">Provider</label>
                             <select class="form-control" value="@_editingOnt.Provider" @onchange="OnOntProviderChanged">
                                 <option value="att-gateway">AT&T Gateway (HTTP)</option>
+                                <option value="att-bgw720">AT&T BGW720 (HTTP)</option>
                                 <option value="realtek-ont">Realtek ONT Stick (HTTP)</option>
                                 <option value="odi-oss">odi-oss GPON Stick (Prometheus)</option>
                                 <option value="8311">8311 Community Firmware (HTTP)</option>
@@ -5214,6 +5216,9 @@
             _sites = await SiteManagement.GetSitesAsync();
             await LoadAgentsAsync();
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
+
             // Keep the Sites table's agent status current while the page is open -
             // without this the Status column is a page-load snapshot and disagrees
             // with the site dropdown / All Sites page after an agent comes or goes.
@@ -5287,8 +5292,11 @@
         }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         if (_sectionSave != null)
             _ = _sectionSave.InvokeVoidAsync("unmount").AsTask().ContinueWith(_ => _sectionSave.DisposeAsync().AsTask());
         DisposeTimers(_clientSpeedTestTargetDebounce);
@@ -5899,6 +5907,7 @@
         _clientSpeedTestTargetSaving.Remove(site.Id);
         _clientSpeedTestTargetSaved.Add(site.Id);
         StateHasChanged();
+        if (_disposed) return;
         RestartTimer(_clientSpeedTestTargetSavedTimers, site.Id, 2000, () => InvokeAsync(() =>
         {
             _clientSpeedTestTargetSaved.Remove(site.Id);
@@ -6499,6 +6508,8 @@
         await LoadMonitoringSettings();
         await LoadMapboxToken();
         await LoadScheduledBackup();
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
         SiteChangeNotifier.SitesChanged += OnSiteRegistryChanged;
 
         if (_multiSiteEnabled)
@@ -8628,6 +8639,7 @@
         "technicolor-cga" => "Technicolor CGA Series (HTTP)",
         "vodafone-station" => "Vodafone Station (ARRIS TG3442DE)",
         "sagemcom-f3896lg" => "Sagemcom F3896LG: Virgin Media Hub 5, Ziggo SmartWifi (HTTP)",
+        "sagemcom-fast" => "Sagemcom F@ST 3896: Cogeco (HTTP)",
         "fritzbox-cable" => "FRITZ!Box Cable (HTTP)",
         "hitron-coda" => "Hitron CODA (HTTP)",
         "unifi-uci" => "UniFi Cable Internet (UCI)",
@@ -8644,6 +8656,7 @@
         "technicolor-cga" => "/api/v1/sta_docsis_status",
         "vodafone-station" => "/php/status_docsis_data.php",
         "sagemcom-f3896lg" => "/rest/v1/cablemodem",
+        "sagemcom-fast" => "N/A (uses /cgi/json-req)",
         "fritzbox-cable" => "/data.lua",
         "hitron-coda" => "/1/Device/CM",
         _ => "/DocsisStatus.htm",
@@ -8882,6 +8895,7 @@
     private static string GetOntProviderDefaultHost(string provider) => provider switch
     {
         "att-gateway" => "192.168.1.254",
+        "att-bgw720" => "192.168.1.254",
         "8311" => "192.168.11.1",
         "quantum-q1000k" => "192.168.0.1",
         "telekom-modem2" => "192.168.100.1",
@@ -8906,6 +8920,7 @@
     private static string GetOntProviderDisplayName(string provider) => provider switch
     {
         "att-gateway" => "AT&T Gateway (HTTP)",
+        "att-bgw720" => "AT&T BGW720 (HTTP)",
         "realtek-ont" => "Realtek ONT Stick (HTTP)",
         "8311" => "8311 Community Firmware (HTTP)",
         "quantum-q1000k" => "Quantum Fiber Q1000K (HTTP)",

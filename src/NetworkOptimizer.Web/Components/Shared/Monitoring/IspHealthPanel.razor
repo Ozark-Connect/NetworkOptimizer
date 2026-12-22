@@ -1547,6 +1547,7 @@ else
         for (var attempt = 0; attempt < 20; attempt++)
         {
             await Task.Delay(TimeSpan.FromSeconds(3));
+            if (_disposed) return;
             if (!string.Equals(_selectedWanKey, forWanKey, StringComparison.OrdinalIgnoreCase)) return;
             try
             {
@@ -1851,6 +1852,9 @@ else
         _canConfigureSchedules = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteAdmin)).Succeeded;
 
+        // Disposed while the load awaited: registering now would replace the callback of the page that is open.
+        if (_disposed) return;
+
         // Pull-to-refresh on this tab recomputes the scorecard (the Refresh button's action)
         // instead of the layout's full-page-reload fallback.
         PtrState.RefreshCallback = RefreshAsync;
@@ -1868,6 +1872,9 @@ else
         if (_followLive) _selectedPreset = LiveWindowHours;
 
         await LoadPlanHintStateAsync();
+
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
 
         // Re-render every 30 s so "Last updated: N min ago" ages on its own, and - on the live
         // 48 h view - pull the latest cached snapshot so the tab follows the background recompute
@@ -2586,8 +2593,11 @@ else
 
     private string VersionedJs(string path) => FileVersionProvider.AddFileVersionToPath("", path);
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         // Restore the default pull-to-refresh (full reload) when leaving the tab, but only
         // if no later page/tab has already registered its own callback.
         if (PtrState.RefreshCallback == (Func<Task>)RefreshAsync)

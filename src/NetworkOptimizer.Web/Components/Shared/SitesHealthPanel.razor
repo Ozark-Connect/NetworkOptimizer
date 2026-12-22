@@ -180,6 +180,9 @@
                 return;
             }
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
+
             // Health moves hourly; reachability and agents can change any minute.
             _poll ??= new Timer(async _ =>
             {
@@ -280,8 +283,11 @@
 
     private static string Span(TimeSpan t) => TimeFormatHelper.FormatDuration(t < TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : t);
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         ChangeNotifier.SitesChanged -= OnSitesChanged;
         _poll?.Dispose();
     }
