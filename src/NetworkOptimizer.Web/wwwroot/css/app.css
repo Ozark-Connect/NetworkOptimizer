@@ -10301,12 +10301,14 @@ a.path-hop.hop-clickable:hover {
     height: 14px;
     font-size: 10px;
     margin-left: 3px;
-    vertical-align: text-top;
+    /* Centers on the capitals of 12-14px Inter. A length, not `top`, so flex rows keep their own centering. */
+    vertical-align: 1px;
 }
 
-/* In a heading, text-top rides above the capitals: center on them instead (-0.17em is measured on Inter at 18-19px). */
+/* A heading's larger capitals center higher (-0.17em is measured on Inter at 14-19px). */
 h2 > .tooltip-icon-sm,
-h3 > .tooltip-icon-sm {
+h3 > .tooltip-icon-sm,
+h4 > .tooltip-icon-sm {
     vertical-align: middle;
     position: relative;
     top: -0.17em;
