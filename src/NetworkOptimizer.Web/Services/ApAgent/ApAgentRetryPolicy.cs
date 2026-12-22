@@ -42,7 +42,7 @@ public sealed class ApAgentRetryPolicy
     /// <summary>Records a failure and returns when this AP may next be attempted.</summary>
     public DateTime RecordFailure(string deviceMac, DateTime nowUtc)
     {
-        var state = _state.GetOrAdd(deviceMac, _ => new RetryState());
+        var state = _state.GetOrAdd(Key(deviceMac), _ => new RetryState());
         lock (state)
         {
             state.ConsecutiveFailures++;
@@ -54,7 +54,7 @@ public sealed class ApAgentRetryPolicy
     /// <summary>Clears the backoff for an AP that answered.</summary>
     public void RecordSuccess(string deviceMac)
     {
-        if (!_state.TryGetValue(deviceMac, out var state)) return;
+        if (!_state.TryGetValue(Key(deviceMac), out var state)) return;
         lock (state)
         {
             state.ConsecutiveFailures = 0;
@@ -64,36 +64,39 @@ public sealed class ApAgentRetryPolicy
 
     /// <summary>Whether this AP's backoff has elapsed.</summary>
     public bool IsReady(string deviceMac, DateTime nowUtc)
-        => !_state.TryGetValue(deviceMac, out var state) || nowUtc >= NextAttempt(state);
+        => !_state.TryGetValue(Key(deviceMac), out var state) || nowUtc >= NextAttempt(state);
 
     /// <summary>When this AP may next be attempted, or null when it is not backing off.</summary>
     public DateTime? NextAttemptAt(string deviceMac)
     {
-        if (!_state.TryGetValue(deviceMac, out var state)) return null;
+        if (!_state.TryGetValue(Key(deviceMac), out var state)) return null;
         var next = NextAttempt(state);
         return next == DateTime.MinValue ? null : next;
     }
 
     /// <summary>Consecutive failures recorded for this AP.</summary>
     public int ConsecutiveFailures(string deviceMac)
-        => _state.TryGetValue(deviceMac, out var state) ? Volatile.Read(ref state.ConsecutiveFailures) : 0;
+        => _state.TryGetValue(Key(deviceMac), out var state) ? Volatile.Read(ref state.ConsecutiveFailures) : 0;
 
     /// <summary>
     /// Claims this AP for a deploy, or returns null when one is already running for it. Dispose the
     /// claim to release it.
     /// </summary>
     public IDisposable? TryBeginWork(string deviceMac)
-        => _inFlight.TryAdd(deviceMac, 0) ? new WorkClaim(this, deviceMac) : null;
+        => _inFlight.TryAdd(Key(deviceMac), 0) ? new WorkClaim(this, Key(deviceMac)) : null;
 
     /// <summary>Whether work is currently running for this AP.</summary>
-    public bool IsWorkInFlight(string deviceMac) => _inFlight.ContainsKey(deviceMac);
+    public bool IsWorkInFlight(string deviceMac) => _inFlight.ContainsKey(Key(deviceMac));
 
     /// <summary>Forgets an AP entirely - it left the site, or the operator opted it out.</summary>
     public void Forget(string deviceMac)
     {
-        _state.TryRemove(deviceMac, out _);
-        _inFlight.TryRemove(deviceMac, out _);
+        _state.TryRemove(Key(deviceMac), out _);
+        _inFlight.TryRemove(Key(deviceMac), out _);
     }
+
+    /// <summary>One key per AP whatever the MAC's format: the reboot signal sends it without separators.</summary>
+    private static string Key(string deviceMac) => Monitoring.DeviceOfflineDeduplicator.NormalizeMac(deviceMac);
 
     private static DateTime NextAttempt(RetryState state)
     {
