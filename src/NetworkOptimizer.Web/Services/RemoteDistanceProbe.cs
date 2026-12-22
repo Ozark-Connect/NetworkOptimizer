@@ -71,7 +71,8 @@ public sealed class RemoteDistanceProbe : IRemoteDistanceProbe
         ct.ThrowIfCancellationRequested();
 
         var extra = Extra(await remote, await baseline);
-        _measured[key] = (extra, now);
+        // No nearby answer is a fault on the site's side, not a fact about the address: measured again next time.
+        if (await baseline != null) _measured[key] = (extra, now);
         _logger.LogInformation("Distance from {Site} to {Address}: {Remote} ms, nearby {Nearby} ms", slug, address,
             (await remote)?.ToString("F0") ?? "no answer", (await baseline)?.ToString("F0") ?? "no answer");
         return extra;
