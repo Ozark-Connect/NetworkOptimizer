@@ -538,7 +538,7 @@ public class ThreatCollectionService : BackgroundService
         {
             var list = Blocking.PublicListContact.IsCandidate(evt) ? lists.Find(evt.DestIp) : null;
             if (list == null && evt.Category != Blocking.PublicListContact.Category) continue;
-            Blocking.PublicListContact.Tag(evt, list);
+            Blocking.PublicListContact.Tag(evt, list, _ipsOutbound?.IsBlockedOutbound(alertSiteSlug, evt.DestIp) == true);
             contacts.Add(evt);
         }
 
@@ -938,7 +938,8 @@ public class ThreatCollectionService : BackgroundService
             Source = "threats",
             SiteSlug = alertSiteSlug,
             Severity = blocked ? AlertSeverity.Warning : AlertSeverity.Critical,
-            Title = blocked ? $"Public Block List: {device.Text} tried to reach a listed address" : $"Public Block List: {device.Text} reached a listed address",
+            Title = listName == Blocking.PublicListContact.OwnBlocks ? $"Automatic Blocking: {device.Text} tried to reach a blocked address"
+                : blocked ? $"Public Block List: {device.Text} tried to reach a listed address" : $"Public Block List: {device.Text} reached a listed address",
             Message = blocked
                 ? $"{device.Text} tried to connect to {contact.DestIp}:{contact.DestPort} ({transport}), an address on {listName}. The connection was blocked. An exception can be added from its details in Threat Intelligence."
                 : $"{device.Text} connected to {contact.DestIp}:{contact.DestPort} ({transport}), an address on {listName}.",

@@ -52,8 +52,21 @@ public sealed record IpsOutboundAlert
 /// <summary>Where the collector hands the console's outbound IPS alerts (Automatic Blocking).</summary>
 public interface IIpsOutboundSink
 {
+    /// <summary>Whether the site's devices are blocked from reaching an address by an IPS block (null = default site).</summary>
+    bool IsBlockedOutbound(string? site, string address);
+
     /// <summary>Acts on an outbound alert from a site (null = default site); null when it was already handled.</summary>
     Task<IpsOutboundOutcome?> OnIpsOutboundAlertAsync(string? site, IpsOutboundAlert alert, CancellationToken ct);
+}
+
+/// <summary>How far an address is from a site, for telling a nearby cloud service from a distant cloud server.</summary>
+public interface IRemoteDistanceProbe
+{
+    /// <summary>
+    /// The address's round trip from the site past that of a nearby anycast address, in ms, so a slow access link
+    /// (satellite, cellular) does not read as distance. Null when either end does not answer within seconds.
+    /// </summary>
+    Task<double?> ExtraRttMsAsync(string? site, string address, int port, string protocol, CancellationToken ct);
 }
 
 /// <summary>What an alert says about its remote end.</summary>
@@ -74,7 +87,7 @@ public enum IpsAlertClass
 
 /// <summary>The evidence stored on an IPS block (<see cref="ThreatBlock.Evidence"/>).</summary>
 public sealed record IpsBlockEvidence(long SignatureId, string Signature, string Category, string ClientIp, string? ClientMac,
-    string? Hostname, string OriginSite, IpsAlertClass Class)
+    string? Hostname, string OriginSite, IpsAlertClass Class, double? ExtraRttMs = null)
 {
     public string ToJson() => JsonSerializer.Serialize(this);
 
@@ -86,8 +99,11 @@ public sealed record IpsBlockEvidence(long SignatureId, string Signature, string
     }
 }
 
-/// <summary>The decision on one alert: a block to record, or why there is none.</summary>
-public sealed record IpsOutboundOutcome(IpsAlertClass Class, ThreatBlock? Block, string? Skipped);
+/// <summary>
+/// The decision on one alert: a block to record, or why there is none. <paramref name="NeedsDistance"/> means
+/// only the remote end's distance from the site is missing.
+/// </summary>
+public sealed record IpsOutboundOutcome(IpsAlertClass Class, ThreatBlock? Block, string? Skipped, bool NeedsDistance = false);
 
 /// <summary>
 /// Decides whether an outbound IPS alert blocks its remote end. Pure: the caller supplies the settings,
@@ -98,8 +114,17 @@ public static class IpsOutboundDecision
     /// <summary>First ban for a command-and-control server, before strikes.</summary>
     public const int CommandAndControlBanMinutes = 1440;
 
-    /// <summary>An alert older than this is history, not an attack in progress, and blocks nothing.</summary>
-    public static readonly TimeSpan MaxAlertAge = TimeSpan.FromMinutes(15);
+    /// <summary>
+    /// An alert older than this is history, not an attack in progress, and blocks nothing. Longer than the longest
+    /// Background Collection Interval (30 minutes), or a site without a gateway agent would miss most alerts.
+    /// </summary>
+    public static readonly TimeSpan MaxAlertAge = TimeSpan.FromMinutes(45);
+
+    /// <summary>
+    /// A cloud server this much farther than a nearby address is on another continent, not a region the site's own
+    /// apps use: AWS regions across the US and Canada measure up to about 70 ms past it, the nearest overseas about 90.
+    /// </summary>
+    public const double DistantRttMs = 80;
 
     // Rule groups where the device on the site attacks: the remote end is the victim.
     private static readonly HashSet<string> AttackingGroups = new(StringComparer.OrdinalIgnoreCase)
@@ -107,13 +132,18 @@ public static class IpsOutboundDecision
 
     // Rule groups that name an address, or content, as malicious.
     private static readonly HashSet<string> ThreatGroups = new(StringComparer.OrdinalIgnoreCase)
-        { "MALWARE", "MOBILE_MALWARE", "BOTCC", "COMPROMISED", "CIARMY", "DSHIELD", "DROP", "WEB_CLIENT", "ATTACK_RESPONSE", "USER_AGENTS", "ACTIVEX", "PHISHING", "CURRENT_EVENTS", "EXPLOIT_KIT", "DNS", "MALICIOUS_HOSTS" };
+        { "MALWARE", "MOBILE_MALWARE", "BOTCC", "COMPROMISED", "CIARMY", "DSHIELD", "DROP", "WEB_CLIENT", "ATTACK_RESPONSE", "ACTIVEX", "PHISHING", "CURRENT_EVENTS", "EXPLOIT_KIT", "MALICIOUS_HOSTS" };
 
-    // Rule groups and signature prefixes that describe policy or activity, not a threat.
+    // Rule groups whose rules list the address itself, whatever the traffic is.
+    private static readonly HashSet<string> AddressGroups = new(StringComparer.OrdinalIgnoreCase)
+        { "BOTCC", "COMPROMISED", "CIARMY", "DSHIELD", "DROP", "MALICIOUS_HOSTS" };
+
+    // Rule groups and signature prefixes that describe policy or activity, not a threat. A user agent describes the
+    // device, not the host it reached.
     private static readonly HashSet<string> NoiseGroups = new(StringComparer.OrdinalIgnoreCase)
-        { "POLICY", "INFO", "GAMES", "P2P", "CHAT", "HUNTING", "TOR", "INAPPROPRIATE", "ADWARE_PUP" };
+        { "POLICY", "INFO", "GAMES", "P2P", "CHAT", "HUNTING", "TOR", "INAPPROPRIATE", "ADWARE_PUP", "USER_AGENTS" };
     private static readonly string[] NoisePrefixes =
-        ["ET POLICY", "ET INFO", "ET GAMES", "ET P2P", "ET CHAT", "ET HUNTING", "ET TOR", "ET INAPPROPRIATE", "GPL ICMP_INFO", "ET ADWARE_PUP"];
+        ["ET POLICY", "ET INFO", "ET GAMES", "ET P2P", "ET CHAT", "ET HUNTING", "ET TOR", "ET INAPPROPRIATE", "GPL ICMP_INFO", "ET ADWARE_PUP", "ET USER_AGENTS"];
     private static readonly HashSet<string> NoiseCategories = new(StringComparer.OrdinalIgnoreCase)
         { "Not Suspicious Traffic", "Potential Corporate Privacy Violation", "Misc activity", "Unknown Traffic", "Generic Protocol Command Decode" };
 
@@ -124,7 +154,7 @@ public static class IpsOutboundDecision
         { "Client_Endpoint", "Mobile_Client", "IoT", "Client_and_Server" };
 
     /// <summary>
-    /// Networks whose addresses many unrelated sites share (CDNs, hyperscaler front ends). A block there
+    /// Networks whose addresses many unrelated services share (CDNs, large services' front ends). A block there
     /// cuts every sharing site off from everything else behind the same address, so it never happens.
     /// </summary>
     public static readonly IReadOnlySet<int> SharedHostingAsns = new HashSet<int>
@@ -132,27 +162,44 @@ public static class IpsOutboundDecision
         13335, 209242,                       // Cloudflare
         20940, 16625, 16702, 21342, 32787,   // Akamai
         54113,                               // Fastly
-        16509, 14618,                        // Amazon
-        15169, 396982, 19527, 36040,         // Google
-        8075, 8068, 8069,                    // Microsoft
+        19551,                               // Imperva
+        15169, 19527, 36040,                 // Google front ends and YouTube
+        8068, 8069,                          // Microsoft services
         714, 6185,                           // Apple
         32934,                               // Meta
         15133,                               // Edgio
         22822,                               // Limelight
         200325,                              // Bunny
-        12989, 20446,                        // StackPath
+        36459,                               // GitHub
+        62041, 62014, 59930,                 // Telegram
+        19679,                               // Dropbox
+    };
+
+    /// <summary>
+    /// Networks that rent out servers and also carry services a site uses. Those services answer from a region near
+    /// the site, so an address here is blocked only when it is distant (<see cref="DistantRttMs"/>).
+    /// </summary>
+    public static readonly IReadOnlySet<int> CloudComputeAsns = new HashSet<int>
+    {
+        16509, 14618,                        // Amazon
+        396982,                              // Google Cloud
+        8075,                                // Microsoft Azure
         31898,                               // Oracle
         45102,                               // Alibaba
     };
 
     /// <summary>
-    /// The outbound alert in a collected IPS event from the console's threat log, or null when the event is
-    /// not one: a private address started it toward a public one. The log carries no rule group or metadata.
+    /// The outbound alert in an event collected from the console, or null when the event is not one: a device on the
+    /// site started it toward a public address. UniFi Network lists an IPS alert as a traffic flow with a signature,
+    /// or in its older threat log; neither carries the rule's group, metadata, or (for a flow) its class type.
     /// </summary>
     public static IpsOutboundAlert? FromConsoleEvent(ThreatEvent evt)
     {
-        if (evt.EventSource != EventSource.Ips || evt.SignatureId <= 0) return null;
-        if (!NetworkUtilities.IsLocalAddress(evt.SourceIp, []) || !NetworkUtilities.IsPublicIpAddress(evt.DestIp)) return null;
+        if (evt.EventSource is not (EventSource.Ips or EventSource.TrafficFlow) || evt.SignatureId <= 0) return null;
+        // A device on IPv6 uses a public address of its own, so there the flow's direction tells.
+        var local = NetworkUtilities.IsLocalAddress(evt.SourceIp, [])
+            || (evt.SourceIp.Contains(':') && string.Equals(evt.Direction, "outgoing", StringComparison.OrdinalIgnoreCase));
+        if (!local || !NetworkUtilities.IsPublicIpAddress(evt.DestIp)) return null;
         return new IpsOutboundAlert
         {
             ClientIp = evt.SourceIp,
@@ -171,33 +218,56 @@ public static class IpsOutboundDecision
         };
     }
 
+    // The rule group: UniFi's own, or the one an Emerging Threats signature starts with ("ET EXPLOIT ..."), since the
+    // console's threat log carries none. Without it a device's exploit attempt would block the victim.
+    private static string Group(IpsOutboundAlert alert)
+    {
+        if (!string.IsNullOrEmpty(alert.UbntCategory)) return alert.UbntCategory;
+        var words = alert.Signature.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 2 || words[0].ToUpperInvariant() is not ("ET" or "ETPRO" or "GPL")) return "";
+        return words[1].ToUpperInvariant() switch
+        {
+            "CNC" => "BOTCC",
+            "CINS" => "CIARMY",
+            var group => group,
+        };
+    }
+
     /// <summary>What the alert says about its remote end.</summary>
     public static IpsAlertClass Classify(IpsOutboundAlert alert)
     {
+        var group = Group(alert);
         if (alert.Severity >= 3) return IpsAlertClass.Noise;
         if (alert.Confidence.Equals("Low", StringComparison.OrdinalIgnoreCase)) return IpsAlertClass.Noise;
-        if (NoiseGroups.Contains(alert.UbntCategory) || NoiseCategories.Contains(alert.Category)
+        if (NoiseGroups.Contains(group) || NoiseCategories.Contains(alert.Category)
             || NoisePrefixes.Any(p => alert.Signature.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
             return IpsAlertClass.Noise;
+        // A lookup of a malicious name: the remote end is the DNS resolver that was asked, not the threat.
+        if (alert.RemotePort is 53 or 853 && !AddressGroups.Contains(group)) return IpsAlertClass.Noise;
 
-        if (alert.UbntCategory.Equals("BOTCC", StringComparison.OrdinalIgnoreCase)
+        if (group.Equals("BOTCC", StringComparison.OrdinalIgnoreCase)
             || alert.Category.Equals(CommandAndControlCategory, StringComparison.OrdinalIgnoreCase)
-            || alert.Signature.StartsWith("ET CNC", StringComparison.OrdinalIgnoreCase))
+            || alert.Signature.StartsWith("ET CNC", StringComparison.OrdinalIgnoreCase)
+            // The console's flows carry no class type, so there the signature's own words say it.
+            || (string.IsNullOrEmpty(alert.UbntCategory) && ThreatGroups.Contains(group) && alert.Severity == 1
+                && alert.Signature.Split(' ').Any(w => w.ToUpperInvariant() is "CNC" or "C2")))
             return IpsAlertClass.CommandAndControl;
 
         // attack_target is the rule author's own statement of who is attacked, so it wins over the group.
         if (alert.AttackTargets.Count > 0)
             return alert.AttackTargets.Any(ClientTargets.Contains) ? IpsAlertClass.RemoteThreat : IpsAlertClass.DeviceAttacking;
 
-        if (AttackingGroups.Contains(alert.UbntCategory)) return IpsAlertClass.DeviceAttacking;
-        if (ThreatGroups.Contains(alert.UbntCategory)) return IpsAlertClass.RemoteThreat;
-        // The console's threat log carries no rule group; an outbound alert at severity 1 is a threat.
-        return string.IsNullOrEmpty(alert.UbntCategory) && alert.Severity == 1 ? IpsAlertClass.RemoteThreat : IpsAlertClass.Noise;
+        if (AttackingGroups.Contains(group)) return IpsAlertClass.DeviceAttacking;
+        // The console's threat log carries no confidence, so only severity 1 counts from it.
+        if (string.IsNullOrEmpty(alert.UbntCategory) && alert.Severity != 1) return IpsAlertClass.Noise;
+        return group.Length == 0 || ThreatGroups.Contains(group) ? IpsAlertClass.RemoteThreat : IpsAlertClass.Noise;
     }
 
     /// <summary>
     /// The block for an alert, or why there is none. <paramref name="activeOutbound"/> holds addresses the
     /// site already blocks outbound; <paramref name="priorStrikes"/> its blocks per address in the strike window.
+    /// <paramref name="asnAvailable"/> is false without the ASN database: any address may then be shared hosting, so
+    /// distance decides. <paramref name="extraRttMs"/> is that distance, or null when it is not measured.
     /// </summary>
     public static IpsOutboundOutcome Decide(
         IpsOutboundAlert alert,
@@ -207,7 +277,9 @@ public static class IpsOutboundDecision
         IReadOnlySet<string> activeOutbound,
         IReadOnlyDictionary<string, int> priorStrikes,
         BlockAllowlist allowlist,
-        int? remoteAsn)
+        int? remoteAsn,
+        double? extraRttMs = null,
+        bool asnAvailable = true)
     {
         var cls = Classify(alert);
         if (cls is IpsAlertClass.Noise or IpsAlertClass.DeviceAttacking) return new(cls, null, null);
@@ -219,13 +291,19 @@ public static class IpsOutboundDecision
         if (activeOutbound.Contains(ip)) return new(cls, null, "Already blocked");
         if (allowlist.Exempts(ip) is { } exempt) return new(cls, null, $"Exempt: {exempt}");
         if (remoteAsn is { } asn && SharedHostingAsns.Contains(asn)) return new(cls, null, $"Shared hosting (AS{asn})");
+        if (!asnAvailable || (remoteAsn is { } cloud && CloudComputeAsns.Contains(cloud)))
+        {
+            var hosting = asnAvailable ? $"Cloud hosting (AS{remoteAsn})" : "Hosting unknown (no ASN database)";
+            if (extraRttMs is not { } extra) return new(cls, null, $"{hosting}, distance not measured", NeedsDistance: true);
+            if (extra < DistantRttMs) return new(cls, null, $"{hosting}, near the site (+{extra:F0} ms)");
+        }
 
         var strikes = priorStrikes.TryGetValue(ip, out var s) ? s : 0;
         var baseMinutes = cls == IpsAlertClass.CommandAndControl
             ? Math.Max(CommandAndControlBanMinutes, settings.BanMinutes)
             : settings.BanMinutes;
         var evidence = new IpsBlockEvidence(alert.SignatureId, alert.Signature, alert.Category, alert.ClientIp, alert.ClientMac,
-            alert.Hostname, originSite ?? "", cls);
+            alert.Hostname, originSite ?? "", cls, extraRttMs);
         return new(cls, new ThreatBlock
         {
             SourceIp = ip,
