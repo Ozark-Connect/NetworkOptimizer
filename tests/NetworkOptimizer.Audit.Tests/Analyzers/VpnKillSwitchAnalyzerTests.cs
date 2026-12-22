@@ -66,14 +66,14 @@ public class VpnKillSwitchAnalyzerTests
 
     private static List<AuditIssue> Run(string route, string[] policies, string? version, string? externalZone = External,
         Dictionary<string, (string, string?)>? clients = null, bool withDefaults = true,
-        IReadOnlySet<string>? liveWanGroups = null)
+        IReadOnlySet<string>? liveWanGroups = null, string? networkConfigs = null)
     {
         var parser = new FirewallRuleParser(NullLogger<FirewallRuleParser>.Instance);
         using var doc = JsonDocument.Parse($"[{string.Join(",", withDefaults ? policies.Append(DefaultAllow) : policies)}]");
         return VpnKillSwitchAnalyzer.Analyze(new VpnKillSwitchAnalyzer.Inputs
         {
             Routes = JsonSerializer.Deserialize<List<UniFiTrafficRouteResponse>>($"[{route}]"),
-            NetworkConfigs = JsonSerializer.Deserialize<List<UniFiNetworkConfig>>(NetworkConfigJson),
+            NetworkConfigs = JsonSerializer.Deserialize<List<UniFiNetworkConfig>>(networkConfigs ?? NetworkConfigJson),
             Networks = InternalNetworks,
             Rules = parser.ExtractFirewallPolicies(doc.RootElement.Clone()),
             ExternalZoneId = externalZone,
@@ -121,6 +121,39 @@ public class VpnKillSwitchAnalyzerTests
 
         Run(Route(), blockAll).Should().BeEmpty();
     }
+
+    private const string SingleWanBlock = """
+        {"_id":"p-5g","name":"Block Non-Permitted Networks Out WAN 5G","action":"BLOCK","enabled":true,"index":30001,"predefined":true,
+         "protocol":"all","ip_version":"BOTH","connection_state_type":"ALL",
+         "source":{"matching_target":"ANY","zone_id":"z-int","port_matching_type":"ANY"},
+         "destination":{"matching_target":"ANY","zone_id":"z-ext","port_matching_type":"ANY"}}
+        """;
+
+    private static string Cellular(params string[] wans) => wans.Aggregate(NetworkConfigJson, (json, wan) =>
+        json.Replace($"\"_id\":\"{wan}\"", $"\"_id\":\"{wan}\",\"lan_tunnel_wan_device\":\"aa:bb:cc:00:00:01\""));
+
+    private static List<AuditIssue> RunSingleWan(string networkConfigs, params string[] policies) =>
+        Run(Route(), [.. policies, SingleWanBlock.Replace("30001", "20000")], "11.2.50", networkConfigs: networkConfigs);
+
+    [Fact]
+    public void ABlockOnTheCellularWan_ProtectsThatWanOnly()
+    {
+        var issue = RunSingleWan(Cellular(Starlink)).Should().ContainSingle().Subject;
+
+        ((List<string>)issue.Metadata!["wans"]).Should().Equal("Fiber");
+    }
+
+    [Fact]
+    public void ABlockOnTheCellularWan_WithAPolicyForTheOthers_ProtectsTheRoute() =>
+        RunSingleWan(Cellular(Starlink), BlockToWans([Fiber])).Should().BeEmpty();
+
+    [Fact]
+    public void ABlockOnTheCellularWan_BesideAFullBlock_ProtectsTheRoute() =>
+        RunSingleWan(Cellular(Starlink), BlockToWans([Fiber, Starlink])).Should().BeEmpty();
+
+    [Fact]
+    public void WithTwoCellularWans_WhichOneIsBlockedIsUnknown_SoNeitherIsReported() =>
+        RunSingleWan(Cellular(Fiber, Starlink)).Should().BeEmpty();
 
     [Fact]
     public void BlockNamingOnlyTheVpn_DoesNotProtect()

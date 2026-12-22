@@ -102,7 +102,8 @@ public static class ZonePaths
         var decided = FirewallRuleEvaluator.Evaluate(rules.Keys,
             // A rule scoped to some hosts or source ports of the network does not decide for the network as a whole.
             // An unresolved port group leaves no ports, which the helper reads as all ports: it matches nothing instead.
-            r => r.AppliesToSourceNetwork(source, IpFamily.IPv4) && string.IsNullOrEmpty(r.SourcePort)
+            // A block on one cellular WAN leaves the path open on the others.
+            r => !r.IsSingleWanBlock && r.AppliesToSourceNetwork(source, IpFamily.IPv4) && string.IsNullOrEmpty(r.SourcePort)
                  && r.AppliesToDestination(dstNetwork, address) && !r.HasUnresolvedDestinationPortGroup
                  && FirewallGroupHelper.RuleMatchesPortAndProtocol(r, port.ToString(System.Globalization.CultureInfo.InvariantCulture), protocol),
             forNewConnections: true, family: IpFamily.IPv4).EffectiveRule;

@@ -88,7 +88,8 @@ public static class VpnKillSwitchAnalyzer
                         // A network without IPv6 sends nothing over IPv6.
                         if (family == IpFamily.IPv6 && !source.Network.HasIpv6) continue;
                         var decision = FirewallRuleEvaluator.DecideFlow(zoneRules,
-                            rule => Matches(rule, source, wan, family, routeEntries, input.ClientsByMac), family);
+                            rule => rule.IsSingleWanBlock && SingleWanBlockCovers(wan, wans) is var covers and not true ? covers
+                                : Matches(rule, source, wan, family, routeEntries, input.ClientsByMac), family);
                         // No deciding policy means the zone pair's predefined policies are missing: cannot tell.
                         if (decision.Undecided != null || decision.Rule is not { } decider || decider.ActionType.IsBlockAction()) continue;
                         leaks.Add((wan, family, decider));
@@ -100,6 +101,13 @@ public static class VpnKillSwitchAnalyzer
         }
         return issues;
     }
+
+    /// <summary>
+    /// Whether UniFi's block on one cellular WAN applies to this WAN: never on another kind of WAN, and unknown with two
+    /// cellular WANs, since the policy does not say which.
+    /// </summary>
+    private static bool? SingleWanBlockCovers(UniFiNetworkConfig wan, List<UniFiNetworkConfig> wans) =>
+        !wan.IsCellularWan ? false : wans.Count(w => w.IsCellularWan) == 1 ? true : null;
 
     /// <summary>
     /// Whether a leak of the route's traffic could reach anything: an IP route only to private addresses (a remote
