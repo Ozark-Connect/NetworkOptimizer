@@ -10295,9 +10295,15 @@ a.path-hop.hop-clickable:hover {
     background: var(--primary-color);
 }
 
-/* The full-size icon after 14px text: baseline alignment leaves it below the capitals' center. */
+/* An icon in a wrapper after 14px text: baseline alignment leaves it below the capitals' center. */
+.form-label > .tooltip-wrapper,
 .section-description > .tooltip-wrapper {
     vertical-align: 1px;
+}
+
+/* An image has no text baseline, so the wrapper would stand the gear on the line of the text beside it. */
+.tooltip-wrapper:has(> .tooltip-icon > img) {
+    vertical-align: -3px;
 }
 
 .result-speeds > .tooltip-icon {
