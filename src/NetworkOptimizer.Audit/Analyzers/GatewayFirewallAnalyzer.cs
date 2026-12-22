@@ -495,18 +495,7 @@ public partial class GatewayFirewallAnalyzer
     /// <summary>The gateway bridge of a LAN network: <c>br&lt;VLAN&gt;</c>, and <c>br0</c> for the untagged network.</summary>
     internal static string BridgeOf(UniFiNetworkConfig n) => $"br{(n.VlanEnabled && n.Vlan is > 0 ? n.Vlan : 0)}";
 
-    private static string Join(IReadOnlyList<string> names)
-    {
-        var shown = names.Take(MaxListed).ToList();
-        var more = names.Count - shown.Count;
-        var text = shown.Count switch
-        {
-            1 => shown[0],
-            2 => $"{shown[0]} and {shown[1]}",
-            _ => string.Join(", ", shown.Take(shown.Count - 1)) + ", and " + shown[^1],
-        };
-        return more > 0 ? $"{string.Join(", ", shown)}, and {more} more" : text;
-    }
+    private static string Join(IReadOnlyList<string> names) => FirewallPolicyText.Names(names, MaxListed);
 
     private static string Count(int n, string one, string many) => n == 1 ? $"1 {one}" : $"{n} {many}";
 

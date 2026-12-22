@@ -395,62 +395,50 @@ public class FirewallRuleAnalyzer
     /// <summary>
     /// Detect orphaned rules (referencing deleted groups or networks)
     /// </summary>
-    public List<AuditIssue> DetectOrphanedRules(List<FirewallRule> rules, List<NetworkInfo> networks)
+    /// <param name="networkConfigs">
+    /// rest/networkconf. A zone-based policy can also name a WAN or VPN client, which <paramref name="networks"/>
+    /// leaves out, so zone-based policies are checked only when it was read.
+    /// </param>
+    public List<AuditIssue> DetectOrphanedRules(List<FirewallRule> rules, List<NetworkInfo> networks, List<UniFiNetworkConfig>? networkConfigs = null)
     {
         var issues = new List<AuditIssue>();
-        var networkIds = new HashSet<string>(networks.Select(n => n.Id));
+        var networkIds = networks.Select(n => n.Id).Concat((networkConfigs ?? []).Select(n => n.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var rule in rules)
         {
-            if (!rule.Enabled)
+            if (!rule.Enabled || rule.Predefined)
                 continue;
 
-            // Check if source references a network that doesn't exist
-            if (rule.SourceType == "network" && !string.IsNullOrEmpty(rule.Source))
-            {
-                if (!networkIds.Contains(rule.Source))
-                {
-                    issues.Add(new AuditIssue
-                    {
-                        Type = IssueTypes.OrphanedRule,
-                        Severity = AuditSeverity.Informational,
-                        Message = $"Rule '{rule.Name}' references non-existent source network",
-                        Metadata = new Dictionary<string, object>
-                        {
-                            { "rule_name", rule.Name ?? rule.Id },
-                            { "rule_index", rule.Index },
-                            { "missing_network_id", rule.Source }
-                        },
-                        RuleId = "FW-ORPHAN-001",
-                        ScoreImpact = 3
-                    });
-                }
-            }
-
-            // Check if destination references a network that doesn't exist
-            if (rule.DestinationType == "network" && !string.IsNullOrEmpty(rule.Destination))
-            {
-                if (!networkIds.Contains(rule.Destination))
-                {
-                    issues.Add(new AuditIssue
-                    {
-                        Type = IssueTypes.OrphanedRule,
-                        Severity = AuditSeverity.Informational,
-                        Message = $"Rule '{rule.Name}' references non-existent destination network",
-                        Metadata = new Dictionary<string, object>
-                        {
-                            { "rule_name", rule.Name ?? rule.Id },
-                            { "rule_index", rule.Index },
-                            { "missing_network_id", rule.Destination }
-                        },
-                        RuleId = "FW-ORPHAN-002",
-                        ScoreImpact = 3
-                    });
-                }
-            }
+            if (MissingNetwork(rule.SourceType, rule.Source, rule.SourceMatchingTarget, rule.SourceNetworkIds) is { } source)
+                issues.Add(Orphaned(rule, "source", source, "FW-ORPHAN-001"));
+            if (MissingNetwork(rule.DestinationType, rule.Destination, rule.DestinationMatchingTarget, rule.DestinationNetworkIds) is { } destination)
+                issues.Add(Orphaned(rule, "destination", destination, "FW-ORPHAN-002"));
         }
 
         return issues;
+
+        string? MissingNetwork(string? legacyType, string? legacyId, string? target, List<string>? ids)
+        {
+            if (legacyType == "network" && !string.IsNullOrEmpty(legacyId))
+                return networkIds.Contains(legacyId) ? null : legacyId;
+            return networkConfigs is { Count: > 0 } && string.Equals(target, "NETWORK", StringComparison.OrdinalIgnoreCase)
+                ? ids?.FirstOrDefault(id => !networkIds.Contains(id)) : null;
+        }
+
+        static AuditIssue Orphaned(FirewallRule rule, string side, string missingId, string ruleId) => new()
+        {
+            Type = IssueTypes.OrphanedRule,
+            Severity = AuditSeverity.Informational,
+            Message = $"Rule '{rule.Name}' references non-existent {side} network",
+            Metadata = new Dictionary<string, object>
+            {
+                { "rule_name", rule.Name ?? rule.Id },
+                { "rule_index", rule.Index },
+                { "missing_network_id", missingId }
+            },
+            RuleId = ruleId,
+            ScoreImpact = 3
+        };
     }
 
     /// <summary>
@@ -1199,11 +1187,6 @@ public class FirewallRuleAnalyzer
     /// <summary>TCP ports of the gateway's own management services: SSH and the web UI.</summary>
     private static readonly string[] GatewayManagementPorts = ["22", "80", "443"];
 
-    /// <summary>Purposes whose devices have no reason to reach the gateway's management services.</summary>
-    private static bool IsUntrustedForGatewayManagement(NetworkPurpose purpose) =>
-        purpose is NetworkPurpose.IoT or NetworkPurpose.Guest or NetworkPurpose.Security
-            or NetworkPurpose.Printer or NetworkPurpose.Media or NetworkPurpose.Dmz;
-
     /// <summary>
     /// Flags networks that can open TCP 22, 80, or 443 on the Gateway zone as a whole network.
     /// Without a Management Access network only untrusted purposes are checked, so following a finding can never
@@ -1229,7 +1212,7 @@ public class FirewallRuleAnalyzer
         var accessNames = string.Join(", ", accessNetworks.Select(n => n.Name));
 
         var candidates = networks.Where(n => n.Enabled &&
-            (strict ? n.Purpose != NetworkPurpose.ManagementAccess : IsUntrustedForGatewayManagement(n.Purpose)));
+            (strict ? n.Purpose != NetworkPurpose.ManagementAccess : FirewallPolicyText.IsUntrusted(n.Purpose)));
 
         foreach (var network in candidates)
         {
@@ -1260,7 +1243,7 @@ public class FirewallRuleAnalyzer
                 continue;
 
             var ipv6Only = !exposedOverIpv4;
-            var critical = IsUntrustedForGatewayManagement(network.Purpose);
+            var critical = FirewallPolicyText.IsUntrusted(network.Purpose);
             var portList = string.Join(", ", GatewayManagementPorts.Where(exposedPorts.Contains));
             var via = userAllowRule != null ? $" through rule '{userAllowRule.Name}'" : "";
 
@@ -1661,7 +1644,7 @@ public class FirewallRuleAnalyzer
 
         issues.AddRange(DetectShadowedRules(rules, networkConfigs, externalZoneId, networks));
         issues.AddRange(DetectPermissiveRules(rules, networks, zoneLookup));
-        issues.AddRange(DetectOrphanedRules(rules, networks));
+        issues.AddRange(DetectOrphanedRules(rules, networks, networkConfigs));
         issues.AddRange(CheckInterVlanIsolation(rules, networks, externalZoneId));
         issues.AddRange(CheckInternetDisabledBroadAllow(rules, networks, externalZoneId));
         issues.AddRange(DetectNetworkIsolationExceptions(rules, networks, externalZoneId));
