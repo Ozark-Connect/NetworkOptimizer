@@ -1,6 +1,8 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using NetworkOptimizer.Audit.Analyzers;
 using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.UniFi.Models;
 using Xunit;
@@ -369,6 +371,49 @@ public class ConfigAuditEngineTests
 
         result.Issues.Should().ContainSingle(i => i.Type == IssueTypes.UnusedApiKeys && i.Severity == AuditSeverity.Critical);
         result.Issues.Should().ContainSingle(i => i.Type == IssueTypes.UnusedLocalAdmins && i.Severity == AuditSeverity.Recommended);
+    }
+
+    [Fact]
+    public async Task RunAudit_ZoneBasedPolicies_RunsEveryPolicyCheckWithItsInputs()
+    {
+        const string gateway = """
+            [{"type":"ugw","name":"Gateway","network_table":[
+              {"_id":"n-lan","name":"Default","purpose":"corporate","ip_subnet":"192.168.1.1/24","firewall_zone_id":"z-int","enabled":true,"internet_access_enabled":true},
+              {"_id":"n-iot","name":"IoT","purpose":"corporate","vlan":20,"ip_subnet":"192.168.20.1/24","firewall_zone_id":"z-int","enabled":true,"internet_access_enabled":true}]}]
+            """;
+        const string policies = """
+            [{"_id":"p1","name":"Protect Site","action":"BLOCK","enabled":true,"index":100,"protocol":"all","ip_version":"BOTH","connection_state_type":"ALL",
+              "source":{"zone_id":"z-int","matching_target":"NETWORK","network_ids":["n-lan"]},"destination":{"zone_id":"z-ext","matching_target":"IP","ips":["10.20.0.0/16"]}},
+             {"_id":"p2","name":"Server In","action":"ALLOW","enabled":true,"index":101,"protocol":"all","ip_version":"BOTH","connection_state_type":"ALL",
+              "source":{"zone_id":"z-int","matching_target":"ANY"},"destination":{"zone_id":"z-int","matching_target":"IP","ips":["192.168.1.50"]}},
+             {"_id":"p3","name":"Server In Again","action":"ALLOW","enabled":true,"index":102,"protocol":"tcp","ip_version":"BOTH","connection_state_type":"ALL",
+              "source":{"zone_id":"z-int","matching_target":"ANY"},"destination":{"zone_id":"z-int","matching_target":"IP","ips":["192.168.1.50"]}},
+             {"_id":"p4","name":"Allow All Traffic","action":"ALLOW","enabled":true,"predefined":true,"index":30000,"protocol":"all","ip_version":"BOTH","connection_state_type":"ALL",
+              "source":{"zone_id":"z-int","matching_target":"ANY"},"destination":{"zone_id":"z-ext","matching_target":"ANY"}}]
+            """;
+
+        var result = await _engine.RunAuditAsync(new AuditRequest
+        {
+            DeviceDataJson = gateway,
+            FirewallRules = new FirewallRuleParser(NullLogger<FirewallRuleParser>.Instance)
+                .ExtractFirewallPolicies(System.Text.Json.JsonDocument.Parse(policies).RootElement),
+            FirewallZones = [new() { Id = "z-int", Name = "Internal", ZoneKey = "internal" }, new() { Id = "z-ext", Name = "External", ZoneKey = "external" }],
+            NetworkConfigs =
+            [
+                new() { Id = "n-lan", Name = "Default", Purpose = "corporate", Enabled = true, DhcpdEnabled = true, DhcpdStart = "192.168.1.10", DhcpdStop = "192.168.1.99" },
+                new() { Id = "n-iot", Name = "IoT", Purpose = "corporate", Enabled = true },
+                new() { Id = "n-wan", Name = "Fiber", Purpose = "wan", Enabled = true, FirewallZoneId = "z-ext", WanNetworkgroup = "WAN" },
+            ],
+            Clients = [new UniFiClientResponse { Mac = "00:11:22:33:44:55", Name = "Server1", Ip = "192.168.1.50" }],
+            ModemAddresses = [new ModemManagementAddress("192.168.100.1", "Modem A", 80)],
+            ManagementHosts = [new ManagementHost("192.168.20.9", "Site Agent")],
+        });
+
+        result.Issues.Where(i => i.Type == IssueTypes.RedundantRule).Should().ContainSingle();
+        result.Issues.Where(i => i.Type == IssueTypes.IncompleteBlock).Should().ContainSingle()
+            .Which.RecommendedAction.Should().Contain("Site Agent").And.Contain("Source Zone Internal");
+        result.Issues.Where(i => i.Type == IssueTypes.ModemManagementExposed).Should().ContainSingle().Which.Message.Should().Contain("Modem A");
+        result.Issues.Where(i => i.Type == IssueTypes.RuleAddressNotFixed).Should().ContainSingle();
     }
 
     [Fact]

@@ -62,6 +62,7 @@ public partial class AuditService : IAuditScanService
     private readonly Ssh.IGatewaySshService? _gatewaySsh;
     private readonly NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist? _gatewayBlocklist;
     private readonly Gates.IAuditContext? _auditContext;
+    private readonly AuditEquipmentReader? _equipment;
 
     public AuditService(
         ILogger<AuditService> logger,
@@ -81,8 +82,10 @@ public partial class AuditService : IAuditScanService
         Alerts.Interfaces.INotificationTimeZoneResolver? timeZones = null,
         Ssh.IGatewaySshService? gatewaySsh = null,
         NetworkOptimizer.Threats.Blocking.IGatewayAgentBlocklist? gatewayBlocklist = null,
-        Gates.IAuditContext? auditContext = null)
+        Gates.IAuditContext? auditContext = null,
+        AuditEquipmentReader? equipment = null)
     {
+        _equipment = equipment;
         _auditContext = auditContext;
         _gatewaySsh = gatewaySsh;
         _gatewayBlocklist = gatewayBlocklist;
@@ -244,7 +247,7 @@ public partial class AuditService : IAuditScanService
             options.NamedPortInactivityDays = int.TryParse(namedPortDays, out var namedDays) && namedDays > 0 ? namedDays : 45;
 
             // Network purpose overrides
-            var purposeOverridesJson = await _settingsRepository.GetSystemSettingAsync("audit:networkPurposeOverrides");
+            var purposeOverridesJson = await _settingsRepository.GetSystemSettingAsync(AuditOptions.NetworkPurposeOverridesKey);
             if (!string.IsNullOrEmpty(purposeOverridesJson))
             {
                 try
@@ -279,7 +282,7 @@ public partial class AuditService : IAuditScanService
     public static string GetIssueKey(AuditIssue issue)
     {
         var key = $"{issue.Title}|{issue.DeviceName}|{issue.Port}";
-        if (!string.IsNullOrEmpty(issue.Port) || !string.IsNullOrEmpty(issue.ClientMac))
+        if (!string.IsNullOrEmpty(issue.Port) || (!string.IsNullOrEmpty(issue.ClientMac) && issue.DismissalScope == null))
             return key;
 
         var scope = issue.DismissalScope ?? issue.Description ?? "";
@@ -330,6 +333,8 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.AllowSubvertsDeny when issue.Metadata?.TryGetValue("dismissal_scope", out var scope) == true => scope?.ToString(),
         // One per forwarded port; the threat count changes every audit. A change of source restriction re-raises it.
         Audit.IssueTypes.ThreatExposedPortForward => $"{GetMetadata(issue, "port")}|{GetMetadata(issue, "source_restriction")}",
+        // One per device and address; the policies and port forwards naming it change between audits
+        Audit.IssueTypes.RuleAddressNotFixed => $"{GetMetadata(issue, "address")}|{issue.ClientName}",
         // One per site, or one per network: the network's id, so a rename keeps the acknowledgement
         Audit.IssueTypes.IpsOff or Audit.IssueTypes.IpsNotifyOnly or Audit.IssueTypes.IpsNotRunning or Audit.IssueTypes.IpsNotBlocking => "",
         Audit.IssueTypes.IpsNetworkExcluded or Audit.IssueTypes.IpsNetworkNotInspected => GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey),
@@ -498,7 +503,7 @@ public partial class AuditService : IAuditScanService
     {
         try
         {
-            var json = await _settingsRepository.GetSystemSettingAsync("audit:networkPurposeOverrides");
+            var json = await _settingsRepository.GetSystemSettingAsync(AuditOptions.NetworkPurposeOverridesKey);
             if (!string.IsNullOrEmpty(json))
             {
                 return JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new();
@@ -1825,6 +1830,7 @@ public partial class AuditService : IAuditScanService
                 _logger.LogWarning(ex, "Failed to fetch Policy-Based Routes");
             }
             var liveWanGroups = await LiveWanGroupsAsync();
+            var (modemAddresses, managementHosts) = await MonitoredEquipmentAsync();
 
             // The gateway's own firewall, to check it enforces what UniFi Network says. Skipped without gateway SSH.
             Audit.Models.GatewayFirewallSnapshot? gatewayFirewall = null;
@@ -1930,6 +1936,8 @@ public partial class AuditService : IAuditScanService
                 PortAutomations = portAutomations,
                 TrafficRoutes = trafficRoutes,
                 LiveWanGroups = liveWanGroups,
+                ModemAddresses = modemAddresses,
+                ManagementHosts = managementHosts,
                 NetworkPurposeOverrides = options.NetworkPurposeOverrides,
                 ThreatContext = threatContext,
                 GatewayFirewall = gatewayFirewall,
@@ -2004,6 +2012,21 @@ public partial class AuditService : IAuditScanService
         && Audit.Analyzers.GatewayFirewallAnalyzer.UpgradeAgentAction.Equals(action?.ToString(), StringComparison.Ordinal)
             ? $"/settings?tab=multisite&configure={Uri.EscapeDataString(siteSlug ?? "")}"
             : null;
+
+    /// <summary>The site's monitored modems and the hosts polling them; null when they cannot be read, which skips what needs them.</summary>
+    private async Task<(List<Audit.Models.ModemManagementAddress>? Modems, List<Audit.Models.ManagementHost>? Hosts)> MonitoredEquipmentAsync()
+    {
+        if (_equipment == null) return (null, null);
+        try
+        {
+            return (await _equipment.GetModemAddressesAsync(), await _equipment.GetManagementHostsAsync());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read the site's modem monitoring; the modem management access check covers UniFi modems only");
+            return (null, null);
+        }
+    }
 
     /// <summary>Each WAN network with the interface its traffic uses on the gateway, for the gateway firewall check.</summary>
     /// <summary>
@@ -2101,6 +2124,7 @@ public partial class AuditService : IAuditScanService
                 Description = issue.Message,
                 DismissalScope = GetDismissalScope(issue),
                 NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
+                FixTarget = issue.Type == Audit.IssueTypes.ModemManagementExposed ? GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.AddressKey) : null,
                 Recommendation = issue.RecommendedAction ?? GetDefaultRecommendation(issue.Type),
                 ActionHref = ActionHrefFor(issue, _siteContext.Slug),
                 ActionLabel = ActionHrefFor(issue, _siteContext.Slug) == null ? null : "Upgrade Agent",
@@ -2339,13 +2363,16 @@ public partial class AuditService : IAuditScanService
         };
     }
 
-    private static string GetCategory(string issueType) => issueType switch
+    internal static string GetCategory(string issueType) => issueType switch
     {
         // Firewall rule issues
         Audit.IssueTypes.FwAnyAny or
         Audit.IssueTypes.AllowSubvertsDeny or Audit.IssueTypes.AllowExceptionPattern or Audit.IssueTypes.DenyShadowsAllow or
         Audit.IssueTypes.PermissiveRule or Audit.IssueTypes.BroadRule or Audit.IssueTypes.OrphanedRule or
         Audit.IssueTypes.MissingIsolation or Audit.IssueTypes.IsolationBypassed or
+        Audit.IssueTypes.NetworkIsolationException or Audit.IssueTypes.InternetBlockBypassed or
+        Audit.IssueTypes.RedundantRule or Audit.IssueTypes.IncompleteBlock or
+        Audit.IssueTypes.ModemManagementExposed or Audit.IssueTypes.RuleAddressNotFixed or
         Audit.IssueTypes.GatewayManagementExposed or Audit.IssueTypes.GatewayWanManagementExposed or
         Audit.IssueTypes.WanPassthroughVlan or Audit.IssueTypes.VpnKillSwitchLeak => "Firewall Rules",
         var t when t.StartsWith("FW-") => "Firewall Rules",
@@ -2355,7 +2382,7 @@ public partial class AuditService : IAuditScanService
         Audit.IssueTypes.MgmtNoFixedIps => "VLAN Security",
         Audit.IssueTypes.SecurityNetworkNotIsolated or Audit.IssueTypes.MgmtNetworkNotIsolated or Audit.IssueTypes.IotNetworkNotIsolated => "VLAN Security",
         Audit.IssueTypes.SecurityNetworkHasInternet or Audit.IssueTypes.MgmtNetworkHasInternet => "VLAN Security",
-        Audit.IssueTypes.MgmtMissingUnifiAccess or Audit.IssueTypes.MgmtMissingAfcAccess or Audit.IssueTypes.MgmtMissingNtpAccess or Audit.IssueTypes.MgmtMissing5gAccess => "Firewall Rules",
+        Audit.IssueTypes.MgmtMissingUnifiAccess or Audit.IssueTypes.MgmtMissingFirmwareDownload or Audit.IssueTypes.MgmtMissingAfcAccess or Audit.IssueTypes.MgmtMissingNtpAccess or Audit.IssueTypes.MgmtMissing5gAccess => "Firewall Rules",
         // Device placement (wrong VLAN) - controlled by VLAN Security checkbox
         Audit.IssueTypes.IotVlan or Audit.IssueTypes.WifiIotVlan or "OFFLINE-IOT-VLAN" => "VLAN Security",
         Audit.IssueTypes.CameraVlan or Audit.IssueTypes.WifiCameraVlan or "OFFLINE-CAMERA-VLAN" => "VLAN Security",
@@ -2412,6 +2439,10 @@ public partial class AuditService : IAuditScanService
             Audit.IssueTypes.NetworkIsolationException => $"Firewall: VLAN Isolation Exception{(!string.IsNullOrEmpty(description) ? $" ({description})" : "")}",
             Audit.IssueTypes.InternetBlockBypassed => "Firewall: Internet Block Bypassed",
             Audit.IssueTypes.VpnKillSwitchLeak => "Firewall: VPN Kill Switch Not Enforced",
+            Audit.IssueTypes.RedundantRule => "Firewall: Redundant Rule",
+            Audit.IssueTypes.IncompleteBlock => "Firewall: Incomplete Block",
+            Audit.IssueTypes.ModemManagementExposed => "Firewall: Modem Management Exposed",
+            Audit.IssueTypes.RuleAddressNotFixed => "Firewall: Device Without Fixed IP",
             Audit.IssueTypes.GatewayManagementExposed => "Firewall: Gateway Management Exposed",
             Audit.IssueTypes.GatewayWanManagementExposed => "Firewall: Gateway Management Open to Internet",
             "VLAN_VIOLATION" => "VLAN Policy Violation",
@@ -2709,6 +2740,8 @@ public class AuditOptions
     public List<string>? TrustedDnsRedirectTargets { get; set; }
 
     /// <summary>System setting: leave Guest and Hotspot networks out of DNS coverage checks and Fix it for me. Off by default.</summary>
+    public const string NetworkPurposeOverridesKey = "audit:networkPurposeOverrides";
+
     public const string AllowGuestPublicDnsKey = "audit:allowGuestPublicDns";
     public bool AllowGuestPublicDns { get; set; }
 
@@ -2836,6 +2869,8 @@ public class AuditIssue
     public string? DismissalScope { get; set; }
     /// <summary>The network a per-network finding is about, by id (Fix it for me passes it on).</summary>
     public string? NetworkId { get; set; }
+    /// <summary>What Fix it for me fixes when it is not a network: a modem's address. Null for every other finding.</summary>
+    public string? FixTarget { get; set; }
     public string Recommendation { get; set; } = "";
     public string? DeviceName { get; set; }
     public string? DeviceMac { get; set; }

@@ -17,7 +17,7 @@ public class ClientDeviceTypeMappingTests
     [InlineData("", false)]
     public void Private_mac_is_the_locally_administered_bit(string mac, bool expected)
     {
-        UniFiLiveDataProvider.IsLocallyAdministered(mac).Should().Be(expected);
+        NetworkOptimizer.Core.Helpers.MacAddressUtilities.IsLocallyAdministered(mac).Should().Be(expected);
     }
 
     [Fact]

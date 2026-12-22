@@ -64,6 +64,8 @@ public class ConfigAuditEngine
         public List<UniFiPortAutomation>? PortAutomations { get; init; }
         public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
         public IReadOnlySet<string>? LiveWanGroups { get; init; }
+        public IReadOnlyList<ModemManagementAddress>? ModemAddresses { get; init; }
+        public IReadOnlyList<ManagementHost>? ManagementHosts { get; init; }
         public string? NetworkApplicationVersion { get; init; }
         public List<UniFiOsUser>? ConsoleUsers { get; init; }
         public List<UniFiOsApiKey>? ConsoleApiKeys { get; init; }
@@ -468,6 +470,8 @@ public class ConfigAuditEngine
             PortAutomations = request.PortAutomations,
             TrafficRoutes = request.TrafficRoutes,
             LiveWanGroups = request.LiveWanGroups,
+            ModemAddresses = request.ModemAddresses,
+            ManagementHosts = request.ManagementHosts,
             NetworkApplicationVersion = request.NetworkApplicationVersion,
             ConsoleUsers = request.ConsoleUsers,
             ConsoleApiKeys = request.ConsoleApiKeys,
@@ -1010,15 +1014,12 @@ public class ConfigAuditEngine
         // Check if there's a 5G/LTE device on the network
         // Check all raw devices since 5G modems may not have port tables (not in Switches)
         var cellularDevices = ctx.DeviceData.ValueKind is JsonValueKind.Array or JsonValueKind.Object
-            ? ctx.DeviceData.UnwrapDataArray().Where(d =>
-                UniFi.UniFiProductDatabase.IsCellularModem(
-                    d.GetStringOrNull("model"),
-                    d.GetStringOrNull("shortname"),
-                    d.GetStringOrNull("type")))
+            ? ctx.DeviceData.UnwrapDataArray().Where(IsCellularModem)
                 .Select(d => new CellularModemIdentity(d.GetStringOrNull("ip"), d.GetStringOrNull("mac")))
                 .ToList()
             : [];
         var has5GDevice = cellularDevices.Count > 0;
+        firewallIssues.AddRange(AnalyzeFirewallPolicies(ctx));
 
         var mgmtFirewallIssues = _firewallAnalyzer.AnalyzeManagementNetworkFirewallAccess(
             firewallRules, ctx.Networks, has5GDevice, ctx.ExternalZoneId, cellularDevices);
@@ -1058,6 +1059,53 @@ public class ConfigAuditEngine
             ctx.HardeningMeasures.Add($"All {firewallRules.Count} firewall rules are consistent with no conflicts");
         }
     }
+
+    /// <summary>
+    /// Zone-based policy checks that need more than the policies: redundant policies, blocks an untrusted network or
+    /// device gets around, modem management access, and addresses named without a fixed IP.
+    /// </summary>
+    private List<AuditIssue> AnalyzeFirewallPolicies(AuditContext ctx)
+    {
+        var clients = KnownClient.Index(ctx.Clients, ctx.ClientHistory);
+        var zoneNames = ZoneNames(ctx);
+        var hosts = ctx.ManagementHosts ?? [];
+        var devices = ctx.DeviceData.ValueKind is JsonValueKind.Array or JsonValueKind.Object
+            ? ctx.DeviceData.UnwrapDataArray().ToList() : [];
+
+        var issues = RedundantPolicyAnalyzer.Analyze(ctx.FirewallRules,
+            new FirewallRuleCoverage(ctx.Networks, ctx.NetworkConfigs, clients), zoneNames);
+        issues.AddRange(IncompleteBlockAnalyzer.Analyze(new IncompleteBlockAnalyzer.Inputs
+        {
+            Rules = ctx.FirewallRules,
+            Networks = ctx.Networks,
+            ExternalZoneId = ctx.ExternalZoneId,
+            Clients = clients,
+            ManagementHosts = hosts,
+            ZoneNames = zoneNames,
+        }));
+        issues.AddRange(ModemAccessAnalyzer.Analyze(new ModemAccessAnalyzer.Inputs
+        {
+            Rules = ctx.FirewallRules,
+            Networks = ctx.Networks,
+            ExternalZoneId = ctx.ExternalZoneId,
+            Modems = ctx.ModemAddresses ?? [],
+            UniFiModems = ModemAccessAnalyzer.UniFiModemsOf(ctx.DeviceData),
+            ManagementHosts = hosts,
+            ZoneNames = zoneNames,
+        }));
+        issues.AddRange(FixedIpReferenceAnalyzer.Analyze(ctx.FirewallRules, ctx.PortForwardRules, ctx.NetworkConfigs, clients,
+            devices.Select(d => d.GetStringOrNull("ip")).OfType<string>().ToHashSet()));
+
+        if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} firewall policy issues", issues.Count);
+        return issues;
+    }
+
+    private static Dictionary<string, string>? ZoneNames(AuditContext ctx) =>
+        ctx.FirewallZones?.Where(z => z.Id.Length > 0).GroupBy(z => z.Id)
+            .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsCellularModem(JsonElement device) => UniFi.UniFiProductDatabase.IsCellularModem(
+        device.GetStringOrNull("model"), device.GetStringOrNull("shortname"), device.GetStringOrNull("type"));
 
     private async Task ExecutePhase5b_AnalyzeDnsSecurityAsync(AuditContext ctx)
     {
@@ -1148,8 +1196,7 @@ public class ConfigAuditEngine
             Rules = ctx.FirewallRules,
             ExternalZoneId = ctx.ExternalZoneId,
             ClientsByMac = clients,
-            ZoneNames = ctx.FirewallZones?.Where(z => z.Id.Length > 0).GroupBy(z => z.Id)
-                .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase),
+            ZoneNames = ZoneNames(ctx),
             NetworkApplicationVersion = ctx.NetworkApplicationVersion,
             LiveWanGroups = ctx.LiveWanGroups,
             GatewayName = ctx.Switches.FirstOrDefault(s => s.IsGateway)?.Name ?? "Gateway",

@@ -1,0 +1,20 @@
+{
+  "id": "2.12.8",
+  "kind": "whats-new",
+  "title": "What's new in v2.12.8",
+  "summary": "Four new Security Audit checks for your firewall",
+  "steps": [
+    {
+      "id": "firewall-policy-findings",
+      "level": "minor",
+      "badge": "improved",
+      "url": "/audit",
+      "selector": "[data-tour=\"audit-controls\"]",
+      "title": "Firewall Policy Cleanup and Gaps",
+      "listLabel": "Find redundant firewall policies and blocks that miss a network",
+      "body": "Security Audit now points out firewall policies another policy already covers, and private subnets you block for one network that an untrusted network or device can still reach.\n\nIt also checks whether untrusted networks can reach the management of the modems, ONTs, and Starlink dishes you monitor.",
+      "placement": "bottom",
+      "optional": true
+    }
+  ]
+}

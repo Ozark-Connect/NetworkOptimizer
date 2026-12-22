@@ -101,6 +101,24 @@ public class AuditFindingDeltaTests
     }
 
     [Fact]
+    public void GetIssueKey_RuleAddressNotFixed_IsPerDevice_WhateverNamesIt()
+    {
+        static AuditIssue Finding(string name, string mac, string address, string message)
+        {
+            var scope = AuditService.GetDismissalScope(new NetworkOptimizer.Audit.Models.AuditIssue
+            {
+                Type = NetworkOptimizer.Audit.IssueTypes.RuleAddressNotFixed, Severity = NetworkOptimizer.Audit.Models.AuditSeverity.Informational,
+                Message = message, ClientName = name, ClientMac = mac, Metadata = new() { ["address"] = address },
+            });
+            return new() { Title = "Device Without Fixed IP", ClientName = name, ClientMac = mac, Description = message, DismissalScope = scope };
+        }
+        var server = Finding("Server1", "00:11:22:33:44:55", "192.0.2.50", "one policy");
+
+        AuditService.GetIssueKey(server).Should().NotBe(AuditService.GetIssueKey(Finding("Server2", "00:11:22:33:44:66", "192.0.2.51", "one policy")));
+        AuditService.GetIssueKey(server).Should().Be(AuditService.GetIssueKey(Finding("Server1", "00:11:22:33:44:55", "192.0.2.50", "two policies")));
+    }
+
+    [Fact]
     public void GetIssueKey_DismissalScope_IgnoresLiveCountsInMessage()
     {
         var before = new AuditIssue { Title = "UPnP: Ports Exposed", DeviceName = "Gateway", DismissalScope = "", Description = "UPnP has 3 active port mapping(s)" };

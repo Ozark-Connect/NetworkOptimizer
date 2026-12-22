@@ -65,6 +65,21 @@ public class ZonePathsTests
         ZonePaths.Allows(s, "n-home", "10.0.1.1", "tcp", 22).Should().BeTrue("a network's own gateway address is the Gateway zone");
     }
 
+    [Theory]
+    [InlineData("Block Non-Permitted Networks Out WAN 5G", true, true)]
+    [InlineData("Block Non-Permitted Networks Out WAN 5G", false, false)]
+    [InlineData("Block Internet Access", true, false)]
+    public void ABlockOnOneCellularWan_LeavesThePathOpen_AndAnyOtherBlockCloses(string name, bool predefined, bool allowed)
+    {
+        var s = Site();
+        var block = Policy("wan-block", "BLOCK", Side("z-int"), Side("z-ext"), 30001, predefined);
+        block["name"] = name;
+        s.Collections["firewall_policy"].Add(block);
+        s.Collections["firewall_policy"].Add(Policy("int-ext", "ALLOW", Side("z-int"), Side("z-ext"), 2147483647, predefined: true));
+
+        ZonePaths.Allows(s, "n-home", "192.0.2.10", "tcp", 443).Should().Be(allowed);
+    }
+
     [Fact]
     public void NewCustomZone_GetsUniFisDefaults()
     {

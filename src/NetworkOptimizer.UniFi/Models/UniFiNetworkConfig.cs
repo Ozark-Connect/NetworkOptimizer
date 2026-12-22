@@ -201,6 +201,11 @@ public class UniFiNetworkConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LanTunnelWanDevice { get; set; }
 
+    /// <summary>Whether a UniFi cellular modem carries this WAN.</summary>
+    [JsonIgnore]
+    public bool IsCellularWan => !string.IsNullOrEmpty(LanTunnelWanDevice)
+        || AttrHiddenId is { } id && (id.StartsWith("WAN_5G", StringComparison.OrdinalIgnoreCase) || id.StartsWith("WAN_LTE", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// The interface name for this WAN (e.g., "eth4", "eth0")
     /// Used for mapping to TC monitor interfaces
