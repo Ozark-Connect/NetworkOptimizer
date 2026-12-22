@@ -563,10 +563,20 @@ public sealed class ThreatBlockingService : BackgroundService, IPublicListLookup
         if (cls is IpsAlertClass.Noise or IpsAlertClass.DeviceAttacking) return new IpsOutboundOutcome(cls, null, null);
         _ipsSeen[key] = _ipsSeen[key] with { Threat = true };
 
-        var outcome = await DecideIpsAlertAsync(site, alert, key, now, null, ct);
-        // Measured outside the gate: it takes seconds, and another site's alert must not wait on it.
-        if (outcome.NeedsDistance && await MeasureDistanceAsync(site, alert, ct) is { } extraRttMs)
-            outcome = await DecideIpsAlertAsync(site, alert, key, DateTime.UtcNow, extraRttMs, ct);
+        IpsOutboundOutcome outcome;
+        try
+        {
+            outcome = await DecideIpsAlertAsync(site, alert, key, now, null, ct);
+            // Measured outside the gate: it takes seconds, and another site's alert must not wait on it.
+            if (outcome.NeedsDistance && await MeasureDistanceAsync(site, alert, ct) is { } extraRttMs)
+                outcome = await DecideIpsAlertAsync(site, alert, key, DateTime.UtcNow, extraRttMs, ct);
+        }
+        catch
+        {
+            // Never decided, so the alert's next copy (the console's, or a repeat) must not read as a duplicate.
+            _ipsSeen.TryRemove(key, out _);
+            throw;
+        }
 
         if (outcome.Block != null)
             _logger.LogInformation("Automatic Blocking on {Site}: {Ip} {Result} after {Client} hit \"{Signature}\" ({Source})",

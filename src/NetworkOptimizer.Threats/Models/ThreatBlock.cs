@@ -34,7 +34,7 @@ public class ThreatBlock
 
     /// <summary>
     /// Inbound blocks <see cref="SourceIp"/> as a source. Outbound also stops devices reaching it, on the
-    /// gateway only (an IPS command-and-control hit); the WAF and Cloudflare never take one.
+    /// gateway only (the remote end of an IPS threat alert); the WAF and Cloudflare never take one.
     /// </summary>
     public BlockDirection Direction { get; set; }
 
@@ -93,6 +93,6 @@ public enum BlockTrigger
     /// <summary>Blocked by hand.</summary>
     Manual = 2,
 
-    /// <summary>A CyberSecure (IPS) command-and-control alert on a flow a device on the site started.</summary>
+    /// <summary>A CyberSecure (IPS) threat alert on a flow a device on the site started.</summary>
     IpsOutbound = 3
 }

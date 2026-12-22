@@ -67,6 +67,7 @@ public class IpsOutboundBlockingTests
         public SiteAgents Agents { get; } = new();
         public List<ThreatBlock> Blocks { get; } = [];
         public List<string> WafOrCloudflare { get; } = [];
+        public bool SaveFails { get; set; }
         public ThreatBlockingService Service { get; }
 
         public Harness(params string[] otherSites)
@@ -119,7 +120,11 @@ public class IpsOutboundBlockingTests
             repo.Setup(r => r.GetBlockCountsBySourceAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new Dictionary<string, int>());
             repo.Setup(r => r.AddBlocksAsync(It.IsAny<List<ThreatBlock>>(), It.IsAny<CancellationToken>()))
-                .Callback((List<ThreatBlock> added, CancellationToken _) => Blocks.AddRange(added))
+                .Callback((List<ThreatBlock> added, CancellationToken _) =>
+                {
+                    if (SaveFails) throw new InvalidOperationException("database is locked");
+                    Blocks.AddRange(added);
+                })
                 .Returns(Task.CompletedTask);
             return repo.Object;
         }
@@ -189,6 +194,16 @@ public class IpsOutboundBlockingTests
         outcome!.Block.Should().BeNull();
         h.Distance.Measured.Should().Be(1);
         h.Blocks.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnAlertThatFailedToSave_IsNotTakenAsHandled()
+    {
+        var h = new Harness { SaveFails = true };
+        await h.Service.Invoking(s => s.OnIpsOutboundAlertAsync(null, C2(), CancellationToken.None)).Should().ThrowAsync<InvalidOperationException>();
+        h.SaveFails = false;
+
+        (await h.Service.OnIpsOutboundAlertAsync(null, C2(fromAgent: false), CancellationToken.None))!.Block.Should().NotBeNull();
     }
 
     [Fact]

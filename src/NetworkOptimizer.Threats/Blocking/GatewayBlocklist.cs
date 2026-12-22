@@ -568,6 +568,8 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
         var out4 = await EnsureGroupAsync(client, groups, state.OwnOutV4Id, OwnOutNameV4, "address-group", OwnOutDescription, ct);
         var out6 = await EnsureGroupAsync(client, groups, state.OwnOutV6Id, OwnOutNameV6, "ipv6-address-group", OwnOutDescription, ct);
         (state.OwnOutV4Id, state.OwnOutV6Id) = (out4.Id, out6.Id);
+        // Recorded before the policies: a create that fails partway leaves some blocking, and the next sync must know of them.
+        await SaveStateAsync(site, state, ct, ownOutbound: true);
         if (members != null) await SaveOwnOutboundAsync(client, state, members, ct);
 
         var (policies, replaced) = await DeleteBrokenAsync(client, site, state, await client.GetFirewallPoliciesAsync(ct),
@@ -602,11 +604,13 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
     {
         var state = await LoadStateAsync(site, ct);
         var setUp = state?.OwnOutboundPolicies.Count > 0;
-        if (ips.Count == 0 && !setUp) return BlockTargetResult.Success(0);
+        // Groups with no policies recorded: a create or a removal that stopped partway. Finished by either one below.
+        var partial = !setUp && (state?.OwnOutV4Id ?? state?.OwnOutV6Id) != null;
+        if (ips.Count == 0 && !setUp && !partial) return BlockTargetResult.Success(0);
         if (state?.GroupV4Id == null) return BlockTargetResult.Failure("Set up gateway blocking first.");
         try
         {
-            if (ips.Count == 0 && !keep)
+            if (ips.Count == 0 && (!keep || partial))
             {
                 await RemoveOwnOutboundAsync(site, state, ct);
                 return BlockTargetResult.Success(0);
@@ -630,6 +634,11 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
         {
             return BlockTargetResult.Failure(ex.Message);
         }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Never let a Console timeout out: it would skip the rest of the site's sync.
+            return BlockTargetResult.Failure("The UniFi Console did not answer in time.");
+        }
     }
 
     // Policies first: Network 11 refuses to delete a referenced group.
@@ -637,6 +646,9 @@ public sealed class GatewayBlocklist : IGatewayBlocklistWriter
     {
         var client = Client(site);
         var policies = (await client.GetFirewallPoliciesAsync(ct)).Where(p => !p.Predefined && IsOwnOutbound(p, state)).Select(p => p.Id).Distinct().ToList();
+        // Forgotten before the first delete, so a removal that stops partway never reads as a full set.
+        state.OwnOutboundPolicies = [];
+        await SaveStateAsync(site, state, ct, ownOutbound: true);
         foreach (var id in policies)
             await client.DeleteFirewallPolicyAsync(id, ct);
         foreach (var group in (await client.GetFirewallGroupsOrThrowAsync(ct)).Where(g => g.Name is OwnOutNameV4 or OwnOutNameV6))

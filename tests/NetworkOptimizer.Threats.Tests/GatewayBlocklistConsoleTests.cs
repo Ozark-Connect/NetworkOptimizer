@@ -251,6 +251,51 @@ public class GatewayBlocklistConsoleTests : IDisposable
         _console.Groups.Should().BeEmpty();
     }
 
+    private const string CreatePolicy = "POST /v2/api/site/default/firewall-policies";
+
+    [Fact]
+    public async Task OwnOutbound_HalfCreated_IsRemoved_WhenItsBlockEndsBeforeTheRetry()
+    {
+        await _gateway.SetUpAsync(null, Ct);
+        var creates = 0;
+        _console.Fail = r => r == CreatePolicy && ++creates > 1 ? new InvalidOperationException("refused") : null;
+        (await _gateway.SyncOutboundAsync(null, ["203.0.113.7"], keep: true, Ct)).Ok.Should().BeFalse();
+        OwnOutbound().Should().ContainSingle();
+        _console.Fail = null;
+
+        (await _gateway.SyncOutboundAsync(null, [], keep: true, Ct)).Ok.Should().BeTrue();
+
+        OwnOutbound().Should().BeEmpty("a policy left behind would block the address for good");
+        _console.Groups.Should().NotContain(g => (string)g["name"]! == GatewayBlocklist.OwnOutNameV4);
+    }
+
+    [Fact]
+    public async Task OwnOutbound_HalfRemoved_IsCompleteAgain_ForTheNextBlock()
+    {
+        await _gateway.SetUpAsync(null, Ct);
+        await _gateway.SyncOutboundAsync(null, ["203.0.113.7"], keep: true, Ct);
+        var deletes = 0;
+        _console.Fail = r => r.StartsWith("DELETE") && ++deletes > 2 ? new InvalidOperationException("refused") : null;
+        (await _gateway.SyncOutboundAsync(null, [], keep: false, Ct)).Ok.Should().BeFalse();
+        OwnOutbound().Should().HaveCount(2);
+        _console.Fail = null;
+
+        (await _gateway.SyncOutboundAsync(null, ["203.0.113.8"], keep: true, Ct)).Ok.Should().BeTrue();
+
+        OwnOutbound().Should().HaveCount(4);
+        _console.Members(GatewayBlocklist.OwnOutNameV4).Should().Equal("203.0.113.8");
+        (await _gateway.VerifyAsync(null, Ct)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task OwnOutbound_ConsoleTimeout_IsAFailedWrite()
+    {
+        await _gateway.SetUpAsync(null, Ct);
+        _console.Fail = r => r.StartsWith("GET") ? null : new TaskCanceledException("timed out", new TimeoutException());
+
+        (await _gateway.SyncOutboundAsync(null, ["203.0.113.7"], keep: true, Ct)).Ok.Should().BeFalse();
+    }
+
     // ---------- Repair ----------
 
     [Fact]
@@ -355,6 +400,8 @@ public class GatewayBlocklistConsoleTests : IDisposable
         public List<JsonObject> Groups { get; } = [];
         public List<JsonObject> Policies { get; } = [];
         public List<string> Writes { get; } = [];
+        /// <summary>The exception a request ("METHOD path") fails with, or null to answer it.</summary>
+        public Func<string, Exception?>? Fail { get; set; }
         private int _index = 10000;
 
         private static readonly JsonArray Zones =
@@ -423,6 +470,7 @@ public class GatewayBlocklistConsoleTests : IDisposable
             var method = request.Method.Method;
             var body = request.Content == null ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(cancellationToken));
             if (method != "GET") Writes.Add($"{method} {path}");
+            if (Fail?.Invoke($"{method} {path}") is { } failure) throw failure;
 
             const string v1 = "/api/s/default/rest/firewallgroup";
             const string v2 = "/v2/api/site/default/firewall-policies";
