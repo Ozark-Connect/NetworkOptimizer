@@ -205,6 +205,13 @@ public class FirewallRule
     public bool Logging { get; init; }
 
     /// <summary>
+    /// UniFi's predefined block for networks not allowed to use a cellular WAN. The policy says any destination, but the
+    /// gateway enforces it on that WAN's interface only. The name is its only stable identity.
+    /// </summary>
+    public bool IsSingleWanBlock =>
+        Predefined && Name?.StartsWith("Block Non-Permitted Networks Out WAN", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
     /// The IPsec match (MATCH_IP_SEC, MATCH_NON_IP_SEC) when the rule uses one; null when it matches either.
     /// </summary>
     public string? IpSecMatch { get; init; }

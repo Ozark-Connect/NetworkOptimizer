@@ -106,6 +106,14 @@ public class IncompleteBlockAnalyzerTests
         Run(offline, null, LanBlock, Out("Let Out", "ALLOW", 101, Nets("n-iot"), Any)).Should().ContainSingle();
     }
 
+    // UniFi stores this one with any destination, though it applies on one cellular WAN only.
+    private static readonly string SingleWanBlock = Out("Block Non-Permitted Networks Out WAN 5G", "BLOCK", 30, NotIps("203.0.113.0/24"), Any,
+        """{"predefined":true}""");
+
+    [Fact]
+    public void ABlockOnOneCellularWan_IsNotCoverage() =>
+        Run(LanBlock.With("""{"index":10}"""), SingleWanBlock).Should().ContainSingle();
+
     [Fact]
     public void ATrustedNetwork_IsNotChecked() =>
         Run(Network("n-iot", "Office", "192.168.20.0/24", NetworkPurpose.Corporate), null, LanBlock).Should().BeEmpty();

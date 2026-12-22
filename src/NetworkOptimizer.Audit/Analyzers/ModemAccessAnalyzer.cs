@@ -44,11 +44,12 @@ public static class ModemAccessAnalyzer
         foreach (var modem in Targets(input).GroupBy(m => m.Address))
         {
             var open = new List<(NetworkInfo Network, int Port)>();
+            var behindCellular = input.UniFiModems.Any(m => m.Address == modem.Key);
             foreach (var network in networks)
                 foreach (var port in ManagementPorts.Concat(modem.Select(m => m.Port).OfType<int>()).Distinct())
                 {
                     var decision = FirewallRuleEvaluator.DecideFlow(
-                        rules.Where(r => Is(r.SourceZoneId, network.FirewallZoneId)), r => Matches(r, network, modem.Key, port), IpFamily.IPv4);
+                        rules.Where(r => Is(r.SourceZoneId, network.FirewallZoneId)), r => Matches(r, network, modem.Key, port, behindCellular), IpFamily.IPv4);
                     // With Internet Access off, UniFi's own block stops this traffic even when the policy list lacks it.
                     if (decision.Rule is { } rule && rule.ActionType.IsAllowAction() && !(rule.Predefined && !network.InternetAccessEnabled))
                         open.Add((network, port));
@@ -77,8 +78,10 @@ public static class ModemAccessAnalyzer
     /// network's devices does not. Null when a group did not resolve, or a block names a WAN or VPN network that may
     /// lead to the device.
     /// </summary>
-    private static bool? Matches(FirewallRule rule, NetworkInfo network, string address, int port)
+    private static bool? Matches(FirewallRule rule, NetworkInfo network, string address, int port, bool behindCellular)
     {
+        // It stops a modem that is that WAN itself, and says nothing about one behind another WAN.
+        if (rule.IsSingleWanBlock && !behindCellular) return false;
         if (!rule.IsAlwaysOn || !string.IsNullOrEmpty(rule.SourcePort)
             || rule.WebDomains is { Count: > 0 } || rule.AppIds is { Count: > 0 } || rule.AppCategoryIds is { Count: > 0 })
             return false;

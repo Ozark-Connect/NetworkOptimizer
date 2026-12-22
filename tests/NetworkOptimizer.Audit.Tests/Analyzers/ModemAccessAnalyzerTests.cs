@@ -86,6 +86,17 @@ public class ModemAccessAnalyzerTests
         Run([], [new("192.168.1.77", "Cellular")], [Lan, Iot]).Should().BeEmpty();
     }
 
+    // UniFi stores this one with any destination, though it applies on one cellular WAN only.
+    private static readonly string SingleWanBlock = Out("Block Non-Permitted Networks Out WAN 5G", "BLOCK", 30, NotIps("203.0.113.0/24"), Any,
+        """{"predefined":true}""");
+
+    [Fact]
+    public void ABlockOnOneCellularWan_CoversOnlyThatWansModem()
+    {
+        Run([new(Modem, "Dish")], SingleWanBlock).Should().ContainSingle();
+        Run([], [new("192.0.0.1", "Cellular")], [Lan, Iot], SingleWanBlock).Should().BeEmpty();
+    }
+
     [Fact]
     public void InternetAccessOff_StopsThePredefinedAllow()
     {

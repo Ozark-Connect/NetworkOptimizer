@@ -146,7 +146,8 @@ public static class IncompleteBlockAnalyzer
             foreach (var rule in rules)
             {
                 if (left.IsEmpty) break;
-                if (!Is(rule.SourceZoneId, network.FirewallZoneId) || !rule.MatchesIpFamily(family) || !MatchesAllTraffic(rule)) continue;
+                if (!Is(rule.SourceZoneId, network.FirewallZoneId) || !rule.MatchesIpFamily(family)
+                    || rule.IsSingleWanBlock || !MatchesAllTraffic(rule)) continue;
                 var isBlock = rule.ActionType.IsBlockAction() && rule.BlocksNewConnections();
                 if (!isBlock && !(rule.ActionType.IsAllowAction() && rule.AllowsNewConnections())) continue;
                 var source = matches((rule, family));
