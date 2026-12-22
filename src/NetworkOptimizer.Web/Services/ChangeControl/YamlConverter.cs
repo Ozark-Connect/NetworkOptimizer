@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.RepresentationModel;
 
 namespace NetworkOptimizer.Web.Services.ChangeControl;
@@ -395,6 +396,7 @@ public static partial class YamlConverter
         var stream = new YamlStream();
         try
         {
+            RejectSelfContainingAliases(text);
             stream.Load(new StringReader(text));
         }
         catch (YamlException ex)
@@ -733,6 +735,30 @@ public static partial class YamlConverter
         YamlScalarNode sc => ScalarToJson(sc),
         _ => null,
     };
+
+    /// <summary>
+    /// Throws when an alias names a list or mapping that contains it. Such a node has no end, and
+    /// walking it overflows the stack, which ends the process and cannot be caught.
+    /// </summary>
+    private static void RejectSelfContainingAliases(string text)
+    {
+        var parser = new Parser(new StringReader(text));
+        var open = new Stack<AnchorName>();
+        while (parser.MoveNext())
+        {
+            switch (parser.Current)
+            {
+                case MappingStart or SequenceStart:
+                    open.Push(((NodeEvent)parser.Current).Anchor);
+                    break;
+                case MappingEnd or SequenceEnd:
+                    open.Pop();
+                    break;
+                case AnchorAlias alias when open.Contains(alias.Value):
+                    throw new YamlException(alias.Start, alias.End, $"Alias *{alias.Value} is inside the list or mapping it refers to.");
+            }
+        }
+    }
 
     private static JsonNode? ScalarToJson(YamlScalarNode sc)
     {
