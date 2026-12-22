@@ -2082,6 +2082,9 @@
             _lastRadioFingerprint = ComputeRadioFingerprint();
             StateHasChanged();
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
+
             // Poll for AP radio config changes from UniFi (antenna mode, TX power, etc.)
             _apRadioPollTimer = new System.Threading.Timer(async _ =>
             {
@@ -3280,7 +3283,21 @@
             : realMarkers;
         var markersJson = System.Text.Json.JsonSerializer.Serialize(allMarkers);
 
-        await JS.InvokeVoidAsync("fpEditor.updateApMarkers", markersJson, _mode == "aps" || _mode == "plan-aps", _heatmapBand);
+        await JS.InvokeVoidAsync("fpEditor.updateApMarkers", markersJson, _mode == "aps" || _mode == "plan-aps", _heatmapBand, ApFloorOptions());
+    }
+
+    // The AP popup's Floor choices: B2 through 5th, widened to every floor in use, on the floor plan's numbering
+    // (-1 = Basement 1). Floor 0 is offered only where a building or an AP has one.
+    private List<object> ApFloorOptions()
+    {
+        var used = AllFloorNumbers.ToList();
+        var low = Math.Min(-2, used.DefaultIfEmpty(1).Min());
+        var high = Math.Max(5, used.DefaultIfEmpty(1).Max());
+        var hasZero = used.Contains(0);
+        return Enumerable.Range(low, high - low + 1)
+            .Where(n => n != 0 || hasZero)
+            .Select(n => (object)new { value = n, label = GetDefaultFloorLabel(n) })
+            .ToList();
     }
 
     /// <summary>Removes a placed AP from the map: its popup or right-click Remove, or the Delete key in Place/Edit APs.</summary>
@@ -5145,8 +5162,12 @@
         }
         await UpdateFloorOverlays();
     }
+
+    private bool _disposed;
+
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         _sliderSaveTimer?.Dispose();
         _apRadioPollTimer?.Dispose();
         try { await JS.InvokeVoidAsync("fpEditor.destroy"); }

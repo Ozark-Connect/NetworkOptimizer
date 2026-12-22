@@ -135,14 +135,21 @@
 
         // Start auto-refresh timer
         _refreshTimer = new System.Threading.Timer(
-            async _ => await InvokeAsync(async () =>
+            async _ =>
             {
-                if (!isRefreshing && !needsGatewayConfig && _shouldPoll)
+                try
                 {
-                    await LoadStatus();
-                    StateHasChanged();
+                    await InvokeAsync(async () =>
+                    {
+                        if (!isRefreshing && !needsGatewayConfig && _shouldPoll)
+                        {
+                            await LoadStatus();
+                            StateHasChanged();
+                        }
+                    });
                 }
-            }),
+                catch { /* prevent timer death */ }
+            },
             null,
             TimeSpan.FromSeconds(60),
             TimeSpan.FromSeconds(60));

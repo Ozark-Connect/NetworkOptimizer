@@ -226,7 +226,7 @@ public sealed class SettingsSearchProvider : IAppSearchProvider
             ["ONT Monitoring", "ONT Stats"],
             ["fiber optic terminal", "signal levels", "optical", "temperature", "link state",
              "attach to sfp module", "private key path", "polling interval", "pon", "gpon",
-             "show the ont stats tab", "at&t gateway", "realtek ont stick", "8311 community firmware",
+             "show the ont stats tab", "at&t gateway", "at&t bgw720", "realtek ont stick", "8311 community firmware",
              "quantum fiber q1000k", "telekom glasfaser-modem", "nokia xs-010x-q", "zyxel gpon-sfp",
              "network optimizer custom", "generic http ont"]),
 

@@ -2718,9 +2718,15 @@ else
                 _timeRange = "90d";
         }
 
+        // Disposed while the load awaited: registering now would replace the callback of the page that is open.
+        if (_disposed) return;
+
         PtrState.RefreshCallback = () => LoadDataAsync();
         PtrState.NotifyStateChanged = StateHasChanged;
         await LoadDataAsync();
+
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
 
         // If the DB is empty (service hasn't collected yet), trigger an immediate collection
         // and reload once it completes. Skip when on drilldown - overview data wasn't loaded
@@ -2743,7 +2749,7 @@ else
         {
             try
             {
-                if (_lookingUpIp != null) return; // Don't refresh during CTI lookup
+                if (_disposed || _lookingUpIp != null) return; // Don't refresh during CTI lookup
                 CollectionService.TriggerCollection();
                 // A custom or dragged range that has ended is a fixed past window: nothing new lands in it.
                 if (_timeRange == "custom" && _customTo < DateTime.UtcNow) return;
@@ -2764,6 +2770,7 @@ else
             for (var i = 0; i < 30; i++)
             {
                 await Task.Delay(2000);
+                if (_disposed) return;
                 if (CollectionService.HasCollectedOnceFor(BackfillSiteKey))
                     break;
             }
@@ -4397,6 +4404,8 @@ else
     private int _lastHydrationCount;
     private void ScheduleHydrationRefresh(int hydrationCount)
     {
+        // Called after a load, which can finish once the page is gone.
+        if (_disposed) return;
         if (hydrationCount <= 0) return;
         if (hydrationCount == _lastHydrationCount) return; // same IPs still pending - don't loop
         _lastHydrationCount = hydrationCount;
@@ -4416,8 +4425,11 @@ else
         }, null, delayMs, Timeout.Infinite);
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         _refreshTimer?.Dispose();
         _hydrationRefreshTimer?.Dispose();
         _dotNetRef?.Dispose();

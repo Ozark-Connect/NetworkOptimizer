@@ -517,4 +517,21 @@ public class YamlConverterTests
     {
         YamlConverter.Parse("wlans:\n  - name: [unclosed\n", Site(), "wlans.yaml").Problems.Should().ContainSingle(p => p.Level == "Error");
     }
+
+    // A stack overflow cannot be caught: either file would take the whole app down.
+    [Theory]
+    [InlineData("? &a [*a]\n: x\n")]
+    [InlineData("wlans:\n- name: Home\n  bands: &a [*a]\n")]
+    public void Parse_AliasInsideItsOwnAnchor_ReportsAnError(string yaml)
+    {
+        YamlConverter.Parse(yaml, Site(), "wlans.yaml").Problems.Should().Contain(p => p.Level == "Error");
+    }
+
+    [Fact]
+    public void Parse_AliasOfAFinishedAnchor_StillResolves()
+    {
+        var parsed = YamlConverter.Parse("wlans:\n- name: Home\n  wlan_bands: &a [2g, 5g]\n- name: Guest\n  wlan_bands: *a\n", Site(), "wlans.yaml");
+
+        parsed.Collections["wlanconf"].Should().HaveCount(2).And.OnlyContain(w => w["wlan_bands"]!.ToJsonString() == """["2g","5g"]""");
+    }
 }

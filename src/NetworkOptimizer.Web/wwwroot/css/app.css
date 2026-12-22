@@ -3921,6 +3921,28 @@ a.stat-card-link:active {
     color: var(--text-muted);
 }
 
+/* The gear to the rule that raised an alert: a card's sits last in its header, a History row's after View. */
+.alert-rule-link {
+    background: transparent;
+    margin-left: 0;
+}
+
+/* Keeps the time beside the gear: the header spreads its items apart. */
+.alert-header > .alert-time {
+    margin-left: auto;
+}
+
+.alert-header > .alert-rule-link {
+    margin-left: 0.5rem;
+}
+
+.alert-row-links {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
 .alert-message {
     font-size: 0.875rem;
     color: var(--text-secondary);

@@ -432,6 +432,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<ModemMonitorRegist
 // The monitor itself is per site through ModemMonitorRegistry, like the cable
 // modem monitor above.
 builder.Services.AddSingleton<IOntProvider, AttGatewayOntProvider>();
+builder.Services.AddSingleton<IOntProvider, AttBgw720OntProvider>();
 builder.Services.AddSingleton<IOntProvider, RealtekOntProvider>();
 builder.Services.AddSingleton<IOntProvider, Lantiq8311OntProvider>();
 builder.Services.AddSingleton<IOntProvider, QuantumQ1000kOntProvider>();
@@ -955,6 +956,7 @@ builder.Services.AddMutatingService<IAuditScanService>(sp => sp.GetRequiredServi
 builder.Services.AddScoped<DiagnosticsService>(); // Scoped - network diagnostics (trunk consistency, AP lock, etc.)
 // Scoped - reads the gateway's traffic control over SSH for the Smart Queues shaper check
 builder.Services.AddScoped<NetworkOptimizer.Web.Services.Ssh.GatewayShaperProbeService>();
+builder.Services.AddScoped<NetworkOptimizer.Web.Services.Ssh.GatewayFastRoamingProbeService>();
 // Mutating product services go through the declarative gate (design doc 06, gate 9): the
 // interface is proxied by MethodSecurityInterceptor, which authorizes the ambient caller against
 // the method's [RequireRole] and writes its [AuditAction] envelope.

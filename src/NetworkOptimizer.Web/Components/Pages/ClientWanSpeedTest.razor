@@ -823,6 +823,9 @@
         _canConfigure = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteAdmin)).Succeeded;
 
+        // Disposed while the load awaited: registering now would replace the callback of the page that is open.
+        if (_disposed) return;
+
         PtrState.RefreshCallback = () => LoadResults();
         PtrState.NotifyStateChanged = StateHasChanged;
 
@@ -837,6 +840,9 @@
 
         if (_selectedServer != null)
             await LoadResults();
+
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
 
         _pollTimer = new System.Threading.Timer(async _ =>
         {
@@ -1349,8 +1355,11 @@
 
     #endregion
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         _pollTimer?.Dispose();
     }
 }

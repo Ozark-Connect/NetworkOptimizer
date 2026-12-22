@@ -2151,7 +2151,7 @@
                     </details>
 
                     <div style="margin-top: 1.25rem;">
-                        <MonitoringInterfacesCard @ref="_miCard" PrefillTargetIp="@MiTargetParam" PrefillSourceType="@MiTypeParam" />
+                        <MonitoringInterfacesCard @ref="_miCard" PrefillTargetIp="@MiTargetParam" PrefillSourceType="@MiTypeParam" PrefillWanGroup="@MiWanParam" />
                     </div>
                 </div>
             </div>
@@ -2271,6 +2271,9 @@
 
     [SupplyParameterFromQuery(Name = "mitype")]
     public string? MiTypeParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "miwan")]
+    public string? MiWanParam { get; set; }
 
     private string? _lastTabParam;
     private string? _soloCellularModemId;
@@ -3667,6 +3670,8 @@
         _canOperate = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteCtx.Slug, Policies.SiteOperator)).Succeeded;
 
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
         ConnectionService.OnConnectionChanged += OnConnectionChanged;
 
         // Restore tab visibility persisted from prerender so the interactive render
@@ -4200,6 +4205,7 @@
             _influxReachable = health.Reachable;
             _influxError = health.Error;
             _lastInfluxTestAt = DateTime.UtcNow;
+            if (_disposed) return;
             _testFeedbackTimer?.Dispose();
             _testFeedbackTimer = new System.Threading.Timer(_ =>
             {
@@ -6139,6 +6145,7 @@
 
     private void DebounceSfpChartRemount()
     {
+        if (_disposed) return;
         _sfpChartDebounce?.Dispose();
         _sfpChartDebounce = new System.Threading.Timer(async _ =>
         {

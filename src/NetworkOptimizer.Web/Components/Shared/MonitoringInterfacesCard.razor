@@ -1,4 +1,5 @@
 @using System.Net
+@using NetworkOptimizer.Core.Helpers
 @using NetworkOptimizer.Storage.Interfaces
 @using NetworkOptimizer.Storage.Models
 @using NetworkOptimizer.UniFi
@@ -265,7 +266,7 @@
                                 </div>
                                 <div class="form-group mi-grow-1">
                                     <label class="form-label">Subnet prefix</label>
-                                    <input type="number" class="form-control" @bind="_editing.SubnetPrefix" @bind:event="oninput" min="8" max="30" />
+                                    <input type="number" class="form-control" @bind="_editing.SubnetPrefix" @bind:event="oninput" @bind:after="OnPrefixEdited" min="8" max="30" />
                                 </div>
                                 <div class="form-group mi-grow-1">
                                     <label class="form-label">Interface name</label>
@@ -428,6 +429,12 @@
     /// </summary>
     [Parameter] public string? PrefillSourceType { get; set; }
 
+    /// <summary>
+    /// WAN network group ("WAN2") of the deep-link's modem, when known, so a new interface opens on
+    /// that WAN's port. Ignored when no WAN on the gateway carries that group.
+    /// </summary>
+    [Parameter] public string? PrefillWanGroup { get; set; }
+
     private List<MonitoringInterface> _interfaces = new();
     private List<WanInterfaceInfo> _wans = new();
     private readonly Dictionary<int, MonitoringInterfaceDeploymentService.InterfaceStatus> _statuses = new();
@@ -440,6 +447,9 @@
     // suggestion keeps tracking the target as it's typed. Cleared once the user edits the
     // gateway-local field themselves.
     private bool _localIpAutoSuggested;
+
+    // True while SubnetPrefix holds the WAN-port modem link's prefix set with an auto-suggested IP.
+    private bool _prefixAutoSet;
     private bool _collapsed = true;
     private bool _stateLoaded;
     private const string CollapseKey = "monitoring-interfaces-collapsed";
@@ -554,7 +564,7 @@
         if (string.IsNullOrWhiteSpace(PrefillTargetIp) && string.IsNullOrWhiteSpace(PrefillSourceType))
             return;
 
-        var prefillKey = $"{PrefillTargetIp}|{PrefillSourceType}";
+        var prefillKey = $"{PrefillTargetIp}|{PrefillSourceType}|{PrefillWanGroup}";
         if (prefillKey == _appliedPrefill)
             return;
         _appliedPrefill = prefillKey;
@@ -577,8 +587,24 @@
             }
             if (!string.IsNullOrWhiteSpace(PrefillSourceType))
                 _editing.Name = NextFreeName(PrefixForType(PrefillSourceType));
+            if (WanForGroup(_wans, PrefillWanGroup) is { } wan)
+            {
+                _editing.WanIfName = wan.PhysicalIfName!;
+                OnWanChanged();
+            }
         }
         _collapsed = false;
+    }
+
+    /// <summary>
+    /// The gateway WAN carrying a network group ("WAN2"), matched case-insensitively. Null when the group
+    /// is blank, no WAN carries it, or that WAN has no physical port to put the interface on.
+    /// </summary>
+    internal static WanInterfaceInfo? WanForGroup(IEnumerable<WanInterfaceInfo> wans, string? group)
+    {
+        if (string.IsNullOrWhiteSpace(group)) return null;
+        return wans.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.PhysicalIfName)
+            && string.Equals(w.NetworkGroup, group.Trim(), StringComparison.OrdinalIgnoreCase));
     }
 
     private static string PrefixForType(string? type) => type switch
@@ -656,6 +682,7 @@
         _editingOriginal = Snapshot(mi);
         _vlanEnabled = mi.WanVlanId.HasValue;
         _localIpAutoSuggested = false;
+        _prefixAutoSet = false;
         _collapsed = false;
         _message = null;
         _deploySteps.Clear();
@@ -668,6 +695,7 @@
         _editingOriginal = null;
         _vlanEnabled = false;
         _localIpAutoSuggested = false;
+        _prefixAutoSet = false;
         _message = null;
     }
 
@@ -690,12 +718,27 @@
             var suggested = SuggestLocalIp(_editing.TargetIp);
             _editing.GatewayLocalIp = suggested;
             _localIpAutoSuggested = !string.IsNullOrEmpty(suggested);
+            // The suggestion only lands on the modem's link with that link's prefix.
+            if (_localIpAutoSuggested && NetworkUtilities.IsIpv4ServiceContinuityAddress(_editing.TargetIp))
+            {
+                _editing.SubnetPrefix = WanPortModemPrefix;
+                _prefixAutoSet = true;
+            }
+            else if (_prefixAutoSet)
+            {
+                // Typing on past 192.0.0.1 (to 192.0.0.100, say) leaves that link, so drop its prefix too.
+                _editing.SubnetPrefix = NewInterface().SubnetPrefix;
+                _prefixAutoSet = false;
+            }
         }
     }
 
     // The user edited the gateway-local IP by hand: stop auto-suggesting so we don't
     // overwrite their value when the target changes.
     private void OnLocalIpEdited() => _localIpAutoSuggested = false;
+
+    // The user set the prefix by hand: stop resetting it as the target changes.
+    private void OnPrefixEdited() => _prefixAutoSet = false;
 
     private void OnWanChanged()
     {
@@ -782,6 +825,7 @@
         _editingOriginal = null;
         _vlanEnabled = false;
         _localIpAutoSuggested = false;
+        _prefixAutoSet = false;
 
         // Editing changed gateway-affecting fields: remove the old config first so we don't
         // leave a stale macvlan/route/SNAT/alias/cron/boot-script behind.
@@ -1163,6 +1207,10 @@
 
         var used = new HashSet<string>(
             _interfaces.Where(i => i.Id != _editing.Id).Select(i => i.GatewayLocalIp));
+
+        if (NetworkUtilities.IsIpv4ServiceContinuityAddress(targetIp))
+            return SuggestWanPortModemLocalIp(used);
+
         var bytes = ip.GetAddressBytes();
         int target = bytes[3];
 
@@ -1179,6 +1227,39 @@
             }
         }
         return ""; // exhausted the /24 - user must enter one manually
+    }
+
+    /// <summary>
+    /// Prefix of the link a UniFi cellular modem on a gateway WAN port hands the gateway: 192.0.0.2/27
+    /// by DHCP, with the modem at 192.0.0.1 (seen on U5G-Max-Outdoor 8.0.4).
+    /// </summary>
+    internal const int WanPortModemPrefix = 27;
+
+    /// <summary>
+    /// The address a modem Host field points at when it is (or is being typed toward) a cellular modem on a
+    /// gateway WAN port: the typed 192.0.0.0/29 address, or 192.0.0.1 while the text is a prefix of "192.0.0."
+    /// from "192.0" on. Null otherwise.
+    /// </summary>
+    internal static string? WanPortModemHost(string? typed)
+    {
+        var host = typed?.Trim() ?? "";
+        if (NetworkUtilities.IsIpv4ServiceContinuityAddress(host)) return host;
+        return host.Length >= 5 && "192.0.0.".StartsWith(host, StringComparison.Ordinal) ? "192.0.0.1" : null;
+    }
+
+    /// <summary>
+    /// Gateway-local IP for a WAN-port modem: the top of the /27, counting down, skipping any address
+    /// another interface uses. Never .2 (the gateway's own lease) or .9/.10 (IANA anycast addresses).
+    /// </summary>
+    internal static string SuggestWanPortModemLocalIp(IReadOnlySet<string> used)
+    {
+        for (var last = 30; last >= 11; last--)
+        {
+            var s = $"192.0.0.{last}";
+            if (!used.Contains(s))
+                return s;
+        }
+        return "";
     }
 
     /// <summary>

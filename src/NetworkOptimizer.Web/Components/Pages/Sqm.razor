@@ -2581,17 +2581,27 @@
                 StateHasChanged();
             }
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
+
             // Start auto-refresh timer (adjusts interval based on speedtest status)
             _refreshTimer = new System.Threading.Timer(
-                async _ => await InvokeAsync(async () =>
+                async _ =>
                 {
-                    if (!isRefreshingDashboard)
+                    try
                     {
-                        await LoadSqmMonitorDataAsync(); // Also adjusts polling interval
-                        await LoadLearningStatusAsync();
-                        StateHasChanged();
+                        await InvokeAsync(async () =>
+                        {
+                            if (!isRefreshingDashboard)
+                            {
+                                await LoadSqmMonitorDataAsync(); // Also adjusts polling interval
+                                await LoadLearningStatusAsync();
+                                StateHasChanged();
+                            }
+                        });
                     }
-                }),
+                    catch { /* prevent timer death */ }
+                },
                 null,
                 TimeSpan.FromSeconds(60),
                 TimeSpan.FromSeconds(60));
@@ -3813,6 +3823,7 @@
             _ = Task.Run(async () =>
             {
                 await Task.Delay(5000);
+                if (_disposed) return;
                 await InvokeAsync(() =>
                 {
                     AdjustRefreshInterval(useInitialDelay: true);
@@ -4027,8 +4038,10 @@
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(2000);
+                    if (_disposed) return;
                     await InvokeAsync(RefreshDashboard);
                     await Task.Delay(3000);
+                    if (_disposed) return;
                     await InvokeAsync(RefreshDashboard);
                 });
             }
@@ -4038,8 +4051,10 @@
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(3000);
+                    if (_disposed) return;
                     await InvokeAsync(RefreshDashboard);
                     await Task.Delay(2000);
+                    if (_disposed) return;
                     await InvokeAsync(RefreshDashboard);
                 });
             }
@@ -4502,8 +4517,11 @@
         int? LinkSpeedOverrideMbps, int? BootDelaySeconds, bool RateProportionalDownloadBurst,
         bool CakeDownload, double UploadCongestionSeverity, bool UseLearnedProfile);
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _refreshTimer?.Dispose();
     }

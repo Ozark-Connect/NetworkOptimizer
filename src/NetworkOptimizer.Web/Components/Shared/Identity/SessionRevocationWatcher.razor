@@ -34,6 +34,8 @@
             _sessionId = user.FindFirstValue(NetOptClaims.SessionId);
         }
 
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
         Revocations.SessionsRevoked += OnRevoked;
         Revocations.PermissionsChanged += OnPermissionsChanged;
     }
@@ -92,8 +94,11 @@
         });
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         Revocations.SessionsRevoked -= OnRevoked;
         Revocations.PermissionsChanged -= OnPermissionsChanged;
     }

@@ -222,6 +222,9 @@ else
             await LoadConsoleHostsAsync();
             await LoadHealthAsync();
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
+
             // Keep the console dots and agent counts current while the page is
             // open - they'd otherwise freeze at whatever page load saw and drift
             // from the site dropdown / Multi-Site settings after an agent or
@@ -275,8 +278,11 @@ else
         });
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         ChangeNotifier.SitesChanged -= OnSitesChanged;
         _pollTimer?.Dispose();
     }

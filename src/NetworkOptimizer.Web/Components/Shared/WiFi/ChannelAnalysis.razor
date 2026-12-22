@@ -775,8 +775,11 @@
         }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         _ageTimer?.Dispose();
         _applyPoll?.Dispose();
     }
@@ -836,6 +839,8 @@
 
     private void StartApplyPolling()
     {
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
         _applyPoll?.Dispose();
         _applyPoll = new System.Threading.Timer(_ =>
         {

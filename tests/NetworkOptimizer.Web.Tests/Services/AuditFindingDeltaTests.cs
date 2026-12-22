@@ -213,4 +213,14 @@ public class AuditFindingDeltaTests
 
         AuditFindingDelta.BuildMessage(delta).Should().Be("DNS: No DoH");
     }
+
+    [Fact]
+    public void GetFindingId_IsStableDistinctAndCarriesNoNames()
+    {
+        var id = AuditService.GetFindingId(Issue("A", port: "1"));
+
+        id.Should().MatchRegex("^[0-9a-f]{16}$");
+        AuditService.GetFindingId(Issue("A", port: "1")).Should().Be(id);
+        AuditService.GetFindingId(Issue("A", port: "2")).Should().NotBe(id);
+    }
 }

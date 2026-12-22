@@ -75,7 +75,17 @@
 
             @if (!string.IsNullOrEmpty(_message))
             {
-                <div class="alert alert-@_messageClass">@_message</div>
+                @if (_messageSshContext != null)
+                {
+                    <div class="alert alert-@_messageClass alert-with-tooltip">
+                        <span class="alert-text">@_message</span>
+                        <SshTroubleshootingTooltip Context="@_messageSshContext" />
+                    </div>
+                }
+                else
+                {
+                    <div class="alert alert-@_messageClass">@_message</div>
+                }
             }
 
             <ApTelemetryHistoryAlert Ready="@(!_siteEnabled || _influxReady)" />
@@ -282,7 +292,13 @@
                                                             }
                                                             else if (entry.State == ApAgentState.TransferFailed && !string.IsNullOrEmpty(entry.Detail))
                                                             {
-                                                                <span class="ap-agent-note">@TransferFailureLead(entry)</span>
+                                                                <span class="ap-agent-note">
+                                                                    @TransferFailureLead(entry)
+                                                                    @if (SshHelpContext(entry, entry.Detail) is { } transferHelp)
+                                                                    {
+                                                                        <SshTroubleshootingTooltip Context="@transferHelp" />
+                                                                    }
+                                                                </span>
                                                                 @foreach (var line in TransferFailureLines(entry))
                                                                 {
                                                                     <span class="ap-agent-note">@line</span>
@@ -294,7 +310,13 @@
                                                             }
                                                             @if (!string.IsNullOrEmpty(entry.LastError) && entry.LastError != entry.Detail && entry.State != ApAgentState.TransferFailed)
                                                             {
-                                                                <span class="ap-agent-note">Last error: @entry.LastError</span>
+                                                                <span class="ap-agent-note">
+                                                                    Last error: @entry.LastError
+                                                                    @if (SshHelpContext(entry, entry.LastError) is { } errorHelp)
+                                                                    {
+                                                                        <SshTroubleshootingTooltip Context="@errorHelp" />
+                                                                    }
+                                                                </span>
                                                             }
                                                             <div class="ap-agent-cap-list">
                                                                 @if (!string.IsNullOrEmpty(entry.Architecture))
@@ -565,6 +587,8 @@
                 _ = EnsureInfluxAsync();
             _loaded = true;
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
             _refreshTimer ??= new System.Threading.Timer(async _ =>
             {
                 try
@@ -621,7 +645,7 @@
     /// </summary>
     private void QueueFastRefresh(bool force = false)
     {
-        if (_fastRefreshQueued || (!force && !_fleet.Any(e => e.DeployInProgress || e.RemoveInProgress))) return;
+        if (_disposed || _fastRefreshQueued || (!force && !_fleet.Any(e => e.DeployInProgress || e.RemoveInProgress))) return;
         _fastRefreshQueued = true;
         _ = Task.Run(async () =>
         {
@@ -631,7 +655,7 @@
                 await InvokeAsync(async () =>
                 {
                     _fastRefreshQueued = false;
-                    if (!Active || !_deviceSshConfigured) return;
+                    if (_disposed || !Active || !_deviceSshConfigured) return;
                     await RefreshFleetAsync();
                     StateHasChanged();
                 });
@@ -649,7 +673,15 @@
         _message = text;
         _messageClass = cssClass;
         _messageMac = null;
+        _messageSshContext = null;
     }
+
+    /// <summary>Which SSH help the message carries, or null when it is not about an SSH failure.</summary>
+    private string? _messageSshContext;
+
+    /// <summary>The SSH help an access point's error calls for, or null when SSH is not what failed.</summary>
+    private static string? SshHelpContext(ApAgentFleetEntry e, string? error) =>
+        !SshFailureSummary.IsConnectionFailure(error) ? null : e.IsGateway ? "gateway" : "devices";
 
     /// <summary>The AP a deploy-failure message names, so it clears once that AP is running.</summary>
     private string? _messageMac;
@@ -947,6 +979,7 @@
             {
                 ShowMessage($"Deploying to {entry.DeviceName} failed: {result.Error}", "danger");
                 _messageMac = mac;
+                _messageSshContext = SshHelpContext(entry, result.Error);
             }
         }
         catch (Exception ex)
@@ -1040,6 +1073,7 @@
             if (!result.Success)
             {
                 ShowMessage($"Removing the AP Agent from {entry.DeviceName} failed: {result.Error}", "danger");
+                _messageSshContext = SshHelpContext(entry, result.Error);
             }
             else if (_siteEnabled && entry.Enabled)
             {
@@ -1058,8 +1092,11 @@
         await RefreshFleetAsync();
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _refreshTimer?.Dispose();
     }

@@ -26,6 +26,7 @@ public class SiteSwitchUrlTests
     [InlineData("/monitoring?tab=devices&device=aa:bb:cc:dd:ee:ff&at=1700000000000", "/monitoring?tab=devices&at=1700000000000")]
     [InlineData("/monitoring?tab=sfp&sfp=m1", "/monitoring?tab=sfp")]
     [InlineData("/monitoring?tab=setup&mifip=192.0.2.1&mitype=cm", "/monitoring?tab=setup&mitype=cm")]
+    [InlineData("/monitoring?tab=setup&mifip=192.0.0.1&mitype=wmodem&miwan=WAN2", "/monitoring?tab=setup&mitype=wmodem")]
     // Network Tools: the probe host is the same everywhere, the vantage is not.
     [InlineData("/network-tools?target=198.51.100.7&from=wan2", "/network-tools?target=198.51.100.7")]
     [InlineData("/network-tools?from=server&target=198.51.100.7&run=trace#run-a-probe", "/network-tools?target=198.51.100.7#run-a-probe")]
@@ -36,6 +37,8 @@ public class SiteSwitchUrlTests
     [InlineData("/client-dashboard?ip=192.0.2.10&range=24h", "/client-dashboard?range=24h")]
     [InlineData("/client-dashboard?ip=192.0.2.10&wan=wan2#speed", "/client-dashboard#speed")]
     [InlineData("/alerts?tab=active&alert=12", "/alerts?tab=active")]
+    [InlineData("/alerts?tab=rules&rule=42", "/alerts?tab=rules")]
+    [InlineData("/audit?finding=0123456789abcdef", "/audit")]
     [InlineData("/speedtest?result=5", "/speedtest")]
     // Live Traffic: clients, routes, resolvers, and LAN-device destinations go; apps and internet destinations stay.
     [InlineData("/monitoring/live-traffic?not-app=ICMP&client=NAS&route=Fiber%20WAN&not-resolver=Gateway",

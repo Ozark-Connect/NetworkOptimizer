@@ -1780,6 +1780,9 @@
         _canConfigure = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteAdmin)).Succeeded;
 
+        // Disposed while the load awaited: registering now would replace the callback of the page that is open.
+        if (_disposed) return;
+
         PtrState.RefreshCallback = () => LoadHistory();
         PtrState.NotifyStateChanged = StateHasChanged;
 
@@ -1858,7 +1861,7 @@
     /// </summary>
     private void StartAgentStatusPolling()
     {
-        if (SiteContext.IsDefault) return;
+        if (_disposed || SiteContext.IsDefault) return;
         _agentStatusTimer = new System.Threading.Timer(async _ =>
         {
             try
@@ -3017,6 +3020,7 @@
 
     private void StartProgressTimer(int durationSeconds = 0)
     {
+        if (_disposed) return;
         testStartTime = DateTime.UtcNow;
         testDurationSeconds = durationSeconds > 0 ? durationSeconds : 10;
         testProgressPercent = 0;
@@ -3114,8 +3118,11 @@
         }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         progressTimer?.Dispose();
         _agentStatusTimer?.Dispose();
         _agentStatusTimer = null;

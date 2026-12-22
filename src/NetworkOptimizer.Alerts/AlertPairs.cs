@@ -17,6 +17,7 @@ public static class AlertPairs
         ["monitoring.wan_outage"] = "monitoring.wan_recovered",
         ["monitoring.wan_outage_partial"] = "monitoring.wan_recovered",
         ["monitoring.health_check_failed"] = "monitoring.health_check_recovered",
+        ["monitoring.ap_agent_deploy_failed"] = "monitoring.ap_agent_recovered",
         ["wan.link_speed_degraded"] = "wan.link_speed_recovered",
         // LAN Health: one alert per link, keyed by the link id.
         ["monitoring.link_flapping"] = "monitoring.link_stable",

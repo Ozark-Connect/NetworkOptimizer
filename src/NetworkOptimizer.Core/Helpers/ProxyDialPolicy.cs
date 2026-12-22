@@ -6,8 +6,8 @@ namespace NetworkOptimizer.Core.Helpers;
 /// <summary>
 /// Address-scope policy for the on-site agent's tunnel TCP proxy: decides whether a
 /// proxy dial target is inside the allowed scope. The default policy admits only
-/// site-local addresses (RFC1918, IPv6 unique-local, IPv6 link-local) and is
-/// hardcoded so a compromised central server cannot widen it over the tunnel - the
+/// site-local addresses (RFC1918, IPv6 unique-local, IPv6 link-local, and 192.0.0.0/29, where a
+/// cellular modem on a gateway WAN port answers) and is hardcoded so a compromised central server cannot widen it over the tunnel - the
 /// tunnel carries no message that reaches this policy. An operator can replace the
 /// default with an explicit CIDR/host list via agent.json ("proxyAllowedCidrs"),
 /// which is both the narrowing knob (pin to a management VLAN) and the only escape
@@ -22,7 +22,7 @@ public sealed class ProxyDialPolicy
         _pinnedCidrs = pinnedCidrs;
     }
 
-    /// <summary>The built-in default: RFC1918, IPv6 unique-local, and IPv6 link-local only.</summary>
+    /// <summary>The built-in default: RFC1918, IPv6 unique-local, IPv6 link-local, and 192.0.0.0/29 only.</summary>
     public static ProxyDialPolicy SiteLocal { get; } = new(null);
 
     /// <summary>Whether this is the built-in site-local default (no operator pin).</summary>
@@ -90,8 +90,10 @@ public sealed class ProxyDialPolicy
         if (_pinnedCidrs != null)
             return _pinnedCidrs.Any(cidr => NetworkUtilities.IsIpInSubnet(ip, cidr));
 
+        // 192.0.0.0/29 (RFC 7335) is never routed: only the gateway on that link reaches it.
         return NetworkUtilities.IsRfc1918(ip)
             || NetworkUtilities.IsIPv6UniqueLocal(ip)
-            || ip.IsIPv6LinkLocal;
+            || ip.IsIPv6LinkLocal
+            || NetworkUtilities.IsIpv4ServiceContinuityAddress(ip.ToString());
     }
 }

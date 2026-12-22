@@ -1508,6 +1508,7 @@
         try
         {
             await Task.Delay(delay);
+            if (_disposed) return;
             var aps = await WiFiService.GetAccessPointsAsync(forceRefresh: true);
             await InvokeAsync(() =>
             {
@@ -1655,8 +1656,11 @@
         StateHasChanged();
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         MeshRepairs.Changed -= OnMeshRepairChanged;
         _mapPollTimer?.Dispose();
         ConnectionService.OnConnectionChanged -= OnConnectionChanged;

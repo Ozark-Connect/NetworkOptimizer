@@ -80,13 +80,20 @@
     {
         if (!firstRender) return;
         await RefreshAsync();
+        if (_disposed) return;
         // An upgrade restarts the agent, so its reconnect is when the banner can change.
         TunnelRegistry.AgentConnected += OnAgentConnected;
     }
 
     private void OnAgentConnected(int agentId) => _ = InvokeAsync(RefreshAsync);
 
-    public void Dispose() => TunnelRegistry.AgentConnected -= OnAgentConnected;
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        _disposed = true;
+        TunnelRegistry.AgentConnected -= OnAgentConnected;
+    }
 
     private async Task RefreshAsync()
     {
