@@ -334,6 +334,9 @@
         _canOperate = AuthState is null
             || (await Authz.AuthorizeAsync((await AuthState).User, SiteContext.Slug, Policies.SiteOperator)).Succeeded;
 
+        // Disposed while the load awaited: registering now would replace the callback of the page that is open.
+        if (_disposed) return;
+
         PtrState.RefreshCallback = () => RefreshData();
         PtrState.NotifyStateChanged = StateHasChanged;
 
@@ -444,6 +447,7 @@
             await UpnpNotes.SaveNoteAsync(hostIp, port, protocol, trimmedNote);
             savedNotes.Add(noteKey);
 
+            if (_disposed) return;
             // Clear "Saved" indicator after 2 seconds using timer
             if (_noteSavedTimers.TryGetValue(noteKey, out var existingSavedTimer))
             {
@@ -584,13 +588,17 @@
         {
             autoRefreshTimer = new System.Threading.Timer(async _ =>
             {
-                await InvokeAsync(async () =>
+                try
                 {
-                    if (autoRefresh && ConnectionService.IsConnected)
+                    await InvokeAsync(async () =>
                     {
-                        await RefreshData();
-                    }
-                });
+                        if (autoRefresh && ConnectionService.IsConnected)
+                        {
+                            await RefreshData();
+                        }
+                    });
+                }
+                catch { /* prevent timer death */ }
             }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
         }
         else

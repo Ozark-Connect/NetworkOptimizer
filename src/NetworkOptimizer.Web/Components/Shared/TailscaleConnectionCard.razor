@@ -163,6 +163,9 @@
             // Below Site Admin the read is refused; the card is Settings-only and shows its defaults.
             return;
         }
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+
         // The status lines follow agents that connect, or a device count that changes, while the card is open.
         _poll = new System.Threading.Timer(async _ =>
         {
@@ -183,7 +186,13 @@
     private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(10);
     private System.Threading.Timer? _poll;
 
-    public void Dispose() => _poll?.Dispose();
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _poll?.Dispose();
+    }
 
     private void Load(TailscaleSettings s)
     {

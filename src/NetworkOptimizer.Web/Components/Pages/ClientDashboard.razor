@@ -1917,6 +1917,9 @@
 
         // Note: initial GPS request happens in OnAfterRenderAsync (needs JS interop)
 
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+
         // VPN clients (Tailscale/Teleport/remote-user VPN) have no UniFi identity to poll
         // and no L2 trace, so skip the signal/trace poll (it would fail and trip the
         // connection banner). But new speed-test results should still appear live, so run
@@ -2366,6 +2369,7 @@
     /// </summary>
     private void StartSiteIdentityRetry()
     {
+        if (_disposed) return;
         var deadline = DateTime.UtcNow.AddSeconds(30);
         _identityRetryTimer = new System.Threading.Timer(async _ =>
         {
@@ -4286,6 +4290,7 @@
     {
         try
         {
+            if (_disposed) return;
             _dotNetRef ??= DotNetObjectReference.Create(this);
 
             // Register a named JS function, then call it with the DotNetObjectReference
@@ -4301,6 +4306,9 @@
                 "); }");
 
             _gpsWatcherId = await JS.InvokeAsync<int?>("__startGpsWatcher", _dotNetRef);
+            // DisposeAsync had no id to clear while this call was in flight.
+            if (_disposed && _gpsWatcherId is { } id)
+                await JS.InvokeVoidAsync("eval", $"navigator.geolocation.clearWatch({id})");
         }
         catch
         {

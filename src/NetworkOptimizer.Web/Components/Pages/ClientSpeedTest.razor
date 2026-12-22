@@ -932,6 +932,9 @@
         await LoadHistory();
         await LoadApMarkers();
 
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
+
         // Start polling for new results every 5 seconds
         _pollTimer = new System.Threading.Timer(async _ =>
         {
@@ -1342,8 +1345,11 @@
         }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         _pollTimer?.Dispose();
     }
 }

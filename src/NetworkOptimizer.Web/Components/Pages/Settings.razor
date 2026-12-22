@@ -5214,6 +5214,9 @@
             _sites = await SiteManagement.GetSitesAsync();
             await LoadAgentsAsync();
 
+            // Disposed while the load awaited: a timer started now would never be stopped.
+            if (_disposed) return;
+
             // Keep the Sites table's agent status current while the page is open -
             // without this the Status column is a page-load snapshot and disagrees
             // with the site dropdown / All Sites page after an agent comes or goes.
@@ -5287,8 +5290,11 @@
         }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         if (_sectionSave != null)
             _ = _sectionSave.InvokeVoidAsync("unmount").AsTask().ContinueWith(_ => _sectionSave.DisposeAsync().AsTask());
         DisposeTimers(_clientSpeedTestTargetDebounce);
@@ -5899,6 +5905,7 @@
         _clientSpeedTestTargetSaving.Remove(site.Id);
         _clientSpeedTestTargetSaved.Add(site.Id);
         StateHasChanged();
+        if (_disposed) return;
         RestartTimer(_clientSpeedTestTargetSavedTimers, site.Id, 2000, () => InvokeAsync(() =>
         {
             _clientSpeedTestTargetSaved.Remove(site.Id);
@@ -6499,6 +6506,8 @@
         await LoadMonitoringSettings();
         await LoadMapboxToken();
         await LoadScheduledBackup();
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
         SiteChangeNotifier.SitesChanged += OnSiteRegistryChanged;
 
         if (_multiSiteEnabled)

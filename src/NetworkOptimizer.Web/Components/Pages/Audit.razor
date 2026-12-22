@@ -1076,6 +1076,9 @@
         _canAdmin = (await Authz.AuthorizeAsync(
             user, SiteContext.Slug, NetworkOptimizer.Web.Services.Authorization.Policies.SiteAdmin)).Succeeded;
 
+        // Disposed while the load awaited: registering now would replace the callback of the page that is open.
+        if (_disposed) return;
+
         PtrState.RefreshCallback = async () => { if (hasResults) await RunAudit(); };
         PtrState.NotifyStateChanged = StateHasChanged;
 
@@ -1725,6 +1728,7 @@
     /// <summary>Shows "Saved" beside a network's control for two seconds.</summary>
     private void FlashSaved(Dictionary<string, bool> saved, Dictionary<string, System.Timers.Timer> timers, string networkId)
     {
+        if (_disposed) return;
         saved[networkId] = true;
         StateHasChanged();
 
@@ -1759,8 +1763,11 @@
         catch { /* circuit may be tearing down */ }
     });
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         ConnectionService.OnConnectionChanged -= HandleConnectionChanged;
         foreach (var timer in _purposeSavedTimers.Values)
         {

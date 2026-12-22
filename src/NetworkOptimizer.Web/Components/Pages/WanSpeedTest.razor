@@ -1031,6 +1031,9 @@
             StartPolling();
         }
 
+        // Disposed while the load awaited: a handler added now would never be removed.
+        if (_disposed) return;
+
         // Subscribe to path analysis completion to refresh UI
         WanSpeedTestService.OnPathAnalysisComplete += OnPathAnalysisComplete;
         GatewayWanTestService.OnPathAnalysisComplete += OnPathAnalysisComplete;
@@ -1044,6 +1047,7 @@
     // resolve on their own here; the console-up hook re-arms it once the connection lands.
     private void StartIspHealthRefresh()
     {
+        if (_disposed) return;
         var snapshot = IspHealthService.GetCachedScore();
         if (snapshot.Status != IspHealthStatus.Computing)
             return;
@@ -1210,7 +1214,7 @@
     /// </summary>
     private void StartAgentStatusPolling()
     {
-        if (SiteContext.IsDefault) return;
+        if (_disposed || SiteContext.IsDefault) return;
         _agentStatusTimer = new System.Threading.Timer(async _ =>
         {
             try
@@ -2461,6 +2465,8 @@
     private void StartPolling()
     {
         StopPolling();
+        // Disposed while the load awaited: a timer started now would never be stopped.
+        if (_disposed) return;
         _pollTimer = new System.Threading.Timer(async _ =>
         {
             try
@@ -2728,8 +2734,11 @@
         });
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         StopPolling();
         _agentStatusTimer?.Dispose();
         _agentStatusTimer = null;
