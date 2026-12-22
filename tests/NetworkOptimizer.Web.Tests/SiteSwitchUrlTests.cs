@@ -37,6 +37,7 @@ public class SiteSwitchUrlTests
     [InlineData("/client-dashboard?ip=192.0.2.10&range=24h", "/client-dashboard?range=24h")]
     [InlineData("/client-dashboard?ip=192.0.2.10&wan=wan2#speed", "/client-dashboard#speed")]
     [InlineData("/alerts?tab=active&alert=12", "/alerts?tab=active")]
+    [InlineData("/alerts?tab=rules&rule=42", "/alerts?tab=rules")]
     [InlineData("/speedtest?result=5", "/speedtest")]
     // Live Traffic: clients, routes, resolvers, and LAN-device destinations go; apps and internet destinations stay.
     [InlineData("/monitoring/live-traffic?not-app=ICMP&client=NAS&route=Fiber%20WAN&not-resolver=Gateway",

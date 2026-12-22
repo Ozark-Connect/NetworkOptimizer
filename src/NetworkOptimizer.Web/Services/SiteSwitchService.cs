@@ -81,7 +81,7 @@ public class SiteSwitchService
         ["/network-tools"] = ["from", "run"],
         ["/wifi-optimizer"] = ["client", "ap", "edge"],
         ["/client-dashboard"] = ["ip", "mac"],
-        ["/alerts"] = ["alert"],
+        ["/alerts"] = ["alert", "rule"],
         ["/speedtest"] = ["result"],
         ["/wan-speedtest"] = ["result"],
         ["/client-speedtest"] = ["result"],
