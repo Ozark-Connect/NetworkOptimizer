@@ -1140,6 +1140,8 @@
         if (_highlightTarget is { } target && hasResults)
         {
             _highlightTarget = null;
+            // Past ScrollRestoration's scroll to the top, 50 ms after arriving from another page.
+            await Task.Delay(300);
             if (target == "issues-found")
                 await JSRuntime.InvokeVoidAsync("noHighlightTarget", target);
             else
