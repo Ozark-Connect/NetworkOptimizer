@@ -18,9 +18,18 @@ or automatic retry. A client can refuse and stay connected. A successful reply
 confirms that hostapd accepted the request; the event stream supplies evidence of
 any actual move separately.
 
-MLO steering, Change Band, native own-report construction and native bounce
-guards are outside this operation. The existing ubus backend retains its own
-request and guard behavior.
+MLO steering, Change Band and native bounce guards are outside this operation.
+The existing ubus backend retains its own request and guard behavior.
+
+## Own neighbor reports
+
+From contract 38, `/neighbors` also answers on these APs, so they can be the
+destination of a move from either backend. Their hostapd is built without ubus and
+their configuration leaves neighbor reports off (`SHOW_NEIGHBOR` answers `FAIL`),
+so the agent builds each VAP's report from one `STATUS` reply and `GET_CONFIG`.
+The result matches the element hostapd emits on U7 access points byte for byte,
+except the Radio Measurement capability bit, which is left clear. A VAP that is not
+enabled, or whose channel, frequency, width and center disagree, reports nothing.
 
 ## Capability and compatibility
 
