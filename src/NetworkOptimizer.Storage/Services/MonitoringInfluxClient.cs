@@ -1472,9 +1472,10 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
 
     /// <summary>Rolls one hour of client_wan windows into the longterm bucket: a pure per-series
     /// sum (the deltas were differenced at the source), plus the summed coverage seconds.</summary>
-    public async Task<int> RollupClientWanUsageHourAsync(DateTime hourStart, CancellationToken ct = default)
+    public async Task<int> RollupClientWanUsageHourAsync(RollupUnit unit, CancellationToken ct = default)
     {
-        if (!IsConfigured || string.IsNullOrEmpty(_longtermBucket)) return 0;
+        ThrowIfCannotRoll();
+        var hourStart = unit.Start;
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(hourStart)}, stop: {ToFluxInstant(hourStart.AddHours(1))})
   |> filter(fn: (r) => r._measurement == ""client_wan"")
@@ -1486,7 +1487,7 @@ public partial class MonitoringInfluxClient : IAsyncDisposable
   |> reduce(fn: (r, accumulator) => ({{down: accumulator.down + r.down_bytes, up: accumulator.up + r.up_bytes, cov: accumulator.cov + r.window_seconds}}), identity: {{down: 0, up: 0, cov: 0}})
   |> group()";
         var written = 0;
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows: true))
         {
             var mac = record.GetValueByKey("client_mac") as string;
             if (string.IsNullOrEmpty(mac)) continue;
@@ -5376,9 +5377,10 @@ union(tables: [means, chan])
     // every client on one radio shares that timestamp, so without the tag they are one point.
 
     /// <summary>Rolls one hour of every wireless client's counters into the longterm bucket.</summary>
-    public async Task<int> RollupWifiClientUsageHourAsync(DateTime hourStart, CancellationToken ct = default)
+    public async Task<int> RollupWifiClientUsageHourAsync(RollupUnit unit, CancellationToken ct = default)
     {
-        if (!IsConfigured || string.IsNullOrEmpty(_longtermBucket)) return 0;
+        ThrowIfCannotRoll();
+        var hourStart = unit.Start;
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(hourStart - RollupLeadIn)}, stop: {ToFluxInstant(hourStart.AddHours(1))})
   |> filter(fn: (r) => r._measurement == ""wifi_client"")
@@ -5394,7 +5396,7 @@ union(tables: [means, chan])
   |> reduce(fn: (r, accumulator) => ({{to: accumulator.to + r.tx_bytes, from: accumulator.from + r.rx_bytes, device_mac: r.device_mac, band: r.band}}), identity: {{to: 0, from: 0, device_mac: """", band: """"}})
   |> group()";
         var written = 0;
-        foreach (var (mac, total) in await ReadClientTotalsBySourceAsync(flux, ct))
+        foreach (var (mac, total) in await ReadClientTotalsBySourceAsync(flux, ct, refusalThrows: true))
         {
             if (total.ToClientBytes == 0 && total.FromClientBytes == 0) continue;
             var point = PointData.Measurement("wifi_client")
@@ -5418,11 +5420,11 @@ union(tables: [means, chan])
     /// wrote for takes the agent's total alone - the console's stray samples overlap it and would
     /// count the WAN part twice; a client only the console wrote for keeps the console's.
     /// </summary>
-    private async Task<Dictionary<string, SourcedClientTotal>> ReadClientTotalsBySourceAsync(string flux, CancellationToken ct)
+    private async Task<Dictionary<string, SourcedClientTotal>> ReadClientTotalsBySourceAsync(string flux, CancellationToken ct, bool refusalThrows = false)
     {
         var agent = new Dictionary<string, SourcedClientTotal>(StringComparer.OrdinalIgnoreCase);
         var console = new Dictionary<string, SourcedClientTotal>(StringComparer.OrdinalIgnoreCase);
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows))
         {
             var mac = NormalizeMac(record.GetValueByKey("client_mac") as string ?? "");
             if (mac.Length == 0) continue;
@@ -5441,9 +5443,10 @@ union(tables: [means, chan])
     }
 
     /// <summary>Rolls one hour of every switch port's counters into the longterm bucket.</summary>
-    public async Task<int> RollupPortUsageHourAsync(DateTime hourStart, CancellationToken ct = default)
+    public async Task<int> RollupPortUsageHourAsync(RollupUnit unit, CancellationToken ct = default)
     {
-        if (!IsConfigured || string.IsNullOrEmpty(_longtermBucket)) return 0;
+        ThrowIfCannotRoll();
+        var hourStart = unit.Start;
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(hourStart - RollupLeadIn)}, stop: {ToFluxInstant(hourStart.AddHours(1))})
   |> filter(fn: (r) => r._measurement == ""interface_counters"")
@@ -5461,7 +5464,7 @@ union(tables: [means, chan])
   |> reduce(fn: (r, accumulator) => ({{in_: accumulator.in_ + r.bytes_in, out: accumulator.out + r.bytes_out}}), identity: {{in_: 0, out: 0}})
   |> group()";
         var written = 0;
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows: true))
         {
             var deviceMac = record.GetValueByKey("device_mac") as string;
             var ifName = record.GetValueByKey("if_name") as string;
@@ -5499,7 +5502,7 @@ union(tables: [means, chan])
   |> keep(columns: [""_time""])
   |> group()
   |> max(column: ""_time"")";
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows: true))
         {
             var t = record.GetTimeInDateTime();
             if (t != null) return ToUtc(t.Value);
@@ -5522,7 +5525,7 @@ union(tables: [means, chan])
   |> keep(columns: [""_time""])
   |> group()
   |> min(column: ""_time"")";
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows: true))
         {
             var t = record.GetTimeInDateTime();
             if (t != null) return ToUtc(t.Value);
@@ -6219,9 +6222,10 @@ union(tables: [
     /// Rolls one UTC day of wifi_client agent rows into the longterm bucket. The pivot runs before
     /// any aggregation, which is what makes a row's client and its readings the same client.
     /// </summary>
-    public async Task<int> RollupWifiClientDayAsync(DateTime dayStart, CancellationToken ct = default)
+    public async Task<int> RollupWifiClientDayAsync(RollupUnit unit, CancellationToken ct = default)
     {
-        if (!IsConfigured || string.IsNullOrEmpty(_longtermBucket)) return 0;
+        ThrowIfCannotRoll();
+        var dayStart = unit.Start;
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(dayStart)}, stop: {ToFluxInstant(dayStart.AddDays(1))})
   |> filter(fn: (r) => r._measurement == ""wifi_client"")
@@ -6243,7 +6247,7 @@ union(tables: [
      )
   |> group()";
         var written = 0;
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows: true))
         {
             if (record.GetValueByKey("client_mac") is not string mac || mac.Length == 0) continue;
             if (record.GetValueByKey("band") is not string band || band.Length == 0) continue;
@@ -6290,7 +6294,7 @@ union(tables: [
   |> keep(columns: [""_time""])
   |> group()
   |> {edge}(column: ""_time"")";
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows: true))
         {
             var t = record.GetTimeInDateTime();
             if (t != null) return ToUtc(t.Value);
@@ -6367,9 +6371,15 @@ union(tables: [
         return bands;
     }
 
+    /// <summary>
+    /// Runs a query. A refused one (401, 404) reads as no data, which suits a chart. A rollup passes
+    /// <paramref name="refusalThrows"/>: "no data" there marks the hour as rolled for good. A 400 still reads as no
+    /// data: the same query fails the same way each time, so throwing would stop the rollup at that hour.
+    /// </summary>
     private async IAsyncEnumerable<InfluxDB.Client.Core.Flux.Domain.FluxRecord> QueryFluxAsync(
         string flux,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default,
+        bool refusalThrows = false)
     {
         if (_client == null || string.IsNullOrEmpty(_org)) yield break;
 
@@ -6385,12 +6395,20 @@ union(tables: [
             or InfluxDB.Client.Core.Exceptions.UnauthorizedException)
         {
             LogQueryFailure(ex);
+            if (refusalThrows && ex is not InfluxDB.Client.Core.Exceptions.BadRequestException) throw;
             yield break;
         }
 
         foreach (var table in tables)
             foreach (var record in table.Records)
                 yield return record;
+    }
+
+    /// <summary>A rollup that cannot read or write must fail: returning 0 would mark its unit as rolled.</summary>
+    private void ThrowIfCannotRoll()
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(_longtermBucket))
+            throw new InvalidOperationException("InfluxDB is not configured for rollups.");
     }
 
     /// <summary>

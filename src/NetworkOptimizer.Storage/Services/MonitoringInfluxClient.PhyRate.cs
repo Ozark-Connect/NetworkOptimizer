@@ -41,9 +41,10 @@ public partial class MonitoringInfluxClient
     /// width), active clients only, signal at or above <see cref="PhySignalFloorDbm"/>. A client whose width
     /// changed inside the hour keeps the samples at its most common width.
     /// </summary>
-    public async Task<int> RollupWifiClientPhyHourAsync(DateTime hourStart, CancellationToken ct = default)
+    public async Task<int> RollupWifiClientPhyHourAsync(RollupUnit unit, CancellationToken ct = default)
     {
-        if (!IsConfigured || string.IsNullOrEmpty(_longtermBucket)) return 0;
+        ThrowIfCannotRoll();
+        var hourStart = unit.Start;
         var flux = $@"from(bucket: {FluxLiteral.Quote(_bucket)})
   |> range(start: {ToFluxInstant(hourStart)}, stop: {ToFluxInstant(hourStart.AddHours(1))})
   |> filter(fn: (r) => r._measurement == ""wifi_client"" and (r.band == ""5ghz"" or r.band == ""6ghz""))
@@ -54,7 +55,7 @@ public partial class MonitoringInfluxClient
   |> group()";
 
         var samples = new Dictionary<(string Ap, string Band, string Client), List<(int Width, int? Channel, double Signal, double Tx)>>();
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows: true))
         {
             if (record.GetValueByKey("client_mac") is not string client || client.Length == 0) continue;
             if (record.GetValueByKey("device_mac") is not string ap || ap.Length == 0) continue;
@@ -114,7 +115,7 @@ public partial class MonitoringInfluxClient
   |> keep(columns: [""_time""])
   |> group()
   |> {edge}(column: ""_time"")";
-        await foreach (var record in QueryFluxAsync(flux, ct))
+        await foreach (var record in QueryFluxAsync(flux, ct, refusalThrows: true))
         {
             var t = record.GetTimeInDateTime();
             if (t != null) return ToUtc(t.Value);
