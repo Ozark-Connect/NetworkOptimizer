@@ -10306,6 +10306,15 @@ a.path-hop.hop-clickable:hover {
     vertical-align: -3px;
 }
 
+.alert > .tooltip-icon {
+    position: relative;
+    top: -1px;
+}
+
+.metric-value > .tooltip-icon-sm {
+    vertical-align: 3px;
+}
+
 .result-speeds > .tooltip-icon {
     position: relative;
     top: -2px;
