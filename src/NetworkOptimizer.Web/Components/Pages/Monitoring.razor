@@ -6145,6 +6145,7 @@
 
     private void DebounceSfpChartRemount()
     {
+        if (_disposed) return;
         _sfpChartDebounce?.Dispose();
         _sfpChartDebounce = new System.Threading.Timer(async _ =>
         {
