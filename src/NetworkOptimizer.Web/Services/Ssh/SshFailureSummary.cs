@@ -60,6 +60,37 @@ public static class SshFailureSummary
         sshOutput?.Contains("established connection was aborted", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>
+    /// Whether an error came from the SSH connection itself (login, reach, timeout, or a cut session), which
+    /// credentials, firewall rules, or IPS can explain. False for a command that ran and failed, and for a site
+    /// waiting on its On-Site Agent. The text may carry a caller's lead sentence before the SSH layer's own.
+    /// </summary>
+    public static bool IsConnectionFailure(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error)) return false;
+
+        // The AP Agent's health probe failing through the site's agent: its HTTP port, not SSH.
+        if (error.Contains("on-site agent", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("site's agent could not reach", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return ConnectionFailureMarkers.Any(m => error.Contains(m, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// SshClientService's prefixes, then the SSH.NET and socket texts that reach callers without one. Never a bare
+    /// "timed out" or "permission denied": a command's own output says those too.
+    /// </summary>
+    private static readonly string[] ConnectionFailureMarkers =
+    [
+        "Authentication failed", "Connection failed:", "Command timed out:", "SSH command failed",
+        "credentials not configured", "credentials are not configured", "SSH access is disabled",
+        "Permission denied (", "identification string", "failed to establish within", "operation has timed out",
+        "connection was aborted", "Connection timed out", "Connection refused", "actively refused",
+        "Connection reset", "No route to host", "Network is unreachable", "unreachable network",
+        "unreachable host", "Host is down", "did not properly respond",
+    ];
+
+    /// <summary>
     /// The first line of a message, capped. Command output can run to pages, and the UI shows
     /// this inline.
     /// </summary>

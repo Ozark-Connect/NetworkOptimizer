@@ -242,6 +242,9 @@ public sealed class ApAgentFleetEntry
     /// <summary>The AP's management address.</summary>
     public string Host { get; set; } = "";
 
+    /// <summary>Whether this is the site gateway's built-in Wi-Fi, which takes Gateway SSH rather than Device SSH.</summary>
+    public bool IsGateway { get; set; }
+
     /// <summary>Whether the console reports the AP as connected right now.</summary>
     public bool DeviceOnline { get; set; }
 
