@@ -125,11 +125,16 @@ public class ComponentDisposalTests
         protected override void NavigateToCore(string uri, NavigationOptions options) { }
     }
 
-    private static readonly Regex Method = new(@"^    (?:public|private|protected|internal)\b.*\)\s*$", RegexOptions.Compiled);
+    private static readonly Regex Method = new(
+        @"^    (?:public|private|protected|internal)\b[^=;(]*?\b(?<name>\w+)(?:<[^>]*>)?\(", RegexOptions.Compiled);
+    private static readonly Regex Call = new(@"(?<![\w.])(?<name>\w+)\(", RegexOptions.Compiled);
     private static readonly Regex Await = new(@"\bawait\b", RegexOptions.Compiled);
     // A field timer, or a handler added to an injected service's event.
     private static readonly Regex Start = new(
         @"^\s*_?\w+ (?:\?\?)?= new (?:System\.(?:Threading|Timers)\.)?Timer\(|^\s*_?\w+\.\w+ \+= \w+;", RegexOptions.Compiled);
+
+    // One-shot saves of the user's last edit. Never require the check here: it would drop that edit when the page closes.
+    private static readonly HashSet<string> SavesTheLastEdit = ["DebounceSaveSlider"];
 
     [Fact]
     public void Components_CheckDisposed_BeforeStartingATimerOrAddingAHandlerAfterAnAwait()
@@ -156,27 +161,74 @@ public class ComponentDisposalTests
         Assert.Empty(Unguarded(Page("        if (_disposed) return;")));
     }
 
-    /// <summary>Line numbers that start something after an await with no disposed check since it.</summary>
+    [Fact]
+    public void Scan_FollowsHelpersThatStartATimer()
+    {
+        string[] Page(string callerGuard, string helperGuard) =>
+        [
+            "    protected override async Task OnInitializedAsync()", "    {", "        Outer();",
+            "        await LoadAsync();", callerGuard, "        Outer();", "        Arrow();", "    }",
+            "    private void Outer()", "    {", "        Inner();", "    }",
+            "    private void Inner()", "    {", helperGuard, "        _timer = new Timer(Tick, null, 0, 1);", "    }",
+            "    private void Arrow() => Service.Changed += OnChanged;",
+        ];
+        const string guard = "        if (_disposed) return;";
+        Assert.Equal([6, 7], Unguarded(Page("", "")));
+        Assert.Equal([7], Unguarded(Page("", guard)));
+        Assert.Empty(Unguarded(Page(guard, "")));
+    }
+
+    /// <summary>
+    /// Line numbers that start something after an await with no disposed check since it, directly or through the
+    /// component's own methods.
+    /// </summary>
     private static List<int> Unguarded(string[] lines)
     {
-        var found = new List<int>();
-        var (inAsync, awaited) = (false, false);
+        var methods = new List<(string Name, int From, int To)>();
         for (var i = 0; i < lines.Length; i++)
         {
+            if (Method.Match(lines[i]) is not { Success: true } match) continue;
+            if (methods.Count > 0) methods[^1] = methods[^1] with { To = i };
+            methods.Add((match.Groups["name"].Value, i, lines.Length));
+        }
+
+        // A method that starts something with no check of its own passes that duty to its callers, at any depth.
+        var starters = new HashSet<string>();
+        while (methods.Where(m => !starters.Contains(m.Name) && !SavesTheLastEdit.Contains(m.Name) && Scan(lines, m.From, m.To, true, starters).Count > 0)
+                   .Select(m => m.Name).ToList() is { Count: > 0 } more)
+            starters.UnionWith(more);
+
+        return methods.SelectMany(m => Scan(lines, m.From, m.To, false, starters)).ToList();
+    }
+
+    private static List<int> Scan(string[] lines, int from, int to, bool awaited, HashSet<string> starters)
+    {
+        var found = new List<int>();
+        var isAsync = lines[from].Contains(" async ");
+        for (var i = from; i < to; i++)
+        {
             var line = lines[i];
-            if (Method.IsMatch(line)) (inAsync, awaited) = (line.Contains(" async "), false);
-            if (!inAsync) continue;
+            if (i == from)
+            {
+                // Only an expression body has code on the declaration line.
+                var arrow = line.IndexOf("=>", StringComparison.Ordinal);
+                if (arrow < 0) continue;
+                line = line[(arrow + 2)..];
+            }
+            if (line.TrimStart().StartsWith("//")) continue;
             if (line.Contains("_disposed")) awaited = false;
-            if (awaited && Start.IsMatch(line)) found.Add(i + 1);
+            var direct = line.Split("=>")[0];
+            if (awaited && (Start.IsMatch(line) || Call.Matches(direct).Any(c => starters.Contains(c.Groups["name"].Value))))
+                found.Add(i + 1);
 
             // A callback's awaits run later, not on the way to the next statement: skip its body.
-            if (line.TrimEnd().EndsWith("=>") && i + 1 < lines.Length && lines[i + 1].Trim() == "{")
+            if (line.TrimEnd().EndsWith("=>") && i + 1 < to && lines[i + 1].Trim() == "{")
             {
                 var close = lines[i + 1].TrimEnd()[..^1] + "}";
                 i += 2;
-                while (i < lines.Length && !lines[i].StartsWith(close, StringComparison.Ordinal)) i++;
+                while (i < to && !lines[i].StartsWith(close, StringComparison.Ordinal)) i++;
             }
-            else if (Await.IsMatch(line.Split("=>")[0]) && !line.TrimStart().StartsWith("//")) awaited = true;
+            else if (isAsync && Await.IsMatch(direct)) awaited = true;
         }
         return found;
     }
