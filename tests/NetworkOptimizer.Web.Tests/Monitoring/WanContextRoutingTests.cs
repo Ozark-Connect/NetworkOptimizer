@@ -22,6 +22,29 @@ public class WanContextRoutingTests
     private const int PrimaryAgent = 1;
     private const int ContextAgent = 2;
 
+    // ---- The gateway an agent runs on --------------------------------------
+
+    [Theory]
+    [InlineData("198.51.100.7", "192.0.2.1")] // WAN address reported first
+    [InlineData("192.0.2.1", "198.51.100.7")]
+    public void OwnGateway_IsSkippedWhicheverAddressTheAgentReportsFirst(string first, string second)
+    {
+        AgentProbeResultSink.IsAgentsOwnGateway("192.0.2.1", agentOnGateway: true, new[] { first, second })
+            .Should().BeTrue();
+    }
+
+    [Fact]
+    public void OwnGateway_LeavesOtherTargetsAndOffGatewayAgentsAlone()
+    {
+        AgentProbeResultSink.IsAgentsOwnGateway("192.0.2.20", agentOnGateway: true, new[] { "198.51.100.7", "192.0.2.1" })
+            .Should().BeFalse();
+        AgentProbeResultSink.IsAgentsOwnGateway("192.0.2.1", agentOnGateway: false, new[] { "192.0.2.50" })
+            .Should().BeFalse();
+        // An address two hosts can both hold, such as a container bridge, proves nothing off the gateway.
+        AgentProbeResultSink.IsAgentsOwnGateway("192.0.2.1", agentOnGateway: false, new[] { "192.0.2.1" })
+            .Should().BeFalse();
+    }
+
     // ---- Push composition -------------------------------------------------
 
     [Fact]
