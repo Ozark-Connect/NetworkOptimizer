@@ -147,6 +147,11 @@ public class AgentTunnelRegistry
 
     private static readonly TimeSpan ReconnectPoll = TimeSpan.FromMilliseconds(200);
 
+    /// <summary>Whether the agent holds an open tunnel, or lost one within <paramref name="window"/>.</summary>
+    public bool ConnectedWithin(int agentId, TimeSpan window) =>
+        IsConnected(agentId)
+        || (_lastTunnelActivity.TryGetValue(agentId, out var last) && DateTime.UtcNow - last < window);
+
     /// <summary>Whether the agent currently holds an open tunnel.</summary>
     public bool IsConnected(int agentId) => _connections.ContainsKey(agentId);
 

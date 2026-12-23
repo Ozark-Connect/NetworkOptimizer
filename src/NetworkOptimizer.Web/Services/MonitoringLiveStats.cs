@@ -496,6 +496,18 @@ public class MonitoringLiveStats
         return _targetStats.TryGetValue(targetId, out var v) ? v : null;
     }
 
+    /// <summary>
+    /// One target's live RTT and loss. Both null once the last probe is older than
+    /// <see cref="LiveReadingMaxAge"/>: a target nothing probes has no loss reading, not zero loss.
+    /// </summary>
+    public (double? RttAvgMs, double? LossPercent) GetTargetLatencyLive(string? targetId)
+    {
+        var stats = targetId == null ? null : GetTargetStats(targetId);
+        return stats == null || stats.LastUpdate < DateTime.UtcNow - LiveReadingMaxAge
+            ? (null, null)
+            : (stats.RttAvgMs, stats.LossPercent);
+    }
+
     /// <summary>Record the latest probe for a target. Called by the agent's latency tier.</summary>
     public void RecordTargetProbe(string targetId, double? rttAvgMs, double lossPercent, bool success, DateTime timestamp)
     {

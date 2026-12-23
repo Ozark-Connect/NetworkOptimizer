@@ -22,6 +22,9 @@ public static class MonitoringStatFormat
     public static string Rtt(double? ms) =>
         ms.HasValue ? (ms.Value >= 100 ? $"{ms.Value:0.0} ms" : $"{ms.Value:0.00} ms") : "-";
 
-    /// <summary>Loss as "0.0%". Zero is shown to the same precision - it is a reading, not an absence.</summary>
-    public static string Loss(double percent) => $"{percent:0.0}%";
+    /// <summary>
+    /// Loss as "0.0%", or "-" when nothing has been measured. Zero is shown to the same precision -
+    /// it is a reading, not an absence.
+    /// </summary>
+    public static string Loss(double? percent) => percent.HasValue ? $"{percent.Value:0.0}%" : "-";
 }
