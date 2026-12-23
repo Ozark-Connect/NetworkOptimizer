@@ -14,9 +14,13 @@ method and pairwise cipher the current one does. A mixed WPA2/WPA3 network is WP
 6 GHz: a client there can be offered 5 and 6 GHz, and a client on its 5 GHz only 5 GHz.
 Unknown metadata or a changed association causes a refusal before transmission.
 
-The request uses `disassoc_imminent=0`, `disassoc_timer=0`, `pref=1` and
-`abridged=0`. It starts no departure guard, reassociation ban, forced disconnect,
-or automatic retry. A client can refuse and stay connected. A successful reply
+The request uses `disassoc_imminent=1`, `disassoc_timer=0`, `pref=1` and
+`abridged=1` (contract 41; both flags were 0 before). It starts no departure guard,
+reassociation ban, forced disconnect, or automatic retry. A client can refuse and stay
+connected: the imminent flag is only a field in the request, and hostapd schedules a
+disconnect only for a nonzero timer. Without the flag, a phone on 5 GHz declined every
+request, even beside the offered access point. Never set the timer: a sleeping client
+that is disconnected may not rejoin. A successful reply
 confirms that hostapd accepted the request; the event stream supplies evidence of
 any actual move separately.
 
