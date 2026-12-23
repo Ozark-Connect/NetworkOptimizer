@@ -2129,7 +2129,8 @@ public partial class AuditService : IAuditScanService
                 DismissalScope = GetDismissalScope(issue),
                 NetworkId = GetMetadata(issue, Audit.Analyzers.IntrusionPreventionAnalyzer.NetworkIdKey) is { Length: > 0 } networkId ? networkId : null,
                 FixTarget = issue.Type == Audit.IssueTypes.ModemManagementExposed ? GetMetadata(issue, Audit.Analyzers.ModemAccessAnalyzer.AddressKey) : null,
-                Recommendation = issue.RecommendedAction ?? GetDefaultRecommendation(issue.Type),
+                Recommendation = AuditModels.PortManagementNote.Append(
+                    issue.RecommendedAction ?? GetDefaultRecommendation(issue.Type), issue, engineResult.Switches),
                 ActionHref = ActionHrefFor(issue, _siteContext.Slug),
                 ActionLabel = ActionHrefFor(issue, _siteContext.Slug) == null ? null : "Upgrade Agent",
                 // Context fields

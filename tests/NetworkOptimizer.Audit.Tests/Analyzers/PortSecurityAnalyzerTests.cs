@@ -639,8 +639,8 @@ public class PortSecurityAnalyzerTests
         // Create a placeholder switch first, then build ports referencing it
         var uxSwitch = new SwitchInfo
         {
-            Name = "Living Room UX7",
-            ModelName = "UX7",
+            Name = "Living Room UX",
+            ModelName = "UX",
             IsAccessPoint = true,
             IsGateway = false,
             Capabilities = new SwitchCapabilities { MaxCustomMacAcls = 16, SupportsIsolation = true }
@@ -670,7 +670,60 @@ public class PortSecurityAnalyzerTests
         switchWithPorts.HasUnmanageablePorts.Should().BeTrue();
         var result = _engine.AnalyzePorts(new List<SwitchInfo> { switchWithPorts }, networks);
 
-        result.Should().BeEmpty("UX7 in AP mode has unmanageable ports");
+        result.Should().BeEmpty("UX in AP mode has unmanageable ports");
+    }
+
+    [Fact]
+    public void AnalyzePorts_Ux7InApMode_AuditsDownlinkAndPointsToMobileApp()
+    {
+        // Port 1 is an unused trunk; port 2 is the wired uplink to the rest of the network.
+        var deviceData = JsonDocument.Parse(@"[
+            {
+                ""type"": ""udm"",
+                ""name"": ""Upstairs"",
+                ""model"": ""UDMA69B"",
+                ""mac"": ""aa:bb:cc:dd:ee:ff"",
+                ""device_mode_override"": ""mesh"",
+                ""port_table"": [
+                    { ""port_idx"": 1, ""name"": ""Port 1"", ""ifname"": ""eth0"", ""up"": false, ""enable"": true, ""forward"": ""all"" },
+                    { ""port_idx"": 2, ""name"": ""Port 2"", ""ifname"": ""eth1"", ""up"": true, ""enable"": true, ""forward"": ""all"", ""is_uplink"": true }
+                ]
+            }
+        ]").RootElement;
+        var networks = new List<NetworkInfo>
+        {
+            new() { Id = "net-1", Name = "Default", VlanId = 1 },
+            new() { Id = "net-2", Name = "IoT", VlanId = 20 },
+            new() { Id = "net-3", Name = "Cameras", VlanId = 30 }
+        };
+
+        var switches = _engine.ExtractSwitches(deviceData, networks);
+        var issues = _engine.AnalyzePorts(switches, networks);
+
+        switches.Should().ContainSingle().Which.HasMobileOnlyPorts.Should().BeTrue();
+        issues.Should().NotBeEmpty();
+        issues.Should().OnlyContain(i => i.Port!.StartsWith("1"));
+        issues.Should().OnlyContain(i =>
+            PortManagementNote.Append("Fix it.", i, switches) == "Fix it. " + PortManagementNote.MobileOnly);
+    }
+
+    [Theory]
+    [InlineData("UX7", false, IssueTypes.UnusedPort)]
+    [InlineData("USW-Lite-8-PoE", false, IssueTypes.UnusedPort)]
+    [InlineData("UX7", true, IssueTypes.WiredSubnetMismatch)]
+    public void PortManagementNote_LeavesOtherRecommendationsAlone(string model, bool isAccessPoint, string type)
+    {
+        var device = new SwitchInfo { Name = "Device", ModelName = model, IsAccessPoint = isAccessPoint, MacAddress = "aa:bb:cc:dd:ee:ff" };
+        var issue = new AuditIssue
+        {
+            Type = type,
+            Severity = AuditSeverity.Recommended,
+            Message = "Finding",
+            Port = "1",
+            DeviceMac = "aa:bb:cc:dd:ee:ff"
+        };
+
+        PortManagementNote.Append("Fix it.", issue, new[] { device }).Should().Be("Fix it.");
     }
 
     [Fact]
