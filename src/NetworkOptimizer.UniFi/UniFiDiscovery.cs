@@ -177,6 +177,7 @@ public class UniFiDiscovery
             VapTable = d.VapTable,
             Satisfaction = d.Satisfaction,
             ScanRadioTable = d.ScanRadioTable,
+            SupportsQuickScan = d.SupportsQuickScan,
             DownlinkTable = d.DownlinkTable,
             AfcEnabled = d.AfcEnabled,
             AfcState = d.AfcState
@@ -1258,6 +1259,9 @@ public class DiscoveredDevice
     /// Whether this AP supports spectrum/RF environment scanning.
     /// </summary>
     public bool SupportsSpectrumScan => ScanRadioTable != null;
+
+    /// <summary>Whether this AP can run a quick scan. True when the console does not say.</summary>
+    public bool SupportsQuickScan { get; set; } = true;
 
     /// <summary>
     /// Downlink table - mesh children connected to this AP (parent's perspective).

@@ -339,10 +339,23 @@ public class UniFiDeviceResponse : IJsonOnDeserialized
 
     /// <summary>
     /// Whether this AP supports spectrum/RF environment scanning.
-    /// All modern APs with scan_radio_table support quickscan; APs with dedicated
-    /// scan radio can scan without impacting client connectivity.
+    /// APs with a dedicated scan radio can scan without impacting client connectivity. Quick scan is
+    /// a separate capability: see <see cref="SupportsQuickScan"/>.
     /// </summary>
     public bool SupportsSpectrumScan => ScanRadioTable != null;
+
+    /// <summary>Second Wi-Fi capability bitmask, reported by the AP's firmware.</summary>
+    [JsonPropertyName("wifi_caps2")]
+    [JsonConverter(typeof(FlexibleNullableLongConverter))]
+    public long? WifiCaps2 { get; set; }
+
+    private const long WifiCaps2QuickScan = 128;
+
+    /// <summary>
+    /// Whether this AP can run a quick scan. Without the bit the console rejects the command with
+    /// api.err.InvalidTarget. True when the console does not report the bitmask.
+    /// </summary>
+    public bool SupportsQuickScan => WifiCaps2 is not { } caps || (caps & WifiCaps2QuickScan) != 0;
 
     // Configuration
     [JsonPropertyName("config_network")]

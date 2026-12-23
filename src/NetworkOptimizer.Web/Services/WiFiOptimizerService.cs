@@ -956,15 +956,20 @@ public class WiFiOptimizerService : IWiFiScanService
     /// (AP, band) pairs that have no recent per-channel spectrum-scan measurement, so their channel
     /// recommendation falls back to the neighbor (external) scan. A non-disruptive quick-scan fills
     /// them (see <see cref="RunQuickScansAsync"/>). Derived from the same scan snapshot the
-    /// recommendation uses, so it reflects exactly what the engine is working with.
+    /// recommendation uses, so it reflects exactly what the engine is working with. An AP that cannot
+    /// quick-scan is listed with <see cref="SpectrumScanGap.SupportsQuickScan"/> false.
     /// </summary>
     public async Task<List<SpectrumScanGap>> GetSpectrumScanGapsAsync()
     {
         var scans = await GetChannelScanResultsAsync(
             startTime: DateTimeOffset.UtcNow.AddHours(-ChannelRecommendationService.ScanLookbackHours));
 
-        var provider = CreateProvider();
-        var aps = await provider.GetAccessPointsAsync();
+        return BuildScanGaps(scans, await CreateProvider().GetAccessPointsAsync());
+    }
+
+    internal static List<SpectrumScanGap> BuildScanGaps(
+        IEnumerable<ChannelScanResult> scans, IReadOnlyCollection<AccessPointSnapshot> aps)
+    {
         var apByMac = aps.ToDictionary(a => a.Mac, StringComparer.OrdinalIgnoreCase);
 
         // Mesh (wireless-uplink) APs can't quick-scan without dropping their uplink, so the controller
@@ -983,7 +988,8 @@ public class WiFiOptimizerService : IWiFiScanService
                 // (then scanning its uplink band drops children; with a scan radio the uplink is safe).
                 var isMeshParent = (ap?.MeshChildren.Count ?? 0) > 0;
                 return new SpectrumScanGap(
-                    s.ApMac, s.ApName ?? s.ApMac, s.Band, s.Band.ToUniFiCode(), hasScanRadio, isMeshParent);
+                    s.ApMac, s.ApName ?? s.ApMac, s.Band, s.Band.ToUniFiCode(), hasScanRadio, isMeshParent,
+                    ap?.SupportsQuickScan ?? true);
             })
             .ToList();
     }
@@ -995,7 +1001,8 @@ public class WiFiOptimizerService : IWiFiScanService
     /// <see cref="GetSpectrumScanGapsAsync"/>, which surfaces (AP, band) with NO scan data at all; this
     /// is present-but-aging-AND-material. Derived from an already-computed plan set, so it only costs
     /// one AP fetch for the scan-hardware enrichment, not a second recommendation pass. Mesh children
-    /// are excluded - they can't quick-scan without dropping their uplink.
+    /// are excluded - they can't quick-scan without dropping their uplink - and so are APs without
+    /// quick-scan support.
     /// </summary>
     public async Task<List<SpectrumScanGap>> GetStaleScanTargetsAsync(
         IReadOnlyDictionary<RadioBand, ChannelPlan> plans)
@@ -1006,15 +1013,19 @@ public class WiFiOptimizerService : IWiFiScanService
             .ToList();
         if (flagged.Count == 0) return new();
 
-        var provider = CreateProvider();
-        var aps = await provider.GetAccessPointsAsync();
+        return BuildStaleScanTargets(flagged, await CreateProvider().GetAccessPointsAsync());
+    }
+
+    internal static List<SpectrumScanGap> BuildStaleScanTargets(
+        IEnumerable<ApChannelRecommendation> flagged, IReadOnlyCollection<AccessPointSnapshot> aps)
+    {
         var apByMac = aps.ToDictionary(a => a.Mac, StringComparer.OrdinalIgnoreCase);
-        var meshChildMacs = aps.Where(a => a.IsMeshChild)
+        var unscannableMacs = aps.Where(a => a.IsMeshChild || !a.SupportsQuickScan)
             .Select(a => a.Mac)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         return flagged
-            .Where(r => !meshChildMacs.Contains(r.ApMac))
+            .Where(r => !unscannableMacs.Contains(r.ApMac))
             .Select(r =>
             {
                 apByMac.TryGetValue(r.ApMac, out var ap);
@@ -1039,7 +1050,8 @@ public class WiFiOptimizerService : IWiFiScanService
     /// an AP's bands at once makes all but one fail - that's why an unfiltered batch only ever filled
     /// one gap per AP.
     /// </summary>
-    public async Task RunQuickScansAsync(
+    /// <returns>The targets whose scan did not start, so the page can name them.</returns>
+    public async Task<IReadOnlyList<(string ApMac, string BandCode)>> RunQuickScansAsync(
         IEnumerable<(string ApMac, string BandCode)> targets,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)
@@ -1048,7 +1060,7 @@ public class WiFiOptimizerService : IWiFiScanService
 
         var list = targets.ToList();
         if (list.Count == 0 || !_connectionService.IsConnected || _connectionService.Client == null)
-            return;
+            return list;
 
         var provider = CreateProvider();
 
@@ -1075,10 +1087,11 @@ public class WiFiOptimizerService : IWiFiScanService
             .GroupBy(t => t.ApMac, StringComparer.OrdinalIgnoreCase)
             .Select(g => ScanApBandsSequentiallyAsync(
                 provider, g.Key, g.Select(t => t.BandCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-                widthByApBand, ReportBandStart, cancellationToken));
+                widthByApBand, ReportBandStart, _logger, cancellationToken));
+        (string ApMac, string BandCode)[] notStarted;
         try
         {
-            await Task.WhenAll(perApScans);
+            notStarted = (await Task.WhenAll(perApScans)).SelectMany(n => n).ToArray();
         }
         catch (UniFiPermissionException ex)
         {
@@ -1090,17 +1103,20 @@ public class WiFiOptimizerService : IWiFiScanService
         // Fresh scans are in - drop the cached snapshot so the next fetch re-reads the spectrum data.
         _cachedScanResults = null;
         _cachedScanResultsTimeKey = null;
+        return notStarted;
     }
 
     /// <summary>
     /// Scan one AP's bands one at a time, waiting for each to finish before starting the next, since
-    /// the radio can only scan a single band at a time. Different APs run this concurrently.
+    /// the radio can only scan a single band at a time. Different APs run this concurrently. Returns
+    /// the bands whose scan did not start.
     /// </summary>
-    private async Task ScanApBandsSequentiallyAsync(
-        UniFiLiveDataProvider provider, string apMac, List<string> bandCodes,
+    internal static async Task<List<(string ApMac, string BandCode)>> ScanApBandsSequentiallyAsync(
+        IWiFiDataProvider provider, string apMac, List<string> bandCodes,
         IReadOnlyDictionary<(string Mac, string BandCode), int> widthByApBand,
-        Action? onBandStart, CancellationToken cancellationToken)
+        Action? onBandStart, ILogger logger, CancellationToken cancellationToken)
     {
+        var notStarted = bandCodes.Select(b => (ApMac: apMac, BandCode: b)).ToList();
         foreach (var bandCode in bandCodes)
         {
             onBandStart?.Invoke();
@@ -1110,12 +1126,13 @@ public class WiFiOptimizerService : IWiFiScanService
             {
                 if (!await provider.TriggerQuickScanAsync(apMac, bandCode, bandwidthMhz, cancellationToken))
                     continue;
+                notStarted.Remove((apMac, bandCode));
                 // Wait for THIS band to finish before starting the next on the same AP. If it doesn't
                 // finish in time, skip the AP's remaining bands rather than fire into a still-busy
                 // radio (which the controller rejects with api.err.QuickScanInProgress).
-                if (!await WaitForQuickScanIdleAsync(provider, apMac, cancellationToken))
+                if (!await WaitForQuickScanIdleAsync(provider, apMac, logger, cancellationToken))
                 {
-                    _logger.LogDebug(
+                    logger.LogDebug(
                         "Quick scan on {Mac} still running after {Timeout}s; skipping its remaining bands",
                         apMac, QuickScanPerBandTimeoutSeconds);
                     break;
@@ -1129,9 +1146,10 @@ public class WiFiOptimizerService : IWiFiScanService
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Quick scan failed for {Mac} band {Band}", apMac, bandCode);
+                logger.LogWarning(ex, "Quick scan failed for {Mac} band {Band}", apMac, bandCode);
             }
         }
+        return notStarted;
     }
 
     /// <summary>
@@ -1139,8 +1157,8 @@ public class WiFiOptimizerService : IWiFiScanService
     /// while this one is still running. Returns true when the AP went idle, false if it was still
     /// in-progress at the timeout (caller should not start another band on it).
     /// </summary>
-    private async Task<bool> WaitForQuickScanIdleAsync(
-        UniFiLiveDataProvider provider, string apMac, CancellationToken cancellationToken)
+    private static async Task<bool> WaitForQuickScanIdleAsync(
+        IWiFiDataProvider provider, string apMac, ILogger logger, CancellationToken cancellationToken)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(QuickScanPerBandTimeoutSeconds);
         // Give the controller a moment to mark the scan in-progress before the first check.
@@ -1154,7 +1172,7 @@ public class WiFiOptimizerService : IWiFiScanService
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Quick scan status poll failed for {Mac}", apMac);
+                logger.LogDebug(ex, "Quick scan status poll failed for {Mac}", apMac);
                 return true; // can't tell - assume done rather than block the AP's other bands
             }
             await Task.Delay(TimeSpan.FromSeconds(QuickScanPollIntervalSeconds), cancellationToken);

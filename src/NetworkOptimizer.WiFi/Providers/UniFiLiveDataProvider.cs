@@ -1125,6 +1125,7 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
             Radios = new List<RadioSnapshot>(),
             Vaps = new List<VapSnapshot>(),
             HasDedicatedScanRadio = ap.HasDedicatedScanRadio,
+            SupportsQuickScan = ap.SupportsQuickScan,
             IsMeshChild = isMeshChild,
             MeshParentMac = meshParentMac,
             MeshUplinkBand = meshUplinkBand,
