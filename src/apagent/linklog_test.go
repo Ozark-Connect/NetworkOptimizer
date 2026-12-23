@@ -105,3 +105,17 @@ func TestReplayLinkLines_ConsoleTimestamps(t *testing.T) {
 		t.Fatalf("live and replayed times differ: %+v", live)
 	}
 }
+
+func TestReplayLinkLines_SkipsLinesStampedAheadOfTheClock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages")
+	log := "2026-12-23T05:38:37+00:00 gw kernel: nss-dp 3a500000.dp2 eth1: PHY Link up speed: 10000\n" +
+		"2026-12-22T16:46:27-06:00 gw kernel: nss-dp 3a500000.dp2 eth1: PHY Link up speed: 10000\n"
+	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 23, 2, 30, 0, 0, time.UTC)
+	got := replayLinkLines(context.Background(), path, now)
+	if len(got) != 1 || !got[0].EventTime.Equal(time.Date(2026, 12, 22, 22, 46, 27, 0, time.UTC)) {
+		t.Fatalf("want only the line with a real time, got %+v", got)
+	}
+}
