@@ -91,7 +91,7 @@ public static partial class ChangeDescriber
         ["ipsec"] = "IPsec", ["l2tp"] = "L2TP", ["gre"] = "GRE", ["bgp"] = "BGP", ["ospf"] = "OSPF", ["qos"] = "QoS",
         ["ttl"] = "TTL", ["url"] = "URL", ["cidr"] = "CIDR", ["wan"] = "WAN", ["lan"] = "LAN", ["ssid"] = "SSID",
         ["ap"] = "AP", ["wlan"] = "WLAN", ["rssi"] = "RSSI", ["tx"] = "TX", ["rx"] = "RX", ["pmf"] = "PMF", ["mlo"] = "MLO",
-        ["wpa"] = "WPA", ["radius"] = "RADIUS", ["dpi"] = "DPI", ["ips"] = "IPS", ["id"] = "ID", ["wifi"] = "Wi-Fi",
+        ["wpa"] = "WPA", ["radius"] = "RADIUS", ["dpi"] = "DPI", ["ips"] = "IPs", ["id"] = "ID", ["wifi"] = "Wi-Fi",
         ["unifi"] = "UniFi", ["api"] = "API", ["ios"] = "iOS", ["ipados"] = "iPadOS", ["macos"] = "macOS",
         ["lte"] = "LTE", ["5g"] = "5G", ["sim"] = "SIM", ["apn"] = "APN", ["dhcpv6"] = "DHCPv6", ["dhcpdv6"] = "DHCPv6",
         ["slaac"] = "SLAAC", ["ra"] = "RA", ["pd"] = "PD", ["pppoe"] = "PPPoE", ["mss"] = "MSS", ["arp"] = "ARP",
@@ -196,7 +196,9 @@ public static partial class ChangeDescriber
         for (var i = 0; i < parts.Length; i++)
         {
             var w = parts[i];
-            parts[i] = Words.TryGetValue(w, out var known) ? known
+            // Leading a longer name, "ips" is Intrusion Prevention (ips_suppression); anywhere else it is addresses.
+            parts[i] = i == 0 && parts.Length > 1 && w.Equals("ips", StringComparison.OrdinalIgnoreCase) ? "IPS"
+                : Words.TryGetValue(w, out var known) ? known
                 : i > 0 && MinorWords.Contains(w) ? w
                 : char.ToUpper(w[0], CultureInfo.InvariantCulture) + w[1..];
         }

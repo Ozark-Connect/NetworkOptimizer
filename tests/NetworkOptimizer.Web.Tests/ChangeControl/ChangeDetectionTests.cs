@@ -691,6 +691,9 @@ public class ChangeDetectionTests
         ChangeDescriber.LabelFor("wan_pppoe_username_enabled").Should().Be("WAN PPPoE Username");
         ChangeDescriber.LabelFor("uapsd_enabled").Should().Be("U-APSD");
         ChangeDescriber.LabelFor("dhcpd_wins_enabled").Should().Be("DHCP WINS");
+        ChangeDescriber.LabelFor("destination.ips").Should().Be("Destination IPs");
+        ChangeDescriber.LabelFor("source.match_opposite_ips").Should().Be("Source Match Opposite IPs");
+        ChangeDescriber.LabelFor("ips_suppression").Should().Be("IPS Suppression");
     }
 
     [Fact]
