@@ -551,6 +551,57 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().Be(flagged);
     }
 
+    [Theory]
+    [InlineData(true, false)]    // no hop of the new transit network answers: Save would add nothing
+    [InlineData(false, true)]    // one answers: a new network
+    public async Task A_transit_network_that_never_answers_is_not_new(bool allUnanswered, bool flagged)
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Sibling);
+        await h.SeedAccessAsync(Access);
+        var silent = OnPath("198.51.100.31", 6, LeavingAsn);
+        silent.Unreachable = true;
+        var second = OnPath("198.51.100.32", 6, LeavingAsn);
+        second.Unreachable = allUnanswered;
+
+        await h.RunAsync(0, OnPath(Sibling, 4), silent, second);
+
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().Be(flagged);
+    }
+
+    [Fact]
+    public async Task An_access_isp_that_never_answers_does_not_flag_a_review_after_every_save()
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Sibling);
+
+        await h.RunAsync(0, Unanswered(Access));
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeFalse("Save adds nothing for a hop that did not answer");
+
+        await h.RunAsync(200, AccessHop(Access));
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeTrue("it answers now, so Save can add it");
+        await h.Tracer.CommitResultsAsync(automatic: false, CancellationToken.None, "alice");
+
+        await h.RunAsync(400, AccessHop(Access));
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeFalse("the save recorded it");
+    }
+
+    [Fact]
+    public async Task A_saved_curated_access_fallback_is_not_new()
+    {
+        var h = new Harness(this, vantage: false);
+        await h.SeedTransitAsync(Sibling);
+        var fallback = AccessHop(Access);
+        fallback[0].Method = DiscoveryMethod.ConfiguredFallback;
+
+        await h.RunAsync(0, fallback);
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeTrue();
+        await h.Tracer.CommitResultsAsync(automatic: false, CancellationToken.None, "alice");
+
+        await h.RunAsync(200, fallback);
+        (await h.SettingsAsync()).UpstreamDiscoveryNeedsReview.Should().BeFalse("the save recorded it");
+    }
+
     [Fact]
     public async Task The_review_diff_leaves_out_what_the_counters_already_did()
     {
@@ -873,7 +924,7 @@ public class UpstreamAutomaticRunFlowTests : IDisposable
         {
             TargetId = h.TargetId, Label = h.Label, Address = h.Address, AsnNumber = h.AsnNumber, AsnName = h.AsnName,
             RespondedTo = h.RespondedTo, VerifiedRttMs = h.VerifiedRttMs, Unreachable = h.Unreachable,
-            CustomerPremises = h.CustomerPremises, Enabled = h.Enabled,
+            CustomerPremises = h.CustomerPremises, Enabled = h.Enabled, Method = h.Method,
         };
     }
 
