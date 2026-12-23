@@ -50,6 +50,20 @@ public class AgentTunnelRegistryTests
     }
 
     [Fact]
+    public void ConnectedWithin_CoversAnOpenTunnelAndARecentDropOnly()
+    {
+        var registry = Registry(tunnelEnabled: true);
+        registry.ConnectedWithin(1, TimeSpan.FromMinutes(2)).Should().BeFalse();
+
+        var connection = registry.Register(1, "branch-office", "Agent");
+        registry.ConnectedWithin(1, TimeSpan.Zero).Should().BeTrue();
+
+        registry.Unregister(connection);
+        registry.ConnectedWithin(1, TimeSpan.FromMinutes(2)).Should().BeTrue();
+        registry.ConnectedWithin(1, TimeSpan.Zero).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task WaitForReconnectAsync_TunnelReregistersInsideWindow_ReturnsTrue()
     {
         var registry = Registry(tunnelEnabled: true);

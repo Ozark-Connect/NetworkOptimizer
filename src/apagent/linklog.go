@@ -31,6 +31,17 @@ func syslogWallClock(line string) (string, bool) {
 	return t.Format("2006-01-02 15:04:05"), true
 }
 
+// syslogInstant reads the ISO 8601 prefix UniFi OS consoles log with, e.g.
+// "2026-12-22T07:47:01-07:00". It carries its own offset, so it needs no zone conversion.
+func syslogInstant(line string) (time.Time, bool) {
+	stamp, _, _ := strings.Cut(line, " ")
+	t, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
+}
+
 // localToUTC converts AP-local wall-clock stamps to UTC with busybox date. The AP's zone is a POSIX
 // rule in /etc/TZ, which Go cannot read (time.Local is UTC here), and date applies it, DST included.
 // A stamp date cannot read is left out.
@@ -67,6 +78,10 @@ func parseLanHealthLine(line string, now time.Time) (Event, bool) {
 // stampLineTime sets a LAN Health event's time from its own log line, so a line read live and the
 // same line replayed after a restart carry the same instant (the server stores events by time).
 func stampLineTime(ctx context.Context, ev *Event, line string) {
+	if t, ok := syslogInstant(line); ok {
+		ev.EventTime = &t
+		return
+	}
 	stamp, ok := syslogWallClock(line)
 	if !ok {
 		return
@@ -86,9 +101,11 @@ func replayLinkLines(ctx context.Context, path string, now time.Time) []Event {
 	}
 	defer f.Close()
 
+	// stamp is an AP's local wall clock, still to be converted; at is a console's exact instant.
 	type found struct {
 		ev    Event
 		stamp string
+		at    time.Time
 	}
 	var hits []found
 	sc := bufio.NewScanner(f)
@@ -99,17 +116,21 @@ func replayLinkLines(ctx context.Context, path string, now time.Time) []Event {
 		if !ok {
 			continue
 		}
+		if at, ok := syslogInstant(line); ok {
+			hits = append(hits, found{ev: ev, at: at})
+			continue
+		}
 		stamp, ok := syslogWallClock(line)
 		if !ok {
 			continue
 		}
-		hits = append(hits, found{ev, stamp})
+		hits = append(hits, found{ev: ev, stamp: stamp})
 	}
 	// The stamp pre-filter allows a day of zone slack; the exact cut is applied in UTC below.
 	cutoff := now.Add(-linkReplayWindow - 24*time.Hour).Format("2006-01-02 15:04:05")
 	var recent []found
 	for _, h := range hits {
-		if h.stamp >= cutoff {
+		if h.stamp >= cutoff || !h.at.IsZero() && !h.at.Before(now.Add(-linkReplayWindow)) {
 			recent = append(recent, h)
 		}
 	}
@@ -118,13 +139,19 @@ func replayLinkLines(ctx context.Context, path string, now time.Time) []Event {
 	}
 	stamps := make([]string, 0, len(recent))
 	for _, h := range recent {
-		stamps = append(stamps, h.stamp)
+		if h.stamp != "" {
+			stamps = append(stamps, h.stamp)
+		}
 	}
 	times := localToUTC(ctx, stamps)
 	var out []Event
 	for _, h := range recent {
-		t, ok := times[h.stamp]
-		if !ok || t.Before(now.Add(-linkReplayWindow)) {
+		t, ok := h.at, true
+		if h.stamp != "" {
+			t, ok = times[h.stamp]
+		}
+		// A console logs its boot before its clock syncs, which can stamp a line hours ahead.
+		if !ok || t.Before(now.Add(-linkReplayWindow)) || t.After(now) {
 			continue
 		}
 		ev := h.ev

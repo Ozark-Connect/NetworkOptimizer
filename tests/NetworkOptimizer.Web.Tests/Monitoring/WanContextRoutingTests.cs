@@ -22,6 +22,69 @@ public class WanContextRoutingTests
     private const int PrimaryAgent = 1;
     private const int ContextAgent = 2;
 
+    // ---- The gateway an agent runs on --------------------------------------
+
+    [Theory]
+    [InlineData("198.51.100.7", "192.0.2.1")] // the console knows the agent by the gateway's WAN address
+    [InlineData("192.0.2.1", "192.0.2.1")]
+    [InlineData("192.0.2.1", null)]
+    public void OwnGateway_IsSkippedByItsLanAddress(string selfAddress, string? gatewayLanIp)
+    {
+        AgentProbeResultSink.IsAgentsOwnGateway("192.0.2.1", selfAddress, gatewayLanIp).Should().BeTrue();
+    }
+
+    [Fact]
+    public void OwnGateway_LeavesOtherTargetsAndOffGatewayAgentsAlone()
+    {
+        AgentProbeResultSink.IsAgentsOwnGateway("192.0.2.20", "198.51.100.7", "192.0.2.1").Should().BeFalse();
+        AgentProbeResultSink.IsAgentsOwnGateway("192.0.2.1", selfAddress: null, "192.0.2.1").Should().BeFalse();
+    }
+
+    // ---- Gateway RTT and Gateway Loss ---------------------------------------
+
+    private const int OnGatewayId = 1;
+    private const int OffGatewayId = 2;
+    private const int OtherOffGatewayId = 3;
+
+    private static WanContext Steered(int agentId) =>
+        new() { Id = agentId, Name = "Backup", AgentId = agentId, WanInterface = "wan2" };
+
+    private static int? Pinger(IEnumerable<WanContext> contexts, params int[] connected) =>
+        AgentProbeResultSink.GatewayPingerAgentId(connected, contexts, "wan", [OnGatewayId]);
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)] // offline: the site keeps its normal layout
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void GatewayTiles_OneAgent_HideOnlyWhenItRunsOnTheGateway(bool onGateway, bool present)
+    {
+        AgentProbeResultSink.EveryAgentIsOnGateway([(present, onGateway)]).Should().Be(onGateway);
+    }
+
+    [Fact]
+    public void GatewayTiles_NoAgent_Show() => AgentProbeResultSink.EveryAgentIsOnGateway([]).Should().BeFalse();
+
+    [Fact]
+    public void GatewayTiles_FollowTheAgentOffTheGateway()
+    {
+        AgentProbeResultSink.EveryAgentIsOnGateway([(true, true), (true, false)]).Should().BeFalse();
+        AgentProbeResultSink.EveryAgentIsOnGateway([(true, true), (false, false)]).Should().BeTrue();
+        AgentProbeResultSink.EveryAgentIsOnGateway([(false, true), (false, false)]).Should().BeFalse();
+    }
+
+    [Fact]
+    public void GatewayPing_GoesToTheSteeredAgentOnlyWhenNoOtherAgentIsOffTheGateway()
+    {
+        Pinger([Steered(OffGatewayId)], OnGatewayId, OffGatewayId).Should().Be(OffGatewayId);
+        Pinger([Steered(OffGatewayId), Steered(OtherOffGatewayId)], OnGatewayId, OtherOffGatewayId, OffGatewayId)
+            .Should().Be(OffGatewayId, "one agent pings it, not each");
+        Pinger([Steered(OffGatewayId)], OnGatewayId, OffGatewayId, OtherOffGatewayId)
+            .Should().BeNull("the unsteered agent collects and pings it already");
+        Pinger([], OnGatewayId, OffGatewayId).Should().BeNull();
+        Pinger([], OnGatewayId).Should().BeNull();
+    }
+
     // ---- Push composition -------------------------------------------------
 
     [Fact]

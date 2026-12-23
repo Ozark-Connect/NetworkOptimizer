@@ -25,6 +25,9 @@ public class AccessPointSnapshot
     /// <summary>IP address</summary>
     public string Ip { get; set; } = string.Empty;
 
+    /// <summary>LAN address to order or show by. A gateway with built-in Wi-Fi reports its WAN address as <see cref="Ip"/>.</summary>
+    public string DisplayIp { get; set; } = string.Empty;
+
     /// <summary>Overall device satisfaction score (0-100)</summary>
     public int? Satisfaction { get; set; }
 
@@ -72,6 +75,12 @@ public class AccessPointSnapshot
     /// and briefly interrupts that band. Sourced from the device's scan_radio_table.
     /// </summary>
     public bool HasDedicatedScanRadio { get; set; }
+
+    /// <summary>
+    /// Whether this AP can run a quick scan. Older APs only support the full scan, which takes the
+    /// AP offline. True when the console does not say.
+    /// </summary>
+    public bool SupportsQuickScan { get; set; } = true;
 
     /// <summary>MAC address of the mesh parent AP (if this is a mesh child)</summary>
     public string? MeshParentMac { get; set; }

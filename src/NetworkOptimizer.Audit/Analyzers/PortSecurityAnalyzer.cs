@@ -578,19 +578,23 @@ public class PortSecurityAnalyzer
     {
         var dot1xEnabled = device.GetBoolOrDefault("dot1x_portctrl_enabled");
 
+        var reportsVlanSupport = false;
+
         if (device.TryGetProperty("switch_caps", out var switchCaps))
         {
+            reportsVlanSupport = switchCaps.GetIntOrDefault("vlan_caps") != 0;
             if (switchCaps.TryGetProperty("max_custom_mac_acls", out var maxAclsProp))
             {
                 return new SwitchCapabilities
                 {
                     MaxCustomMacAcls = maxAclsProp.GetInt32(),
-                    Dot1xPortCtrlEnabled = dot1xEnabled
+                    Dot1xPortCtrlEnabled = dot1xEnabled,
+                    ReportsVlanSupport = reportsVlanSupport
                 };
             }
         }
 
-        return new SwitchCapabilities { Dot1xPortCtrlEnabled = dot1xEnabled };
+        return new SwitchCapabilities { Dot1xPortCtrlEnabled = dot1xEnabled, ReportsVlanSupport = reportsVlanSupport };
     }
 
     /// <summary>
@@ -858,7 +862,7 @@ public class PortSecurityAnalyzer
         foreach (var switchInfo in switches)
         {
             // Skip port-level audit issues for devices whose ports aren't manageable
-            // in UniFi Port Manager (e.g., UX/UX7 in AP mode, UPS/PDU power devices)
+            // in UniFi (e.g., UX in AP mode, UPS/PDU power devices)
             if (switchInfo.HasUnmanageablePorts)
             {
                 _logger.LogDebug("Skipping audit for {SwitchName} ({ModelName}) - ports not manageable",

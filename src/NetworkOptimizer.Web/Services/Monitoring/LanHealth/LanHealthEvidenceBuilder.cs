@@ -800,9 +800,14 @@ public static class MloRateJson
 /// <summary>The compact JSON a link hour stores its incidents and coverage in.</summary>
 public static class LanHealthIncidentJson
 {
-    /// <summary>Ea, Ld, Lu: an Error burst's <see cref="LinkIncident.ErrorsAt"/> and load; absent on hours rolled before them.</summary>
+    /// <summary>
+    /// Ea, Ld, Lu: an Error burst's <see cref="LinkIncident.ErrorsAt"/> and load. St: <see cref="LinkIncident.Steps"/>. Each absent
+    /// on hours rolled before it.
+    /// </summary>
     public sealed record IncidentDto(DateTime S, DateTime E, int K, double? D, double C, int[] By, int[] Miss, int? X, string? Xd, int? Sp, double Err,
-        DateTime? Ea = null, double? Ld = null, double? Lu = null);
+        DateTime? Ea = null, double? Ld = null, double? Lu = null, StepDto[]? St = null);
+
+    public sealed record StepDto(DateTime T, double C, int? Sp = null, double? Er = null);
 
     public sealed record CoverageDto(int Source, int Caught, int Total, bool Observing);
 
@@ -812,7 +817,8 @@ public static class LanHealthIncidentJson
         JsonSerializer.Serialize(incidents.Take(200).Select(i => new IncidentDto(i.Start, i.End, (int)i.Kind, i.DownSeconds, i.Count,
             i.SeenBy.Select(s => (int)s).ToArray(), i.MissedBy.Select(s => (int)s).ToArray(),
             i.Explained is { } x ? (int)x : null, i.ExplainedDetail, i.SpeedAfterMbps, i.AttachedErrors,
-            i.ErrorsAt, i.LoadDownBps is double ld ? Math.Round(ld) : null, i.LoadUpBps is double lu ? Math.Round(lu) : null)), WriteOptions);
+            i.ErrorsAt, i.LoadDownBps is double ld ? Math.Round(ld) : null, i.LoadUpBps is double lu ? Math.Round(lu) : null,
+            i.Steps?.Select(s => new StepDto(s.At, s.Count, s.SettledMbps, s.Errors > 0 ? s.Errors : null)).ToArray())), WriteOptions);
 
     public static List<LinkIncident> Deserialize(string? json)
     {
@@ -835,6 +841,7 @@ public static class LanHealthIncidentJson
                     ErrorsAt = d.Ea is DateTime ea ? DateTime.SpecifyKind(ea, DateTimeKind.Utc) : null,
                     LoadDownBps = d.Ld,
                     LoadUpBps = d.Lu,
+                    Steps = d.St?.Select(s => new DropStep(DateTime.SpecifyKind(s.T, DateTimeKind.Utc), s.C, s.Sp, s.Er ?? 0)).ToList(),
                 };
                 foreach (var s in d.By) i.SeenBy.Add((LinkSource)s);
                 foreach (var s in d.Miss) i.MissedBy.Add((LinkSource)s);

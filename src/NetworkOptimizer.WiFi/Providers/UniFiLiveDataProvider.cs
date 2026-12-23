@@ -1118,12 +1118,14 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
             IsGateway = ap.Type == NetworkOptimizer.Core.Enums.DeviceType.Gateway,
             FirmwareVersion = ap.Firmware,
             Ip = ap.IpAddress,
+            DisplayIp = ap.DisplayIpAddress,
             Satisfaction = ap.Satisfaction,
             Status = UniFiDeviceStateMap.ToStatus(ap.State),
             Timestamp = timestamp,
             Radios = new List<RadioSnapshot>(),
             Vaps = new List<VapSnapshot>(),
             HasDedicatedScanRadio = ap.HasDedicatedScanRadio,
+            SupportsQuickScan = ap.SupportsQuickScan,
             IsMeshChild = isMeshChild,
             MeshParentMac = meshParentMac,
             MeshUplinkBand = meshUplinkBand,
@@ -1338,12 +1340,6 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
         }
     }
 
-    /// <summary>The MAC's locally administered bit is set: a private (randomized) address, not the maker's.</summary>
-    internal static bool IsLocallyAdministered(string? mac) =>
-        !string.IsNullOrEmpty(mac) && mac.Length >= 2
-        && byte.TryParse(mac.AsSpan(0, 2), System.Globalization.NumberStyles.HexNumber, null, out var first)
-        && (first & 0x02) != 0;
-
     internal static WirelessClientSnapshot MapToWirelessClientSnapshot(
         UniFiClientResponse client,
         Dictionary<string, string> apNames,
@@ -1389,7 +1385,7 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
             Name = name,
             IsProtectDevice = client.IsProtectDevice,
             DeviceCategory = DetectCategory(client, name, detection),
-            IsPrivateMac = IsLocallyAdministered(client.Mac),
+            IsPrivateMac = NetworkOptimizer.Core.Helpers.MacAddressUtilities.IsLocallyAdministered(client.Mac),
             Ip = client.Ip,
             FixedIp = client.UseFixedIp && !string.IsNullOrEmpty(client.FixedIp) ? client.FixedIp : null,
             ApMac = client.ApMac ?? "",

@@ -65,7 +65,7 @@ public sealed class LiveTrafficPolicyResolver : ISiteScopedRegistry
     /// <summary>The policy's name and whether it allows; null when no rule could be named.</summary>
     public sealed record PolicyVerdict(string Name, bool Allows);
 
-    private sealed record SiteRules(DateTime LoadedAt, ConfigState State, Dictionary<FirewallRule, JsonObject> Rules, Dictionary<string, string> ZoneOf);
+    internal sealed record SiteRules(DateTime LoadedAt, ConfigState State, Dictionary<FirewallRule, JsonObject> Rules, Dictionary<string, string> ZoneOf);
 
     /// <summary>
     /// Decides each flow. Flows that cannot be decided (no zone, an IPv6 address, a rule ahead that cannot be
@@ -183,7 +183,7 @@ public sealed class LiveTrafficPolicyResolver : ISiteScopedRegistry
     }
 
     /// <summary>The verdict, a one-word outcome for the log, and the rule that stopped the decision, if one did.</summary>
-    private static (PolicyVerdict? Verdict, string Outcome, string? StoppedAt) Decide(SiteRules site, FlowQuery flow, Func<string, string, bool?> resolvesTo,
+    internal static (PolicyVerdict? Verdict, string Outcome, string? StoppedAt) Decide(SiteRules site, FlowQuery flow, Func<string, string, bool?> resolvesTo,
         Func<string, string?> countryOf)
     {
         // The zone-to-address mapping is IPv4; an IPv6 flow is left undecided rather than misplaced.
@@ -202,6 +202,8 @@ public sealed class LiveTrafficPolicyResolver : ISiteScopedRegistry
 
         var decision = FirewallRuleEvaluator.DecideFlow(pair, r =>
         {
+            // It applies on one cellular WAN only, and a flow that got through was not stopped by it.
+            if (r.IsSingleWanBlock) return false;
             // A client rule lists UniFi clients by MAC. The MAC comes from the agent's neighbor table or the
             // console's client and device lists; an address none of them knows is not a listed client.
             var s = r.MatchesSourceHost(srcNetwork, flow.SourceIp, flow.SourceMac)

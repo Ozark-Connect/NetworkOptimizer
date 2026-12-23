@@ -18,6 +18,22 @@ public class WanLatencySeriesTests
         new(T0.AddMinutes(minute), id, type, rtt, loss);
 
     [Fact]
+    public void GatewayTile_ReadsNoLossWithoutAFreshProbe()
+    {
+        var stats = new MonitoringLiveStats(Microsoft.Extensions.Logging.Abstractions.NullLogger<MonitoringLiveStats>.Instance, null!);
+        stats.GetTargetLatencyLive(null).Should().Be(((double?)null, (double?)null));
+        stats.GetTargetLatencyLive("gateway").Should().Be(((double?)null, (double?)null));
+
+        stats.RecordTargetProbe("gateway", 0.4, 0, true, DateTime.UtcNow);
+        stats.GetTargetLatencyLive("gateway").Should().Be(((double?)0.4, (double?)0));
+
+        stats.RecordTargetProbe("gateway", 0.4, 0, true, DateTime.UtcNow - MonitoringLiveStats.LiveReadingMaxAge - TimeSpan.FromSeconds(1));
+        stats.GetTargetLatencyLive("gateway").Should().Be(((double?)null, (double?)null));
+        NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(null).Should().Be("-");
+        NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(0).Should().Be("0.0%");
+    }
+
+    [Fact]
     public void Combine_IsHalfAccessFloorAndHalfTransitMean()
     {
         var rows = new[]

@@ -6,21 +6,43 @@ steering route remains unavailable. Contract 28 adds a limited native operation.
 
 ## Supported operation
 
-An authorized, single-link, non-MLO client on a supported 5 GHz VAP can be asked
+An authorized, single-link, non-MLO client on a supported 5 or 6 GHz VAP can be asked
 to move to another AP. The destination must supply its own neighbor report through
-`/neighbors`, plus public RSN security metadata. The source checks that the SSID,
-WPA mode, key-management methods and pairwise ciphers match its current network.
+`/neighbors`, plus public RSN security metadata. The source checks that the SSID and
+WPA mode match its current network, and that the destination offers every key-management
+method and pairwise cipher the current one does. A mixed WPA2/WPA3 network is WPA3-only on
+6 GHz: a client there can be offered 5 and 6 GHz, and a client on its 5 GHz only 5 GHz.
 Unknown metadata or a changed association causes a refusal before transmission.
 
-The request uses `disassoc_imminent=0`, `disassoc_timer=0`, `pref=1` and
-`abridged=0`. It starts no departure guard, reassociation ban, forced disconnect,
-or automatic retry. A client can refuse and stay connected. A successful reply
+The request uses `disassoc_imminent=1`, `disassoc_timer=0`, `pref=1` and
+`abridged=1` (contract 41; both flags were 0 before). It starts no departure guard,
+reassociation ban, forced disconnect, or automatic retry. A client can refuse and stay
+connected: the imminent flag is only a field in the request, and hostapd schedules a
+disconnect only for a nonzero timer. Without the flag, a phone on 5 GHz declined every
+request, even beside the offered access point. Never set the timer: a sleeping client
+that is disconnected may not rejoin. A successful reply
 confirms that hostapd accepted the request; the event stream supplies evidence of
 any actual move separately.
 
-MLO steering, Change Band, native own-report construction and native bounce
-guards are outside this operation. The existing ubus backend retains its own
-request and guard behavior.
+MLO steering, Change Band and native bounce guards are outside this operation.
+The existing ubus backend retains its own request and guard behavior.
+
+## Own neighbor reports
+
+From contract 38, `/neighbors` also answers on these APs, so they can be the
+destination of a move from either backend. Their hostapd is built without ubus and
+their configuration leaves neighbor reports off (`SHOW_NEIGHBOR` answers `FAIL`),
+so the agent builds each VAP's report from one `STATUS` reply and `GET_CONFIG`.
+The result matches the element hostapd emits on U7 access points byte for byte,
+except the Radio Measurement capability bit, which is left clear. A VAP that is not
+enabled, or whose channel, frequency, width and center disagree, reports nothing.
+
+## 6 GHz
+
+From contract 39 the source and the candidates can be on 5 or 6 GHz, best band first. The
+client picks the radio: one offered only 6 GHz can accept and join the same access point on
+5 GHz. With an older holding agent the server offers 5 GHz only. When
+both bands exceed the candidate limit, the server offers the client's own band only.
 
 ## Capability and compatibility
 
@@ -60,7 +82,7 @@ legacy route after an error or uncertain acknowledgment.
 ## Request bounds and validation
 
 - At most eight candidates; each report is 13–255 bytes with valid subelement
-  lengths and a unicast BSSID. Only 5 GHz reports are accepted. Duplicates and
+  lengths and a unicast BSSID. Only 5 and 6 GHz reports are accepted. Duplicates and
   this AP's own BSSIDs are rejected. The encoded Neighbor Report IE list is
   limited to hostapd's 1000-byte candidate buffer.
 - Each command uses a separate, private Unix datagram socket with no event

@@ -128,7 +128,9 @@ public static class LanHealthDetectors
     internal static LinkFinding? LinkDrops(LinkEvidence ev, IReadOnlyList<LinkIncident> incidents, FindingText text)
     {
         var drops = incidents.Where(i => !i.IsExplained && i.Kind is IncidentKind.Drop or IncidentKind.Relink).ToList();
-        var count = (int)drops.Sum(i => i.Count);
+        // A client's restart relinks its access port several times, and counts once.
+        var tally = LanHealthRestarts.Count(ev, incidents, drops);
+        var count = (int)tally.Count;
         var threshold = ev.Link.IsMesh ? FlappingDropsMesh : ev.Link.IsFabric ? FlappingDropsFabric : FlappingDropsAccess;
         if (count < threshold) return null;
         var leafMesh = IsLeafMesh(ev.Link);
@@ -138,7 +140,7 @@ public static class LanHealthDetectors
         var speeds = drops.Select(i => i.SpeedAfterMbps).OfType<int>().Distinct().ToList();
         var sameSpeed = speeds.Count == 1 && (ev.UsualSpeedMbps == null || speeds[0] >= ev.UsualSpeedMbps);
         var onset = RunOnset(ev, drops);
-        var restartSpeed = ClientRestartSpeed(ev, incidents, drops);
+        var restartSpeed = tally.Speed;
 
         // lanh-08, one point per line from the parts the evidence supports (shown as a list).
         var parts = new List<string>
@@ -186,7 +188,7 @@ public static class LanHealthDetectors
         var perDay = count / Math.Max(1.0 / 24, (ev.To - ev.From).TotalDays);
         // Time of day as ISP Health weighs it: a drop when the link is normally idle costs less (down to half).
         var profile = LanHealthScorer.UsageProfile(ev.BaselineHours.Concat(ev.Hours), TimeZoneInfo.Local);
-        var weighted = drops.Sum(i => i.Count * LanHealthScorer.UsageWeight(profile, i.Start, TimeZoneInfo.Local));
+        var weighted = tally.Units.Sum(u => u.Count * LanHealthScorer.UsageWeight(profile, u.At, TimeZoneInfo.Local));
         var pts = ScoreCurve.Interpolate(weighted, (0, 0), (3, 15), (10, 35), (30, 60), (100, 85))
                   * ScoreCurve.Interpolate(seconds ?? 5, (1, 70), (5, 100), (60, 130)) / 100;
         // A fault that has run for days weighs more than a burst: up to 1.5x at two weeks, then capped,
@@ -226,36 +228,10 @@ public static class LanHealthDetectors
     internal static bool IsLeafMesh(LinkRecord link) =>
         link.IsMesh && link.DevicesBehind <= 1 && (link.ClientsBehind <= 1 || link.Downstream.DeviceType == NetworkOptimizer.Core.Enums.DeviceType.DeviceBridge);
 
-    /// <summary>Link Flapping's points on an end client that restarts (<see cref="ClientRestartSpeed"/>).</summary>
+    /// <summary>Link Flapping's points on an end client that restarts (<see cref="LanHealthRestarts"/>).</summary>
     public const double RestartPointsCap = 10;
     /// <summary>A drop with a known down time shorter than this is a flap, not a restart.</summary>
     public const double RestartMinDownSeconds = 20;
-
-    /// <summary>
-    /// The speed an end client's access link came back at, when every drop in the current run reads as the client
-    /// restarting: the same speed back each time, no errors at either end, no probe or loss evidence, and at least
-    /// <see cref="RestartMinDownSeconds"/> down where the time is known. Null otherwise; servers and always-on
-    /// clients never qualify.
-    /// </summary>
-    internal static int? ClientRestartSpeed(LinkEvidence ev, IReadOnlyList<LinkIncident> incidents, List<LinkIncident> drops)
-    {
-        var link = ev.Link;
-        if (link.Kind != LinkKind.Access || link.ServerOnPort || link.AlwaysOnClient || drops.Count == 0) return null;
-        if ((ev.Upstream.RxErrors ?? 0) + (ev.Downstream.RxErrors ?? 0) + (ev.Upstream.TxErrors ?? 0) + (ev.Downstream.TxErrors ?? 0) > 0) return null;
-        var run = InCurrentRun(ev, drops);
-        var since = run.Min(i => i.Start);
-        if (incidents.Any(i => i.End >= since && (i.Kind == IncidentKind.SpeedChange
-                || !i.IsExplained && i.Kind is IncidentKind.ErrorBurst or IncidentKind.LossBurst)))
-            return null;
-        if (run.Any(d => d.AttachedErrors > 0 || d.SeenBy.Contains(LinkSource.FabricProbe) || d.DownSeconds is < RestartMinDownSeconds))
-            return null;
-        // The speed in each hour a drop fell in, and what each drop came back at, must be one speed, at the usual one.
-        static DateTime Hour(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, 0, 0, t.Kind);
-        var hours = run.Select(d => Hour(d.Start)).ToHashSet();
-        var speeds = run.Select(d => d.SpeedAfterMbps).OfType<int>()
-            .Concat(ev.Speeds.Where(s => hours.Contains(Hour(s.At))).Select(s => s.SpeedMbps)).Distinct().ToList();
-        return speeds.Count == 1 && (ev.UsualSpeedMbps is not int usual || speeds[0] >= usual) ? speeds[0] : null;
-    }
 
     /// <summary>
     /// A finding's onset: the start of the link's current run (<see cref="LinkEvidence.TroubleSince"/>) when any of its

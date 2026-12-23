@@ -15,12 +15,14 @@ namespace NetworkOptimizer.Web.Services;
 [MutatingService(SiteScoped = true)]
 public interface IWiFiScanService
 {
-    /// <summary>Runs quick spectrum scans on the given AP/band targets.</summary>
+    /// <summary>
+    /// Runs quick spectrum scans on the given AP/band targets. Returns the targets whose scan did not start.
+    /// </summary>
     /// <remarks>Operator: a scan takes APs off-channel and briefly drops their clients. Disruptive measurement,
     /// which is the same reason a speed test is Operator rather than Viewer.</remarks>
     [RequireRole(Roles.Operator)]
     [AuditAction(AuditActions.OptimizerApplied, TargetType = "spectrum_scan")]
-    Task RunQuickScansAsync(
+    Task<IReadOnlyList<(string ApMac, string BandCode)>> RunQuickScansAsync(
         IEnumerable<(string ApMac, string BandCode)> targets,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);

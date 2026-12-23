@@ -243,7 +243,8 @@ public class UniFiSshService : IUniFiSshService
         string? passwordOverride,
         string? privateKeyPathOverride,
         TimeSpan? timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isDeviceSshLogin = false)
     {
         if (await IsAwaitingAgentAsync())
         {
@@ -286,6 +287,8 @@ public class UniFiSshService : IUniFiSshService
             Username = effectiveUsername,
             Password = decryptedPassword,
             PrivateKeyPath = effectivePrivateKeyPath,
+            // Never for a device with a username of its own: it can be any host, and root was not asked for there.
+            RootRetryKey = isDeviceSshLogin || string.IsNullOrEmpty(usernameOverride) ? $"{_siteSlug}/{host}" : null,
             Timeout = TimeSpan.FromSeconds(5)
         });
 
@@ -299,14 +302,16 @@ public class UniFiSshService : IUniFiSshService
     /// </summary>
     public async Task<(bool success, string output)> RunCommandWithDeviceAsync(DeviceSshConfiguration device, string command, CancellationToken cancellationToken = default)
     {
-        return await RunCommandAsync(
+        return await RunCommandCoreAsync(
             device.Host,
             command,
             null,
             device.SshUsername,
             device.SshPassword,
             device.SshPrivateKeyPath,
-            cancellationToken);
+            null,
+            cancellationToken,
+            device.IsDeviceSshLogin);
     }
 
     /// <summary>

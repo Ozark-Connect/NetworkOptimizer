@@ -446,10 +446,7 @@ public class AgentProbeResultSink
             // site every unpinned box already leaves by the primary. Both keep the agent eligible
             // as the site's collector, which on a gateway-only site it has to be.
             var primaryWanKey = await ResolvePersistedPrimaryWanKeyAsync(db, ct);
-            var agentIsSteeredToWan = contextsById.Values.Any(c =>
-                c.AgentId == connection.AgentId
-                && string.IsNullOrEmpty(c.InterfaceName)
-                && !IsPrimaryWanContext(c, primaryWanKey));
+            var agentIsSteeredToWan = IsSteeredToSecondaryWan(connection.AgentId, contextsById.Values, primaryWanKey);
 
             // Exactly one agent probes the unassigned (primary-WAN) targets. Several agents on a
             // site used to each get the whole set as extra vantage points, which on a site running
@@ -507,13 +504,20 @@ public class AgentProbeResultSink
             // handed back to the agent that sits on it.
             var selfAddress = await _onGatewayDetector.MatchGatewayAddressAsync(
                 connection.SiteSlug, connection.HostAddresses, ct);
+            // The match can be the gateway's WAN address, while its target is created with the default
+            // LAN's gateway IP, so that one is skipped too. Same lookup that addresses the target.
+            var gatewayLanIp = selfAddress != null ? _onGatewayDetector.GetGatewayLanIp(connection.SiteSlug) : null;
             var skippedSelf = 0;
+
+            var siteConnections = _tunnelRegistry.GetForSite(connection.SiteSlug);
+            var pingsGateway = agentCoversPrimary && agentIsSteeredToWan && selfAddress == null
+                && GatewayPingerAgentId(siteConnections.Select(c => c.AgentId), contextsById.Values, primaryWanKey,
+                    OnGatewayAgentIds(connection.SiteSlug)) == connection.AgentId;
 
             var config = new ProbeConfig();
             foreach (var target in targets)
             {
-                if (!string.IsNullOrEmpty(selfAddress)
-                    && string.Equals(target.Address, selfAddress, StringComparison.OrdinalIgnoreCase))
+                if (IsAgentsOwnGateway(target.Address, selfAddress, gatewayLanIp))
                 {
                     skippedSelf++;
                     continue;
@@ -527,7 +531,9 @@ public class AgentProbeResultSink
                 var context = target.WanContextId is int contextId
                     && contextsById.TryGetValue(contextId, out var found) ? found : null;
                 if (!ShouldPushTargetToAgent(target.WanContextId != null, context?.AgentId, connection.AgentId,
-                        agentIsSteeredToWan, effectiveOwnerId, IsFabricTarget(target.TargetType)))
+                        agentIsSteeredToWan, effectiveOwnerId, IsFabricTarget(target.TargetType))
+                    && !(pingsGateway && IsFabricTarget(target.TargetType)
+                        && await _onGatewayDetector.IsIpOnGatewayAsync(connection.SiteSlug, target.Address, ct)))
                     continue;
                 config.Targets.Add(new ProbeTargetSpec
                 {
@@ -611,16 +617,91 @@ public class AgentProbeResultSink
     {
         var contextList = contexts as IReadOnlyCollection<WanContext> ?? contexts.ToList();
         var eligible = connectedAgentIds
-            .Where(id => !contextList.Any(c =>
-                c.AgentId == id
-                && string.IsNullOrEmpty(c.InterfaceName)
-                && !IsPrimaryWanContext(c, primaryWanKey)))
+            .Where(id => !IsSteeredToSecondaryWan(id, contextList, primaryWanKey))
             .ToList();
         if (eligible.Count == 0) return fallbackAgentId;
         var offGateway = onGatewayAgentIds is { Count: > 0 }
             ? eligible.Where(id => !onGatewayAgentIds.Contains(id)).ToList()
             : eligible;
         return (offGateway.Count > 0 ? offGateway : eligible).Min();
+    }
+
+    /// <summary>Whether a context puts the agent's whole host behind a WAN that is not the primary.</summary>
+    internal static bool IsSteeredToSecondaryWan(int agentId, IEnumerable<WanContext> contexts, string? primaryWanKey) =>
+        contexts.Any(c => c.AgentId == agentId
+            && string.IsNullOrEmpty(c.InterfaceName)
+            && !IsPrimaryWanContext(c, primaryWanKey));
+
+    /// <summary>
+    /// The steered agent that pings the gateway because no collector can: the lowest-id one off the
+    /// gateway, or null when an unsteered agent off the gateway collects. The ping stays on the LAN, so
+    /// the WAN the agent sits behind has no part in it. Every other fabric target stays with the collector.
+    /// </summary>
+    internal static int? GatewayPingerAgentId(
+        IEnumerable<int> connectedAgentIds, IEnumerable<WanContext> contexts, string? primaryWanKey,
+        IReadOnlyCollection<int> onGatewayAgentIds)
+    {
+        var contextList = contexts as IReadOnlyCollection<WanContext> ?? contexts.ToList();
+        var offGateway = connectedAgentIds.Where(id => !onGatewayAgentIds.Contains(id)).ToList();
+        return offGateway.Count > 0 && offGateway.All(id => IsSteeredToSecondaryWan(id, contextList, primaryWanKey))
+            ? offGateway.Min()
+            : null;
+    }
+
+    /// <summary>How long Gateway RTT and Gateway Loss wait for a dropped agent, so an agent update never moves the tiles.</summary>
+    internal static readonly TimeSpan GatewayTileHold = TimeSpan.FromMinutes(2);
+
+    private static readonly TimeSpan GatewayTileCacheTtl = TimeSpan.FromSeconds(3);
+    private readonly ConcurrentDictionary<string, (bool SelfOnly, DateTime At)> _gatewaySelfOnly = new();
+
+    /// <summary>
+    /// Whether every agent at the site runs on its gateway, so nothing measures the gateway from
+    /// outside. Gateway RTT and Gateway Loss hide then. False where the server probes.
+    /// Cheap enough for a page's refresh timer.
+    /// </summary>
+    public async Task<bool> GatewayProbedOnlyFromItselfAsync(string siteSlug, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(siteSlug)) return false;
+        var now = DateTime.UtcNow;
+        if (_gatewaySelfOnly.TryGetValue(siteSlug, out var cached) && now - cached.At < GatewayTileCacheTtl)
+            return cached.SelfOnly;
+
+        var isDefault = siteSlug == SiteManagementService.DefaultSiteSlug;
+        if (isDefault && !await _agentCoverage.CoversAsync(siteSlug)) return false;
+
+        await using var mainDb = await _mainDbFactory.CreateDbContextAsync(ct);
+        var enrolled = await mainDb.SiteAgents.AsNoTracking()
+            .Where(a => a.Enabled && a.EnrolledAt != null && mainDb.Sites.Any(x => x.Id == a.SiteId && x.Slug == siteSlug))
+            .Select(a => new { a.Id, a.LanIp, a.LastSeenAt })
+            .ToListAsync(ct);
+
+        var connections = _tunnelRegistry.GetForSite(siteSlug);
+        var serverJustStarted = now - ServerStartedAt < GatewayTileHold;
+        var agents = new List<(bool Present, bool OnGateway)>();
+        foreach (var agent in enrolled)
+        {
+            var connection = connections.FirstOrDefault(x => x.AgentId == agent.Id);
+            var addresses = connection?.HostAddresses
+                ?? (string.IsNullOrWhiteSpace(agent.LanIp) ? [] : new[] { agent.LanIp });
+            var present = _tunnelRegistry.ConnectedWithin(agent.Id, GatewayTileHold)
+                || (serverJustStarted && agent.LastSeenAt > ServerStartedAt - GatewayTileHold);
+            agents.Add((present, await _onGatewayDetector.IsAgentOnGatewayAsync(siteSlug, agent.Id, addresses, ct)));
+        }
+
+        var selfOnly = EveryAgentIsOnGateway(agents);
+        _gatewaySelfOnly[siteSlug] = (selfOnly, now);
+        return selfOnly;
+    }
+
+    /// <summary>
+    /// Whether every agent sits on the gateway. Weighs the agents that are present (connected, or dropped
+    /// too recently to count as gone), or every enrolled one when none is, so an outage keeps the
+    /// site's normal layout.
+    /// </summary>
+    internal static bool EveryAgentIsOnGateway(IReadOnlyList<(bool Present, bool OnGateway)> agents)
+    {
+        var pool = agents.Any(a => a.Present) ? agents.Where(a => a.Present).ToList() : agents;
+        return pool.Count > 0 && pool.All(a => a.OnGateway);
     }
 
     /// <summary>
@@ -896,7 +977,8 @@ public class AgentProbeResultSink
     /// FABRIC targets - the gateway, switches, APs, anything inside the LAN - never cross a WAN, so
     /// no WAN owns them and a context could not mean anything for one. They go to the site's
     /// collector, the same agent that polls SNMP: it is the one inside the network, and pairing the
-    /// two keeps a device's counters and its reachability measured from the same place.
+    /// two keeps a device's counters and its reachability measured from the same place. The gateway's
+    /// own ping is the one exception, see <see cref="GatewayPingerAgentId"/>.
     ///
     /// WAN targets belong to the WAN they leave by: a context's targets to that context's agent,
     /// and the unassigned ones - the primary's - to ONE agent rather than all of them, so a site
@@ -928,6 +1010,17 @@ public class AgentProbeResultSink
             : targetHasContext
                 ? contextAgentId == agentId
                 : !agentIsSteeredToWan && unassignedOwnerId == agentId;
+
+    /// <summary>
+    /// Whether a target is the gateway the agent itself runs on. Such a probe is loopback: 0 ms and
+    /// no loss, whatever state the gateway is in.
+    /// </summary>
+    /// <param name="selfAddress">The agent's address the console knows as the gateway's; null off the gateway.</param>
+    /// <param name="gatewayLanIp">The default LAN's gateway IP, or null when unknown.</param>
+    internal static bool IsAgentsOwnGateway(string targetAddress, string? selfAddress, string? gatewayLanIp) =>
+        !string.IsNullOrEmpty(selfAddress)
+        && (string.Equals(targetAddress, selfAddress, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(targetAddress, gatewayLanIp, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Whether a target sits inside the LAN, where no WAN is involved and a WAN context would mean

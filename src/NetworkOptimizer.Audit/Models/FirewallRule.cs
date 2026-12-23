@@ -194,6 +194,29 @@ public class FirewallRule
     public string? IcmpTypename { get; init; }
 
     /// <summary>
+    /// ICMPv6 type name (ANY, ECHO_REQUEST, etc.) - for ICMPv6 protocol
+    /// </summary>
+    public string? IcmpV6Typename { get; init; }
+
+    /// <summary>Whether an allow also lets the return traffic back, as UniFi's Auto Allow Return Traffic does.</summary>
+    public bool CreateAllowRespond { get; init; }
+
+    /// <summary>Whether matching traffic is written to the syslog.</summary>
+    public bool Logging { get; init; }
+
+    /// <summary>
+    /// UniFi's predefined block for networks not allowed to use a cellular WAN. The policy says any destination, but the
+    /// gateway enforces it on that WAN's interface only. The name is its only stable identity.
+    /// </summary>
+    public bool IsSingleWanBlock =>
+        Predefined && Name?.StartsWith("Block Non-Permitted Networks Out WAN", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// The IPsec match (MATCH_IP_SEC, MATCH_NON_IP_SEC) when the rule uses one; null when it matches either.
+    /// </summary>
+    public string? IpSecMatch { get; init; }
+
+    /// <summary>
     /// The schedule mode (ALWAYS, or a timed mode such as CUSTOM); null when the rule carries none, which UniFi treats as
     /// always. A timed rule matches only part of the time.
     /// </summary>
@@ -250,6 +273,12 @@ public class FirewallRule
     /// not because the rule intentionally targets all ports.
     /// </summary>
     public bool HasUnresolvedDestinationPortGroup { get; init; }
+
+    /// <summary>
+    /// The source counterpart of <see cref="HasUnresolvedDestinationPortGroup"/>: SourcePort is null because the
+    /// group did not resolve, not because the rule matches every source port.
+    /// </summary>
+    public bool HasUnresolvedSourcePortGroup { get; init; }
 
     // === Connection State Matching ===
 

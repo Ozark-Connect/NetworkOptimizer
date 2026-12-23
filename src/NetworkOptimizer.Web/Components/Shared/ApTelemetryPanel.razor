@@ -162,8 +162,8 @@
                                 var mac = entry.DeviceMac;
                                 var busy = _busyMacs.Contains(mac) || _removingMacs.Contains(mac) || entry.DeployInProgress || entry.RemoveInProgress;
                                 var view = StatusView(entry);
-                                <tr class="@RowClass(entry)"
-                                    @onclick="@(() => IsRowOpen(mac) ? CollapsePanelsAsync() : Task.CompletedTask)">
+                                <tr class="@RowClass(entry, CanOpenRow(entry, busy))"
+                                    @onclick="@(() => IsRowOpen(mac) || CanOpenRow(entry, busy) ? ToggleDetailsAsync(entry) : Task.CompletedTask)">
                                     <td>
                                         <span class="@(IsRowOpen(mac) ? "site-name-selected" : null)">@entry.DeviceName</span>
                                     </td>
@@ -239,11 +239,11 @@
                                                     }
                                                 }
                                             </div>
-                                            @if (IsRowOpen(mac))
+                                            @if (IsRowOpen(mac) || CanOpenRow(entry, busy))
                                             {
                                                 @* Flips the moment a collapse starts rather than at unmount, so it points the
                                                    way the panel is actually moving while the transition plays. *@
-                                                <span class="site-row-caret" aria-hidden="true">@(_panelExpanded ? "▲" : "▼")</span>
+                                                <span class="site-row-caret" aria-hidden="true">@(_panelExpanded && IsRowOpen(mac) ? "▲" : "▼")</span>
                                             }
                                         </div>
                                     </td>
@@ -743,9 +743,12 @@
         }
     }
 
-    private string? RowClass(ApAgentFleetEntry e)
+    /// <summary>Whether a click on the row opens its panel: the same rows that show the Capabilities or Details button.</summary>
+    private static bool CanOpenRow(ApAgentFleetEntry e, bool busy) => !busy && e.State != ApAgentState.Unsupported;
+
+    private string? RowClass(ApAgentFleetEntry e, bool canOpen)
     {
-        var open = IsRowOpen(e.DeviceMac) ? "site-row-selected site-row-collapsible" : null;
+        var open = IsRowOpen(e.DeviceMac) ? "site-row-selected site-row-collapsible" : canOpen ? "site-row-collapsible" : null;
         if (!e.Enabled) return open == null ? "row-disabled" : open + " row-disabled";
         return open;
     }
@@ -804,11 +807,12 @@
         StateHasChanged();
     }
 
-    /// <summary>Collapses whichever panel is open. Bound to the row itself, so the caret and the row
-    /// are one target; expanding stays on the explicit buttons.</summary>
+    /// <summary>Collapses whichever panel is open, unless another row opens while it closes.</summary>
     private async Task CollapsePanelsAsync()
     {
+        var closing = _expandedMac;
         await ClosePanelAsync();
+        if (_expandedMac != closing) return;
         _expandedMac = null;
         _capReport = null;
     }
@@ -821,6 +825,7 @@
         await Task.Delay(PanelTransitionMs);
     }
 
+    /// <summary>Opens or closes a row's panel. Bound to the row and to its button.</summary>
     private async Task ToggleDetailsAsync(ApAgentFleetEntry entry)
     {
         if (IsRowOpen(entry.DeviceMac))
@@ -832,14 +837,15 @@
         _expandedMac = entry.DeviceMac;
         _panelExpanded = false;
         _capReport = null;
+        _capLoading = AgentAnswers(entry);
         StateHasChanged();
 
-        if (AgentAnswers(entry))
+        if (_capLoading)
         {
-            _capLoading = true;
             try
             {
-                _capReport = await ApAgents.GetCapabilitiesAsync(entry.DeviceMac);
+                var report = await ApAgents.GetCapabilitiesAsync(entry.DeviceMac);
+                if (IsRowOpen(entry.DeviceMac)) _capReport = report;
             }
             catch (Exception ex)
             {
@@ -847,9 +853,12 @@
             }
             finally
             {
-                _capLoading = false;
+                // Another row opened meanwhile owns the spinner now
+                if (_expandedMac == null || IsRowOpen(entry.DeviceMac)) _capLoading = false;
             }
         }
+
+        if (!IsRowOpen(entry.DeviceMac)) return;
 
         // Expanded last, so the panel grows once to its real height rather than twice.
         await OpenPanelAsync();

@@ -54,6 +54,12 @@ public class DeviceSshConfiguration
     [MaxLength(500)]
     public string? SshPrivateKeyPath { get; set; }
 
+    /// <summary>
+    /// The SSH values above are the site's Device SSH login being tested, not credentials of this device's own.
+    /// </summary>
+    [NotMapped]
+    public bool IsDeviceSshLogin { get; set; }
+
     /// <summary>When this configuration was created</summary>
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

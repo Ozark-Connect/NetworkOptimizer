@@ -135,7 +135,7 @@ func TestNativeVoluntaryRequestUsesOneNonEvictingFrame(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
-	want := "wifi1ap0:BSS_TM_REQ " + nativeTestMac + " disassoc_imminent=0 disassoc_timer=0 valid_int=255 pref=1 abridged=0 neighbor=02:00:00:00:02:01,7,115,36,9"
+	want := "wifi1ap0:BSS_TM_REQ " + nativeTestMac + " disassoc_imminent=1 disassoc_timer=0 valid_int=255 pref=1 abridged=1 neighbor=02:00:00:00:02:01,7,115,36,9"
 	if sent := f.sent(); len(sent) != 1 || sent[0] != want {
 		t.Fatalf("sent %v, want %q", sent, want)
 	}
@@ -145,6 +145,104 @@ func TestNativeVoluntaryRequestUsesOneNonEvictingFrame(t *testing.T) {
 	}
 	if result.Mac != nativeTestMac || result.Vap != "wifi1ap0" || result.Candidates != 1 {
 		t.Fatalf("bad acknowledgment: %+v", result)
+	}
+}
+
+// A mesh child lists its uplink stations beside its VAPs, and hostapd has no socket for them.
+func TestNativeRoamFromAMeshChildSkipsItsUplink(t *testing.T) {
+	f := newNativeFixture(t, nativeDefaultReply)
+	s := nativeState(f)
+	now := time.Now()
+	uplinks := []VapState{
+		{Name: "vwiresta9", Band: "6", Channel: 149, Essid: "vwire-0123456789abcdef", Bssid: "02:00:00:00:03:01", Up: true},
+		{Name: "vwiresta8", Band: "5", Channel: 64, Essid: "vwire-0123456789abcdef", Bssid: "02:00:00:00:03:02", Up: true},
+	}
+	s.table.ApplySlow(McaSnapshot{
+		Vaps:        append(uplinks, s.table.Vaps()...),
+		Stations:    []StaSlow{{MAC: nativeTestMac, Vap: "wifi1ap0", Authorized: true, SnapshotAt: now}},
+		CollectedAt: now,
+	}, now)
+	if w := nativeRequest(s, nativeBody()); w.Code != http.StatusOK || len(f.sent()) != 1 {
+		t.Fatalf("status %d: %s, sent %v", w.Code, w.Body, f.sent())
+	}
+}
+
+// A mixed WPA2/WPA3 network is WPA3-only on 6 GHz, so a client may be offered the wider 5 GHz set but
+// a 5 GHz client is never offered the narrower 6 GHz one.
+func TestNativeSixGHzSourceAndCandidates(t *testing.T) {
+	const mixed, wpa3 = "WPA-PSK FT-SAE SAE", "FT-SAE SAE"
+	const fiveElement = "02000000020107000000732409"
+	const sixElement = "02000000020207000000899509" + "0603009f00"
+	candidate := func(element, keys string) string {
+		return `{"element":"` + element + `","ssid":"TestNet","security":{"wpa":"2","key_mgmt":"` + keys + `","pairwise":"CCMP"}}`
+	}
+	for _, tc := range []struct {
+		name, clientBand, freq, sourceKeys, candidates string
+		neighbors                                      string
+	}{
+		{"6 GHz client, both bands", "6", "6695", wpa3, candidate(sixElement, wpa3) + "," + candidate(fiveElement, mixed),
+			"neighbor=02:00:00:00:02:02,7,137,149,9,0603009f00 neighbor=02:00:00:00:02:01,7,115,36,9"},
+		{"5 GHz client, 6 GHz on WPA3 only", "5", "5180", wpa3, candidate(sixElement, wpa3), "neighbor=02:00:00:00:02:02,7,137,149,9,0603009f00"},
+		{"5 GHz client, narrower 6 GHz", "5", "5180", mixed, candidate(sixElement, wpa3), ""},
+		{"telemetry and radio disagree", "6", "5180", wpa3, candidate(sixElement, wpa3), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeFixture(t, func(vap, command string) string {
+				switch command {
+				case "GET_CONFIG":
+					return strings.Replace(nativeTestConfig, "WPA-PSK", tc.sourceKeys, 1)
+				case "STATUS":
+					return "state=ENABLED\nfreq=" + tc.freq
+				}
+				return nativeDefaultReply(vap, command)
+			})
+			s := nativeState(f)
+			vaps := s.table.Vaps()
+			for i := range vaps {
+				if vaps[i].Name == "wifi1ap0" {
+					vaps[i].Band = tc.clientBand
+				}
+			}
+			s.table.ApplySlow(McaSnapshot{Vaps: vaps, Stations: []StaSlow{{MAC: nativeTestMac, Vap: "wifi1ap0", Authorized: true, SnapshotAt: time.Now()}}}, time.Now())
+			w := nativeRequest(s, `{"candidates":[`+tc.candidates+`]}`)
+			sent := f.sent()
+			if tc.neighbors == "" {
+				if w.Code < 400 || len(sent) != 0 {
+					t.Fatalf("status %d, sent %v", w.Code, sent)
+				}
+				return
+			}
+			if w.Code != http.StatusOK || len(sent) != 1 || !strings.HasSuffix(sent[0], " abridged=1 "+tc.neighbors) {
+				t.Fatalf("status %d: %s, sent %v", w.Code, w.Body, sent)
+			}
+			if !strings.Contains(sent[0], " disassoc_imminent=1 disassoc_timer=0 ") {
+				t.Fatalf("6 GHz request can disconnect the client: %s", sent[0])
+			}
+		})
+	}
+}
+
+func TestSecurityAcceptsOnlyAsWideOrWider(t *testing.T) {
+	base := BssSecurity{"2", "FT-SAE SAE", "CCMP"}
+	for _, tc := range []struct {
+		name string
+		dest BssSecurity
+		want bool
+	}{
+		{"same", base, true},
+		{"wider", BssSecurity{"2", "FT-SAE SAE WPA-PSK", "CCMP GCMP-256"}, true},
+		{"fewer methods", BssSecurity{"2", "SAE", "CCMP"}, false},
+		{"partial word", BssSecurity{"2", "FT-SAE SAE-EXT-KEY", "CCMP"}, false},
+		{"other cipher", BssSecurity{"2", "FT-SAE SAE", "GCMP-256"}, false},
+		{"other mode", BssSecurity{"3", "FT-SAE SAE", "CCMP"}, false},
+		{"empty", BssSecurity{}, false},
+	} {
+		if got := tc.dest.accepts(base); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if base.accepts(BssSecurity{Wpa: "2"}) {
+		t.Error("an unknown source was accepted")
 	}
 }
 
@@ -306,12 +404,15 @@ func TestNativeLostAcknowledgmentNeverRetries(t *testing.T) {
 	}
 }
 
-func TestNativeProbeRequiresActualCommandAndFiveGHz(t *testing.T) {
-	for _, mode := range []string{"supported", "unknown", "two GHz", "unknown security"} {
+func TestNativeProbeRequiresActualCommandAndSupportedBand(t *testing.T) {
+	for _, mode := range []string{"supported", "supported 6 GHz", "unknown", "two GHz", "unknown security"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeFixture(t, func(vap, command string) string {
 				if command == "BSS_TM_REQ " && mode == "unknown" {
 					return "UNKNOWN COMMAND"
+				}
+				if command == "STATUS" && mode == "supported 6 GHz" {
+					return "freq=6695"
 				}
 				if command == "STATUS" && mode == "two GHz" {
 					return "freq=2412"
@@ -322,7 +423,7 @@ func TestNativeProbeRequiresActualCommandAndFiveGHz(t *testing.T) {
 				return nativeDefaultReply(vap, command)
 			})
 			supported := probeNativeVoluntary(context.Background(), f.dir, []string{"wifi1ap0"})
-			if (len(supported) == 1) != (mode == "supported") {
+			if (len(supported) == 1) != strings.HasPrefix(mode, "supported") {
 				t.Fatalf("supported %v for %s", supported, mode)
 			}
 			if len(f.sent()) != 0 {

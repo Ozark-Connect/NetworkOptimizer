@@ -595,7 +595,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 
 - **Metrics** - airtime, interference, and TX retry charts per AP and band
 - **RF Environment** - neighboring networks, channel density heatmap, cleanest channels, DFS status
-  - **Run quick scan** spectrum scan from Channels; per-AP neighbor scans every 30 seconds ([AP Telemetry](#ap-telemetry))
+  - **Run quick scan** spectrum scan from Channels, offered only on APs that support it; per-AP neighbor scans every 30 seconds ([AP Telemetry](#ap-telemetry))
   - **Site Access Points** - your own APs' BSSIDs as their sibling APs hear them, kept out of the neighbor counts
   - Hidden neighbors named where the BSSID tells: a Wi-Fi Direct network named after the connected Client it comes from, plus Xbox Wi-Fi Direct and Wi-Fi Aware (NAN) clusters
 - **Environment** - performance by time of day and weekly interference heatmap
@@ -681,7 +681,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - Per-AP deploy, update, repair, remove, exclude, and capability report
 - Client Performance shows signal and rates twice a second (once a second from WiFiman), following clients through roams
 - Per-client LAN throughput, retries, TCP stalls, and airtime
-- Roam records with timing; BSS-transition steering for the **Roam** button
+- Roam records with timing; BSS-transition steering for the **Roam** button, to and from gateways with built-in Wi-Fi (from one: 5 and 6 GHz clients without MLO)
 - Requests are HMAC-signed and replay-protected; the agent listens on the management network only
 - Never redeployed to an access point while Firmware Rollout is flashing it
 - Creates a site's missing InfluxDB buckets when the shared token can, and otherwise warns with a link to Monitoring
@@ -702,6 +702,11 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Gateway management open to the internet: Direct Remote Connection, or an allow from the External zone
   - WANs with Passthrough VLANs, which UniFi does not filter with the firewall
   - Policy-Based Routes to a VPN client with Kill Switch on and no Block policy keeping their devices off every WAN (zone-based firewall; paused VPN clients included; a WAN added later is flagged until the policy names it)
+  - Policies another policy already covers, by network, device, address, port, and protocol (zone-based firewall)
+  - Remote subnets and modem networks you block for one network but an untrusted network, or a device with its own Allow policy, can still reach (zone-based firewall)
+  - Untrusted networks that can reach the SSH and web UI of a modem, ONT, or Starlink dish you monitor, or of a UniFi cellular modem (zone-based firewall)
+    - **Fix it for me** blocks them from the device's management ports, above any policy that lets them through, and keeps an Allow for each [On-Site Agent](#on-site-agent) or server that monitors it, as a [Change Control](#change-control) plan
+  - Policies and port forwards that name a device's address when it has no fixed IP; the device links to [Client Performance](#client-performance), where you can set one
 - **VLAN Security** - IoT, printers, cameras, NVRs, and security systems on the wrong VLAN
   - Uses UniFi fingerprints, MAC OUI, port names, and UniFi Protect; checks wired, wireless, and offline clients
   - Covers zone-based firewalls, L3 switch-routed VLANs, and IPv4 and IPv6 separately
@@ -709,6 +714,8 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - **Fix with zones** on isolation findings opens Set Up Zones in [Change Control](#change-control)
 - **Port Security** - MAC restriction, port lock, unused ports, port isolation, excessive tagged VLANs, subnet mismatches
   - Port Automations that put a device on a trusted network by its vendor or MAC OUI
+  - UniFi Express 7 in AP mode, whose ports only the UniFi mobile app can change
+  - UniFi Express as the gateway, whose LAN port has no VLAN settings: findings point to a managed switch instead
 - **DNS Security** - DoH setup, DNS leak prevention, DoT, DoQ, and DoH bypass, WAN DNS order, DNAT coverage
   - Third-party DNS detection (Pi-hole, AdGuard Home, Technitium, NextDNS, ControlD), IPv6 DNS bypass
   - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included

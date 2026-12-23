@@ -13,11 +13,13 @@ public class SshClientService
 {
     private readonly ILogger<SshClientService> _logger;
     private readonly AgentTunnelProxyService? _tunnelProxy;
+    private readonly SshRootRetry _rootRetry;
 
     public SshClientService(ILogger<SshClientService> logger, AgentTunnelProxyService? tunnelProxy = null)
     {
         _logger = logger;
         _tunnelProxy = tunnelProxy;
+        _rootRetry = new SshRootRetry(logger);
     }
 
     /// <summary>
@@ -51,11 +53,11 @@ public class SshClientService
     {
         timeout ??= TimeSpan.FromSeconds(30);
 
-        using var client = CreateSshClient(connection);
+        using var session = OpenSession(connection, info => new SshClient(info));
 
         try
         {
-            await Task.Run(() => client.Connect(), cancellationToken);
+            var client = await session.ConnectAsync(cancellationToken);
 
             using var cmd = client.CreateCommand(command);
             cmd.CommandTimeout = timeout.Value;
@@ -117,10 +119,7 @@ public class SshClientService
         }
         finally
         {
-            if (client.IsConnected)
-            {
-                client.Disconnect();
-            }
+            session.Disconnect();
         }
     }
 
@@ -139,11 +138,11 @@ public class SshClientService
         TimeSpan timeout,
         CancellationToken cancellationToken = default)
     {
-        using var client = CreateSshClient(connection);
+        using var session = OpenSession(connection, info => new SshClient(info));
 
         try
         {
-            await Task.Run(() => client.Connect(), cancellationToken);
+            var client = await session.ConnectAsync(cancellationToken);
 
             using var cmd = client.CreateCommand(command);
             cmd.CommandTimeout = timeout;
@@ -197,10 +196,7 @@ public class SshClientService
         }
         finally
         {
-            if (client.IsConnected)
-            {
-                client.Disconnect();
-            }
+            session.Disconnect();
         }
     }
 
@@ -260,11 +256,11 @@ public class SshClientService
         SshConnectionInfo connection,
         CancellationToken cancellationToken = default)
     {
-        using var client = CreateSshClient(connection);
+        using var session = OpenSession(connection, info => new SshClient(info));
 
         try
         {
-            await Task.Run(() => client.Connect(), cancellationToken);
+            var client = await session.ConnectAsync(cancellationToken);
 
             if (client.IsConnected)
             {
@@ -292,10 +288,7 @@ public class SshClientService
         }
         finally
         {
-            if (client.IsConnected)
-            {
-                client.Disconnect();
-            }
+            session.Disconnect();
         }
     }
 
@@ -312,11 +305,11 @@ public class SshClientService
         string remotePath,
         CancellationToken cancellationToken = default)
     {
-        using var sftp = CreateSftpClient(connection);
+        using var session = OpenSession(connection, info => new SftpClient(info));
 
         try
         {
-            await Task.Run(() => sftp.Connect(), cancellationToken);
+            var sftp = await session.ConnectAsync(cancellationToken);
 
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
             await Task.Run(() => sftp.UploadFile(stream, remotePath, true), cancellationToken);
@@ -326,10 +319,7 @@ public class SshClientService
         }
         finally
         {
-            if (sftp.IsConnected)
-            {
-                sftp.Disconnect();
-            }
+            session.Disconnect();
         }
     }
 
@@ -346,11 +336,11 @@ public class SshClientService
         string remotePath,
         CancellationToken cancellationToken = default)
     {
-        using var sftp = CreateSftpClient(connection);
+        using var session = OpenSession(connection, info => new SftpClient(info));
 
         try
         {
-            await Task.Run(() => sftp.Connect(), cancellationToken);
+            var sftp = await session.ConnectAsync(cancellationToken);
 
             using var stream = File.OpenRead(localFilePath);
             await Task.Run(() => sftp.UploadFile(stream, remotePath, true), cancellationToken);
@@ -360,10 +350,7 @@ public class SshClientService
         }
         finally
         {
-            if (sftp.IsConnected)
-            {
-                sftp.Disconnect();
-            }
+            session.Disconnect();
         }
     }
 
@@ -382,11 +369,11 @@ public class SshClientService
     {
         // SCP passes the remote path through the far side's shell, so the transformation is not
         // optional: it is what stops a path becoming a command there.
-        using var scp = new ScpClient(BuildConnectionInfo(connection), RemotePathTransformation.ShellQuote);
+        using var session = OpenSession(connection, info => new ScpClient(info, RemotePathTransformation.ShellQuote));
 
         try
         {
-            await Task.Run(() => scp.Connect(), cancellationToken);
+            var scp = await session.ConnectAsync(cancellationToken);
 
             using var stream = File.OpenRead(localFilePath);
             await Task.Run(() => scp.Upload(stream, remotePath), cancellationToken);
@@ -396,10 +383,7 @@ public class SshClientService
         }
         finally
         {
-            if (scp.IsConnected)
-            {
-                scp.Disconnect();
-            }
+            session.Disconnect();
         }
     }
 
@@ -418,11 +402,11 @@ public class SshClientService
         string remotePath,
         CancellationToken cancellationToken = default)
     {
-        using var client = CreateSshClient(connection);
+        using var session = OpenSession(connection, info => new SshClient(info));
 
         try
         {
-            await Task.Run(() => client.Connect(), cancellationToken);
+            var client = await session.ConnectAsync(cancellationToken);
 
             using var command = client.CreateCommand($"cat > \"{remotePath}\"");
             var execute = command.ExecuteAsync(cancellationToken);
@@ -445,10 +429,7 @@ public class SshClientService
         }
         finally
         {
-            if (client.IsConnected)
-            {
-                client.Disconnect();
-            }
+            session.Disconnect();
         }
     }
 
@@ -469,28 +450,62 @@ public class SshClientService
         return result.Success && result.Output.Trim() == "exists";
     }
 
-    /// <summary>
-    /// Create an SSH client with the given connection info.
-    /// </summary>
-    private SshClient CreateSshClient(SshConnectionInfo connection)
-        => new(BuildConnectionInfo(connection));
+    private Session<T> OpenSession<T>(SshConnectionInfo connection, Func<Renci.SshNet.ConnectionInfo, T> create) where T : BaseClient =>
+        new(connection, _rootRetry, username => create(BuildConnectionInfo(connection, username)));
 
     /// <summary>
-    /// Create an SFTP client with the given connection info.
+    /// One client of any transport, replaced by one that logs in as root when <see cref="SshRootRetry"/> says so.
     /// </summary>
-    private SftpClient CreateSftpClient(SshConnectionInfo connection)
-        => new(BuildConnectionInfo(connection));
+    private sealed class Session<T> : IDisposable where T : BaseClient
+    {
+        private readonly SshConnectionInfo _connection;
+        private readonly SshRootRetry _rootRetry;
+        private readonly Func<string, T> _create;
+        private string _username;
+        private T _client;
+
+        public Session(SshConnectionInfo connection, SshRootRetry rootRetry, Func<string, T> create)
+        {
+            _connection = connection;
+            _rootRetry = rootRetry;
+            _create = create;
+            _username = connection.Username;
+            _client = create(_username);
+        }
+
+        public async Task<T> ConnectAsync(CancellationToken cancellationToken)
+        {
+            await _rootRetry.ConnectAsync(_connection, async username =>
+            {
+                if (username != _username)
+                {
+                    _client.Dispose();
+                    _client = _create(username);
+                    _username = username;
+                }
+                await Task.Run(() => _client.Connect(), cancellationToken);
+            });
+            return _client;
+        }
+
+        public void Disconnect()
+        {
+            if (_client.IsConnected) _client.Disconnect();
+        }
+
+        public void Dispose() => _client.Dispose();
+    }
 
     /// <summary>
     /// Build the SSH.NET connection info every client type shares, so a new transport (SCP here)
     /// authenticates exactly the way commands and SFTP already do.
     /// </summary>
-    private Renci.SshNet.ConnectionInfo BuildConnectionInfo(SshConnectionInfo connection)
+    private Renci.SshNet.ConnectionInfo BuildConnectionInfo(SshConnectionInfo connection, string username)
         => new(
             connection.Host,
             connection.Port,
-            connection.Username,
-            CreateAuthMethods(connection).ToArray())
+            username,
+            CreateAuthMethods(connection, username).ToArray())
         {
             Timeout = connection.Timeout
         };
@@ -498,7 +513,7 @@ public class SshClientService
     /// <summary>
     /// Create authentication methods based on connection credentials.
     /// </summary>
-    private List<AuthenticationMethod> CreateAuthMethods(SshConnectionInfo connection)
+    private List<AuthenticationMethod> CreateAuthMethods(SshConnectionInfo connection, string username)
     {
         var authMethods = new List<AuthenticationMethod>();
 
@@ -514,7 +529,7 @@ public class SshClientService
                     ? new PrivateKeyFile(pem, connection.StoredPrivateKeyPassphrase)
                     : new PrivateKeyFile(pem);
 
-                authMethods.Add(new PrivateKeyAuthenticationMethod(connection.Username, storedKey));
+                authMethods.Add(new PrivateKeyAuthenticationMethod(username, storedKey));
             }
             catch (Exception ex)
             {
@@ -531,7 +546,7 @@ public class SshClientService
                     ? new PrivateKeyFile(connection.PrivateKeyPath, connection.PrivateKeyPassphrase)
                     : new PrivateKeyFile(connection.PrivateKeyPath);
 
-                authMethods.Add(new PrivateKeyAuthenticationMethod(connection.Username, keyFile));
+                authMethods.Add(new PrivateKeyAuthenticationMethod(username, keyFile));
             }
             catch (Exception ex)
             {
@@ -548,10 +563,10 @@ public class SshClientService
         if (!string.IsNullOrEmpty(connection.Password))
         {
             // Standard password authentication
-            authMethods.Add(new PasswordAuthenticationMethod(connection.Username, connection.Password));
+            authMethods.Add(new PasswordAuthenticationMethod(username, connection.Password));
 
             // Keyboard-interactive authentication (for UniFi Gateways)
-            var keyboardInteractive = new KeyboardInteractiveAuthenticationMethod(connection.Username);
+            var keyboardInteractive = new KeyboardInteractiveAuthenticationMethod(username);
             keyboardInteractive.AuthenticationPrompt += (sender, e) =>
             {
                 foreach (var prompt in e.Prompts)
@@ -573,7 +588,7 @@ public class SshClientService
                 ? " (private key may be invalid or unreadable)"
                 : " (no password or private key configured)";
             throw new InvalidOperationException(
-                $"No authentication method available for {connection.Username}@{connection.Host}{hint}");
+                $"No authentication method available for {username}@{connection.Host}{hint}");
         }
 
         return authMethods;

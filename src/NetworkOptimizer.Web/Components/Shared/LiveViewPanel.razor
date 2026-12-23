@@ -19,7 +19,8 @@
 @inject NetworkOptimizer.Web.Services.UiHintService UiHints
 @inject NavigationManager NavigationManager
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
-@inject AgentOnGatewayDetector OnGatewayDetector
+@inject AgentProbeResultSink ProbeSink
+@inject ILogger<LiveViewPanel> Logger
 
 @* Beats the tiles: a live snapshot with no live source is worth less than saying so. *@
 @if (!_notConfigured && ShowConsoleDownBanner)
@@ -214,7 +215,6 @@ else
                 var gwStats = GetGatewayStats();
                 var gwLatency = GetGatewayLatency();
             }
-            @{ var gwTargetId = GetGatewayFabricTargetId(); }
             @* With the gateway's own agent as the only probe, every gateway probe runs on the gateway: RTT and loss say nothing. *@
             @if (!_gatewayAgentOnly)
             {
@@ -224,7 +224,7 @@ else
                     <div class="stat-label">Gateway RTT</div>
                 </div>
                 <div class="monitoring-stat-card clickable-stat-card signal-spark-host" @onclick="@(() => NavigationManager.NavigateTo(gwFabricUrl))">
-                    <StatTileSparkline Spark="LiveViewSpark.GatewayLoss" Request="@LiveSparkRequest()" Current="@(gwTargetId != null ? gwLatency.loss : null)" Live="true" />
+                    <StatTileSparkline Spark="LiveViewSpark.GatewayLoss" Request="@LiveSparkRequest()" Current="gwLatency.loss" Live="true" />
                     <div class="stat-value @(gwLatency.loss > 0 ? "stat-danger" : "")">@FormatLoss(gwLatency.loss)</div>
                     <div class="stat-label">Gateway Loss</div>
                 </div>
@@ -349,10 +349,16 @@ else
 
     private bool _gatewayAgentOnly;
 
+    /// <summary>Re-checks whether Gateway RTT and Gateway Loss show. A failed check keeps the last answer.</summary>
+    private async Task RefreshGatewayAgentOnlyAsync()
+    {
+        try { _gatewayAgentOnly = await ProbeSink.GatewayProbedOnlyFromItselfAsync(SiteCtx.Slug); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Gateway tile check failed"); }
+    }
+
     protected override async Task OnInitializedAsync()
     {
-        try { _gatewayAgentOnly = await OnGatewayDetector.GatewayProbedOnlyFromItselfAsync(SiteCtx.Slug); }
-        catch (Exception) { _gatewayAgentOnly = false; }
+        await RefreshGatewayAgentOnlyAsync();
         LiveWan.OnChanged = OnLiveWanChangedAsync;
         await LoadDataAsync();
         // Disposed while the load awaited: a timer started now would never be stopped.
@@ -374,6 +380,7 @@ else
                     // the gateway without ever re-asking for the WANs. Same gate as Monitoring's.
                     if (ConnectionService.IsConnected && (!_ready || _gatewayMac == null || !LiveWan.Loaded))
                         await LoadDataAsync();
+                    await RefreshGatewayAgentOnlyAsync();
                     StateHasChanged();
                 });
             }
@@ -715,12 +722,9 @@ else
             && t.DeviceMac.Replace("-", ":").Equals(_gatewayMac, StringComparison.OrdinalIgnoreCase))?.TargetId;
     }
 
-    private (double? rtt, double loss) GetGatewayLatency()
+    private (double? rtt, double? loss) GetGatewayLatency()
     {
-        var targetId = GetGatewayFabricTargetId();
-        if (targetId == null) return (null, 0);
-        var s = LiveStats.GetTargetStats(targetId);
-        return (s?.RttAvgMs, s?.LossPercent ?? 0);
+        return LiveStats.GetTargetLatencyLive(GetGatewayFabricTargetId());
     }
 
     /// <summary>
@@ -839,7 +843,7 @@ else
 
     private static string FormatRtt(double? ms) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Rtt(ms);
 
-    private static string FormatLoss(double percent) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(percent);
+    private static string FormatLoss(double? percent) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(percent);
 
     private static string FormatPercent(double? val)
     {

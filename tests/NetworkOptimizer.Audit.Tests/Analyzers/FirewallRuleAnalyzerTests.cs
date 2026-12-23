@@ -6499,6 +6499,23 @@ public class FirewallRuleAnalyzerTests
     }
 
     [Fact]
+    public void DetectOrphanedRules_ZoneBasedPolicy_FlagsANetworkTheSiteNoLongerHas()
+    {
+        var networks = new List<NetworkInfo> { CreateNetwork("Corporate", NetworkPurpose.Corporate, id: "corp-net-123") };
+        var configs = new List<UniFiNetworkConfig> { new() { Id = "corp-net-123" }, new() { Id = "wan-1" } };
+        FirewallRule Policy(bool predefined, params string[] ids) => new()
+        {
+            Id = "p1", Name = "Policy", Enabled = true, Predefined = predefined, DestinationMatchingTarget = "NETWORK", DestinationNetworkIds = [.. ids],
+        };
+
+        _analyzer.DetectOrphanedRules([Policy(false, "wan-1", "deleted-net-456")], networks, configs)
+            .Should().ContainSingle().Which.Metadata!["missing_network_id"].Should().Be("deleted-net-456");
+        _analyzer.DetectOrphanedRules([Policy(false, "corp-net-123", "wan-1")], networks, configs).Should().BeEmpty();
+        _analyzer.DetectOrphanedRules([Policy(true, "deleted-net-456")], networks, configs).Should().BeEmpty();
+        _analyzer.DetectOrphanedRules([Policy(false, "wan-1")], networks).Should().BeEmpty("without the network configs a WAN looks deleted");
+    }
+
+    [Fact]
     public void DetectOrphanedRules_InvalidDestNetwork_ReturnsOrphanedIssue()
     {
         var network = CreateNetwork("Corporate", NetworkPurpose.Corporate, id: "corp-net-123");

@@ -163,6 +163,7 @@ public class FirewallRuleParser
         bool sourceMatchOppositeIps = false;
         bool sourceMatchOppositeNetworks = false;
         bool sourceMatchOppositePorts = false;
+        bool hasUnresolvedSourcePortGroup = false;
         if (policy.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.Object)
         {
             sourceMatchingTarget = source.GetStringOrNull("matching_target");
@@ -243,6 +244,10 @@ public class FirewallRuleParser
                     sourcePort = groupPorts;
                     _logger.LogDebug("Flattened source port group {GroupId} to '{Ports}' for rule {RuleName}",
                         portGroupId, groupPorts, name);
+                }
+                else
+                {
+                    hasUnresolvedSourcePortGroup = true;
                 }
             }
         }
@@ -421,6 +426,12 @@ public class FirewallRuleParser
             AppIds = appIds,
             AppCategoryIds = appCategoryIds,
             IcmpTypename = icmpTypename,
+            IcmpV6Typename = policy.GetStringOrNull("icmp_v6_typename"),
+            CreateAllowRespond = policy.GetBoolOrDefault("create_allow_respond", false),
+            Logging = policy.GetBoolOrDefault("logging", false),
+            // UniFi keeps a match type on the policy after the match itself is switched off.
+            IpSecMatch = policy.GetBoolOrDefault("match_ip_sec", false)
+                ? policy.GetStringOrNull("match_ip_sec_type") ?? "MATCH_IP_SEC" : null,
             ScheduleMode = scheduleMode,
             // Zone and match opposite flags
             SourceZoneId = sourceZoneId,
@@ -433,6 +444,7 @@ public class FirewallRuleParser
             DestinationMatchOppositePorts = destMatchOppositePorts,
             HasUnresolvedDestinationDomainGroup = hasUnresolvedDestDomainGroup,
             HasUnresolvedDestinationPortGroup = hasUnresolvedDestPortGroup,
+            HasUnresolvedSourcePortGroup = hasUnresolvedSourcePortGroup,
             // Connection state matching
             ConnectionStateType = connectionStateType,
             ConnectionStates = connectionStates

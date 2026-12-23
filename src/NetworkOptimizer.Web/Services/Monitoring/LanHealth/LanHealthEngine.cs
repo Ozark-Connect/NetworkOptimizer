@@ -16,7 +16,7 @@ namespace NetworkOptimizer.Web.Services.Monitoring.LanHealth;
 public sealed class LanHealthEngine
 {
     /// <summary>Bump when the roll-up changes; older rows are recomputed on the next backfill pass.</summary>
-    public const int Version = 38;
+    public const int Version = 39;
 
     internal static readonly TimeSpan RunEvery = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
@@ -393,10 +393,43 @@ public sealed class LanHealthEngine
         var hours = topology.Links
             .Select(l => LanHealthEvidenceBuilder.BuildHour(l, inputs, topology.DownstreamToLink, topology.SubtreeAps, Version))
             .ToList();
+        // First: it can move errors out of a drop into their own Error burst, which the load read then times.
+        await AttachDropStepsAsync(hour, to, topology, hours, ct);
         await AttachBurstLoadAsync(hour, to, topology, hours, ct);
         var rows = hours.Select(h => h.Row).ToList();
         await MarkMeshSignalBasisAsync(hour, to, topology, rows, rebootsTask.Result, ct);
         return rows;
+    }
+
+    /// <summary>
+    /// Times the unexplained drops on access ports (<see cref="LanHealthRestarts.AttachSteps"/>). One raw read per upstream
+    /// device, on those ports only, so many clients restarting in one hour stay a few queries.
+    /// </summary>
+    private async Task AttachDropStepsAsync(DateTime hour, DateTime to, Topology topology, List<LanHealthEvidenceBuilder.LinkHour> hours, CancellationToken ct)
+    {
+        var influx = _influx();
+        var dropped = hours.Where(h => LanHealthRestarts.Eligible(h.Evidence.Link) && h.Incidents.Any(LanHealthRestarts.IsDrop));
+        foreach (var device in dropped.GroupBy(h => h.Evidence.Link.Upstream.DeviceMac))
+        {
+            try
+            {
+                var keys = device.SelectMany(h => LanHealthEvidenceBuilder.PortKeys(h.Evidence.Link.Upstream, topology.NameMap)).Distinct().ToList();
+                if (device.Key.Length == 0 || keys.Count == 0) continue;
+                // Past the hour at both ends: a drop on its first reading needs the one before, and one at its end the speed after.
+                var raw = await influx.QueryLanPortRawAsync(device.Key, hour - LanHealthRestarts.ReadBefore, to + LanHealthRestarts.SettleAfter, LanHealthRestarts.Fields, ct, keys);
+                var samples = raw.Select(r => LanHealthBurstLoad.Sample(r.Time, device.Key, r.IfName, r.PortId, r.Field, r.Value)).ToList();
+                foreach (var h in device)
+                {
+                    if (!LanHealthRestarts.AttachSteps(h.Evidence.Link, h.Incidents, samples, topology.NameMap, hour, to)) continue;
+                    h.Row.ErrorBursts = h.Incidents.Where(i => !i.IsExplained && i.Kind == IncidentKind.ErrorBurst).Sum(i => i.Count);
+                    h.Row.IncidentsJson = LanHealthEvidenceBuilder.StoredIncidents(h.Incidents);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "LAN Health: drop times on {Device} failed", device.Key);
+            }
+        }
     }
 
     /// <summary>

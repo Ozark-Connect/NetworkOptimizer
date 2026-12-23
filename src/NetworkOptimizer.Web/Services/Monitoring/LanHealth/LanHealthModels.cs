@@ -142,6 +142,12 @@ public enum IncidentKind
     SpeedChange,
 }
 
+/// <summary>
+/// One reading at which an access port's drops showed: how many, the speed the link settled at after it, and the errors
+/// beside it.
+/// </summary>
+public sealed record DropStep(DateTime At, double Count, int? SettledMbps, double Errors);
+
 /// <summary>Events on one link merged into one occurrence, with every source that saw it and those that should have.</summary>
 public sealed class LinkIncident
 {
@@ -159,6 +165,8 @@ public sealed class LinkIncident
     /// <summary>How many occurrences this incident stands for (a counter delta of 3 with no precise source is one incident of 3).</summary>
     public double Count { get; set; } = 1;
     public int? SpeedAfterMbps { get; set; }
+    /// <summary>When each of its drops happened, on an access port whose raw readings place them; null when unknown.</summary>
+    public List<DropStep>? Steps { get; set; }
     /// <summary>An Error burst's first counter reading that rose: the burst itself spans its hour.</summary>
     public DateTime? ErrorsAt { get; set; }
     /// <summary>

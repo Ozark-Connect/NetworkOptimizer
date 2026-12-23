@@ -111,6 +111,10 @@ func neighborReports(ctx context.Context, vaps []string, dirs ...string) []Neigh
 		})
 	}
 
+	// Only when ubus gave nothing at all: hostapd's own report is always the better one.
+	if len(reports) == 0 && len(dirs) > 0 && dirs[0] != "" {
+		return nativeNeighborReports(ctx, dirs[0], vaps)
+	}
 	return reports
 }
 

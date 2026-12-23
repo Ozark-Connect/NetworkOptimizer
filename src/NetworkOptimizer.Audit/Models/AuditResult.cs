@@ -278,9 +278,9 @@ public class DnsSecurityInfo
     public List<string> DnatUncoveredNetworks { get; set; } = new();
 
     /// <summary>
-    /// Guest and Hotspot networks left out of every DNS coverage check (Settings: Allow Guest / Hotspot Public DNS)
+    /// Guest and Hotspot networks, as UniFi marks them, whether or not Allow Guest / Hotspot Public DNS is on
     /// </summary>
-    public List<string> GuestPublicDnsNetworks { get; set; } = new();
+    public List<string> GuestNetworks { get; set; } = new();
 
     /// <summary>
     /// Whether full DNS protection is in place

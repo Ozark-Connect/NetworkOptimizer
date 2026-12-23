@@ -10,7 +10,7 @@ namespace NetworkOptimizer.UniFi.Models;
 /// Response from GET /api/s/{site}/stat/device
 /// Represents a UniFi network device (AP, Switch, Gateway, etc.)
 /// </summary>
-public class UniFiDeviceResponse
+public class UniFiDeviceResponse : IJsonOnDeserialized
 {
     [JsonPropertyName("_id")]
     public string Id { get; set; } = string.Empty;
@@ -264,10 +264,27 @@ public class UniFiDeviceResponse
 
     /// <summary>
     /// Downlink table - mesh children connected to this AP (parent's perspective).
-    /// Contains signal, rates, and other stats as seen by the parent.
+    /// Contains signal, rates, and other stats as seen by the parent. Holds the entries of
+    /// <see cref="ApDownlinkTable"/> too, so a reader needs only this one.
     /// </summary>
     [JsonPropertyName("downlink_table")]
     public List<DownlinkTableEntry>? DownlinkTable { get; set; }
+
+    /// <summary>
+    /// The mesh children of a gateway with built-in Wi-Fi. The console lists them here and leaves
+    /// downlink_table without them.
+    /// </summary>
+    [JsonPropertyName("ap_downlink_table")]
+    [JsonConverter(typeof(FlexibleObjectListConverter<DownlinkTableEntry>))]
+    public List<DownlinkTableEntry>? ApDownlinkTable { get; set; }
+
+    /// <summary>Adds the gateway's own mesh children to <see cref="DownlinkTable"/>, each link once.</summary>
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        if (ApDownlinkTable is not { Count: > 0 }) return;
+        var known = (DownlinkTable ?? []).Select(e => e.Mac).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        DownlinkTable = [.. DownlinkTable ?? [], .. ApDownlinkTable.Where(e => !known.Contains(e.Mac))];
+    }
 
     /// <summary>
     /// The wireless links this device holds as a station, one entry per radio, the device's own
@@ -322,10 +339,23 @@ public class UniFiDeviceResponse
 
     /// <summary>
     /// Whether this AP supports spectrum/RF environment scanning.
-    /// All modern APs with scan_radio_table support quickscan; APs with dedicated
-    /// scan radio can scan without impacting client connectivity.
+    /// APs with a dedicated scan radio can scan without impacting client connectivity. Quick scan is
+    /// a separate capability: see <see cref="SupportsQuickScan"/>.
     /// </summary>
     public bool SupportsSpectrumScan => ScanRadioTable != null;
+
+    /// <summary>Second Wi-Fi capability bitmask, reported by the AP's firmware.</summary>
+    [JsonPropertyName("wifi_caps2")]
+    [JsonConverter(typeof(FlexibleNullableLongConverter))]
+    public long? WifiCaps2 { get; set; }
+
+    private const long WifiCaps2QuickScan = 128;
+
+    /// <summary>
+    /// Whether this AP can run a quick scan. Without the bit the console rejects the command with
+    /// api.err.InvalidTarget. True when the console does not report the bitmask.
+    /// </summary>
+    public bool SupportsQuickScan => WifiCaps2 is not { } caps || (caps & WifiCaps2QuickScan) != 0;
 
     // Configuration
     [JsonPropertyName("config_network")]
