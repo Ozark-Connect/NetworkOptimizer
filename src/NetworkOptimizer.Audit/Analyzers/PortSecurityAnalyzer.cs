@@ -578,19 +578,23 @@ public class PortSecurityAnalyzer
     {
         var dot1xEnabled = device.GetBoolOrDefault("dot1x_portctrl_enabled");
 
+        var reportsVlanSupport = false;
+
         if (device.TryGetProperty("switch_caps", out var switchCaps))
         {
+            reportsVlanSupport = switchCaps.GetIntOrDefault("vlan_caps") != 0;
             if (switchCaps.TryGetProperty("max_custom_mac_acls", out var maxAclsProp))
             {
                 return new SwitchCapabilities
                 {
                     MaxCustomMacAcls = maxAclsProp.GetInt32(),
-                    Dot1xPortCtrlEnabled = dot1xEnabled
+                    Dot1xPortCtrlEnabled = dot1xEnabled,
+                    ReportsVlanSupport = reportsVlanSupport
                 };
             }
         }
 
-        return new SwitchCapabilities { Dot1xPortCtrlEnabled = dot1xEnabled };
+        return new SwitchCapabilities { Dot1xPortCtrlEnabled = dot1xEnabled, ReportsVlanSupport = reportsVlanSupport };
     }
 
     /// <summary>

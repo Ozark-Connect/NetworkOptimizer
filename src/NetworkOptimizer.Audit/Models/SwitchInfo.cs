@@ -89,6 +89,12 @@ public class SwitchInfo
     public bool HasMobileOnlyPorts => IsAccessPoint && ModelName == "UX7";
 
     /// <summary>
+    /// Whether UniFi can only enable or disable this device's LAN port, with no VLAN choice on it.
+    /// UniFi leaves a UX or UX7 out of its port VLAN settings while it is the gateway, unless the device reports VLAN support.
+    /// </summary>
+    public bool HasFixedPortVlans => IsGateway && ModelName is "UX" or "UX7" && !Capabilities.ReportsVlanSupport;
+
+    /// <summary>
     /// Switch capabilities
     /// </summary>
     public SwitchCapabilities Capabilities { get; init; } = new();
@@ -108,6 +114,11 @@ public class SwitchCapabilities
     /// Maximum number of custom MAC ACLs supported
     /// </summary>
     public int MaxCustomMacAcls { get; init; }
+
+    /// <summary>
+    /// Whether the device reports VLAN features of its own (vlan_caps). Many switches leave it out.
+    /// </summary>
+    public bool ReportsVlanSupport { get; init; }
 
     /// <summary>
     /// Whether 802.1X port control is enabled on this switch.

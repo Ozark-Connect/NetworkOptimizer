@@ -704,7 +704,62 @@ public class PortSecurityAnalyzerTests
         issues.Should().NotBeEmpty();
         issues.Should().OnlyContain(i => i.Port!.StartsWith("1"));
         issues.Should().OnlyContain(i =>
-            PortManagementNote.Append("Fix it.", i, switches) == "Fix it. " + PortManagementNote.MobileOnly);
+            PortManagementNote.Apply("Fix it.", i, switches) == "Fix it. " + PortManagementNote.MobileOnly);
+    }
+
+    [Theory]
+    [InlineData("UX", "EXPRESS", "", true)]
+    [InlineData("UDMA69B", "UXMAX", "", true)]
+    [InlineData("UDMA69B", "UXMAX", @", ""switch_caps"": { ""vlan_caps"": 3 }", false)]
+    [InlineData("UDMA67A", "UDR7", "", false)]
+    public void AnalyzePorts_ExpressAsGateway_NeverSuggestsPortVlanSettings(string model, string shortname, string caps, bool fixedVlans)
+    {
+        // Port 1 is an unused LAN port, always a trunk; port 2 is the WAN.
+        var deviceData = JsonDocument.Parse(@"[
+            {
+                ""type"": ""udm"",
+                ""name"": ""Gateway"",
+                ""model"": ""MODEL"",
+                ""shortname"": ""SHORTNAME"",
+                ""mac"": ""aa:bb:cc:dd:ee:ff"",
+                ""port_table"": [
+                    { ""port_idx"": 1, ""name"": ""Port 1"", ""ifname"": ""eth0"", ""up"": false, ""enable"": true, ""forward"": ""all"", ""network_name"": ""lan"" },
+                    { ""port_idx"": 2, ""name"": ""Port 2"", ""ifname"": ""eth1"", ""up"": true, ""enable"": true, ""forward"": ""all"", ""is_uplink"": true, ""network_name"": ""wan"" }
+                ] CAPS
+            }
+        ]".Replace("SHORTNAME", shortname).Replace("MODEL", model).Replace("CAPS", caps)).RootElement;
+        var networks = new List<NetworkInfo>
+        {
+            new() { Id = "net-1", Name = "Default", VlanId = 1 },
+            new() { Id = "net-2", Name = "IoT", VlanId = 20 },
+            new() { Id = "net-3", Name = "Cameras", VlanId = 30 }
+        };
+
+        var switches = _engine.ExtractSwitches(deviceData, networks);
+        var vlanIssue = _engine.AnalyzePorts(switches, networks).Single(i => i.Type == IssueTypes.AccessPortVlan);
+
+        switches.Should().ContainSingle().Which.HasFixedPortVlans.Should().Be(fixedVlans);
+        PortManagementNote.Apply(vlanIssue.RecommendedAction!, vlanIssue, switches)
+            .Should().Be(fixedVlans ? PortManagementNote.FixedVlansPort : vlanIssue.RecommendedAction);
+    }
+
+    [Theory]
+    [InlineData(IssueTypes.CameraVlan, "Move to Cameras (30)", "Move to Cameras (30). " + PortManagementNote.FixedVlansDevice)]
+    [InlineData(IssueTypes.IotVlan, "Move to IoT (20).", "Move to IoT (20). " + PortManagementNote.FixedVlansDevice)]
+    [InlineData(IssueTypes.UnusedPort, "Disable it.", "Disable it.")]
+    public void PortManagementNote_ExpressAsGateway_PointsMisplacedDevicesToASwitch(string type, string recommendation, string expected)
+    {
+        var gateway = new SwitchInfo { Name = "Gateway", ModelName = "UX7", IsGateway = true, MacAddress = "aa:bb:cc:dd:ee:ff" };
+        var issue = new AuditIssue
+        {
+            Type = type,
+            Severity = AuditSeverity.Critical,
+            Message = "Finding",
+            Port = "1",
+            DeviceMac = "aa:bb:cc:dd:ee:ff"
+        };
+
+        PortManagementNote.Apply(recommendation, issue, new[] { gateway }).Should().Be(expected);
     }
 
     [Theory]
@@ -723,7 +778,7 @@ public class PortSecurityAnalyzerTests
             DeviceMac = "aa:bb:cc:dd:ee:ff"
         };
 
-        PortManagementNote.Append("Fix it.", issue, new[] { device }).Should().Be("Fix it.");
+        PortManagementNote.Apply("Fix it.", issue, new[] { device }).Should().Be("Fix it.");
     }
 
     [Fact]
