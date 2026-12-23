@@ -76,6 +76,12 @@ public class AccessPointSnapshot
     /// </summary>
     public bool HasDedicatedScanRadio { get; set; }
 
+    /// <summary>
+    /// Whether this AP can run a quick scan. Older APs only support the full scan, which takes the
+    /// AP offline. True when the console does not say.
+    /// </summary>
+    public bool SupportsQuickScan { get; set; } = true;
+
     /// <summary>MAC address of the mesh parent AP (if this is a mesh child)</summary>
     public string? MeshParentMac { get; set; }
 

@@ -120,9 +120,9 @@
                     <button class="btn btn-sm btn-ghost" disabled="@_applying" @onclick="() => { _showRecommendations = false; _channelPlans = new(); }"><span class="btn-label-full">Show Current Channels</span><span class="btn-label-compact">Show Current</span></button>
                 </div>
 
-                @* Auto-hide once every scannable radio has a measurement (no gaps): the rec is then
+                @* Auto-hide once every radio has a measurement (no gaps): the rec is then
                    grounded in measured airtime/noise, not flying on the unreliable neighbor scan. *@
-                @if (!_channelDisclaimerDismissed && _scanGaps.Count > 0)
+                @if (!_channelDisclaimerDismissed && (_scanGaps.Count > 0 || _fullScanOnlyGaps.Count > 0))
                 {
                     <div class="channel-disclaimer">
                         <div class="disclaimer-content">
@@ -168,6 +168,17 @@
                     {
                         <div class="alert-danger scan-error-banner">@_scanError</div>
                     }
+                }
+
+                @* These APs only support the full scan, which takes them offline: UniFi Network runs it, never us. *@
+                @if (_fullScanOnlyGaps.Count > 0)
+                {
+                    <div class="alert-info scan-gap-banner">
+                        <div class="scan-gap-text">
+                            <strong>@_fullScanOnlyGaps.Count @(_fullScanOnlyGaps.Count == 1 ? "radio doesn't" : "radios don't") support quick scan: @RadioList(_fullScanOnlyGaps).</strong>
+                            Their channel congestion is estimated from nearby networks, not measured. To measure it, run a Full Airtime Scan in UniFi Network. The AP goes offline and its clients disconnect until the scan finishes, which can take more than 5 minutes.
+                        </div>
+                    </div>
                 }
 
                 @* Present-but-stale-AND-material: a re-scan could actually change a recommendation
@@ -1290,6 +1301,8 @@
     // (AP, band) pairs whose recommendation falls back to neighbor scans because they have no recent
     // per-channel spectrum measurement. A quick-scan fills them.
     private List<SpectrumScanGap> _scanGaps = new();
+    // Gaps on APs without quick-scan support, listed without a scan button.
+    private List<SpectrumScanGap> _fullScanOnlyGaps = new();
     private bool _scanningGaps;
     // (AP, band) pairs that DO have scan data, but it's stale AND load-bearing on the recommendation
     // (an uncorroborated reading is holding/deciding a channel), so a re-scan could change the advice.
@@ -1300,7 +1313,7 @@
     // "Scanning… X/N bands" label so a multi-minute serial scan reads as working, not hung.
     private int _scanCompletedBands;
     private int _scanTotalBands;
-    // Set when a scan fails because the UniFi account lacks Network: Full (Site Admin in older versions).
+    // Set when the UniFi account lacks Network: Full (Site Admin in older versions), or when a scan did not start.
     private string? _scanError;
 
     private string ScanProgressLabel() =>
@@ -1327,12 +1340,27 @@
     {
         try
         {
-            _scanGaps = await WiFiService.GetSpectrumScanGapsAsync();
+            var gaps = await WiFiService.GetSpectrumScanGapsAsync();
+            _scanGaps = gaps.Where(g => g.SupportsQuickScan).ToList();
+            _fullScanOnlyGaps = gaps.Where(g => !g.SupportsQuickScan).ToList();
         }
         catch
         {
             _scanGaps = new();
+            _fullScanOnlyGaps = new();
         }
+    }
+
+    // "Garage (2.4 GHz, 5 GHz), Office (5 GHz)"
+    private static string RadioList(IEnumerable<SpectrumScanGap> radios) =>
+        string.Join(", ", radios.GroupBy(g => (g.ApMac, g.ApName))
+            .Select(g => $"{g.Key.ApName} ({string.Join(", ", g.OrderBy(r => r.Band).Select(r => r.Band.ToDisplayString()))})"));
+
+    private static string? NotStartedError(
+        List<SpectrumScanGap> requested, IReadOnlyList<(string ApMac, string BandCode)> notStarted)
+    {
+        var radios = requested.Where(g => notStarted.Contains((g.ApMac, g.BandCode))).ToList();
+        return radios.Count == 0 ? null : $"UniFi Network didn't start the scan on {RadioList(radios)}.";
     }
 
     // Stale-and-material targets are derived from the already-computed plan, so this is called right
@@ -1360,7 +1388,8 @@
         StateHasChanged();
         try
         {
-            var targets = _scanGaps.Select(g => (g.ApMac, g.BandCode)).ToList();
+            var requested = _scanGaps;
+            var targets = requested.Select(g => (g.ApMac, g.BandCode)).ToList();
             // Report progress on the Blazor circuit's context; Math.Max keeps the count monotonic
             // even if concurrent APs report band starts out of order.
             var progress = new Progress<int>(n =>
@@ -1368,7 +1397,7 @@
                 _scanCompletedBands = Math.Max(_scanCompletedBands, n);
                 InvokeAsync(StateHasChanged);
             });
-            await ScanService.RunQuickScansAsync(targets, progress);
+            _scanError = NotStartedError(requested, await ScanService.RunQuickScansAsync(targets, progress));
 
             // Re-run recommendations on the fresh spectrum data, then re-check what's still missing.
             var options = new RecommendationOptions { DfsPreference = _dfsPreference };
@@ -1398,13 +1427,14 @@
         StateHasChanged();
         try
         {
-            var targets = _staleScanTargets.Select(g => (g.ApMac, g.BandCode)).ToList();
+            var requested = _staleScanTargets;
+            var targets = requested.Select(g => (g.ApMac, g.BandCode)).ToList();
             var progress = new Progress<int>(n =>
             {
                 _scanCompletedBands = Math.Max(_scanCompletedBands, n);
                 InvokeAsync(StateHasChanged);
             });
-            await ScanService.RunQuickScansAsync(targets, progress);
+            _staleScanError = NotStartedError(requested, await ScanService.RunQuickScansAsync(targets, progress));
 
             // Re-run recommendations on the fresh spectrum data, then re-evaluate both banners.
             var options = new RecommendationOptions { DfsPreference = _dfsPreference };

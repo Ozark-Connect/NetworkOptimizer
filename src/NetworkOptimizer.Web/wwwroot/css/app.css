@@ -6496,6 +6496,8 @@ input.form-control::-webkit-date-and-time-value {
 }
 
 .scan-error-banner {
+    padding: 0.75rem 1rem;
+    border-radius: var(--border-radius);
     margin-bottom: 1rem;
     font-size: 0.85rem;
 }
