@@ -63,7 +63,7 @@
 @inject ILogger<Monitoring> Logger
 @inject NetworkOptimizer.Web.Services.UiHintService UiHints
 @inject IDisplayTimeZone DisplayTime
-@inject AgentOnGatewayDetector OnGatewayDetector
+@inject AgentProbeResultSink ProbeSink
 @inject NetworkOptimizer.Web.Services.Monitoring.LanHealth.ILanHealthService LanHealthService
 
 <NavigationLock OnBeforeInternalNavigation="OnBeforeInternalNavigation"
@@ -3628,6 +3628,13 @@
 
     private bool _gatewayAgentOnly;
 
+    /// <summary>Re-checks whether Gateway RTT and Gateway Loss show. A failed check keeps the last answer.</summary>
+    private async Task RefreshGatewayAgentOnlyAsync()
+    {
+        try { _gatewayAgentOnly = await ProbeSink.GatewayProbedOnlyFromItselfAsync(SiteCtx.Slug); }
+        catch (Exception ex) { Logger.LogDebug(ex, "Gateway tile check failed"); }
+    }
+
     /// <summary>Opens the link with the most recent unexplained LAN incident; says so when there is none.</summary>
     private async Task InvestigateLanLinks()
     {
@@ -3652,8 +3659,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        try { _gatewayAgentOnly = await OnGatewayDetector.GatewayProbedOnlyFromItselfAsync(SiteCtx.Slug); }
-        catch (Exception) { _gatewayAgentOnly = false; }
+        await RefreshGatewayAgentOnlyAsync();
         // finally, not a catch: a throw still propagates, but the tab stops being withheld and
         // the "setup" default above becomes visible, which is the right landing for a broken site.
         try { await InitializeAsync(); }
@@ -3753,6 +3759,7 @@
                 await InvokeAsync(async () =>
                 {
                     await LoadTargetsAsync();
+                    await RefreshGatewayAgentOnlyAsync();
                     await LoadSnmpDeviceStatusesAsync();
                     await RefreshUpstreamReviewAsync();
                     await RefreshSetupStatusAsync();
@@ -4960,7 +4967,7 @@
         public double WanDownloadBps { get; init; }
         public double WanUploadBps { get; init; }
         public double? GatewayRttMs { get; init; }
-        public double GatewayLossPercent { get; init; }
+        public double? GatewayLossPercent { get; init; }
         public double? IspRttMs { get; init; }
         public double IspLossPercent { get; init; }
         public double? TransitRttMs { get; init; }
@@ -5466,7 +5473,7 @@
         var to = at.AddSeconds(30);
 
         double wanDown = 0, wanUp = 0;
-        double? gwRtt = null; double gwLoss = 0;
+        double? gwRtt = null; double? gwLoss = null;
         double? ispRtt = null; double ispLoss = 0;
         double? transitRtt = null; double transitLoss = 0;
         double? gwCpu = null, gwMem = null, gwTemp = null;
@@ -5540,7 +5547,7 @@
                 if (closest != null)
                 {
                     gwRtt = closest.RttAvgMs;
-                    gwLoss = closest.LossPercent ?? 0;
+                    gwLoss = closest.LossPercent;
                 }
             }));
         }
@@ -5906,7 +5913,6 @@
         var gwFabricUrl = FabricTarget(GetGatewayFabricTargetId(), CurrentAtToken(), LiveWan) + "&via=live";
         var gwLatency = GetGatewayLatency();
         <div class="monitoring-stat-cards" style="margin-top: 0.5rem;">
-            @{ var gwTargetId = GetGatewayFabricTargetId(); }
             @* With the gateway's own agent as the only probe, every gateway probe runs on the gateway: RTT and loss say nothing. *@
             @if (!_gatewayAgentOnly)
             {
@@ -5916,7 +5922,7 @@
                     <div class="stat-label">Gateway RTT</div>
                 </div>
                 <div class="monitoring-stat-card clickable-stat-card signal-spark-host" @onclick="@(() => NavigationManager.NavigateTo(gwFabricUrl))">
-                    <StatTileSparkline Spark="LiveViewSpark.GatewayLoss" Request="@LiveSparkRequest()" Current="@(gwTargetId != null ? gwLatency.loss : null)" Live="@(_mapHistoricAt == null || _historicSnapshot != null)" />
+                    <StatTileSparkline Spark="LiveViewSpark.GatewayLoss" Request="@LiveSparkRequest()" Current="gwLatency.loss" Live="@(_mapHistoricAt == null || _historicSnapshot != null)" />
                     <div class="stat-value @(gwLatency.loss > 0 ? "stat-danger" : "")">@FormatLoss(gwLatency.loss)</div>
                     <div class="stat-label">Gateway Loss</div>
                 </div>
@@ -5984,14 +5990,11 @@
         _liveViewOnDashboard = true;
     }
 
-    private (double? rtt, double loss) GetGatewayLatency()
+    private (double? rtt, double? loss) GetGatewayLatency()
     {
         if (_historicSnapshot != null)
             return (_historicSnapshot.GatewayRttMs, _historicSnapshot.GatewayLossPercent);
-        var targetId = GetGatewayFabricTargetId();
-        if (targetId == null) return (null, 0);
-        var s = LiveStats.GetTargetStats(targetId);
-        return (s?.RttAvgMs, s?.LossPercent ?? 0);
+        return LiveStats.GetTargetLatencyLive(GetGatewayFabricTargetId());
     }
 
     /// <summary>
@@ -6125,7 +6128,7 @@
 
     private static string FormatRtt(double? ms) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Rtt(ms);
 
-    private static string FormatLoss(double percent) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(percent);
+    private static string FormatLoss(double? percent) => NetworkOptimizer.Web.Services.Monitoring.MonitoringStatFormat.Loss(percent);
 
     private static string FormatPercent(double? val)
     {

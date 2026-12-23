@@ -45,6 +45,43 @@ public class WanContextRoutingTests
             .Should().BeFalse();
     }
 
+    // ---- Gateway RTT and Gateway Loss ---------------------------------------
+
+    private const int OnGatewayId = 1;
+    private const int OffGatewayId = 2;
+
+    private static bool SelfOnly(IEnumerable<WanContext> contexts, params AgentProbeResultSink.CollectorCandidate[] agents) =>
+        AgentProbeResultSink.CollectorIsOnGateway(agents, contexts, "wan");
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)] // offline: the site keeps its normal layout
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void GatewayTiles_OneAgent_HideOnlyWhenItRunsOnTheGateway(bool onGateway, bool present)
+    {
+        SelfOnly([], new AgentProbeResultSink.CollectorCandidate(OnGatewayId, present, onGateway)).Should().Be(onGateway);
+    }
+
+    [Fact]
+    public void GatewayTiles_NoAgent_Show() => SelfOnly([]).Should().BeFalse();
+
+    [Fact]
+    public void GatewayTiles_FollowTheOffOnGatewayId()
+    {
+        SelfOnly([], new(OnGatewayId, true, true), new(OffGatewayId, true, false)).Should().BeFalse();
+        SelfOnly([], new(OnGatewayId, true, true), new(OffGatewayId, false, false)).Should().BeTrue();
+        SelfOnly([], new(OnGatewayId, false, true), new(OffGatewayId, false, false)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void GatewayTiles_HideWhenTheOffOnGatewayIdSitsBehindASecondaryWan()
+    {
+        var steered = new WanContext { Id = 1, Name = "Backup", AgentId = OffGatewayId, WanInterface = "wan2" };
+
+        SelfOnly([steered], new(OnGatewayId, true, true), new(OffGatewayId, true, false)).Should().BeTrue();
+    }
+
     // ---- Push composition -------------------------------------------------
 
     [Fact]

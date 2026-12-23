@@ -605,6 +605,72 @@ public class AgentProbeResultSink
         return (offGateway.Count > 0 ? offGateway : eligible).Min();
     }
 
+    /// <summary>How long Gateway RTT and Gateway Loss wait for a dropped agent, so an agent update never moves the tiles.</summary>
+    internal static readonly TimeSpan GatewayTileHold = TimeSpan.FromMinutes(2);
+
+    private static readonly TimeSpan GatewayTileCacheTtl = TimeSpan.FromSeconds(3);
+    private readonly ConcurrentDictionary<string, (bool SelfOnly, DateTime At)> _gatewaySelfOnly = new();
+
+    /// <summary>
+    /// Whether the agent that collects for the site runs on its gateway, so nothing measures the
+    /// gateway from outside. Gateway RTT and Gateway Loss hide then. False where the server probes.
+    /// Cheap enough for a page's refresh timer.
+    /// </summary>
+    public async Task<bool> GatewayProbedOnlyFromItselfAsync(string siteSlug, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(siteSlug)) return false;
+        var now = DateTime.UtcNow;
+        if (_gatewaySelfOnly.TryGetValue(siteSlug, out var cached) && now - cached.At < GatewayTileCacheTtl)
+            return cached.SelfOnly;
+
+        var isDefault = siteSlug == SiteManagementService.DefaultSiteSlug;
+        if (isDefault && !await _agentCoverage.CoversAsync(siteSlug)) return false;
+
+        await using var mainDb = await _mainDbFactory.CreateDbContextAsync(ct);
+        var enrolled = await mainDb.SiteAgents.AsNoTracking()
+            .Where(a => a.Enabled && a.EnrolledAt != null && mainDb.Sites.Any(x => x.Id == a.SiteId && x.Slug == siteSlug))
+            .Select(a => new { a.Id, a.LanIp, a.LastSeenAt })
+            .ToListAsync(ct);
+
+        var connections = _tunnelRegistry.GetForSite(siteSlug);
+        var serverJustStarted = now - ServerStartedAt < GatewayTileHold;
+        var agents = new List<CollectorCandidate>();
+        foreach (var agent in enrolled)
+        {
+            var connection = connections.FirstOrDefault(x => x.AgentId == agent.Id);
+            var addresses = connection?.HostAddresses
+                ?? (string.IsNullOrWhiteSpace(agent.LanIp) ? [] : new[] { agent.LanIp });
+            var present = _tunnelRegistry.ConnectedWithin(agent.Id, GatewayTileHold)
+                || (serverJustStarted && agent.LastSeenAt > ServerStartedAt - GatewayTileHold);
+            agents.Add(new CollectorCandidate(agent.Id, present,
+                await _onGatewayDetector.IsAgentOnGatewayAsync(siteSlug, agent.Id, addresses, ct)));
+        }
+
+        await using var db = _siteDbFactory.CreateForSite(siteSlug, isDefault);
+        var contexts = await db.WanContexts.AsNoTracking().ToListAsync(ct);
+        var selfOnly = CollectorIsOnGateway(agents, contexts, await ResolvePersistedPrimaryWanKeyAsync(db, ct));
+        _gatewaySelfOnly[siteSlug] = (selfOnly, now);
+        return selfOnly;
+    }
+
+    /// <summary>An enrolled agent as <see cref="CollectorIsOnGateway"/> weighs it.</summary>
+    /// <param name="Present">Connected, or dropped too recently to count as gone.</param>
+    internal readonly record struct CollectorCandidate(int AgentId, bool Present, bool OnGateway);
+
+    /// <summary>
+    /// Whether the site's collector is an agent on the gateway. Weighs the agents that are present, or
+    /// every enrolled one when none is, so an outage keeps the site's normal layout.
+    /// </summary>
+    internal static bool CollectorIsOnGateway(
+        IReadOnlyList<CollectorCandidate> agents, IEnumerable<WanContext> contexts, string? primaryWanKey)
+    {
+        var pool = agents.Any(a => a.Present) ? agents.Where(a => a.Present).ToList() : agents;
+        if (pool.Count == 0) return false;
+        var onGateway = pool.Where(a => a.OnGateway).Select(a => a.AgentId).ToHashSet();
+        var ids = pool.Select(a => a.AgentId).ToList();
+        return onGateway.Contains(SelectCollectorAgentId(ids, contexts, primaryWanKey, ids.Min(), onGateway));
+    }
+
     /// <summary>
     /// The site's connected agents that reported running on the gateway. The hello flag only: it is
     /// in hand without asking the console, which this push path must never wait on. An agent that
