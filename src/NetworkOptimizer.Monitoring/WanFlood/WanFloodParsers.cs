@@ -11,7 +11,11 @@ public readonly record struct CpuTimes(long Total, long Softirq, long Idle);
 public readonly record struct SoftnetRow(long Processed, long Dropped, long TimeSqueeze);
 
 /// <summary>One rule's counters from <c>iptables -nvxL</c>.</summary>
-public readonly record struct IptablesRule(long Packets, long Bytes, string Target);
+public readonly record struct IptablesRule(long Packets, long Bytes, string Target)
+{
+    /// <summary>The rule as <c>iptables-save</c> prints it, without its counters; empty from <c>-nvxL</c>.</summary>
+    public string Text { get; init; } = "";
+}
 
 /// <summary>
 /// One entry of a hashlimit table (<c>/proc/net/ipt_hashlimit/&lt;name&gt;</c>). The half of the key a
@@ -130,7 +134,7 @@ public static partial class WanFloodParsers
             var counts = line[1..close].Split(':');
             if (counts.Length != 2 || !long.TryParse(counts[0], out var packets) || !long.TryParse(counts[1], out var bytes)) continue;
             var target = SaveTarget().Match(line) is { Success: true } m ? m.Groups[1].Value : "";
-            rules.Add(new IptablesRule(packets, bytes, target));
+            rules.Add(new IptablesRule(packets, bytes, target) { Text = line[(close + 1)..].Trim() });
         }
         return rules;
     }
@@ -138,6 +142,26 @@ public static partial class WanFloodParsers
     /// <summary>Packets of the last DROP rule of a chain, or null when it has none (UniFi's final WAN-local drop).</summary>
     public static long? LastDropPackets(IReadOnlyList<IptablesRule> rules) =>
         rules.LastOrDefault(r => r.Target == "DROP") is { Target: "DROP" } last ? last.Packets : null;
+
+    /// <summary>
+    /// The unsolicited-drop counters of one family's <c>iptables-save -c</c> tables, for <see cref="CounterRates"/>:
+    /// UniFi's final WAN-local drop from the filter table and every drop of our chain from the mangle table. A null
+    /// table (a failed read) or a missing rule yields no counter.
+    /// </summary>
+    /// <remarks>
+    /// Keyed by the rule's text: while a chain is being rebuilt its last DROP can be a different rule, whose count
+    /// must not be compared with the final drop's.
+    /// </remarks>
+    public static List<(string Key, long Value)> UnsolicitedCounters(string family, string? filterSave, string? mangleSave,
+        string wanLocalChain, string floodChain)
+    {
+        var counters = new List<(string, long)>();
+        if (filterSave != null && ParseSaveCounters(filterSave, wanLocalChain).LastOrDefault(r => r.Target == "DROP") is { Target: "DROP" } last)
+            counters.Add(($"{family} {last.Text}", last.Packets));
+        if (mangleSave != null)
+            counters.AddRange(ParseSaveCounters(mangleSave, floodChain).Where(r => r.Target == "DROP").Select(r => ($"{family} {r.Text}", r.Packets)));
+        return counters;
+    }
 
     /// <summary>Packets of every DROP rule of a chain, summed.</summary>
     public static long DropPackets(IReadOnlyList<IptablesRule> rules) => rules.Where(r => r.Target == "DROP").Sum(r => r.Packets);
