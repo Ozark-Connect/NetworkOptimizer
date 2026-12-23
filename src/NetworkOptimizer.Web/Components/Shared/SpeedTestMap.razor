@@ -566,6 +566,23 @@ else
             await UpdateMarkers(fitBounds: false);
     }
 
+    protected override void OnInitialized() => ConnectionService.OnConnectionChanged += OnConnectionChanged;
+
+    // VPN detection needs the UniFi Console's networks, and the map can open before the Console connects.
+    // Fires from a background thread.
+    private void OnConnectionChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_disposed || !ConnectionService.IsConnected) return;
+        try
+        {
+            _networks = await ConnectionService.GetNetworksAsync();
+            if (!_disposed && mapInitialized) await UpdateMarkers(fitBounds: false);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or HttpRequestException) { }
+    });
+
+    private bool _disposed;
+
     /// <summary>The site's tailnet, which names a Tailscale result that has no device name of its own.</summary>
     private TailnetSnapshot _tailnet = TailnetSnapshot.Empty;
 
@@ -1788,6 +1805,8 @@ else
 
     public void Dispose()
     {
+        _disposed = true;
+        ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         dotNetRef?.Dispose();
     }
 }
