@@ -7,6 +7,7 @@ using NetworkOptimizer.Storage.Models;
 using NetworkOptimizer.Storage.Services;
 using NetworkOptimizer.UniFi;
 using NetworkOptimizer.UniFi.Models;
+using NetworkOptimizer.Web.Services.ApAgent;
 using NetworkOptimizer.Web.Services.Monitoring;
 using NetworkOptimizer.WiFi.Data;
 using NetworkOptimizer.WiFi.Models;
@@ -2040,6 +2041,14 @@ public class LanFlowMapService
                 }
             }
 
+            if (link.IsMloMesh)
+            {
+                var linkBands = !fromDownlinkTable && d.UplinkMloLinks.Count > 0
+                    ? d.UplinkMloLinks.Select(l => (string?)l.Band)
+                    : fromDownlinkTable || !claim.Contradicts(d.UplinkMac) ? claim.Links.Select(l => l.Radio) : [];
+                link.Band = HighestBand(linkBands) ?? link.Band;
+            }
+
             snapshot.Links.Add(link);
 
             // Stash the child's own uplink port ifName on its node. The historic
@@ -3557,6 +3566,13 @@ public class LanFlowMapService
             };
         }
     }
+
+    /// <summary>
+    /// The band an MLO mesh link is drawn in: the highest it runs on. The Console names one of its
+    /// links as the uplink, and which one varies between otherwise equal pairs.
+    /// </summary>
+    internal static string? HighestBand(IEnumerable<string?> bands)
+        => bands.Select(NormalizeBand).OrderByDescending(ApAgentRoamCandidates.BandRank).FirstOrDefault(b => b is "2.4" or "5" or "6");
 
     private static string? NormalizeBand(string? radio) => radio switch
     {
