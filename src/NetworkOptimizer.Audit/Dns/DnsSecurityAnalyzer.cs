@@ -78,11 +78,11 @@ public class DnsSecurityAnalyzer
         firewallRules = WithoutHotspotAuthorizationBlocks(firewallRules, zoneLookup);
         // The networks DNS coverage is checked for; the rest of the analysis still sees every network.
         var coverageNetworks = allowGuestPublicDns ? networks?.Where(n => !IsGuestOrHotspot(n, zoneLookup)).ToList() : networks;
-        if (allowGuestPublicDns && networks != null)
+        if (networks != null)
         {
-            var guests = networks.Where(n => IsGuestOrHotspot(n, zoneLookup) && !string.IsNullOrEmpty(n.Name)).Select(n => n.Name).ToList();
-            result.ExcludedFromCoverageNetworks.AddRange(guests);
-            result.GuestPublicDnsNetworks.AddRange(guests);
+            result.GuestNetworks.AddRange(networks.Where(n => IsGuestOrHotspot(n, zoneLookup) && !string.IsNullOrEmpty(n.Name)).Select(n => n.Name));
+            if (allowGuestPublicDns)
+                result.ExcludedFromCoverageNetworks.AddRange(result.GuestNetworks);
         }
 
         if (firewallRules != null)
@@ -4039,8 +4039,8 @@ public class DnsSecurityResult
     /// </summary>
     public List<string> ExcludedFromCoverageNetworks { get; } = new();
 
-    /// <summary>Guest and Hotspot networks left out of every DNS coverage check (Settings: Allow Guest / Hotspot Public DNS).</summary>
-    public List<string> GuestPublicDnsNetworks { get; } = new();
+    /// <summary>Guest and Hotspot networks, as UniFi marks them, whether or not Allow Guest / Hotspot Public DNS is on.</summary>
+    public List<string> GuestNetworks { get; } = new();
 
     /// <summary>Networks excluded from the DoH check (Settings: DoH Blocking: Excluded VLANs).</summary>
     public List<string> DohExcludedNetworks { get; } = new();

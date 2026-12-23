@@ -1039,6 +1039,7 @@
     private Dictionary<string, bool> _dnsSaved = new();
     private Dictionary<string, System.Timers.Timer> _dnsSavedTimers = new();
     private bool _dnsExclusionsPending;
+    private bool _allowGuestPublicDns;
     private string? _dnsExclusionError;
     private static readonly (DnsCheck Check, string Label)[] _dnsChecks =
         [(DnsCheck.Dnat, "DNAT"), (DnsCheck.Doh, "DoH"), (DnsCheck.DotDoq, "DoT / DoQ")];
@@ -1118,6 +1119,7 @@
         // Load network purpose overrides
         _purposeOverrides = await AuditService.GetNetworkPurposeOverridesAsync();
         _dnsExclusions = await AuditService.GetDnsCheckExclusionsAsync();
+        _allowGuestPublicDns = await AuditService.GetAllowGuestPublicDnsAsync();
     }
 
     /// <summary>Opens the linked finding's group. One no longer listed (fixed or acknowledged) lands on Issues Found.</summary>
@@ -1220,6 +1222,7 @@
 
             // Load dismissed issues
             dismissedIssues = await AuditService.GetDismissedIssuesAsync();
+            _allowGuestPublicDns = await AuditService.GetAllowGuestPublicDnsAsync();
 
             lastAuditTime = DisplayTime.Now.ToString(DisplayTime.Format.DateTime, DisplayFormat.Culture);
             hasResults = true;
@@ -1706,9 +1709,9 @@
         FlashSaved(_purposeSaved, _purposeSavedTimers, networkId);
     }
 
-    /// <summary>A Guest or Hotspot network the last audit left out of every DNS check (Allow Guest / Hotspot Public DNS).</summary>
+    /// <summary>A Guest or Hotspot network while Allow Guest / Hotspot Public DNS is on, read from Settings, not the last audit.</summary>
     private bool IsGuestPublicDns(string networkName) =>
-        lastResult?.DnsSecurity?.GuestPublicDnsNetworks.Contains(networkName, StringComparer.OrdinalIgnoreCase) == true;
+        _allowGuestPublicDns && lastResult?.DnsSecurity?.GuestNetworks.Contains(networkName, StringComparer.OrdinalIgnoreCase) == true;
 
     private async Task OnDnsExclusionChanged(string networkId, string networkName, int vlanId, DnsCheck check, bool excluded)
     {
