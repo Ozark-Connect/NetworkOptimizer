@@ -118,12 +118,9 @@ public sealed class ApAgentRoamService : IApAgentRoamService
             var sourceSsid = sourceClient.Links[0].Ssid!;
             if (!string.IsNullOrEmpty(ssid) && ssid != sourceSsid)
                 return ApAgentRoamResult.Fail("The client switched networks, so the request wasn't sent.");
-            var reports = new List<ApAgentNeighborReport>();
-            foreach (var target in targets.Where(t => !t.Mac.Equals(current.Mac, StringComparison.OrdinalIgnoreCase)))
-                reports.AddRange(await FetchNeighborReportsAsync(target, sourceSsid, ct));
-            var nativeCandidates = ApAgentNativeSteering.Candidates(reports, sourceSsid);
+            var nativeCandidates = await CollectNativeCandidatesAsync(targets, current, sourceClient, steeringHealth, ct);
             if (nativeCandidates.Count == 0)
-                return ApAgentRoamResult.Fail("No other Access Point offers this network on 5 GHz with the same security settings.");
+                return ApAgentRoamResult.Fail("No other Access Point offers this network on 5 GHz or 6 GHz with the same security settings.");
             return await SendNativeAsync(current, sourceClient, nativeCandidates, ct);
         }
 
@@ -220,10 +217,7 @@ public sealed class ApAgentRoamService : IApAgentRoamService
         if (!health!.Unavailable.Contains(SteeringProbe, StringComparer.OrdinalIgnoreCase)) return true;
         var nativeVaps = ApAgentNativeSteering.SupportedVaps(health);
         if (client == null || !ApAgentNativeSteering.EligibleClient(client, nativeVaps)) return false;
-        var reports = new List<ApAgentNeighborReport>();
-        foreach (var target in targets.Where(t => !t.Mac.Equals(holding.Mac, StringComparison.OrdinalIgnoreCase)))
-            reports.AddRange(await FetchNeighborReportsAsync(target, client.Links[0].Ssid, ct));
-        return ApAgentNativeSteering.Candidates(reports, client.Links[0].Ssid!).Count > 0;
+        return (await CollectNativeCandidatesAsync(targets, holding, client, health, ct)).Count > 0;
     }
 
     /// <summary>
@@ -445,6 +439,23 @@ public sealed class ApAgentRoamService : IApAgentRoamService
         (_, null) => true,
         var (c, h) => c < h,
     };
+
+    /// <summary>
+    /// The voluntary candidates for a client: every other access point's radios on its network that it
+    /// can join with the security it already uses.
+    /// </summary>
+    private async Task<List<ApAgentNativeCandidate>> CollectNativeCandidatesAsync(IReadOnlyList<ApAgentTarget> targets,
+        ApAgentTarget holding, ApAgentClient client, ApAgentHealthPayload health, CancellationToken ct)
+    {
+        var link = client.Links[0];
+        var source = health.BinaryVersion >= ApAgentNativeSteering.SixGHzContractVersion
+            ? (await FetchNeighborReportsAsync(holding, link.Ssid, ct)).FirstOrDefault(r => r.Vap == link.Vap)?.Security
+            : null;
+        var reports = new List<ApAgentNeighborReport>();
+        foreach (var target in targets.Where(t => !t.Mac.Equals(holding.Mac, StringComparison.OrdinalIgnoreCase)))
+            reports.AddRange(await FetchNeighborReportsAsync(target, link.Ssid, ct));
+        return ApAgentNativeSteering.Candidates(reports, link.Ssid!, client.Band!, source);
+    }
 
     /// <summary>Gathers neighbor reports from every access point except the one to move off.</summary>
     private async Task<List<string>> CollectCandidatesAsync(

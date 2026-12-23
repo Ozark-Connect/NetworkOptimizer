@@ -36,7 +36,7 @@ type Capabilities struct {
 	Interfaces     []InterfaceInfo  `json:"interfaces"`
 	ProbedAt       time.Time        `json:"probed_at"`
 	CollectedAt    time.Time        `json:"collected_at"`
-	// NativeVoluntaryVaps can send one non-MLO 5 GHz AP-move request. It does not advertise
+	// NativeVoluntaryVaps can send one non-MLO 5 or 6 GHz AP-move request. It does not advertise
 	// own neighbor reports, band moves, disconnection timers or reassociation guards.
 	NativeVoluntaryVaps []string `json:"native_voluntary_vaps,omitempty"`
 }

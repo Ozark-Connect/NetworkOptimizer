@@ -52,13 +52,14 @@ public class ApAgentRoamCandidatesTests
     [InlineData(130, "5")]
     [InlineData(131, "6")]
     [InlineData(136, "6")]
+    [InlineData(137, "6")]
     public void BandOf_reads_the_operating_class(int opClass, string expected)
         => Assert.Equal(expected, ApAgentRoamCandidates.BandOf(Element("aabbccddee01", opClass, 1)));
 
     [Theory]
     [InlineData(80)]
     [InlineData(114)]
-    [InlineData(137)]
+    [InlineData(138)]
     public void BandOf_is_null_for_an_operating_class_outside_the_known_ranges(int opClass)
         => Assert.Null(ApAgentRoamCandidates.BandOf(Element("aabbccddee01", opClass, 1)));
 

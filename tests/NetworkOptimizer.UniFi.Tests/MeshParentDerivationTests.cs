@@ -48,6 +48,51 @@ public class MeshParentDerivationTests
         claim.RxRateKbps.Should().Be(585_000);
     }
 
+    private const string GatewayLinks = """
+        {"mac":"02:00:00:00:00:c2","serialno":"aa:bb:cc:dd:ee:02","is_mlo":true,"radio":"6e","channel":149,"signal":-61,"tx_rate":3843200,"rx_rate":3458800,"name":"vwireap4"},
+        {"mac":"02:00:00:00:00:c1","serialno":"aa:bb:cc:dd:ee:02","is_mlo":true,"radio":"na","channel":64,"signal":-62,"tx_rate":1921600,"rx_rate":1921600,"name":"vwireap2"}
+        """;
+
+    private static UniFiDeviceResponse Gateway(string tables) =>
+        System.Text.Json.JsonSerializer.Deserialize<UniFiDeviceResponse>("{\"mac\":\"" + ParentMac + "\"," + tables + "}")!;
+
+    [Fact]
+    public void AGatewayWithBuiltInWiFi_ReportsEveryMeshLinkFromItsOwnTable()
+    {
+        var gateway = Gateway("\"downlink_table\":[],\"ap_downlink_table\":[" + GatewayLinks + "]");
+
+        var claim = UniFiDiscovery.BuildMeshParentByChild([gateway, new UniFiDeviceResponse { Mac = ChildMac }])[ChildMac];
+
+        claim.ParentMac.Should().Be(ParentMac);
+        claim.IsMlo.Should().BeTrue();
+        claim.Links.Select(l => (l.Radio, l.Channel, l.Signal)).Should().Equal(("6e", 149, -61), ("na", 64, -62));
+        claim.TxRateKbps.Should().Be(3843200 + 1921600);
+    }
+
+    [Theory]
+    [InlineData("\"ap_downlink_table\":[")]
+    [InlineData("\"downlink_table\":null,\"ap_downlink_table\":[")]
+    public void AGatewayWithoutTheUsualTable_StillReportsItsMeshLinks(string start)
+        => Gateway(start + GatewayLinks + "]").DownlinkTable.Should().HaveCount(2);
+
+    [Fact]
+    public void ALinkInBothTables_IsKeptOnce_AndOtherEntriesStay()
+    {
+        var gateway = Gateway("\"downlink_table\":[{\"mac\":\"02:00:00:00:00:C2\",\"signal\":-50},{\"mac\":\"02:00:00:00:00:99\"}],"
+            + "\"ap_downlink_table\":[" + GatewayLinks + "]");
+
+        gateway.DownlinkTable!.Select(e => e.Mac.ToLowerInvariant())
+            .Should().Equal("02:00:00:00:00:c2", "02:00:00:00:00:99", "02:00:00:00:00:c1");
+    }
+
+    [Theory]
+    [InlineData("\"downlink_table\":[]")]
+    [InlineData("\"downlink_table\":[],\"ap_downlink_table\":[]")]
+    [InlineData("\"downlink_table\":[],\"ap_downlink_table\":null")]
+    [InlineData("\"downlink_table\":[],\"ap_downlink_table\":\"\"")]
+    public void NoGatewayMeshLinks_LeavesTheUsualTableAlone(string tables)
+        => Gateway(tables).DownlinkTable.Should().BeEmpty();
+
     [Fact]
     public void BuildMeshParentByChild_IgnoresChildrenThatAreNotDevicesOfOurs()
     {

@@ -20,6 +20,20 @@ public sealed class ApAgentBssSecurity
     [JsonPropertyName("wpa")] public string Wpa { get; set; } = "";
     [JsonPropertyName("key_mgmt")] public string KeyMgmt { get; set; } = "";
     [JsonPropertyName("pairwise")] public string Pairwise { get; set; } = "";
+
+    /// <summary>
+    /// Whether a client on <paramref name="source"/> can join this network with the method it already
+    /// uses: every method the source offers must be offered here too. A mixed WPA2/WPA3 network has a
+    /// WPA3-only 6 GHz radio, so its bands differ. The agent applies the same rule before it sends.
+    /// </summary>
+    public bool Accepts(ApAgentBssSecurity source)
+        => Wpa == source.Wpa && HasAll(KeyMgmt, source.KeyMgmt) && HasAll(Pairwise, source.Pairwise);
+
+    private static bool HasAll(string offered, string wanted)
+    {
+        var words = wanted.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length > 0 && !words.Except(offered.Split(' ', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal).Any();
+    }
 }
 
 public sealed class ApAgentNativeCandidate
