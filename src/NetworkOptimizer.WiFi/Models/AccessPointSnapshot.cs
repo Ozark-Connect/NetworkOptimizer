@@ -25,6 +25,9 @@ public class AccessPointSnapshot
     /// <summary>IP address</summary>
     public string Ip { get; set; } = string.Empty;
 
+    /// <summary>LAN address to order or show by. A gateway with built-in Wi-Fi reports its WAN address as <see cref="Ip"/>.</summary>
+    public string DisplayIp { get; set; } = string.Empty;
+
     /// <summary>Overall device satisfaction score (0-100)</summary>
     public int? Satisfaction { get; set; }
 

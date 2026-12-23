@@ -1118,6 +1118,7 @@ public class UniFiLiveDataProvider : IWiFiDataProvider
             IsGateway = ap.Type == NetworkOptimizer.Core.Enums.DeviceType.Gateway,
             FirmwareVersion = ap.Firmware,
             Ip = ap.IpAddress,
+            DisplayIp = ap.DisplayIpAddress,
             Satisfaction = ap.Satisfaction,
             Status = UniFiDeviceStateMap.ToStatus(ap.State),
             Timestamp = timestamp,
