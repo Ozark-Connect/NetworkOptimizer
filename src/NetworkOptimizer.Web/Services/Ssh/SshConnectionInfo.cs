@@ -39,6 +39,15 @@ public class SshConnectionInfo
     /// <summary>Connection timeout</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// The site and device this login is for, set only for site-wide Device SSH: it lets <see cref="SshRootRetry"/> log in
+    /// as root when the device closes the login. Not the dialed host, which is a loopback port through an On-Site Agent.
+    /// </summary>
+    public string? RootRetryKey { get; set; }
+
+    /// <summary>Whether the login offers a private key.</summary>
+    public bool OffersKey => !string.IsNullOrEmpty(PrivateKeyPath) || !string.IsNullOrEmpty(StoredPrivateKeyPem);
+
     /// <summary>Whether credentials are configured</summary>
     public bool HasCredentials => !string.IsNullOrEmpty(Password)
         || !string.IsNullOrEmpty(PrivateKeyPath)

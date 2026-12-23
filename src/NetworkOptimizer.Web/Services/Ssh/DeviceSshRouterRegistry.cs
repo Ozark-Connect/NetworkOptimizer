@@ -51,6 +51,7 @@ public class DeviceSshRouterRegistry : ISiteScopedRegistry
                 await StoredSshKeyReader.AttachAsync(scope.ServiceProvider, connection);
             }
             if (!connection.HasCredentials) return null;
+            connection.RootRetryKey = $"{slug}/{connection.Host}";
 
             (connection.Host, connection.Port) = await sp.GetRequiredService<SiteTunnelRouting>()
                 .RouteAsync(slug, connection.Host, connection.Port);

@@ -7611,7 +7611,8 @@
                     Host = testDevice.IpAddress,
                     SshUsername = sshUsername,
                     SshPassword = testPassword,
-                    SshPrivateKeyPath = testKeyPath
+                    SshPrivateKeyPath = testKeyPath,
+                    IsDeviceSshLogin = true
                 };
 
                 var (success, message) = await SshService.TestConnectionAsync(testConfig);
