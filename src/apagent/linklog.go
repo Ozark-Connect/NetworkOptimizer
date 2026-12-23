@@ -150,7 +150,8 @@ func replayLinkLines(ctx context.Context, path string, now time.Time) []Event {
 		if h.stamp != "" {
 			t, ok = times[h.stamp]
 		}
-		if !ok || t.Before(now.Add(-linkReplayWindow)) {
+		// A console logs its boot before its clock syncs, which can stamp a line hours ahead.
+		if !ok || t.Before(now.Add(-linkReplayWindow)) || t.After(now) {
 			continue
 		}
 		ev := h.ev
