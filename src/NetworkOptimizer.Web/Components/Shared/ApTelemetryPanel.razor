@@ -239,11 +239,11 @@
                                                     }
                                                 }
                                             </div>
-                                            @if (IsRowOpen(mac))
+                                            @if (IsRowOpen(mac) || CanOpenRow(entry, busy))
                                             {
                                                 @* Flips the moment a collapse starts rather than at unmount, so it points the
                                                    way the panel is actually moving while the transition plays. *@
-                                                <span class="site-row-caret" aria-hidden="true">@(_panelExpanded ? "▲" : "▼")</span>
+                                                <span class="site-row-caret" aria-hidden="true">@(_panelExpanded && IsRowOpen(mac) ? "▲" : "▼")</span>
                                             }
                                         </div>
                                     </td>
