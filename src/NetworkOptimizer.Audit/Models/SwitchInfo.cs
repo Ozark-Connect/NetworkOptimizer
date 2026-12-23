@@ -74,13 +74,19 @@ public class SwitchInfo
     public bool IsPowerDevice { get; init; }
 
     /// <summary>
-    /// Whether this device's ports are unmanageable in UniFi Port Manager.
-    /// UX and UX7 devices in AP mode don't expose their switch ports for configuration,
+    /// Whether this device's ports cannot be configured in UniFi.
+    /// A UX in AP mode doesn't expose its switch ports for configuration,
     /// and UniFi power devices (UPS/PDU/RPS) expose only a non-controllable internal port,
     /// so port-level audit issues are not actionable for either.
     /// </summary>
     public bool HasUnmanageablePorts =>
-        (IsAccessPoint && ModelName is "UX" or "UX7") || IsPowerDevice;
+        (IsAccessPoint && ModelName == "UX") || IsPowerDevice;
+
+    /// <summary>
+    /// Whether this device's ports are configurable only in the UniFi mobile app.
+    /// Port Manager leaves out a UX7 in AP mode, though the device list carries its ports and their settings.
+    /// </summary>
+    public bool HasMobileOnlyPorts => IsAccessPoint && ModelName == "UX7";
 
     /// <summary>
     /// Switch capabilities
