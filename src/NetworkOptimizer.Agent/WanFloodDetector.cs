@@ -21,6 +21,7 @@ public sealed class WanFloodDetector
     private static readonly TimeSpan QuietToCool = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ContinueWithin = TimeSpan.FromSeconds(120);
     private const int TopPerTable = 3;
+    private const string WanLocalChain = "UBIOS_WAN_LOCAL_USER";
 
     private readonly WanFloodGuard _guard;
     private readonly Action<AgentMessage> _enqueue;
@@ -30,9 +31,9 @@ public sealed class WanFloodDetector
     private List<SoftnetRow>? _lastSoftnet;
     private long? _lastConntrackFailures;
     private DateTime _lastCounterAt = DateTime.MinValue;
-    private long? _lastUnsolicitedTotal;
+    private readonly CounterRates _unsolicitedRates = new();
     private double _unsolicitedPps;
-    private long? _lastShaperTotal;
+    private readonly CounterRates _shaperRates = new();
     private double _shaperDropsPps;
     private string? _triggerReason;
     private HashSet<int> _receiveCpus = [];
@@ -226,39 +227,32 @@ public sealed class WanFloodDetector
     // takes no xtables lock, so this never holds up a UniFi provision.
     private void ReadCounters(DateTime now)
     {
-        long total = 0;
+        var unsolicited = new List<(string Key, long Value)>();
         var wanLocal = false;
         long l1 = 0, l3 = 0;
         foreach (var tool in new[] { "iptables-save", "ip6tables-save" })
         {
             var filter = WanFloodGuard.Run(tool, ["-c", "-t", "filter"], null);
             if (filter.Exit == 0
-                && WanFloodParsers.LastDropPackets(WanFloodParsers.ParseSaveCounters(filter.Stdout, "UBIOS_WAN_LOCAL_USER")) is { } drop)
-            {
-                total += drop;
+                && WanFloodParsers.LastDropPackets(WanFloodParsers.ParseSaveCounters(filter.Stdout, WanLocalChain)) != null)
                 wanLocal = true;
-            }
             var mangle = WanFloodGuard.Run(tool, ["-c", "-t", "mangle"], null);
+            unsolicited.AddRange(WanFloodParsers.UnsolicitedCounters(tool, filter.Exit == 0 ? filter.Stdout : null,
+                mangle.Exit == 0 ? mangle.Stdout : null, WanLocalChain, WanFloodRules.Chain));
             if (mangle.Exit != 0) continue;
             l1 += WanFloodParsers.DropPackets(WanFloodParsers.ParseSaveCounters(mangle.Stdout, WanFloodRules.Chain));
             l3 += WanFloodParsers.DropPackets(WanFloodParsers.ParseSaveCounters(mangle.Stdout, WanFloodRules.ForwardChain));
         }
-        total += l1;
         // The Smart Queues ingress shaper's loss, from each WAN's IFB (absent on a WAN without Smart Queues).
-        long shaper = 0;
+        var shaper = new List<(string Key, long Value)>();
         foreach (var wan in _guard.Wans)
         {
             var qdisc = WanFloodGuard.Run("tc", ["-s", "qdisc", "show", "dev", "ifb" + wan], null);
-            if (qdisc.Exit == 0) shaper += WanFloodParsers.ParseLeafQdiscDrops(qdisc.Stdout);
+            if (qdisc.Exit == 0) shaper.Add((wan, WanFloodParsers.ParseLeafQdiscDrops(qdisc.Stdout)));
         }
-        var elapsed = Math.Max(1, (now - _lastCounterAt).TotalSeconds);
-        // A decrease is a reset (a firewall provision, a chain rewrite, a Smart Queues re-provision): skip that interval.
-        _unsolicitedPps = _lastUnsolicitedTotal is { } last && total >= last && _lastCounterAt != DateTime.MinValue
-            ? (total - last) / elapsed : 0;
-        _shaperDropsPps = _lastShaperTotal is { } lastShaper && shaper >= lastShaper && _lastCounterAt != DateTime.MinValue
-            ? (shaper - lastShaper) / elapsed : 0;
-        _lastUnsolicitedTotal = total;
-        _lastShaperTotal = shaper;
+        // Never a rate from one summed total: a table that fails to read for one pass then counts its lifetime as a burst.
+        _unsolicitedPps = _unsolicitedRates.Update(now, unsolicited);
+        _shaperDropsPps = _shaperRates.Update(now, shaper);
         _lastCounterAt = now;
         Counters = Counters with { L1 = l1, L3 = l3, WanLocal = wanLocal };
     }
