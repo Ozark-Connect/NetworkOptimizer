@@ -37,7 +37,7 @@ public class ApAgentNativeSteeringTests
         ApAgentNativeSteering.SupportedVaps(Health()).Should().BeEmpty();
         ApAgentNativeSteering.SupportedVaps(null).Should().BeEmpty();
         ApAgentNativeSteering.SupportedVaps(Health(native: new[] { "wifi1ap0" })).Should().Equal("wifi1ap0");
-        ApAgentDeploymentService.ExpectedBinaryVersion.Should().BeGreaterThanOrEqualTo(ApAgentNativeSteering.ContractVersion);
+        ApAgentDeploymentService.ExpectedBinaryVersion.Should().BeGreaterThanOrEqualTo(ApAgentNativeSteering.SixGHzContractVersion);
     }
 
     [Fact]
@@ -62,10 +62,13 @@ public class ApAgentNativeSteeringTests
             native: new[] { "wifi1ap0" })).Should().BeEmpty();
 
     [Fact]
-    public void OnlyAnAuthorizedSingleNonMloFiveGHzLinkIsEligible()
+    public void OnlyAnAuthorizedSingleNonMloLinkOnASupportedBandIsEligible()
     {
         var vaps = new[] { "wifi1ap0" };
         ApAgentNativeSteering.EligibleClient(Client(), vaps).Should().BeTrue();
+        var sixGHz = Client();
+        sixGHz.Band = sixGHz.Links[0].Band = "6";
+        ApAgentNativeSteering.EligibleClient(sixGHz, vaps).Should().BeTrue();
         foreach (var change in new Action<ApAgentClient>[] {
             c => c.IsMlo = true, c => c.MldMac = Mac, c => c.Authorized = false,
             c => c.Band = "2.4", c => c.Links[0].Band = "6", c => c.Links.Clear(),
@@ -87,8 +90,8 @@ public class ApAgentNativeSteeringTests
         foreach (var (change, expected) in new (Action<ApAgentClient>, string)[] {
             (c => c.IsMlo = true, "MLO clients"),
             (c => c.Links.Add(new() { Mac = "02:00:00:00:00:11", Vap = "wifi2ap0" }), "MLO clients"),
-            (c => c.Band = "2.4", "only supported on 5 GHz"),
-            (c => c.Links[0].Band = "6", "only supported on 5 GHz"),
+            (c => c.Band = "2.4", "only supported on 5 GHz and 6 GHz"),
+            (c => c.Links[0].Band = "6", "only supported on 5 GHz and 6 GHz"),
             (c => c.Authorized = false, "hasn't finished connecting"),
             (c => c.Links[0].Vap = "wifi2ap0", "on this network on this Access Point") })
         {
@@ -111,6 +114,66 @@ public class ApAgentNativeSteeringTests
         candidates.Should().ContainSingle();
         candidates[0].Element.Should().Be(Element);
     }
+
+    private const string SixGHzElement = "020000000202070000008995090603009f00";
+
+    private static ApAgentBssSecurity Security(string keyMgmt, string pairwise = "CCMP")
+        => new() { Wpa = "2", KeyMgmt = keyMgmt, Pairwise = pairwise };
+
+    private static ApAgentNeighborReport SixGHzReport(string keyMgmt = "FT-SAE SAE")
+    {
+        var report = Report(element: SixGHzElement, security: Security(keyMgmt));
+        report.Bssid = "02:00:00:00:02:02";
+        return report;
+    }
+
+    [Fact]
+    public void ASixGHzClientIsOfferedBothBandsBestFirst()
+    {
+        var reports = new[] { Report(security: Security("FT-SAE SAE WPA-PSK")), SixGHzReport() };
+        ApAgentNativeSteering.Candidates(reports, "TestNet", "6", Security("FT-SAE SAE"))
+            .Select(c => c.Element).Should().Equal(SixGHzElement, Element);
+    }
+
+    [Fact]
+    public void AMixedSecurityClientIsNotOfferedAWpa3OnlyRadio()
+    {
+        var mixed = Security("FT-SAE SAE WPA-PSK");
+        ApAgentNativeSteering.Candidates(new[] { Report(security: mixed), SixGHzReport() }, "TestNet", "5", mixed)
+            .Select(c => c.Element).Should().Equal(Element);
+    }
+
+    [Fact]
+    public void AnOlderHoldingAgentIsOnlyOfferedFiveGHz()
+        => ApAgentNativeSteering.Candidates(new[] { Report(), SixGHzReport() }, "TestNet")
+            .Select(c => c.Element).Should().Equal(Element);
+
+    [Fact]
+    public void TooManyCandidatesFallBackToTheClientsOwnBand()
+    {
+        var reports = Enumerable.Range(1, 5).SelectMany(i => new[]
+        {
+            new ApAgentNeighborReport { Element = $"0200000002{i:x2}07000000732409", Bssid = $"02:00:00:00:02:{i:x2}",
+                Ssid = "TestNet", Security = Security("SAE") },
+            new ApAgentNeighborReport { Element = $"0200000003{i:x2}07000000899509", Bssid = $"02:00:00:00:03:{i:x2}",
+                Ssid = "TestNet", Security = Security("SAE") },
+        }).ToList();
+        foreach (var band in new[] { "5", "6" })
+        {
+            var candidates = ApAgentNativeSteering.Candidates(reports, "TestNet", band, Security("SAE"));
+            candidates.Should().HaveCount(5);
+            candidates.Should().OnlyContain(c => ApAgentRoamCandidates.BandOf(c.Element) == band);
+        }
+    }
+
+    [Theory]
+    [InlineData("FT-SAE SAE", "CCMP", true)]
+    [InlineData("FT-SAE SAE WPA-PSK", "CCMP GCMP-256", true)]
+    [InlineData("SAE", "CCMP", false)]
+    [InlineData("FT-SAE SAE", "GCMP-256", false)]
+    [InlineData("", "", false)]
+    public void ADestinationMustOfferEveryMethodTheSourceDoes(string keyMgmt, string pairwise, bool accepted)
+        => Security(keyMgmt, pairwise).Accepts(Security("FT-SAE SAE")).Should().Be(accepted);
 
     [Fact]
     public void CandidateSetsAreNotSilentlyTruncated()

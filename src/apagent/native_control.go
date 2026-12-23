@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,12 +31,29 @@ const (
 var nativeVapName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
 // BssSecurity contains only public protocol fields. GET_CONFIG can also return credentials;
-// those must never enter a payload, an error or a log. Exact matching deliberately excludes
-// incomplete reports and networks whose security differs between access points.
+// those must never enter a payload, an error or a log.
 type BssSecurity struct {
 	Wpa      string `json:"wpa"`
 	KeyMgmt  string `json:"key_mgmt"`
 	Pairwise string `json:"pairwise"`
+}
+
+// accepts reports whether a client on source can join this network with the method it already uses:
+// every method source offers must be offered here too. A mixed WPA2/WPA3 network has a WPA3-only 6 GHz
+// radio, so the two sets differ, and only the move toward the wider set is safe for every client.
+func (b BssSecurity) accepts(source BssSecurity) bool {
+	return b.Wpa == "2" && b.Wpa == source.Wpa && hasAllWords(b.KeyMgmt, source.KeyMgmt) && hasAllWords(b.Pairwise, source.Pairwise)
+}
+
+func hasAllWords(offered, wanted string) bool {
+	have := strings.Fields(offered)
+	words := strings.Fields(wanted)
+	for _, word := range words {
+		if !slices.Contains(have, word) {
+			return false
+		}
+	}
+	return len(words) > 0
 }
 
 func canonicalWords(s string) string {
@@ -144,7 +162,7 @@ func probeNativeVoluntary(ctx context.Context, dir string, vaps []string) []stri
 	var supported []string
 	for _, vap := range vaps {
 		status, err := nativeControl(ctx, dir, vap, "STATUS")
-		if err != nil || !nativeFiveGHz(status) {
+		if err != nil || nativeBand(status) == "" {
 			continue
 		}
 		config, err := nativeControl(ctx, dir, vap, "GET_CONFIG")
@@ -163,12 +181,32 @@ func probeNativeVoluntary(ctx context.Context, dir string, vaps []string) []stri
 	return supported
 }
 
-func nativeFiveGHz(status string) bool {
+// nativeBand is the band a VAP's STATUS reply puts it on, or empty for one steering does not support.
+func nativeBand(status string) string {
 	for _, line := range strings.Split(status, "\n") {
 		if value, ok := strings.CutPrefix(line, "freq="); ok {
 			freq, err := strconv.Atoi(value)
-			return err == nil && freq >= 5000 && freq < 5925
+			switch {
+			case err != nil:
+				return ""
+			case freq >= 5000 && freq < 5925:
+				return "5"
+			case freq >= 5925 && freq <= 7125:
+				return "6"
+			}
+			return ""
 		}
+	}
+	return ""
+}
+
+// nativeCandidateClass reports whether an operating class and channel describe a 5 or 6 GHz radio.
+func nativeCandidateClass(opClass, channel byte) bool {
+	switch {
+	case opClass >= 115 && opClass <= 130:
+		return channel >= 36 && channel <= 177
+	case opClass >= 131 && opClass <= 137:
+		return channel >= 1 && channel <= 233
 	}
 	return false
 }
@@ -190,11 +228,11 @@ func nativeNeighbor(element string) (string, string, error) {
 	if err != nil || len(data) < 13 || len(data) > 255 || data[0]&1 != 0 {
 		return "", "", badRequest("invalid neighbor report")
 	}
-	// The first native backend is 5 GHz only. Validate each optional subelement before preserving
-	// it: a malformed length must not reach hostapd's neighbor parser.
-	if data[10] < 115 || data[10] > 130 || data[11] < 36 || data[11] > 177 || data[12] == 0 {
-		return "", "", badRequest("native steering requires a 5 GHz candidate")
+	if !nativeCandidateClass(data[10], data[11]) || data[12] == 0 {
+		return "", "", badRequest("native steering requires a 5 or 6 GHz candidate")
 	}
+	// Validate each optional subelement before preserving it: a malformed length must not reach
+	// hostapd's neighbor parser.
 	for offset := 13; offset < len(data); {
 		if offset+2 > len(data) || offset+2+int(data[offset+1]) > len(data) {
 			return "", "", badRequest("invalid neighbor subelement")
@@ -289,9 +327,9 @@ func (s *State) sendNativeRoam(ctx context.Context, mac string, req NativeRoamRe
 	if !found {
 		return nil, notFound("client is no longer on this access point")
 	}
-	if client.IsMlo || client.MldMAC != "" || len(client.Links) != 1 || client.Band != "5" || !client.Authorized ||
+	if client.IsMlo || client.MldMAC != "" || len(client.Links) != 1 || client.Band != "5" && client.Band != "6" || !client.Authorized ||
 		!strings.EqualFold(client.Links[0].MAC, mac) {
-		return nil, badRequest("native steering requires one authorized non-MLO 5 GHz link")
+		return nil, badRequest("native steering requires one authorized non-MLO 5 or 6 GHz link")
 	}
 	eligible := false
 	for _, vap := range native {
@@ -316,7 +354,7 @@ func (s *State) sendNativeRoam(ctx context.Context, mac string, req NativeRoamRe
 		if err != nil {
 			return nil, err
 		}
-		if candidate.Ssid != ssid || candidate.Security == nil || *candidate.Security != *security || seen[dest] || dest == bssid {
+		if candidate.Ssid != ssid || candidate.Security == nil || !candidate.Security.accepts(*security) || seen[dest] || dest == bssid {
 			return nil, badRequest("candidate network is incompatible or duplicated")
 		}
 		for _, vap := range table.Vaps() {
@@ -354,7 +392,7 @@ func (s *State) sendNativeRoam(ctx context.Context, mac string, req NativeRoamRe
 		return nil, notFound("client left before the request")
 	}
 	status, err := nativeControl(ctx, dir, holding, "STATUS")
-	if err != nil || !nativeFiveGHz(status) {
+	if err != nil || nativeBand(status) != client.Band {
 		return nil, badRequest("holding VAP band changed or is unknown")
 	}
 	config, err = nativeControl(ctx, dir, holding, "GET_CONFIG")
