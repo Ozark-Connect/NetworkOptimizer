@@ -484,36 +484,18 @@ public class AgentProbeResultSink
                     connection.AgentId, connection.SiteSlug, unassignedOwnerId);
             }
 
-            // An agent running ON the gateway cannot usefully probe it: the target is the box the
-            // probe runs on, so every reply is loopback - 0 ms and no loss - which reads as a
-            // perfectly healthy gateway precisely when it might not be. Skipped for this agent at
-            // push time rather than disabled in the database, so the target stays as the user left
-            // it and any other vantage keeps measuring it.
-            // The address comes from the detector, which already resolved it while deciding. Asking
-            // the enrollment service directly looked equivalent and was not: it is a gated service,
-            // this runs on the tunnel's background path with no caller context, and the gate threw -
-            // taking the whole push with it, so the site got no targets at all and its monitoring
-            // read as total loss.
-            // Asked per connection rather than per site: with several agents the site-level verdict
-            // correlates against whichever one the registry answers with, so it would skip the
-            // gateway target for an agent that is not on the gateway - and miss it for the one that
-            // is.
-            // The MATCHED address, not the agent's own reported one: the site's target for the
-            // gateway carries the address the console knows it by, which is not necessarily the
-            // address the agent named itself with.
-            // TODO(#1106): this one needs the matched ADDRESS, not a yes/no, so the durable
-            // per-agent overload does not drop in - it would have to persist the address too.
-            // Same exposure as the others: no console, no match, and the gateway's own target is
-            // handed back to the agent that sits on it.
-            var selfAddress = await _onGatewayDetector.MatchGatewayAddressAsync(
-                connection.SiteSlug, connection.HostAddresses, ct);
+            // Skipped per push, never disabled in the database: any other vantage keeps measuring the
+            // target. The agent's own hello answers first, so the skip holds while the console is down.
+            // Never ask the enrollment service here: it is gated, and this path has no caller, so it throws.
+            var agentOnGateway = connection.OnGateway == true
+                || await _onGatewayDetector.MatchGatewayAddressAsync(
+                    connection.SiteSlug, connection.HostAddresses, ct) != null;
             var skippedSelf = 0;
 
             var config = new ProbeConfig();
             foreach (var target in targets)
             {
-                if (!string.IsNullOrEmpty(selfAddress)
-                    && string.Equals(target.Address, selfAddress, StringComparison.OrdinalIgnoreCase))
+                if (IsAgentsOwnGateway(target.Address, agentOnGateway, connection.HostAddresses))
                 {
                     skippedSelf++;
                     continue;
@@ -928,6 +910,15 @@ public class AgentProbeResultSink
             : targetHasContext
                 ? contextAgentId == agentId
                 : !agentIsSteeredToWan && unassignedOwnerId == agentId;
+
+    /// <summary>
+    /// Whether a target is the gateway the agent itself runs on. Such a probe is loopback: 0 ms and
+    /// no loss, whatever state the gateway is in. Compares every address the host holds, because the
+    /// first one the console recognizes can be the WAN address while the target carries the LAN one.
+    /// </summary>
+    internal static bool IsAgentsOwnGateway(
+        string targetAddress, bool agentOnGateway, IReadOnlyList<string> hostAddresses)
+        => agentOnGateway && hostAddresses.Contains(targetAddress, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether a target sits inside the LAN, where no WAN is involved and a WAN context would mean
