@@ -1870,7 +1870,11 @@ public class WiFiOptimizerService : IWiFiScanService
 
             await Task.WhenAll(apsTask, regulatoryTask, scanTask);
 
-            var aps = apsTask.Result;
+            // The plan search depends on input order. Never feed it the display order: a change to how
+            // lists are shown would change the advice.
+            var aps = apsTask.Result
+                .OrderBy(ap => NetworkOptimizer.Core.Helpers.NetworkUtilities.IpSortKey(ap.Ip), StringComparer.Ordinal)
+                .ToList();
             var regulatoryData = regulatoryTask.Result;
             // Pool neighbor sightings across the rolling window so a single under-detecting scan
             // can't flip marginal channel moves (the live RF Environment view still uses raw scans),

@@ -81,6 +81,16 @@ public class WiFiAnalysisHelpersTests
         }
 
         [Fact]
+        public void SortsAGatewayByItsLanAddress()
+        {
+            var ap = CreateAp("AP1", "192.168.1.20");
+            var gateway = CreateAp("Gateway", "203.0.113.5");
+            gateway.DisplayIp = "192.168.1.1";
+
+            WiFiAnalysisHelpers.SortByIp(new[] { ap, gateway }).Should().Equal(gateway, ap);
+        }
+
+        [Fact]
         public void PlacesNullIpsAtEnd()
         {
             var apWithIp = CreateAp("AP1", "192.168.1.1");
