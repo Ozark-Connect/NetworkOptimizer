@@ -50,6 +50,7 @@ public class AgentOnGatewayDetector : ISiteScopedRegistry
         _cache.TryRemove(slug, out _);
         _gatewayIps.TryRemove(slug, out _);
         _gatewayHostIps.TryRemove(slug, out _);
+        _gatewayLanIps.TryRemove(slug, out _);
         foreach (var key in _agentCache.Keys.Where(k => k.Slug == slug).ToList())
             _agentCache.TryRemove(key, out _);
         foreach (var key in _reported.Keys.Where(k => k.Slug == slug).ToList())
@@ -395,6 +396,14 @@ public class AgentOnGatewayDetector : ISiteScopedRegistry
         return addresses.FirstOrDefault(c => host.Ips.Contains(c, StringComparer.OrdinalIgnoreCase));
     }
 
+    private readonly ConcurrentDictionary<string, string> _gatewayLanIps = new();
+
+    /// <summary>
+    /// The default LAN's gateway IP, the address the gateway's own latency target is created with.
+    /// Refreshed with the site's other gateway addresses; null until they have resolved once.
+    /// </summary>
+    public string? GetGatewayLanIp(string siteSlug) => _gatewayLanIps.GetValueOrDefault(siteSlug);
+
     /// <summary>One in-flight gateway-address resolution per site; the result lands in the cache.</summary>
     private Task StartOrJoinGatewayIpRefresh(string siteSlug) =>
         _gatewayIpRefreshing.GetOrAdd(siteSlug, slug => Task.Run(async () =>
@@ -501,7 +510,10 @@ public class AgentOnGatewayDetector : ISiteScopedRegistry
         {
             var lanIp = await Monitoring.SnmpDeviceRules.ResolveGatewayLanIpAsync(client, ct);
             if (!string.IsNullOrEmpty(lanIp))
+            {
                 gatewayIps.Add(lanIp!);
+                _gatewayLanIps[siteSlug] = lanIp!;
+            }
         }
         catch (Exception ex)
         {
