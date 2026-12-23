@@ -1092,7 +1092,8 @@
         siteApNeighbors
             .Where(n => string.IsNullOrEmpty(selectedApMac) || n.DetectedByApMacs.Contains(selectedApMac.ToLowerInvariant()))
             .Where(n => n.Band == selectedBand)
-            .OrderBy(n => n.SiteAp?.ApName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => accessPoints.FindIndex(a => string.Equals(a.Mac, n.SiteAp?.ApMac, StringComparison.OrdinalIgnoreCase)) is var i and >= 0 ? i : int.MaxValue)
+            .ThenBy(n => n.SiteAp?.ApName, StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(GetDisplaySignal)
             .ToList();
 

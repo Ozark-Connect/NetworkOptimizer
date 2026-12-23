@@ -1,4 +1,5 @@
 using System.Net;
+using NetworkOptimizer.Core.Helpers;
 using NetworkOptimizer.WiFi.Models;
 using NetworkOptimizer.WiFi.Services;
 
@@ -82,21 +83,13 @@ public static class WiFiAnalysisHelpers
 
     /// <summary>
     /// Sort access points by IP address (ascending, proper numeric sorting).
-    /// APs without valid IPs are placed at the end.
+    /// APs without valid IPs are placed at the end. A gateway with built-in Wi-Fi sorts by its LAN
+    /// address: this is the order every AP list in Wi-Fi Optimizer shows.
     /// </summary>
     public static List<AccessPointSnapshot> SortByIp(IEnumerable<AccessPointSnapshot> aps)
     {
         return aps
-            .OrderBy(ap =>
-            {
-                if (IPAddress.TryParse(ap.Ip, out var ip))
-                {
-                    var bytes = ip.GetAddressBytes();
-                    if (bytes.Length == 4)
-                        return ((uint)bytes[0] << 24) | ((uint)bytes[1] << 16) | ((uint)bytes[2] << 8) | bytes[3];
-                }
-                return uint.MaxValue;
-            })
+            .OrderBy(ap => NetworkUtilities.IpSortKey(string.IsNullOrEmpty(ap.DisplayIp) ? ap.Ip : ap.DisplayIp), StringComparer.Ordinal)
             .ToList();
     }
 

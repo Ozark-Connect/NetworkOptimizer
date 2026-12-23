@@ -285,7 +285,7 @@
                             <div class="rec-col rec-channels-col">Current → Recommended</div>
                             <div class="rec-col rec-score-col">Score</div>
                         </div>
-                        @foreach (var rec in plan.Recommendations)
+                        @foreach (var rec in plan.Recommendations.OrderBy(r => ApOrder(r.ApMac)))
                         {
                             <div class="rec-row @(rec.IsChanged ? "ap-recommendation-changed" : "")">
                                 <div class="rec-col rec-name-col">
@@ -1053,6 +1053,13 @@
             _loading = false;
             StateHasChanged();
         }
+    }
+
+    // The plan's own order is the engine's input order, so its rows take the AP list's order here.
+    private int ApOrder(string apMac)
+    {
+        var index = _accessPoints.FindIndex(ap => string.Equals(ap.Mac, apMac, StringComparison.OrdinalIgnoreCase));
+        return index < 0 ? int.MaxValue : index;
     }
 
     private void AnalyzeChannels()

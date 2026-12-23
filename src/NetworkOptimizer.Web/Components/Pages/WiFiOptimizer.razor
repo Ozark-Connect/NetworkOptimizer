@@ -621,7 +621,7 @@
                 else
                 {
                     <div class="ap-list">
-                        @foreach (var ap in _accessPoints.OrderBy(a => NetworkOptimizer.Core.Helpers.NetworkUtilities.IpSortKey(a.DisplayIp), StringComparer.Ordinal))
+                        @foreach (var ap in _accessPoints)
                         {
                             <div class="ap-card @(ap.Status.IsOffline ? "ap-offline" : "")">
                                 <div class="ap-header">
