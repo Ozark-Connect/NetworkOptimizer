@@ -6480,10 +6480,6 @@ input.form-control::-webkit-date-and-time-value {
     justify-content: space-between;
     gap: 1rem;
     flex-wrap: wrap;
-    padding: 0.75rem 1rem;
-    border-radius: var(--border-radius);
-    margin-bottom: 1rem;
-    font-size: 0.85rem;
 }
 
 .scan-gap-banner .scan-gap-text {
@@ -6493,13 +6489,6 @@ input.form-control::-webkit-date-and-time-value {
 
 .scan-gap-banner .btn {
     flex-shrink: 0;
-}
-
-.scan-error-banner {
-    padding: 0.75rem 1rem;
-    border-radius: var(--border-radius);
-    margin-bottom: 1rem;
-    font-size: 0.85rem;
 }
 
 @media (max-width: 768px) {
