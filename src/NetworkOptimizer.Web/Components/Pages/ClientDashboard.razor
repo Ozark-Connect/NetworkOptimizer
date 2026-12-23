@@ -2142,19 +2142,36 @@
         // Recheck after an AP move and periodically: native support depends on this client's
         // current link, the destination's reports and the agent's latest capability probe.
         var identity = $"{_client?.Mac}/{_client?.ApMac}/{_client?.Band}/{_client?.IsMlo}/{_client?.IsOffline}/{_client?.IsWired}/{_client?.IsVpn}";
-        if (identity == _steeringIdentity && DateTime.UtcNow - _steeringCheckedAt < TimeSpan.FromMinutes(1)) return;
+        // A "no" is rechecked sooner: for about half a minute after a band change an access point can
+        // still list the old link, which reads as MLO.
+        var sameLink = identity == _steeringIdentity;
+        var recheckAfter = _canSteer ? TimeSpan.FromMinutes(1) : TimeSpan.FromSeconds(10);
+        if (sameLink && DateTime.UtcNow - _steeringCheckedAt < recheckAfter) return;
         _steeringIdentity = identity;
         _steeringCheckedAt = DateTime.UtcNow;
-        _canSteer = false;
-        _apsWithoutSteering.Clear();
-        if (string.IsNullOrEmpty(_client?.Mac) || _client.IsOffline || _client.IsWired || _client.IsVpn) return;
+        // Kept through a routine recheck, so the button does not blink out while it runs.
+        if (!sameLink) _canSteer = false;
+        if (string.IsNullOrEmpty(_client?.Mac) || _client.IsOffline || _client.IsWired || _client.IsVpn)
+        {
+            _canSteer = false;
+            return;
+        }
         try
         {
-            _canSteer = await ApAgentRoam.IsAvailableAsync(_client.Mac);
-            if (_canSteer)
-                _apsWithoutSteering = new(await ApAgentRoam.GetApsWithoutSteeringAsync(), StringComparer.OrdinalIgnoreCase);
+            var canSteer = await ApAgentRoam.IsAvailableAsync(_client.Mac);
+            HashSet<string> without = canSteer
+                ? new(await ApAgentRoam.GetApsWithoutSteeringAsync(), StringComparer.OrdinalIgnoreCase)
+                : new(StringComparer.OrdinalIgnoreCase);
+            // The client moved while this ran: the newer check owns the answer.
+            if (identity != _steeringIdentity) return;
+            _canSteer = canSteer;
+            _apsWithoutSteering = without;
         }
-        catch (Exception ex) { Logger.LogDebug(ex, "Could not determine AP Agent steering availability"); }
+        catch (Exception ex)
+        {
+            if (identity == _steeringIdentity) _canSteer = false;
+            Logger.LogDebug(ex, "Could not determine AP Agent steering availability");
+        }
     }
 
     private async Task IdentifyAndLoadAsync()
