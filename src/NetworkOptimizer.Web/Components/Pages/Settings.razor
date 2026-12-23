@@ -7279,6 +7279,11 @@
             savingGatewaySettings = false;
             StateHasChanged();
         }
+
+        // The key panel's answer is for the Gateway SSH settings before this save: ask again, so Install on gateway
+        // shows once there is a login to install over.
+        _keyDeployStatus = null;
+        await EnsureKeyDeployStatusAsync();
     }
 
     private async Task TestGatewayConnection()
