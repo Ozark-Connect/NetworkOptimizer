@@ -135,7 +135,7 @@ func TestNativeVoluntaryRequestUsesOneNonEvictingFrame(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
-	want := "wifi1ap0:BSS_TM_REQ " + nativeTestMac + " disassoc_imminent=0 disassoc_timer=0 valid_int=255 pref=1 abridged=0 neighbor=02:00:00:00:02:01,7,115,36,9"
+	want := "wifi1ap0:BSS_TM_REQ " + nativeTestMac + " disassoc_imminent=1 disassoc_timer=0 valid_int=255 pref=1 abridged=1 neighbor=02:00:00:00:02:01,7,115,36,9"
 	if sent := f.sent(); len(sent) != 1 || sent[0] != want {
 		t.Fatalf("sent %v, want %q", sent, want)
 	}
@@ -212,11 +212,11 @@ func TestNativeSixGHzSourceAndCandidates(t *testing.T) {
 				}
 				return
 			}
-			if w.Code != http.StatusOK || len(sent) != 1 || !strings.HasSuffix(sent[0], " abridged=0 "+tc.neighbors) {
+			if w.Code != http.StatusOK || len(sent) != 1 || !strings.HasSuffix(sent[0], " abridged=1 "+tc.neighbors) {
 				t.Fatalf("status %d: %s, sent %v", w.Code, w.Body, sent)
 			}
-			if !strings.Contains(sent[0], " disassoc_imminent=0 disassoc_timer=0 ") {
-				t.Fatalf("6 GHz request can evict: %s", sent[0])
+			if !strings.Contains(sent[0], " disassoc_imminent=1 disassoc_timer=0 ") {
+				t.Fatalf("6 GHz request can disconnect the client: %s", sent[0])
 			}
 		})
 	}

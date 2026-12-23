@@ -346,7 +346,9 @@ func (s *State) sendNativeRoam(ctx context.Context, mac string, req NativeRoamRe
 	if security == nil || ssid != client.Links[0].Ssid || !validNativeMac(bssid) {
 		return nil, badRequest("source network information is unavailable or changed")
 	}
-	command := "BSS_TM_REQ " + mac + " disassoc_imminent=0 disassoc_timer=0 valid_int=255 pref=1 abridged=0"
+	// Imminent with no timer: phones on 5 GHz decline a request without the flag, and hostapd only
+	// disconnects a client when a timer is set. Never set the timer: it strands a sleeping client.
+	command := "BSS_TM_REQ " + mac + " disassoc_imminent=1 disassoc_timer=0 valid_int=255 pref=1 abridged=1"
 	seen := map[string]bool{}
 	neighborBytes := 0
 	for _, candidate := range req.Candidates {
