@@ -56,6 +56,8 @@ public class DnsGuestCoverageTests : IDisposable
         result.DotUncoveredNetworks.Should().Equal("Guest");
         result.DoqUncoveredNetworks.Should().Equal("Guest");
         result.DohUncoveredNetworks.Should().Equal("Guest");
+        result.GuestNetworks.Should().Equal("Guest");
+        result.ExcludedFromCoverageNetworks.Should().BeEmpty();
         result.DotRuleCoverage.Keys.Should().NotContain(["Post-Authorization Restrictions", "Block Unauthorized Traffic", "Internet access blocked by firewall"]);
         result.Issues.Should().Contain(i => i.Type == IssueTypes.DnsNoDotBlock && i.Message.Contains("Uncovered networks: Guest"));
         result.Issues.Should().Contain(i => i.Type == IssueTypes.DnsNoDohBlock && i.Message.Contains("Uncovered networks: Guest"));
@@ -71,6 +73,7 @@ public class DnsGuestCoverageTests : IDisposable
         result.DohProvidesFullCoverage.Should().BeTrue();
         result.DotUncoveredNetworks.Should().BeEmpty();
         result.ExcludedFromCoverageNetworks.Should().Equal("Guest");
+        result.GuestNetworks.Should().Equal("Guest");
         result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsNoDotBlock || i.Type == IssueTypes.DnsNoDoqBlock || i.Type == IssueTypes.DnsNoDohBlock);
     }
 

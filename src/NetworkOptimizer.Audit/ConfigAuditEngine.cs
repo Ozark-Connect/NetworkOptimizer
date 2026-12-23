@@ -1539,7 +1539,7 @@ public class ConfigAuditEngine
             DnatRedirectTarget = dnsSecurityResult.DnatRedirectTarget,
             DnatCoveredNetworks = dnsSecurityResult.DnatCoveredNetworks.ToList(),
             DnatUncoveredNetworks = dnsSecurityResult.DnatUncoveredNetworks.ToList(),
-            GuestPublicDnsNetworks = dnsSecurityResult.GuestPublicDnsNetworks.ToList()
+            GuestNetworks = dnsSecurityResult.GuestNetworks.ToList()
         };
     }
 

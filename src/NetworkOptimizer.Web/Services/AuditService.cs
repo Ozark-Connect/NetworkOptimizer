@@ -520,6 +520,10 @@ public partial class AuditService : IAuditScanService
     public Task<DnsCheckExclusions> GetDnsCheckExclusionsAsync() =>
         DnsCheckExclusions.LoadAsync(key => _settingsRepository.GetSystemSettingAsync(key));
 
+    /// <summary>Allow Guest / Hotspot Public DNS as Settings has it now, which can differ from what the last audit used.</summary>
+    public async Task<bool> GetAllowGuestPublicDnsAsync() =>
+        (await _settingsRepository.GetSystemSettingAsync(AuditOptions.AllowGuestPublicDnsKey))?.ToLower() == "true";
+
     /// <inheritdoc />
     public async Task SaveDnsCheckExclusionAsync(int vlanId, DnsCheck check, bool excluded, string? networkName = null)
     {
@@ -2298,7 +2302,7 @@ public partial class AuditService : IAuditScanService
                 DnatRedirectTarget = dns.DnatRedirectTarget,
                 DnatCoveredNetworks = dns.DnatCoveredNetworks.ToList(),
                 DnatUncoveredNetworks = dns.DnatUncoveredNetworks.ToList(),
-                GuestPublicDnsNetworks = dns.GuestPublicDnsNetworks.ToList()
+                GuestNetworks = dns.GuestNetworks.ToList()
             };
         }
 
@@ -2833,8 +2837,11 @@ public class DnsSecurityReference
     public string? DnatRedirectTarget { get; set; }
     public List<string> DnatCoveredNetworks { get; set; } = new();
     public List<string> DnatUncoveredNetworks { get; set; } = new();
-    /// <summary>Guest and Hotspot networks left out of every DNS check (Settings: Allow Guest / Hotspot Public DNS).</summary>
-    public List<string> GuestPublicDnsNetworks { get; set; } = new();
+    /// <summary>
+    /// Guest and Hotspot networks, whether or not Allow Guest / Hotspot Public DNS is on. Saved audits hold them under the JSON name.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonPropertyName("GuestPublicDnsNetworks")]
+    public List<string> GuestNetworks { get; set; } = new();
 }
 
 public class ThirdPartyDnsNetworkReference
