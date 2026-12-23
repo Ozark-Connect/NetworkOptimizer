@@ -151,31 +151,37 @@
             </div>
         </a>
     </div>
+}
 
+@if (ConnectionService.IsConnected || ConnectionService.IsInitialized)
+{
     <!-- View Tabs -->
     <div class="wifi-view-tabs-wrapper">
         <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-left" onclick="scrollTabStrip(this, -1)"><AppIcon Name="chevron-left" /></button>
         <div class="wifi-view-tabs">
-            <button class="wifi-view-tab @(_activeTab == "overview" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("overview"))">
-                Overview
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "metrics" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("metrics"))">
-                Metrics
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "spectrum" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("spectrum"))">
-                RF Environment
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "channels" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("channels"))">
-                Channels
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "client" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("client"))">
-                Client Stats
-            </button>
+            @if (ConnectionService.IsConnected)
+            {
+                <button class="wifi-view-tab @(_activeTab == "overview" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("overview"))">
+                    Overview
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "metrics" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("metrics"))">
+                    Metrics
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "spectrum" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("spectrum"))">
+                    RF Environment
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "channels" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("channels"))">
+                    Channels
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "client" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("client"))">
+                    Client Stats
+                </button>
+            }
             <button class="wifi-view-tab @(_activeTab == "coverage" ? "active" : "")"
                     @onclick="@(() => SetActiveTab("coverage"))">
                 Speed Map
@@ -184,34 +190,37 @@
                     @onclick="@(() => SetActiveTab("floorplan"))">
                 Signal Map
             </button>
-            <button class="wifi-view-tab @(_activeTab == "roaming" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("roaming"))">
-                Roaming
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "power" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("power"))">
-                Power &amp; Coverage
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "loadbalance" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("loadbalance"))">
-                Load Balance
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "connectivity" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("connectivity"))">
-                Connectivity
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "bandsteering" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("bandsteering"))">
-                Band Steering
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "airtime" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("airtime"))">
-                Airtime
-            </button>
-            <button class="wifi-view-tab @(_activeTab == "environment" ? "active" : "")"
-                    @onclick="@(() => SetActiveTab("environment"))">
-                Environment
-            </button>
+            @if (ConnectionService.IsConnected)
+            {
+                <button class="wifi-view-tab @(_activeTab == "roaming" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("roaming"))">
+                    Roaming
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "power" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("power"))">
+                    Power &amp; Coverage
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "loadbalance" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("loadbalance"))">
+                    Load Balance
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "connectivity" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("connectivity"))">
+                    Connectivity
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "bandsteering" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("bandsteering"))">
+                    Band Steering
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "airtime" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("airtime"))">
+                    Airtime
+                </button>
+                <button class="wifi-view-tab @(_activeTab == "environment" ? "active" : "")"
+                        @onclick="@(() => SetActiveTab("environment"))">
+                    Environment
+                </button>
+            }
             @* Jumps to Settings rather than rendering here, matching Monitoring's Data Usage tab. *@
             <button class="wifi-view-tab" @onclick='() => NavigationManager.NavigateTo("/settings#ap-telemetry")'>
                 AP Telemetry
@@ -220,7 +229,11 @@
         <button class="wifi-tabs-scroll-btn wifi-tabs-scroll-right" onclick="scrollTabStrip(this, 1)"><AppIcon Name="chevron-right" /></button>
     </div>
 
-    @if (_activeTab == "metrics")
+    @if (!ConnectionService.IsConnected && !WorksWithoutConsole(_activeTab))
+    {
+        @* The connection banner above is this tab's whole content. *@
+    }
+    else if (_activeTab == "metrics")
     {
         <!-- Metrics - Time Series Charts -->
         <div class="card card-full-width">
@@ -344,7 +357,7 @@
     }
 
     <!-- Main Content (shown on Overview tab or always for context) -->
-    @if (_activeTab == "overview")
+    @if (_activeTab == "overview" && ConnectionService.IsConnected)
     {
     <div class="content-grid wifi-content-grid">
         <!-- Health Score Card -->
@@ -1018,6 +1031,9 @@
         "floorplan", "roaming", "power", "loadbalance", "connectivity",
         "bandsteering", "airtime", "environment"
     };
+
+    /// <summary>Tabs that draw from this site's own database, so they open with no UniFi Console connected.</summary>
+    private static bool WorksWithoutConsole(string tab) => tab is "coverage" or "floorplan";
 
     private static string ResolveTab(string? param)
     {

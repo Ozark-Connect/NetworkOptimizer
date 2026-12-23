@@ -630,6 +630,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
 
 ### Speed Map and Signal Map
 
+- Both open with no UniFi Console connected; the **Signal Map** still draws buildings and floors, places planned APs, and models their signal
 - **Speed Map** - speed test results on a map, with AP placement and GPS-accuracy filter
 - **Signal Map** - RF propagation heatmap on your own floor plan
   - Buildings and floors; floor plan underlays from PNG, JPEG, HEIC, or PDF
