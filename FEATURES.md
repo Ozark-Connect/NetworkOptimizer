@@ -681,7 +681,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
 - Per-AP deploy, update, repair, remove, exclude, and capability report
 - Client Performance shows signal and rates twice a second (once a second from WiFiman), following clients through roams
 - Per-client LAN throughput, retries, TCP stalls, and airtime
-- Roam records with timing; BSS-transition steering for the **Roam** button, to and from gateways with built-in Wi-Fi (from one: 5 GHz clients without MLO)
+- Roam records with timing; BSS-transition steering for the **Roam** button, to and from gateways with built-in Wi-Fi (from one: 5 and 6 GHz clients without MLO)
 - Requests are HMAC-signed and replay-protected; the agent listens on the management network only
 - Never redeployed to an access point while Firmware Rollout is flashing it
 - Creates a site's missing InfluxDB buckets when the shared token can, and otherwise warns with a link to Monitoring
