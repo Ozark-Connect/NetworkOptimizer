@@ -148,6 +148,25 @@ func TestNativeVoluntaryRequestUsesOneNonEvictingFrame(t *testing.T) {
 	}
 }
 
+// A mesh child lists its uplink stations beside its VAPs, and hostapd has no socket for them.
+func TestNativeRoamFromAMeshChildSkipsItsUplink(t *testing.T) {
+	f := newNativeFixture(t, nativeDefaultReply)
+	s := nativeState(f)
+	now := time.Now()
+	uplinks := []VapState{
+		{Name: "vwiresta9", Band: "6", Channel: 149, Essid: "vwire-0123456789abcdef", Bssid: "02:00:00:00:03:01", Up: true},
+		{Name: "vwiresta8", Band: "5", Channel: 64, Essid: "vwire-0123456789abcdef", Bssid: "02:00:00:00:03:02", Up: true},
+	}
+	s.table.ApplySlow(McaSnapshot{
+		Vaps:        append(uplinks, s.table.Vaps()...),
+		Stations:    []StaSlow{{MAC: nativeTestMac, Vap: "wifi1ap0", Authorized: true, SnapshotAt: now}},
+		CollectedAt: now,
+	}, now)
+	if w := nativeRequest(s, nativeBody()); w.Code != http.StatusOK || len(f.sent()) != 1 {
+		t.Fatalf("status %d: %s, sent %v", w.Code, w.Body, f.sent())
+	}
+}
+
 // A mixed WPA2/WPA3 network is WPA3-only on 6 GHz, so a client may be offered the wider 5 GHz set but
 // a 5 GHz client is never offered the narrower 6 GHz one.
 func TestNativeSixGHzSourceAndCandidates(t *testing.T) {

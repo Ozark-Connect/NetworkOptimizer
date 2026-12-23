@@ -373,6 +373,10 @@ func (s *State) sendNativeRoam(ctx context.Context, mac string, req NativeRoamRe
 	// a moved or multiply-associated station is refused, and no bounce guard is ever started.
 	holding := ""
 	for _, vap := range table.ControlVapNames() {
+		// A mesh child's uplink is a station: hostapd has no socket for it and no client is on it.
+		if isFabricVap(vap) {
+			continue
+		}
 		raw, err := nativeControl(ctx, dir, vap, "STA "+mac)
 		if err != nil {
 			return nil, err
