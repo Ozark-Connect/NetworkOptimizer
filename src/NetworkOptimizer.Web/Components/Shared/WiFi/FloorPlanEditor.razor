@@ -5,6 +5,7 @@
 @using NetworkOptimizer.Web.Services.Authorization
 @inject IAuthorizationService Authz
 @inject SiteContextService SiteContext
+@inject UniFiConnectionService ConnectionService
 @using NetworkOptimizer.Web.Models
 @using NetworkOptimizer.Web.Components.Shared
 @using NetworkOptimizer.WiFi.Data
@@ -1983,7 +1984,23 @@
     protected override void OnInitialized()
     {
         _heatmapBand = _savedHeatmapBand;
+        ConnectionService.OnConnectionChanged += OnConnectionChanged;
     }
+
+    // The map stays open while the UniFi Console connects or drops, so the APs it reports are read again here.
+    // Fires from a background thread.
+    private void OnConnectionChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_disposed) return;
+        try
+        {
+            var wasEmpty = _buildings.Count == 0 && !_apMarkers.Any(a => a.Latitude.HasValue);
+            await CheckForRadioConfigChanges();
+            // Never move the map under someone who is already working on it.
+            if (wasEmpty && _mode == "view" && _apMarkers.Any(a => a.Latitude.HasValue)) await FitMapToContent();
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or ObjectDisposedException) { }
+    });
 
     protected override async Task OnParametersSetAsync()
     {
@@ -5168,6 +5185,7 @@
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        ConnectionService.OnConnectionChanged -= OnConnectionChanged;
         _sliderSaveTimer?.Dispose();
         _apRadioPollTimer?.Dispose();
         try { await JS.InvokeVoidAsync("fpEditor.destroy"); }
