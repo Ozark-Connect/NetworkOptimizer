@@ -49,6 +49,32 @@ public class WanLinkSpeedAlertEvaluatorTests
         _bus.Published.Should().BeEmpty();
     }
 
+    /// <summary>A person resolved it while the port was still slow: a restart does not raise it again.</summary>
+    [Fact]
+    public async Task ResolvedByHandBeforeRestart_IsNotRepublished_UntilItDropsFurther()
+    {
+        var evaluator = new WanLinkSpeedAlertEvaluator(_bus, NullLogger<WanLinkSpeedAlertEvaluator>.Instance,
+            scopeFactory: OpenAlertTestScope.With(OpenAlertTestScope.Alert(WanLinkSpeedAlertEvaluator.DegradedEventType,
+                $"{Mac}/eth3", TimeSpan.FromMinutes(30),
+                context: [("link_speed_mbps", "100"), ("full_duplex", "true")]).Resolved()));
+
+        for (var i = 0; i < 10; i++)
+            await evaluator.EvaluateAsync(Port(100), _now = _now.AddMinutes(1));
+        Degraded.Should().BeEmpty();
+
+        await evaluator.EvaluateAsync(Port(10), _now = _now.AddMinutes(1));
+        Degraded.Should().ContainSingle("a further drop is new");
+    }
+
+    [Fact]
+    public async Task ViewLink_OpensTheGatewaysPortStatistics()
+    {
+        await Hold(Port(100), 10);
+
+        Degraded.Should().ContainSingle().Which.SourceUrl.Should()
+            .Be($"/monitoring?tab=live&device={Uri.EscapeDataString(Mac)}");
+    }
+
     private WanLinkSpeedAlertEvaluator AfterRestart(params (string Key, string Value)[] context) =>
         new(_bus, NullLogger<WanLinkSpeedAlertEvaluator>.Instance, scopeFactory: OpenAlertTestScope.With(
             OpenAlertTestScope.Alert(WanLinkSpeedAlertEvaluator.DegradedEventType, $"{Mac}/eth3", TimeSpan.FromMinutes(30), context: context)));

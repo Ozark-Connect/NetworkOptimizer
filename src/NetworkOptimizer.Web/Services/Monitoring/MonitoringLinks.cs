@@ -143,6 +143,10 @@ public static class MonitoringLinks
         $"/monitoring?tab=devices&at={at}"
         + (string.IsNullOrEmpty(deviceMac) ? "" : $"&device={Uri.EscapeDataString(deviceMac)}");
 
+    /// <summary>Live View's Port Statistics, filtered to one switch or gateway.</summary>
+    public static string PortStatistics(string deviceMac) =>
+        $"/monitoring?tab=live&device={Uri.EscapeDataString(deviceMac)}";
+
     /// <summary>
     /// The ISP Health report for one WAN. The primary is named like any other: the destination
     /// remembers the WAN it was last left on, so leaving it unnamed opened that one instead.
