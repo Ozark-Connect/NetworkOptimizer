@@ -203,6 +203,11 @@ public class DnatDnsAnalyzer
         // per-rule map used to surface rule-level detail in partial-coverage findings.
         void Cover(DnatRuleInfo rule, string networkId)
         {
+            // A rule only sees traffic entering its interface, however wide its source is.
+            if (!string.IsNullOrEmpty(rule.InInterface) &&
+                !string.Equals(rule.InInterface, networkId, StringComparison.OrdinalIgnoreCase))
+                return;
+
             coveredNetworkIds.Add(networkId);
 
             if (!networkNameById.TryGetValue(networkId, out var networkName))
@@ -270,7 +275,7 @@ public class DnatDnsAnalyzer
                     break;
 
                 case "inverted_address":
-                    // Inverted source address covers all networks (excludes only specific IPs)
+                    // Inverted source address covers all networks its interface allows (excludes only specific IPs)
                     foreach (var network in allNetworks)
                     {
                         Cover(rule, network.Id);

@@ -904,6 +904,56 @@ public class DnatDnsAnalyzerTests
         Assert.Equal("net1", result.Rules[0].NetworkId);
     }
 
+    [Fact]
+    public void Analyze_WithInInterface_InvertedSource_CoversOnlyTheInterfaceNetwork()
+    {
+        // "NOT the DNS server" on one VLAN's interface still only sees that VLAN's traffic
+        var networks = CreateTestNetworks(
+            ("net1", "LAN", "192.168.1.0/24", true),
+            ("net2", "IoT", "192.168.2.0/24", true),
+            ("net3", "Guest", "192.168.3.0/24", true));
+        var natRules = ParseNatRules(
+            CreateDnatRule("1", "ADDRESS_AND_PORT", sourceAddress: "192.168.1.220", matchOpposite: true, inInterface: "net1"),
+            CreateDnatRule("2", "ADDRESS_AND_PORT", sourceAddress: "192.168.1.220", matchOpposite: true, inInterface: "net2"));
+
+        var result = _analyzer.Analyze(natRules, networks);
+
+        Assert.False(result.HasFullCoverage);
+        Assert.Equal(new[] { "LAN", "IoT" }, result.CoveredNetworkNames);
+        Assert.Equal(new[] { "Guest" }, result.UncoveredNetworkNames);
+    }
+
+    [Fact]
+    public void Analyze_WithInInterface_InvertedNetworkSource_CoversOnlyTheInterfaceNetwork()
+    {
+        var networks = CreateTestNetworks(
+            ("net1", "LAN", "192.168.1.0/24", true),
+            ("net2", "IoT", "192.168.2.0/24", true),
+            ("net3", "Guest", "192.168.3.0/24", true));
+        var natRules = ParseNatRules(
+            CreateDnatRule("1", "NETWORK_CONF", networkConfId: "net2", matchOpposite: true, inInterface: "net1"));
+
+        var result = _analyzer.Analyze(natRules, networks);
+
+        Assert.Equal(new[] { "LAN" }, result.CoveredNetworkNames);
+        Assert.Equal(new[] { "IoT", "Guest" }, result.UncoveredNetworkNames);
+    }
+
+    [Fact]
+    public void Analyze_WithInInterface_WideSubnetSource_CoversOnlyTheInterfaceNetwork()
+    {
+        var networks = CreateTestNetworks(
+            ("net1", "LAN", "192.168.1.0/24", true),
+            ("net2", "IoT", "192.168.2.0/24", true));
+        var natRules = ParseNatRules(
+            CreateDnatRule("1", "ADDRESS_AND_PORT", sourceAddress: "192.168.0.0/16", inInterface: "net1"));
+
+        var result = _analyzer.Analyze(natRules, networks);
+
+        Assert.Equal(new[] { "LAN" }, result.CoveredNetworkNames);
+        Assert.Equal(new[] { "IoT" }, result.UncoveredNetworkNames);
+    }
+
     #endregion
 
     #region Multiple Redirect Target Tests

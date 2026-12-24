@@ -76,7 +76,8 @@ public class VlanAnalyzer
             foreach (var network in networkTableItems)
             {
                 var networkInfo = ParseNetwork(network, zoneLookup);
-                if (networkInfo != null)
+                // A gateway can list a network more than once while it provisions it.
+                if (networkInfo != null && !networks.Any(n => string.Equals(n.Id, networkInfo.Id, StringComparison.OrdinalIgnoreCase)))
                 {
                     networks.Add(networkInfo);
                     _logger.LogDebug("Discovered network: {Name} (VLAN {VlanId}, DHCP: {DhcpEnabled})",
