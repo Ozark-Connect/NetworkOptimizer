@@ -2556,6 +2556,60 @@ public class ChannelRecommendationServiceTests
         rec.SoakSuppressedChannels.Should().Contain(soakedChannel);
     }
 
+    [Theory]
+    [InlineData(false, 31, 11)] // no new neighbor: the soak holds
+    [InlineData(true, 31, 6)]   // new loud neighbor: free to move, and never onto the sibling's held ch1
+    [InlineData(true, 4, 11)]   // measured quiet: the comfort anchor still keeps it
+    public void Optimize_NewLoudNeighbor_LiftsTheSoakButNotTheGates(bool heard, double interference, int expected)
+    {
+        const string gateway = "aa:bb:cc:dd:ee:01", upstairs = "aa:bb:cc:dd:ee:02";
+        var aps = new List<AccessPointSnapshot>
+        {
+            CreateAp(gateway, "Gateway", RadioBand.Band2_4GHz, 11, width: 20),
+            CreateAp(upstairs, "Upstairs", RadioBand.Band2_4GHz, 1, width: 20)
+        };
+        var loud = new NeighborNetwork { Bssid = "02:11:22:33:44:50", Channel = 11, Width = 20, Signal = -7 };
+        var scans = new List<ChannelScanResult>
+        {
+            new()
+            {
+                ApMac = gateway,
+                Band = RadioBand.Band2_4GHz,
+                Neighbors = new()
+                {
+                    loud,
+                    new() { Bssid = "02:11:22:55:44:50", Channel = 11, Width = 20, Signal = -62 },
+                    new() { Bssid = "02:11:22:66:44:50", Channel = 6, Width = 20, Signal = -74 },
+                    new() { Bssid = "02:11:22:77:44:50", Channel = 1, Width = 20, Signal = -57 }
+                }
+            }
+        };
+        var stress = new Dictionary<string, Dictionary<int, (double, double, double)>>
+        {
+            [gateway] = new() { [11] = (interference + 6, interference, 0d) },
+            [upstairs] = new() { [1] = (17d, 9d, 5d) }
+        };
+        ChannelSoakInfo Soak(int left) => new()
+        {
+            SoakedChannels = new HashSet<int> { left },
+            LastChangeAt = DateTimeOffset.UtcNow.AddHours(-2),
+            SoakEndsAt = DateTimeOffset.UtcNow.AddHours(14)
+        };
+        var soak = new Dictionary<string, ChannelSoakInfo>
+        {
+            [gateway] = Soak(1) with { NewLoudNeighbor = heard ? loud : null },
+            [upstairs] = Soak(11)
+        };
+
+        var graph = _service.BuildInterferenceGraph(aps, RadioBand.Band2_4GHz, null, scans, null, null, stress, soak);
+        var plan = _service.Optimize(graph, RadioBand.Band2_4GHz, null);
+
+        plan.Recommendations[0].RecommendedChannel.Should().Be(expected);
+        plan.Recommendations[0].IsSoaking.Should().Be(!heard);
+        plan.Recommendations[1].RecommendedChannel.Should().Be(1);
+        plan.Recommendations[1].IsSoaking.Should().BeTrue();
+    }
+
     [Fact]
     public void Optimize_SoakWouldEmptyCandidates_InvalidChannelApStillMoves()
     {
