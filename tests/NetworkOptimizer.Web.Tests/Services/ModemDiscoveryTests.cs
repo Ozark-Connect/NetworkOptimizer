@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using NetworkOptimizer.Audit.Models;
 using NetworkOptimizer.Monitoring.Providers;
 using NetworkOptimizer.UniFi.Models;
 using NetworkOptimizer.Web.Services;
@@ -70,8 +71,13 @@ public class ModemDiscoveryTests
 
     private sealed class Dialer(params string[] open) : IDeviceDialer
     {
-        public ValueTask<Stream> DialAsync(string host, int port, CancellationToken cancellationToken) =>
-            open.Contains($"{host}:{port}") ? new(new MemoryStream()) : throw new IOException("refused");
+        public System.Collections.Concurrent.ConcurrentBag<string> Dialed { get; } = [];
+
+        public ValueTask<Stream> DialAsync(string host, int port, CancellationToken cancellationToken)
+        {
+            Dialed.Add($"{host}:{port}");
+            return open.Contains($"{host}:{port}") ? new(new MemoryStream()) : throw new IOException("refused");
+        }
 
         public Task<(string Host, int Port)> ResolveAsync(string host, int port) => Task.FromResult((host, port));
     }
@@ -93,6 +99,72 @@ public class ModemDiscoveryTests
 
         (await ModemDiscovery.OpenExtraPortsAsync(dialer, ["192.168.5.1", "192.168.5.1", "192.168.100.1", "192.168.8.1"]))
             .Should().Equal([new("192.168.5.1", null, 5510)], "one opens none of them, and one answers on all, as a proxy does");
+    }
+
+    [Theory]
+    [InlineData(true, true, false, false, true)]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(false, false, true, true, true)]
+    [InlineData(false, true, true, false, false)]
+    [InlineData(false, true, false, true, false)]
+    public void DialsOnlyFromTheSitesOwnNetwork(bool viaAgent, bool agentOnline, bool defaultSite, bool serverOnLan, bool expected) =>
+        ModemDiscovery.CanDial(viaAgent, agentOnline, defaultSite, [Wan, Lan], [serverOnLan ? "192.168.1.20" : "203.0.113.5"]).Should().Be(expected);
+
+    private static async Task<List<ModemManagementAddress>> WithFound(IDeviceDialer dialer, List<UniFiStaticRoute>? routes)
+    {
+        using var doc = JsonDocument.Parse("""[{"type":"umbb","model":"U5GMAX","name":"Cellular","ip":"192.0.0.1"}]""");
+        return await ModemDiscovery.WithFoundAsync(dialer, [new("192.168.100.1", "Dish", 9200), new("192.168.1.9", "Bridge", 80)],
+            [Wan, Lan], [], doc.RootElement, () => Task.FromResult(routes));
+    }
+
+    [Fact]
+    public async Task MonitoredModemsComeFirst_ThenTheirExtraPorts_ThenFoundDevices()
+    {
+        var dialer = new Dialer("192.168.100.1:23", "192.168.100.1:80", "192.168.1.9:23", "192.168.18.1:80");
+
+        (await WithFound(dialer, [])).Should().Equal(
+            new("192.168.100.1", "Dish", 9200), new("192.168.1.9", "Bridge", 80),
+            new("192.168.100.1", null, 23), new("192.168.18.1", null, Found: true));
+        dialer.Dialed.Should().NotContain(d => d.StartsWith("192.168.1."), "nothing on the LAN is dialed");
+    }
+
+    [Fact]
+    public async Task UnreadableStaticRoutes_LookForNoUnmonitoredDevice()
+    {
+        var dialer = new Dialer("192.168.100.1:23", "192.168.18.1:80");
+
+        (await WithFound(dialer, null)).Should().HaveCount(3).And.NotContain(m => m.Found);
+        dialer.Dialed.Should().NotContain(d => d.StartsWith("192.168.18.1"));
+    }
+
+    private sealed class SilentDialer : IDeviceDialer
+    {
+        public async ValueTask<Stream> DialAsync(string host, int port, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return Stream.Null;
+        }
+
+        public Task<(string Host, int Port)> ResolveAsync(string host, int port) => Task.FromResult((host, port));
+    }
+
+    [Fact]
+    public async Task DevicesThatNeverAnswer_CostOneTimeoutTogether()
+    {
+        var search = ModemDiscovery.FindAsync(new SilentDialer(), ModemDiscovery.CommonAddresses);
+
+        (await search.WaitAsync(TimeSpan.FromSeconds(15))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RoutesAndRemoteSubnets_ReadAsUniFiStoresThem()
+    {
+        var route = JsonSerializer.Deserialize<UniFiStaticRoute>(
+            """{"_id":"r1","enabled":true,"type":"static-route","static-route_type":"interface-route","static-route_network":"192.168.100.1/32","static-route_interface":"wan"}""")!;
+        (route.Enabled, route.Network, route.InterfaceId).Should().Be((true, "192.168.100.1/32", "wan"));
+
+        JsonSerializer.Deserialize<UniFiNetworkConfig>("""{"purpose":"site-vpn","remote_vpn_subnets":["192.168.0.0/24"]}""")!
+            .RemoteVpnSubnets.Should().Equal("192.168.0.0/24");
     }
 
     [Fact]

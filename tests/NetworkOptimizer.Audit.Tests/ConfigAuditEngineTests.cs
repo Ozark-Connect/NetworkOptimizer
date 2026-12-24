@@ -416,6 +416,43 @@ public class ConfigAuditEngineTests
         result.Issues.Where(i => i.Type == IssueTypes.RuleAddressNotFixed).Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData(false, IssueTypes.ModemManagementExposed)]
+    [InlineData(true, IssueTypes.IncompleteBlock)]
+    public async Task RunAudit_ADevicesOwnAllowToAModem_IsOneFinding(bool modemBlocked, string expected)
+    {
+        const string gateway = """
+            [{"type":"ugw","name":"Gateway","network_table":[
+              {"_id":"n-lan","name":"Default","purpose":"corporate","ip_subnet":"192.168.1.1/24","firewall_zone_id":"z-int","enabled":true,"internet_access_enabled":true},
+              {"_id":"n-sec","name":"Security","purpose":"corporate","vlan":40,"ip_subnet":"192.168.40.1/24","firewall_zone_id":"z-int","enabled":true,"internet_access_enabled":false}]}]
+            """;
+        var policies = $$$"""
+            [{"_id":"p1","name":"NVR Out","action":"ALLOW","enabled":true,"index":100,"protocol":"all","ip_version":"BOTH","connection_state_type":"ALL",
+              "source":{"zone_id":"z-int","matching_target":"CLIENT","client_macs":["00:11:22:33:44:55"]},"destination":{"zone_id":"z-ext","matching_target":"ANY"}},
+             {"_id":"p2","name":"Block Modem","action":"BLOCK","enabled":{{{(modemBlocked ? "true" : "false")}}},"index":101,"protocol":"all","ip_version":"BOTH","connection_state_type":"ALL",
+              "source":{"zone_id":"z-int","matching_target":"ANY"},"destination":{"zone_id":"z-ext","matching_target":"IP","ips":["192.168.100.1"]}}]
+            """;
+
+        var result = await _engine.RunAuditAsync(new AuditRequest
+        {
+            DeviceDataJson = gateway,
+            FirewallRules = new FirewallRuleParser(NullLogger<FirewallRuleParser>.Instance)
+                .ExtractFirewallPolicies(System.Text.Json.JsonDocument.Parse(policies).RootElement),
+            FirewallZones = [new() { Id = "z-int", Name = "Internal", ZoneKey = "internal" }, new() { Id = "z-ext", Name = "External", ZoneKey = "external" }],
+            NetworkConfigs =
+            [
+                new() { Id = "n-lan", Name = "Default", Purpose = "corporate", Enabled = true },
+                new() { Id = "n-sec", Name = "Security", Purpose = "corporate", Enabled = true },
+                new() { Id = "n-wan", Name = "Fiber", Purpose = "wan", Enabled = true, FirewallZoneId = "z-ext", WanNetworkgroup = "WAN" },
+            ],
+            Clients = [new UniFiClientResponse { Mac = "00:11:22:33:44:55", Name = "NVR", Ip = "192.168.40.5", NetworkId = "n-sec" }],
+            ModemAddresses = [new ModemManagementAddress("192.168.100.1", "Modem A", 80)],
+        });
+
+        result.Issues.Where(i => i.Type is IssueTypes.ModemManagementExposed or IssueTypes.IncompleteBlock)
+            .Should().ContainSingle().Which.Should().Match<AuditIssue>(i => i.Type == expected && i.Message.Contains("NVR Out"));
+    }
+
     [Fact]
     public async Task RunAudit_NoConsoleAccessData_RaisesNoConsoleAccessIssues()
     {
