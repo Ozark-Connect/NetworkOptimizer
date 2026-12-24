@@ -263,6 +263,7 @@ public class DnsFixesTests
         built.Select(p => p["source"]!["zone_id"]!.ToString()).Should().BeEquivalentTo(["z-int", "z-mgmt", "z-untr", "z-hot"]);
         built.Should().OnlyContain(p => p["destination"]!["matching_target"]!.ToString() == "WEB" && p["destination"]!["port"]!.ToString() == "443");
         built.Select(p => p["name"]!.ToString()).Should().Contain("Block External DoH and QUIC (Management)");
+        built.Should().OnlyContain(p => p["description"]!.ToString() == "Created by Network Optimizer's Fix it for me feature");
     }
 
     private static JsonObject DomainBlock(string id, string srcZone, params string[] domains) => new()

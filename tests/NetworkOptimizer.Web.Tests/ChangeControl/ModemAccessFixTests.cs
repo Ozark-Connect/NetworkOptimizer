@@ -174,18 +174,20 @@ public class ModemAccessFixTests
         var (planned, _, _) = Fix(live, equipment);
 
         Order(planned, "z-int").Should().Equal("Block Access to Dish", "nvr-out", "int-ext");
+        planned.Get("firewall_policy").Single(p => p["name"]?.ToString() == "Block Access to Dish")["description"]?.ToString()
+            .Should().Be("Created by Network Optimizer's Fix it for me feature");
         Exposed(planned, equipment).Should().Be(0);
     }
 
     /// <summary>What the fix wrote when it covered the management ports only.</summary>
-    private static JsonObject PortsOnly(string name, string action, JsonObject source, long index)
+    private static JsonObject PortsOnly(string name, string action, JsonObject source, long index, string description = "Fix it for me")
     {
         var destination = Side("z-ext", [Modem]);
         destination["port_matching_type"] = "SPECIFIC";
         destination["port"] = "22,80,443,9200";
         var policy = Policy(name, action, source, destination, index);
         policy["protocol"] = "tcp";
-        policy["description"] = "Fix it for me";
+        policy["description"] = description;
         return policy;
     }
 
@@ -196,10 +198,12 @@ public class ModemAccessFixTests
         ModemAccessFix.Build(Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000)), Modem, Equipment())
             .Should().BeNull("the management ports are blocked");
 
-    [Fact]
-    public void AnEarlierFixOnThePortsOnly_IsWidened_ForAPortTheDeviceAnswersOn()
+    [Theory]
+    [InlineData("Fix it for me")]
+    [InlineData("Created by Network Optimizer's Fix it for me feature")]
+    public void AnEarlierFixOnThePortsOnly_IsWidened_ForAPortTheDeviceAnswersOn(string description)
     {
-        var live = Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000));
+        var live = Site((JsonObject)GuestBlocked.DeepClone(), PortsOnly("Block Access to Dish", "BLOCK", FromIot(), 10000, description));
         var equipment = Equipment() with { Modems = [new(Modem, "Dish", 9200), new(Modem, null, 5510)] };
 
         var (planned, doc, _) = Fix(live, equipment);
