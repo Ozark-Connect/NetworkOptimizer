@@ -42,6 +42,12 @@ public sealed record SpeedReading(DateTime At, int SpeedMbps, bool? FullDuplex, 
 /// </summary>
 public sealed record MeshReading(DateTime At, int? SignalDbm, long? TxRateKbps, int? MloMembers, string? ParentMac, IReadOnlyList<MloRate>? MloRates = null, bool Measured = true);
 
+/// <summary>
+/// A mesh backhaul's signal baseline starting over: the first measured hour after the gap, the gap's length, and how far
+/// the signal fell across it.
+/// </summary>
+public sealed record MeshSignalRestart(DateTime Since, int GapHours, double DropDb);
+
 /// <summary>One MLO link's hour: its band, channel, width, peak PHY rate (Kbps, the higher direction), and mean signal.</summary>
 public sealed record MloRate(string Radio, int? Channel, int? WidthMhz, long PeakKbps, int? SignalDbm = null);
 
@@ -106,6 +112,8 @@ public sealed class LinkEvidence
     /// signal reading steps across one with no change in radiated power, so it compares only after it.
     /// </summary>
     public DateTime? MeshSignalSince { get; init; }
+    /// <summary>The latest long gap the backhaul came back from at a lower signal; its normal is read only after it.</summary>
+    public MeshSignalRestart? MeshRestart { get; init; }
     /// <summary>The boundary that latest change crossed (<see cref="NetworkOptimizer.Storage.Models.LanHealthLinkHour.MeshSignalBasis"/>).</summary>
     public string? MeshSignalBasis { get; init; }
     /// <summary>PoE draw readings on the upstream port.</summary>
