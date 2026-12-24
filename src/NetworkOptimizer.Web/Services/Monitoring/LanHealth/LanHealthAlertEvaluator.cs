@@ -208,4 +208,14 @@ public static class LanHealthLinks
     public static string Tab() => "/monitoring?tab=lan-health";
 
     public static string Link(string linkId) => $"/monitoring?tab=lan-health&link={Uri.EscapeDataString(linkId)}";
+
+    /// <summary>
+    /// The page of the mesh link between two APs, or null when LAN Health has no such link: the parent is
+    /// unknown, only the parent reports the pair, or the AP just moved to another parent.
+    /// </summary>
+    public static string? Mesh(IReadOnlySet<string> meshLinkIds, string? parentMac, string? childMac)
+    {
+        var id = LanLinkBuilder.MeshId(LanLinkBuilder.Mac(parentMac), LanLinkBuilder.Mac(childMac));
+        return meshLinkIds.Contains(id) ? Link(id) : null;
+    }
 }

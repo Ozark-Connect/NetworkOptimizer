@@ -285,6 +285,26 @@ public class LanLinkBuilderTests
         e.Down.Should().Be(SfpEnd.None, "the client end has no port of ours");
     }
 
+    [Theory]
+    [InlineData(Ap, Mesh)]
+    [InlineData("AA:BB:CC:00:00:03", "AA-BB-CC-00-00-04")]
+    public void MeshUrl_OpensTheBuiltMeshLink_WhateverTheMacForm(string parent, string child)
+    {
+        var ids = Build().Where(l => l.IsMesh).Select(l => l.Id).ToHashSet();
+        LanHealthLinks.Mesh(ids, parent, child).Should().Be(LanHealthLinks.Link(LanLinkBuilder.MeshId(Ap, Mesh)));
+    }
+
+    [Theory]
+    [InlineData(null, Mesh, "the parent is unknown")]
+    [InlineData(Mesh, Ap, "the pair is reversed")]
+    [InlineData(Sw, Mesh, "the AP meshed to another parent")]
+    [InlineData(Sw, Ap, "a wired uplink is not a mesh link")]
+    public void MeshUrl_NoLink_WhenLanHealthHasNoSuchMeshLink(string? parent, string child, string because)
+    {
+        var ids = Build().Where(l => l.IsMesh).Select(l => l.Id).ToHashSet();
+        LanHealthLinks.Mesh(ids, parent, child).Should().BeNull(because);
+    }
+
     [Fact]
     public void PortLinks_BothEndsOfAWiredFabricLink_AndAnAccessPort_NoMesh()
     {

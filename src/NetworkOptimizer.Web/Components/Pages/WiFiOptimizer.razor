@@ -10,6 +10,7 @@
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using NetworkOptimizer.Web.Services.Authorization
+@using NetworkOptimizer.Web.Services.Monitoring.LanHealth
 @inject WiFiOptimizerService WiFiService
 @inject IClientSpeedTestService SpeedTestService
 @inject ClientDashboardService DashboardService
@@ -28,6 +29,8 @@
 @implements IDisposable
 @rendermode InteractiveServer
 @inject IDisplayTimeZone DisplayTime
+@inject ILanHealthService LanHealth
+@inject MonitoringReadinessService Readiness
 
 <PageTitle>Wi-Fi Optimizer - Network Optimizer</PageTitle>
 
@@ -288,7 +291,7 @@
         <!-- Channel Analysis -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.ChannelAnalysis @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" InitialBand="@_initialBand" InitialChannel="@_initialChannel" AutoRunRecommendation="@_autoRunRecommendation" OnPlanApplied="OnChannelsAppliedAsync" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.ChannelAnalysis MeshLinkIds="_meshLinkIds" @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" InitialBand="@_initialBand" InitialChannel="@_initialChannel" AutoRunRecommendation="@_autoRunRecommendation" OnPlanApplied="OnChannelsAppliedAsync" />
             </div>
         </div>
     }
@@ -676,81 +679,17 @@
                                                     }
                                                 </button>
                                             </SiteOperatorOnly>
-                                            @if (ap.MeshUplinkIsMlo && ap.MeshUplinkLinks.Count > 0)
-                                            {
-                                                @* Child's perspective: its own uplink.mlo_links (signal as the child
-                                                   measures it), or the parent's downlink_table flipped when the child
-                                                   reports no links. The empty signal span keeps a row at three grid
-                                                   cells so the columns stay aligned. *@
-                                                <div class="mesh-mlo-links">
-                                                    @foreach (var link in ap.MeshUplinkLinks.OrderByDescending(l => l.Band))
-                                                    {
-                                                        <div class="mesh-mlo-link">
-                                                            <span class="band-badge @BandBadge.CssClass(link.Band ?? RadioBand.Band5GHz)">@((link.Band ?? RadioBand.Band5GHz).ToDisplayString())</span>
-                                                            <span class="mesh-signal-value mesh-mlo-signal">
-                                                                @if (link.SignalDbm.HasValue)
-                                                                {
-                                                                    <span class="@SignalClassification.GetSignalClass(link.SignalDbm.Value, link.Band ?? RadioBand.Band5GHz)" style="color: @SignalClassification.GetSignalColor(link.SignalDbm.Value, link.Band ?? RadioBand.Band5GHz)">@link.SignalDbm</span> <span class="mesh-unit">dBm</span>
-                                                                }
-                                                            </span>
-                                                            <span class="mesh-rates">
-                                                                @if (link.TxRateMbps.HasValue)
-                                                                {
-                                                                    <span class="mesh-rate wifi-speed-tx">TX @link.TxRateMbps</span>
-                                                                }
-                                                                @if (link.RxRateMbps.HasValue)
-                                                                {
-                                                                    <span class="mesh-rate wifi-speed-rx">RX @link.RxRateMbps</span>
-                                                                }
-                                                            </span>
-                                                        </div>
-                                                    }
-                                                </div>
-                                            }
-                                            else if (ap.MeshUplinkSignalDbm.HasValue)
-                                            {
-                                                <div class="mesh-signal">
-                                                    <span class="mesh-signal-value"><span class="@SignalClassification.GetSignalClass(ap.MeshUplinkSignalDbm.Value, ap.MeshUplinkBand ?? RadioBand.Band5GHz)" style="color: @SignalClassification.GetSignalColor(ap.MeshUplinkSignalDbm.Value, ap.MeshUplinkBand ?? RadioBand.Band5GHz)">@ap.MeshUplinkSignalDbm</span> <span class="mesh-unit">dBm</span></span>
-                                                    @if (ap.MeshUplinkTxRateMbps.HasValue || ap.MeshUplinkRxRateMbps.HasValue)
-                                                    {
-                                                        <span class="mesh-rates">
-                                                            @if (ap.MeshUplinkTxRateMbps.HasValue)
-                                                            {
-                                                                <span class="mesh-rate wifi-speed-tx">TX @ap.MeshUplinkTxRateMbps</span>
-                                                            }
-                                                            @if (ap.MeshUplinkRxRateMbps.HasValue)
-                                                            {
-                                                                <span class="mesh-rate wifi-speed-rx">RX @ap.MeshUplinkRxRateMbps</span>
-                                                            }
-                                                        </span>
-                                                    }
-                                                </div>
-                                            }
-                                            <span class="ap-stat-label"><strong>Mesh Uplink@(ap.MeshUplinkIsMlo ? " (MLO)" : "")</strong>@(ap.MeshParentName != null ? $" to {ap.MeshParentName}" : "")</span>
-                                        </div>
-                                    }
-                                    @if (ap.MeshChildren.Count > 0)
-                                    {
-                                        var childPages = GetMeshChildPages(ap.MeshChildren);
-                                        var childPage = Math.Clamp(_meshChildPage.GetValueOrDefault(ap.Mac), 0, childPages.Count - 1);
-                                        var parentMac = ap.Mac;
-                                        var pageCount = childPages.Count;
-                                        @* One MLO child per page (its link rows stack), non-MLO children two to a page; the pager sits bottom right.
-                                           Every page sits in one grid cell so the card keeps the tallest page's height. *@
-                                        <div class="ap-mesh-children"
-                                             @ontouchstart="@(e => OnMeshChildTouchStart(parentMac, e))"
-                                             @ontouchend="@(e => OnMeshChildTouchEnd(parentMac, pageCount, e))">
-                                            <div class="mesh-child-pages">
-                                            @for (var p = 0; p < pageCount; p++)
-                                            {
-                                            <div class="mesh-child-page @(p == childPage ? "active" : "")">
-                                        @foreach (var child in childPages[p])
-                                        {
-                                            <div class="ap-mesh-info">
-                                                @if (child.IsMlo && child.Links.Count > 0)
+                                            @{ var uplinkHealthUrl = LanHealthLinks.Mesh(_meshLinkIds, ap.MeshParentMac, ap.Mac); }
+                                            <a @key="@(uplinkHealthUrl ?? "")" class="mesh-health-link @(uplinkHealthUrl != null ? "clickable" : "")" href="@uplinkHealthUrl"
+                                               data-tooltip="@(uplinkHealthUrl != null ? "View in LAN Health" : null)">
+                                                @if (ap.MeshUplinkIsMlo && ap.MeshUplinkLinks.Count > 0)
                                                 {
+                                                    @* Child's perspective: its own uplink.mlo_links (signal as the child
+                                                       measures it), or the parent's downlink_table flipped when the child
+                                                       reports no links. The empty signal span keeps a row at three grid
+                                                       cells so the columns stay aligned. *@
                                                     <div class="mesh-mlo-links">
-                                                        @foreach (var link in child.Links.OrderByDescending(l => l.Band))
+                                                        @foreach (var link in ap.MeshUplinkLinks.OrderByDescending(l => l.Band))
                                                         {
                                                             <div class="mesh-mlo-link">
                                                                 <span class="band-badge @BandBadge.CssClass(link.Band ?? RadioBand.Band5GHz)">@((link.Band ?? RadioBand.Band5GHz).ToDisplayString())</span>
@@ -774,29 +713,101 @@
                                                         }
                                                     </div>
                                                 }
-                                                else
+                                                else if (ap.MeshUplinkSignalDbm.HasValue)
                                                 {
                                                     <div class="mesh-signal">
-                                                        @if (child.SignalDbm.HasValue)
-                                                        {
-                                                            <span class="mesh-signal-value"><span class="@SignalClassification.GetSignalClass(child.SignalDbm.Value, child.UplinkBand ?? RadioBand.Band5GHz)" style="color: @SignalClassification.GetSignalColor(child.SignalDbm.Value, child.UplinkBand ?? RadioBand.Band5GHz)">@child.SignalDbm</span> <span class="mesh-unit">dBm</span></span>
-                                                        }
-                                                        @if (child.TxRateMbps.HasValue || child.RxRateMbps.HasValue)
+                                                        <span class="mesh-signal-value"><span class="@SignalClassification.GetSignalClass(ap.MeshUplinkSignalDbm.Value, ap.MeshUplinkBand ?? RadioBand.Band5GHz)" style="color: @SignalClassification.GetSignalColor(ap.MeshUplinkSignalDbm.Value, ap.MeshUplinkBand ?? RadioBand.Band5GHz)">@ap.MeshUplinkSignalDbm</span> <span class="mesh-unit">dBm</span></span>
+                                                        @if (ap.MeshUplinkTxRateMbps.HasValue || ap.MeshUplinkRxRateMbps.HasValue)
                                                         {
                                                             <span class="mesh-rates">
-                                                                @if (child.TxRateMbps.HasValue)
+                                                                @if (ap.MeshUplinkTxRateMbps.HasValue)
                                                                 {
-                                                                    <span class="mesh-rate wifi-speed-tx">TX @child.TxRateMbps</span>
+                                                                    <span class="mesh-rate wifi-speed-tx">TX @ap.MeshUplinkTxRateMbps</span>
                                                                 }
-                                                                @if (child.RxRateMbps.HasValue)
+                                                                @if (ap.MeshUplinkRxRateMbps.HasValue)
                                                                 {
-                                                                    <span class="mesh-rate wifi-speed-rx">RX @child.RxRateMbps</span>
+                                                                    <span class="mesh-rate wifi-speed-rx">RX @ap.MeshUplinkRxRateMbps</span>
                                                                 }
                                                             </span>
                                                         }
                                                     </div>
                                                 }
-                                                <span class="ap-stat-label"><strong>Mesh Child@(child.IsMlo ? " (MLO)" : ""):</strong> @child.Name</span>
+                                                <span class="ap-stat-label"><strong>Mesh Uplink@(ap.MeshUplinkIsMlo ? " (MLO)" : "")</strong>@(ap.MeshParentName != null ? $" to {ap.MeshParentName}" : "")</span>
+                                            </a>
+                                        </div>
+                                    }
+                                    @if (ap.MeshChildren.Count > 0)
+                                    {
+                                        var childPages = GetMeshChildPages(ap.MeshChildren);
+                                        var childPage = Math.Clamp(_meshChildPage.GetValueOrDefault(ap.Mac), 0, childPages.Count - 1);
+                                        var parentMac = ap.Mac;
+                                        var pageCount = childPages.Count;
+                                        @* One MLO child per page (its link rows stack), non-MLO children two to a page; the pager sits bottom right.
+                                           Every page sits in one grid cell so the card keeps the tallest page's height. *@
+                                        <div class="ap-mesh-children"
+                                             @ontouchstart="@(e => OnMeshChildTouchStart(parentMac, e))"
+                                             @ontouchend="@(e => OnMeshChildTouchEnd(parentMac, pageCount, e))">
+                                            <div class="mesh-child-pages">
+                                            @for (var p = 0; p < pageCount; p++)
+                                            {
+                                            <div class="mesh-child-page @(p == childPage ? "active" : "")">
+                                        @foreach (var child in childPages[p])
+                                        {
+                                            <div class="ap-mesh-info">
+                                                @{ var childHealthUrl = LanHealthLinks.Mesh(_meshLinkIds, ap.Mac, child.Mac); }
+                                                <a @key="@(childHealthUrl ?? "")" class="mesh-health-link @(childHealthUrl != null ? "clickable" : "")" href="@childHealthUrl"
+                                                   data-tooltip="@(childHealthUrl != null ? "View in LAN Health" : null)">
+                                                    @if (child.IsMlo && child.Links.Count > 0)
+                                                    {
+                                                        <div class="mesh-mlo-links">
+                                                            @foreach (var link in child.Links.OrderByDescending(l => l.Band))
+                                                            {
+                                                                <div class="mesh-mlo-link">
+                                                                    <span class="band-badge @BandBadge.CssClass(link.Band ?? RadioBand.Band5GHz)">@((link.Band ?? RadioBand.Band5GHz).ToDisplayString())</span>
+                                                                    <span class="mesh-signal-value mesh-mlo-signal">
+                                                                        @if (link.SignalDbm.HasValue)
+                                                                        {
+                                                                            <span class="@SignalClassification.GetSignalClass(link.SignalDbm.Value, link.Band ?? RadioBand.Band5GHz)" style="color: @SignalClassification.GetSignalColor(link.SignalDbm.Value, link.Band ?? RadioBand.Band5GHz)">@link.SignalDbm</span> <span class="mesh-unit">dBm</span>
+                                                                        }
+                                                                    </span>
+                                                                    <span class="mesh-rates">
+                                                                        @if (link.TxRateMbps.HasValue)
+                                                                        {
+                                                                            <span class="mesh-rate wifi-speed-tx">TX @link.TxRateMbps</span>
+                                                                        }
+                                                                        @if (link.RxRateMbps.HasValue)
+                                                                        {
+                                                                            <span class="mesh-rate wifi-speed-rx">RX @link.RxRateMbps</span>
+                                                                        }
+                                                                    </span>
+                                                                </div>
+                                                            }
+                                                        </div>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="mesh-signal">
+                                                            @if (child.SignalDbm.HasValue)
+                                                            {
+                                                                <span class="mesh-signal-value"><span class="@SignalClassification.GetSignalClass(child.SignalDbm.Value, child.UplinkBand ?? RadioBand.Band5GHz)" style="color: @SignalClassification.GetSignalColor(child.SignalDbm.Value, child.UplinkBand ?? RadioBand.Band5GHz)">@child.SignalDbm</span> <span class="mesh-unit">dBm</span></span>
+                                                            }
+                                                            @if (child.TxRateMbps.HasValue || child.RxRateMbps.HasValue)
+                                                            {
+                                                                <span class="mesh-rates">
+                                                                    @if (child.TxRateMbps.HasValue)
+                                                                    {
+                                                                        <span class="mesh-rate wifi-speed-tx">TX @child.TxRateMbps</span>
+                                                                    }
+                                                                    @if (child.RxRateMbps.HasValue)
+                                                                    {
+                                                                        <span class="mesh-rate wifi-speed-rx">RX @child.RxRateMbps</span>
+                                                                    }
+                                                                </span>
+                                                            }
+                                                        </div>
+                                                    }
+                                                    <span class="ap-stat-label"><strong>Mesh Child@(child.IsMlo ? " (MLO)" : ""):</strong> @child.Name</span>
+                                                </a>
                                             </div>
                                         }
                                             </div>
@@ -1509,6 +1520,7 @@
         // Channel recommendations run the full engine; compute in the background so they don't
         // delay the overview paint. The card shows its own loading state until ready.
         _ = LoadChannelRecommendationsAsync();
+        _ = LoadMeshLinksAsync();
     }
 
     /// <summary>A run started, finished, or was dismissed, here or while the user was on another page.</summary>
@@ -1588,6 +1600,29 @@
 
         // Refresh cleared the cache, so recompute the channel recommendations summary too.
         _ = LoadChannelRecommendationsAsync();
+        _ = LoadMeshLinksAsync();
+    }
+
+    /// <summary>LAN Health's mesh links: the APs' mesh details link to these, and only these. Empty without Monitoring.</summary>
+    private HashSet<string> _meshLinkIds = [];
+
+    /// <summary>Runs after the paint: the mesh details are plain until it lands, and stay plain if it fails.</summary>
+    private async Task LoadMeshLinksAsync()
+    {
+        try
+        {
+            var ids = await Readiness.IsHistoricPlaybackAvailableAsync() ? await LanHealth.GetMeshLinkIdsAsync() : [];
+            if (_disposed) return;
+            await InvokeAsync(() =>
+            {
+                _meshLinkIds = ids;
+                StateHasChanged();
+            });
+        }
+        catch
+        {
+            // The links are a shortcut; the next load tries again.
+        }
     }
 
     private async Task LoadApMarkers()

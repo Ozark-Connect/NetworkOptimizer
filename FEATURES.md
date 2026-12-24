@@ -575,7 +575,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Channel health scores each radio against the quietest channel it could use, so a band busy on every channel costs nothing
 - **Wi-Fi Health**, **Access Points**, **Wireless Clients**, and **Weak Signal** cards open their Overview card, Client Stats, or its weak-signal clients
 - **Client Band Distribution**, **Channel Optimization** summary, and per-AP radio cards
-- Mesh uplink details and **Re-pair Uplink**
+- Mesh uplink details and **Re-pair Uplink**; each mesh uplink and child opens its link page in [LAN Health](#lan-health), as the **Mesh** badges on Channels do
   - Brings back an MLO uplink link that dropped while the other link stayed up
 - **Speed Map** or **Signal Map** below the cards, switched in place
 - **Health Issues** with recommendations; **Acknowledge** hides an issue but keeps it in the score
