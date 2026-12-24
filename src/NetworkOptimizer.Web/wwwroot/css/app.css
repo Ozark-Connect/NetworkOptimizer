@@ -30432,18 +30432,45 @@ body:has(.top-bar-hidden) .btn-fit {
 .change-control .cc-state-track {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.5rem 0;
     flex-wrap: wrap;
     font-size: 0.875rem;
     color: var(--text-muted);
 }
 
-.change-control .cc-state-track .on {
+.change-control .cc-state-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+}
+
+.change-control .cc-state-step:not(:last-child)::after {
+    content: "";
+    width: 24px;
+    height: 1px;
+    margin: 0 0.75rem 0 0.25rem;
+    background: var(--border-color);
+}
+
+.change-control .cc-state-step.done {
+    color: var(--text-secondary);
+}
+
+.change-control .cc-state-step:last-child.done,
+.change-control .cc-state-step.current,
+.change-control .cc-state-step.reverted,
+.change-control .cc-state-step.discarded {
     color: var(--text-primary);
 }
 
-.change-control .cc-state-track .on .cc-dot {
-    background: var(--primary-hover);
+.change-control .cc-state-step.failed {
+    color: var(--danger-color);
+}
+
+.change-control .cc-state-track .cc-step-num.failed {
+    background: color-mix(in srgb, var(--danger-color) 20%, transparent);
+    color: var(--danger-color);
 }
 
 .change-control .cc-sticky-footer {
@@ -30679,12 +30706,14 @@ body:has(.top-bar-hidden) .btn-fit {
     color: var(--text-primary);
 }
 
-.change-control .cc-steps .cc-step-num.done {
+.change-control .cc-steps .cc-step-num.done,
+.change-control .cc-state-track .cc-step-num.done {
     background: rgba(36, 188, 112, 0.2);
     color: var(--success-color);
 }
 
-.change-control .cc-steps .cc-step-num.current {
+.change-control .cc-steps .cc-step-num.current,
+.change-control .cc-state-track .cc-step-num.current {
     background: var(--primary-color);
     color: #fff;
 }
