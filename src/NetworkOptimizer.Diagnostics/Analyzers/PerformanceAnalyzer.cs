@@ -895,7 +895,9 @@ public class PerformanceAnalyzer
     }
 
     private static string FormatDuration(TimeSpan span) =>
-        span.TotalHours >= 1 ? $"{Math.Round(span.TotalHours):0} hours" : $"{Math.Max(1, Math.Round(span.TotalMinutes)):0} minutes";
+        span.TotalHours >= 1 ? Count(Math.Round(span.TotalHours), "hour") : Count(Math.Max(1, Math.Round(span.TotalMinutes)), "minute");
+
+    private static string Count(double n, string unit) => $"{n:0} {unit}{(n == 1 ? "" : "s")}";
 
     #region Helper Methods
 

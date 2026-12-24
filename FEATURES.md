@@ -451,7 +451,7 @@ Time-series monitoring on your own InfluxDB, fed by SNMP polling (InfluxDB).
   - Upgrades UniFi leaves to you, such as a newer CyberSecure (Suricata) IDS/IPS engine (shown on the Dashboard)
   - Smart Queues not shaping a WAN
   - Fast Roaming (802.11r) blocked between APs on opposite sides of the gateway's built-in switch
-- **WAN Link Speed Keeps Dropping** - a WAN port that keeps renegotiating below its usual speed
+- **WAN Link Speed Keeps Dropping** - a WAN port that keeps renegotiating below its usual speed; a short drop that a gateway or SFP reboot explains is not counted
 - **Cellular Data Savings** - streaming, cloud sync, and game downloads not rate-limited on a cellular WAN
 
 ## Performance Tweaks

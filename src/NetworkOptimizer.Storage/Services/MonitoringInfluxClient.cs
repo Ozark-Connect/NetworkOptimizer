@@ -3260,6 +3260,72 @@ from(bucket: {FluxLiteral.Quote(_bucket)})
         return results;
     }
 
+    /// <summary>
+    /// One port's console-reported link speed samples, oldest first. For a short range around one
+    /// event; longer ranges use <see cref="QueryLinkSpeedWindowsAsync"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<(DateTime Time, int Mbps)>> QueryLinkSpeedSamplesAsync(
+        string deviceMac,
+        string ifName,
+        DateTime from,
+        DateTime to,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured) return Array.Empty<(DateTime, int)>();
+        var flux = $@"
+from(bucket: {FluxLiteral.Quote(_bucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""interface_counters"")
+  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
+  |> filter(fn: (r) => r.if_name == {FluxLiteral.Quote(ifName)})
+  |> filter(fn: (r) => r._field == {FluxLiteral.Quote(InfluxFieldNames.LinkSpeedMbps)})
+";
+        var results = new List<(DateTime Time, int Mbps)>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            if (AsIntOrNull(record.GetValueByKey("_value")) is not { } v || record.GetTimeInDateTime() is not { } time) continue;
+            results.Add((ToUtc(time), v));
+        }
+        results.Sort((a, b) => a.Time.CompareTo(b.Time));
+        return results;
+    }
+
+    /// <summary>
+    /// When the SFP module in one port last booted, as of each uptime reading in a short range. Readings
+    /// after one boot repeat it to within a few seconds. Empty where the module's uptime is not recorded.
+    /// </summary>
+    /// <param name="deviceMac">Device holding the module.</param>
+    /// <param name="portName">The port's name on the <c>sfp</c> measurement.</param>
+    /// <param name="from">Range start.</param>
+    /// <param name="to">Range end.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public async Task<IReadOnlyList<DateTime>> QuerySfpBootTimesAsync(
+        string deviceMac,
+        string portName,
+        DateTime from,
+        DateTime to,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || string.IsNullOrEmpty(_longtermBucket)) return Array.Empty<DateTime>();
+        var flux = $@"
+from(bucket: {FluxLiteral.Quote(_longtermBucket)})
+  |> range(start: {ToFluxInstant(from)}, stop: {ToFluxInstant(to)})
+  |> filter(fn: (r) => r._measurement == ""sfp"")
+  |> filter(fn: (r) => r.device_mac == {FluxLiteral.Quote(NormalizeMac(deviceMac))})
+  |> filter(fn: (r) => r.port_name == {FluxLiteral.Quote(portName)})
+  |> filter(fn: (r) => r._field == ""sfp_uptime_s"")
+";
+        var boots = new List<DateTime>();
+        await foreach (var record in QueryFluxAsync(flux, ct))
+        {
+            if (AsLongOrNull(record.GetValueByKey("_value")) is not { } uptime
+                || record.GetTimeInDateTime() is not { } time) continue;
+            // A longer uptime is a boot before this range.
+            if (uptime >= 0 && uptime <= (to - from).TotalSeconds) boots.Add(ToUtc(time).AddSeconds(-uptime));
+        }
+        return boots;
+    }
+
     internal static string InterfaceRatesRawFlux(string? _bucket, string mac, DateTime from, DateTime to) =>
         $@"
 from(bucket: {FluxLiteral.Quote(_bucket)})
