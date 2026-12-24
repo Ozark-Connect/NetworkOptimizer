@@ -32,6 +32,10 @@ public interface ILanHealthService
     [RequireRole(Roles.Viewer)]
     Task<Dictionary<string, string>> GetPortLinksAsync(CancellationToken ct = default);
 
+    /// <summary>The ids of the site's mesh links, for pages that link to one; empty until the topology is known.</summary>
+    [RequireRole(Roles.Viewer)]
+    Task<HashSet<string>> GetMeshLinkIdsAsync(CancellationToken ct = default);
+
     /// <summary>The site's exclusions.</summary>
     [RequireRole(Roles.Viewer)]
     Task<List<LanHealthExclusion>> GetExclusionsAsync(CancellationToken ct = default);
@@ -71,6 +75,9 @@ public sealed class LanHealthService : ILanHealthService
 
     /// <inheritdoc />
     public Task<Dictionary<string, string>> GetPortLinksAsync(CancellationToken ct = default) => Engine.GetPortLinksAsync(ct);
+
+    /// <inheritdoc />
+    public Task<HashSet<string>> GetMeshLinkIdsAsync(CancellationToken ct = default) => Engine.GetMeshLinkIdsAsync(ct);
 
     /// <inheritdoc />
     public Task<LinkHealth?> GetLinkAsync(string linkId, int hours, TimeZoneInfo zone, DisplayFormat format, CancellationToken ct = default) =>

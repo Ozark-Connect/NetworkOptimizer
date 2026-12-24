@@ -4,6 +4,7 @@
 @using NetworkOptimizer.WiFi.Models
 @using NetworkOptimizer.WiFi.Services
 @using NetworkOptimizer.Storage.Models
+@using NetworkOptimizer.Web.Services.Monitoring.LanHealth
 @inject WiFiOptimizerService WiFiService
 @* Scans go through the gated interface (Site Operator, audited); the concrete class above is for reads. *@
 @inject IWiFiScanService ScanService
@@ -294,7 +295,9 @@
                                         @rec.ApName
                                         @if (rec.IsMeshConstrained)
                                         {
-                                            <span class="mesh-link-badge" data-tooltip="Mesh uplink - shares channel with parent">Mesh</span>
+                                            var meshHealthUrl = LanHealthLinks.Mesh(MeshLinkIds, GetMeshParentMac(rec.ApMac), rec.ApMac);
+                                            <a @key="@(meshHealthUrl ?? "")" class="mesh-link-badge" href="@meshHealthUrl"
+                                               data-tooltip="@MeshBadgeTooltip(meshHealthUrl)">Mesh</a>
                                         }
                                         @if (rec.IsSoaking)
                                         {
@@ -683,7 +686,9 @@
                                         <DeviceIcon Model="@ap.Model" Size="md" /> @ap.Name
                                         @if (ap.IsMeshChild && ap.MeshUplinkUsesBand(_selectedBand))
                                         {
-                                            <span class="mesh-link-badge" data-tooltip="Mesh uplink - shares channel with parent">Mesh</span>
+                                            var meshHealthUrl = LanHealthLinks.Mesh(MeshLinkIds, ap.MeshParentMac, ap.Mac);
+                                            <a @key="@(meshHealthUrl ?? "")" class="mesh-link-badge" href="@meshHealthUrl" @onclick:stopPropagation="@(meshHealthUrl != null)"
+                                               data-tooltip="@MeshBadgeTooltip(meshHealthUrl)">Mesh</a>
                                         }
                                     </span>
                                     <span class="ap-model">@ap.Model</span>
@@ -742,6 +747,9 @@
 
     /// <summary>Raised after an apply run finishes and the page has re-read the radios.</summary>
     [Parameter] public EventCallback OnPlanApplied { get; set; }
+
+    /// <summary>LAN Health's mesh links, which the Mesh badges link to.</summary>
+    [Parameter] public IReadOnlySet<string> MeshLinkIds { get; set; } = new HashSet<string>();
 
     private bool _loading = true;
     private List<AccessPointSnapshot> _accessPoints = new();
@@ -1547,6 +1555,12 @@
         _dfsPreference = pref;
         await RunRecommendation();
     }
+
+    private string? GetMeshParentMac(string mac) =>
+        _accessPoints.FirstOrDefault(ap => ap.Mac.Equals(mac, StringComparison.OrdinalIgnoreCase))?.MeshParentMac;
+
+    private static string MeshBadgeTooltip(string? healthUrl) =>
+        "Mesh uplink - shares channel with parent" + (healthUrl != null ? ". View in LAN Health" : "");
 
     private string GetApModel(string mac)
     {

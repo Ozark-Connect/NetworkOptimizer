@@ -43,6 +43,8 @@
        the slate, with a full-strength edge under it. Buttons keep the solid brand blue. */
     --selected-bg: color-mix(in srgb, var(--primary-color) 42%, var(--bg-tertiary));
     --selected-edge: inset 0 -2px 0 var(--primary-hover);
+    /* A Mesh badge that links to LAN Health, hovered. */
+    --mesh-badge-hover-bg: rgba(59, 130, 246, 0.35);
 
     /* Purple/Violet - WiFi 6E, sponsorship */
     --purple-color: #a855f7;
@@ -12604,6 +12606,18 @@ h4 > .tooltip-icon-sm {
     white-space: nowrap;
 }
 
+/* The mesh signal, rates, and label link to the mesh link's page in LAN Health. Laid out as the
+   block itself, so it reads the same with no link; .clickable gives it the hand and the tint. */
+.mesh-health-link,
+.mesh-health-link:hover {
+    display: flex;
+    flex-direction: column;
+    align-items: inherit;
+    padding: 0 4px;
+    margin: 0 -4px;
+    color: inherit;
+}
+
 .ap-mesh-info .ap-stat-label {
     text-transform: none;
     margin-top: 0.2rem;
@@ -15801,8 +15815,9 @@ h4 > .tooltip-icon-sm {
     margin-left: 0.25rem;
 }
 
-/* Mesh link badge */
-.mesh-link-badge {
+/* Mesh link badge: an <a> with no href when there is nothing to open, so :hover keeps its color */
+.mesh-link-badge,
+.mesh-link-badge:hover {
     font-size: 0.7rem;
     font-weight: 500;
     padding: 0.125rem 0.5rem;
@@ -15810,6 +15825,11 @@ h4 > .tooltip-icon-sm {
     color: #3b82f6;
     border-radius: var(--border-radius);
     margin-left: 0.5rem;
+}
+
+a.mesh-link-badge[href]:hover {
+    background: var(--mesh-badge-hover-bg);
+    color: var(--text-primary);
 }
 
 /* Channels recommendation row: pin toggle beside the AP name */

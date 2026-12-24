@@ -1486,6 +1486,10 @@ public sealed class LanHealthEngine
     public async Task<Dictionary<string, string>> GetPortLinksAsync(CancellationToken ct) =>
         await GetTopologyAsync(ct) is { } topology ? LanHealthReportBuilder.PortLinks(topology.Links) : [];
 
+    /// <summary>The ids of the site's mesh links; empty until the topology is known.</summary>
+    public async Task<HashSet<string>> GetMeshLinkIdsAsync(CancellationToken ct) =>
+        await GetTopologyAsync(ct) is { } topology ? topology.Links.Where(l => l.IsMesh).Select(l => l.Id).ToHashSet() : [];
+
     /// <summary>The first hour LAN Health rolled up (the Site Health cutover), once known; read without waiting.</summary>
     public DateTime? CutoverAt { get; private set; }
 
