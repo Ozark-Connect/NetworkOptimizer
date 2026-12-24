@@ -17,6 +17,8 @@ public sealed partial class ChangeControlService
             return await BuildIpsFixPlanAsync(issueType, target, cancellationToken);
         if (issueType == ModemAccessFix.Type)
             return await BuildModemAccessFixPlanAsync(target, cancellationToken);
+        if (issueType == GuestWifiFix.Type)
+            return await BuildGuestWifiFixPlanAsync(target, cancellationToken);
         if (!DnsFixes.Types.Contains(issueType))
             throw new InvalidOperationException("Network Optimizer cannot fix this finding for you yet.");
         // Read again now: the finding on screen can be older than the config.
@@ -39,6 +41,24 @@ public sealed partial class ChangeControlService
         var plan = await Plans.CreateAsync(ConfigPlanKind.AuditFix, $"{fix.Title} on {await SiteNameAsync(cancellationToken)}", fix.Title, null, null,
             fix.Desired, new PlanOptions { Collections = new HashSet<string> { "firewall_policy", "nat", "firewallgroup" }, DeleteMissing = false },
             Actor, cancellationToken, doc => doc.Notes.AddRange(fix.Notes));
+        return plan.Id;
+    }
+
+    /// <summary>Fix it for me for an Open guest Wi-Fi network: a plan that changes only that network's security.</summary>
+    private async Task<int> BuildGuestWifiFixPlanAsync(string? wlanId, CancellationToken cancellationToken)
+    {
+        var live = await Engine.ReadLiveCheckedAsync(cancellationToken);
+        if (!live.Collections.ContainsKey("wlanconf"))
+            throw new InvalidOperationException("Could not read the Wi-Fi networks from the UniFi Console.");
+        var desired = GuestWifiFix.Build(live, wlanId);
+        var plan = await Plans.CreateAsync(ConfigPlanKind.AuditFix, $"{GuestWifiFix.Title} on {await SiteNameAsync(cancellationToken)}", GuestWifiFix.Title,
+            null, null, desired, new PlanOptions
+            {
+                Collections = new HashSet<string> { "wlanconf" },
+                OnlyObjects = new HashSet<(string, string)> { ("wlanconf", wlanId!) },
+                DeleteMissing = false,
+            },
+            Actor, cancellationToken);
         return plan.Id;
     }
 

@@ -63,6 +63,7 @@ public class ConfigAuditEngine
         public List<UniFiNetworkConfig>? NetworkConfigs { get; init; }
         public List<UniFiPortAutomation>? PortAutomations { get; init; }
         public List<UniFiTrafficRouteResponse>? TrafficRoutes { get; init; }
+        public List<UniFiWlanConfig>? Wlans { get; init; }
         public IReadOnlySet<string>? LiveWanGroups { get; init; }
         public IReadOnlyList<ModemManagementAddress>? ModemAddresses { get; init; }
         public IReadOnlyList<ManagementHost>? ManagementHosts { get; init; }
@@ -342,6 +343,7 @@ public class ConfigAuditEngine
         ExecutePhase5c2_AnalyzeNetwork11Features(ctx);
         ExecutePhase5c3_AnalyzeIntrusionPrevention(ctx);
         ExecutePhase5c4_AnalyzeVpnKillSwitch(ctx);
+        ExecutePhase5c5_AnalyzeGuestWifiEncryption(ctx);
         ExecutePhase5d_AnalyzeThreatExposure(ctx);
         ExecutePhase5e_AnalyzeConsoleAccess(ctx);
         ExecutePhase5f_AnalyzeGatewayFirewall(ctx);
@@ -469,6 +471,7 @@ public class ConfigAuditEngine
             NetworkConfigs = request.NetworkConfigs,
             PortAutomations = request.PortAutomations,
             TrafficRoutes = request.TrafficRoutes,
+            Wlans = request.Wlans,
             LiveWanGroups = request.LiveWanGroups,
             ModemAddresses = request.ModemAddresses,
             ManagementHosts = request.ManagementHosts,
@@ -1206,6 +1209,16 @@ public class ConfigAuditEngine
         });
         ctx.AllIssues.AddRange(issues);
         if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} VPN Kill Switch issues", issues.Count);
+    }
+
+    /// <summary>
+    /// Phase 5c5: Open guest Wi-Fi networks without Enhanced Open (OWE).
+    /// </summary>
+    private void ExecutePhase5c5_AnalyzeGuestWifiEncryption(AuditContext ctx)
+    {
+        var issues = GuestWifiEncryptionAnalyzer.Analyze(ctx.Wlans, ctx.Networks);
+        ctx.AllIssues.AddRange(issues);
+        if (issues.Count > 0) _logger.LogInformation("Found {IssueCount} guest Wi-Fi encryption issues", issues.Count);
     }
 
     /// <summary>

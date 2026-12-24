@@ -259,14 +259,14 @@ public static partial class ChangeDescriber
 
     private static bool IsNone(string? v) => string.IsNullOrEmpty(v) || string.Equals(v, "none", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>WLAN security as UniFi Network names it: Open, WPA2, WPA3, WPA2/WPA3, WPA2 Enterprise.</summary>
+    /// <summary>WLAN security as UniFi Network names it: Open, Enhanced Open (OWE), WPA2, WPA3, WPA2/WPA3, WPA2 Enterprise.</summary>
     public static string WlanSecurity(JsonObject? w)
     {
         if (w == null) return "";
         var security = w["security"]?.ToString();
-        if (security is "open") return "Open";
         var wpa3 = w["wpa3_support"] is JsonValue a && a.TryGetValue<bool>(out var b3) && b3;
         var transition = w["wpa3_transition"] is JsonValue t && t.TryGetValue<bool>(out var bt) && bt;
+        if (security is "open") return !wpa3 ? "Open" : transition ? "Enhanced Open with Transition" : "Enhanced Open (OWE)";
         var mode = (w["wpa_mode"]?.ToString() ?? "wpa2").ToUpperInvariant();
         var label = wpa3 ? (transition ? "WPA2/WPA3" : "WPA3") : mode;
         return security is "wpaeap" ? label + " Enterprise" : label;

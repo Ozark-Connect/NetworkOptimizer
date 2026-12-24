@@ -170,9 +170,9 @@ public class ConfigDiffEngineTests
         ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(read, State(("nat", """{"_id":"r1","type":"DNAT"}""")))).Should().BeFalse();
 
         // A collection the audit does not read keeps the previous count.
-        var noWlans = State();
-        noWlans.Collections.Remove("wlanconf");
-        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(noWlans, State())).Should().BeFalse();
+        var noWlanGroups = State();
+        noWlanGroups.Collections.Remove("wlangroup");
+        ChangeControlSiteEngine.AuditInputsChanged(ConfigDiffEngine.Compare(noWlanGroups, State())).Should().BeFalse();
     }
 
     [Theory]

@@ -351,6 +351,23 @@ public class ConfigAuditEngineTests
     }
 
     [Fact]
+    public async Task RunAudit_OpenGuestWifi_LowersTheScore()
+    {
+        static AuditRequest Request(bool owe) => new()
+        {
+            DeviceDataJson = "[]",
+            Wlans = [new UniFiWlanConfig { Id = "w1", Name = "Visitors", Enabled = true, IsGuest = true, Security = "open", Wpa3Support = owe }],
+        };
+
+        var open = await _engine.RunAuditAsync(Request(owe: false));
+        var enhanced = await _engine.RunAuditAsync(Request(owe: true));
+
+        open.CriticalIssues.Should().ContainSingle(i => i.Type == IssueTypes.GuestWifiNotEncrypted);
+        enhanced.Issues.Should().NotContain(i => i.Type == IssueTypes.GuestWifiNotEncrypted);
+        (enhanced.SecurityScore - open.SecurityScore).Should().BeGreaterThanOrEqualTo(10);
+    }
+
+    [Fact]
     public async Task RunAudit_UnusedConsoleCredentials_RaisesConsoleAccessIssues()
     {
         var now = DateTimeOffset.UtcNow;
