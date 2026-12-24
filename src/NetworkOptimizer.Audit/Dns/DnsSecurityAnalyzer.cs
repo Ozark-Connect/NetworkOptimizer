@@ -1180,19 +1180,7 @@ public class DnsSecurityAnalyzer
     {
         var excluded = result.ExcludedFromCoverageNetworks.ToHashSet(StringComparer.OrdinalIgnoreCase);
         networks = networks.Where(n => !excluded.Contains(n.Name)).ToList();
-        var gateways = networks.Select(n => n.Gateway).Where(g => !string.IsNullOrEmpty(g)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var resolverIps = result.ThirdPartyDnsServers.Select(t => t.DnsServerIp)
-            .Concat(networks.SelectMany(n => n.DnsServers ?? []))
-            .Where(ip => !string.IsNullOrEmpty(ip) && !gateways.Contains(ip))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (resolverIps.Count == 0) return;
-
-        // Network name -> (network, the DNS server IPs inside its subnet)
-        var holders = networks
-            .Select(n => (Network: n, Ips: resolverIps.Where(ip => NetworkUtilities.IsIpInSubnet(ip, n.Subnet)).ToList()))
-            .Where(h => h.Ips.Count > 0)
-            .ToDictionary(h => h.Network.Name, StringComparer.OrdinalIgnoreCase);
+        var holders = ResolverNetworks(result, networks);
         if (holders.Count == 0) return;
 
         foreach (var issue in result.Issues)
@@ -1212,6 +1200,22 @@ public class DnsSecurityAnalyzer
                        "to DNAT DNS Coverage: Excluded VLANs in Settings → Audit Settings.";
             AppendSettingHint(issue, hint);
         }
+    }
+
+    /// <summary>The networks that hold a LAN DNS server, by name, with the server IPs inside each one's subnet.</summary>
+    private static Dictionary<string, (NetworkInfo Network, List<string> Ips)> ResolverNetworks(DnsSecurityResult result, List<NetworkInfo> networks)
+    {
+        var gateways = networks.Select(n => n.Gateway).Where(g => !string.IsNullOrEmpty(g)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var resolverIps = result.ThirdPartyDnsServers.Select(t => t.DnsServerIp)
+            .Concat(networks.SelectMany(n => n.DnsServers ?? []))
+            .Where(ip => !string.IsNullOrEmpty(ip) && !gateways.Contains(ip))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return networks
+            .Select(n => (Network: n, Ips: resolverIps.Where(ip => NetworkUtilities.IsIpInSubnet(ip, n.Subnet)).ToList()))
+            .Where(h => h.Ips.Count > 0)
+            .ToDictionary(h => h.Network.Name, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The networks a coverage finding names, or null when it names none (nothing blocks anything).</summary>
@@ -1239,11 +1243,12 @@ public class DnsSecurityAnalyzer
         network.IsUniFiGuestNetwork || zoneLookup?.IsHotspotZone(network.FirewallZoneId) == true;
 
     /// <summary>
-    /// Categorize a set of uncovered network names into DMZ, Guest-with-third-party-DNS, and regular
-    /// buckets, dropping any network the user intentionally excluded from coverage checks. Shared by the
-    /// DNAT partial-coverage finding and the no-protection finding so carve-out handling stays consistent.
+    /// Categorize a set of uncovered network names into DMZ and regular buckets, dropping any network the user
+    /// intentionally excluded from coverage checks. Shared by the DNAT partial-coverage finding and the no-protection
+    /// finding so carve-out handling stays consistent. A guest network is regular: only Allow Guest / Hotspot Public DNS
+    /// or an excluded VLAN leaves it out.
     /// </summary>
-    private static (List<string> Dmz, List<string> GuestThirdParty, List<string> Regular) CategorizeUncoveredNetworks(
+    private static (List<string> Dmz, List<string> Regular) CategorizeUncoveredNetworks(
         IEnumerable<string> uncoveredNetworkNames,
         List<NetworkInfo>? networks,
         DnsSecurityResult result,
@@ -1256,7 +1261,6 @@ public class DnsSecurityAnalyzer
         var excluded = new HashSet<string>(result.ExcludedFromCoverageNetworks, StringComparer.OrdinalIgnoreCase);
 
         var dmz = new List<string>();
-        var guestThirdParty = new List<string>();
         var regular = new List<string>();
 
         foreach (var networkName in uncoveredNetworkNames)
@@ -1270,15 +1274,8 @@ public class DnsSecurityAnalyzer
                 // Check if this is a DMZ network (by firewall zone)
                 var isDmz = zoneLookup?.IsDmzZone(network.FirewallZoneId) ?? false;
 
-                // Check if this is a Guest network with 3rd party LAN DNS
-                // Guest networks are identified by IsUniFiGuestNetwork or Purpose == Guest
-                var isGuest = network.IsUniFiGuestNetwork || network.Purpose == NetworkPurpose.Guest;
-                var hasThirdPartyLanDns = result.HasThirdPartyDns && result.IsSiteWideThirdPartyDns;
-
                 if (isDmz)
                     dmz.Add(networkName);
-                else if (isGuest && hasThirdPartyLanDns)
-                    guestThirdParty.Add(networkName);
                 else
                     regular.Add(networkName);
             }
@@ -1289,7 +1286,7 @@ public class DnsSecurityAnalyzer
             }
         }
 
-        return (dmz, guestThirdParty, regular);
+        return (dmz, regular);
     }
 
     private static string GetCorrectDnsOrder(List<string> servers, List<string?> ptrResults)
@@ -1528,11 +1525,11 @@ public class DnsSecurityAnalyzer
                 var uncovered = networks
                     .Select(n => n.Name)
                     .Where(name => !string.IsNullOrEmpty(name) && !protectedNetworks.Contains(name));
-                var (dmzExposed, guestExposed, regularExposed) = CategorizeUncoveredNetworks(uncovered, networks, result, zoneLookup);
+                var (dmzExposed, regularExposed) = CategorizeUncoveredNetworks(uncovered, networks, result, zoneLookup);
                 exposedNetworks = regularExposed;
                 shouldFire = exposedNetworks.Any();
 
-                // Parity with the DNAT partial-coverage path: carved-out DMZ / guest-on-third-party-DNS
+                // Parity with the DNAT partial-coverage path: carved-out DMZ
                 // networks get a courtesy Informational note rather than being silently dropped. Deduped by
                 // type so we don't double up with the third-party-DNS consistency check (which runs earlier
                 // and emits the same finding types when third-party DNS is configured).
@@ -1551,25 +1548,6 @@ public class DnsSecurityAnalyzer
                         {
                             { "dmz_networks", dmzExposed },
                             { "network_type", "dmz" }
-                        }
-                    });
-                }
-                if (guestExposed.Any() && !result.Issues.Any(i => i.Type == IssueTypes.DnsGuestThirdPartyInfo))
-                {
-                    result.Issues.Add(new AuditIssue
-                    {
-                        Type = IssueTypes.DnsGuestThirdPartyInfo,
-                        Severity = AuditSeverity.Informational,
-                        DeviceName = result.GatewayName,
-                        Message = $"Guest network(s) ({string.Join(", ", guestExposed)}) using third-party LAN DNS have no DNS leak protection (no firewall port 53 block or DNAT redirect).",
-                        RecommendedAction = "If internal DNS resolution or filtering is desired for Guest networks using third-party DNS, create firewall rules to allow DNS traffic from the Guest network to your internal DNS server.",
-                        RuleId = "DNS-GUEST-001",
-                        ScoreImpact = 0,
-                        Metadata = new Dictionary<string, object>
-                        {
-                            { "guest_networks", guestExposed },
-                            { "network_type", "guest" },
-                            { "third_party_dns", result.ThirdPartyDnsProviderName ?? "unknown" }
                         }
                     });
                 }
@@ -1682,11 +1660,11 @@ public class DnsSecurityAnalyzer
         // Issue: DNAT provides partial coverage (some networks not covered)
         // If DNS53 firewall blocking provides full coverage, downgrade to Informational (DNAT is redundant/supplementary)
         // Otherwise, severity depends on coverage ratio
-        // Special handling for DMZ and Guest networks - they get Info issues instead of Recommended/Critical
+        // Special handling for DMZ networks - they get Info issues instead of Recommended/Critical
         if (result.HasDnatDnsRules && !result.DnatProvidesFullCoverage && result.DnatUncoveredNetworks.Any())
         {
-            // Separate DMZ and Guest networks with 3rd party LAN DNS from regular uncovered networks
-            var (dmzNetworks, guestNetworksWithThirdPartyDns, regularUncoveredNetworks) =
+            // Separate DMZ networks from regular uncovered networks
+            var (dmzNetworks, regularUncoveredNetworks) =
                 CategorizeUncoveredNetworks(result.DnatUncoveredNetworks, networks, result, zoneLookup);
 
             // Create Info issue for DMZ networks that need firewall rules for internal DNS
@@ -1709,28 +1687,7 @@ public class DnsSecurityAnalyzer
                 });
             }
 
-            // Create Info issue for Guest networks with 3rd party LAN DNS
-            if (guestNetworksWithThirdPartyDns.Any())
-            {
-                result.Issues.Add(new AuditIssue
-                {
-                    Type = IssueTypes.DnsGuestThirdPartyInfo,
-                    Severity = AuditSeverity.Informational,
-                    DeviceName = result.GatewayName,
-                    Message = $"Guest network(s) ({string.Join(", ", guestNetworksWithThirdPartyDns)}) are using third-party LAN DNS and are not covered by DNS DNAT rules.",
-                    RecommendedAction = "If internal DNS resolution or filtering is desired for Guest networks using third-party DNS, create firewall rules to allow DNS traffic from the Guest network to your internal DNS server.",
-                    RuleId = "DNS-GUEST-001",
-                    ScoreImpact = 0,
-                    Metadata = new Dictionary<string, object>
-                    {
-                        { "guest_networks", guestNetworksWithThirdPartyDns },
-                        { "network_type", "guest" },
-                        { "third_party_dns", result.ThirdPartyDnsProviderName ?? "unknown" }
-                    }
-                });
-            }
-
-            // Only create the regular partial coverage issue if there are non-DMZ/Guest uncovered networks
+            // Only create the regular partial coverage issue if there are non-DMZ uncovered networks
             if (regularUncoveredNetworks.Any())
             {
                 var totalNetworks = result.DnatCoveredNetworks.Count + regularUncoveredNetworks.Count;
@@ -1756,8 +1713,20 @@ public class DnsSecurityAnalyzer
                     // strategy gap worth noting.
                     severity = AuditSeverity.Informational;
                     scoreImpact = 0;
-                    message = $"DNAT DNS rules don't cover all networks ({string.Join(", ", firewallBackstoppedNetworks)} not covered), but firewall port 53 blocking covers them. This is just for your awareness.";
-                    action = "If you intend to use DNAT as primary DNS control, add rules for uncovered networks. Otherwise, this can be ignored.";
+                    message = $"DNAT DNS rules don't cover all networks ({string.Join(", ", firewallBackstoppedNetworks)} not covered), but firewall port 53 blocking covers them.";
+
+                    // Never name the DNS server's own network here: redirecting it loops the server's lookups back to itself.
+                    var resolverNetworks = ResolverNetworks(result, networks ?? []);
+                    var toRedirect = firewallBackstoppedNetworks.Where(n => !resolverNetworks.ContainsKey(n)).ToList();
+                    if (toRedirect.Count > 0 && result.DnatCoveredNetworks.Count > toRedirect.Count)
+                    {
+                        action = $"Add DNAT rules to match your other networks: {string.Join(", ", toRedirect)}.";
+                    }
+                    else
+                    {
+                        message += " This is just for your awareness.";
+                        action = "If you intend to use DNAT as primary DNS control, add rules for uncovered networks. Otherwise, this can be ignored.";
+                    }
                 }
                 else if (result.HasDns53BlockStrategy && !result.Dns53ProvidesFullCoverage)
                 {
@@ -1798,7 +1767,6 @@ public class DnsSecurityAnalyzer
                         { "exposed_networks", exposedNetworks },
                         { "firewall_backstopped_networks", firewallBackstoppedNetworks },
                         { "dmz_networks_excluded", dmzNetworks },
-                        { "guest_networks_excluded", guestNetworksWithThirdPartyDns },
                         { "redirect_target", result.DnatRedirectTarget ?? "" },
                         { "coverage_ratio", coverageRatio },
                         { "has_dns53_block", result.HasDns53BlockRule },
@@ -3508,8 +3476,8 @@ public class DnsSecurityAnalyzer
 
         if (result.Ipv6Dns53UncoveredNetworks.Count > 0)
         {
-            // DMZ and guest-on-third-party-DNS networks are carved out, as in the IPv4 findings
-            var (_, _, exposed) = CategorizeUncoveredNetworks(result.Ipv6Dns53UncoveredNetworks, networks, result, zoneLookup);
+            // DMZ networks are carved out, as in the IPv4 findings
+            var (_, exposed) = CategorizeUncoveredNetworks(result.Ipv6Dns53UncoveredNetworks, networks, result, zoneLookup);
             if (exposed.Count > 0)
             {
                 result.Issues.Add(new AuditIssue

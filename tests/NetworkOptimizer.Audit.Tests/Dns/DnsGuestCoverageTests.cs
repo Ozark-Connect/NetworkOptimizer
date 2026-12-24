@@ -162,6 +162,93 @@ public class DnsGuestCoverageTests : IDisposable
             .Should().Equal("Allow Public DNS", "Allow Hotspot Portal", "Allow All Traffic");
     }
 
+    [Fact]
+    public async Task GuestOnALanDnsServer_BlockedAtPort53_IsRecommendedDnatLikeTheOtherNetworks()
+    {
+        var result = await AnalyzeDnatSite(AllBlocked(), allowGuestPublicDns: false);
+
+        var finding = result.Issues.Single(i => i.Type == IssueTypes.DnsDnatPartialCoverage);
+        finding.Severity.Should().Be(NetworkOptimizer.Audit.Models.AuditSeverity.Informational);
+        finding.ScoreImpact.Should().Be(0);
+        finding.Message.Should().Contain("Guest").And.Contain("Family").And.NotContain("just for your awareness");
+        finding.RecommendedAction.Should().Be("Add DNAT rules to match your other networks: Family, Guest.", "DNS holds the DNS server");
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsGuestThirdPartyInfo);
+    }
+
+    [Fact]
+    public async Task GuestOnALanDnsServer_WithNoBlockOrDnat_IsScoredAsExposed()
+    {
+        var result = await AnalyzeDnatSite([], allowGuestPublicDns: false);
+
+        var finding = result.Issues.Single(i => i.Type == IssueTypes.DnsDnatPartialCoverage);
+        finding.ScoreImpact.Should().BeGreaterThan(0);
+        ((IEnumerable<string>)finding.Metadata!["exposed_networks"]).Should().Contain("Guest");
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsGuestThirdPartyInfo);
+    }
+
+    [Fact]
+    public async Task GuestOnALanDnsServer_WithNoDnsControlAnywhere_IsNamedAsExposed()
+    {
+        var result = await AnalyzeDnatSite([], allowGuestPublicDns: false, dnat: false);
+
+        var finding = result.Issues.Single(i => i.Type == IssueTypes.DnsNo53Block);
+        ((IEnumerable<string>)finding.Metadata!["exposed_networks"]).Should().Contain("Guest");
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsGuestThirdPartyInfo);
+    }
+
+    [Fact]
+    public async Task GuestOnALanDnsServer_WithGuestsAllowedPublicDns_IsLeftOut()
+    {
+        var result = await AnalyzeDnatSite([], allowGuestPublicDns: true);
+
+        var finding = result.Issues.Single(i => i.Type == IssueTypes.DnsDnatPartialCoverage);
+        ((IEnumerable<string>)finding.Metadata!["uncovered_networks"]).Should().Contain("Family").And.NotContain("Guest");
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsGuestThirdPartyInfo);
+    }
+
+    [Fact]
+    public async Task DnatOnAMinorityOfNetworks_BlockedAtPort53_StaysANote()
+    {
+        var result = await AnalyzeDnatSite(AllBlocked(), allowGuestPublicDns: false, redirected: 1);
+
+        var finding = result.Issues.Single(i => i.Type == IssueTypes.DnsDnatPartialCoverage);
+        finding.Message.Should().EndWith("This is just for your awareness.");
+        finding.RecommendedAction.Should().EndWith("Otherwise, this can be ignored.");
+    }
+
+    /// <summary>Three LANs redirected to a LAN DNS server (or fewer), and Family, Guest, and the server's own network not.</summary>
+    private Task<DnsSecurityResult> AnalyzeDnatSite(List<FirewallRule> rules, bool allowGuestPublicDns, bool dnat = true, int redirected = 3)
+    {
+        const string server = "10.0.53.53";
+        NetworkInfo Lan(string id, string name, int vlan, string zone = "zone-internal", bool guest = false) => new()
+        {
+            Id = id, Name = name, VlanId = vlan, Subnet = $"10.0.{vlan}.0/24", Gateway = $"10.0.{vlan}.1", DhcpEnabled = true, DnsServers = [server],
+            FirewallZoneId = zone, InternetAccessEnabled = true, IsUniFiGuestNetwork = guest, Purpose = guest ? NetworkPurpose.Guest : NetworkPurpose.Home
+        };
+        var networks = new List<NetworkInfo>
+        {
+            Lan("a", "Home", 10), Lan("b", "Office", 20), Lan("c", "Media", 30), Lan("d", "Family", 40),
+            Lan("e", "Guest", 70, Hotspot, guest: true), Lan("f", "DNS", 53)
+        };
+        var nat = JsonSerializer.SerializeToElement(networks.Take(redirected).Select(n => new
+        {
+            _id = $"nat-{n.Id}", description = $"DNS {n.Name}", type = "DNAT", enabled = true, protocol = "tcp_udp", ip_version = "IPV4",
+            in_interface = n.Id, ip_address = server,
+            destination_filter = new { filter_type = "ADDRESS_AND_PORT", port = "53" },
+            source_filter = new { filter_type = "NETWORK_CONF", network_conf_id = n.Id }
+        }));
+        return _analyzer.AnalyzeAsync(Settings(), rules, null, networks, null, null, dnat ? nat : null, null, External, _zones,
+            allowGuestPublicDns: allowGuestPublicDns);
+    }
+
+    private static List<FirewallRule> AllBlocked() => [Block53("zone-internal"), Block53(Hotspot)];
+
+    private static FirewallRule Block53(string zone) => new()
+    {
+        Id = $"dns-{zone}", Name = "Block External DNS", Enabled = true, Action = "BLOCK", Index = 1, Protocol = "udp", DestinationPort = "53",
+        SourceZoneId = zone, SourceMatchingTarget = "ANY", DestinationZoneId = External, DestinationMatchingTarget = "ANY"
+    };
+
     private Task<DnsSecurityResult> Analyze(List<FirewallRule> rules, bool allowGuestPublicDns) =>
         _analyzer.AnalyzeAsync(Settings(), rules, null, [Home(), Guest()], null, null, null, null, External, _zones,
             allowGuestPublicDns: allowGuestPublicDns);
