@@ -427,6 +427,7 @@ public class AgentProbeResultSink
             // which is exactly when an upgraded agent first reports it can bind.
             if (await HealUnboundGatewayContextsAsync(db, connection, ct))
                 _ = await db.SaveChangesAsync(ct);
+            await FollowMovedWanInterfacesAsync(db, connection, ct);
             var contextsById = await db.WanContexts.AsNoTracking().ToDictionaryAsync(c => c.Id, ct);
 
             // An agent that owns a WAN context is there to measure that WAN and nothing else: it
@@ -802,6 +803,64 @@ public class AgentProbeResultSink
                 context.Name, dataPath, connection.AgentId, connection.SiteSlug);
         }
         return healed;
+    }
+
+    /// <summary>How long a probe push waits for the console to say where the WANs are.</summary>
+    private static readonly TimeSpan WanUplinkReadTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Rebinds this gateway agent's vantages whose WAN now leaves by another interface: moved to a
+    /// different port, or changed to or from PPPoE or a VLAN. Asks the console rather than WanProfiles,
+    /// which only an ISP Health compute refreshes. Never fails the push: without an answer the bindings
+    /// stay as they are.
+    /// </summary>
+    private async Task FollowMovedWanInterfacesAsync(
+        NetworkOptimizerDbContext db, AgentTunnelConnection connection, CancellationToken ct)
+    {
+        if (connection.SupportsSourceBind != true) return;
+        var bound = await db.WanContexts
+            .Where(c => c.AgentId == connection.AgentId
+                && c.InterfaceName != null && c.InterfaceName != ""
+                && c.WanInterface != null && c.WanInterface != "")
+            .ToListAsync(ct);
+        if (bound.Count == 0) return;
+
+        IReadOnlyDictionary<string, string> uplinks;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(WanUplinkReadTimeout);
+            uplinks = await _siteConnections.GetFor(connection.SiteSlug)
+                .GetLiveWanUplinksAsync(timeout.Token).WaitAsync(timeout.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Could not read the live WAN interfaces for site {Slug}; vantage bindings unchanged",
+                connection.SiteSlug);
+            return;
+        }
+
+        if (!bound.Any(c => VantageInterfaceFollow.MovedTo(c, uplinks) != null)) return;
+        if (!await _onGatewayDetector.IsAgentOnGatewayAsync(
+                connection.SiteSlug, connection.AgentId, connection.HostAddresses, ct))
+            return;
+
+        var moves = VantageInterfaceFollow.Apply(bound, uplinks);
+        _ = await db.SaveChangesAsync(ct);
+        foreach (var (context, from, to) in moves)
+        {
+            _logger.LogInformation(
+                "WAN vantage '{Name}' follows {Wan} from {From} to {To} (agent {Id}, site {Slug})",
+                context.Name, context.WanInterface, from, to, connection.AgentId, connection.SiteSlug);
+            _audit.Log(Auditing.AuditEventBuilder.FromSystem(
+                NetworkOptimizer.Storage.Models.Identity.AuditCategories.Settings,
+                NetworkOptimizer.Storage.Models.Identity.AuditActions.MonitoringSetupChanged,
+                targetType: "wan_vantage",
+                targetId: context.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                targetName: context.Name,
+                siteSlug: connection.SiteSlug,
+                details: new { fromInterface = from, toInterface = to, reason = "WAN interface changed" }));
+        }
     }
 
     /// <summary>When this process started, the earliest point an agent's absence can be counted from.</summary>

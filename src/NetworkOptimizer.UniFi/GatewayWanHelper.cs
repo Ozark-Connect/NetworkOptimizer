@@ -294,4 +294,34 @@ public static class GatewayWanHelper
         }
         return map;
     }
+
+    /// <summary>
+    /// The data-path interface of every WAN that is up with an address, by WAN key ("wan" → "eth9",
+    /// "wan2" → "ppp0", "wan3" → "gre1", "wan4" → "eth6.100").
+    /// <para>
+    /// A WAN without an address is left out: a down WAN can name its physical port as its uplink, which
+    /// is the wrong interface for PPPoE and VLAN-tagged WANs. So is one that two WAN objects claim with
+    /// different interfaces.
+    /// </para>
+    /// </summary>
+    [VendorSpecific("UniFi", "Reads wan1..wan6 uplink_ifname, up and ip, keyed through ethernet_overrides")]
+    public static Dictionary<string, string> LiveUplinksByWanKey(Models.UniFiDeviceResponse gateway)
+    {
+        var ifnameToGroup = BuildNetworkGroupByIfname(
+            gateway.AdditionalData != null && gateway.AdditionalData.TryGetValue("ethernet_overrides", out var overrides)
+                ? overrides : default);
+
+        return gateway.GetWanInterfaces()
+            .Where(w => w.Up && !string.IsNullOrWhiteSpace(w.UplinkIfName) && HasRoutableAddress(w))
+            .GroupBy(w => WanInterfaceKeyFromKey(
+                    !string.IsNullOrEmpty(w.IfName) && ifnameToGroup.TryGetValue(w.IfName, out var group) ? group : w.Key),
+                w => w.UplinkIfName!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>An IPv4 address, or a global IPv6 one: an IPv6-only WAN has no IPv4, and link-local proves nothing.</summary>
+    private static bool HasRoutableAddress(Models.GatewayWanInterface wan) =>
+        (!string.IsNullOrWhiteSpace(wan.Ip) && wan.Ip != "0.0.0.0")
+        || wan.Ipv6?.Any(a => a.Contains(':') && Core.Helpers.NetworkUtilities.IsPublicIpAddress(a.Split('/')[0])) == true;
 }
