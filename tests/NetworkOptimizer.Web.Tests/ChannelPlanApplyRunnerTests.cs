@@ -189,6 +189,63 @@ public class ChannelPlanApplyRunnerTests
         console.Steps.Should().Equal("write 1", "log 1");
     }
 
+    /// <summary>What HttpClient throws when the console stops answering: a cancellation nobody asked for.</summary>
+    private static TaskCanceledException Timeout() => new("HttpClient.Timeout", new TimeoutException());
+
+    [Fact]
+    public async Task ConsoleTimesOutWhileSettling_KeepsTrying()
+    {
+        var item = Item();
+        var console = new FakeConsole();
+        console.OnRead = read =>
+        {
+            if (read == 2) console.TookConfig.Add(item.ApMac);
+            if (read is >= 3 and < 6) throw Timeout();
+            if (read == 6) console.Live[item.ApMac] = (100, 160);
+        };
+        var run = Run(item);
+
+        await Execute(run, console.Io(item));
+
+        run.Outcomes.Single().Status.Should().Be(ChannelApplyStatus.Applied);
+    }
+
+    [Fact]
+    public async Task ConsoleTimesOutDuringAWave_IsNotARestart()
+    {
+        var (first, second) = (Item(1), Item(2));
+        var console = new FakeConsole();
+        console.OnRead = read =>
+        {
+            if (read == 2) throw Timeout();
+            if (read == 3) console.Live[first.ApMac] = (100, 160);
+            if (console.Written.Contains(second.ApMac)) console.Live[second.ApMac] = (100, 160);
+        };
+        var run = Run(first, second);
+
+        await Execute(run, console.Io(first, second));
+
+        run.Outcomes.Should().HaveCount(2).And.OnlyContain(o => o.Status == ChannelApplyStatus.Applied);
+    }
+
+    [Fact]
+    public async Task AWriteThatTimesOut_FailsThatRadioOnly()
+    {
+        var (first, second) = (Item(1), Item(2));
+        var console = new FakeConsole { WriteError = Timeout() };
+        console.OnRead = read =>
+        {
+            if (read == 2) console.WriteError = null;
+            if (console.Written.Contains(second.ApMac)) console.Live[second.ApMac] = (100, 160);
+        };
+        var run = Run(first, second);
+
+        await Execute(run, console.Io(first, second));
+
+        run.Outcomes.Single(o => o.Item == first).Status.Should().Be(ChannelApplyStatus.Failed);
+        run.Outcomes.Single(o => o.Item == second).Status.Should().Be(ChannelApplyStatus.Applied);
+    }
+
     [Fact]
     public async Task Shutdown_LeavesWrittenRadiosUnconfirmed_AndTheRestSkipped()
     {

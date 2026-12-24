@@ -170,22 +170,29 @@ public sealed class ChannelPlanApplyRunner
 
     private async Task ExecuteAsync(string siteSlug, Run run, CancellationToken ct)
     {
-        UniFiApiClient? client = null;
+        // Asked for on every call: a console that stops answering gets a new client, and the old one
+        // then answers nothing.
+        Func<UniFiApiClient?>? currentClient = null;
         try
         {
             var connection = _connections.GetFor(siteSlug);
-            client = connection.IsConnected ? connection.Client : null;
+            if (connection.IsConnected && connection.Client != null)
+                currentClient = () => connection.IsConnected ? connection.Client : null;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Channel apply: no console connection (site {Site})", siteSlug);
         }
-        await RunAsync(siteSlug, run, client == null ? null : LiveIo(siteSlug, client), Pace.Default, ct);
+        await RunAsync(siteSlug, run, currentClient == null ? null : LiveIo(siteSlug, currentClient), Pace.Default, ct);
     }
 
-    private Io LiveIo(string siteSlug, UniFiApiClient client) => new(
-        ct => ReadDevicesAsync(client, ct),
-        async (deviceId, update, ct) => await client.UpdateDeviceRadioChannelsAsync(deviceId, [update], ct) != null,
+    private Io LiveIo(string siteSlug, Func<UniFiApiClient?> currentClient) => new(
+        ct => ReadDevicesAsync(currentClient(), ct),
+        async (deviceId, update, ct) =>
+        {
+            var client = currentClient() ?? throw new HttpRequestException("The console connection dropped");
+            return await client.UpdateDeviceRadioChannelsAsync(deviceId, [update], ct) != null;
+        },
         (item, writtenAt) => AgentSawMove(
             _apAgentInsights.GetFor(siteSlug).ChannelMoves.Tracker.For(item.ApMac, item.Band.ToUniFiCode()), item, writtenAt),
         (arrived, ct) => LogMovesAsync(siteSlug, arrived, ct));
@@ -290,8 +297,9 @@ public sealed class ChannelPlanApplyRunner
                     Record(run, new(rest, ChannelApplyStatus.Skipped, "Not attempted"));
                 return "Not attempted";
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                // A timeout is an OperationCanceledException too, so the token tells it from a shutdown.
                 // Per radio, so the radios already written in this wave are still watched to arrival.
                 _logger.LogWarning(ex, "Channel apply: write failed for {Ap} (site {Site})", item.ApMac, siteSlug);
                 Record(run, new(item, ChannelApplyStatus.Failed, "UniFi Network could not be reached"));
@@ -318,7 +326,7 @@ public sealed class ChannelPlanApplyRunner
                 await Task.Delay(pace.CheckEvery, ct);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return "Network Optimizer restarted";
         }
@@ -373,7 +381,7 @@ public sealed class ChannelPlanApplyRunner
                     devices = await io.ReadDevices(ct);
                     await CheckAsync(io, run, written, devices, ct);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     _logger.LogDebug(ex, "Channel apply: could not read the APs; trying again (site {Site})", siteSlug);
                 }
@@ -387,7 +395,7 @@ public sealed class ChannelPlanApplyRunner
                 if (written.Count > 0) await Task.Delay(pace.SettleEvery, ct);
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
             foreach (var entry in written)
                 Record(run, new(entry.Item, ChannelApplyStatus.Unconfirmed, "Saved in UniFi Network; stopped waiting for the AP"));
@@ -425,8 +433,8 @@ public sealed class ChannelPlanApplyRunner
         }
     }
 
-    private static async Task<Dictionary<string, UniFiDeviceResponse>> ReadDevicesAsync(UniFiApiClient client, CancellationToken ct) =>
-        (await client.GetDevicesAsync(ct, useCache: false))
+    private static async Task<Dictionary<string, UniFiDeviceResponse>> ReadDevicesAsync(UniFiApiClient? client, CancellationToken ct) =>
+        client == null ? new() : (await client.GetDevicesAsync(ct, useCache: false))
             .Where(d => !string.IsNullOrEmpty(d.Mac))
             .GroupBy(d => d.Mac.ToLowerInvariant())
             .ToDictionary(g => g.Key, g => g.First());
