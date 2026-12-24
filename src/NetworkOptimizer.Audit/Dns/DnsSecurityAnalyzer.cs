@@ -58,7 +58,7 @@ public class DnsSecurityAnalyzer
         var analyzer = new DnsSecurityAnalyzer(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DnsSecurityAnalyzer>.Instance);
         var result = new DnsSecurityResult();
         var (_, coverageNetworks) = analyzer.ApplyCoverage(result, firewallRules, networks, externalZoneId, zoneLookup, allowGuestPublicDns,
-            dohExcludedVlanIds, dotDoqExcludedVlanIds);
+            dnatExcludedVlanIds, dohExcludedVlanIds, dotDoqExcludedVlanIds);
         // DNAT coverage is set before its redirect targets are validated, so it needs no third-party detection.
         if (natRulesData.HasValue && coverageNetworks?.Any() == true)
             analyzer.AnalyzeDnatDnsRules(natRulesData.Value, coverageNetworks, result, dnatExcludedVlanIds, firewallGroups, trustedDnsRedirectTargets: null);
@@ -67,13 +67,13 @@ public class DnsSecurityAnalyzer
 
     /// <summary>
     /// The firewall coverage steps of the analysis, in order: UniFi's Hotspot authorization blocks left out, guests left
-    /// out when allowed public DNS, then each rule's coverage, then the networks excluded from the DoH and DoT / DoQ
-    /// checks. Returns the rules and networks the later steps use (DNAT coverage among them, which runs after
+    /// out when allowed public DNS, then each rule's coverage, then the networks excluded from the port 53, DoH, and
+    /// DoT / DoQ checks. Returns the rules and networks the later steps use (DNAT coverage among them, which runs after
     /// third-party detection in the full analysis: its redirect checks read it).
     /// </summary>
     private (List<FirewallRule>? Rules, List<NetworkInfo>? CoverageNetworks) ApplyCoverage(DnsSecurityResult result, List<FirewallRule>? firewallRules,
         List<NetworkInfo>? networks, string? externalZoneId, Services.FirewallZoneLookup? zoneLookup, bool allowGuestPublicDns,
-        List<int>? dohExcludedVlanIds, List<int>? dotDoqExcludedVlanIds)
+        List<int>? dnatExcludedVlanIds, List<int>? dohExcludedVlanIds, List<int>? dotDoqExcludedVlanIds)
     {
         firewallRules = WithoutHotspotAuthorizationBlocks(firewallRules, zoneLookup);
         // The networks DNS coverage is checked for; the rest of the analysis still sees every network.
@@ -83,6 +83,10 @@ public class DnsSecurityAnalyzer
             result.GuestNetworks.AddRange(networks.Where(n => IsGuestOrHotspot(n, zoneLookup) && !string.IsNullOrEmpty(n.Name)).Select(n => n.Name));
             if (allowGuestPublicDns)
                 result.ExcludedFromCoverageNetworks.AddRange(result.GuestNetworks);
+            if (dnatExcludedVlanIds is { Count: > 0 })
+                result.ExcludedFromCoverageNetworks.AddRange(networks
+                    .Where(n => dnatExcludedVlanIds.Contains(n.VlanId) && !string.IsNullOrEmpty(n.Name)).Select(n => n.Name)
+                    .Except(result.ExcludedFromCoverageNetworks, StringComparer.OrdinalIgnoreCase).ToList());
         }
 
         if (firewallRules != null)
@@ -90,16 +94,17 @@ public class DnsSecurityAnalyzer
         else
             _logger.LogWarning("No firewall rules available for DNS security analysis");
 
-        ApplyCheckExclusions(result, coverageNetworks, dohExcludedVlanIds, dotDoqExcludedVlanIds);
+        ApplyCheckExclusions(result, coverageNetworks, dnatExcludedVlanIds, dohExcludedVlanIds, dotDoqExcludedVlanIds);
         return (firewallRules, coverageNetworks);
     }
 
     /// <summary>
-    /// Takes the networks excluded from the DoH check, and from the DoT / DoQ check, out of that check's uncovered list, so
-    /// its finding neither names nor scores them. Any coverage they have still counts. A check whose every network is
+    /// Takes the networks excluded from the DNAT / port 53, DoH, or DoT / DoQ check out of that check's uncovered list,
+    /// so its finding neither names nor scores them. Any coverage they have still counts. A check whose every network is
     /// excluded is excluded as a whole: its no-rule finding stays quiet too.
     /// </summary>
-    private static void ApplyCheckExclusions(DnsSecurityResult result, List<NetworkInfo>? networks, List<int>? dohExcludedVlanIds, List<int>? dotDoqExcludedVlanIds)
+    private static void ApplyCheckExclusions(DnsSecurityResult result, List<NetworkInfo>? networks, List<int>? dnatExcludedVlanIds,
+        List<int>? dohExcludedVlanIds, List<int>? dotDoqExcludedVlanIds)
     {
         if (networks == null || networks.Count == 0) return;
         bool Exclude(List<int>? vlans, List<string> uncovered, List<string> excluded)
@@ -112,6 +117,8 @@ public class DnsSecurityAnalyzer
             return networks.All(n => set.Contains(n.VlanId));
         }
 
+        Exclude(dnatExcludedVlanIds, result.Dns53UncoveredNetworks, []);
+        if (result.HasDns53BlockRule) result.Dns53ProvidesFullCoverage = result.Dns53UncoveredNetworks.Count == 0;
         result.DohExcludedEverywhere = Exclude(dohExcludedVlanIds, result.DohUncoveredNetworks, result.DohExcludedNetworks);
         result.DotExcludedEverywhere = Exclude(dotDoqExcludedVlanIds, result.DotUncoveredNetworks, result.DotExcludedNetworks);
         result.DoqExcludedEverywhere = Exclude(dotDoqExcludedVlanIds, result.DoqUncoveredNetworks, result.DoqExcludedNetworks);
@@ -194,7 +201,7 @@ public class DnsSecurityAnalyzer
 
         // Firewall coverage (DNAT coverage follows third-party detection below)
         (firewallRules, var coverageNetworks) = ApplyCoverage(result, firewallRules, networks, externalZoneId, zoneLookup, allowGuestPublicDns,
-            dohExcludedVlanIds, dotDoqExcludedVlanIds);
+            dnatExcludedVlanIds, dohExcludedVlanIds, dotDoqExcludedVlanIds);
 
         // Analyze device DNS configuration - using raw device data to include APs
         if (deviceData.HasValue && networks != null)
@@ -219,15 +226,6 @@ public class DnsSecurityAnalyzer
             // A site with no UniFi gateway serves none of its networks' DHCP, so their gateway IPs have nothing to probe.
             var probeGateway = switches == null || switches.Any(s => s.IsGateway);
             await AnalyzeThirdPartyDnsAsync(networks, result, customDnsManagementPort, zoneLookup, customDnsManagementUrl, probeGateway, dialer);
-        }
-
-        // Capture networks the user excluded from coverage checks up front, independent of NAT data, so the
-        // carve-out applies to every DNS coverage finding even when no NAT rules are supplied.
-        if (dnatExcludedVlanIds != null && dnatExcludedVlanIds.Count > 0 && networks != null)
-        {
-            var excludedVlanSet = dnatExcludedVlanIds.ToHashSet();
-            result.ExcludedFromCoverageNetworks.AddRange(
-                networks.Where(n => excludedVlanSet.Contains(n.VlanId) && !string.IsNullOrEmpty(n.Name)).Select(n => n.Name));
         }
 
         // Analyze DNAT DNS rules (alternative to firewall blocking); its redirect checks read the third-party detection above
@@ -1139,7 +1137,10 @@ public class DnsSecurityAnalyzer
             : rules.Where(r => !(r.Predefined && r.ActionType.IsBlockAction() && zoneLookup.IsHotspotZone(r.SourceZoneId))).ToList();
 
     internal const string GuestSettingHint =
-        "Guest and Hotspot networks are checked for DNS control like any other network. To leave them out, turn on Allow Guest / Hotspot Public DNS in Settings → Audit Settings.";
+        "To leave Guest and Hotspot networks out, turn on Allow Guest / Hotspot Public DNS in Settings → Audit Settings, or tick DNS Exclusions for one network in Network Reference.";
+
+    /// <summary>The way out of a port 53 or DNAT coverage finding, for a network that is uncovered on purpose.</summary>
+    internal const string ExcludeNetworkStep = "To leave one out, tick DNAT under DNS Exclusions in Network Reference.";
 
     /// <summary>
     /// Points a DNS coverage finding that names a guest network at the setting that leaves guests out (the Settings icon
@@ -1153,6 +1154,8 @@ public class DnsSecurityAnalyzer
             IEnumerable<string> named = issue.Type switch
             {
                 IssueTypes.DnsGuestThirdPartyInfo => guests,
+                IssueTypes.DnsExternalBypass when issue.Metadata?.GetValueOrDefault("is_public_dns") is true =>
+                    issue.Metadata.GetValueOrDefault("affected_networks") as IEnumerable<string> ?? [],
                 IssueTypes.DnsNo53Block or IssueTypes.Dns53PartialCoverage or IssueTypes.DnsDnatPartialCoverage
                     or IssueTypes.DnsNoDotBlock or IssueTypes.DnsNoDoqBlock or IssueTypes.DnsNoDohBlock => (IEnumerable<string>?)NamedNetworks(issue, result) ?? guests,
                 _ => [],
@@ -1409,7 +1412,8 @@ public class DnsSecurityAnalyzer
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             // Group by public vs private, then by provider
-            var publicDns = result.ExternalDnsNetworks.Where(e => e.IsPublicDns).ToList();
+            var ownDns = result.ExcludedFromCoverageNetworks.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var publicDns = result.ExternalDnsNetworks.Where(e => e.IsPublicDns && !ownDns.Contains(e.NetworkName)).ToList();
             var privateDns = result.ExternalDnsNetworks.Where(e => !e.IsPublicDns).ToList();
 
             // Separate DMZ networks from regular networks for public DNS
@@ -1581,7 +1585,7 @@ public class DnsSecurityAnalyzer
                     Severity = severity,
                     DeviceName = result.GatewayName,
                     Message = message,
-                    RecommendedAction = "Create firewall rule: Block outbound UDP port 53 to Internet for all VLANs (except gateway), or configure DNAT rules to redirect DNS traffic.",
+                    RecommendedAction = "Create firewall rule: Block outbound UDP port 53 to Internet for all VLANs (except gateway), or configure DNAT rules to redirect DNS traffic. " + ExcludeNetworkStep,
                     RuleId = "DNS-LEAK-001",
                     ScoreImpact = scoreImpact,
                     Metadata = new Dictionary<string, object>
@@ -1636,7 +1640,7 @@ public class DnsSecurityAnalyzer
                 Severity = severity,
                 DeviceName = result.GatewayName,
                 Message = message,
-                RecommendedAction = "Update firewall rules to cover all networks, or create separate rules for uncovered networks, or configure DNAT rules as an alternative.",
+                RecommendedAction = "Update firewall rules to cover all networks, or create separate rules for uncovered networks, or configure DNAT rules as an alternative. " + ExcludeNetworkStep,
                 RuleId = "DNS-LEAK-002",
                 ScoreImpact = scoreImpact,
                 CoveringRules = BuildCoveringRules(result.Dns53RuleCoverage),
@@ -1706,6 +1710,7 @@ public class DnsSecurityAnalyzer
                 int scoreImpact;
                 string message;
                 string action;
+                string? settingHint = "Exclude VLANs from coverage checks in Settings → Audit Settings → DNAT DNS Coverage: Excluded VLANs";
 
                 if (!exposedNetworks.Any())
                 {
@@ -1720,7 +1725,8 @@ public class DnsSecurityAnalyzer
                     var toRedirect = firewallBackstoppedNetworks.Where(n => !resolverNetworks.ContainsKey(n)).ToList();
                     if (toRedirect.Count > 0 && result.DnatCoveredNetworks.Count > toRedirect.Count)
                     {
-                        action = $"Add DNAT rules to match your other networks: {string.Join(", ", toRedirect)}.";
+                        action = $"Add DNAT rules to match your other networks: {string.Join(", ", toRedirect)}. {ExcludeNetworkStep}";
+                        settingHint = null;
                     }
                     else
                     {
@@ -1770,10 +1776,11 @@ public class DnsSecurityAnalyzer
                         { "redirect_target", result.DnatRedirectTarget ?? "" },
                         { "coverage_ratio", coverageRatio },
                         { "has_dns53_block", result.HasDns53BlockRule },
-                        { "dns53_full_coverage", result.Dns53ProvidesFullCoverage },
-                        { "configurable_setting", "Exclude VLANs from coverage checks in Settings → Audit Settings → DNAT DNS Coverage: Excluded VLANs" }
+                        { "dns53_full_coverage", result.Dns53ProvidesFullCoverage }
                     }
                 });
+                if (settingHint != null)
+                    AppendSettingHint(result.Issues[^1], settingHint);
             }
         }
 
@@ -2767,6 +2774,7 @@ public class DnsSecurityAnalyzer
             var ipv4ThirdPartyNetworks = thirdPartyResults.Select(r => r.NetworkName).ToHashSet(StringComparer.OrdinalIgnoreCase);
             result.Ipv6ThirdPartyBypassNetworks.AddRange(networks
                 .Where(n => n.Enabled && ipv4ThirdPartyNetworks.Contains(n.Name) && ThirdPartyDnsDetector.HandsOutGatewayOverIpv6(n))
+                .Where(n => !result.ExcludedFromCoverageNetworks.Contains(n.Name, StringComparer.OrdinalIgnoreCase))
                 .Select(n => n.Name));
         }
 
@@ -2869,10 +2877,12 @@ public class DnsSecurityAnalyzer
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Get DHCP networks that are NOT using the third-party DNS
-        // Exempt Corporate networks - they may legitimately use internal corporate DNS servers
+        // Exempt Corporate networks - they may legitimately use internal corporate DNS servers -
+        // and networks left out in Settings, which are meant to use their own DNS
         var networksWithoutThirdPartyDns = dhcpNetworks
             .Where(n => !networksWithThirdPartyDns.Contains(n.Name))
             .Where(n => n.Purpose != NetworkPurpose.Corporate)
+            .Where(n => !result.ExcludedFromCoverageNetworks.Contains(n.Name, StringComparer.OrdinalIgnoreCase))
             .ToList();
 
         // Separate DMZ networks - they require manual firewall rules for DNS
@@ -3063,10 +3073,11 @@ public class DnsSecurityAnalyzer
             .Select(n => n.Name!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // Filter out results where the DNS IP is a gateway or the network is corporate
+        // Filter out results where the DNS IP is a gateway, or the network is corporate or left out in Settings
         var nonGatewayResults = thirdPartyResults
             .Where(r => !gatewayIps.Contains(r.DnsServerIp))
             .Where(r => !corporateNetworkNames.Contains(r.NetworkName))
+            .Where(r => !result.ExcludedFromCoverageNetworks.Contains(r.NetworkName, StringComparer.OrdinalIgnoreCase))
             .ToList();
 
         if (nonGatewayResults.Count < 2)

@@ -194,6 +194,24 @@ public class DnsFixesTests
             .Should().BeNull("Guest, the only network without a redirect, is excluded");
 
     [Fact]
+    public void Port53_NoRuleToCopy_BlocksTcpAndUdpForTheUncoveredNetwork()
+    {
+        var fix = DnsFixes.Build(PerZoneSite(), IssueTypes.DnsNo53Block)!;
+
+        var block = fix.Desired.Get("firewall_policy").Single(p => p["_id"]!.ToString().StartsWith("fix-"));
+        block["source"]!["zone_id"]!.ToString().Should().Be("z-hot", "the other networks are redirected");
+        block["protocol"]!.ToString().Should().Be("tcp_udp");
+        block["destination"]!["port"]!.ToString().Should().Be("53");
+    }
+
+    [Theory]
+    [InlineData(IssueTypes.DnsNo53Block)]
+    [InlineData(IssueTypes.Dns53PartialCoverage)]
+    public void Port53_AVlanExcludedFromDnat_LeavesNothingToFix(string issueType) =>
+        DnsFixes.Build(PerZoneSite(), issueType, exclusions: Excluding(dnat: [100]))
+            .Should().BeNull("Guest, the only network with neither a block nor a redirect, is excluded");
+
+    [Fact]
     public void ExclusionList_AddsAndRemovesOneVlan_Sorted()
     {
         DnsCheckExclusions.With("200, 30", 100, excluded: true).Should().Be("30, 100, 200");

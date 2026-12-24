@@ -114,6 +114,17 @@ public class DnsIpv6ResolverTests : IDisposable
     }
 
     [Fact]
+    public async Task ThirdPartyOverIpv4_GatewayOverIpv6_ExcludedNetworkIsNotReported()
+    {
+        var settings = JsonDocument.Parse("""[{ "key": "doh", "state": "auto", "server_names": ["cloudflare"] }]""").RootElement;
+
+        var result = await _analyzer.AnalyzeAsync(settings, [], null, [DualStack(ipv4Dns: ["192.168.10.53"])], null, null, null, dnatExcludedVlanIds: [10]);
+
+        result.Ipv6ThirdPartyBypassNetworks.Should().BeEmpty();
+        result.Issues.Should().NotContain(i => i.Type == IssueTypes.DnsInconsistentConfig);
+    }
+
+    [Fact]
     public async Task ThirdPartyOverIpv4_Ipv6DnsIsTheGatewayAddress_ReportsBypass()
     {
         var result = await Analyze([DualStack(ipv4Dns: ["192.168.10.53"], ipv6Dns: ["2001:db8:10::1"])]);
