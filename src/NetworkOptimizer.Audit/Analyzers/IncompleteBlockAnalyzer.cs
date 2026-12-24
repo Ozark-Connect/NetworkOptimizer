@@ -241,7 +241,7 @@ public static class IncompleteBlockAnalyzer
             foreach (var client in clients)
             {
                 if (untrusted.FirstOrDefault(n => Is(n.Id, client.NetworkId)) is not { } network) continue;
-                var address = (client.FixedIp ?? client.Ip) is { } ip ? IpRangeSet.TryParse([ip]) : null;
+                var address = (client.FixedIp ?? client.IpOn(network)) is { } ip ? IpRangeSet.TryParse([ip]) : null;
                 if (address?.Overlaps(hosts) == true) continue;
                 yield return new Devices(network, [client.Name], [client.Mac], address);
             }

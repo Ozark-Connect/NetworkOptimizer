@@ -708,7 +708,7 @@ public class ConfigAuditEngine
             if (detection.Category == ClientDeviceCategory.Unknown)
                 continue;
 
-            var lastNetwork = ctx.Networks.FirstOrDefault(n => n.Id == historyClient.LastConnectionNetworkId);
+            var lastNetwork = ctx.Networks.FirstOrDefault(n => n.Id == historyClient.OfflineNetworkId);
             if (lastNetwork == null)
                 continue;
 
@@ -1184,9 +1184,9 @@ public class ConfigAuditEngine
         foreach (var c in ctx.Clients ?? [])
             if (c.Mac.Length > 0 && c.NetworkId.Length > 0)
                 clients.TryAdd(c.Mac.Replace('-', ':').ToLowerInvariant(), (c.NetworkId, string.IsNullOrEmpty(c.Ip) ? null : c.Ip));
-        foreach (var h in ctx.ClientHistory ?? [])
-            if (h.Mac.Length > 0 && (h.LastConnectionNetworkId ?? h.NetworkId) is { Length: > 0 } netId)
-                clients.TryAdd(h.Mac.Replace('-', ':').ToLowerInvariant(), (netId, h.BestIp));
+        foreach (var h in KnownClient.Index(null, ctx.ClientHistory).Values)
+            if (h.NetworkId is { } netId)
+                clients.TryAdd(h.Mac, (netId, ctx.Networks.FirstOrDefault(n => n.Id == netId) is { } network ? h.IpOn(network) : h.Ip));
 
         var issues = VpnKillSwitchAnalyzer.Analyze(new VpnKillSwitchAnalyzer.Inputs
         {

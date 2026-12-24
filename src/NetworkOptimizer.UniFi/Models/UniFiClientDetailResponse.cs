@@ -103,6 +103,27 @@ public class UniFiClientDetailResponse
     [JsonPropertyName("last_connection_network_name")]
     public string? LastConnectionNetworkName { get; set; }
 
+    [JsonPropertyName("virtual_network_override_enabled")]
+    [JsonConverter(typeof(FlexibleBoolConverter))]
+    public bool VirtualNetworkOverrideEnabled { get; set; }
+
+    [JsonPropertyName("virtual_network_override_id")]
+    public string? VirtualNetworkOverrideId { get; set; }
+
+    /// <summary>
+    /// The network an offline client belongs to: its virtual network override when that is on, else the one it last
+    /// connected on. UniFi can keep another network as the last one for a client with an override.
+    /// </summary>
+    [JsonIgnore]
+    public string? OfflineNetworkId =>
+        VirtualNetworkOverrideEnabled && !string.IsNullOrEmpty(VirtualNetworkOverrideId) ? VirtualNetworkOverrideId
+        : !string.IsNullOrEmpty(LastConnectionNetworkId) ? LastConnectionNetworkId : NetworkId;
+
+    /// <summary>Whether the override names another network than the last one, so the last IP can be from either.</summary>
+    [JsonIgnore]
+    public bool OverrideDiffersFromLast =>
+        !string.IsNullOrEmpty(LastConnectionNetworkId) && !string.Equals(OfflineNetworkId, LastConnectionNetworkId, StringComparison.OrdinalIgnoreCase);
+
     // Timestamps (Unix epoch seconds)
     [JsonPropertyName("first_seen")]
     public long FirstSeen { get; set; }
