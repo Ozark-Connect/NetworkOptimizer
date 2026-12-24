@@ -844,7 +844,7 @@ public class LanHealthTests
     public void SignalRestart_NeedsALongGapAndALowerSignal(int dark, int after, bool restarts)
     {
         var hours = MeasuredHours(MloMesh(), new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc), Signals((-42, 14), (null, dark), (after, 5)));
-        LanHealthReportBuilder.SignalRestart(hours).Should().Be(restarts ? new MeshSignalRestart(hours[14 + dark].HourStart, dark, -42 - after) : null);
+        LanHealthReportBuilder.SignalRestart(hours).Should().Be(restarts ? new MeshSignalRestart(hours[14 + dark].HourStart, dark, -42, after) : null);
         // Hours missing altogether are the same gap.
         LanHealthReportBuilder.SignalRestart(hours.Where(h => h.MeshWorstSignalDbm != null)).Should().Be(LanHealthReportBuilder.SignalRestart(hours));
     }
@@ -860,9 +860,9 @@ public class LanHealthTests
 
         var moved = Run(MeasuredHours(link, t0, Signals((-42, 48), (null, 10), (-62, 14))), 48);
         moved.Should().NotContain(f => f.Points > 0);
-        var note = moved.Should().ContainSingle(f => f.Class == "New Mesh Signal Baseline").Subject;
+        var note = moved.Should().ContainSingle(f => f.Class == "Mesh Signal Changed After Outage").Subject;
         note.Severity.Should().Be(FindingSeverity.Info);
-        note.Body.Should().Be("Backhaul signal reads 20 dB lower since Jan 6 10:00 UTC, after 10 hours with no readings. A moved AP reads this way, so its normal starts over from then.");
+        note.Body.Should().Be("Signal: -62 dBm, was -42 dBm\nNo data: Jan 6 00:00 UTC - Jan 6 10:00 UTC (10 hours)\nNot scored: the AP was probably moved");
 
         // The pre-move hours outnumber the new ones in the baseline and still never stand as the normal.
         var later = Run(MeasuredHours(link, t0, Signals((-42, 48), (null, 10), (-62, 12), (-72, 24))), 70);

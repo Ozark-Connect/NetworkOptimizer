@@ -582,8 +582,10 @@ public static class LanHealthDetectors
     /// <summary>The note that a mesh backhaul's signal baseline started over after a long gap, so the lower level is explained rather than hidden.</summary>
     internal static LinkFinding? MeshRestarted(LinkEvidence ev, FindingText text) =>
         ev.Link.IsMesh && ev.MeshRestart is { } r
-            ? MeshFinding(ev, "New Mesh Signal Baseline", $"Backhaul signal reads {r.DropDb:0} dB lower since {text.Time(r.Since)}, after {r.GapHours} hours with no readings. "
-                + "A moved AP reads this way, so its normal starts over from then.", 0, onset: r.Since)
+            ? MeshFinding(ev, "Mesh Signal Changed After Outage", string.Join("\n",
+                $"Signal: {r.AfterDbm:0} dBm, was {r.BeforeDbm:0} dBm",
+                $"No data: {text.Time(r.Since.AddHours(-r.GapHours))} - {text.Time(r.Since)} ({TimeFormatHelper.FormatDuration(TimeSpan.FromHours(r.GapHours))})",
+                "Not scored: the AP was probably moved"), 0, onset: r.Since)
             : null;
 
     /// <summary>

@@ -43,10 +43,10 @@ public sealed record SpeedReading(DateTime At, int SpeedMbps, bool? FullDuplex, 
 public sealed record MeshReading(DateTime At, int? SignalDbm, long? TxRateKbps, int? MloMembers, string? ParentMac, IReadOnlyList<MloRate>? MloRates = null, bool Measured = true);
 
 /// <summary>
-/// A mesh backhaul's signal baseline starting over: the first measured hour after the gap, the gap's length, and how far
-/// the signal fell across it.
+/// A mesh backhaul's signal baseline starting over: the first measured hour after the gap, the gap's length, and the
+/// median signal on each side of it.
 /// </summary>
-public sealed record MeshSignalRestart(DateTime Since, int GapHours, double DropDb);
+public sealed record MeshSignalRestart(DateTime Since, int GapHours, double BeforeDbm, double AfterDbm);
 
 /// <summary>One MLO link's hour: its band, channel, width, peak PHY rate (Kbps, the higher direction), and mean signal.</summary>
 public sealed record MloRate(string Radio, int? Channel, int? WidthMhz, long PeakKbps, int? SignalDbm = null);
