@@ -18,6 +18,11 @@
                     <span class="waf-meta">Gateway On-Site Agent</span>
                 }
                 <span class="status-badge @(_overview.Settings.Mode == WanFloodMode.Enforce ? "status-active" : "")">@WanFloodSettingsCard.ModeLabel(_overview.Settings.Mode)</span>
+                <SiteAdminOnly>
+                    <a href="/settings?tab=security#wan-flood-protection" class="tooltip-icon settings-link" aria-label="WAN Flood Protection settings" data-tooltip="WAN Flood Protection settings">
+                        <img src="/images/gear.svg" alt="" style="width:16px;height:16px;" />
+                    </a>
+                </SiteAdminOnly>
             </div>
         </div>
         <div class="card-body">

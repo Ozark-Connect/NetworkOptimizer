@@ -10,7 +10,14 @@
     <div class="card card-spaced blocked-sources" data-tour="threats-blocked-sources">
         <div class="card-header">
             <h3 class="card-title">Blocked Sources</h3>
-            <span class="status-badge @(_overview.Settings.Mode == BlockingMode.Enforce ? "status-active" : "")">@ModeLabel(_overview.Settings.Mode)</span>
+            <div class="waf-card-mode">
+                <span class="status-badge @(_overview.Settings.Mode == BlockingMode.Enforce ? "status-active" : "")">@ModeLabel(_overview.Settings.Mode)</span>
+                <SiteAdminOnly>
+                    <a href="/settings?tab=security#automatic-blocking" class="tooltip-icon settings-link" aria-label="Automatic Blocking settings" data-tooltip="Automatic Blocking settings">
+                        <img src="/images/gear.svg" alt="" style="width:16px;height:16px;" />
+                    </a>
+                </SiteAdminOnly>
+            </div>
         </div>
         <div class="card-body">
             @if (_overview.Settings.Mode == BlockingMode.DryRun)
