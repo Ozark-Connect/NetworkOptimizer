@@ -22,6 +22,12 @@ public static class ModemDiscovery
 
     private static readonly int[] WebPorts = [80, 443];
 
+    /// <summary>
+    /// Management ports only some devices open: Telnet, AT commands over TCP on some cellular modems, and alternate web UIs.
+    /// One counts only for a device that answers on it.
+    /// </summary>
+    internal static readonly int[] ExtraPorts = [23, 5510, 8080, 8443];
+
     /// <summary>Past this a device is not answering. The caller giving up on a tunneled dial does not count against the tunnel.</summary>
     private static readonly TimeSpan DialTimeout = TimeSpan.FromSeconds(3);
 
@@ -68,6 +74,20 @@ public static class ModemDiscovery
             (await Task.WhenAll(WebPorts.Select(port => AnswersAsync(dialer, address, port, ct)))).Any(open => open)));
         var found = candidates.Where((_, i) => answered[i]).ToList();
         return found.Count > 2 && found.Count == candidates.Count ? [] : found.Select(a => new ModemManagementAddress(a, null, Found: true)).ToList();
+    }
+
+    /// <summary>
+    /// Each <see cref="ExtraPorts"/> entry a monitored device answers on. A device answering on all of them is a proxy
+    /// in the path, so it counts as none.
+    /// </summary>
+    public static async Task<List<ModemManagementAddress>> OpenExtraPortsAsync(IDeviceDialer dialer, IEnumerable<string> addresses, CancellationToken ct = default)
+    {
+        var perDevice = await Task.WhenAll(addresses.Distinct().Select(async address =>
+        {
+            var answered = await Task.WhenAll(ExtraPorts.Select(port => AnswersAsync(dialer, address, port, ct)));
+            return answered.All(open => open) ? [] : ExtraPorts.Where((_, i) => answered[i]).Select(port => new ModemManagementAddress(address, null, port)).ToList();
+        }));
+        return perDevice.SelectMany(ports => ports).ToList();
     }
 
     private static async Task<bool> AnswersAsync(IDeviceDialer dialer, string address, int port, CancellationToken ct)

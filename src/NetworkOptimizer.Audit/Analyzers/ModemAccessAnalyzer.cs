@@ -15,7 +15,7 @@ public static class ModemAccessAnalyzer
 
     /// <summary>
     /// SSH and the web UI, checked on every device beside the port it is polled on. Never add a port here: every site that
-    /// blocked these would get the finding again. Fix it for me blocks all traffic, so it needs no longer list.
+    /// blocked these would get the finding again. A port only some devices open comes with the device that answered on it.
     /// </summary>
     private static readonly int[] ManagementPorts = [22, 80, 443];
 

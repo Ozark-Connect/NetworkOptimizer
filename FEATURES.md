@@ -707,6 +707,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Policies another policy already covers, by network, device, address, port, and protocol (zone-based firewall)
   - Remote subnets and modem networks you block for one network but an untrusted network, or a device with its own Allow policy, can still reach (zone-based firewall)
   - Untrusted networks, or a device with its own Allow policy, that can reach the SSH or web UI of a modem, ONT, or Starlink dish you monitor, or of a UniFi cellular modem (zone-based firewall)
+    - Telnet, AT command, and alternate web UI ports too, on a monitored device that answers on them
     - Also finds modems and ONTs you do not monitor, when a web UI answers at a common modem address or a WAN's private next hop
     - **Fix it for me** blocks all of their traffic to the device, above any policy that lets them through, and keeps an Allow for each [On-Site Agent](#on-site-agent) or server that monitors it, as a [Change Control](#change-control) plan
   - Policies and port forwards that name a device's address when it has no fixed IP; the device links to [Client Performance](#client-performance), where you can set one
