@@ -13,8 +13,8 @@ using Xunit;
 namespace NetworkOptimizer.Audit.Tests.Dns;
 
 /// <summary>
-/// A port 53 coverage finding that names the network holding a LAN DNS server points at the two ways to leave that
-/// server's own lookups alone. The network is never left out on its own.
+/// A port 53 coverage finding that names the network holding a LAN DNS server says to block port 53 there
+/// around the server and never to redirect it, which can loop the server's own lookups. Once blocked, it is no DNAT gap.
 /// </summary>
 [Collection("ThirdPartyDns")]
 public class DnsResolverNetworkHintTests : IDisposable
@@ -49,7 +49,8 @@ public class DnsResolverNetworkHintTests : IDisposable
 
         var finding = result.Issues.First(i => Port53Findings.Contains(i.Type));
         finding.Metadata!["configurable_setting"].Should().Be(
-            "DNS (198.51.100.53) holds your DNS server. Exclude it from the source of your port 53 rules, or tick Port 53 under DNS Exclusions if the network holds only DNS servers.");
+            "If DNS holds only DNS servers, tick Port 53 under DNS Security Exclusions.");
+        finding.RecommendedAction.Should().Contain(ResolverStep);
     }
 
     [Fact]
@@ -76,8 +77,115 @@ public class DnsResolverNetworkHintTests : IDisposable
         result.Issues.Should().NotContain(i => HasResolverHint(i));
     }
 
+    private const string ResolverStep = "DNS (198.51.100.53) holds your DNS server: block port 53 there for every other device. " +
+        "Do not add a DNAT rule there, it can loop the server's own lookups and take DNS down.";
+
+    private const string Dnat = IssueTypes.DnsDnatPartialCoverage;
+
+    [Fact]
+    public async Task BlockedResolverNetwork_AsTheOnlyDnatGap_RaisesNothing()
+    {
+        var result = await AnalyzeRules([Home("198.51.100.53"), Net("Office", 20), DnsNet()], [Block("net-dns", "net-office", "net-home")], "net-home", "net-office");
+
+        result.DnatUncoveredNetworks.Should().Equal("DNS");
+        result.Issues.Should().NotContain(i => Port53Findings.Contains(i.Type));
+    }
+
+    [Fact]
+    public async Task BlockedResolverNetwork_BesideAnotherGap_IsNotListed()
+    {
+        var result = await AnalyzeRules([Home("198.51.100.53"), Net("Office", 20), Net("Lab", 30), DnsNet()],
+            [Block("net-dns", "net-office", "net-home", "net-lab")], "net-home", "net-office");
+
+        var finding = result.Issues.Single(i => i.Type == Dnat);
+        finding.Severity.Should().Be(AuditSeverity.Informational);
+        finding.Message.Should().Contain("(Lab not covered)");
+        finding.RecommendedAction.Should().StartWith("Add DNAT rules to match your other networks: Lab.").And.NotContain("DNS (");
+        result.Issues.Should().NotContain(i => HasResolverHint(i));
+    }
+
+    [Fact]
+    public async Task UnblockedResolverNetwork_KeepsItsPoints_AndIsNeverToldToRedirect()
+    {
+        var result = await AnalyzeRules([Home("198.51.100.53"), Net("Office", 20), DnsNet()], [], "net-home", "net-office");
+
+        var findings = result.Issues.Where(i => Port53Findings.Contains(i.Type)).ToList();
+        findings.Sum(i => i.ScoreImpact).Should().BeGreaterThan(0);
+        findings.Should().AllSatisfy(i => IsOnlyTheResolverStep(i));
+    }
+
+    [Fact]
+    public async Task UnblockedResolverNetwork_BesideAnotherGap_OnlyTheOtherIsRedirected()
+    {
+        var result = await AnalyzeRules([Home("198.51.100.53"), Net("Office", 20), Net("Lab", 30), DnsNet()], [], "net-home", "net-office");
+
+        result.Issues.Single(i => i.Type == Dnat).RecommendedAction.Should().StartWith("Add DNAT rules for Lab,").And.EndWith(ResolverStep);
+    }
+
+    [Fact]
+    public async Task ABlockMissingTheResolverNetwork_NeverSuggestsDnatThere()
+    {
+        var result = await AnalyzeRules([Home("198.51.100.53"), Net("Office", 20), DnsNet()], [Block("net-home", "net-office")]);
+
+        result.Issues.Where(i => Port53Findings.Contains(i.Type)).Should().NotBeEmpty()
+            .And.AllSatisfy(i => IsOnlyTheResolverStep(i));
+    }
+
+    [Fact]
+    public async Task BlockedNetworkWithoutAResolver_IsStillADnatGap()
+    {
+        var result = await AnalyzeRules([Home("192.0.2.1"), Net("Office", 20, "192.0.2.1"), DnsNet()], [Block("net-dns", "net-office", "net-home")], "net-home", "net-office");
+
+        result.Issues.Single(i => i.Type == Dnat).Message.Should().Contain("(DNS not covered)");
+    }
+
+    [Theory]
+    [InlineData("192.0.2.1")]      // its own gateway address
+    [InlineData("198.51.100.1")]   // the gateway's address on another network
+    [InlineData("1.1.1.1")]        // a public resolver
+    public async Task WithoutALanResolver_TheAdviceIsUnchanged(string dns)
+    {
+        var result = await AnalyzeRules([Home(dns), Net("Office", 20, dns), DnsNet()], [], "net-home", "net-office");
+
+        var findings = result.Issues.Where(i => Port53Findings.Contains(i.Type)).ToList();
+        findings.Should().NotBeEmpty().And.AllSatisfy(i => i.RecommendedAction.Should().Contain("DNAT").And.NotContain("Do not add"));
+        findings.Should().NotContain(i => HasResolverHint(i));
+    }
+
+    [Fact]
+    public async Task NoProtectionAnywhere_WarnsAboutTheResolverNetwork_AndKeepsTheRest()
+    {
+        var result = await AnalyzeRules([Home("198.51.100.53"), Net("Office", 20), DnsNet()], []);
+
+        result.Issues.Single(i => i.Type == IssueTypes.DnsNo53Block).RecommendedAction.Should().Be(
+            "Create firewall rule: Block outbound UDP port 53 to Internet for all VLANs (except gateway), or configure DNAT rules to redirect DNS traffic. " +
+            ResolverStep + " " + DnsSecurityAnalyzer.ExcludeNetworkStep);
+    }
+
+    private static void IsOnlyTheResolverStep(AuditIssue issue) =>
+        issue.RecommendedAction!.Replace(DnsSecurityAnalyzer.ExcludeNetworkStep, "").Trim().Should().Be(ResolverStep);
+
+    private Task<DnsSecurityResult> AnalyzeRules(List<NetworkInfo> networks, List<FirewallRule> rules, params string[] dnatNetworks)
+    {
+        var nat = JsonDocument.Parse("[" + string.Join(",", dnatNetworks.Select((n, i) =>
+            $$"""{ "_id": "nat{{i}}", "description": "Redirect {{n}}", "type": "DNAT", "enabled": true, "protocol": "udp", "ip_address": "198.51.100.53", "destination_filter": { "filter_type": "ADDRESS_AND_PORT", "port": "53", "invert_address": false, "invert_port": false }, "source_filter": { "filter_type": "NETWORK_CONF", "network_conf_id": "{{n}}" } }""")) + "]").RootElement;
+        return _analyzer.AnalyzeAsync(Settings(), rules, null, networks, null, null, nat, null, External, _zones);
+    }
+
+    private static FirewallRule Block(params string[] networkIds) => new()
+    {
+        Id = "block-53", Name = "Block DNS", Enabled = true, Action = "BLOCK", Protocol = "udp", DestinationPort = "53",
+        SourceMatchingTarget = "NETWORK", SourceNetworkIds = [.. networkIds], DestinationZoneId = External
+    };
+
+    private static NetworkInfo Net(string name, int vlan, string dns = "198.51.100.53") => new()
+    {
+        Id = $"net-{name.ToLowerInvariant()}", Name = name, VlanId = vlan, Subnet = $"203.0.113.{vlan * 2}/28", Gateway = $"203.0.113.{vlan * 2 + 1}",
+        FirewallZoneId = "zone-internal", InternetAccessEnabled = true, DnsServers = [dns]
+    };
+
     private static bool HasResolverHint(AuditIssue issue) =>
-        issue.Metadata?.TryGetValue("configurable_setting", out var hint) == true && hint.ToString()!.Contains("holds your DNS server");
+        issue.Metadata?.TryGetValue("configurable_setting", out var hint) == true && hint.ToString()!.Contains("holds only DNS servers");
 
     private Task<DnsSecurityResult> Analyze(List<NetworkInfo> networks, List<int>? excludedVlans) =>
         _analyzer.AnalyzeAsync(Settings(), [], null, networks, null, null, null, excludedVlans, External, _zones);

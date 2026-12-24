@@ -539,7 +539,7 @@
                                 <th>VLAN</th>
                                 <th>Subnet</th>
                                 <th>Purpose</th>
-                                <th>DNS Exclusions <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Leaves a network out of each DNS check you tick and out of Fix it for me. Use it for networks that are meant to use their own DNS, like one for work laptops. Port 53 is regular DNS, DNAT included.">?</span></th>
+                                <th>DNS Security Exclusions <span class="tooltip-icon tooltip-icon-sm" data-tooltip="Leaves a network out of each DNS check you tick and out of Fix it for me. Use it for networks that are meant to use their own DNS, like one for work laptops. Port 53 is regular DNS, DNAT included.">?</span></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1034,7 +1034,7 @@
     private Dictionary<string, System.Timers.Timer> _purposeSavedTimers = new();
     private bool _purposeOverridesPending;
 
-    // DNS Exclusions: the VLANs left out of each DNS check, shared with Settings - Security & Alerts
+    // DNS Security Exclusions: the VLANs left out of each DNS check, shared with Settings - Security & Alerts
     private DnsCheckExclusions _dnsExclusions = DnsCheckExclusions.None;
     private Dictionary<string, bool> _dnsSaved = new();
     private Dictionary<string, System.Timers.Timer> _dnsSavedTimers = new();
@@ -1066,7 +1066,7 @@
     /// <summary>True when the caller may operate this site, i.e. may reassign a network's purpose.</summary>
     private bool _canOperate;
 
-    /// <summary>True when the caller is a Site Admin, who may change DNS Exclusions (as in Settings).</summary>
+    /// <summary>True when the caller is a Site Admin, who may change DNS Security Exclusions (as in Settings).</summary>
     private bool _canAdmin;
 
     protected override async Task OnInitializedAsync()

@@ -20,7 +20,7 @@ public sealed record DnsCheckExclusions(IReadOnlySet<int> Dnat, IReadOnlySet<int
     /// <summary>No network excluded from any check.</summary>
     public static readonly DnsCheckExclusions None = new(new HashSet<int>(), new HashSet<int>(), new HashSet<int>());
 
-    /// <summary>The check as the DNS Exclusions column labels it.</summary>
+    /// <summary>The check as the DNS Security Exclusions column labels it.</summary>
     public static string LabelOf(DnsCheck check) => check switch
     {
         DnsCheck.Dnat => "Port 53",

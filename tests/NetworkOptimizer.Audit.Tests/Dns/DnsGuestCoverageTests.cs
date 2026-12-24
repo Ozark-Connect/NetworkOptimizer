@@ -216,7 +216,7 @@ public class DnsGuestCoverageTests : IDisposable
         var finding = result.Issues.Single(i => i.Type == IssueTypes.DnsDnatPartialCoverage);
         finding.Message.Should().EndWith("This is just for your awareness.");
         finding.RecommendedAction.Should().EndWith("Otherwise, this can be ignored.");
-        finding.Metadata!["configurable_setting"].ToString().Should().Contain("tick Port 53 under DNS Exclusions");
+        finding.Metadata!["configurable_setting"].ToString().Should().Contain("tick Port 53 under DNS Security Exclusions");
     }
 
     [Fact]
@@ -228,7 +228,7 @@ public class DnsGuestCoverageTests : IDisposable
 
             foreach (var hint in result.Issues.Where(i => i.Metadata?.ContainsKey("configurable_setting") == true).Select(i => i.Metadata!["configurable_setting"].ToString()!))
             {
-                hint.Split("DNS Exclusions").Length.Should().BeLessThanOrEqualTo(2, hint);
+                hint.Split("DNS Security Exclusions").Length.Should().BeLessThanOrEqualTo(2, hint);
                 hint.Split(' ').Length.Should().BeLessThanOrEqualTo(45, hint);
             }
         }

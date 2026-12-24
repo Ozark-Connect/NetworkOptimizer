@@ -94,10 +94,10 @@ public class DnsCheckExclusionTests : IDisposable
         var result = await Analyze(HomeBlocks());
 
         result.Issues.Single(i => i.Type == IssueTypes.DnsNoDohBlock).Metadata!["configurable_setting"].ToString()
-            .Should().Be("To leave a network out, tick DoH under DNS Exclusions.");
+            .Should().Be("To leave a network out, tick DoH under DNS Security Exclusions.");
         foreach (var type in new[] { IssueTypes.DnsNoDotBlock, IssueTypes.DnsNoDoqBlock })
             result.Issues.Single(i => i.Type == type).Metadata!["configurable_setting"].ToString()
-                .Should().Be("To leave a network out, tick DoT / DoQ under DNS Exclusions.");
+                .Should().Be("To leave a network out, tick DoT / DoQ under DNS Security Exclusions.");
     }
 
     [Fact]

@@ -725,7 +725,7 @@ models such as U6-Lite, U6-Mesh, and UAP-AC-Pro, and gateways with built-in Wi-F
   - Port 53, DoT, DoQ, and DoH blocking checked per network, Guest and Hotspot networks included, over IPv4 and IPv6
   - DoH blocks by provider address count from a static or a dynamic (URL-sourced) Network List, read as the console fetches it; a block missing a required provider is named with what it misses
   - **Fix it for me** extends your DNAT and DNS block rules to uncovered networks, or adds a block where none exists, as a [Change Control](#change-control) plan (zone-based firewall)
-  - Per-network exclusions for each check (port 53 and DNAT, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
+  - Per-network exclusions for each check (port 53 and DNAT, DoH, DoT / DoQ), set as VLAN lists in Settings or as **DNS Security Exclusions** checkboxes on the **Network Reference** table; findings and Fix it for me leave excluded networks out
 - **UPnP Security** - UPnP enabled, privileged ports exposed, static forwards
 - CyberSecure **Intrusion Prevention** findings (General) - Intrusion Prevention off, Detection Mode set to Notify only, and networks left out of Selected Networks (all but Management and Security networks) (up to the gateway model's Selected Networks limit)
   - With Gateway SSH: Suricata not running, a selected network the gateway does not inspect, or Notify and Block blocking no categories (Suricata 6 and 8)

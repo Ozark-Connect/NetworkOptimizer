@@ -2883,7 +2883,7 @@
             <div class="form-group">
                 <label class="form-label">DoT / DoQ Blocking: Excluded VLANs (optional)</label>
                 <input type="text" class="form-control" @bind="dotDoqExcludedVlans" @bind:event="oninput" @bind:after="() => auditFieldErrors.Remove(AuditSettingsValidation.DotDoqExcludedVlansKey)" placeholder="e.g., 100, 200" style="width: 240px;" />
-                <small class="form-help">Comma-separated VLAN IDs to exclude from DoT and DoQ (port 853) blocking checks and from Fix it for me. You can also set all three per network in the DNS Exclusions column of Security Audit - Network Reference.</small>
+                <small class="form-help">Comma-separated VLAN IDs to exclude from DoT and DoQ (port 853) blocking checks and from Fix it for me. You can also set all three per network in the DNS Security Exclusions column of Security Audit - Network Reference.</small>
                 @if (auditFieldErrors.TryGetValue(AuditSettingsValidation.DotDoqExcludedVlansKey, out var dotDoqExcludedVlansError))
                 {
                     <div class="form-error">@dotDoqExcludedVlansError</div>
