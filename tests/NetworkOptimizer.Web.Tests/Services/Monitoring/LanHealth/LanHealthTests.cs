@@ -800,6 +800,43 @@ public class LanHealthTests
         MeshFindings(link, hours, windowFrom).Any(f => f.Class == "Mesh Signal Drop");
 
     [Fact]
+    public void MeshSignalDrop_DatesTheLinkFromTheFirstMeasuredLowHour_AndReadsDegraded()
+    {
+        var link = MloMesh();
+        var t0 = new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc);
+        // Two days at -42, ten hours with no telemetry that hold the live -62, then measured hours at -62.
+        var hours = MeshHours(link, t0, Enumerable.Repeat(-42, 48).Concat(Enumerable.Repeat(-62, 24)).ToArray(), -1);
+        for (var i = 0; i < hours.Count; i++)
+            if (i is < 48 or >= 58) (hours[i].MeshWorstSignalDbm, hours[i].MeshWorstSignalRadio) = (hours[i].MeshSignalDbm, "na");
+        LinkHealth Build(int windowFrom) => LanHealthReportBuilder.Build([link],
+            new Dictionary<string, List<NetworkOptimizer.Storage.Models.LanHealthLinkHour>> { [link.Id] = hours.Skip(windowFrom).ToList() },
+            new Dictionary<string, List<NetworkOptimizer.Storage.Models.LanHealthLinkHour>> { [link.Id] = hours.Take(windowFrom).ToList() },
+            [], false, null, FindingText.Utc, hours[windowFrom].HourStart, hours[^1].HourStart.AddHours(1)).Links.Single();
+
+        var health = Build(48);
+        var finding = health.Findings.Should().ContainSingle(f => f.Points > 0).Subject;
+        finding.Class.Should().Be("Mesh Signal Drop");
+        health.Score.Should().Be(85);
+        health.Status.Should().Be(LinkStatus.Degraded);
+        health.Onset.Should().Be(t0.AddHours(58));
+        LanHealthScorer.LinkImpact(health, finding).Should().BeApproximately(15, 0.001);
+        // The run began before the window: the onset reaches back into the baseline.
+        Build(62).Onset.Should().Be(t0.AddHours(58));
+    }
+
+    [Fact]
+    public void Status_AScoredFindingWithNoStatus_IsDegraded_AndNeverHidesAnother()
+    {
+        LinkStatus Of(params LinkFinding[] findings) => LanHealthScorer.Status(new LinkHealth { Findings = [.. findings] });
+        var plain = new LinkFinding { Points = 15 };
+        Of(plain).Should().Be(LinkStatus.Degraded);
+        Of(plain, new LinkFinding { Points = 5, Status = LinkStatus.Flapping }).Should().Be(LinkStatus.Flapping);
+        Of(plain, new LinkFinding { Status = LinkStatus.Busy }).Should().Be(LinkStatus.Degraded);
+        Of(new LinkFinding { Status = LinkStatus.Busy }).Should().Be(LinkStatus.Busy);
+        Of(new LinkFinding()).Should().Be(LinkStatus.Healthy);
+    }
+
+    [Fact]
     public void MeshSignalDrop_NeverComparesAcrossAKnownBasisChange()
     {
         var link = MloMesh();

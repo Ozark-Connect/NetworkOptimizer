@@ -437,6 +437,8 @@ public enum LinkStatus
     Flapping,
     Errors,
     SpeedDegraded,
+    /// <summary>A scored finding that sets no status of its own, such as a mesh backhaul's signal or loss.</summary>
+    Degraded,
     Storm,
     Busy,
     Muted,

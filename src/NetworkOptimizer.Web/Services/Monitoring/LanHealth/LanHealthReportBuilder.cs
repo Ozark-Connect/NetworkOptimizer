@@ -277,9 +277,9 @@ public static class LanHealthReportBuilder
             Speeds = speeds,
             UsualSpeedMbps = usual > 0 ? usual : null,
             Mesh = rows.Where(r => r.MeshSignalDbm != null || r.MeshTxRateKbps != null)
-                .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson))).ToList(),
+                .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson), r.MeshWorstSignalDbm != null)).ToList(),
             MeshBaseline = baseline.Where(r => r.MeshSignalDbm != null || r.MeshTxRateKbps != null)
-                .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson))).ToList(),
+                .Select(r => new MeshReading(r.HourStart, r.MeshSignalDbm, r.MeshTxRateKbps, r.MloMembers, r.ParentMac, MloRateJson.Deserialize(r.MloRatesJson), r.MeshWorstSignalDbm != null)).ToList(),
             MeshSignalSince = link.IsMesh ? AfterLastBasisChange(rows.Concat(baseline)) : null,
             MeshSignalBasis = link.IsMesh ? rows.Concat(baseline).Where(r => r.MeshSignalBasis != null).MaxBy(r => r.HourStart)?.MeshSignalBasis : null,
             PoeDraw = rows.Where(r => r.PoeWattsMin != null).SelectMany(r => new[] { (r.HourStart, r.PoeWattsMin!.Value), (r.HourStart.AddMinutes(30), r.PoeWattsMax ?? r.PoeWattsMin!.Value) }).ToList(),
@@ -517,8 +517,10 @@ public static class LanHealthReportBuilder
                 ProbeLossPct = ev.ProbeLossPct,
                 Exclusion = ExclusionFor(link, exclusions, scoreFabricOnly),
                 // Reaches back past the window to where the run of trouble began.
-                Onset = findings.Where(f => f.Points > 0).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min() is var o && o != default
-                    ? (ev.TroubleSince is DateTime ts && ts < o ? ts : o) : null,
+                // A signal drop dates the link only when nothing else does: the clean days and the upgrade suspect read from incidents.
+                Onset = findings.Where(f => f.Points > 0 && f.Class != LanHealthDetectors.MeshSignalDropClass).Select(f => f.Onset).OfType<DateTime>().DefaultIfEmpty().Min() is var o && o != default
+                    ? (ev.TroubleSince is DateTime ts && ts < o ? ts : o)
+                    : findings.FirstOrDefault(f => f.Class == LanHealthDetectors.MeshSignalDropClass)?.Onset,
                 CleanDaysBefore = ev.HistoryDays,
                 UpLinkDownCount = linkRows.LastOrDefault(r => r.UpLinkDownCount != null)?.UpLinkDownCount,
                 DownLinkDownCount = linkRows.LastOrDefault(r => r.DownLinkDownCount != null)?.DownLinkDownCount,

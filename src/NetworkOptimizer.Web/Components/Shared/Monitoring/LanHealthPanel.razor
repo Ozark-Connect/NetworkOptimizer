@@ -84,33 +84,7 @@ else
                     }
                 @foreach (var f in findings)
                 {
-                    <div class="issue-item @IssueClass(f.Severity)">
-                        <div class="issue-content">
-                            <span class="issue-severity">@(f.ClearedAt != null ? "Resolved" : f.Severity.ToString())</span>
-                            <div class="issue-title">@f.Title</div>
-                            <div class="issue-description"><TextPoints Text="@f.Body" /></div>
-                            <div class="lan-health-chips">
-                                @foreach (var chip in f.Chips)
-                                {
-                                    <span class="lan-health-chip">@chip</span>
-                                }
-                                <span class="lan-health-pts">@(f.ScoreImpact >= 0.05 ? $"-{(f.ScoreImpact < 1 ? f.ScoreImpact.ToString("0.#") : Math.Round(f.ScoreImpact).ToString("0"))} pts" : "0 pts")</span>
-                                @if (!string.IsNullOrEmpty(f.LinkId) || LanHealthWifiFindings.IsShown(f))
-                                {
-                                    <span class="lan-health-actions">
-                                        @if (!string.IsNullOrEmpty(f.LinkId))
-                                        {
-                                            <button class="btn btn-secondary btn-sm lan-health-view" @onclick="() => OpenLink(f.LinkId)">View Link</button>
-                                        }
-                                        @if (LanHealthWifiFindings.IsShown(f))
-                                        {
-                                            <a class="btn btn-secondary btn-sm lan-health-view" href="/wifi-optimizer#wifi-health-issues">View in Wi-Fi Optimizer</a>
-                                        }
-                                    </span>
-                                }
-                            </div>
-                        </div>
-                    </div>
+                    @FindingItem(f, f.ScoreImpact, true)
                 }
                 }
                 else
@@ -479,6 +453,39 @@ else
         _ => "isp-score-poor",
     };
 
+    /// <summary>One finding with the points it costs. The link page leaves out View Link, which opens itself.</summary>
+    private RenderFragment FindingItem(LinkFinding f, double cost, bool viewLink) => __builder =>
+    {
+        var toLink = viewLink && !string.IsNullOrEmpty(f.LinkId);
+        <div class="issue-item @IssueClass(f.Severity)">
+            <div class="issue-content">
+                <span class="issue-severity">@(f.ClearedAt != null ? "Resolved" : f.Severity.ToString())</span>
+                <div class="issue-title">@f.Title</div>
+                <div class="issue-description"><TextPoints Text="@f.Body" /></div>
+                <div class="lan-health-chips">
+                    @foreach (var chip in f.Chips)
+                    {
+                        <span class="lan-health-chip">@chip</span>
+                    }
+                    <span class="lan-health-pts">@(cost >= 0.05 ? $"-{(cost < 1 ? cost.ToString("0.#") : Math.Round(cost).ToString("0"))} pts" : "0 pts")</span>
+                    @if (toLink || LanHealthWifiFindings.IsShown(f))
+                    {
+                        <span class="lan-health-actions">
+                            @if (toLink)
+                            {
+                                <button class="btn btn-secondary btn-sm lan-health-view" @onclick="() => OpenLink(f.LinkId)">View Link</button>
+                            }
+                            @if (LanHealthWifiFindings.IsShown(f))
+                            {
+                                <a class="btn btn-secondary btn-sm lan-health-view" href="/wifi-optimizer#wifi-health-issues">View in Wi-Fi Optimizer</a>
+                            }
+                        </span>
+                    }
+                </div>
+            </div>
+        </div>
+    };
+
     private static string IssueClass(FindingSeverity s) => s switch
     {
         FindingSeverity.Critical => "issue-critical",
@@ -514,7 +521,7 @@ else
     {
         LinkStatus.Healthy => "status-active",
         LinkStatus.Flapping or LinkStatus.Storm => "status-error",
-        LinkStatus.Errors or LinkStatus.SpeedDegraded => "status-warning",
+        LinkStatus.Errors or LinkStatus.SpeedDegraded or LinkStatus.Degraded => "status-warning",
         LinkStatus.Busy => "status-info",
         _ => "badge-muted",
     };
@@ -1029,6 +1036,19 @@ else
                 </div>
             }
         </div>
+
+        @if (l.Findings.Count > 0)
+        {
+            <div class="card isp-health-card lan-health-findings">
+                <div class="card-header"><h2 class="card-title">Findings</h2></div>
+                <div class="card-body">
+                    @foreach (var f in l.Findings.OrderByDescending(f => f.Points).ThenByDescending(f => f.Severity))
+                    {
+                        @FindingItem(f, LanHealthScorer.LinkImpact(l, f), false)
+                    }
+                </div>
+            </div>
+        }
 
         @if (link.Kind != LinkKind.FabricMesh && link.Kind != LinkKind.FabricMeshMlo)
         {

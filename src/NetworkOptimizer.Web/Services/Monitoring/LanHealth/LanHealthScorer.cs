@@ -48,11 +48,19 @@ public static class LanHealthScorer
         return Math.Round(100 * remaining, 1);
     }
 
-    /// <summary>The status pill (lanh-21): the worst scored finding's, else Busy from load, else Healthy.</summary>
+    /// <summary>
+    /// What a finding takes off its link's score: the score's rise if it were gone, 0 on a link excluded from the score.
+    /// </summary>
+    public static double LinkImpact(LinkHealth link, LinkFinding finding) =>
+        link.Exclusion == ExclusionLevel.ExcludeFromScore || finding.Points <= 0 ? 0
+            : LinkScore(link.Findings.Where(f => !ReferenceEquals(f, finding))) - LinkScore(link.Findings);
+
+    /// <summary>The status pill (lanh-21): the worst scored finding's, else Degraded when any finding scores, else Busy from load, else Healthy.</summary>
     public static LinkStatus Status(LinkHealth link)
     {
         if (link.Exclusion == ExclusionLevel.ExcludeFromScore) return LinkStatus.Excluded;
         var status = link.Findings.Where(f => f.Status != null && f.Points > 0).OrderByDescending(f => f.Points).Select(f => f.Status).FirstOrDefault()
+            ?? (link.Findings.Any(f => f.Points > 0) ? LinkStatus.Degraded : (LinkStatus?)null)
             ?? link.Findings.Where(f => f.Status == LinkStatus.Busy).Select(f => f.Status).FirstOrDefault()
             ?? LinkStatus.Healthy;
         if (link.Exclusion == ExclusionLevel.MuteAlerts && status == LinkStatus.Healthy) return LinkStatus.Muted;
