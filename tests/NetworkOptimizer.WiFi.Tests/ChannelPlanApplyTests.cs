@@ -234,4 +234,26 @@ public class ChannelPlanApplyTests
         device.CfgVersion = "a242c6950b4a4501";
         ChannelPlanApply.HasArrived(Item(), device, previous).Should().BeFalse("the AP still runs the old config");
     }
+
+    [Fact]
+    public void HasMoved_NeedsTheLiveRadio_NotTheConfig()
+    {
+        var device = Device(sixGhzChannel: 101);
+        device.CfgVersion = device.KnownCfgVersion = "a242c6950b4a4501";
+
+        ChannelPlanApply.HasArrived(Item(), device, "303b3b7cda998d8b").Should().BeTrue();
+        ChannelPlanApply.HasMoved(Item(), device).Should().BeFalse("the radio is still on its old channel");
+        ChannelPlanApply.HasMoved(Item(), Device(sixGhzChannel: 133)).Should().BeTrue();
+        ChannelPlanApply.HasMoved(Item(), Device(sixGhzChannel: 133, sixGhzBw: 80)).Should().BeFalse();
+        ChannelPlanApply.HasMoved(Item(), null).Should().BeFalse();
+    }
+
+    [Fact]
+    public void UnconfirmedReason_NamesWhereTheRadioWent_OrThatItNeverReported()
+    {
+        var waited = TimeSpan.FromMinutes(3);
+        ChannelPlanApply.UnconfirmedReason(Item(), Device(sixGhzChannel: 37), waited).Should().Be("Now on Ch 37 / 160 MHz");
+        ChannelPlanApply.UnconfirmedReason(Item(), Device(sixGhzChannel: 101), waited).Should().Contain("after 3 minutes");
+        ChannelPlanApply.UnconfirmedReason(Item(), null, waited).Should().Contain("after 3 minutes");
+    }
 }

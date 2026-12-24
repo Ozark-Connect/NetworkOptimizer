@@ -214,6 +214,15 @@ public class RadioSnapshot
     /// <summary>Channel width in MHz (20, 40, 80, 160)</summary>
     public int? ChannelWidth { get; set; }
 
+    /// <summary>
+    /// The channel the console's live stats still report while <see cref="Channel"/> carries a fresh
+    /// move they have not caught up with. Null once they agree. Anything stored as history uses this.
+    /// </summary>
+    public int? ReportedChannel { get; set; }
+
+    /// <summary>The width reported alongside <see cref="ReportedChannel"/>.</summary>
+    public int? ReportedWidth { get; set; }
+
     /// <summary>Extension channel number for 40 MHz+ bonding (from radio_table_stats)</summary>
     public int? ExtChannel { get; set; }
 

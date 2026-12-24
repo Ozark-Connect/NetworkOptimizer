@@ -607,6 +607,8 @@ public class WiFiOptimizerService : IWiFiScanService
             if (apsTask.IsCompletedSuccessfully)
             {
                 var aps = WiFiAnalysisHelpers.SortByIp(apsTask.Result);
+                // Before the enricher, which takes a block center only for the channel the snapshot is on.
+                await CorrectRadiosAheadOfLiveStatsAsync(aps);
                 // Radios an AP Agent covers carry their measured block center; the console never
                 // reports it. Applied here so the health rules, the channel recommender, and the
                 // Wi-Fi Optimizer tabs all read the same snapshot.
@@ -1849,10 +1851,8 @@ public class WiFiOptimizerService : IWiFiScanService
     }
 
     /// <summary>
-    /// Puts each radio on the channel a fresh recorded move took it to while the console's live
-    /// stats still report the channel it left (see <see cref="ChannelMemoryHelper.LiveStatsLag"/>).
-    /// Without it, a plan built in the minute after a move reads the old channels and no soak.
-    /// Observed rows are skipped: they are themselves read off the live stats.
+    /// Corrects radios whose fresh move the console's live stats have not caught up with
+    /// (<see cref="LiveChannelCorrection"/>). Safe to run twice on the same snapshots.
     /// </summary>
     private async Task CorrectRadiosAheadOfLiveStatsAsync(List<AccessPointSnapshot> aps)
     {
@@ -1868,28 +1868,11 @@ public class WiFiOptimizerService : IWiFiScanService
             return;
         }
 
-        var latest = recent
-            .Where(c => c.Source != Storage.Models.ApChannelChangeSource.Observed)
-            .GroupBy(c => (Mac: c.ApMac.ToLowerInvariant(), c.Band))
-            .ToDictionary(g => g.Key, g => g.OrderBy(c => c.ChangedAtUtc).ThenBy(c => c.Id).Last());
-        if (latest.Count == 0) return;
-
-        foreach (var ap in aps)
-        {
-            foreach (var radio in ap.Radios)
-            {
-                if (radio.Channel is not { } live) continue;
-                if (!latest.TryGetValue((ap.Mac.ToLowerInvariant(), radio.Band.ToUniFiCode()), out var move)) continue;
-                if (!ChannelMemoryHelper.IsMoveAheadOfLiveStats(live, move.PreviousChannel, move.NewChannel, move.ChangedAtUtc, now))
-                    continue;
-
-                _logger.LogDebug(
-                    "[ChannelRec] {ApName} {Band}: live stats still say ch{Live}; using ch{New} from the {Source} move at {At:HH:mm:ss}",
-                    ap.Name, radio.Band, live, move.NewChannel, move.Source, move.ChangedAtUtc);
-                radio.Channel = move.NewChannel;
-                if (move.NewWidthMhz is > 0) radio.ChannelWidth = move.NewWidthMhz;
-            }
-        }
+        foreach (var c in LiveChannelCorrection.Apply(aps, recent, now))
+            _logger.LogDebug(
+                "[ChannelRec] {ApName} {Band}: live stats still say ch{Live}; using ch{New} from the {Source} move at {At:HH:mm:ss}{Parent}",
+                c.ApName, c.Band, c.Reported, c.Move.NewChannel, c.Move.Source, c.Move.ChangedAtUtc,
+                c.FromParent ? " (its mesh parent's)" : "");
     }
 
     private async Task<(Dictionary<RadioBand, ChannelPlan> Plans, bool AnyBandFailed)>
@@ -1937,6 +1920,7 @@ public class WiFiOptimizerService : IWiFiScanService
                 return (results, false);
             }
 
+            // Again here: a move recorded since these snapshots were cached is not in them yet.
             await CorrectRadiosAheadOfLiveStatsAsync(aps);
 
             // Load propagation context once (same pattern as BuildOptimizerContextAsync)
@@ -2420,7 +2404,8 @@ public class WiFiOptimizerService : IWiFiScanService
 
                     var lastKnown = latestConfigs.FirstOrDefault(c =>
                         c.ApMac.Equals(macLower, StringComparison.OrdinalIgnoreCase) && c.Band == bandCode);
-                    if (lastKnown != null
+                    // A corrected channel is a recorded move or a mesh parent's, never an observation to store.
+                    if (lastKnown != null && radio.ReportedChannel == null
                         && ChannelMemoryHelper.IsUnloggedChange(currentChannel, lastKnown.NewChannel, changeEvents))
                     {
                         // Stamped at detection: the move happened since the last build or collector

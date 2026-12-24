@@ -288,7 +288,7 @@
         <!-- Channel Analysis -->
         <div class="card card-full-width">
             <div class="card-body">
-                <NetworkOptimizer.Web.Components.Shared.WiFi.ChannelAnalysis @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" InitialBand="@_initialBand" InitialChannel="@_initialChannel" AutoRunRecommendation="@_autoRunRecommendation" OnPlanApplied="LoadChannelRecommendationsAsync" />
+                <NetworkOptimizer.Web.Components.Shared.WiFi.ChannelAnalysis @key="_tabRefreshKey" OnClientClick="HandleMapClientClick" InitialBand="@_initialBand" InitialChannel="@_initialChannel" AutoRunRecommendation="@_autoRunRecommendation" OnPlanApplied="OnChannelsAppliedAsync" />
             </div>
         </div>
     }
@@ -1184,6 +1184,13 @@
         }
     }
 
+    /// <summary>An apply moved radios: the page's own AP list and channel summary follow the Channels tab.</summary>
+    private async Task OnChannelsAppliedAsync()
+    {
+        _accessPoints = await WiFiService.GetAccessPointsAsync();
+        await LoadChannelRecommendationsAsync();
+    }
+
     private void NavigateToChannelRecommendations()
     {
         _activeTab = "channels";
@@ -1368,6 +1375,12 @@
                         await RefreshData();
                         return;
                     }
+
+                    // A radio still changing channel: re-read until UniFi reports it there. The Channels
+                    // tab does its own reads. The service's 30 s cache sets the pace.
+                    if (_activeTab == "overview" && ConnectionService.IsConnected
+                        && _accessPoints.Any(ap => ap.Radios.Any(r => r.ReportedChannel.HasValue)))
+                        _accessPoints = await WiFiService.GetAccessPointsAsync();
 
                     var now = DateTime.UtcNow;
                     var speedTestTask = SpeedTestService.GetResultsAsync(count: 0, hours: _speedTestTimeRangeHours);
