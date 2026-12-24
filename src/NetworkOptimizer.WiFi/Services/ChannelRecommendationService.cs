@@ -739,7 +739,8 @@ public class ChannelRecommendationService
         // driven by the union of the whole group's soaked channels and the child follows the held
         // leader. A group that is MEASURABLY suffering on the new channel (any member's measured
         // airtime past the band's soak-escape threshold) is exempt: soak prevents churn, not rescue,
-        // so a genuinely terrible channel can still escape. The escape requires the radio's own
+        // so a genuinely terrible channel can still escape. So is a group with a loud neighbor the
+        // move was chosen without. The airtime escape requires the radio's own
         // measured stress rather than the inferred
         // score - on a dense band the score is inflated by idle-neighbor external load and can sit
         // permanently above any absolute ceiling, which would make soak a no-op exactly where it
@@ -772,6 +773,19 @@ public class ChannelRecommendationService
                     sufferingIndex = j;
             }
             if (soaked.Count == 0) continue;
+
+            var surprised = Enumerable.Range(0, n)
+                .Where(j => j == i || graph.Nodes[j].MeshGroupLeader == i)
+                .Select(j => graph.Nodes[j])
+                .FirstOrDefault(m => m.SoakInfo?.NewLoudNeighbor != null);
+            if (sufferingIndex < 0 && surprised?.SoakInfo?.NewLoudNeighbor is { } loud)
+            {
+                _logger.LogDebug(
+                    "[ChannelRec] {ApName} {Band}: soak lock lifted - {SurprisedAp} hears {Bssid} at {Signal} dBm on " +
+                    "ch{Channel}, unknown to it before the move; all channels stay in play",
+                    node.Name, band, surprised.Name, loud.Bssid, loud.Signal, loud.Channel);
+                continue;
+            }
 
             if (sufferingIndex >= 0)
             {

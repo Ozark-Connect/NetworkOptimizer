@@ -611,7 +611,7 @@ Gateway tweaks for UCG-Fiber, UXG-Fiber, UCG-Max, and UXG-Max (Gateway SSH).
   - Searches the whole site, then checks each AP: every move clears an improvement bar and never lands on a measurably worse channel
   - Respects mesh and MLO backhaul, DFS preference (include, avoid, prefer), regulatory limits, and **Pin Channel**
   - Width recommendations from actual client usage ([AP Telemetry](#ap-telemetry))
-  - A radio that just moved soaks on its channel unless interference is high
+  - A radio that just moved soaks on its channel unless interference is high or a loud neighbor turns up there after the move
 - **Apply Recommended Channels** - writes the plan to UniFi Network in waves, server-side
 - Interference measured before and after a move ([AP Telemetry](#ap-telemetry))
 

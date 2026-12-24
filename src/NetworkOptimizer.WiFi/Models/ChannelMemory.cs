@@ -5,7 +5,7 @@ namespace NetworkOptimizer.WiFi.Models;
 /// optimizer must not recommend hopping back to until the new channel has had time to prove
 /// itself (and the outcome memory has accumulated measured data for it). Applies to all bands.
 /// </summary>
-public class ChannelSoakInfo
+public record ChannelSoakInfo
 {
     /// <summary>Channels this radio occupied within the soak window and then left.
     /// Never contains the radio's current channel.</summary>
@@ -26,6 +26,12 @@ public class ChannelSoakInfo
 
     /// <summary>When the verdict was reached (UTC).</summary>
     public DateTimeOffset? MeasuredAt { get; init; }
+
+    /// <summary>
+    /// A neighbor at full interference weight on the held channel that this radio had no record of
+    /// before the move, so the move was chosen without it. Read only by the soak escape.
+    /// </summary>
+    public NeighborNetwork? NewLoudNeighbor { get; init; }
 }
 
 /// <summary>How a channel move measured after an hour, from the agent's own airtime readings.</summary>
@@ -82,6 +88,7 @@ public record ChannelOutcomeBucket(
 /// <param name="SightingCount">Collection cycles this neighbor has been seen - the persistence signal</param>
 /// <param name="LastSeenAt">Most recent sighting (UTC) - drives age decay</param>
 /// <param name="Ssid">Neighbor SSID, if any</param>
+/// <param name="FirstSeenAt">Earliest recorded sighting (UTC), or null when unknown</param>
 public record RememberedNeighborSighting(
     string ApMac,
     RadioBand Band,
@@ -91,7 +98,8 @@ public record RememberedNeighborSighting(
     int SignalDbm,
     int SightingCount,
     DateTimeOffset LastSeenAt,
-    string? Ssid);
+    string? Ssid,
+    DateTimeOffset? FirstSeenAt = null);
 
 /// <summary>
 /// What the AP-to-AP signal memory holds for one (observer, source) pair over the recent window.

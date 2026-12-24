@@ -1339,18 +1339,15 @@ public class WiFiOptimizerService : IWiFiScanService
     }
 
     /// <summary>
-    /// Fold the persisted long-term neighbor memory into the pooled scan results (see
-    /// <see cref="ChannelMemoryHelper.MergeRememberedNeighbors"/>). Used by the channel
-    /// recommendation only; degrades gracefully to the live-only picture on any failure.
+    /// The persisted long-term neighbor memory, without this site's own BSSIDs. Null on any failure.
     /// </summary>
-    private async Task<List<ChannelScanResult>> MergeRememberedNeighborsAsync(List<ChannelScanResult> pooled)
+    private async Task<List<RememberedNeighborSighting>?> LoadRememberedNeighborsAsync()
     {
         try
         {
-            var now = DateTimeOffset.UtcNow;
             var rows = await _channelMemoryRepository.GetNeighborSightingsSinceAsync(
-                now.UtcDateTime - ChannelMemoryHelper.NeighborMemoryWindow);
-            if (rows.Count == 0) return pooled;
+                DateTime.UtcNow - ChannelMemoryHelper.NeighborMemoryWindow);
+            if (rows.Count == 0) return new List<RememberedNeighborSighting>();
 
             var remembered = rows
                 .Select(r => new RememberedNeighborSighting(
@@ -1362,15 +1359,66 @@ public class WiFiOptimizerService : IWiFiScanService
                     r.SignalDbm,
                     r.SightingCount,
                     new DateTimeOffset(DateTime.SpecifyKind(r.LastSeenUtc, DateTimeKind.Utc)),
-                    r.Ssid))
+                    r.Ssid,
+                    new DateTimeOffset(DateTime.SpecifyKind(r.FirstSeenUtc, DateTimeKind.Utc))))
                 .Where(s => s.Band != RadioBand.Unknown)
                 .ToList();
 
             // Rows persisted before the MAC-derived rule can be our own mesh VAPs; they are never interference.
             var siteBssids = await BuildSiteBssidsAsync();
             remembered.RemoveAll(s => siteBssids.TryResolve(s.Bssid, s.Ssid, out _));
+            return remembered;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to load remembered neighbor sightings");
+            return null;
+        }
+    }
 
-            var merged = ChannelMemoryHelper.MergeRememberedNeighbors(pooled, remembered, now);
+    /// <summary>
+    /// Mark each soaking radio that hears a loud neighbor it had no record of before its move (see
+    /// <see cref="ChannelMemoryHelper.FindNewLoudNeighbor"/>). Without the memory nothing can be
+    /// called new, so the soak stands.
+    /// </summary>
+    private static Dictionary<string, ChannelSoakInfo>? WithNewLoudNeighbors(
+        Dictionary<string, ChannelSoakInfo>? soak,
+        List<AccessPointSnapshot> bandAps,
+        RadioBand band,
+        List<ChannelScanResult> scans,
+        List<RememberedNeighborSighting>? remembered)
+    {
+        if (soak == null || remembered == null) return soak;
+
+        var marked = new Dictionary<string, ChannelSoakInfo>(soak, StringComparer.OrdinalIgnoreCase);
+        foreach (var ap in bandAps)
+        {
+            if (!soak.TryGetValue(ap.Mac.ToLowerInvariant(), out var info)) continue;
+            var radio = ap.Radios.First(r => r.Band == band && r.Channel.HasValue);
+            var loud = ChannelMemoryHelper.FindNewLoudNeighbor(
+                scans.Where(s => s.Band == band && s.ApMac.Equals(ap.Mac, StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(s => s.Neighbors),
+                remembered, ap.Mac, band,
+                ChannelSpanHelper.GetChannelSpan(band, radio.Channel!.Value, radio.ChannelWidth ?? 20, radio.CenterChannel),
+                info.LastChangeAt);
+            if (loud != null)
+                marked[ap.Mac.ToLowerInvariant()] = info with { NewLoudNeighbor = loud };
+        }
+        return marked;
+    }
+
+    /// <summary>
+    /// Fold the persisted long-term neighbor memory into the pooled scan results (see
+    /// <see cref="ChannelMemoryHelper.MergeRememberedNeighbors"/>). Used by the channel
+    /// recommendation only; degrades gracefully to the live-only picture on any failure.
+    /// </summary>
+    private List<ChannelScanResult> MergeRememberedNeighbors(
+        List<ChannelScanResult> pooled, List<RememberedNeighborSighting>? remembered)
+    {
+        if (remembered is not { Count: > 0 }) return pooled;
+        try
+        {
+            var merged = ChannelMemoryHelper.MergeRememberedNeighbors(pooled, remembered, DateTimeOffset.UtcNow);
 
             var addedCount = merged.Sum(s => s.Neighbors.Count) - pooled.Sum(s => s.Neighbors.Count);
             if (addedCount > 0)
@@ -1880,7 +1928,8 @@ public class WiFiOptimizerService : IWiFiScanService
             // can't flip marginal channel moves (the live RF Environment view still uses raw scans),
             // then fold in the persisted neighbor memory so a serving radio keeps age-decayed
             // neighbor evidence for channels it isn't currently on.
-            var scanResults = await MergeRememberedNeighborsAsync(PoolNeighborSightings(scanTask.Result));
+            var remembered = await LoadRememberedNeighborsAsync();
+            var scanResults = MergeRememberedNeighbors(PoolNeighborSightings(scanTask.Result), remembered);
 
             if (aps.Count == 0)
             {
@@ -1959,7 +2008,8 @@ public class WiFiOptimizerService : IWiFiScanService
                 try
                 {
                     var bandStress = historicalContext?.Stress?.GetValueOrDefault(band);
-                    var bandSoak = historicalContext?.Soak.GetValueOrDefault(band);
+                    var bandSoak = WithNewLoudNeighbors(
+                        historicalContext?.Soak.GetValueOrDefault(band), bandAps, band, scanResults, remembered);
                     var bandOptions = WithKeptRadios(options, kept, band);
                     var graph = _channelRecommendationService.BuildInterferenceGraph(
                         aps, band, propCtx, scanResults, regulatoryData, bandOptions, bandStress, bandSoak,
